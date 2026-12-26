@@ -1352,6 +1352,26 @@ listener hears them through their own music account.
 Starting a replay turns live listening off, so it adds nothing to the listener
 counts. Live listening comes back at the end if it was on.
 
+### Read about the song on air
+
+Beside the player the page shows the song's cover, what its host said about it,
+its artist, their studio albums and when this channel played them before. A part
+with nothing to show is left out. `/notes/<segment>` returns the page for a song
+that aired in the last seven days, and `/notes/pictures/<key>` returns a picture.
+
+The station looks the song up while it waits in the queue. It sends MusicBrainz
+the recording's ISRC and the artist's id, Wikidata and Wikipedia the artist's
+page, and YouTube the id of the video. A listener's page reads only what the
+station has kept, so nothing about a listener reaches those services. The
+Wikipedia text is the first paragraph, shown with its source and licence, and a
+photo appears only when its licence and maker can be named.
+
+Answers stay in `song-notes.sqlite3` in the data directory for 30 days. A service
+that does not answer is asked again after a minute. An artist whose recording
+number names more than one artist, and an artist with more than 500 releases,
+gets no page or no album list instead of a wrong one. Delete the file to look
+everything up again.
+
 ### Review a completed programme
 
 Use `radio_shifts(action="list", channel="main", date="2026-12-14")` for the

@@ -1314,12 +1314,13 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
             check=True, timeout=15,
         )
 
-    def test_cabinet_and_past_programmes(self):
+    def test_cabinet_past_programmes_and_song_notes(self):
         node = shutil.which("node")
         if node is None:
             self.skipTest("node is not installed")
         subprocess.run([node, "--test", str(TESTS_DIR / "radio_nacre.test.cjs"),
-                        str(TESTS_DIR / "radio_replay.test.cjs")], check=True, timeout=15)
+                        str(TESTS_DIR / "radio_replay.test.cjs"),
+                        str(TESTS_DIR / "radio_notes.test.cjs")], check=True, timeout=15)
 
     def test_voice_onset_catchup_track_ended_and_off_schedule_ui(self):
         node = shutil.which("node")

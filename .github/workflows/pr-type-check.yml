@@ -387,6 +387,7 @@ jobs:
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_web.py \
             --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
+          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_notes.py
 
       # Suite selection and execution are optional. Leave the required
       # checks independent of selection errors, including checkout failure

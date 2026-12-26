@@ -279,6 +279,14 @@ val parse_out_jack : string -> (out_jack, string) result
 val in_jack_to_string : in_jack -> string
 val parse_in_jack : string -> (in_jack, string) result
 
+val addon_output_port : string -> out_port option
+(** A package output before it has an installation address. An invalid
+    identifier or a name reserved for another kind of port yields [None]. *)
+
+val addon_action_ports : string -> (in_port * out_port) option
+(** The request and completion ports of a valid action name. Which of them
+    a package offers depends on its action tool and webhook bindings. *)
+
 type jack_error =
   | Empty_identifier of { context : string }
   | Invalid_identifier of { context : string; value : string; reason : string }

@@ -149,6 +149,12 @@ val installed_addons :
 (** The add-ons the server runs that the reader may see: the enabled visible
     declarations. A disabled one has no worker, so its jacks do not ring. *)
 
+val package_ports :
+  Lane_addon_types.package ->
+  Patchbay_first_class.in_port list * Patchbay_first_class.out_port list
+(** The ports a package offers before installation, with no webhook bindings
+    and no address. Offered outputs need not yet have a producer. *)
+
 val addon_port_views :
   rings:(Patchbay_first_class.out_jack -> bool) ->
   visible_declarations ->

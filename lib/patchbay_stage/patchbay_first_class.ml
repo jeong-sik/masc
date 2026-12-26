@@ -924,6 +924,29 @@ let validate_plain_ident_err ~context raw =
   else
     []
 
+(* A package has no module address yet. The port names in its preview and
+   those in an installed jack have the same grammar. *)
+let addon_output output_id =
+  match validate_plain_ident_err ~context:"addon output_id" output_id with
+  | _ :: _ as errors -> Error (`Invalid errors)
+  | [] when String.equal output_id "all" ->
+      Error (`Reserved "addon output_id 'all' is reserved; use Out_all")
+  | [] when String.starts_with ~prefix:"action_completed:" output_id ->
+      Error (`Reserved
+        (Printf.sprintf
+           "addon output_id '%s' is reserved; use Out_addon_action_completed"
+           output_id))
+  | [] -> Ok (Out_addon_output output_id)
+
+let addon_output_port name = Result.to_option (addon_output name)
+
+let addon_action_errors = validate_plain_ident_err ~context:"addon action_id"
+
+let addon_action_ports name =
+  match addon_action_errors name with
+  | [] -> Some (In_addon_act name, Out_addon_action_completed name)
+  | _ :: _ -> None
+
 let id_errors ~context id =
   if String_util.is_blank id then [ Empty_identifier { context } ]
   else if not (String.is_valid_utf_8 id) then
@@ -1387,25 +1410,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         match j.port with
         | Out_all -> []
         | Out_addon_output output_id -> (
-            match
-              validate_plain_ident_err ~context:"addon output_id" output_id
-            with
-            | _ :: _ as errs -> errs
-            | [] ->
-                if String.equal output_id "all" then
-                  incompat j.owner
-                    "addon output_id 'all' is reserved; use Out_all"
-                else if
-                  String.starts_with ~prefix:"action_completed:" output_id
-                then
-                  incompat j.owner
-                    (Printf.sprintf
-                       "addon output_id '%s' is reserved; use Out_addon_action_completed"
-                       output_id)
-                else
-                  [])
-        | Out_addon_action_completed action_id ->
-            validate_plain_ident_err ~context:"addon action_id" action_id
+            match addon_output output_id with
+            | Error (`Invalid errors) -> errors
+            | Error (`Reserved detail) -> incompat j.owner detail
+            | Ok _ -> [])
+        | Out_addon_action_completed action_id -> addon_action_errors action_id
         | Out_turn_closed
         | Out_approval_requested
         | Out_approval_approved
@@ -1789,8 +1798,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
     | Mod_addon _ -> (
         match j.port with
         | In_addon_refresh -> []
-        | In_addon_act act_id ->
-            validate_plain_ident_err ~context:"addon action_id" act_id
+        | In_addon_act act_id -> addon_action_errors act_id
         | In_keeper_inbox
         | In_group_dispatch_one
         | In_group_route_owner

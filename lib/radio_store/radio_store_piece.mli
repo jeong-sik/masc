@@ -18,6 +18,9 @@ type kept = {
 val sort_to_string : Laws.sort -> string
 val status_to_string : Laws.status -> string
 
+val expired : string
+(** The reason recorded against a question or script that waited too long. *)
+
 val oldest : now:float -> int
 (** What waited since before this instant is not played any more: its sound is
     kept for a week. It is in the parts that the laws compare. *)

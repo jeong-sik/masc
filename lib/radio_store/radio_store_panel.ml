@@ -186,5 +186,17 @@ let withdraw_unheard db ~now =
   let* there = undecided (Database.reading db) () in
   let unheard kept =
     Option.fold ~none:false ~some:(Laws.never_played (Piece.oldest ~now)) (exchange kept).ex_question in
-  let* ended = all db (List.filter unheard there) (Withdraws "queue_expired") ~at:now in
+  let* ended = all db (List.filter unheard there) (Withdraws Piece.expired) ~at:now in
   no_notice db withdrawn ended
+
+let expire_piece db id ~now =
+  let* question = Ask.by_question (Database.reading db) id in
+  let* () =
+    match question with
+    | None -> Ok ()
+    | Some kept -> withdraw db kept.ask.ak_id ~reason:Piece.expired ~at:now in
+  let* reply = Ask.by_reply (Database.reading db) id in
+  match reply with
+  | Some kept when Laws.answered kept.ask.ak_state ->
+    Signals.withdraw db Radio_signals_laws.Panel_reply ~ask:kept.ask.ak_id ~reason:withdrawn
+  | Some _ | None -> Ok ()

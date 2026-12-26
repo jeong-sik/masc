@@ -180,6 +180,14 @@ val withdraw_channel :
   Radio_store_database.writing -> channel:string -> reason:string -> at:float -> (unit, string) result
 (** Every script that nobody has heard. *)
 
+val cancel_unplayed : Radio_store_database.writing -> string -> reason:string -> at:float -> (unit, string) result
+(** The piece was cancelled. Take its companion off the queue and withdraw
+    the script if its words were never heard. *)
+
+val recover_notices : Radio_store_database.writing -> installation:string -> now:float -> (unit, string) result
+(** On a restart, restore the event names of undelivered invitations and
+    withdraw scripts left queued after their words expired. *)
+
 (** {1 What was heard of them} *)
 
 type opening = {

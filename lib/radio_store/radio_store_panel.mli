@@ -40,6 +40,10 @@ val withdraw_before : Radio_store_database.writing -> channel:string -> float ->
 val withdraw_unheard : Radio_store_database.writing -> now:float -> (unit, string) result
 (** Ends the questions whose piece was dropped after a week in the queue. *)
 
+val expire_piece : Radio_store_database.writing -> string -> now:float -> (unit, string) result
+(** Withdraws a question in this piece. If it was an answer, only the notice
+    to the presenter is withdrawn. The guest still answered. *)
+
 (** {1 Open questions} *)
 
 val undecided :

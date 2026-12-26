@@ -324,6 +324,26 @@ let may_still_help db id ~until =
 
 let the_desk = "script_review"
 
+(* An older station reserved a different event name for the same outbox id.
+   Identify a reservation only. Decisions still require the current event. *)
+let former_event ~installation id =
+  let* digest =
+    Signal.digest [ `String "lane-webhook-event-v1"; `String installation; `String the_desk; `String id ] in
+  Ok ("webhook:" ^ digest)
+
+let restore_invitations db ~installation =
+  let* waiting =
+    Database.rows (Database.reading db)
+      ("SELECT id FROM signals WHERE kind = ? AND binding = ? AND " ^ Signal.waiting)
+      [ Db.text (Signal.kind_to_string Radio_signals_laws.Script_review); Db.text the_desk ]
+      (fun row -> Db.text_at row 0) in
+  let restore id =
+    let* previous = former_event ~installation id in
+    let* event = Signal.event ~installation ~output:the_desk id in
+    change db "UPDATE radio_script_versions SET review_event_id = ? WHERE review_event_id = ? AND decision IS NULL"
+      [ Db.text event; Db.text previous ] in
+  Masc_result_list.iter restore waiting
+
 let post db kept kind ~binding ~key ~at =
   let { Laws.sc_id; sc_revision; _ } = kept.script in
   let payload = [ "script_id", `String sc_id; "revision", `Int sc_revision; "channel", `String kept.channel ] in
@@ -395,10 +415,6 @@ let there db id =
   let* known = find (Database.reading db) id in
   Option.to_result known ~none:"Unknown script"
 
-let answered : Radio_panel_laws.state -> bool = function
-  | Answered -> true
-  | Open | Declined | Withdrawn | Expired -> false
-
 (* Only the last turn of a conversation can be the source of what follows. *)
 let beside db ~channel ~author copy =
   match Copy.invitation copy with
@@ -408,7 +424,7 @@ let beside db ~channel ~author copy =
       Ask.found db "a.channel = ? AND a.thread_id = ? ORDER BY a.turn_index DESC, a.rowid DESC LIMIT 1"
         [ Db.text channel; Db.text thread ] in
     let turn ({ ask; shared; _ } : Ask.kept) =
-      { Laws.tu_ask = ask.ak_id; tu_host = ask.ak_host; tu_guest = ask.ak_guest; tu_answered = answered ask.ak_state;
+      { Laws.tu_ask = ask.ak_id; tu_host = ask.ak_host; tu_guest = ask.ak_guest; tu_answered = Playout.answered ask.ak_state;
         tu_shared = shared } in
     Ok (Laws.shown_answer author guest (Option.map turn (List.nth_opt turns 0)))
 
@@ -528,9 +544,11 @@ let invite_again db ~installation id ~revision ~message ~at =
   let* readable = for_the_editor (Database.reading db) kept in
   let* last = last_message (Database.reading db) id in
   let* event = Signal.event ~installation ~output:the_desk message in
+  let* previous = former_event ~installation message in
+  let reserved name = Option.equal String.equal kept.version.event (Some name) in
   let this { signal; delivery } =
     signal.signal.sg_call.cl_kind = Radio_signals_laws.Script_review && String.equal signal.id message
-    && Laws.may_be_replaced delivery && Option.equal String.equal kept.version.event (Some event) in
+    && Laws.may_be_replaced delivery && (reserved event || reserved previous) in
   if not readable then Error stale
   else if Option.fold ~none:false ~some:this last then
     invite_the_editor db ~installation kept ~instead_of:message ~at ()
@@ -554,6 +572,35 @@ let give_up db kept ~reason ~at =
 let withdraw db id ~reason ~at =
   let* kept = there db id in
   give_up db kept ~reason ~at
+
+(* After the station has dropped all expired pieces, the other half of an
+   approved pair might still be waiting. Never change an end already recorded. *)
+let cancel_pair db kept ~reason ~at =
+  let id (piece : Piece.kept) = piece.piece.pc_id in
+  let* () =
+    change db
+      "UPDATE segments SET status = 'cancelled', ends_at = ? WHERE status = 'queued' AND id IN (?, ?)"
+      [ Db.real at; Db.text_or_null (Option.map id kept.voice); Db.text_or_null (Option.map id kept.song) ] in
+  Result.map ignore (give_up db kept ~reason ~at)
+
+let cancel_unplayed db id ~reason ~at =
+  let* scripts =
+    found (Database.reading db)
+      "s.state = 'queued' AND (s.voice_segment_id = ?1 OR s.track_segment_id = ?1)" [ Db.text id ] in
+  Masc_result_list.iter (fun kept -> cancel_pair db kept ~reason ~at) scripts
+
+let recover_notices db ~installation ~now =
+  let* () = restore_invitations db ~installation in
+  (* Before the queue and the desk shared a transaction, a cancelled piece
+     could still be announced to its author as queued. *)
+  let* scripts =
+    found (Database.reading db)
+      "s.state = 'queued' AND voice.status = 'cancelled' AND voice.started_at IS NULL" [] in
+  let dropped (piece : Piece.kept) = Playout.never_played (Piece.oldest ~now) piece.piece in
+  let recover kept =
+    if Option.fold ~none:false ~some:dropped kept.voice then cancel_pair db kept ~reason:Piece.expired ~at:now
+    else Ok () in
+  Masc_result_list.iter recover scripts
 
 let withdraw_channel db ~channel ~reason ~at =
   let* there = at_work (Database.reading db) ~channel in
@@ -623,7 +670,7 @@ let last_answer db (asked : Ask.kept) ~reader ~now =
       [ Db.text ak_channel; Db.text ak_thread; Db.text ak_guest; Db.text ak_host; Db.number ak_turn;
         Db.text_or_null ak_question ] in
   match earlier with
-  | ({ reply = Some piece; _ } as last) :: _ when is_over piece ~now && answered last.ask.ak_state ->
+  | ({ reply = Some piece; _ } as last) :: _ when is_over piece ~now && Playout.answered last.ask.ak_state ->
     let* reviewed = reviewed db last in
     Ok (Option.bind reviewed (fun (kept, answer) ->
         match piece.piece.pc_words with

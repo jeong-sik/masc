@@ -1,5 +1,9 @@
 From MascRadioPanel Require Import RadioPanelLaws.
 
+Print Assumptions only_waiting_pieces_expire.
+Print Assumptions a_song_expires_with_its_introduction.
+Print Assumptions a_lost_recording_cannot_undo_an_answer.
+
 Print Assumptions a_decision_is_final.
 Print Assumptions a_new_turn_comes_last.
 Print Assumptions an_overdue_question_takes_no_answer.

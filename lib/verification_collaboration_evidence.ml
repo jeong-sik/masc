@@ -8,13 +8,21 @@ type error =
   | Source_unavailable of string
   | Storage_failed of string
 
-let error_to_string error =
+type capture_error = { source_reference : string option; cause : error }
+
+let encode_error source_reference error =
   let code, detail = match error with
     | Invalid_request detail -> "verification_source_invalid_request", detail
     | Access_denied detail -> "verification_source_access_denied", detail
     | Source_unavailable detail -> "verification_source_unavailable", detail
     | Storage_failed detail -> "verification_source_storage_failed", detail in
-  Yojson.Safe.to_string (`Assoc ["code", `String code; "detail", `String detail])
+  let fields = ["code", `String code; "detail", `String detail] in
+  Yojson.Safe.to_string (`Assoc (match source_reference with
+    | None -> fields
+    | Some reference -> ("reference", `String reference) :: fields))
+
+let error_to_string error = encode_error None error
+let capture_error_to_string { source_reference; cause } = encode_error source_reference cause
 
 open Result.Syntax
 
@@ -162,20 +170,21 @@ let capture_task ~(backlog : Masc_domain.backlog) ~task_id =
   | _ -> Error (Storage_failed "primary backlog contains duplicate referenced Task identities")
 
 (* Captured once before the request commit; never capture on verifier read. *)
-let capture ~config ~authority ~references = protect (fun () ->
+let capture ~config ~authority ~references =
+  let observe source_reference read =
+    protect read |> Result.map_error (fun cause -> { source_reference; cause }) in
   let references = List.sort_uniq String.compare references in
   (* No caller holds the backlog lease. One read is one commit, so the Task
      references of one capture cannot mix revisions. *)
-  let* primary =
+  let* primary = observe None (fun () ->
     if List.exists (fun reference -> match Store.collaboration_reference reference with
       | Some (Store.Task_source, _) -> true
       | Some (Store.Board_source, _) | None -> false) references
     then Workspace.read_backlog_r config
       |> Result.map Option.some
       |> Result.map_error (fun detail -> Storage_failed detail)
-    else Ok None in
-  List.fold_left (fun result reference ->
-    let* items = result in
+    else Ok None) in
+  let capture_one reference () =
     let* source = match Store.collaboration_reference reference with
       | Some (Store.Board_source, post_id) -> capture_board ~config ~authority ~post_id
       | Some (Store.Task_source, task_id) ->
@@ -189,8 +198,13 @@ let capture ~config ~authority ~references = protect (fun () ->
        and the record that holds the item could not be read. *)
     let content = Safe_ops.sanitize_text_utf8 (Yojson.Safe.to_string source) in
     let sha256 = Agent_core_sha256.hex content in
-    Ok (items @ [Store.Evidence_collaboration {reference; content; sha256}]))
-    (Ok []) references)
+    Ok (Store.Evidence_collaboration {reference; content; sha256}) in
+  let rec collect items = function
+    | [] -> Ok (List.rev items)
+    | reference :: rest ->
+      let* item = observe (Some reference) (capture_one reference) in
+      collect (item :: items) rest in
+  collect [] references
 
 let submitted_source ~submitted_evidence reference =
   let contents = List.filter_map (function

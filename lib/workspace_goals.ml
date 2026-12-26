@@ -911,16 +911,15 @@ type proof_request_error =
 
 let refuse code message = { code; message }
 
-(* Every capture error names a source the caller referenced, except storage. *)
-let refusal_of_evidence_error (error : Verification_collaboration_evidence.error) =
+let refusal_of_evidence_error (failure : Verification_collaboration_evidence.capture_error) =
   let code =
-    match error with
+    match failure.cause with
     | Verification_collaboration_evidence.Invalid_request _ -> Validation_error
     | Access_denied _ -> Permission_denied
     | Source_unavailable _ -> Not_found
     | Storage_failed _ -> Internal_error
   in
-  refuse code (Verification_collaboration_evidence.error_to_string error)
+  refuse code (Verification_collaboration_evidence.capture_error_to_string failure)
 ;;
 
 let capture_goal_evidence config = function

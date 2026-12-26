@@ -830,14 +830,9 @@ let move_tree_selection ~viewport_rows ~delta t =
   let len = List.length rows in
   let selected_section_idx = Text_util.clamp_index len (t.selected_section_idx + delta) in
   let section_changed = not (Int.equal selected_section_idx t.selected_section_idx) in
-  let in_view selected scroll =
-    Store_scroll.adjust_scroll ~viewport_rows ~scroll selected
-  in
-  (* From where the screen shows it now: a schema that arrives moves the selected
-     row and not the offset. *)
   let tree_scroll_offset =
-    t.tree_scroll_offset |> in_view t.selected_section_idx
-    |> in_view selected_section_idx
+    Store_scroll.follow ~viewport_rows ~scroll:t.tree_scroll_offset
+      ~from:t.selected_section_idx selected_section_idx
   in
   let active_tab =
     match List.nth_opt rows selected_section_idx with

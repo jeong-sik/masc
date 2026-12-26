@@ -10,6 +10,10 @@ let adjust_scroll ?(viewport_rows = default_viewport_rows) ~scroll selected =
   else if selected >= scroll + vr then max 0 (selected - vr + 1)
   else scroll
 
+let follow ~viewport_rows ~scroll ~from selected =
+  let scroll = adjust_scroll ~viewport_rows ~scroll from in
+  adjust_scroll ~viewport_rows ~scroll selected
+
 let adjust_grouped_scroll ?(viewport_rows = default_viewport_rows) ~scroll
     ~header_row vis_row =
   let vr = max 1 viewport_rows in

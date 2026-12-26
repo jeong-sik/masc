@@ -56,13 +56,6 @@ let status_label = function
   | Health.Superseded -> Say.make ~ko:"대체됨" ~en:"SUPERSEDED"
   | Health.Dismissed -> Say.make ~ko:"숨김" ~en:"DISMISSED"
 
-let source_id = function
-  | Health.Source_keeper name -> "keeper:" ^ name
-  | Health.Source_runtime id -> "runtime:" ^ id
-  | Health.Source_sandbox name -> "sandbox:" ^ name
-  | Health.Source_client_http -> "client_http"
-  | Health.Source_stream -> "sse_stream"
-
 let related_logs (m : Model.t) (incident : Health.incident) =
   match incident.source with
   | Health.Source_keeper name | Health.Source_sandbox name ->
@@ -98,7 +91,7 @@ let raw_lines ~lang (incident : Health.incident) =
           ("id", `Int incident.id);
           ( "occurred_at"
           , `String (Wire_common.format_unix_rfc3339 incident.occurred_at_unix) );
-          ("source", `String (source_id incident.source));
+          ("source", `String (Incidents.source_label incident.source));
           ("status", `String (Say.resolve lang (status_label incident.status)));
           ("summary", `String (Say.resolve lang incident.summary));
         ]

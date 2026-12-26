@@ -785,8 +785,9 @@ let gate_connector_name_mapping_typ =
     ~fields:
       [ Schema.field "id"
           ~doc:
-            "Directory key in gateConnectorNames. New Slack CHANNEL keys are JSON strings \
-             encoding [workspace ID, channel ID]. A historic bare key has no workspace. \
+            "Directory key in gateConnectorNames. Slack CHANNEL keys encode \
+             [installation workspace ID, channel ID] and Slack PERSON keys encode \
+             [user workspace ID, user ID] as JSON strings. Historic bare keys have no workspace. \
              In gateSlackAppChannels this field is the Slack channel ID itself."
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

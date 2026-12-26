@@ -1288,6 +1288,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       ask_id = "ask-addon-1";
       asked_at = 100.0;
       context = Some "Allow host profile";
+      study = None;
       asked_for = None;
       questions =
         [

@@ -967,6 +967,7 @@ let test_wave4_layer4_wire_codecs () =
       (Wire_lane_addons.decode_lane_addon_asks
          (parse_json
             {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
+               "study":{"instance_id":"worker-3","questions_lane":"lesson/round","review_lane":"lesson/recall","measures_lane":"lesson/scores"},
                "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}},
               {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-2","asked_at":1700000002.0,"keeper":{"name":"alpha","called":true},
                "questions":[],"resolution":{"state":"open"}},
@@ -980,6 +981,14 @@ let test_wave4_layer4_wire_codecs () =
          asked.keeper_name, asked.package_only) row.asked_for) asks);
   Alcotest.(check bool) "addon ask resolution state" true
     (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
+  Alcotest.(check (list (option string))) "only the announced study has a worker"
+    [Some "worker-3"; None; None]
+    (List.map (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
+       Option.map (fun (s : Wire_lane_addons.study) -> s.instance_id) row.study) asks);
+  Alcotest.(check bool) "a study without its namespaced lanes cannot be opened"
+    true (Result.is_error (Wire_lane_addons.decode_lane_addon_asks (parse_json
+      {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1",
+         "asked_at":1,"questions":[],"resolution":{"state":"open"},"study":{"instance_id":"worker-3"}}]}|})));
   let answers = parse_json
       {|[{"question_id":"q-1","response":{"kind":"chose","choice_ids":["yes"]}},
           {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},

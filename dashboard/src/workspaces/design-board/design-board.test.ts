@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { designAskLink, designBoardPath, designQuestionLink } from '../../routes/paths'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -61,7 +62,26 @@ const pressed = (name: string) => screen.getByRole('button', { name }).getAttrib
 const write = (words: string) => { fireEvent.input(screen.getByLabelText('하고 싶은 말'), { target: { value: words } }) }
 /** What this browser has from before. */
 const keep = (marks: unknown) =>
-  localStorage.setItem(`dashboard:design-board:${JSON.stringify([board, 'slow-bread:3'])}`, JSON.stringify(marks))
+  localStorage.setItem(`dashboard:design-board:${JSON.stringify([JSON.stringify(['default', 'acct-admin-1', board]), 'slow-bread:3'])}`, JSON.stringify(marks))
+
+it('keeps draft words with the account that wrote them', async () => {
+  openQuestion()
+  await press('말로 하기')
+  write('첫 계정의 초안')
+
+  await act(async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acct-second' })
+    bumpSessionEpoch()
+  })
+  await press('말로 하기')
+  expect(screen.getByLabelText<HTMLTextAreaElement>('하고 싶은 말').value).toBe('')
+
+  await act(async () => {
+    authSession.value = makeSignedInSession()
+    bumpSessionEpoch()
+  })
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('하고 싶은 말')).value).toBe('첫 계정의 초안')
+})
 
 it('answers every question of the host with the draft that was pressed, the reasons and the words', async () => {
   openQuestion()

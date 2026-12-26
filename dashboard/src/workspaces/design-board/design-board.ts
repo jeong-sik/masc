@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import './design-board.css'
-import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -24,6 +24,7 @@ import { DesignAsked, DesignWaiting } from './design-waiting'
 /** What the screens of one board share. */
 export interface Board {
   readonly installationId: string
+  readonly marksScope: string
   readonly store: DesignStore
   readonly shelf: Shelf
   readonly counter: Counter
@@ -52,9 +53,14 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   })
   const store = openStore(line)
   const shelf = openShelf(line)
+  const session = authSession.peek()
+  const marksScope = JSON.stringify(session.kind === 'signed_in'
+    ? [session.workspaceId, session.accountId, installationId]
+    : [epoch, installationId])
   const board: OpenBoard = {
-    epoch, installationId, address: null, store, shelf,
-    counter: openCounter(installationId, store.refresh),
+    epoch, installationId, marksScope, address: null, store, shelf,
+    counter: openCounter(installationId, marksScope, store.refresh,
+      () => board.address !== null && epoch === currentSessionEpoch()),
     refresh() { store.refresh(); shelf.retry() },
   }
   opened = board
@@ -160,7 +166,7 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
   return html`
     <section className="db-room" data-answering>
       ${ready
-        ? html`<${DesignScreen} board=${board} query=${route.query} />`
+        ? html`<${DesignScreen} key=${board.marksScope} board=${board} query=${route.query} />`
         : html`
           <div className="db-alone">
             ${worker.kind === 'none'

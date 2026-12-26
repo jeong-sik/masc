@@ -4,7 +4,7 @@ import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { err, ok, type Result } from '../../lib/result'
 import { answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, type ToldKeeper } from '../runtime/addon-asks-read'
-import type { LaneAddonAsksResponse } from '../runtime/types'
+import type { LaneAddonAskRow, LaneAddonAsksResponse } from '../runtime/types'
 import { answersOf, NO_ANSWER, type AskAnswerDraft, type AskAnswers } from '../work/ask-answer'
 import type { AskQuestionItem } from '../work/types'
 import type { Round } from './design-answers'
@@ -63,6 +63,7 @@ export interface Counter {
   of(round: Round): ReadonlySignal<HandIn>
   /** Whether the host still waits for the answer. The worker, which keeps the rounds, hears of one a moment later. */
   waits(round: Round): boolean
+  recipient(round: Round): string | null
   /** Reads what the host asks about the questions that wait, so that an answer can leave at once. */
   prepare(): void
   /** Hands in what is marked. While one answer is on its way no other leaves. */
@@ -70,7 +71,7 @@ export interface Counter {
 }
 
 /** `reread` reads the rounds again: they say what became of an answer. */
-export function openCounter(installationId: string, reread: () => void): Counter {
+export function openCounter(installationId: string, marksScope: string, reread: () => void, available: () => boolean): Counter {
   const states = new Map<string, Signal<HandIn>>()
   function stateOf(round: Round): Signal<HandIn> {
     const had = states.get(round.ask)
@@ -80,21 +81,22 @@ export function openCounter(installationId: string, reread: () => void): Counter
     return state
   }
 
-  function askedIn(asks: Observed<LaneAddonAsksResponse> | undefined, round: Round): readonly AskQuestionItem[] | undefined {
+  function askedIn(asks: Observed<LaneAddonAsksResponse> | undefined, round: Round): LaneAddonAskRow | undefined {
     return asks?.kind === 'value'
-      ? asks.data.asks.find(ask => ask.declaration_id === installationId && ask.ask_id === round.ask)?.questions
+      ? asks.data.asks.find(ask => ask.declaration_id === installationId && ask.ask_id === round.ask)
       : undefined
   }
 
   async function send(round: Round, marks: Marks): Promise<HandIn> {
-    let questions = askedIn(resourceCache.peek<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY), round)
-    if (questions === undefined) {
+    let ask = askedIn(resourceCache.peek<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY), round)
+    if (ask === undefined) {
       const asks = await readLaneAddonAsks('manual')
       if (asks.kind !== 'value') return { kind: 'refused', say: '서버와 이어지지 않아 보내지 못했습니다.' }
-      questions = askedIn(asks, round)
-      if (questions === undefined) return { kind: 'refused', say: '서버가 모르는 물음이거나 이미 닫힌 물음입니다.' }
+      ask = askedIn(asks, round)
+      if (ask === undefined) return { kind: 'refused', say: '서버가 모르는 물음이거나 이미 닫힌 물음입니다.' }
     }
-    const answers = answersFor(round, questions, marks)
+    if (!available()) return { kind: 'refused', say: '이 보드에 더 이상 답할 수 없습니다.' }
+    const answers = answersFor(round, ask.questions, marks)
     if (!answers.ok) return { kind: 'refused', say: answers.error }
     const sent = await answerLaneAddonAsk(
       { declaration_id: installationId, ask_id: round.ask }, answers.value, { timeoutMs: ANSWER_WITHIN_MS },
@@ -121,15 +123,24 @@ export function openCounter(installationId: string, reread: () => void): Counter
   return {
     of: stateOf,
     waits: round => waits(stateOf(round).value),
+    recipient(round) {
+      const asks = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
+      const ask = askedIn(asks, round)
+      if (ask === undefined) return null
+      return ask.keeper?.called
+        ? `답하면 Keeper ${ask.keeper.name} 에게도 전합니다.`
+        : '답은 Add-on 에만 갑니다.'
+    },
     prepare() { void readLaneAddonAsks('mount') },
     async handIn(round) {
       const state = stateOf(round)
-      const marks = marksOn(installationId, round)
+      if (!available()) return
+      const marks = marksOn(marksScope, round)
       if (state.peek().kind === 'sending' || !waits(state.peek()) || !saysSomething(marks)) return
       state.value = { kind: 'sending' }
       const became = await send(round, marks)
       state.value = became
-      if (became.kind === 'recorded') forgetMarks(installationId, round)
+      if (became.kind === 'recorded') forgetMarks(marksScope, round)
       reread()
     },
   }

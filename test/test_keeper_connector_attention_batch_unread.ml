@@ -512,6 +512,12 @@ let test_a_waiting_message_asks_for_a_turn_that_can_take_it () =
       (connector_attention_stimulus ~base_path ~keeper_name ~channel_id:"a-channel"
          ~message_id:"1" ~arrived_at:2. ~content:"needs no cable");
     asks "a message that needs no cable waits behind it" true;
+    (* One that was made more urgent, so the Keeper's tick looks at it too. *)
+    enqueue_exn ~base_path keeper_name
+      { (connector_attention_stimulus ~base_path ~keeper_name ~channel_id:"a-channel"
+           ~message_id:"2" ~arrived_at:3. ~content:"at the next tick") with
+        urgency = Q.Normal
+      };
     let path = A.attention_path ~base_path ~keeper_name in
     let whole = Fs_compat.load_file path in
     Fs_compat.save_file path (whole ^ "{");
@@ -525,7 +531,11 @@ let test_a_waiting_message_asks_for_a_turn_that_can_take_it () =
       ~finally:(fun () ->
         Unix.unlink path;
         Sys.rename kept path)
-      (fun () -> asks "the log cannot be opened now" true))
+      (fun () ->
+        asks "the log cannot be opened now" true;
+        check bool "the next tick reads it again" true
+          (Keeper_heartbeat_loop.For_testing.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+             ~waiting_for_slack:false)))
 ;;
 
 (* A post whose cable is off is retired, and one whose cable cannot be read

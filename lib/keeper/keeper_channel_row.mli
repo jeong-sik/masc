@@ -22,7 +22,8 @@ type opening =
   | Opens  (** A turn can take one of the rows now. *)
   | Opens_nothing  (** No turn takes any of them as things stand. *)
   | Not_read of Keeper_external_attention.read_error
-      (** The log did not answer this time, and the next read may. *)
+      (** The log did not answer, and the next read may. Until one does, the
+          Keeper has work. *)
 
 val opening :
   base_path:string ->

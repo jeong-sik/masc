@@ -1220,8 +1220,9 @@ let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
    grid rather than sleeping the full adaptive idle interval. *)
 let pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack =
   match pending_when ~ctx ~keeper_name ~waiting_for_slack Keeper_arrived_stimuli.wakes_at_tick with
-  | Ok Keeper_channel_row.Opens -> true
-  | Ok (Keeper_channel_row.Opens_nothing | Keeper_channel_row.Not_read _) | Error _ -> false
+  (* The cycle of the tick reads a log that did not answer again. *)
+  | Ok (Keeper_channel_row.Opens | Keeper_channel_row.Not_read _) -> true
+  | Ok Keeper_channel_row.Opens_nothing | Error _ -> false
 ;;
 
 (* A serving deferred suffix is the failed turn's unfinished input, so it
@@ -1370,16 +1371,19 @@ let run_keepalive_unified_turn
        interrupted by the operator. The rows the turn carried are
        acknowledged or left for another turn by then, so the queue shows only
        what still waits; at the turn's own end they were all still in it and
-       the Keeper read as busy to its group. A cycle whose turn the Owner
-       stopped does not look, and neither does one cancelled from outside:
-       the Keeper or the server is stopping. *)
+       the Keeper read as busy to its group. A cycle that opened no turn can
+       have retired the last of those rows, so it asks for the idle events that
+       were held back. A cycle whose turn the Owner stopped does not look, and
+       neither does one cancelled from outside: the Keeper or the server is
+       stopping. *)
     let turn_started = ref false in
-    let look_at_group_after_turn outcome =
-      if !turn_started
-      then
-        Patchbay_runtime.on_keeper_rows_settled
-          ~config:ctx.config
-          ~keeper_name:meta_after_triage.name;
+    let look_at_group outcome =
+      let look =
+        if !turn_started
+        then Patchbay_runtime.on_keeper_rows_settled
+        else Patchbay_runtime.on_keeper_cycle_without_turn
+      in
+      look ~config:ctx.config ~keeper_name:meta_after_triage.name;
       outcome
     in
     match
@@ -1883,9 +1887,9 @@ let run_keepalive_unified_turn
         ~cause:!pulse_cause
         exn)))
     with
-  | Ok (`Ran outcome) -> look_at_group_after_turn outcome
+  | Ok (`Ran outcome) -> look_at_group outcome
   | Ok `Interrupted ->
-    look_at_group_after_turn
+    look_at_group
       (interrupted_cycle_outcome
          ~meta:meta_after_triage
          ~decided_channel:!decided_channel

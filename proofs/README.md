@@ -1282,15 +1282,17 @@ leaves their number unknown.
 The end of a turn asks `Roles.all_idle` whether the group's idle signal
 goes out. A Keeper whose declaration was not read may be in any group.
 `all_idle_is_said_only_when_true` shows that the signal goes out exactly
-when it is true whichever of those Keepers are members. The host remembers a
-signal held back for one of them, and `Roles.end_asks` asks for it again at
-each end of a turn, whoever's it is. A turn that the Owner stops asks nothing,
-and the next end does. `a_held_signal_goes_out_when_it_is_true` shows that the
-first of these ends that finds the signal true sends it. For any other group
-the end asks only when its Keeper is a known member. So a Keeper whose file
-broke in the last turn of its group brings no signal if none was held: the
-next end of a known member's turn does. Held signals live in memory, and a
-restart forgets them.
+when it is true whichever of those Keepers are members. The host holds back a
+signal that it asked for and did not send. `Roles.end_asks` asks for it again
+at each end of a turn, whoever's it is. A cycle that opened no turn asks for
+held signals too, since it can take the last row out of a member's queue. A
+turn that the Owner stops asks nothing, and the next of these looks does.
+`a_held_signal_goes_out_when_it_is_true` shows that the first look that finds
+the signal true sends it, unless a look before it found the group removed: that
+one drops it. For any other group the end asks only when its Keeper is a known
+member. So a Keeper whose file broke in the last turn of its group brings no
+signal if none was held: the next end of a known member's turn does. Held
+signals live in memory, and a restart forgets them.
 
 `work_on_the_signal_goes_to_a_free_member` follows the signal into
 `Recipients.allocate`. A `dispatch_one` cable hands the work to an idle member

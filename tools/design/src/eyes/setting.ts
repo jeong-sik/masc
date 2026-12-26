@@ -20,6 +20,9 @@ export interface Tint { readonly colour: string; readonly strength: number }
 
 export function setting({ root, tenth, paint, over, hex, style, under }: Inside) {
   const NARROWER = 0.5, TURNED = 0.1, THINNEST = 0.5
+  // Beside each of these Chrome widens a justified line as it does at a space (IsCjkIdeographOrSymbol in its character_property_data.h).
+  const SIGNS = /[\p{Emoji_Presentation}\u203b\u2460-\u24ff\u25a0-\u26ff\u2e80-\u312f\u3190-\u9fff\uf900-\ufaff\ufe30-\ufe6f\uff00-\uffef]/u
+  const SLIGHT = 0.5      // In px, for each space: less than that puts no letter in another place.
 
   // A canvas is told a font by its name, size, weight and slant. The rest it takes from its own element: figures of one width, the
   // axes of a font that varies, the language. So each way of writing has a canvas of its own in the head of the page.
@@ -85,9 +88,11 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     const font = `${s.fontStyle} ${s.fontVariantCaps} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
     const direction = s.direction === 'rtl' ? 'rtl' : 'ltr', sheet = sheetFor(e, s)
     sheet.font = font; sheet.letterSpacing = spacing; sheet.direction = direction; sheet.textAlign = 'left'
-    // A justified line is as wide as its block because of the spaces between its words.
+    // A justified line is as wide as its block because of the spaces between its words. A canvas can widen nothing else.
     const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = sheet.measureText(words)
-    const gap = `${s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given}px`
+    const wide = s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given
+    if (wide > given + SLIGHT && SIGNS.test(words)) return whole
+    const gap = `${wide}px`
     sheet.wordSpacing = gap
     const m = sheet.measureText(words), space = sheet.measureText(' ').width * Math.hypot(a, b), up = m.fontBoundingBoxAscent, tall = up + m.fontBoundingBoxDescent
     sheet.wordSpacing = '0px'

@@ -153,6 +153,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a title on the border of its box, with a ground of its own', [], `<div style="margin-top:30px;padding:0 20px 20px;border:1px solid ${DARK}">
     <h3 style="display:table;margin:-14px 0 12px;padding:0 8px;background:${PALE};font-size:18px;line-height:1.5">On the line</h3>${TEXT}</div>`],
   ['a word that fell off the end of a heading', ['lone'], heading('width:min-content', 'Seven&nbsp;years&nbsp;of&nbsp;burning less')],
+  ['a justified line that is widened at the brackets of a title as well as between its words', ['loose'],
+    '<p style="width:17em;text-align:justify;word-break:keep-all">잡지 『샘이깊은물』의 제호는 누구에게나익숙하지않은글자였다</p>'],
   ['small Hangul that runs down in two columns', ['tiny.hangul'], '<p style="writing-mode:vertical-rl;height:90px;font-size:7px">세로로 쓴 아주 작은 글입니다. 아무도 읽지 못합니다.</p>'],
   ['words on a card that is turned away and stretched in depth', [], `<p style="rotate:y 20deg;scale:1.1 1.1 1.2;margin:30px">${TEXT}</p>`],
   ['a line of Hangul that is turned a little', [], `<p style="width:16em;margin:30px 0;font-size:20px;white-space:nowrap;transform:rotate(-4deg)">오늘의 빵은 호밀빵입니다 · 내일은 쉽니다</p>`],

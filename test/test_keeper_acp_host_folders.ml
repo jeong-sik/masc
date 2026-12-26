@@ -574,6 +574,7 @@ let acquire_host ?(scenario = "answer") ~env ~sw ~base_path ~keeper_name ~script
     ; git_author_environment = []
     ; kept_home
     ; keeps_session = Option.is_some kept_home
+    ; resumed_session = None
     }
 ;;
 
@@ -676,9 +677,7 @@ let save_muse_session ~home session_id =
 
 let unnamed_muse_session = "01a20c17-4e5a-7d02-9b11-5a1f0c3d7e21"
 
-(* The claim a turn stored names the session its host resumes, so that one is
-   there after the start, and the others muse saved are not. *)
-let test_a_muse_turn_resumes_in_a_home_without_unnamed_sessions () =
+let test_muse_resume_cleanup ~saved () =
   let keeper_name = "muse-named" in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Eio_main.run (fun env ->
@@ -699,14 +698,17 @@ let test_a_muse_turn_resumes_in_a_home_without_unnamed_sessions () =
       in
       let first = turn () in
       let home = read_file (cwd_marker ^ ".home") in
-      let named = save_muse_session ~home first
-      and unnamed = save_muse_session ~home unnamed_muse_session in
+      let unnamed = save_muse_session ~home unnamed_muse_session in
+      let named = if saved then Some (save_muse_session ~home first) else None in
+      let index = Filename.concat home ".local/share/muse/session-index.db" in
+      Out_channel.with_open_bin index ignore;
       Unix.unlink (cwd_marker ^ ".events");
       check string "the next turn settles the same session" first (turn ());
       check bool "a new host resumed it" true
         (List.mem_assoc "session/resume" (events cwd_marker));
-      check bool "its folder stays" true (exists named);
-      check bool "the folder no binding names is gone" false (exists unnamed)))
+      Option.iter (fun path -> check bool "its folder stays" true (exists path)) named;
+      check bool "without the resume folder every session stays" (not saved) (exists unnamed);
+      check bool "the index follows the same decision" (not saved) (exists index)))
 ;;
 
 (* [f] gets the home of a Muse Code Keeper and what starts a pooled host in it,
@@ -1718,7 +1720,9 @@ let () =
            ] ]
      @ [ "a Muse Code home"
          , [ test_case "a turn resumes in a home without unnamed sessions" `Quick
-               test_a_muse_turn_resumes_in_a_home_without_unnamed_sessions
+               (test_muse_resume_cleanup ~saved:true)
+           ; test_case "a missing resume folder preserves the whole home" `Quick
+               (test_muse_resume_cleanup ~saved:false)
            ; test_case "a live host keeps its home" `Quick test_a_live_muse_host_keeps_its_home
            ; test_case "an unreadable binding keeps every session" `Quick
                test_an_unreadable_binding_keeps_every_muse_session

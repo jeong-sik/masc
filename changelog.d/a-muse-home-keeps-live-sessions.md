@@ -4,4 +4,4 @@
 
 ### Upgrade notes
 
-- The first Muse start of each Keeper after the upgrade removes its old Muse sessions. They cannot be restored. A session the Keeper can still resume stays.
+- Each new Muse host removes sessions no stored binding names. This includes an interrupted turn's session after a fresh start replaces its binding. These sessions cannot be restored. If the folder for the session to resume is missing, all sessions and their index stay in place.

@@ -336,8 +336,11 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   a Keeper resumes only one that its own session records name
   (`.masc/keepers/<Keeper>/official-client-runtime`). So before a new Muse host
   of a Keeper starts, MASC removes the other sessions from the Keeper's `HOME`,
-  with the index and the views muse makes from them. A record that cannot be
-  read leaves them all in place. Every run's skill catalog holds Muse's
+  with the index and the views Muse makes from them. If a record is unreadable
+  or the folder for this turn's resume is missing, all stay in place. A fresh
+  start can replace the record of an interrupted turn. Its session is then
+  removed unless another record still names it. The Keeper log reports how
+  many session folders were removed and kept. Every run's skill catalog holds Muse's
   bundled skills and its bundled plugins' skills; the operator's personal
   skills and installed plugins are not in that `HOME`. The host reports no
   per-turn token counts over ACP, only the

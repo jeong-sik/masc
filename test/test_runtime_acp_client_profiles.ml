@@ -1407,14 +1407,23 @@ let test_muse_home_keeps_only_the_named_sessions () =
        Out_channel.with_open_bin path ignore)
     (stays @ goes);
   let left files = List.filter (fun file -> Sys.file_exists (Filename.concat data file)) files in
-  let remove_unnamed ~named =
-    check (list (pair string string)) "nothing refuses to go" []
-      (Runtime_muse_home.remove_unnamed_sessions ~home ~named)
+  let cleanup ~named ~resumed_session =
+    Runtime_muse_home.remove_unnamed_sessions ~home ~named ~resumed_session
   in
-  remove_unnamed ~named:[ named; other; older ];
+  let expect_counts expected = function
+    | Runtime_muse_home.Cleaned { removed; kept; failures = [] } ->
+      check (pair int int) "removed and kept session folders" expected (removed, kept)
+    | Cleaned _ | Listing_failed _ | Resume_folder_missing -> fail "cleanup did not finish"
+  in
+  let missing = "01a2113e-b6c0-7f71-bab2-c29018711195" in
+  (match cleanup ~named:[ named; missing ] ~resumed_session:(Some missing) with
+   | Runtime_muse_home.Resume_folder_missing -> ()
+   | Listing_failed _ | Cleaned _ -> fail "another binding cannot prove the resume folder");
+  check (list string) "all folders and views stay" (stays @ goes) (left (stays @ goes));
+  expect_counts (0, 3) (cleanup ~named:[ named; other; older ] ~resumed_session:(Some named));
   check (list string) "with every session named, what muse made from them stays too" goes
     (left goes);
-  remove_unnamed ~named:[ named ];
+  expect_counts (2, 1) (cleanup ~named:[ named; missing ] ~resumed_session:None);
   check (list string) "the others go, and what muse made from the sessions" [] (left goes);
   check (list string) "the named one stays, and so does all that is no session" stays (left stays)
 ;;
@@ -1433,8 +1442,9 @@ let test_muse_sessions_behind_a_link_stay () =
        let link = Filename.concat home linked in
        Fs_compat.mkdir_p (Filename.dirname link);
        Unix.symlink (Filename.concat operator linked) link;
-       check (list (pair string string)) (linked ^ " is no failure") []
-         (Runtime_muse_home.remove_unnamed_sessions ~home ~named:[]);
+       (match Runtime_muse_home.remove_unnamed_sessions ~home ~named:[] ~resumed_session:None with
+        | Cleaned { removed = 0; kept = 0; failures = [] } -> ()
+        | Cleaned _ | Listing_failed _ | Resume_folder_missing -> failf "unexpected cleanup: %s" linked);
        check bool ("the session behind " ^ linked ^ " stays") true
          (Sys.file_exists (Filename.concat operator session)))
     [ ".local"; ".local/share/muse/sessions"; day; session ]

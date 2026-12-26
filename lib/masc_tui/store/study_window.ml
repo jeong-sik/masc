@@ -59,12 +59,19 @@ let changed (m, cmds) =
   let next, reads = refresh m in
   next, cmds @ reads
 
+let failure err =
+  let reason = Msg.http_error_summary err in
+  match err with
+  | Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403); _ } ->
+      Study_session.Access_changed reason
+  | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ -> Study_session.Read_failed reason
+
 let receive ~now ~generation result (m : Model.t) =
   let session = m.runtime.study_session in
   if not (active m) || generation <> session.request.generation || session.read = Idle then m, []
   else
     let next, cmds = apply m
-      (Study_session.receive ~generation (Result.map_error Msg.http_error_summary result) session) in
+      (Study_session.receive ~generation (Result.map_error failure result) session) in
     match result with
     | Ok _ -> next, cmds
     | Error err ->
@@ -72,15 +79,4 @@ let receive ~now ~generation result (m : Model.t) =
           Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "study")
             ~context:(Say.make ~ko:"풀이 기록 조회" ~en:"Study results") err next
         in
-        (* A worker can retire during an observation. A change during that
-           read, or a failed refresh of a visible grade, gets a fresh address.
-           A failed first load still waits for a notice or the user's retry. *)
-        match err with
-        | Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403); _ } -> next, notices
-        | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ ->
-            let was_showing = match session.page with
-              | Grades _ -> true
-              | Dormant | Loading | No_answers | Failed _ -> false
-            in
-            if was_showing || session.read = Changed then changed (next, notices)
-            else next, notices
+        next, notices @ cmds

@@ -3,6 +3,7 @@ open Masc_tui_protocol
 
 type section = Round | Review
 type read = Idle | Reading | Changed
+type failure = Read_failed of Say.t | Access_changed of Say.t
 type page = Dormant | Loading | No_answers | Grades of Wire_study.report | Failed of Say.t
 type t = {
   request : Wire_study.request;
@@ -25,8 +26,8 @@ let start query t =
 let open_sheet query t =
   start query { empty with request = t.request; page = Loading }
 
-(* Commits may arrive faster than the latest observation can be read. Remember
-   the notice and read once more after the outstanding request returns. *)
+(* A burst of notices during a read calls for one follow-up. A failed
+   snapshot must look up the same installation and answer again. *)
 let refresh t =
   match t.read with
   | Reading | Changed -> { t with read = Changed }, None
@@ -81,14 +82,16 @@ let turn_over t =
 let scroll_by ~max_scroll delta t =
   { t with scroll = Int.max 0 (Int.min max_scroll (Int.min t.scroll max_scroll + delta)) }
 
+let selection t =
+  match current t with Some p -> Some p.card.item_id | None -> t.item
+
 let show report t =
-  let previous = current t in
-  let item = Option.map (fun p -> p.card.item_id) previous in
+  let item = selection t in
   let fresh = { t with page = Grades report; item } in
   (* A new grade may remove the card on screen. Never show the answer of a
      replacement card just because its predecessor was turned over. *)
-  match previous, current fresh with
-  | Some before, Some after when String.equal before.card.item_id after.card.item_id ->
+  match item, current fresh with
+  | Some before, Some after when String.equal before after.card.item_id ->
       fresh
   | (Some _ | None), (Some _ | None) -> select None fresh
 
@@ -103,8 +106,15 @@ let receive ~generation result t =
           | Changed -> refresh next
           | Reading | Idle -> next, None
         in
+        let failed reason = { t with item = selection t; page = Failed reason } in
         (match result with
-         | Error reason -> { t with page = Failed reason }, None
+         | Error (Access_changed reason) -> failed reason, None
+         | Error (Read_failed reason) ->
+             (* If the visible worker retired, look it up once. A failure
+                during recovery or initial loading only follows a new notice. *)
+             (match t.page with
+              | Grades _ -> refresh (failed reason)
+              | Dormant | Loading | No_answers | Failed _ -> finish (failed reason))
          | Ok (Wire_study.Latest_answer (Some target)) ->
              let t, request = start (Wire_study.Snapshot target) { t with page = Loading } in
              { t with read }, Some request

@@ -25,15 +25,16 @@ let grade_changed m =
 let posted commands =
   List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands)
 
-let study_read commands =
-  List.find_map (function
+let study_reads commands =
+  List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_study request; _ } -> Some request
     | _ -> None) (Cmd.flatten commands)
 
 let request commands =
-  match study_read commands with
-  | None -> Alcotest.fail "missing study read"
-  | Some request -> request
+  match study_reads commands with
+  | [] -> Alcotest.fail "missing study read"
+  | [request] -> request
+  | _ :: _ :: _ -> Alcotest.fail "duplicate study reads"
 
 let shown model =
   Option.fold ~none:None
@@ -64,7 +65,7 @@ let with_ask m =
 let opened m =
   let model, commands = key (with_ask m) (Keymap.Input.Function 7) in
   Alcotest.(check bool) "opening does not answer or read the keys" true
-    (not (posted commands) && Option.is_none (study_read commands));
+    (not (posted commands) && study_reads commands = []);
   model
 
 let submitted () =
@@ -138,7 +139,7 @@ let test_answers_and_review () =
     (Study_window.active resolving && lookup.query = Resolve { declaration_id = "learning"; ask_id = "round" });
   let between_workers, commands = answer resolving lookup (Latest_answer None) in
   Alcotest.(check bool) "a recorded answer waits for the same installation without polling" true
-    (between_workers.runtime.study_session.page = Loading && Option.is_none (study_read commands));
+    (between_workers.runtime.study_session.page = Loading && study_reads commands = []);
   let active, reads = grade_changed between_workers in
   let retry = request reads in
   Alcotest.(check bool) "the next change looks up that exact answer" true (retry.query = lookup.query);
@@ -156,7 +157,7 @@ let test_answers_and_review () =
              | _ -> false);
   let changed, more = grade_changed waiting in
   Alcotest.(check bool) "updates during a read do not fork more reads" true
-    (Option.is_none (study_read more));
+    (study_reads more = []);
   let missed = { (card "missed" Incorrect) with
     rationale = Some "The answer omitted the second event.";
     explanation = Some "The ledger includes both events." } in
@@ -193,13 +194,13 @@ let test_answers_and_review () =
   let _, later = grade_changed closed in
   Alcotest.(check bool) "closing returns to Knowledge and stops reading grades" true
     (Option.is_none closed.nav.overlay && Nav.equal_workspace closed.nav.workspace Nav.Knowledge
-     && Option.is_none (study_read later))
+     && study_reads later = [])
 
 let test_history_and_failures () =
   let left, _ = key (submitted ()) Keymap.Input.Escape in
   let settled, reads = receipt left in
   Alcotest.(check bool) "late ACK does not take over the screen" true
-    (Option.is_none settled.nav.overlay && Option.is_none (study_read reads));
+    (Option.is_none settled.nav.overlay && study_reads reads = []);
   let latest, reads = key settled (Keymap.Input.Function 9) in
   let history = request reads in
   let target : Wire_study.target =
@@ -217,21 +218,58 @@ let test_history_and_failures () =
   Alcotest.(check bool) "a stale reply cannot replace a new read" true
     (Option.is_none (shown stale) && (request reads).generation <> pending.generation);
   let shown_again, reads = answer retrying (request reads) (Latest_answer (Some target)) in
-  let published, _ = answer shown_again (request reads) (Results (report [])) in
-  let changing, reads = grade_changed published in
-  let _, retry = receive changing (Msg.Reply_study
+  let first = card "first" Incorrect and selected = card "selected" Skipped in
+  let published, _ = answer shown_again (request reads) (Results (report [first; selected])) in
+  let review, _ = key published Keymap.Input.Tab in
+  let picked, _ = key review Keymap.Input.Right in
+  let changing, reads = grade_changed picked in
+  let changing, _ = grade_changed changing in
+  let finding, retry = receive changing (Msg.Reply_study
     { generation = (request reads).generation; result = Error (Msg.Decode_error "retired") }) in
   Alcotest.(check bool) "a retired worker during review triggers a fresh lookup without another POST"
     true (not (posted retry)
           && (request retry).query = Resolve { declaration_id = "learning"; ask_id = "round" });
+  let loading, reads = answer finding (request retry) (Latest_answer (Some target)) in
+  let restored, effects =
+    answer loading (request reads) (Results (report [first; card "new" Skipped; selected])) in
+  Alcotest.(check bool) "recovery keeps the selected review item without another refresh" true
+    (shown restored = Some "selected" && study_reads effects = []);
   let worker = session ~auth_session:Rbac.worker_session Nav.Work in
   let denied, cmds = key worker (Keymap.Input.Function 9) in
   Alcotest.(check bool) "only an operator can open study" true
-    (Option.is_none denied.nav.overlay && Option.is_none (study_read cmds)
+    (Option.is_none denied.nav.overlay && study_reads cmds = []
      && not (Rbac_policy.can_fetch_get worker.auth_session (Cmd.Get_study history)))
+
+let test_change_during_lookup () =
+  let check_query query =
+    let loading, reads = Study_window.show query (session Nav.Knowledge) in
+    let first = request reads in
+    let changed, _ = grade_changed loading in
+    let again, effects = grade_changed changed in
+    Alcotest.(check bool) "coalesce notices during a lookup" true (study_reads effects = []);
+    let reply model (req : Wire_study.request) result =
+      receive model (Msg.Reply_study { generation = req.generation; result })
+    in
+    let settle outcome =
+      let rereading, commands = reply again first outcome in
+      let second = request commands in
+      Alcotest.(check bool) "one new lookup keeps the same identity" true
+        (second.generation > first.generation && second.query = query && not (posted commands));
+      let settled, commands = reply rereading second outcome in
+      Alcotest.(check bool) "an unchanged empty or failed lookup does not poll" true
+        (settled.runtime.study_session.read = Idle && study_reads commands = [])
+    in
+    settle (Ok (Wire_study.Latest_answer None));
+    settle (Error (Msg.Decode_error "unavailable"));
+    let _, refused = reply again first (Error (Msg.Http_error { status = 403; body = ""; api_error = None })) in
+    Alcotest.(check bool) "a notice cannot retry a forbidden read" true (study_reads refused = [])
+  in
+  check_query Wire_study.Latest;
+  check_query (Wire_study.Resolve { declaration_id = "learning"; ask_id = "round" })
 
 let () =
   Alcotest.run "study"
     [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice];
       "result", [Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
+                 Alcotest.test_case "changes during empty and failed lookups" `Quick test_change_during_lookup;
                  Alcotest.test_case "history, late replies, retries and access" `Quick test_history_and_failures] ]

@@ -4,6 +4,7 @@ open Masc_tui_protocol
 
 type section = Round | Review
 type read = Idle | Reading | Changed
+type failure = Read_failed of Say.t | Access_changed of Say.t
 type page = Dormant | Loading | No_answers | Grades of Wire_study.report | Failed of Say.t
 type t = {
   request : Wire_study.request;
@@ -19,7 +20,9 @@ val empty : t
 val open_sheet : Wire_study.query -> t -> t * Wire_study.request
 val refresh : t -> t * Wire_study.request option
 val receive :
-  generation:int -> (Wire_study.reply, Say.t) result -> t -> t * Wire_study.request option
+  generation:int -> (Wire_study.reply, failure) result -> t -> t * Wire_study.request option
+  (** A change during a read is followed even when the lookup returns no
+      worker or fails. A change of access stops reads immediately. *)
 
 type position = { index : int; count : int; card : Wire_study.card }
 val current : t -> position option

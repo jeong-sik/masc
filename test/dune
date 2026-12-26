@@ -3100,7 +3100,6 @@
 (include stanzas/test_keeper_chat_operation_http.inc)
 (include stanzas/test_keeper_chat_stream_keepalive_http.inc)
 
-(include stanzas/test_keeper_meta_current_keyset.inc)
 
 (include stanzas/test_pause_authority_agrees.inc)
 

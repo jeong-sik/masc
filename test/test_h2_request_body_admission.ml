@@ -857,6 +857,13 @@ sources=[
   check (list string) "the unresolved consumer's name is withheld" [] (names "consumer" partial);
   let unresolved = response (read (inspect "reader")) in
   check bool "an operator can identify the unresolved declaration" false (complete unresolved);
+  let keeps_history json =
+    let open Yojson.Safe.Util in
+    member "items" json |> to_list |> List.exists (fun row ->
+      member "kind" row = `String "storage" && member "effect" row = `String "retained"
+      && member "name" row = `String "실행 기록과 로그") in
+  check bool "retained records belong to installations even if an input cannot be resolved" true
+    (keeps_history installed && keeps_history unresolved && not (keeps_history preview));
   check string "the requested installation owns this partial response" "reader"
     Yojson.Safe.Util.(member "installation_id" unresolved |> to_string);
   check (list string) "an unresolved declaration does not expose its inputs" [] (names "input" unresolved);

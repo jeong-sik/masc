@@ -207,8 +207,12 @@ let identity (d : Installation.declaration) =
   ["installation_id", `String d.id; "source_revision", `String d.source_revision;
    "desired_revision", `String d.revision]
 
+let installed d ~complete items =
+  json ~identity:(identity d) ~complete
+    (items @ [item Storage "실행 기록과 로그" ~change:Retained])
+
 let unresolved (d : Installation.declaration) =
-  json ~identity:(identity d) ~complete:false (package_items d.package)
+  installed d ~complete:false (package_items d.package)
 
 let installation ~(declaration : Installation.declaration) ~peers ~observation
     ~(patchbay : Patchbay_addon_impact.t) ~subscriptions ~schedules ~operator ~complete =
@@ -226,10 +230,9 @@ let installation ~(declaration : Installation.declaration) ~peers ~observation
   in
   let menu = item Screen d.package.title
       ~detail:("#/lanes/addons/" ^ Uri.pct_encode d.id) in
-  json ~identity:(identity d) ~complete:(complete && inputs_read && peers_read && patchbay.complete)
+  installed d ~complete:(complete && inputs_read && peers_read && patchbay.complete)
     ([menu] @ pages d.package observation @ inputs @ package_items d.package
      @ List.concat_map (webhook ~operator ~installation_id:d.id) d.webhooks
      @ ports patchbay.inputs patchbay.outputs
      @ List.map patch patchbay.references @ consumers
-     @ List.filter_map subscribed subscriptions @ List.map schedule schedules
-     @ [item Storage "실행 기록과 로그" ~change:Retained])
+     @ List.filter_map subscribed subscriptions @ List.map schedule schedules)

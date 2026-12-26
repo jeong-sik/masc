@@ -1140,7 +1140,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) "/api/v1/lane-addons/live" get_live
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_screen_path get_live_screen
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_sound_path get_live_sound
-  |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/asks" handle_asks
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/asks" handle_asks
   |> Server_route.post (Server_route.Tool_principal { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
        (fun state principal pat_binding request reqd ->
          handle_ask_answer ~principal ~pat_binding state request reqd)

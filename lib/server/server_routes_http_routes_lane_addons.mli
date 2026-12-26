@@ -108,9 +108,10 @@ val live_workspace_precondition :
 
 val asks_payload :
   config:Workspace.config -> access:Lane_addon_sources.access -> include_resolved:bool -> (Yojson.Safe.t, string) result
-(** [GET /api/v1/lane-addons/asks]: visible installations’ questions, by
-    declaration id and then in the order asked, with the Keeper question and
-    resolution wire form. Only open questions unless [include_resolved].
+(** [GET /api/v1/lane-addons/asks] requires [CanAdmin]. The operator's
+    questions are grouped by declaration id and ordered as asked, with the
+    Keeper question and resolution wire form. Only open questions unless
+    [include_resolved]. A live study worker supplies its result lane names.
     [keeper] is null, or the Keeper the package asks for: [{"name", "called"}],
     with the [detail] why the answer goes to the package alone when [called] is
     false. *)

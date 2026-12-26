@@ -25,6 +25,7 @@ let copy ~base_path number = ok (Microvm.copy_work_volume_name ~base_path ~keepe
 type service =
   | Up
   | Refuses_the_copy
+  | Loses_the_original
   | Stops_during_the_copy
   | Stopped
 
@@ -121,6 +122,9 @@ let run_helper machine argv =
   match machine.service with
   | Up -> Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
   | Refuses_the_copy -> Unix.WEXITED 1, "", "no space"
+  | Loses_the_original ->
+    machine.volumes <- [ target ];
+    Unix.WEXITED 1, "", "source disappeared"
   | Stops_during_the_copy | Stopped ->
     machine.service <- Stopped;
     Unix.WEXITED 1, "", "not running"
@@ -660,6 +664,34 @@ let test_a_copy_chosen_later_when_the_server_stops () =
   stopped (fun machine -> ignore (ok (choose_again machine) : string))
 ;;
 
+let test_a_failed_copy_has_one_question_when_its_source_disappears () =
+  with_copy_chosen_later (fun machine ~copy ->
+    let base_path = machine.base_path in
+    machine.service <- Loses_the_original;
+    run_jobs machine;
+    (* Check before the next boot, which withdraws stale questions. *)
+    Alcotest.(check int) "only the blocking decision was sent" 1
+      (Store.open_ask_count ~base_path ~keeper_name);
+    let pending = (open_ask machine).Ask.ask_id in
+    Alcotest.(check (list string)) "the missing original cannot be kept or copied"
+      [ "start_empty" ] (choices machine);
+    Alcotest.(check (option string)) "this decision still names the surviving copy"
+      (Some copy) (record machine).Record.copying_to;
+    machine.service <- Stopped;
+    refused "another listing failure" ~prefix:"microvm_volume_unknown" (boot machine);
+    Alcotest.(check int) "the outage did not add another question" 1
+      (Store.open_ask_count ~base_path ~keeper_name);
+    machine.service <- Up;
+    waits "the original is still absent" machine;
+    Alcotest.(check string) "the first question still owns the choice" pending
+      (open_ask machine).Ask.ask_id;
+    answer machine "start_empty" ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "leave" ] } ];
+    starts_on "the choice starts a new work volume" (own ~base_path) machine;
+    Alcotest.(check int) "the decision is settled" 0 (Store.open_ask_count ~base_path ~keeper_name);
+    Alcotest.(check (list string)) "the only copy remains" [ copy ] machine.volumes;
+    Alcotest.(check (list string)) "no automatic deletion" [] machine.deletions)
+;;
+
 (* After a restart of the host, the container service can be up later than the
    server. *)
 let test_a_copy_chosen_later_when_the_host_stops () =
@@ -878,6 +910,8 @@ let () =
         ; Alcotest.test_case "a copy that fails" `Quick test_a_copy_chosen_later_that_fails
         ; Alcotest.test_case "a copy when the server stops" `Quick
             test_a_copy_chosen_later_when_the_server_stops
+        ; Alcotest.test_case "a failed copy with a missing source has only the blocking question" `Quick
+            test_a_failed_copy_has_one_question_when_its_source_disappears
         ; Alcotest.test_case "a copy when the host stops" `Quick
             test_a_copy_chosen_later_when_the_host_stops
         ; Alcotest.test_case "an unavailable listing or a missing original keeps the copy" `Quick

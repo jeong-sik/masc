@@ -1,0 +1,35 @@
+/** A draft where it is small: one leaf of a bundle, or a sheet of its own. */
+
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
+import { html } from '../../lib/html'
+import type { Shot } from './design-answers'
+import type { Shelf } from './design-pictures'
+
+/** The words around it name the draft, so the picture has no name of its own. */
+export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | undefined; children?: ReactNode }) {
+  const picture = shot === undefined ? undefined : shelf.picture(shot.picture).value
+  return html`
+    <span
+      className="db-leaf" data-coming=${picture?.kind === 'coming' || undefined} data-sha=${shot?.picture}
+      style=${{ aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
+    >
+      ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}
+      ${picture?.kind === 'failed' && html`<span>${picture.say}</span>`}
+      ${children}
+    </span>`
+}
+
+/** Which of these pictures the person has come near to, by less than a screen. */
+export function useNear(table: RefObject<HTMLElement | null>, shas: readonly string[]): readonly string[] {
+  const [near, setNear] = useState<ReadonlySet<string>>(new Set())
+  const all = shas.join()
+  useEffect(() => {
+    const watcher = new IntersectionObserver((entries) => {
+      const come = entries.flatMap(({ isIntersecting, target }) => (isIntersecting && (target as HTMLElement).dataset.sha) || [])
+      if (come.length > 0) setNear(had => new Set([...had, ...come]))
+    }, { root: table.current, rootMargin: '100% 0px' })
+    for (const leaf of table.current?.querySelectorAll('[data-sha]') ?? []) watcher.observe(leaf)
+    return () => watcher.disconnect()
+  }, [table, all])
+  return shas.filter(sha => near.has(sha))
+}

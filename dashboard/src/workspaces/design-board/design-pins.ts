@@ -7,7 +7,7 @@ import { readPersistedValue } from '../../lib/persisted-ui-signal'
 import { Schema, type WireSchema } from '../../lib/wire-schema'
 import type { Pin, Word } from './design-answers'
 import type { Line } from './design-line'
-import type { DesignStore } from './design-store'
+import { troubleIn, type DesignStore } from './design-store'
 
 /** How far a word has come. Nothing says whether a `lost` one is there. */
 type Way =
@@ -112,7 +112,7 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     for (const word of words) turn(design, word, { kind: 'sending' })
     await store.readDesign(design)
     const known = store.design(design).peek()
-    const say = known.kind === 'failed' ? known.say : known.kind === 'known' ? known.trouble : undefined
+    const say = troubleIn(known)
     const there = new Set(known.kind === 'known' ? known.value.pins.map(keyOf) : [])
     for (const word of words) {
       if (there.has(keyOf(word))) drop(design, keyOf(word))

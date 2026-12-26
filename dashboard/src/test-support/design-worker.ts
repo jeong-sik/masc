@@ -1,4 +1,4 @@
-import type { Answer, Card, Draft, Facet, Pin, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Answer, Card, Draft, Facet, Pin, Release, Round, Shot } from '../workspaces/design-board/design-answers'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -10,6 +10,7 @@ export interface KeptDesign {
   readonly drafts: readonly Draft[]
   rounds: readonly Round[]
   pins?: readonly Pin[]
+  releases?: readonly Release[]
 }
 
 export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
@@ -105,8 +106,8 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
 
   const rounds = () => designs.flatMap(one => one.rounds)
   const open = (round: Round) => round.answer === null && round.withdrawn === null
-  const cardOf = ({ design, brief, owner, drafts }: KeptDesign): Card => ({
-    design, brief, owner, drafts: drafts.length, last: drafts[0]!, releases: [], at: drafts[0]!.at,
+  const cardOf = ({ design, brief, owner, drafts, releases = [] }: KeptDesign): Card => ({
+    design, brief, owner, drafts: drafts.length, last: drafts[0]!, releases: releases.map(({ version }) => version), at: drafts[0]!.at,
   })
   /** The worker reads what the host kept for it. */
   function hear() {
@@ -133,7 +134,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
           designs: designs.map(cardOf),
         }
       case 'design':
-        return { pins: [], ...designOf(action.design), lang: 'ko', readers: [], releases: [] }
+        return { pins: [], releases: [], ...designOf(action.design), lang: 'ko', readers: [] }
       case 'pin': {
         const one = designOf(action.design)
         const { draft, frame, x, y, say } = action as unknown as Pin

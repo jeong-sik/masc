@@ -11,6 +11,10 @@ export type Known<T> =
   | { readonly kind: 'known'; readonly value: T; readonly whole: boolean; readonly trouble?: string }
   | { readonly kind: 'failed'; readonly say: string }
 
+/** Why the latest reading failed. */
+export const troubleIn = (known: Known<unknown>): string | undefined =>
+  known.kind === 'failed' ? known.say : known.kind === 'known' ? known.trouble : undefined
+
 export interface Front {
   readonly waiting: readonly Round[]
   readonly cards: Readonly<Record<string, Card>>

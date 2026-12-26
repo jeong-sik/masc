@@ -2,17 +2,17 @@
 
 import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
-import { designBoardPath, designQuestionLink } from '../../routes/paths'
+import { designBoardPath, designQuestionLink, designStoryLink } from '../../routes/paths'
 import type { Facet, Round } from './design-answers'
 import type { Board } from './design-board'
 import { frameLike, framesOf, nameOf, picturesIn, shotOf } from './design-frames'
 import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
-import { forgetMarks, mark, marksOn, saysSomething, type Which } from './design-marks'
+import { forgetMarks, mark, marksOn, sayingOf, saysSomething, type Which } from './design-marks'
 import { DesignWord, usePinning } from './design-pinning'
 import { DesignStage, type Sheet } from './design-stage'
 import { useStand } from './design-stand'
-import { roundOf } from './design-store'
+import { roundOf, troubleIn } from './design-store'
 
 const same = (one: Which | null, other: Which) =>
   one?.kind === other.kind && (other.kind !== 'this' || (one.kind === 'this' && one.draft === other.draft))
@@ -58,7 +58,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
   const locked = handIn.kind === 'sending' || handIn.kind === 'closed'
   const foot = (index: number) => {
     const held = chosen === index
-    const words = single ? '이대로 좋습니다' : '이것'
+    const words = sayingOf('this', round)
     return html`
       ${held && html`<i className="db-band" aria-hidden="true" />`}
       ${open
@@ -69,18 +69,18 @@ function Question({ board, round }: { board: Board; round: Round }) {
           >${!single && html`<small>${nameOf(index)}</small>`}${words}</button>`
         : held && html`<span className="db-clip" data-shut="true">${!single && html`<small>${nameOf(index)}</small>`}${words}</span>`}`
   }
-  const all = (kind: 'alike' | 'none', words: string) => html`
+  const all = (kind: 'alike' | 'none') => html`
     <button
       type="button" className="db-key db-soft" aria-pressed=${which?.kind === kind} disabled=${locked}
       onClick=${() => answer({ kind })}
-    >${words}</button>`
+    >${sayingOf(kind, round)}</button>`
 
   const card = front.kind === 'known' ? front.value.cards[round.design] : undefined
   const next = front.kind === 'known' ? front.value.waiting.find(one => one.ask !== round.ask && counter.waits(one)) : undefined
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       <h1>${round.question}</h1>
-      ${card !== undefined && card.brief !== '' && html`<p>${card.brief}</p>`}
+      <p>${card?.brief} <a href=${`#${designStoryLink(installationId, round.design)}`}>${round.design} 내력</a></p>
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
@@ -108,8 +108,8 @@ function Question({ board, round }: { board: Board; round: Round }) {
         <${DesignAlone} stand=${stand} />
         ${open && html`
           <div className="db-others" role="group" aria-label="다른 답">
-            ${!single && all('alike', '비슷합니다')}
-            ${all('none', single ? '다시 그려 주세요' : '다 별로입니다')}
+            ${!single && all('alike')}
+            ${all('none')}
             <button type="button" className="db-key db-soft" aria-expanded=${hand !== 'folded'} onClick=${unfold}>
               ${hand !== 'folded' ? '접기' : saysSomething(marks) ? '맡기러 가기' : '말로 하기'}
             </button>
@@ -126,7 +126,7 @@ export function DesignChoose({ board, design, round: number }: { board: Board; d
   const round = roundOf(store, design, number)
   if (round !== undefined) return html`<${Question} key=${round.ask} board=${board} round=${round} />`
   const history = store.design(design).value
-  const trouble = history.kind === 'failed' ? history.say : history.kind === 'known' ? history.trouble : undefined
+  const trouble = troubleIn(history)
   const say = trouble ?? (history.kind === 'known' && history.whole ? '그런 물음이 없습니다.' : null)
   return html`
     <div className="db-alone">

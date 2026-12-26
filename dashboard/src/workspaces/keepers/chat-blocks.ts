@@ -998,6 +998,23 @@ export function findRecordedOperationReply(
 }
 
 /**
+ * Where the rows on screen begin among the rows just read, or -1 when rows are missing between the two. A chat with no
+ * recorded row on screen goes on from the first question there that the Keeper can have read.
+ */
+export function firstShownIndex(
+  read: readonly ChatTranscriptEntry[],
+  shown: readonly ChatTranscriptEntry[],
+): number {
+  const recorded = new Set(shown.filter((entry) => !isUnconfirmedEntry(entry)).map(({ id }) => id))
+  if (recorded.size > 0) return read.findIndex(({ id }) => recorded.has(id))
+  const asked = shown.find(({ role, deliveryState }) => role === 'user'
+    && (deliveryState === 'Delivered' || deliveryState === 'Confirming_delivery'))
+  return asked === undefined
+    ? 0
+    : read.findIndex((entry) => operationReceiptId(entry, 'accepted_user') === asked.operationId)
+}
+
+/**
  * Merges a refreshed latest history head page into the existing transcript
  * without relying on wall-clock `ts` comparisons (which scramble same-second
  * rows) and while preserving earlier paginated rows and active optimistic turns.
@@ -1021,21 +1038,16 @@ export function mergeLatestHistoryPage(
   if (incoming.length === 0) {
     return prev.filter((entry) => isUnconfirmedEntry(entry) && !isRetiredObserverReply(entry))
   }
-  // Keep the open stream's bubbles at their committed positions so incoming
-  // history cannot reorder them or replace entries that still receive deltas.
+  // The open stream still writes in its reply, so the reply stays as it is
+  // drawn and stands where the history has it. The question is whole once it
+  // is stored: its row takes the place of the one drawn when it was sent.
   let stored = incoming
   if (streaming !== null) {
-    const localEntries = prev.filter((entry) => entry.operationId === streaming.operationId
-      && entry.deliveryProvenance === undefined)
-    const localUser = localEntries.find((entry) => entry.role === 'user')
-    const localReply = localEntries.find((entry) => entry.role === 'assistant')
+    const localReply = prev.find((entry) => entry.role === 'assistant'
+      && entry.operationId === streaming.operationId && entry.deliveryProvenance === undefined)
     const settledFor = (id: string) => incoming.find((entry) => endedOperationId(entry) === id)
     const replyReceipt = settledFor(streaming.operationId) ?? settledFor(streaming.executionId)
-    stored = incoming.map((entry) => {
-      if (entry === replyReceipt && localReply) return localReply
-      if (localUser && operationReceiptId(entry, 'accepted_user') === streaming.operationId) return localUser
-      return entry
-    })
+    if (localReply) stored = incoming.map((entry) => entry === replyReceipt ? localReply : entry)
   }
   const loadedIds = new Set(incoming.map((row) => row.id))
   const accepted = new Set<string>()
@@ -1083,7 +1095,7 @@ export function mergeLatestHistoryPage(
     return dedupeHistoryToolRows([...earlier, ...stored, ...trailing])
   }
 
-  // No ID overlap (e.g. initial load or >1 page burst): keep persisted rows ahead
+  // No ID overlap (the first page, or a conversation that began anew): keep persisted rows ahead
   // of the new head page and keep in-flight/failed optimistic entries trailing.
   const earlier = prev.filter((m) => keep(m) && !isUnconfirmedEntry(m))
   const trailing = prev.filter((m) => keep(m) && isUnconfirmedEntry(m)).map(withoutStoredWords)

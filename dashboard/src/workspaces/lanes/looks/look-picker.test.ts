@@ -6,7 +6,9 @@ import { h } from '../../../lib/html'
 import type { LookId } from './catalogue'
 
 const NAMES = ['one', 'two', 'three', 'four', 'five', 'six']
-vi.mock('../../../lib/user-prefs', async (real) => ({ ...await real<object>(), LANES_LOOK_PREFS: ['list', ...NAMES] }))
+vi.mock('../../../lib/user-prefs', async (real) => ({
+  ...await real<object>(), LANES_LOOK_PREFS: ['list', ...NAMES], DEFAULT_LANES_LOOK: 'four',
+}))
 vi.mock('./catalogue', () => ({
   LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
 }))
@@ -32,6 +34,7 @@ describe('LookPicker', () => {
   it('wears each look that is pressed and stays open, until a press elsewhere', () => {
     render(h(Bar, {}))
     press(bar())
+    expect(wore).toHaveBeenCalledWith('four')
     expect(isOpen()).toBe(false)
     press(bar())
     press(tile('three'))

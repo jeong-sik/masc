@@ -552,71 +552,82 @@ let test_revision_projection_holds_manifest_lock () =
     | Ok parsed -> parsed
     | Error result -> fail (Keeper_types_profile.tool_result_body result)
   in
-  let initial =
+  let module Config = Keeper_turn_up_config_persistence in
+  let manifest_path, initial =
     match
-      Keeper_turn_up_config_persistence.persist
+      Config.persist
         ~expected_revision:missing_config_revision
         ~config:ctx.config
         ~parsed:(parse "initial")
         ~meta
         ()
     with
-    | Ok _ -> current_revision_exn ctx.config name
-    | Error error ->
-      fail (Keeper_turn_up_config_persistence.error_to_string error)
+    | Ok receipt -> receipt.value.path, current_revision_exn ctx.config name
+    | Error error -> fail (Config.error_to_string error)
   in
-  let writer_started, resolve_writer_started = Eio.Promise.create () in
-  let writer_done, resolve_writer_done = Eio.Promise.create () in
-  let runtime_reader_started, resolve_runtime_reader_started = Eio.Promise.create () in
-  let runtime_reader_done, resolve_runtime_reader_done = Eio.Promise.create () in
-  let runtime_path =
-    Config_dir_resolver.runtime_toml_path_for_base_path
-      ~base_path:ctx.config.base_path
+  let runtime_config_path =
+    Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:ctx.config.base_path
   in
-  let projected =
-    Keeper_turn_up_config_persistence.with_current_config_revision
-      ~config:ctx.config
-      ~keeper_name:name
-      (fun revision ->
-        Eio.Fiber.fork ~sw:ctx.sw (fun () ->
-          Eio.Promise.resolve resolve_writer_started ();
-          let result =
-            Keeper_turn_up_config_persistence.persist
-              ~expected_revision:revision
-              ~config:ctx.config
-              ~parsed:(parse "writer")
-              ~meta:{ meta with instructions = "writer" }
-              ()
-          in
-          Eio.Promise.resolve resolve_writer_done result);
-        Eio.Fiber.fork ~sw:ctx.sw (fun () ->
-          Eio.Promise.resolve resolve_runtime_reader_started ();
-          let result =
-            Runtime_keeper_assignment.observe_keeper_assignment ~runtime_config_path:runtime_path
-              ~keeper_name:name ()
-          in
-          Eio.Promise.resolve resolve_runtime_reader_done result);
-        Eio.Promise.await writer_started;
-        Eio.Promise.await runtime_reader_started;
-        Eio.Fiber.yield ();
-        check bool "writer is fenced during projection" true
-          (Option.is_none (Eio.Promise.peek writer_done));
-        check bool "runtime projection is fenced during paired GET" true
-          (Option.is_none (Eio.Promise.peek runtime_reader_done));
-        revision)
+  let parsed = parse "writer" in
+  let initial_text = Fs_compat.load_file manifest_path in
+  (* Resolving the path can suspend before a contender joins the lock.
+     A started fiber alone does not establish that the two operations met. *)
+  let await_contender path operation =
+    let lock_path = File_lock_eio.lock_file_path path in
+    let participants () = File_lock_eio.For_testing.holders_and_waiters ~lock_path in
+    let owner_and_waiter = 2 in
+    while not (Eio.Promise.is_resolved operation) && participants () < owner_and_waiter do
+      Eio.Fiber.yield ()
+    done;
+    check int (Filename.basename path ^ " has an owner and a waiter")
+      owner_and_waiter (participants ())
   in
-  (match projected with
-   | Ok { value; _ } ->
-     check bool "projection observed initial revision" true (value = initial)
-   | Error error -> fail error);
-  (match Eio.Promise.await writer_done with
-   | Ok _ -> ()
-   | Error error ->
-     fail (Keeper_turn_up_config_persistence.error_to_string error))
-  ;
-  (match Eio.Promise.await runtime_reader_done with
-   | Ok _ -> ()
-   | Error error -> fail error)
+  let lock_timeout_s = 5. in
+  Eio.Time.with_timeout_exn ctx.clock lock_timeout_s @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  (* The revision reader takes the runtime lock for the assignment read.
+     Its projection runs while it still owns the manifest lock. *)
+  let project revision =
+    let writer = Eio.Fiber.fork_promise ~sw (fun () ->
+      Config.persist ~expected_revision:revision ~config:ctx.config ~parsed
+        ~meta:{ meta with instructions = "writer" } ())
+    in
+    await_contender manifest_path writer;
+    check string "the pending writer has not replaced the manifest" initial_text
+      (Fs_compat.load_file manifest_path);
+    revision, writer
+  in
+  let reader =
+    match Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
+      let reader = Eio.Fiber.fork_promise ~sw (fun () ->
+        Config.with_current_config_revision ~config:ctx.config ~keeper_name:name project)
+      in
+      await_contender runtime_config_path reader;
+      check bool "the paired read waits for the runtime assignment" false
+        (Eio.Promise.is_resolved reader);
+      Ok reader)
+    with
+    | Ok reader -> reader
+    | Error error -> fail error
+  in
+  let revision, writer =
+    match Eio.Promise.await_exn reader with
+    | Ok receipt -> receipt.value
+    | Error error -> fail error
+  in
+  check bool "projection observed initial revision" true (revision = initial);
+  match Eio.Promise.await_exn writer with
+  | Error error -> fail (Config.error_to_string error)
+  | Ok receipt ->
+    let reread = current_revision_exn ctx.config name in
+    check bool "writer committed a new revision after projection" true
+      (reread.manifest <> initial.manifest && reread.manifest = receipt.value.revision);
+    (match Keeper_types_profile.declared_profile_of_content ~path:manifest_path
+             (Fs_compat.load_file manifest_path) with
+     | Ok profile ->
+       check (option string) "the saved declaration has the waiting writer's instructions"
+         (Some "writer") profile.instructions
+     | Error error -> fail error.detail)
 ;;
 
 let test_release_failure_preserves_committed_receipt () =

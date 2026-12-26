@@ -152,11 +152,12 @@ jobs:
     timeout-minutes: 9
     permissions:
       contents: read
-      # Look up an earlier test job only when this diff selects suites.
+      # Look up earlier jobs only when this diff selects optional tests.
       actions: read
     outputs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
+      dashboard_elsewhere: ${{ steps.select.outcome == 'success' && steps.select.outputs.dashboard_elsewhere == 'true' }}
       rocq: ${{ steps.filter.outputs.rocq }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
@@ -391,7 +392,7 @@ jobs:
       # Suite selection and execution are optional. Leave the required
       # checks independent of selection errors, including checkout failure
       # when the radio tests did not need the source tree.
-      - name: Select Dune suites from the same paths as the required checks
+      - name: Select Dune suites and check for duplicate optional tests
         id: select
         if: steps.filter.outputs.suite_since != '' && steps.source.outcome == 'success'
         continue-on-error: true
@@ -400,6 +401,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ steps.filter.outputs.suite_since }}
+          DASHBOARD_SINCE: ${{ steps.filter.outputs.dashboard_since }}
         shell: bash
         run: |
           set -euo pipefail
@@ -407,15 +409,20 @@ jobs:
           # A restack can start two runs for one head. Reuse only an active
           # or successful test job for the same merge commit and diff base.
           # A rerun always selects its own tests.
-          if [ -n "$suites" ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ] && { [ -n "$suites" ] || [ -n "$DASHBOARD_SINCE" ]; }; then
             runs="$RUNNER_TEMP/runs-of-this-head.json"
             if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" > "$runs" \
-              && first="$(python3 scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
-                --repo "$GITHUB_REPOSITORY" --since "$SINCE" < "$runs")"; then
-              if [ -n "$first" ]; then
-                echo "::notice title=OCaml suites run in another run::$first tests the same merge commit $GITHUB_SHA"
-                printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$first" >> "$GITHUB_STEP_SUMMARY"
+              && coverage="$(python3 -I scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" < "$runs")"; then
+              ocaml="$(jq -r '.ocaml // ""' <<< "$coverage")"
+              dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
+              if [ -n "$ocaml" ] && [ -n "$suites" ]; then
+                printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$ocaml" >> "$GITHUB_STEP_SUMMARY"
                 suites=""
+              fi
+              if [ -n "$dashboard" ] && [ "$DASHBOARD_SINCE" = "$SINCE" ]; then
+                printf 'The dashboard checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$dashboard" >> "$GITHUB_STEP_SUMMARY"
+                echo "dashboard_elsewhere=true" >> "$GITHUB_OUTPUT"
               fi
             else
               echo "::warning::could not tell whether another run tests this merge commit; testing it here"
@@ -673,8 +680,11 @@ jobs:
           fi
 
   dashboard:
+    # The merge sweep reads the newest check of each name. A skipped copy
+    # must leave the original dashboard result visible if it later fails.
+    name: ${{ needs.changes.outputs.dashboard_elsewhere == 'true' && 'dashboard (duplicate)' || 'dashboard' }}
     needs: [changes]
-    if: needs.changes.outputs.dashboard_since != ''
+    if: needs.changes.outputs.dashboard_since != '' && needs.changes.outputs.dashboard_elsewhere != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

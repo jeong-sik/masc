@@ -34,7 +34,9 @@ val reopen_typed :
   base_path:string -> keeper_name:string -> call_id:string ->
   (t, read_error) result
 (** Typed variant of {!reopen} preserving observer unavailability vs. invalid
-    identifier classification. *)
+    identifier classification. [keeper_name] is the name the run had, a file
+    name in every case: a journal stays readable when no Keeper can have that
+    name any more. *)
 
 val reopen : base_path:string -> keeper_name:string -> call_id:string ->
   (t, string) result

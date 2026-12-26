@@ -229,9 +229,15 @@ let no_passages =
    the passage record names each with ({!Patchbay_keeper_delivery.cable_event_id}).
    Only a row some passage line names is counted, and a schedule no cable
    wakes for has no such line. A row stays in the queue until the turn that
-   took it ends, so the running turn's rows are among them. *)
+   took it ends, so the running turn's rows are among them. An old line may
+   name a Keeper that can no longer exist, and such a Keeper has no queue. *)
 let pending_patchbay_rows ~base_path keeper_name =
-  match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+  match
+    match Keeper_id.Keeper_name.of_string keeper_name with
+    | Ok (_ : Keeper_id.Keeper_name.t) ->
+        Keeper_registry_event_queue.snapshot_result ~base_path keeper_name
+    | Error (_ : string) -> Ok Keeper_event_queue.empty
+  with
   | Error _ as error -> error
   | Ok queue ->
       let turn =

@@ -10,11 +10,13 @@ val registry_dirname : string
 type access = Read | Read_write
 val access_name : access -> string
 
-type grant =
-  { keeper : Keeper_id.Keeper_name.t
+type 'keeper granted =
+  { keeper : 'keeper
   ; uid : Keeper_id.Uid.t
   ; access : access
   }
+
+type grant = Keeper_id.Keeper_name.t granted
 
 (** An operator-owned installation and the digest of its effective worker
     inputs. The host supplies both from the applied declaration. *)
@@ -39,6 +41,10 @@ type folder = private
   ; path : string
   ; backend : backend
   ; grants : grant list
+  ; refused_grants : string granted list
+      (** Stored for a name that {!Keeper_id.Keeper_name} refuses. No Keeper
+          can have that name, so they let nobody in. The operator sees them
+          and can revoke them. *)
   ; lane_grants : lane_grant list
   }
 
@@ -166,17 +172,21 @@ val candidates :
   ((Keeper_id.Keeper_name.t * string) list, error) result
 
 type change =
-  | Grant of { access : access; keeper_revision : string }
-  | Revoke
+  | Grant of
+      { keeper : Keeper_id.Keeper_name.t
+      ; access : access
+      ; keeper_revision : string
+      }
+  | Revoke of string  (** The Keeper's name as the registration holds it. *)
 
 (** Change a single name under the same writer lock as [set] and [remove].
     A grant requires a matching physical directory and current Keeper.
-    A stale grant can be revoked even if the folder or Keeper has gone.
+    A stale grant can be revoked even if the folder or Keeper has gone, and
+    one of [refused_grants] too.
     An existing name cannot be rebound to a new Keeper by changing access. *)
 val change_grant :
   base_path:string -> name:string -> expected_revision:string ->
-  reads_keeper:(string -> bool) -> keeper:Keeper_id.Keeper_name.t ->
-  change -> (unit, error) result
+  reads_keeper:(string -> bool) -> change -> (unit, error) result
 
 type lane_change = Allow_lane of lane_grant | Revoke_lane of string
 
@@ -199,6 +209,7 @@ type inspection = private
   ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
+  ; refused_grants : string granted list
   ; lane_grants : lane_grant list
   }
 

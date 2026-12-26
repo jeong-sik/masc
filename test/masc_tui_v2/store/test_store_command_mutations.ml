@@ -151,6 +151,18 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       Alcotest.(check (option string)) "Target_keeper_create patch carries keeper_name"
         (Some "alpha-2") req.keeper_name
   | Error err -> Alcotest.fail ("Expected Target_keeper_create patch Ok: " ^ err));
+  let name_kept_after_typing text =
+    let typed =
+      String.fold_left
+        (fun m ch -> fst (step m (char_key (String.make 1 ch))))
+        m_nk0 text
+    in
+    (fst (step typed (key Keymap.Input.Enter))).config.new_keeper_name
+  in
+  Alcotest.(check string) "a name the server refuses is not kept" ""
+    (name_kept_after_typing "Scout");
+  Alcotest.(check string) "a name the server takes is kept" "release.bot"
+    (name_kept_after_typing "release.bot");
 
   (* 2. P0-3 & P0-4: Work Goal/Task/Verification modals & wired Cmds *)
   let ver1 : Wire_verification.verification_request =

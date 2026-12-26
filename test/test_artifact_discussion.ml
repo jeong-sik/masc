@@ -156,8 +156,64 @@ let test_lifecycle_idempotency_and_json () =
      | _ -> Alcotest.fail "thread json must be object")
   | [] | _ :: _ :: _ -> Alcotest.fail "expected exactly 1 thread"
 
+(* A mention and its receipt hold the name a Keeper had. The rule for those
+   names has refused more of them since. *)
+let test_a_mention_of_a_refused_name_closes_no_discussion () =
+  let refused = "docker" in
+  let text value = `Assoc [ "kind", `String "text"; "text", `String value ] in
+  let mention name = `Assoc [ "kind", `String "mention"; "keeper", `String name ] in
+  let receipt name request_id =
+    `Assoc [ "keeper", `String name; "request_id", `String request_id ]
+  in
+  let request =
+    `Assoc
+      [ "id", `String (Random_id.uuid_v7 ())
+      ; ( "command"
+        , `Assoc
+            [ "kind", `String "comment"
+            ; ( "anchor"
+              , `Assoc
+                  [ "block", `String Draft_block.Block_id.(to_string (fresh ()))
+                  ; "quote", `String "old"
+                  ; "prefix", `String ""
+                  ; "suffix", `String ""
+                  ] )
+            ; ( "body"
+              , `List
+                  [ text "Ask "; mention "alice"; text " or "; mention refused; text "." ] )
+            ] )
+      ]
+  in
+  let stored =
+    `Assoc
+      [ "event_kind", `String "command"
+      ; "request", request
+      ; "actor", `String "operator"
+      ; "at", `String "2026-12-01T00:00:00Z"
+      ; "mentions", `List [ receipt "alice" "req-1"; receipt refused "req-2" ]
+      ]
+  in
+  (match Discussion.event_of_json stored |> require with
+   | Discussion.Command
+       { request = { Discussion.command = Discussion.Comment { body; _ }; _ }; mentions; _ } ->
+     Alcotest.(check string) "the comment keeps its words" "Ask @alice or @docker."
+       (Draft_block.inline_to_string body);
+     Alcotest.(check (list string)) "a Keeper that can exist keeps its receipt" [ "alice" ]
+       (List.map
+          (fun (m : Discussion.mention_receipt) -> Keeper_id.Keeper_name.to_string m.keeper)
+          mentions)
+   | Discussion.Command _ | Discussion.Answered _ ->
+     Alcotest.fail "expected the stored comment");
+  Alcotest.(check bool) "an author who names it is told" true
+    (Result.is_error
+       (Discussion.request_of_author_json ~is_keeper:(fun _ -> true) request))
+
 let () =
   Alcotest.run "artifact_discussion"
     [ "anchors", [ Alcotest.test_case "utf16 & disambiguation" `Quick test_anchor_resolution_and_utf16 ]
-    ; "lifecycle", [ Alcotest.test_case "idempotency & roundtrip" `Quick test_lifecycle_idempotency_and_json ]
+    ; ( "lifecycle"
+      , [ Alcotest.test_case "idempotency & roundtrip" `Quick test_lifecycle_idempotency_and_json
+        ; Alcotest.test_case "a mention of a refused name closes no discussion" `Quick
+            test_a_mention_of_a_refused_name_closes_no_discussion
+        ] )
     ]

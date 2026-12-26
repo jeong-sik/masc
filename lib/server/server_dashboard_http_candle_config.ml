@@ -508,6 +508,8 @@ let parse_target_json fields =
        (match List.assoc_opt "keeper_name" fields with
         | Some (`String name) when Keeper_config.validate_name (String.trim name) ->
           Ok (Target_keeper_create, Some (String.trim name))
+        | Some (`String name) ->
+          Error ("keeper_name", Keeper_config.invalid_name_error (String.trim name))
         | _ ->
           Error
             ( "keeper_name"

@@ -21,30 +21,10 @@ let conversation_read_path ~keeper_id ?conversation_id () =
 let conversation_delete_path ~conversation_id =
   conversation_path ^ "/" ^ percent_encode (String.trim conversation_id)
 
-let max_keeper_id_length = 128
 let max_authz_id_length = 255
 let max_message_bytes = 4096
 (* Server vendor conversation purge uses vendor_timeout_s = 60.0; give headroom. *)
 let delete_timeout_sec = 70.0
-
-(* Reserved root store directory names rejected by [Common.is_keepers_root_store_dirname]. *)
-let reserved_keeper_store_dirnames =
-  [ "tool_usage"; ".shutdown-operations"; ".configuration-removals" ]
-
-let is_portable_keeper_char = function
-  | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '-' -> true
-  | _ -> false
-
-let has_ascii_uppercase s =
-  let len = String.length s in
-  let rec loop i =
-    if i >= len then false
-    else
-      match s.[i] with
-      | 'A' .. 'Z' -> true
-      | _ -> loop (i + 1)
-  in
-  loop 0
 
 let is_authz_id_char = function
   | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | ':' | '-' -> true
@@ -58,30 +38,6 @@ let all_chars_satisfy pred s =
     else false
   in
   loop 0
-
-let validate_keeper_id raw =
-  let trimmed = String.trim raw in
-  let len = String.length trimmed in
-  if len = 0 then Error "Keeper ID is required"
-  else if String.equal trimmed "." || String.equal trimmed ".." then
-    Error "Keeper ID cannot be reserved path segment '.' or '..'"
-  else if len > max_keeper_id_length then
-    Error
-      (Printf.sprintf "Keeper ID length %d exceeds maximum %d bytes" len
-         max_keeper_id_length)
-  else if has_ascii_uppercase trimmed then
-    Error "Keeper ID must be lowercase (only [a-z0-9._-])"
-  else if not (all_chars_satisfy is_portable_keeper_char trimmed) then
-    Error "Keeper ID may only contain [a-z0-9._-]"
-  else if
-    List.exists
-      (String.equal trimmed)
-      reserved_keeper_store_dirnames
-  then
-    Error
-      (Printf.sprintf "Keeper ID %S is a reserved runtime store directory name"
-         trimmed)
-  else Ok trimmed
 
 let validate_authz_id ~field raw =
   let trimmed = String.trim raw in

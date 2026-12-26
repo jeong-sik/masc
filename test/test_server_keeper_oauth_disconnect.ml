@@ -256,6 +256,38 @@ let test_an_unknown_keeper_or_provider_is_refused () =
   check bool "with a reason" true (member answer "error" <> None)
 ;;
 
+(* The secrets every Keeper reads lie beside the folders of the Keepers, in one
+   whose name no Keeper can have. *)
+let test_the_shared_secrets_are_no_keepers_login () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
+  let module Secrets = Masc.Keeper_secret_projection in
+  let provider = provider_or_fail "slack" in
+  let places = Keeper_oauth_provider.places provider ~account:Keeper_oauth_account.default in
+  let token = places.Keeper_oauth_provider.token_env in
+  (match
+     Secrets.set_env_entry ~base_path ~keeper_name:keeper ~scope:Secrets.Shared_secret
+       ~name:token ~value:"a-shared-token"
+   with
+   | Ok () -> ()
+   | Error message -> Alcotest.failf "seeding the shared token failed: %s" message);
+  let status, _ =
+    dispatch_json ~router ~headers
+      ~path:"/api/v1/keepers/oauth/disconnect"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ "keeper", `String (Filename.basename (Secrets.shared_secret_root ~base_path))
+             ; "provider", `String provider.Keeper_oauth_provider.id
+             ]))
+      ()
+  in
+  check int "a bad request" 400 status;
+  check bool "the shared token is still filed" true
+    (Secrets.env_entry_in_scope ~base_path ~keeper_name:keeper ~scope:Secrets.Shared_secret token
+     = Ok (Some "a-shared-token"))
+;;
+
 (* A choice that is not a yes or a no stops the request before anything is
    deleted: read as "no" it would keep a token alive at the service that the
    operator asked to have revoked. *)
@@ -2235,6 +2267,8 @@ let () =
             `Quick test_the_route_removes_the_token_the_catalog_and_writes_a_receipt;
           Alcotest.test_case "an undeclared provider is refused" `Quick
             test_an_unknown_keeper_or_provider_is_refused;
+          Alcotest.test_case "the shared secrets are no Keeper's login" `Quick
+            test_the_shared_secrets_are_no_keepers_login;
           Alcotest.test_case "a malformed revoke choice deletes nothing" `Quick
             test_a_malformed_revoke_choice_deletes_nothing;
           Alcotest.test_case "the route hands over the revoke choice" `Quick

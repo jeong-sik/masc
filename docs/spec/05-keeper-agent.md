@@ -435,7 +435,7 @@ Keeper는 idle 상태에서 주기적으로 자발적 행동을 생성한다.
 
 ### INV-KEEPER-001: keeper_meta.name 유효성
 
-`validate_name`이 공유 portable-name 계약(`[A-Za-z0-9._-]+`, 경로 예약값 `.`/`..` 제외)으로 이름을 검증한다. 빈 문자열, 예약값 또는 특수문자 포함 시 `meta_of_json`이 `Error`를 반환한다.
+이름 규칙은 `Keeper_id.Keeper_name.of_string` 하나다. 이름은 소문자·숫자·`.`·`_`·`-`로 쓴다. Task와 Board가 받는 id여야 하므로 64바이트를 넘거나 `.`으로 시작하면 거절한다. `docker`·`base`처럼 Keeper 폴더 옆에 있는 다른 폴더의 이름과 다른 Keeper의 파일로 읽히는 이름도 거절한다. 거절된 이름이면 `meta_of_json`이 `Error`를 반환한다.
 
 ### INV-KEEPER-002: trace_id 유일성
 

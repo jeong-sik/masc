@@ -2768,6 +2768,50 @@ let test_container_removal_reclaims_anonymous_volumes () =
     tail
 ;;
 
+(* Leaving the name out is how a caller asks for every Keeper's containers. A
+   name sent empty names no Keeper, and docker is asked for none. *)
+let test_an_empty_name_stops_no_container () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let log_path = Filename.concat base "docker.log" in
+  with_fake_docker
+    (Printf.sprintf "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %s\n" (Filename.quote log_path))
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Process_eio.init
+    ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
+    ~proc_mgr:(Eio.Stdenv.process_mgr env)
+    ~clock:(Eio.Stdenv.clock env);
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  let ctx : _ Masc.Keeper_tool_surface.context =
+    { config = Workspace.default_config base
+    ; agent_name = "test-agent"
+    ; sw
+    ; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None
+    ; net = None
+    ; publication_recovery_provider =
+        Masc_test_deps.non_runtime_publication_recovery_provider
+    }
+  in
+  let stops fields =
+    match
+      Masc.Keeper_tool_surface.dispatch
+        ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn ctx
+        ~name:"masc_keeper_sandbox_stop"
+        ~args:(`Assoc (("timeout_sec", `Float 5.0) :: fields))
+    with
+    | Some result -> Tool_result.is_success result
+    | None -> Alcotest.fail "masc_keeper_sandbox_stop is not dispatched"
+  in
+  Alcotest.(check bool) "an empty name is refused" false (stops [ "name", `String "" ]);
+  Alcotest.(check bool) "docker was not asked" false (Sys.file_exists log_path);
+  Alcotest.(check bool) "a call without a name is for every Keeper" true (stops []);
+  Alcotest.(check bool) "docker was asked" true (Sys.file_exists log_path)
+;;
+
 let () =
   Alcotest.run "Keeper_sandbox_docker_route"
     [
@@ -2870,6 +2914,9 @@ let () =
           Alcotest.test_case
             "docker command skips empty PATH segment"
             `Quick test_docker_command_skips_empty_path_segment;
+          Alcotest.test_case
+            "an empty Keeper name stops no container"
+            `Quick test_an_empty_name_stops_no_container;
           Alcotest.test_case
             "guard refuses the real daemon without a fake"
             `Quick test_guard_refuses_the_real_daemon_without_a_fake;

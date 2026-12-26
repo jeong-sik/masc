@@ -113,12 +113,13 @@ val run
 
 (** {1 For the routes of a conversation}
 
-    {!Server_preview_keeper_conversation} answers a Keeper name that is no
-    Keeper name, a Keeper that is not the person's, a Keeper with no Runtime,
+    {!Server_preview_keeper_conversation} answers a Keeper name that is no id
+    of the log, a Keeper that is not the person's, a Keeper with no Runtime,
     and a failure of the record in the words of the turn. *)
 
-(** The Keeper id of a Keeper name ({!Auth_preview_keeper.keeper_id_of}). A
-    name that is no Keeper name is an [Invalid_request]. *)
+(** The id of the log for the name of a person's Keeper
+    ({!Auth_preview_keeper.keeper_id_of}). A text that is no id is an
+    [Invalid_request]. *)
 val keeper_id_of : string -> (Authz_types.Keeper_id.t, Server_preview_keeper_error.t) result
 
 (** The Runtime the person gave their Keeper, [None] when they gave it none,

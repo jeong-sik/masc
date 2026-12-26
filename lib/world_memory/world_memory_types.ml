@@ -186,11 +186,11 @@ let provenance_of_json = function
 ;;
 
 type scope =
-  | Private of Keeper_id.Keeper_name.t
+  | Private of string
   | Shared of string
 
 let scope_to_string = function
-  | Private keeper_name -> "keeper:" ^ Keeper_id.Keeper_name.to_string keeper_name
+  | Private owner -> "keeper:" ^ owner
   | Shared scope -> scope
 
 type world_fact =
@@ -242,10 +242,10 @@ let has_disallowed_claim_control_char s =
 
 (* The one scope decoder. A [keeper:]/[private:] prefix (case-insensitive,
    after trimming) names a Keeper-private scope and the remainder must be
-   a valid Keeper name -- anything else is refused rather than judged by
-   prefix spellings at each reader. Every other non-empty bounded scope
-   is workspace-shared. *)
-let scope_of_string raw =
+   an owner that [is_owner] takes -- anything else is refused rather than
+   judged by prefix spellings at each reader. Every other non-empty bounded
+   scope is workspace-shared. *)
+let decode_scope ~is_owner raw =
   if has_any_control_char raw
   then Error "world memory scope must not contain control characters or newlines"
   else (
@@ -269,15 +269,23 @@ let scope_of_string raw =
              | Some _ as owner -> owner
              | None -> owner_of_prefix "private:") with
       | None -> Ok (Shared trimmed)
-      | Some owner ->
-          (match Keeper_id.Keeper_name.of_string owner with
-           | Ok keeper_name -> Ok (Private keeper_name)
-           | Error _ ->
-               Error (Printf.sprintf "world memory scope names an invalid keeper: %S" trimmed))))
+      | Some owner when is_owner owner -> Ok (Private owner)
+      | Some _ ->
+          Error (Printf.sprintf "world memory scope names an invalid keeper: %S" trimmed)))
 ;;
 
+let scope_of_string =
+  decode_scope ~is_owner:(fun owner -> Result.is_ok (Keeper_id.Keeper_name.of_string owner))
+;;
+
+(* A row keeps the owner it was written with. That name is compared with the
+   name of a reader and opens no file, so one that the rule for Keepers has
+   refused since then keeps the row private. Refused here, it would fail every
+   read of the store. *)
+let scope_of_stored = decode_scope ~is_owner:(fun owner -> not (String.equal owner ""))
+
 let private_scope_owner = function
-  | Private keeper_name -> Some keeper_name
+  | Private owner -> Some owner
   | Shared _ -> None
 
 let is_private_scope scope = Option.is_some (private_scope_owner scope)
@@ -572,7 +580,7 @@ let change_evidence_of_json (json : Yojson.Safe.t) =
   let open Result.Syntax in
   let open Yojson.Safe.Util in
   let fact_version json =
-    let* scope = json |> member "scope" |> to_string |> scope_of_string in
+    let* scope = json |> member "scope" |> to_string |> scope_of_stored in
     let claim = json |> member "claim" |> to_string in
     let revision = json |> member "revision" |> to_int in
     match json |> member "lifecycle" |> to_string |> lifecycle_of_string with
@@ -595,9 +603,9 @@ let change_evidence_of_json (json : Yojson.Safe.t) =
     | "edge" ->
       let text key = json |> member key |> to_string in
       let from_fact_id = text "from_fact_id" in
-      let* from_scope = text "from_scope" |> scope_of_string in
+      let* from_scope = text "from_scope" |> scope_of_stored in
       let to_fact_id = text "to_fact_id" in
-      let* to_scope = text "to_scope" |> scope_of_string in
+      let* to_scope = text "to_scope" |> scope_of_stored in
       Ok (Edge_written { from_fact_id; from_scope; to_fact_id; to_scope })
     | _ -> Error "unknown world change evidence kind"
   with Yojson.Safe.Util.Type_error _ -> Error "invalid world change evidence"

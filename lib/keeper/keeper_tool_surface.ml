@@ -368,15 +368,17 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
     match args with
     | `Assoc fields ->
       (match List.filter (fun (key, _) -> String.equal key "name") fields with
-       | [] | [ (_, `Null) ] | [ (_, `String "") ] -> Ok None
+       (* Only a call that leaves the name out asks for every Keeper. *)
+       | [] -> Ok None
        | [ (_, `String raw) ] ->
          (match Keeper_id.Keeper_name.of_string raw with
           | Ok k -> Ok (Some (Keeper_id.Keeper_name.to_string k))
           | Error detail -> Error (Printf.sprintf "invalid keeper name %S: %s" raw detail))
-       | [ (_, (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _)) ] ->
+       | [ (_, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _)) ] ->
          Error "argument \"name\" must be a keeper name string"
        | _ :: _ :: _ -> Error "duplicate argument \"name\"")
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok None
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error "the arguments must be an object"
   in
   let policy_err msg =
     Keeper_tool_access.policy_refusal
@@ -450,14 +452,11 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
           (match preflight with
            | Error refusal -> refused refusal
            | Ok () ->
+             (* The log says whose the Keeper of a label is, also of one made
+                before a rule of Keeper names. *)
              let authorize_keeper = function
-               | Some raw_keeper ->
-                 (match Keeper_id.Keeper_name.of_string raw_keeper with
-                  | Error _ -> denied Keeper_access.Denied_access
-                  | Ok k ->
-                    judge_sandbox_keeper
-                      ~caller:keeper_caller
-                      ~keeper:(Keeper_id.Keeper_name.to_string k))
+               | Some labelled ->
+                 judge_sandbox_keeper ~caller:keeper_caller ~keeper:labelled
                | None ->
                  if Keeper_access.holds_admin ~caller:keeper_caller
                  then Ok ()

@@ -34,7 +34,7 @@
 
     The other answers are a JSON [{"error": ..., "code": ...}]
     ({!Server_preview_keeper_error}):
-    - 400: the body is not that, or the name is no Keeper name.
+    - 400: the body is not that, or the name is no id of the log.
     - 404: the Keeper is not the person's.
     - 409: the Keeper has no Runtime, so there is no account to start on, or
       a call of the account of its current conversation runs.
@@ -81,7 +81,7 @@ val start
 
     The other answers are a JSON [{"error": ..., "code": ...}]
     ({!Server_preview_keeper_error}):
-    - 400: [query] is not that, or a value is no Keeper name or no id.
+    - 400: [query] is not that, or a value is no id.
     - 404: the Keeper is not the person's, or the Keeper has no conversation
       of that id that the read shows: one the person began to delete is not
       read, though its deletion failed.

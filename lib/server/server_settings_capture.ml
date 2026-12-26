@@ -335,7 +335,7 @@ let read_keepers ~config_root ~keepers_dir =
     ~beside:(fun (_ : string) -> Bookkeeping)
     ~judge:(fun ~name ~stem content ->
       if not (Keeper_config.validate_name stem)
-      then Error (refused Item.Keepers name "the file name is not a Keeper name")
+      then Error (refused Item.Keepers name (Keeper_config.invalid_name_error stem))
       else
         Keeper_types_profile.materialization_defaults_of_content ~path:name content
         |> Result.map (fun (_ : Keeper_types_profile.keeper_profile_defaults) ->

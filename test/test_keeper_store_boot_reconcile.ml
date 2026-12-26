@@ -2103,6 +2103,44 @@ let test_queue_inventory_inspection_failure_preserves_partial_discovery () =
 ;;
 
 
+(* A Keeper of a name this build refuses left its folder. Boot names it and
+   stops, whether or not the operator accepts the quarantine, and goes on once
+   the folder is moved out of the workspace. *)
+let test_a_queue_of_a_refused_name_waits_for_the_folder_to_be_moved () =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace.base_path in
+  let snapshot, _ = queue_files ~base_path in
+  write_bytes snapshot current_snapshot_bytes;
+  let taken = Playground_paths.docker_dirname in
+  let folder = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) taken in
+  write_bytes
+    (Filename.concat folder Keeper_event_queue_persistence.snapshot_filename)
+    current_snapshot_bytes;
+  List.iter
+    (fun accept_quarantine ->
+       match R.admit ~accept_quarantine (R.examine config) with
+       | Ok _ -> fail "a queue nobody may own admitted boot"
+       | Error failures ->
+         check bool "the refusal names the folder" true
+           (List.exists
+              (function
+                | R.Discovery_failed { store = D.Refusing.Event_queue; rejection; _ } ->
+                  Astring.String.is_infix ~affix:(Printf.sprintf "%S" taken) rejection
+                | R.Unreadable _ | R.Discovery_failed _ | R.Undecodable _ | R.Quarantine_failed _ ->
+                  false)
+              failures))
+    [ false; true ];
+  let kept = Filename.temp_dir "a-keeper-moved-out-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree kept) (fun () ->
+    Unix.rename folder (Filename.concat kept taken);
+    match R.admit ~accept_quarantine:false (R.examine config) with
+    | Error _ -> fail "the workspace without the folder must boot"
+    | Ok _ ->
+      check (list string) "the other queue is still there" [ "sound" ]
+        (Keeper_event_queue_persistence.discover_keeper_names_with_durable_state ~base_path)
+          .keeper_names)
+;;
+
 let test_unreadable_session_inventory_refuses_even_with_quarantine () =
   with_workspace (fun config ->
     let path = Common.keepers_runtime_dir_of_base ~base_path:config.Workspace.base_path in
@@ -2492,6 +2530,8 @@ let () =
             test_indirect_queue_files_refuse_and_move_as_entries
         ; test_case "inspection failure preserves partial queue discovery" `Quick
             test_queue_inventory_inspection_failure_preserves_partial_discovery
+        ; test_case "a queue of a refused name waits for its folder to be moved" `Quick
+            test_a_queue_of_a_refused_name_waits_for_the_folder_to_be_moved
         ; test_case "an unreadable queue refuses boot and moves aside with its WAL" `Quick
             test_an_unreadable_event_queue_refuses_boot
         ; test_case "a WAL-only queue is named by its WAL" `Quick

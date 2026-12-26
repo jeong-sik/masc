@@ -92,6 +92,17 @@ let classify_basename observed_basename =
   classify [] descriptors
 ;;
 
+(* Metadata that does not decode is set aside as [<name>.json.rejected-<time>]:
+   a copy keeps the name of its root file and adds a dotted ending. *)
+let rec names_a_root_file basename =
+  match classify_basename basename with
+  | _ :: _ -> true
+  | [] ->
+    (match String.rindex_opt basename '.' with
+     | None -> false
+     | Some dot -> names_a_root_file (String.sub basename 0 dot))
+;;
+
 let metadata_keeper_name observed_basename =
   classify_basename observed_basename
   |> List.find_map (function

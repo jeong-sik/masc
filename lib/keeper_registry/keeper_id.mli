@@ -3,20 +3,29 @@
 
 module Keeper_name : sig
   type t = private string
-  (** Keeper name parsed with the shared portable-name grammar
-      [[A-Za-z0-9._-]+] used by {!Keeper_config.validate_name}, without capital
-      letters, and excluding the reserved path components [.] and [..]. The
-      name becomes a directory, and a file system that does not tell case
-      apart (APFS as installed) would give [Foo] and [foo] one directory, so a
-      name holds no capital letter. *)
+  (** The name of a Keeper is also the name of its folders and the beginning of
+      its file names. A folder of this name, wherever masc keeps one for each
+      Keeper, is this Keeper's and nobody else's:
+
+      - The name matches the shared portable-name grammar [[A-Za-z0-9._-]+] and
+        is not [.] or [..].
+      - It is an id that Tasks and the Board take ({!Validation.Id_shape}): a
+        Keeper claims Tasks and writes posts under its name. That bounds its
+        length and refuses a dot at its start.
+      - It holds no capital letter: a file system that does not tell case apart
+        (APFS as installed) would give [Foo] and [foo] one directory.
+      - It is not a folder masc keeps beside those of the Keepers: a store in
+        [.masc/keepers], the bundles of Docker Keepers in [.masc/playground],
+        a shared folder in [.masc/secrets], the trees of tenants and
+        corporations on an SSH host.
+      - It does not read as a file of another Keeper in [.masc/keepers]
+        ({!Keeper_runtime_root_entry.names_a_root_file}). *)
   val max_length : int
-  (** Longest accepted name. The name becomes a filesystem component
-      ([.masc/keepers/<name>/]), so it is bounded for the same reason
-      {!Trace_id} is. *)
+  (** Longest accepted name, in bytes: {!Validation.Id_shape.max_length}. *)
 
   val of_string : string -> (t, string) result
-  (** [Error] for a capital letter, naming its byte index; the name is not
-      lowered. *)
+  (** [Error] says which rule of {!t} the text breaks. A capital letter is
+      refused, not lowered. *)
   val to_string : t -> string
   val equal : t -> t -> bool
   val compare : t -> t -> int

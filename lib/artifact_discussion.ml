@@ -545,10 +545,12 @@ let mention_receipt_to_json (m : mention_receipt) =
 let mention_receipt_of_json json =
   let* fields = exact_object [ "keeper"; "request_id" ] json in
   let* keeper_raw = Artifact_record_fields.string "keeper" fields in
-  let* keeper = Keeper_id.Keeper_name.of_string keeper_raw in
   let* request_id = Artifact_record_fields.string "request_id" fields in
   let* () = valid_nonblank "request_id" request_id in
-  Ok { keeper; request_id }
+  Ok
+    (Keeper_id.Keeper_name.of_string keeper_raw
+     |> Result.to_option
+     |> Option.map (fun keeper -> { keeper; request_id }))
 
 let command_to_json = function
   | Comment { anchor; body; proposal } ->
@@ -647,14 +649,7 @@ let request_of_json json =
   decode_request ~decode_inline:Draft_block.inline_of_json json
 
 let request_of_author_json ~is_keeper json =
-  let decode_inline = function
-    | `String text ->
-      if not (String.is_valid_utf_8 text) then
-        Error "inline text must be valid UTF-8"
-      else Ok (Draft_block.parse_inline ~is_keeper text)
-    | other -> Draft_block.inline_of_json other
-  in
-  decode_request ~decode_inline json
+  decode_request ~decode_inline:(Draft_block.author_inline_of_json ~is_keeper) json
 
 let event_to_json = function
   | Command { request; actor; at; mentions; applied_revision } ->
@@ -699,7 +694,9 @@ let event_of_json json =
        let* mentions =
          match List.assoc_opt "mentions" fields with
          | None -> Ok []
-         | Some (`List items) -> Masc_result_list.map mention_receipt_of_json items
+         | Some (`List items) ->
+           Masc_result_list.map mention_receipt_of_json items
+           |> Result.map (List.filter_map Fun.id)
          | Some _ -> Error "mentions must be an array"
        in
        let* applied_revision = Artifact_record_fields.int_or_null "applied_revision" fields in

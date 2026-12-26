@@ -840,6 +840,25 @@ let test_restore_edits_assignments_in_their_original_toml_layout () =
     ]
 ;;
 
+(* The file and the preset both hold a row from before the rule of Keeper names
+   took the name away. *)
+let test_a_row_of_a_refused_name_stops_no_restore () =
+  with_base (fun ~base_path ~keepers:_ ~config ->
+    let path = Filename.concat config "runtime.toml" in
+    let saved = or_fail (Preset.capture ~base_path ~name:"older" ~description:"") in
+    or_fail
+      (Preset.save
+         ~base_path
+         { saved with assignments = [ "routingtest", "main"; "base", "main" ] });
+    write_file path (runtime_toml "assignments = { routingtest = \"light\", docker = \"light\" }\n");
+    let (_ : Preset.restore_report) = restore_or_fail ~base_path "older" in
+    let after, _ = or_fail (Preset.runtime_of_text (Fs_compat.load_file path)) in
+    Alcotest.(check (list (pair string string)))
+      "the Keeper is on the order of the preset, and the other rows are gone"
+      [ "routingtest", "main" ]
+      after)
+;;
+
 let test_restore_brings_back_what_the_file_said_of_its_jobs () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
@@ -1516,6 +1535,8 @@ let () =
             test_a_restore_spares_instructions_the_autosave_lacks
         ; Alcotest.test_case "preset restores dotted and inline assignments" `Quick
             test_restore_edits_assignments_in_their_original_toml_layout
+        ; Alcotest.test_case "a row of a refused name stops no restore" `Quick
+            test_a_row_of_a_refused_name_stops_no_restore
         ; Alcotest.test_case "restore brings back what the file said of its jobs" `Quick
             test_restore_brings_back_what_the_file_said_of_its_jobs
         ; Alcotest.test_case "the autosave takes back the jobs a restore wrote" `Quick

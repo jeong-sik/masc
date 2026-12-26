@@ -19,6 +19,9 @@ val reset_rejection_stats : unit -> unit
 module Id_shape : sig
   type t
 
+  val max_length : int
+  (** Longest accepted identifier, in bytes. *)
+
   val parse : string -> (t, string) result
   (** Pure shape parsing with the same acceptance rules as [validate].
       Does not log or change rejection statistics. Use for candidates read

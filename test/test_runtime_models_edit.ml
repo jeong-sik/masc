@@ -268,7 +268,9 @@ let assign names order =
     | Ok keeper -> keeper
     | Error detail -> failf "%S is no Keeper name: %s" name detail
   in
-  Edit.Assign { keepers = List.map keeper names; order }
+  match order with
+  | Some order -> Edit.Assign { keepers = List.map keeper names; order }
+  | None -> Edit.Unassign names
 ;;
 
 let turned account on =

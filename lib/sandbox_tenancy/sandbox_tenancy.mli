@@ -32,10 +32,18 @@ val plan_ssh_layout :
   commit:string ->
   (install_layout, string) result
 
-(** Append a previously validated Keeper name to the host-global base,
-    rejecting ASCII case variants of the tenant and corporation tree names. *)
-val host_global_keeper_root :
-  remote_base_root:string -> keeper_id:string -> (string, string) result
+val tenants_dirname : string
+(** The tree of tenants under an endpoint's remote root. Value is
+    ["tenants"]. *)
+
+val corporations_dirname : string
+(** The tree of corporations, under the remote root or under one tenant. Value
+    is ["corps"]. *)
+
+val host_global_dirnames : string list
+(** What a remote root holds beside the folder of each Keeper that belongs to
+    no tenant and no corporation. No Keeper can have one of these names
+    ([Keeper_id.Keeper_name] of [masc.keeper_registry]). *)
 
 val keeper_tenant_root :
   remote_base_root:string ->

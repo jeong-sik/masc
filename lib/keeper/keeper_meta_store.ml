@@ -456,52 +456,60 @@ let persisted_keeper_names_in_base_path_read_only_result ~base_path =
   Ok (persisted_keeper_names_of_entries entries)
 ;;
 
-let retained_keeper_names_read_only_result config =
+type refused_keeper =
+  { refused_name : string
+  ; detail : string
+  }
+
+type retained_keepers =
+  { names : string list
+  ; refused : refused_keeper list
+  }
+
+let retained_keepers_read_only_result config =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* dir, entries = retained_root_entries_read_only_result config in
-  let* names =
+  let* names, refused =
     List.fold_left
       (fun result entry ->
-         let* names = result in
+         let* names, refused = result in
+         let passed_over = Ok (names, refused) in
+         let kept name =
+           match Keeper_id.Keeper_name.of_string name with
+           | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
+           | Error detail -> names, { refused_name = name; detail } :: refused
+         in
          if String.equal entry "." || String.equal entry ".."
-         then Ok names
+         then passed_over
          else
          match Keeper_runtime_root_entry.metadata_keeper_name entry with
-         | Some name when validate_name name -> Ok (name :: names)
-         | Some _ -> Ok names
+         | Some name -> Ok (kept name)
          (* A store kept beside the keepers ([keepers/tool_usage]) is not a
-            keeper directory; an unknown directory with an invalid name still
-            fails the listing. *)
-         | None when Common.is_keepers_root_store_dirname entry -> Ok names
+            keeper directory. *)
+         | None when Common.is_keepers_root_store_dirname entry -> passed_over
          | None ->
            let path = Filename.concat dir entry in
            (match Unix.lstat path with
-            | { Unix.st_kind = Unix.S_DIR; _ } ->
-              Keeper_id.Keeper_name.of_string entry
-              |> Result.map_error (fun detail ->
-                   Printf.sprintf
-                     "invalid retained Keeper directory %S: %s"
-                     entry
-                     detail)
-              |> Result.map (fun name ->
-                   Keeper_id.Keeper_name.to_string name :: names)
+            | { Unix.st_kind = Unix.S_DIR; _ } -> Ok (kept entry)
             | { Unix.st_kind = Unix.S_LNK; _ } ->
               (match Keeper_id.Keeper_name.of_string entry with
                | Ok _ -> Error ("retained Keeper entry is a symlink: " ^ entry)
-               | Error _ -> Ok names)
+               | Error _ -> passed_over)
             | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
-              Ok names
+              passed_over
             | exception Unix.Unix_error (cause, _, _) ->
               Error
                 (Printf.sprintf
                    "failed to inspect retained Keeper entry %s: %s"
                    entry
                    (Unix.error_message cause))))
-      (Ok [])
+      (Ok ([], []))
       entries
   in
-  Ok (List.sort_uniq String.compare names)
+  (* A directory and a metadata file of one name are one refusal. *)
+  let by_name a b = String.compare a.refused_name b.refused_name in
+  Ok { names = List.sort_uniq String.compare names; refused = List.sort_uniq by_name refused }
 ;;
 
 let persisted_keeper_names config =
@@ -761,36 +769,43 @@ let persistent_agent_names_with_profiles config ~read_meta =
   snapshot, persistent
 ;;
 
+(* A record is the file of a Keeper name. The readers below take a text a
+   caller sent, and a text no Keeper can be named has no record: no file is
+   opened for it. *)
+let requested_record config name =
+  match Keeper_id.Keeper_name.of_string (String.trim name) with
+  | Error (_ : string) -> None
+  | Ok keeper_name ->
+    let requested_name = Keeper_id.Keeper_name.to_string keeper_name in
+    Some (requested_name, keeper_meta_path config requested_name)
+;;
+
 let read_meta_resolved config name : ((string * Keeper_meta_contract.keeper_meta) option, string) result =
-  let requested_name = String.trim name in
-  if requested_name = ""
-  then Ok None
-  else
-    read_meta_file_path
-      (keeper_meta_path config requested_name)
+  match requested_record config name with
+  | None -> Ok None
+  | Some (requested_name, path) ->
+    read_meta_file_path path
     |> Result.map (Option.map (fun meta -> requested_name, meta))
 ;;
 
 let read_meta_presence config name : (meta_presence, string) result =
-  let requested_name = String.trim name in
-  if requested_name = ""
-  then Ok Meta_absent
-  else
-    read_meta_file_path_presence
-      (keeper_meta_path config requested_name)
+  match requested_record config name with
+  | None -> Ok Meta_absent
+  | Some (_requested_name, path) -> read_meta_file_path_presence path
 ;;
 
 let read_meta config name : (Keeper_meta_contract.keeper_meta option, string) result =
-  let requested_name = String.trim name in
-  let path = keeper_meta_path config requested_name in
-  if Env_config.KeeperRuntime.debug ()
-  then
-    Log.Keeper.debug
-      "read_meta name=%s path=%s exists=%b"
-      requested_name
-      path
-      (Fs_compat.file_exists path);
-  if requested_name = "" then Ok None else read_meta_file_path path
+  match requested_record config name with
+  | None -> Ok None
+  | Some (requested_name, path) ->
+    if Env_config.KeeperRuntime.debug ()
+    then
+      Log.Keeper.debug
+        "read_meta name=%s path=%s exists=%b"
+        requested_name
+        path
+        (Fs_compat.file_exists path);
+    read_meta_file_path path
 ;;
 
 let read_effective_meta_resolved config name
@@ -823,12 +838,8 @@ let read_effective_meta_presence_named config name
   match Keeper_identity.Keeper_id.of_string name with
   | None -> Error "keeper name is empty"
   | Some keeper_id ->
-    let requested_name = String.trim name in
     let presence =
-      match
-        read_meta_file_path_presence
-          (keeper_meta_path config requested_name)
-      with
+      match read_meta_presence config name with
       | Error _ as err -> err
       | Ok (Meta_absent | Meta_not_current _) as presence -> presence
       | Ok (Meta_present meta) ->

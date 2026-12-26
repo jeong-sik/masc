@@ -103,9 +103,10 @@ let check (form : Form.t) ~provider_account_id ~integration_id =
     (Cmd.Post_setup_account_verify request)
 
 let create_keeper form =
-  let* keeper_id =
-    Wire_personal_keepers.validate_keeper_id (Form.text form "ma_keeper_id")
+  let* keeper_name =
+    Keeper_id.Keeper_name.of_string (Form.text form "ma_keeper_id")
   in
+  let keeper_id = Keeper_id.Keeper_name.to_string keeper_name in
   Form.close_and_post form
     (Say.make
        ~ko:("개인 Keeper 생성 중: " ^ keeper_id)

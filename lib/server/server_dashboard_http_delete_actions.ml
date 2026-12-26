@@ -129,11 +129,13 @@ let validate_agent_alias alias =
     Error (Printf.sprintf "invalid exact agent purge owner %S: %s" alias detail)
 ;;
 
+let keeper_purge_owner name =
+  Keeper_id.Keeper_name.of_string name
+  |> Result.map_error (Printf.sprintf "invalid exact Keeper purge owner %S: %s" name)
+;;
+
 let validate_keeper_agent_alias alias =
-  match Keeper_id.Keeper_name.of_string alias with
-  | Ok keeper_name -> Ok (Keeper_id.Keeper_name.to_string keeper_name)
-  | Error detail ->
-    Error (Printf.sprintf "invalid exact Keeper purge owner %S: %s" alias detail)
+  Result.map Keeper_id.Keeper_name.to_string (keeper_purge_owner alias)
 ;;
 
 let exact_agent_aliases ~validate_alias agent_names =
@@ -157,6 +159,39 @@ let agent_file_path config agent_name =
     (Workspace.safe_filename agent_name ^ ".json")
 ;;
 
+(* [Workspace.safe_filename] folds case, so the agents [Foo] and [foo] have one
+   record file. A record that names the other one is not this agent's, and one
+   that cannot be read is taken for this agent's only when its file has this
+   very name. *)
+let agent_artifact_paths config agent_name =
+  let record = agent_file_path config agent_name in
+  let metrics = Metrics_store_eio.agent_metrics_dir config agent_name in
+  match Workspace_utils.read_agent_if_present config record with
+  | Ok (Some (agent : Masc_domain.agent)) when not (String.equal agent.name agent_name) ->
+    Ok [ metrics ]
+  | Ok (Some _ | None) -> Ok [ record; metrics ]
+  | Error _ when String.equal (Workspace.safe_filename agent_name) agent_name ->
+    Ok [ record; metrics ]
+  | Error (Workspace_utils.Agent_fd_pressure exn) ->
+    Error (path_error "read of the agent record" record exn)
+  | Error (Workspace_utils.Agent_read_error detail) ->
+    Error
+      (Printf.sprintf
+         "nothing was removed: %s may be the record of another agent and cannot be read: %s"
+         record
+         detail)
+;;
+
+let agents_artifact_paths config agent_names =
+  List.fold_left
+    (fun paths agent_name ->
+       Result.bind paths (fun paths ->
+         Result.map (List.rev_append paths) (agent_artifact_paths config agent_name)))
+    (Ok [])
+    agent_names
+  |> Result.map (List.sort_uniq String.compare)
+;;
+
 let plain_agent_candidate_names requested_name =
   let trimmed = String.trim requested_name in
   [ trimmed ]
@@ -172,10 +207,7 @@ let plain_agent_artifacts_exist config agent_name =
        | Ok (Some _) -> Ok true
        | Ok None -> any_path_exists rest)
   in
-  any_path_exists
-    [ agent_file_path config agent_name
-    ; Metrics_store_eio.agent_metrics_dir config agent_name
-    ]
+  Result.bind (agent_artifact_paths config agent_name) any_path_exists
 ;;
 
 let resolve_plain_agent_target config requested_name =
@@ -243,9 +275,15 @@ let unbind_exact_workspace_agents config aliases =
 ;;
 
 let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
-  match exact_agent_aliases ~validate_alias agent_names with
+  let owned =
+    Result.bind (exact_agent_aliases ~validate_alias agent_names) (fun aliases ->
+      Result.map
+        (fun filesystem_paths -> aliases, filesystem_paths)
+        (agents_artifact_paths config aliases))
+  in
+  match owned with
   | Error _ as error -> error
-  | Ok aliases ->
+  | Ok (aliases, filesystem_paths) ->
     (match unbind_exact_workspace_agents config aliases with
      | Error _ as error -> error
      | Ok unbound ->
@@ -257,14 +295,6 @@ let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
                   List.exists (String.equal agent_name) unbound
               })
            aliases
-       in
-       let filesystem_paths =
-         aliases
-         |> List.concat_map (fun alias ->
-              [ agent_file_path config alias
-              ; Metrics_store_eio.agent_metrics_dir config alias
-              ])
-         |> List.sort_uniq String.compare
        in
        let removal = remove_paths_strict filesystem_paths in
        (* Reported once the records are gone or their removal has been
@@ -285,7 +315,14 @@ let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
           Ok cleanup_results))
 ;;
 
-let keeper_artifact_path config keeper_name artifact =
+(* A purge removes these paths with all they hold. They are built from a
+   [Keeper_id.Keeper_name.t], so a folder or a file of that very name is this
+   Keeper's and holds nothing of others. A store that writes the name with
+   [Workspace_utils_backend_setup.sanitize_namespace_segment] turns each dot
+   into a hyphen and adds 16 digits of the name's digest: only a Keeper that
+   was given that whole spelling as its name would have the same file. *)
+let keeper_artifact_path config keeper artifact =
+  let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   let open Keeper_shutdown_types in
   match artifact with
   | Keeper_metrics_store_artifact ->
@@ -381,12 +418,14 @@ let keeper_artifact_path config keeper_name artifact =
   | Agent_artifact_bundle _ -> None
 ;;
 
-let keeper_playground_paths config keeper_name =
+let keeper_playground_paths config keeper =
   Keeper_types_profile.all_sandbox_profiles
   |> List.map (fun profile ->
        Filename.concat
          config.Workspace.base_path
-         (Keeper_sandbox.host_root_rel_of_profile profile keeper_name))
+         (Keeper_sandbox.host_root_rel_of_profile
+            profile
+            (Keeper_id.Keeper_name.to_string keeper)))
   |> List.sort_uniq String.compare
 ;;
 
@@ -396,7 +435,8 @@ let sqlite_store_paths db_path =
   [ db_path; db_path ^ "-wal"; db_path ^ "-shm"; db_path ^ "-journal" ]
 ;;
 
-let keeper_path_store_paths config keeper_name store =
+let keeper_path_store_paths config keeper store =
+  let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   let base_path = config.Workspace.base_path in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let open Keeper_shutdown_types in
@@ -542,21 +582,14 @@ let purge_keeper_approval_rules config keeper_name =
    off-switch while tools remain on disk.
    Provider-side RFC 7009 token revocation is intentionally not attempted here
    because artifact purge has no clock and performs no network I/O. *)
-let purge_keeper_identity_and_secrets config keeper_name =
+let purge_keeper_identity_and_secrets config keeper =
+  let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   let base_path = config.Workspace.base_path in
   let catalogs_dir = Keeper_identity_tools.catalogs_dir ~base_path ~keeper_name in
   let clients_dir = Keeper_identity_tools.clients_dir ~base_path ~keeper_name in
-  let secret_paths =
-    match Keeper_secret_projection.keeper_secret_purge_target ~base_path ~keeper_name with
-    | Keeper_secret_projection.Workspace_keeper_root path -> [ path ]
-    | Keeper_secret_projection.Shared_base_scope ->
-      Log.Keeper.info
-        "dashboard Keeper purge preserved shared base secret scope: keeper=%s"
-        keeper_name;
-      []
-  in
+  let secrets_dir = Keeper_secret_projection.secret_root ~base_path ~keeper_name in
   let uses_dir = Keeper_shared_login.uses_dir ~base_path ~keeper:keeper_name in
-  let paths = secret_paths @ [ uses_dir; clients_dir; catalogs_dir ] in
+  let paths = [ secrets_dir; uses_dir; clients_dir; catalogs_dir ] in
   match
     Keeper_oauth_pending.retire_keeper
       (Keeper_oauth_pending.for_base_path base_path)
@@ -584,7 +617,8 @@ let purge_keeper_identity_and_secrets config keeper_name =
        Ok ())
 ;;
 
-let purge_keeper_private_client_folders config keeper_name =
+let purge_keeper_private_client_folders config keeper =
+  let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   let base_path = config.Workspace.base_path in
   match Unix.realpath base_path with
   | exception Unix.Unix_error (error, _, _) ->
@@ -800,7 +834,8 @@ let list_dir_entries_or_empty ~label dir =
   | exn -> Error (path_error "readdir" dir exn)
 ;;
 
-let cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name =
+let cleanup_keeper_config_sidecars ~keepers_dir ~keeper =
+  let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   match list_dir_entries_or_empty ~label:"keeper-purge-config-sidecars" keepers_dir with
   | Error _ as error -> error
   | Ok entries ->
@@ -820,7 +855,8 @@ let cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name =
      | Ok () -> unlink_locks_if_unheld lock_targets)
 ;;
 
-let purge_keeper_root_logs config keeper_name =
+let purge_keeper_root_logs config keeper =
+  let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   let root = Keeper_fs.keeper_dir config in
   let entries = list_dir_entries_or_empty ~label:"keeper-purge-log-inventory" root in
   let belongs_to_keeper basename =
@@ -925,9 +961,9 @@ let log_keeper_endpoint_outcome ~keeper_name claim removal =
 ;;
 
 let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
-  match validate_keeper_agent_alias keeper_name with
+  match keeper_purge_owner keeper_name with
   | Error _ as error -> error
-  | Ok keeper_name ->
+  | Ok keeper ->
   let open Keeper_shutdown_types in
   (* The Librarian lane is the server's and outlives the Keeper, so a unit for
      this Keeper may still be running whichever operation asks for the purge
@@ -996,7 +1032,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
               log_keeper_endpoint_outcome ~keeper_name claim removal.Runtime_config_projection.endpoint_removal;
               remove rest))
       | Keeper_root_logs_artifact :: rest ->
-        (match purge_keeper_root_logs config keeper_name with
+        (match purge_keeper_root_logs config keeper with
          | Error _ as error -> error
          | Ok () -> remove rest)
       | Agent_artifact_bundle aliases :: rest ->
@@ -1011,7 +1047,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
       | Keeper_playground_bundles_artifact :: rest ->
         (match
            remove_paths_strict
-             (keeper_playground_paths config keeper_name)
+             (keeper_playground_paths config keeper)
          with
          | Error _ as error -> error
          | Ok () -> remove rest)
@@ -1026,7 +1062,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
          | Error _ as error -> error
          | Ok () -> remove rest)
       | Keeper_path_store_artifact store :: rest ->
-        let paths = keeper_path_store_paths config keeper_name store in
+        let paths = keeper_path_store_paths config keeper store in
         (match remove_paths_strict paths with
          | Error _ as error -> error
          | Ok () ->
@@ -1048,7 +1084,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Error _ as error -> error
             | Ok () -> remove rest))
       | Keeper_private_client_folders_artifact :: rest ->
-        (match purge_keeper_private_client_folders config keeper_name with
+        (match purge_keeper_private_client_folders config keeper with
          | Error _ as error -> error
          | Ok () -> remove rest)
       | Keeper_tool_approval_artifact :: rest ->
@@ -1060,7 +1096,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
          | Error _ as error -> error
          | Ok () -> remove rest)
       | Keeper_identity_and_secrets_artifact :: rest ->
-        (match purge_keeper_identity_and_secrets config keeper_name with
+        (match purge_keeper_identity_and_secrets config keeper with
          | Error _ as error -> error
          | Ok () -> remove rest)
       | (( Keeper_metrics_store_artifact
@@ -1076,7 +1112,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
          | Keeper_memory_events_artifact
          | Keeper_configuration_artifact
          | Keeper_chat_store_artifact ) as artifact) :: rest ->
-        (match keeper_artifact_path config keeper_name artifact with
+        (match keeper_artifact_path config keeper artifact with
          | None ->
            Error "dashboard Keeper purge artifact plan lost its typed projection"
          | Some path ->
@@ -1211,7 +1247,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
     | Ok () ->
       (match remove artifacts with
        | Error _ as error -> error
-       | Ok () -> cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name)
+       | Ok () -> cleanup_keeper_config_sidecars ~keepers_dir ~keeper)
   in
   let keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
@@ -1338,8 +1374,8 @@ let purge_target config requested_name =
   | Ok None -> Ok None
   | Ok
       (Some
-         ( Keeper_dashboard_purge.Configuration_only { keeper_name; requested_name = _ }
-         | Keeper_dashboard_purge.Runtime_keeper { keeper_name; requested_name = _; meta = _ } )
+         ( Keeper_dashboard_purge.Configuration_only { keeper_name }
+         | Keeper_dashboard_purge.Runtime_keeper { keeper_name; meta = _ } )
        as target) ->
     (match Keeper_access.operator_edits_definition ~keeper:keeper_name with
      | Ok () -> Ok target
@@ -1665,7 +1701,7 @@ let add_delete_action_routes router =
                 | Ok None ->
                   (match purge_target config requested_name with
                   | Error (status, detail) -> respond_error ~status ~request:req reqd detail
-                  | Ok (Some (Keeper_dashboard_purge.Configuration_only { keeper_name; _ })) ->
+                  | Ok (Some (Keeper_dashboard_purge.Configuration_only { keeper_name })) ->
                     (match Keeper_configuration_removal.submit ~config ~keeper_name ~actor
                       ~cleanup:(cleanup_configuration_artifacts config) with
                      | Ok receipt -> respond_configuration_removal ~request:req reqd receipt

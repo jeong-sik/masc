@@ -52,14 +52,13 @@ let json_of body =
   | json -> Some json
 ;;
 
-(* A Keeper name of the Keeper grammar, and then an id of the log. *)
+(* The name a person chose is an id of the log and names no folder: the engine
+   name the server draws does. So a Keeper is found by the id alone, and one
+   made before a rule of Keeper names stays its owner's to run and to read. *)
 let keeper_id_of name =
-  match Keeper_id.Keeper_name.of_string name with
-  | Error detail -> Error detail
-  | Ok name ->
-    Authz_types.Keeper_id.of_string (Keeper_id.Keeper_name.to_string name)
-    |> Result.map_error (fun id_error ->
-      "The Keeper name is not an id: " ^ Authz_id.error_to_string id_error)
+  Authz_types.Keeper_id.of_string name
+  |> Result.map_error (fun id_error ->
+    "The Keeper name is not an id: " ^ Authz_id.error_to_string id_error)
 ;;
 
 let keeper_id_answer name = keeper_id_of name |> Result.map_error (error R.Bad_request_400)
@@ -232,7 +231,15 @@ let define ~base_path ~engine_name ~conflict declaration =
 let make zone user_id ~base_path ~body =
   let answer =
     let* name, choice = make_request_of body in
-    let* keeper_id = keeper_id_answer name in
+    (* Asked of a new Keeper only: one the person made before is found by the
+       id it has. *)
+    let new_name = Keeper_id.Keeper_name.of_string name in
+    let* keeper_id =
+      match keeper_id_of name, new_name with
+      | Ok keeper_id, (Ok (_ : Keeper_id.Keeper_name.t) | Error (_ : string)) -> Ok keeper_id
+      | Error (_ : string), Error reason | Error reason, Ok (_ : Keeper_id.Keeper_name.t) ->
+        Error (error R.Bad_request_400 reason)
+    in
     (* Before the log record, so that text the engine would refuse records no
        Keeper. *)
     let* declaration =
@@ -258,6 +265,9 @@ let make zone user_id ~base_path ~body =
     match before with
     | Some keeper -> answered "existing" keeper
     | None ->
+      let* (_ : Keeper_id.Keeper_name.t) =
+        Result.map_error (error R.Bad_request_400) new_name
+      in
       let made =
         Authz_keeper.make
           zone

@@ -96,10 +96,26 @@ val persisted_keeper_names_in_base_path_read_only_result :
   base_path:string -> (string list, string) result
 (** {!persisted_keeper_names_read_only_result} for a caller that holds the
     workspace's base path and no config. It lists the same directory. *)
-val retained_keeper_names_read_only_result :
-  Workspace.config -> (string list, string) result
-(** Union of persisted metadata owners and typed retained Keeper runtime
-    directories, read without creating or repairing state. *)
+
+(** The name of a directory beside those of the Keepers, or of the owner of a
+    metadata file, that is no {!Keeper_id.Keeper_name}, and why. *)
+type refused_keeper =
+  { refused_name : string
+  ; detail : string
+  }
+
+type retained_keepers =
+  { names : string list
+      (** Persisted metadata owners and the names of the retained Keeper
+          runtime directories, sorted. *)
+  ; refused : refused_keeper list
+  }
+
+val retained_keepers_read_only_result :
+  Workspace.config -> (retained_keepers, string) result
+(** Read without creating or repairing state. A refused name does not keep the
+    caller from the Keepers. *)
+
 val persisted_keeper_names : Workspace.config -> string list
 
 
@@ -178,16 +194,18 @@ val persistent_agent_names_with_profiles :
 
 (** Read the keeper meta for [name]. The name is the canonical keeper
     filename component; agent-name aliases are not retried here. Callers
-    that accept aliases must normalize explicitly before reading. *)
+    that accept aliases must normalize explicitly before reading. A text no
+    Keeper can be named ({!Keeper_id.Keeper_name.of_string}) has no record:
+    the answer is [Ok None] and no file is opened. *)
 val read_meta_resolved :
   Workspace.config ->
   string ->
   ((string * Keeper_meta_contract.keeper_meta) option, string) result
 
-(** [read_meta] with the presence kept: the same path and the same blank-name
-    answer ([Meta_absent]), but a file this binary does not decode is
-    [Meta_not_current] instead of folding into absence. Readers that decide
-    on absence use this. *)
+(** [read_meta] with the presence kept: the same path and the same answer for
+    a text that is no Keeper name ([Meta_absent]), but a file this binary
+    does not decode is [Meta_not_current] instead of folding into absence.
+    Readers that decide on absence use this. *)
 val read_meta_presence : Workspace.config -> string -> (meta_presence, string) result
 
 (** Like [read_meta_resolved] but discards the filename component. *)

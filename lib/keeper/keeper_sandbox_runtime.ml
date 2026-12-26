@@ -251,9 +251,8 @@ let docker_filter_args ?keeper_name ?container_kind ?owner_pid ~base_path () =
   label_filter sandbox_component_label_key sandbox_component_label_value
   @ label_filter sandbox_base_path_hash_label_key (base_path_hash base_path)
   @ (match keeper_name with
-     | Some name when String.trim name <> "" ->
-       label_filter sandbox_keeper_label_key (sanitize_label_value name)
-     | _ -> [])
+     | Some name -> label_filter sandbox_keeper_label_key (sanitize_label_value name)
+     | None -> [])
   @ (match container_kind with
      | Some kind ->
        label_filter sandbox_kind_label_key

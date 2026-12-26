@@ -145,8 +145,9 @@ let lost_writer_exit = 87
    [refuse_from]: the provider refuses the request with this ordinal and every
    later one. [block_report]: the pre-execution gate refuses every tool call.
    [extra_tools]: read-only tools offered beside the report. [record]: how the
-   attempt's owner records the execution; without it the fixture is the owner. *)
-let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?record ?refuse_from ?(block_report=false)
+   attempt's owner records the execution; without it the fixture is the owner.
+   [run_name]: the name the run has, when it is not the one the original gives. *)
+let run_native ?(runtime_id=model_id) ?run_name ?(refuse_publication=false) ?record ?refuse_from ?(block_report=false)
     ?(later_calls=[]) ?after_later_calls ?(extra_tools=[]) ?process_end ?(on_result=fun _ -> ())
     ?(after_scope_ready=fun () -> ()) ?cancel_at
     env sw ~base_path ~store ~original ~current calls =
@@ -284,7 +285,10 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?record ?refus
       ( Some (While_provider_answers | Before_report_starts | While_report_runs | After_report_settles | Before_later_report_starts)
       | None ) ->
       extra_tools in
-  let config = Runtime_agent.default_config ~media_store:(Agent_core.History.Memory_store.create ()) ~name:(X.keeper_name original |> get)
+  let run_name = match run_name with
+    | Some name -> name
+    | None -> X.keeper_name original |> get |> Keeper_id.Keeper_name.to_string in
+  let config = Runtime_agent.default_config ~media_store:(Agent_core.History.Memory_store.create ()) ~name:run_name
     ~provider_cfg ~system_prompt:"Call the report tool." ~tools:(built_extra_tools @ [tool]) in
   (* The gate runs after a call's invocation is recorded and before its
      attempt, so a cancellation here leaves a report call that never started. *)
@@ -321,7 +325,7 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?record ?refus
   let config = {config with hooks=Some {Agent_core.Hooks.empty with
     pre_tool_use=Some gate;post_tool_use=Some after_settlement}} in
   let journal,config = Keeper_request_execution.prepare ~first_message:0 ~base_path:(X.session_root ~base_path original |> get)
-    ~keeper_name:(X.keeper_name original |> get) ~config
+    ~keeper_name:run_name ~config
     ~on_scope_ready:(fun ~call_id ->
       if refuse_publication then Error "injected ownership publication failure"
       else (
@@ -1088,6 +1092,26 @@ let test_settled_calls_carry_what_the_review_read () =
                              "input",`Assoc ["path",`String "evidence/run.log"];"succeeded",`Bool true]]
             ; "record",`Int 0;"live",`Int 0;"other",`Int 1;"unjournaled",`Int 0 ])))
 
+(* A build that named its reviews by the whole digest, longer than a Keeper
+   name is, left records and journals under those names. *)
+let test_a_review_is_read_under_the_name_its_run_had () =
+  with_fixture (fun env sw base_path store original current ->
+    let run_name = "completion-review-" ^ (V.digest original |> get) in
+    let record ~execution =
+      let fact = match X.capture ~original ~runtime_id:model_id ~execution |> get with
+        | `Assoc fields ->
+          `Assoc (("keeper_name",`String run_name)::List.remove_assoc "keeper_name" fields)
+        | _ -> Alcotest.fail "capture must be an object" in
+      current := O.advance ~store !current (P.Execution_observed (Waiting fact)) |> owner;
+      Ok () in
+    Alcotest.(check (pair int int)) "the review settled one report" (2,1)
+      (run_native ~run_name ~record env sw ~base_path ~store ~original ~current [tool_call "verdict-1" valid]);
+    match X.observe ~base_path ~original (O.progress !current) with
+    | Ok (Verdict {AR.verdict=Some (Approve "checked exact evidence");_}) -> ()
+    | Ok (Repair_required detail) | Error detail -> Alcotest.fail detail
+    | Ok (Verdict _ | Awaiting | No_execution | No_verdict _) ->
+      Alcotest.fail "the review's settled verdict was not read")
+
 (* An official client's session keeps no call journal. The verdict counts
    that execution and lists nothing for it. A journaled execution of the same
    attempt is still listed. *)
@@ -1452,6 +1476,7 @@ let () =
     Alcotest.test_case "an open call under an earlier answer format is awaited" `Quick test_open_call_under_an_earlier_answer_format_is_awaited;
     Alcotest.test_case "a repair under an earlier answer format stays a repair" `Quick test_repair_under_an_earlier_answer_format_stays_a_repair;
     Alcotest.test_case "settled calls carry what the review read" `Quick test_settled_calls_carry_what_the_review_read;
+    Alcotest.test_case "a review is read under the name its run had" `Quick test_a_review_is_read_under_the_name_its_run_had;
     Alcotest.test_case "an official session is counted and not listed" `Quick test_an_official_session_is_counted_and_not_listed;
     Alcotest.test_case "reviewer process ending inside granted lookup is reviewed again" `Quick test_reviewer_process_ending_inside_granted_lookup_is_reviewed_again;
     Alcotest.test_case "reviewer cancelled inside granted lookup is reviewed again" `Quick test_reviewer_cancelled_inside_granted_lookup_is_reviewed_again;

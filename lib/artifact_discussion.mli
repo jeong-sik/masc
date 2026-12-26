@@ -138,7 +138,12 @@ val anchor_to_json : anchor -> Yojson.Safe.t
 val anchor_of_json : Yojson.Safe.t -> (anchor, string) result
 val anchor_state_to_json : anchor_state -> Yojson.Safe.t
 val mention_receipt_to_json : mention_receipt -> Yojson.Safe.t
-val mention_receipt_of_json : Yojson.Safe.t -> (mention_receipt, string) result
+
+val mention_receipt_of_json :
+  Yojson.Safe.t -> (mention_receipt option, string) result
+(** [None] for a name that no Keeper can have any more. Nobody is left to ask
+    about its delivery, and the comment keeps the name in its text. *)
+
 val request_to_json : request -> Yojson.Safe.t
 val request_of_json : Yojson.Safe.t -> (request, string) result
 (** Strict persisted decoder accepting only canonical span arrays for inline
@@ -148,8 +153,8 @@ val request_of_author_json :
   is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   Yojson.Safe.t ->
   (request, string) result
-(** Strict authoring decoder accepting either a plain UTF-8 string (parsed once
-    with {!Draft_block.parse_inline}) or a canonical span array for [body]. *)
+(** Strict authoring decoder: [body] is read with
+    {!Draft_block.author_inline_of_json}. *)
 
 val event_to_json : event -> Yojson.Safe.t
 val event_of_json : Yojson.Safe.t -> (event, string) result

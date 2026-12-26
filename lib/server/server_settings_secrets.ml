@@ -33,30 +33,28 @@ let contents ~base_path scope =
 let operators ~(config : Workspace.config) keeper =
   (* The stores spell the name their own way. Another spelling would be asked
      for here and kept there, under a Keeper that was not asked for. *)
-  if not (String.equal keeper (Common.safe_filename keeper))
-  then Error "this is not how a Keeper's name is written"
-  else (
-    match Keeper_access.operator_edits_definition ~keeper with
-    | Error refusal -> Error (Keeper_access.definition_refusal_to_string ~keeper refusal)
-    | Ok () ->
-      let path =
-        Filename.concat
-          (Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
-          (keeper ^ Config_dir_resolver.keeper_toml_suffix)
+  let* (_ : Keeper_id.Keeper_name.t) = Keeper_id.Keeper_name.of_string keeper in
+  match Keeper_access.operator_edits_definition ~keeper with
+  | Error refusal -> Error (Keeper_access.definition_refusal_to_string ~keeper refusal)
+  | Ok () ->
+    let path =
+      Filename.concat
+        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
+        (keeper ^ Config_dir_resolver.keeper_toml_suffix)
+    in
+    if not (Sys.file_exists path)
+    then Ok ()
+    else
+      let* declaration = Safe_ops.read_file_safe path in
+      let* _ =
+        Keeper_toml_loader.parse_toml declaration
+        |> Result.map_error (fun _ -> "this Keeper's declaration could not be read")
       in
-      if not (Sys.file_exists path)
-      then Ok ()
-      else
-        let* declaration = Safe_ops.read_file_safe path in
-        let* _ =
-          Keeper_toml_loader.parse_toml declaration
-          |> Result.map_error (fun _ -> "this Keeper's declaration could not be read")
-        in
-        if Person_keeper_declaration.written_for_a_person declaration
-        then
-          Error
-            (Keeper_access.definition_refusal_to_string ~keeper Keeper_access.Persons_keeper)
-        else Ok ())
+      if Person_keeper_declaration.written_for_a_person declaration
+      then
+        Error
+          (Keeper_access.definition_refusal_to_string ~keeper Keeper_access.Persons_keeper)
+      else Ok ()
 ;;
 
 let documents_here ~config item =
@@ -97,17 +95,13 @@ let read_keeper_values ~(config : Workspace.config) =
       (fun (name, (_ : string)) ->
         Filename.chop_suffix_opt ~suffix:Config_dir_resolver.keeper_toml_suffix name)
       here.documents
-    |> List.filter (fun keeper_name ->
-      match Store.keeper_secret_purge_target ~base_path ~keeper_name with
-      | Store.Workspace_keeper_root (_ : string) -> true
-      | Store.Shared_base_scope -> false)
   in
   let folder root = Filename.basename root in
   let read_folders =
-    folder (Store.secret_root ~base_path ~keeper_name:Store.shared_scope_dirname)
+    folder (Store.shared_secret_root ~base_path)
     :: List.map (fun keeper_name -> folder (Store.secret_root ~base_path ~keeper_name)) own
   in
-  let store = Filename.dirname (Store.secret_root ~base_path ~keeper_name:Store.shared_scope_dirname) in
+  let store = Filename.dirname (Store.shared_secret_root ~base_path) in
   let* folders =
     match Sys.readdir store with
     | names -> Ok (List.sort String.compare (Array.to_list names))
@@ -265,14 +259,10 @@ let only_as_stored ~given stored =
 ;;
 
 let judge_in_scope ~config ~contents scope judge =
-  let base_path = config.Workspace.base_path in
   let owned =
     match scope with
     | Secrets.Every_keeper -> Ok ()
-    | Secrets.One_keeper keeper ->
-      (match Store.keeper_secret_purge_target ~base_path ~keeper_name:keeper with
-       | Store.Workspace_keeper_root (_ : string) -> operators ~config keeper
-       | Store.Shared_base_scope -> Error "this name is the one of the shared values")
+    | Secrets.One_keeper keeper -> operators ~config keeper
   in
   settled
     (let* () = owned in

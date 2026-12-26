@@ -13,24 +13,16 @@ type secret_root_info =
   }
 
 val secret_root : base_path:string -> keeper_name:string -> string
+(** The folder [secrets/<keeper>], this Keeper's alone: no Keeper can have the
+    name of the shared folder or of another folder beside it
+    ({!Keeper_id.Keeper_name}). *)
+
+val shared_secret_root : base_path:string -> string
+(** The folder [secrets/base], which every Keeper reads. *)
 
 val secret_roots : base_path:string -> keeper_name:string -> secret_root_info list
 (** Effective secret roots in projection order. The workspace-level
-    [secrets/base] root is loaded first and [secrets/<keeper>] overlays it.
-    For the literal [base] keeper, the root is returned once. *)
-
-(** Resolution of a Keeper's own secret directory for a workspace purge.
-    - [Workspace_keeper_root path]: [<base_path>/.masc/secrets/<keeper>],
-      owned solely by this workspace and this Keeper; safe to remove.
-    - [Shared_base_scope]: the Keeper name resolves to the shared
-      [secrets/base] scope read by every Keeper in the workspace; a purge must
-      leave it untouched. *)
-type keeper_secret_purge_target =
-  | Workspace_keeper_root of string
-  | Shared_base_scope
-
-val keeper_secret_purge_target :
-  base_path:string -> keeper_name:string -> keeper_secret_purge_target
+    [secrets/base] root is loaded first and [secrets/<keeper>] overlays it. *)
 
 val strip_one_final_newline : string -> string
 (** One final [CRLF], [LF] or [CR] is dropped and the rest is kept as
@@ -101,8 +93,7 @@ val env_entry_in_scope :
     nor shows in the error. {!env_entries_named} overlays both: the Keeper's
     own entry, else the shared one. A caller that treats a shared value
     differently from the Keeper's own asks each scope here. A reference under
-    another name is neither looked up nor refused. The Keeper named [base]
-    has no {!Keeper_secret} entry: its directory is the shared one. *)
+    another name is neither looked up nor refused. *)
 
 val docker_args_for_keeper :
   base_path:string ->
@@ -115,9 +106,6 @@ val docker_args_for_keeper :
     transform product-specific credentials. *)
 
 val secret_scope_of_string : string -> secret_scope option
-
-val shared_scope_dirname : string
-(** The folder, and so the one Keeper name, that means {!Shared_secret}. *)
 
 type scope_contents =
   { env : (string * string) list

@@ -91,7 +91,8 @@ let keeper_component name =
   then Error "invalid Keeper name"
   else Ok name
 
-let validate_keeper_name = keeper_component
+let validate_keeper_name name =
+  Result.map Keeper_id.Keeper_name.to_string (Keeper_id.Keeper_name.of_string name)
 
 let goal_component id =
   match Goal_id_rule.validate id with
@@ -941,7 +942,7 @@ let component_errors ~context check value =
   | Error reason -> [ Invalid_identifier { context; value; reason } ]
 
 let validate_addr_idents = function
-  | Mod_keeper name -> component_errors ~context:"keeper name" keeper_component name
+  | Mod_keeper name -> component_errors ~context:"keeper name" validate_keeper_name name
   | Mod_goal (Specific_goal gid) -> component_errors ~context:"goal id" goal_component gid
   | Mod_schedule id -> id_errors ~context:"schedule id" id
   | Mod_addon { run_id; installation_id } ->

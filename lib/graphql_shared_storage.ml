@@ -50,6 +50,17 @@ let measure { base_path; folder } =
         Some { snapshot; shares_workspace_disk })
 ;;
 
+(* One stored for a name that no Keeper can have is shown too, so that the
+   operator can revoke it. *)
+let stored_grants (folder : Storage.inspection) =
+  List.map
+    (fun ((g : Storage.grant), identity) -> Name.to_string g.keeper, g.access, identity)
+    folder.checked_grants
+  @ List.map
+      (fun (g : string Storage.granted) -> g.keeper, g.access, Storage.Unverified)
+      folder.refused_grants
+;;
+
 let make_field ~read =
   let access =
     Schema.enum "SharedStorageAccess"
@@ -107,11 +118,11 @@ let make_field ~read =
     Schema.obj "SharedStorageGrant"
       ~fields:
         [ Schema.field "keeperName" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ ((g : Storage.grant), _) -> Keeper_id.Keeper_name.to_string g.keeper)
+            ~resolve:(fun _ (keeper_name, _, _) -> keeper_name)
         ; Schema.field "access" ~typ:(Schema.non_null access) ~args:[]
-            ~resolve:(fun _ ((g : Storage.grant), _) -> g.access)
+            ~resolve:(fun _ (_, permission, _) -> permission)
         ; Schema.field "identity" ~typ:(Schema.non_null identity) ~args:[]
-            ~resolve:(fun _ (_, state) -> state)
+            ~resolve:(fun _ (_, _, state) -> state)
         ]
   in
   let lane_grant =
@@ -173,7 +184,7 @@ let make_field ~read =
         ; Schema.field "directoryVerified" ~typ:(Schema.non_null Schema.bool) ~args:[]
             ~resolve:(fun _ (o : located_folder) -> o.folder.directory_verified)
         ; Schema.field "grants" ~typ:(Schema.non_null (Schema.list (Schema.non_null grant)))
-            ~args:[] ~resolve:(fun _ (o : located_folder) -> o.folder.checked_grants)
+            ~args:[] ~resolve:(fun _ (o : located_folder) -> stored_grants o.folder)
         ; Schema.field "laneGrants" ~typ:(Schema.non_null (Schema.list (Schema.non_null lane_grant)))
             ~args:[] ~resolve:(fun _ (o : located_folder) -> o.folder.lane_grants)
         ; Schema.field "volume" ~typ:volume ~args:[]
@@ -237,13 +248,17 @@ type s3_probe_reply =
   ; probe_detail : string option
   }
 
-let parse_action action revision =
+let parse_action action keeper_name revision =
+  let grant access keeper_revision =
+    Name.of_string keeper_name
+    |> Result.map (fun keeper -> Storage.Grant { keeper; access; keeper_revision })
+  in
   match action, revision with
-  | Revoke, None -> Ok Storage.Revoke
+  | Revoke, None -> Ok (Storage.Revoke keeper_name)
   | Revoke, Some _ -> Error "Omit keeperRevision when revoking a saved grant."
   | (Allow_read | Allow_read_write), None -> Error "Select a Keeper before assigning access."
-  | Allow_read, Some keeper_revision -> Ok (Storage.Grant { access = Read; keeper_revision })
-  | Allow_read_write, Some keeper_revision -> Ok (Storage.Grant { access = Read_write; keeper_revision })
+  | Allow_read, Some keeper_revision -> grant Storage.Read keeper_revision
+  | Allow_read_write, Some keeper_revision -> grant Storage.Read_write keeper_revision
 ;;
 
 let outcome = function
@@ -836,10 +851,10 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () name expected_revision raw action keeper_revision ->
         let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
         let reply =
-          let* keeper = Name.of_string raw |> Result.map_error Gql_field_error.failed in
-          let* change = parse_action action keeper_revision |> Result.map_error Gql_field_error.failed in
+          let* change =
+            parse_action action raw keeper_revision |> Result.map_error Gql_field_error.failed in
           Storage.change_grant ~base_path:config.Workspace.base_path
-            ~name ~expected_revision ~reads_keeper ~keeper change
+            ~name ~expected_revision ~reads_keeper change
           |> outcome
         in
         let result_str, audit_outcome = grant_outcome_audit reply in

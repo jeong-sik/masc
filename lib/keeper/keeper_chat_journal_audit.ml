@@ -713,12 +713,16 @@ type unlisted_folder =
   ; reason : string
   }
 
-(* A folder removed since its parent was listed, or a plain file beside the
-   folders, holds no journals. Any other refusal is not an empty folder. *)
-let folder_names folder =
+(* Files can sit beside Keeper folders. A file in place of the events root
+   prevents the whole pass from seeing any Keeper. *)
+let folder_names ~kind folder =
   let unlisted code = Error { folder; reason = Unix.error_message code } in
   match Unix.opendir folder with
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok []
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+  | exception Unix.Unix_error (Unix.ENOTDIR, _, _) ->
+    (match kind with
+     | `Events_root -> unlisted Unix.ENOTDIR
+     | `Root_entry -> Ok [])
   | exception Unix.Unix_error (code, _, _) -> unlisted code
   | handle ->
     let rec read names =
@@ -733,7 +737,7 @@ let folder_names folder =
 
 let candidates ~base_dir ~lookback_sec ~audited =
   let root = Journal.events_dir ~base_dir in
-  match folder_names root with
+  match folder_names ~kind:`Events_root root with
   | Error root -> [], [ root ]
   | Ok keeper_names ->
     let now = Unix.gettimeofday () in
@@ -769,7 +773,7 @@ let candidates ~base_dir ~lookback_sec ~audited =
       List.partition_map
         (fun keeper_name ->
            let dir = Filename.concat root keeper_name in
-           match folder_names dir with
+           match folder_names ~kind:`Root_entry dir with
            | Ok files -> Either.Left (List.filter_map (candidate ~keeper_name ~dir) files)
            | Error unlisted -> Either.Right unlisted)
         keeper_names

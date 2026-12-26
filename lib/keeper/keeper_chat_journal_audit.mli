@@ -139,7 +139,7 @@ val compare :
 val audit_operation :
   base_dir:string -> keeper_name:string -> operation_id:string -> verdict
 
-(** A folder of journals that exists and could not be listed. *)
+(** A journal folder path that could not be listed. *)
 type unlisted_folder =
   { folder : string
   ; reason : string
@@ -182,7 +182,8 @@ type pass =
 
     Never raises except [Eio.Cancel.Cancelled]: a failure of one file becomes
     its [Journal_corrupt] verdict, and a folder that cannot be listed is in
-    [unlisted]. *)
+    [unlisted]. A missing events root is empty. A file at the root path
+    is reported in [unlisted], while files beside Keeper folders are skipped. *)
 val sweep :
   base_dir:string ->
   lookback_sec:float ->

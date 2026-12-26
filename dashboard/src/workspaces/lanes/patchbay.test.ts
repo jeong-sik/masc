@@ -3878,17 +3878,21 @@ describe('PatchbayRack DOM integration', () => {
     expect(on.toml).toContain('enabled = false')
   })
 
-  it('edits the direction of configured Fusion seat wires and saves the actual panel, judges and external result', async () => {
+  it('edits the seat wiring of a template and saves its panel, judges and external result together', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const snapshot = blankRackSnapshot()
     const ordinary = makeAndReview().patch
     const fields = { branches: [], gate: null, fusionPreset: 'workshop' }
+    const modelSeat = { order: null, instructions: 'Review the request.', webTools: false, maxOutputTokens: null, timeoutS: null }
     const utilities: PatchbayUtility[] = [
       { ...fields, kind: 'FUSION_INPUT', id: 'input' },
-      { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one' },
-      { ...fields, kind: 'FUSION_PANEL', id: 'panel-2', fusionMember: 'review-two' },
-      { ...fields, kind: 'FUSION_JUDGE', id: 'judge-1', fusionMember: 'left (review-judge)' },
-      { ...fields, kind: 'FUSION_FINAL', id: 'final-judge' },
+      { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one', modelSeat },
+      { ...fields, kind: 'FUSION_PANEL', id: 'panel-2', fusionMember: 'review-two',
+        modelSeat: { ...modelSeat, order: 'second', maxOutputTokens: 512, timeoutS: 2.5 } },
+      { ...fields, kind: 'FUSION_JUDGE', id: 'judge-1', fusionMember: 'left',
+        modelSeat: { ...modelSeat, order: 'careful', webTools: true, instructions: 'Check the sources.' } },
+      { ...fields, kind: 'FUSION_FINAL', id: 'final-judge',
+        modelSeat: { ...modelSeat, instructions: 'Report disagreements.', minAnswered: 2 } },
       { ...fields, kind: 'FUSION_OUTPUT', id: 'output' },
     ]
     const edge = (id: string, fromJack: string, toJack: string): PatchbayCable =>
@@ -3915,8 +3919,6 @@ describe('PatchbayRack DOM integration', () => {
     const jack = (address: string) => click(`[data-testid="pb-jack-${address}"]`)
     await openPresetMenu()
     await click('[data-testid="pb-template-fusion-workshop"]')
-    expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
-    expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
     const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
     await click(fusionHit)
     expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
@@ -3931,11 +3933,18 @@ describe('PatchbayRack DOM integration', () => {
     await jack('addon:run1/wkbl.in.act:publish_card')
     await click('[data-testid="patchbay-save-btn"]')
     await waitFor(() => expect(savedCalls).toHaveLength(1))
-    const toml = savedCalls[0]!.toml
-    expect(toml).toContain('kind = "fusion_judge"\npreset = "workshop"\nseat = "left (review-judge)"')
-    expect(toml).toContain('from = "utility:panel-2.out.fire"\nto = "utility:final-judge.in.trigger"')
-    expect(toml).not.toContain('from = "utility:panel-2.out.fire"\nto = "utility:judge-1.in.trigger"')
-    expect(toml).toContain('from = "fusion:workshop.out.settled"\nto = "addon:run1/wkbl.in.act:publish_card"')
+    const { utilities: seats, cables } = parseToml(savedCalls[0]!.toml)
+    expect(seats).toContainEqual({ id: 'panel-1', kind: 'fusion_panel', preset: 'workshop', seat: 'review-one',
+      instructions: 'Review the request.', web_tools: false })
+    expect(seats).toContainEqual({ id: 'panel-2', kind: 'fusion_panel', preset: 'workshop', seat: 'review-two',
+      order: 'second', instructions: 'Review the request.', web_tools: false, max_output_tokens: 512, timeout_s: 2.5 })
+    expect(seats).toContainEqual({ id: 'judge-1', kind: 'fusion_judge', preset: 'workshop', seat: 'left',
+      order: 'careful', instructions: 'Check the sources.', web_tools: true })
+    expect(seats).toContainEqual({ id: 'final-judge', kind: 'fusion_final', preset: 'workshop',
+      instructions: 'Report disagreements.', web_tools: false, min_answered: 2 })
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:final-judge.in.trigger' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:judge-1.in.trigger' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'fusion:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
   })
 
   it('lists the server\'s templates in the preset menu and opens one as an unsaved patch that is off', async () => {
@@ -9930,6 +9939,33 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (missRes.ok) {
       expect(missRes.value.kind).toBe('keeper_not_found')
     }
+  })
+
+  it('round trips model seats through a draft read and refuses a reply that would lose their instructions', async () => {
+    const modelSeat = { order: 'research', instructions: 'Cite the source.\nExplain "why".', webTools: true,
+      maxOutputTokens: 1024, timeoutS: 4.5, minAnswered: null }
+    const member = { id: 'panelist', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'team', fusionMember: 'fact-check' }
+    const final = { ...member, id: 'combine', kind: 'FUSION_FINAL', fusionMember: null,
+      modelSeat: { ...modelSeat, order: null, minAnswered: 1 } }
+    const reply = (seat: typeof modelSeat | null) => new Response(JSON.stringify({ data: { patchbayDraft: {
+      __typename: 'PatchbayDraftView',
+      patch: {
+        id: 'local', name: 'Local', description: '', enabled: false,
+        authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
+        archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed',
+        utilities: [{ ...member, modelSeat: seat }, final], outsideText: [], judges: [], walks: [], cables: [],
+      },
+    } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => reply(modelSeat)).mockImplementationOnce(async () => reply(null))
+    const view = (name: string) => defaultPatchbayTransport.viewDraft!('local', `[patch]\nname = "${name}"\n`, new AbortController().signal)
+    const result = await view('Local')
+    if (!result.ok || result.value.kind !== 'viewed') throw new Error('Expected a draft with its model seats')
+    const { utilities } = parseToml(renderPatchToml(result.value.patch))
+    expect(utilities).toContainEqual({ id: 'panelist', kind: 'fusion_panel', preset: 'team', seat: 'fact-check',
+      order: 'research', instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
+    expect(utilities).toContainEqual({ id: 'combine', kind: 'fusion_final', preset: 'team', min_answered: 1,
+      instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
+    expect((await view('Incomplete')).ok).toBe(false)
   })
 
   it('fetches Query.patchbayDraft and decodes PatchbayDraftView, PatchValidationFailure, and unknown union fail-closed', async () => {

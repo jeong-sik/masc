@@ -274,3 +274,34 @@ let offset_seconds zone instant =
   | Some _ | None -> if last < 0 then zone.initial else zone.offsets.(last)
 
 let local_day zone instant = floor_div (instant + offset_seconds zone instant) seconds_per_day
+
+let hourly zone ~minute =
+  if minute < 0 || minute >= 60 then invalid_arg "Iana_zone.hourly";
+  (* Within each UTC hour only offsets in this actual zone file can
+     produce the requested wall time. Verify each candidate with the
+     offset at that instant. This also works for transitions between
+     two offsets that differ by less than an hour. *)
+  let hour = 3600 in
+  let within seconds = seconds - (floor_div seconds hour * hour) in
+  let wanted = minute * 60 in
+  let residue offset = within (wanted - offset) in
+  let later = match zone.footer with
+    | None -> []
+    | Some footer ->
+      footer.standard_offset ::
+      (match footer.daylight with None -> [] | Some rule -> [ rule.daylight_offset ]) in
+  let forward =
+    List.sort_uniq Int.compare (List.map residue (zone.initial :: later @ Array.to_list zone.offsets)) in
+  let backward = List.rev forward in
+  let occurs at = within (at + offset_seconds zone at) = wanted in
+  fun instant ->
+    let base = instant - within instant in
+    let rec seek from offsets step keep =
+      let actual offset =
+        let at = from + offset in
+        if keep at && occurs at then Some at else None in
+      match List.find_map actual offsets with
+      | Some at -> at
+      | None -> seek (from + step) offsets step keep in
+    seek base backward (-hour) (fun at -> at <= instant),
+    seek base forward hour (fun at -> at > instant)

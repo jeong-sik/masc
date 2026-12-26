@@ -1,4 +1,5 @@
 module Database = Radio_store_database
+module Fields = Radio_store_fields
 module Instant = Radio_store_instant
 module Mode = Radio_store_mode
 module Channels = Radio_store_channels

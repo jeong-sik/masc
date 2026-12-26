@@ -1147,7 +1147,9 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 ```
 
 The preparation tool renders station announcements and checks the masters
-before atomically publishing `station-breaks.json`. It never prepares DJ or guest
+before atomically publishing `station-breaks.json`. The finished recordings
+are in `station-breaks/<sha256>.mp3` beside that file. Each digest covers
+the whole recording, including the spoken introduction. It never prepares DJ or guest
 speech. Apply the package and check `channel.station_breaks_ready`. The worker
 loads the library at startup and checks for a replacement every three seconds.
 When there is a gap the clock starts a short notice,

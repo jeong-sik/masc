@@ -89,6 +89,7 @@ proofs/radio_voices	MascRadioVoices	RadioVoicesLaws.v	radio_voices_laws	lib/radi
 proofs/radio_worker	MascRadioWorker	RadioWorkerLaws.v	radio_worker_laws	lib/radio_worker_laws	6
 proofs/radio_bulletins	MascRadioBulletins	RadioBulletinsLaws.v	radio_bulletins_laws	lib/radio_bulletins_laws	12
 proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radio_themes_laws	10
+proofs/radio_reel	MascRadioReel	RadioReelLaws.v	radio_reel_laws	lib/radio_reel_laws	10
 proofs/radio_player	MascRadioPlayer	RadioPlayerLaws.v	radio_player_laws	lib/radio_player_laws	11
 proofs/radio_searches	MascRadioSearches	RadioSearchesLaws.v	radio_searches_laws	lib/radio_searches_laws	14
 proofs/radio_newsroom	MascRadioNewsroom	RadioNewsroomLaws.v	radio_newsroom_laws	lib/radio_newsroom_laws	18

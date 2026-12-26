@@ -9,6 +9,6 @@
 (library
  (name radio_sounds)
  (public_name masc.radio_sounds)
- (libraries digestif otoml unix yojson masc.addon_records masc.fs_compat masc.otoml_strings
+ (libraries digestif otoml ptime unix yojson masc.addon_records masc.fs_compat masc.iana_zone masc.otoml_strings
   masc.radio_catalog_laws masc.radio_recording masc.radio_search masc.radio_station masc.radio_store
-  masc.radio_themes_laws masc.result_list))
+  masc.radio_themes_laws masc.radio_reel_laws masc.result_list))

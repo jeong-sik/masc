@@ -37,3 +37,25 @@ let save ~folder name sound =
   match Fs_compat.mkdir_p folder with
   | () -> Fs_compat.save_file_atomic_rename_only (Filename.concat folder name) sound
   | exception (Sys_error reason | Unix.Unix_error (_, reason, _)) -> Error reason
+
+let master ~folder ~sha256 =
+  let open Result.Syntax in
+  let* digest = Radio_station.Text.sha256 sha256 in
+  let path = Filename.concat folder (digest ^ ".mp3") in
+  let* bytes = Radio_station.File.read path ~most:most_bytes in
+  match bytes with
+  | Some sound when String.equal Digestif.SHA256.(to_hex (digest_string sound)) digest -> Ok sound
+  | None -> Error (path ^ " is missing")
+  | Some _ -> Error (path ^ " differs from its approved recording")
+
+let install ~folder name sound =
+  let open Result.Syntax in
+  let copy () = read ~folder name ~most:most_bytes in
+  match copy () with
+  | Ok (Some file) when String.equal file.content sound -> Ok file.snapshot
+  | Ok (Some _ | None) | Error _ ->
+    let* () = save ~folder name sound in
+    let* after = copy () in
+    match after with
+    | Some file when String.equal file.content sound -> Ok file.snapshot
+    | Some _ | None -> Error "the playback copy changed while it was installed"

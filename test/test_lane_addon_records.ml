@@ -204,4 +204,5 @@ let () =
         ; test_case "an unreadable publication remains pending" `Quick (workspace missing_publication)
         ; test_case "a Task release restores its creation clock" `Quick (workspace task_changes)
         ; test_case "a changed Goal gets its own citation" `Quick (workspace goal_changes) ] )
-    ; "cursors", Lane_addon_record_cursors.cases ]
+    ; "cursors", Lane_addon_record_cursors.cases
+    ; "world memory", Lane_addon_record_memory.cases ]

@@ -5216,8 +5216,8 @@
 
 (test
  (name test_lane_addon_records)
- (modules test_lane_addon_records lane_addon_record_fixture lane_addon_record_cursors)
- (libraries masc_test_deps masc.addon_records masc.time_codec goal_measure_fixture masc.goal_measure))
+ (modules test_lane_addon_records lane_addon_record_fixture lane_addon_record_cursors lane_addon_record_memory)
+ (libraries masc_test_deps masc.addon_records masc.time_codec goal_measure_fixture masc.goal_measure masc.sqlite_file))
 
 (test
  (name test_candle_appraiser_contract)

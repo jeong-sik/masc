@@ -21,8 +21,8 @@ type grant =
       (** The pull requests that merged a registered repository's
           default-branch commits, with their reviews, read from GitHub. *)
   | World of { source_id : string; source : Lane_addon_records_world.source }
-      (** Published Artifact revisions in the granted sharing states, or
-          changes to the authoritative Task or Goal snapshots. *)
+      (** Published Artifact revisions in the granted sharing states, Task
+          and Goal snapshots, or witnessed shared World Memory claims. *)
 
 val source_id : grant -> string
 
@@ -32,7 +32,7 @@ val grants_of_binding : Yojson.Safe.t -> (grant list, string) result
     grant is checked: a closed kind, a unique non-blank [source_id], a
     non-empty [visibilities] for [board], and relative [paths] with no [..]
     for [repository]. [artifacts] requires [visibilities] naming [shared],
-    [private] or both. [tasks], [goals] and [wiki] have no other key. A
+    [private] or both. [tasks], [goals], [world_memory] and [wiki] have no other key. A
     [github_pulls] grant names its [repository_id]. Any other key is
     refused. *)
 
@@ -72,9 +72,9 @@ type start = Lane_addon_records_world.start =
           request), the minute of a wiki page's latest log line. The wiki log stamps only the minute,
           so a page written up to a minute before this time is also read.
           Published revisions, Task transitions (creation for Todo) and Goal
-          updates include the second containing the requested instant. A
-          package that has no cursor yet reads what happened since it began,
-          not the whole history. *)
+          updates include the second containing the requested instant.
+          World Memory compares the recorded change time including fractions
+          of a second. *)
 
 (** One registered repository on GitHub, as the server's PR reader sees it.
     [post] sends one GraphQL request with the reader's credential, which
@@ -137,6 +137,13 @@ val read_records :
     one read. Intermediate transitions and deleted rows are not available
     from these snapshots. A grant-scoped cursor names the positions of all
     members covered by this page, so timestamp ties are not skipped.
+
+    [world_memory] reads the current versions of shared, active claims
+    whose latest write is in the retained change log. The event must
+    carry matching public evidence in the same database snapshot. Claims
+    have a category, lifecycle, revision and text. Keeper provenance and
+    private source coordinates are excluded. A missing database has no
+    records. A database or change-log error leaves the read pending.
 
     [github_pulls] records come in the order of the registered checkout's
     default-branch first-parent commits, read as for [repository], and the

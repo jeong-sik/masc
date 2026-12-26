@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -36,7 +36,10 @@ it('reads an explicitly selected manual worker by instance ID without looking up
     if (url.pathname === '/api/v1/lane-addons/impact') impacts.push(url.href)
     if (isLogsReadGqlUrl(url.href)) {
       reads.push(logsReadVariables(url.href))
-      return Response.json({ data: logsReadData([{ message: 'output of direct-two', detailsJson: '{"installation_id":"direct-two"}' }]) })
+      return Response.json({ data: logsReadData(
+        [{ message: 'output of direct-two', detailsJson: '{"installation_id":"direct-two"}' }],
+        { installation: 'direct-two', unreadableRows: 3 },
+      ) })
     }
     return Response.json({})
   })
@@ -47,6 +50,7 @@ it('reads an explicitly selected manual worker by instance ID without looking up
   logs.open = true
   await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: 'direct-two' }]))
   await screen.findByText('output of direct-two')
+  expect(within(logs).getByText(/3줄을 읽지 못했습니다/)).toBeTruthy()
   expect(impacts).toEqual([])
 })
 
@@ -69,7 +73,7 @@ it.each([
     if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     if (isLogsReadGqlUrl(url.href)) {
       reads.push(logsReadVariables(url.href))
-      return Response.json({ data: logsReadData([]) })
+      return Response.json({ data: logsReadData([], { installation: logId, unreadableRows: 0 }) })
     }
     return Response.json({})
   })
@@ -110,7 +114,10 @@ it('retires an open log card when a missing link falls back to the previous inst
   expect(reads).toEqual([{ limit: 200, installation: 'mix' }])
   rerender(view('gone'))
   await screen.findByTestId('addon-address-missing')
-  await act(async () => finish(Response.json({ data: logsReadData([{ message: 'late mix' }]) })))
+  await act(async () => finish(Response.json({ data: logsReadData(
+    [{ message: 'late mix', detailsJson: '{"installation_id":"mix"}' }],
+    { installation: 'mix', unreadableRows: 0 },
+  ) })))
   expect(screen.queryByTestId('addon-installation-logs')).toBeNull()
   fireEvent.click(container.querySelector('button[data-module-id="mix"]')!)
   const chosen = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement

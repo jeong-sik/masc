@@ -1,7 +1,7 @@
 // What a part is, read off its markup: what the attributes of its element fill,
 // where its content goes, and which other parts it is built from.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { HOLE, slotOf } from '../../built.ts'
+import { HOLE, holesIn, slotOf } from '../../built.ts'
 import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
@@ -57,14 +57,6 @@ export function piecesOf(text: string): readonly (string | Hole)[] {
 export const attributesOf = (element: Tree.Element) => element.attrs.map(({ prefix, name, value }) => ({ name: prefix ? `${prefix}:${name}` : name, value }))
 export const textIn = (element: Tree.Element): string => element.childNodes.map(c => (isText(c) ? c.value : '')).join('')
 export const isWords = (node: Tree.Node): node is Tree.TextNode => isText(node) && !isStyles(node)
-
-function holesIn(tree: Tree.DocumentFragment): ReadonlyMap<string, string | undefined> {
-  const found = new Map<string, string | undefined>()
-  for (const node of nodesOf(tree)) for (const text of isWords(node) ? [node.value] : isElement(node) ? node.attrs.map(a => a.value) : []) {
-    for (const piece of piecesOf(text)) if (typeof piece !== 'string') found.set(piece.name, found.get(piece.name) ?? piece.otherwise)
-  }
-  return found
-}
 
 /** Takes elements out of a tree. */
 function taken(tree: Tree.DocumentFragment, goes: (element: Tree.Element) => boolean): readonly Tree.Element[] {

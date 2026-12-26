@@ -24,6 +24,9 @@ export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }
   const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
   /** What is wrong in the text of a part is told by its place there, as `day-row/e2`, and once, however often the part is used. */
   const where = (mark: string) => mark.replace(/^(.*)\//, (_, place: string) => `${parts.built.places[place]!.part}/`), once = (lines: readonly string[]) => some([...new Set(lines)])
+  /** One line for all places with the same fault. */
+  const wherever = <T extends { readonly at: string }>(all: readonly T[], say: (places: string, one: T) => string) =>
+    some([...Map.groupBy(all, one => say('', one)).values()].map(same => say(few([...new Set(same.map(({ at }) => where(at)))]), same[0]!)))
   return [
     ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
     ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
@@ -31,7 +34,8 @@ export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }
     ...parts.unknown.map(name => `there is no part named ${name}: send it in parts`),
     ...parts.circular.map(name => `the part ${name} contains itself`),
     ...parts.inDrawing.map(name => `the part ${name} is not drawn inside an svg; repeat a shape there with symbol and use`),
-    ...once(parts.unplaced.map(({ at, part, slot }) => `what is written in ${where(at)} is not drawn: the part ${part} has no slot${slot && ` named ${slot}`}`)),
+    ...wherever(parts.unplaced, (places, { part, slot }) => `what is written in ${places} is not drawn: the part ${part} has no slot${slot && ` named ${slot}`}`),
+    ...wherever(parts.untaken, (places, { part, names, takes }) => `${few(names)} on ${places} ${names.length > 1 ? 'go' : 'goes'} nowhere: the part ${part} takes ${takes.length ? few(takes) : 'no attribute'}`),
     ...once(misplaced.map(({ at, tag, holder }) => {
       // The outermost element of a part has the mark of its place, which is another one each time that the part is used.
       const around = !holder ? 'the page itself' : at.startsWith(`${holder.at}/`) ? `the ${holder.tag} around it` : `${where(holder.at)}, a ${holder.tag}`

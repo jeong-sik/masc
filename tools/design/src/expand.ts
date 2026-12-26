@@ -3,7 +3,7 @@
 // and what stands in it goes where the part has a slot. The trees that are read
 // stay as they are, so a part is read again for every place that names it.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { brief, type Built, hash, HOLE, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
+import { brief, type Built, hash, HOLE, holesIn, isRaw, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
 import { elementsIn } from './nodes.ts'
 import { attributeOf, isBlank, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
 
@@ -22,11 +22,14 @@ export const MEANT = `${OURS}meant`
 
 /** What was written in a part that has no place for it. */
 export interface Unplaced { readonly at: string; readonly part: string; readonly slot: string }
+/** The attributes that were written for a part without a hole for them, and those that it takes. */
+export interface Untaken { readonly at: string; readonly part: string; readonly names: readonly string[]; readonly takes: readonly string[] }
 export interface Expanded {
   readonly used: readonly string[]
   readonly unknown: readonly string[]
   readonly circular: readonly string[]
   readonly unplaced: readonly Unplaced[]
+  readonly untaken: readonly Untaken[]
   readonly built: Built
   /** Parts that are named inside a drawing, where only the elements of SVG are drawn. */
   readonly inDrawing: readonly string[]
@@ -62,14 +65,14 @@ interface Standing {
   readonly meant?: readonly string[]
 }
 
-/** What is in these is not text, so a brace in it is no hole. */
-const RAW = new Set(['style', 'script'])
+/** These a part need not take. The first says which slot of a part around it the place goes to, and the second is for whoever reads the drawing. */
+const NOT_FOR_IT = new Set(['slot', 'data-meant'])
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 
 /** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */
 export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, texts: readonly Part[]): { readonly told: Expanded; readonly styles: readonly { readonly part: string; readonly style: Tree.Element }[] } {
-  const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, marks: marksIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
-  const used = new Set<string>(), unknown = new Set<string>(), circular = new Set<string>(), inDrawing = new Set<string>(), unplaced: Unplaced[] = []
+  const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, marks: marksIn(tree), holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
+  const used = new Set<string>(), unknown = new Set<string>(), circular = new Set<string>(), inDrawing = new Set<string>(), unplaced: Unplaced[] = [], untaken: Untaken[] = []
   const places = new Map<string, Omit<Place, 'draws' | 'bare'>>(), draws = new Map<string, string[]>(), bare = new Map<string, string[]>()
   let nodes = 0, letters = 0
 
@@ -104,7 +107,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
     const { into, one: { node, scope, mark: outer, slotted, from = [], meant = [] } } = next, { given } = scope
     if (++nodes > MOST_NODES) throw new TooMuch(`this page holds more than ${MOST_NODES} elements and texts, with its parts in it`)
     if (!isElement(node)) {
-      const value = isText(node) ? isElement(into) && RAW.has(into.tagName) ? node.value : fill(node.value, scope) : undefined
+      const value = isText(node) ? isRaw(into) ? node.value : fill(node.value, scope) : undefined
       into.childNodes.push({ ...node, ...(value === undefined ? {} : { value }), parentNode: into })
       if (value?.trim()) for (const at of from) note(bare, at, counted(value.replace(/\s+/g, ' ').trim()))
       continue
@@ -128,6 +131,8 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       // Space alone, such as the end of a line between two tags, is nothing that somebody gives.
       const slots = new Map([...Map.groupBy(node.childNodes.flatMap(child => goes(child, scope)), g => g.to)].map(([to, all]) => [to, all.map(g => g.standing)] as const).filter(([, all]) => all.some(says)))
       for (const slot of slots.keys()) if (!part.slots.has(slot)) unplaced.push({ at: at ?? name, part: name, slot })
+      const names = attrs.map(a => a.name).filter(one => !NOT_FOR_IT.has(one) && !part.holes.has(one))
+      if (names.length) untaken.push({ at: at ?? name, part: name, names, takes: [...part.holes.keys()] })
       used.add(name)
       if (at) {
         const words = [...slots.values()].flat().map(g => (isText(g.node) ? fill(g.node.value, g.scope) : '')).join(' ').replace(/\s+/g, ' ').trim(), within = isElement(into) ? attributeOf(into, MARK) : undefined
@@ -146,7 +151,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   }
   return {
     told: {
-      used: [...used], unknown: [...unknown], circular: [...circular], unplaced, inDrawing: [...inDrawing],
+      used: [...used], unknown: [...unknown], circular: [...circular], unplaced, untaken, inDrawing: [...inDrawing],
       built: {
         places: Object.fromEntries([...places].map(([at, place]) => [at, { ...place, draws: draws.get(at) ?? [], ...(bare.has(at) ? { bare: hash(bare.get(at)!.join(' ')) } : {}) }])),
         parts: Object.fromEntries([...parts].flatMap(([name, part]) => (used.has(name) ? [[name, writtenIn(part.html, part.tree)]] : []))),

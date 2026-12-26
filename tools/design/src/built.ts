@@ -47,6 +47,17 @@ export interface Built {
 
 /** What a part shows of that which is given to it, and what else. The other is an attribute that is nothing but that. */
 export const HOLE = /\{([\w-]+)(?:=([^}]*))?\}/g, ONE_HOLE = /^\{([\w-]+)\}$/
+/** What stands in these is not text, so a brace in it is no hole. */
+export const isRaw = (node: Tree.Node | null): boolean => !!node && isElement(node) && (node.tagName === 'style' || node.tagName === 'script')
+/** The attributes that a part takes, each with the words it has when there is none, in the order that they are written. */
+export function holesIn(tree: Tree.DocumentFragment): ReadonlyMap<string, string | undefined> {
+  const found = new Map<string, string | undefined>()
+  for (const node of nodesOf(tree)) for (const text of isElement(node) ? node.attrs.map(a => a.value) : isText(node) && !isRaw(node.parentNode) ? [node.value] : []) {
+    // A page asks for an attribute in small letters.
+    for (const [, name = '', otherwise] of text.matchAll(HOLE)) found.set(name.toLowerCase(), found.get(name.toLowerCase()) ?? otherwise)
+  }
+  return found
+}
 /** The name of a slot, '' for one without a name. */
 export const slotOf = (node: Tree.Node): string | undefined => (isPlain(node) && node.tagName === 'slot' ? attributeOf(node, 'name') ?? '' : undefined)
 

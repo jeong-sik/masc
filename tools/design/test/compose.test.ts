@@ -33,6 +33,12 @@ test('a part takes what its place gives it', () => {
   assert.equal(body('<out-er>안<u slot="top">위</u></out-er>', { 'out-er': '<in-ner><slot name="top" slot="head"></slot><slot></slot></in-ner>', 'in-ner': '<header><slot name="head"></slot></header><slot></slot>' }), '<header><u>위</u></header>안')
 })
 
+test('an attribute that a part has no hole for is told, with those that it takes', () => {
+  const card = '<style>b { color: {tone} }</style><b title="{day}">{Price}</b>'
+  assert.deepEqual(made('<day-card day="목" pric="3천원" tone="red" slot="x" data-meant="contrast: 연하게"></day-card>', { 'day-card': card }).parts.untaken,
+    [{ at: 'e1', part: 'day-card', names: ['pric', 'tone'], takes: ['day', 'price'] }])
+})
+
 test('a part can stand in itself through its slot, and not in its own markup', () => {
   assert.equal(body('<box-y><box-y>글</box-y></box-y>', { 'box-y': '<div><slot></slot></div>' }), '<div><div>글</div></div>')
   assert.deepEqual(made('<box-y></box-y>', { 'box-y': '<div><box-y></box-y></div>' }).parts.circular, ['box-y'])

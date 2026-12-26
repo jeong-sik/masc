@@ -12,3 +12,10 @@ test('what is wrong in the text of a part is told once, by its place there', () 
   assert.equal(lines.length, 2, lines.join('\n'))
   for (const line of lines) assert.match(line, /\bweek-list\/e2\b/)
 })
+
+test('the same fault in several places is one line, which names them all', () => {
+  const lines = told('<day-box class="a"></day-box>'.repeat(3), { 'day-box': '<div>Thu</div>' })
+  assert.equal(lines.length, 1, lines.join('\n'))
+  // A part that takes nothing says so, or its author would look for what it takes.
+  for (const said of ['class', 'e1', 'e2', 'e3', 'day-box', 'no attribute']) assert.ok(lines[0]!.includes(said), said)
+})

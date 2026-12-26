@@ -3,6 +3,8 @@ module Make (Key : Hashtbl.HashedType) : sig
   val remember : Key.t -> float -> unit
   val forget : Key.t -> unit
 
+  val last : Key.t -> float option
+
   val eligible : Key.t -> float -> bool
   (** Probe settlement excludes only strictly older observations. *)
 

@@ -168,6 +168,19 @@ val release_evidence :
 (** The rate evidence for the later deadline, with the failure and answer
     from that same observation. A tie keeps the provider. *)
 
+(** {2 One standing for several processes}
+
+    As {!Runtime_quota_window.noted}. *)
+
+type noted =
+  | Rate_limited of { noted_at : float; retry_after : float option }
+  | Attempt_failed of { noted_at : float; failure : attempt_failure; recorded_by : recorder }
+  | Answered of answered
+
+val apply : candidate:candidate -> noted -> unit
+val observe_notes : (candidate -> noted -> unit) -> unit
+val notes_of : candidate -> noted list
+
 val install_rest_observer : (unit -> unit) -> unit
 (** Install a process-local callback notified whenever candidate backpressure,
     the last answer, quota-window rest state or a credential refusal is

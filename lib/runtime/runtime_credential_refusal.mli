@@ -105,6 +105,26 @@ val refused_at : scope:Runtime_quota_window.scope -> float option
     ([Credential_rejected] or [Every_request_refused]) with no answer since.
     A [Refused_without_reason] alone gives [None]. *)
 
+(** {2 One standing for several processes}
+
+    As {!Runtime_quota_window.noted}. *)
+
+type noted =
+  | Refused of
+      { refusal : refusal
+      ; at : float
+      }
+  | Answered of float
+  | Probe_answered of refusal * float
+  | Probe_refused of
+      { observed : refusal * float
+      ; at : float
+      }
+
+val apply : scope:Runtime_quota_window.scope -> noted -> unit
+val observe_notes : (Runtime_quota_window.scope -> noted -> unit) -> unit
+val notes_of : scope:Runtime_quota_window.scope -> noted list
+
 module For_testing : sig
   type snapshot
 

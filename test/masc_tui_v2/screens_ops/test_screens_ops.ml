@@ -2804,17 +2804,29 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
         };
     }
   in
-  let shows lang needle =
+  let shows ?(work = m_server_audit.work) lang needle =
     contains_sub ~needle
       (grid_all_text
          (render_to_grid ~cols:140 ~rows:40
-            (Screen_work.render ~model:{ m_server_audit with lang })))
+            (Screen_work.render ~model:{ m_server_audit with lang; work })))
   in
   Alcotest.(check bool) "Empty Work Inbox surfaces the server's live 'approve' decision"
     true
     (shows Say.Lang_en "approve" && shows Say.Lang_en "masc_board_post");
   Alcotest.(check bool) "with Korean on, the decision is not left in English" true
-    (shows Say.Lang_ko "masc_board_post" && not (shows Say.Lang_ko "approve"))
+    (shows Say.Lang_ko "masc_board_post" && not (shows Say.Lang_ko "approve"));
+  let history_finds typed =
+    let work =
+      m_server_audit.work
+      |> Work_store.set_inbox_subview Work_store.Inbox_history
+      |> Work_store.set_filter typed
+    in
+    shows ~work Say.Lang_ko "masc_board_post"
+  in
+  Alcotest.(check (list bool))
+    "typing the word on the badge into the search finds the decision"
+    [ true; false; true ]
+    (List.map history_finds [ "승인"; "거절"; "approve" ])
 
 (* --- Chat history rows: laid out once, kept while nothing changed --- *)
 

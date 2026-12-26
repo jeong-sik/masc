@@ -502,7 +502,13 @@ val gate_rules_list : t -> Wire_gate.gate_rule list
 val filtered_gate_rules : t -> Wire_gate.gate_rule list
 val selected_gate_rule : t -> Wire_gate.gate_rule option
 val gate_resolved_list : t -> Wire_gate.gate_resolved_row list
+val gate_decision_word : Wire_gate.gate_decision_kind -> Say.t
+(** The word on the badge of a decided request. *)
+
 val filtered_gate_resolved : t -> Wire_gate.gate_resolved_row list
+(** The decided requests that match the filter. It also finds
+    {!gate_decision_word}, in either language. *)
+
 val late_approval_attempts_list : t -> Wire_gate.late_approval_attempt list
 val retry_meta_for_id : id:string -> t -> Wire_gate.gate_retry_meta option
 val hitl_status : t -> Wire_gate.hitl_status option

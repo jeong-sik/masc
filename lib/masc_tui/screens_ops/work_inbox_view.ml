@@ -24,11 +24,13 @@ let decision_kind_label = function
   | Work_store.Decision_verification_rejected ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"검증 반려" ~en:"Verify Rejected")
 
-let gate_decision_label = function
-  | Wire_gate.Gate_approved ->
-      (Glyph.Check_mark, Theme.Status_ok, Say.make ~ko:"승인" ~en:"approve")
-  | Wire_gate.Gate_rejected ->
-      (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"거절" ~en:"reject")
+let gate_decision_label kind =
+  let glyph, tone =
+    match kind with
+    | Wire_gate.Gate_approved -> (Glyph.Check_mark, Theme.Status_ok)
+    | Wire_gate.Gate_rejected -> (Glyph.Live_failing, Theme.Status_critical)
+  in
+  (glyph, tone, Work_store.gate_decision_word kind)
 
 let inbox_queue_status (model : Model.t) =
   let say = Ops_common.say model in

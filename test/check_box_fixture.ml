@@ -1,10 +1,9 @@
-(* A checker box for tests: an SSH endpoint no Keeper can reach, served by
-   a stub that stands in for [ssh]. The stub answers the shim's probe, reads
-   the framed request, and runs the request's argv in the request's cwd on
-   this machine, with the request's stdin and time limit, then writes the
-   shim's trailer. The endpoint's [remote_root] is a local temporary folder,
-   so a run's folder, its two uploaded files and its removal can be seen on
-   disk.
+(* A checker box for tests: an SSH endpoint no Keeper can reach, behind
+   {!Ssh_stand_in}. Its stub shim answers the probe, reads the framed request,
+   and runs the request's argv in the request's cwd on this machine, with the
+   request's stdin and time limit, then writes the shim's trailer. The
+   endpoint's [remote_root] is a local temporary folder, so a run's folder, its
+   two uploaded files and its removal can be seen on disk.
 
    A test executable that uses {!fixture} calls {!box_stub_main} when its
    first argument is [--box-stub]: the stub is the executable itself. *)
@@ -54,7 +53,7 @@ let wordy_run = "wordy-prepare"
 let box_stub_main () =
   let log_path = Sys.argv.(2) in
   let args = Array.to_list (Array.sub Sys.argv 3 (Array.length Sys.argv - 3)) in
-  if List.exists (fun arg -> String.ends_with ~suffix:"--probe" arg) args
+  if args = [ "--probe" ]
   then (
     write_all Unix.stdout
       (Exec_ssh_protocol.render_probe
@@ -63,9 +62,8 @@ let box_stub_main () =
          ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
          ; release = None
          ; boot_id = None
-         });
+         } ^ "\n");
     exit 0);
-  write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let request, stdin =
@@ -161,7 +159,8 @@ let with_eio_env f =
     ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing (fun () -> f env)
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+    Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw (fun () -> f env)))
 ;;
 
 let save_keeper ~base_path name body =
@@ -217,12 +216,15 @@ let fixture () =
        ; table ~name:"other-port" ~host:"checker.example" ~port:2222
            ~remote_root:"/srv/masc" ~private_home:false ()
        ]);
-  let ssh_bin = Filename.concat base_path "ssh-box-stub" in
-  save ssh_bin
-    (Printf.sprintf "#!/bin/sh\nexec %s --box-stub %s \"$@\"\n"
-       (shell_quote Sys.executable_name)
-       (shell_quote (request_log base_path)));
-  Unix.chmod ssh_bin 0o700;
+  Ssh_stand_in.save_registered_keys ~base_path;
+  let ssh_bin =
+    Ssh_stand_in.install ~dir:base_path
+      ~shim:
+        (Printf.sprintf "#!/bin/sh\nexec %s --box-stub %s \"$@\"\n"
+           (shell_quote Sys.executable_name)
+           (shell_quote (request_log base_path)))
+      ()
+  in
   base_path, box_root, ssh_bin
 ;;
 

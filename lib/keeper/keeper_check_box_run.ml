@@ -303,7 +303,9 @@ let run_on ?stop (box : box) ~argv ~harness ~deliverable =
   | exception (Eio.Cancel.Cancelled _ as exn) ->
     (* Cancellation reaches here as an exception. The removal runs protected
        from it, and the exception goes on. Its result has no report to ride
-       in, so a folder left behind is logged. *)
+       in, so a folder left behind is logged. One is when the server stops: the
+       connection to the box ends with it, and the next start removes the
+       folder ([Keeper_check_run_service.sweep]). *)
     let backtrace = Printexc.get_raw_backtrace () in
     (match cleanup () with
      | Removed | Nothing_made -> ()

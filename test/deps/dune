@@ -47,6 +47,13 @@
   (re_export masc.tool_cable_laws)
   yojson))
 
+; What stands in for ssh and for the machine it reaches, for tests of a Keeper
+; on an SSH endpoint.
+(library
+ (name ssh_stand_in)
+ (modules ssh_stand_in)
+ (libraries masc_test_deps))
+
 ; Slack's ID tokens for the Slack link tests: one RSA key for the run.
 (library
  (name slack_id_token_fixture)

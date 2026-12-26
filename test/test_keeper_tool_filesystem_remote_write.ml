@@ -60,15 +60,7 @@ let declared_read_script =
 let stub_main () =
   let frame_path = Sys.argv.(2) in
   let mode = Sys.argv.(3) in
-  (* Every invocation leaves its argv, so a test can say which host a call
-     was sent to. *)
-  Out_channel.with_open_gen [ Open_append; Open_creat; Open_binary ] 0o600
-    (frame_path ^ ".argv")
-    (fun channel ->
-       Out_channel.output_string channel (String.concat " " (Array.to_list Sys.argv) ^ "\n"));
-  (* The shim is probed before its first request: over OpenSSH as one remote
-     command line, in a container as an argument of its own. *)
-  if Array.exists (function "masc-exec-shim --probe" | "--probe" -> true | _ -> false) Sys.argv
+  if Array.mem "--probe" Sys.argv
   then (
     write_all Unix.stdout
       (Exec_ssh_protocol.render_probe
@@ -77,10 +69,8 @@ let stub_main () =
          ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
          ; release = None
          ; boot_id = None
-         });
+         } ^ "\n");
     exit 0);
-  if Array.exists (String.starts_with ~prefix:"echo ready && exec ") Sys.argv
-  then write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in
@@ -179,7 +169,8 @@ let with_eio f =
     ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing f
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+    Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw f))
 ;;
 
 type fixture =
@@ -511,18 +502,29 @@ let endpoint_config ~host =
     }
 ;;
 
-(* The keeper's endpoint is an OpenSSH one, reached through the same stub as
-   the guest fixture. *)
+(* The guest fixture's stub as the shim of SSH endpoints. Every ssh leaves its
+   argv, so a test can say which host a call was sent to. *)
+let install_ssh f ~mode =
+  let base = f.config.Workspace.base_path in
+  Ssh_stand_in.install ~dir:base
+    ~on_dial:
+      (Printf.sprintf "printf '%%s\\n' \"$*\" >> %s" (shell_quote (f.frame_path ^ ".argv")))
+    ~shim:
+      (Printf.sprintf "#!/bin/sh\nexec %s \"$@\"\n"
+         (shell_quote (Filename.concat base ("cli-" ^ mode))))
+    ()
+;;
+
+(* The keeper's endpoint is an OpenSSH one. *)
 let ssh_fixture endpoint ~mode =
   let f = fixture ~mode in
   let base = f.config.Workspace.base_path in
+  let identity_file = Filename.concat base "id" in
+  let known_hosts_file = Filename.concat base "known_hosts" in
+  List.iter Ssh_stand_in.save_key [ identity_file; known_hosts_file ];
   let endpoint =
     Keeper_sandbox_remote.of_openssh ~base_path:base ~keeper_name:"keeper-a"
-      { endpoint
-      ; ssh_bin = Filename.concat base ("cli-" ^ mode)
-      ; identity_file = Filename.concat base "id"
-      ; known_hosts_file = Filename.concat base "known_hosts"
-      }
+      { endpoint; ssh_bin = install_ssh f ~mode; identity_file; known_hosts_file }
   in
   { f with endpoint }
 ;;
@@ -1449,8 +1451,7 @@ let test_replay_binds_patch_source_before_read () =
 
 (* The Keeper's own endpoint is [build-box]. [far-root] is shared, lies under
    another root and declares a path of its own; [solo] is a private account
-   that is not this Keeper's. The stub answers for every host and leaves the
-   ssh argv it was started with. *)
+   that is not this Keeper's. The stub answers for every host. *)
 let far_root = "/Users/builder/masc"
 
 let far_endpoint =
@@ -1496,7 +1497,8 @@ let with_registered_endpoints f =
             ; private_home = true
             }
           ]));
-  Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some (Filename.concat base "cli-ok"));
+  Ssh_stand_in.save_registered_keys ~base_path:base;
+  Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some (install_ssh fx ~mode:"ok"));
   Fun.protect
     ~finally:(fun () -> Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None)
     (fun () -> f fx)

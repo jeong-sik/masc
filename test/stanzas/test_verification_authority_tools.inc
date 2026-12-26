@@ -8,6 +8,7 @@
   fixtures/verifier-booklet.pdf (source_tree %{workspace_root}/config/prompts))
  (libraries
   masc_test_deps
+  ssh_stand_in
   ;; The producer runs on the remote_ssh profile: the fixture endpoint row is
   ;; rendered by the same encoder the strict decoder mirrors, and the fake
   ;; shim's result trailer by the same function the real shim uses, so a wire

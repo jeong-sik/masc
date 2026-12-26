@@ -168,12 +168,14 @@ type carrier =
       ; probe : string list  (** [request] with the shim asked for [--probe] *)
       }
   | Ssh_client of
-      { request : string list
-        (** the pinned OpenSSH argv ending in one fixed remote command, which
-            prints {!ready_line} and then becomes [masc-exec-shim]. The
-            framed request is written only after that line was read *)
-      ; probe : string list
-        (** the same argv ending in [masc-exec-shim --probe] *)
+      { openssh : openssh
+        (** whose one connection carries the requests of {!runner} *)
+      ; request : string list
+        (** the pinned OpenSSH argv of a request that opens a connection of
+            its own, as {!Stdio_request} does. It ends in one fixed remote
+            command, which prints {!ready_line} and then becomes
+            [masc-exec-shim]. The framed request is written only after that
+            line was read *)
       }
   | Guest_agent of
       { host_socket : string  (** the host end of the VM's [--publish-socket] *)
@@ -193,8 +195,17 @@ val create_ssh_connections :
   openssh ->
   Keeper_ssh_connection.t
 (** The connections to an OpenSSH endpoint that several commands share, with
-    the options and the login of {!carrier}. An endpoint gets the time to
-    answer that its preflight gives it. *)
+    the options and the login of {!carrier}. An endpoint has its connect
+    timeout and five seconds to answer. *)
+
+val end_ssh_connections : (openssh -> bool) -> unit
+(** End the connections of the OpenSSH endpoints that the function picks, with
+    the commands on them, and forget what those endpoints' shims answered. It
+    is asked about every declaration used since the server started, one that
+    was edited since included. What a preflight found is kept until it is due:
+    the next request opens a connection of its own, and that one's answer
+    counts. Returns when the connections are gone. Call it on the domain of the
+    server's root switch. *)
 
 val sessions_on_one_connection : Exec_ssh_endpoint.t -> int
 (** How many SSH sessions an endpoint has to take at once on a connection that
@@ -206,8 +217,13 @@ val sessions_on_one_connection : Exec_ssh_endpoint.t -> int
 val ready_line : string
 (** The line an {!Ssh_client} request prints on stdout before the shim reads. *)
 
-val request_not_ready : waited_sec:float -> Process_eio.unready -> string
-(** Why an {!Ssh_client} request was not sent. *)
+val request_not_ready :
+  ?connection:Keeper_ssh_connection.ended ->
+  waited_sec:float ->
+  Keeper_ssh_connection.unready ->
+  string
+(** Why an {!Ssh_client} request was not sent, and why the connection it was
+    to go over is over when it is. *)
 
 (** What a call may leave on the endpoint's disk. *)
 type access =
@@ -252,7 +268,8 @@ val check_preflight :
     One pass fills the cache for both. With caching enabled, concurrent misses
     for the same endpoint, Keeper and environment share the refresh. A forced caller
     can reuse a pass only if its probe began after that caller requested
-    the check. *)
+    the check. The probe of an OpenSSH endpoint whose connection is just being
+    opened is the answer that opens it, also for a forced caller. *)
 
 val check_admission_preflight : t -> (unit, string) result
 (** Refresh the write preflight and verify the endpoint's provisioned GitHub
@@ -378,9 +395,9 @@ val report_openssh : scope:dispatch_scope -> base_path:string -> openssh -> lane
     dispatched there in this process. [Endpoint_dispatch] returns the latest
     dispatch from any Keeper sharing the endpoint.
     File contents replaced at an unchanged credential path are not identified
-    by this observation key. Each transport invocation nevertheless opens a
-    new connection and authenticates against the current dedicated key and
-    pinned hosts file; cached observations never authorize a connection. *)
+    by this observation key. Every request nevertheless compares them with
+    those its connection was opened with, and replaced ones open a new
+    connection; cached observations never authorize one. *)
 
 val report : t -> lane_report
 (** The endpoint's shared probe and this runner's Keeper-specific last dispatch. *)
@@ -429,8 +446,9 @@ type receipt_unavailable =
           of it was written. A later call may start; a [Request_not_sent]
           refusal of the request itself would refuse it again. *)
   | Connection_not_ready
-      (** The SSH connection never said it was ready, so no byte of the
-          request was written. A later call opens its own connection. *)
+      (** The SSH connection did not open, or the machine never said on it
+          that it was ready, so no byte of the request was written. A later
+          call can find another connection. *)
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -585,9 +603,10 @@ type stdout_mode = Text_capture | Binary_bytes
 
 val dispatch_overhead_sec : t -> float
 (** What a deadline must leave beyond a request's payload time on this
-    endpoint: the time to connect and the shim's bounded drain grace. An
-    OpenSSH machine gets as long to say it is ready as its probe gets to
-    answer, five seconds more than its connect timeout. *)
+    endpoint: the time to connect and the shim's bounded drain grace. For an
+    OpenSSH endpoint the first is what a connection has to open, five seconds
+    more than its connect timeout, since any request may be the one that opens
+    it. *)
 
 val runner :
   ?stdout_mode:stdout_mode ->
@@ -611,8 +630,9 @@ val runner :
     both request root and default cwd; Docker uses its already-resolved workdir.
     The local wall-clock budget includes the
     endpoint connect timeout and a bounded drain grace in addition to the
-    remote payload timeout. An OpenSSH request starts it at the ready line,
-    and with a [deadline] leaves the connect timeout out of it.
+    remote payload timeout. An OpenSSH request starts it at the ready line
+    and has {!Keeper_ssh_connection.answers_within_sec} at least. With a
+    [deadline] it is the payload timeout and the drain grace alone.
 
     With [capture_dir], a delivered result carries [output_files] below it:
     both payload streams as far as the shim sent them, beside the bounded
@@ -622,13 +642,17 @@ val runner :
     files; a cancelled call leaves its partial ones, as
     {!Process_output_capture.with_capture} does.
 
-    An OpenSSH request is written only after the machine printed
-    {!ready_line}. The wait for that line, connecting included, lasts up to a
-    minute, or as long as the probe's where that is longer. With a
-    [deadline] it also ends once only the payload time and the drain grace
-    are left, which is never sooner than the probe's wait would end. A
-    connection that did not get that far ends [Transport_failed] with
-    [Connection_not_ready], and the lane keeps the failure.
+    The requests to an OpenSSH endpoint share one connection
+    ({!Keeper_ssh_connection}): a request takes a session slot, opens the
+    connection when there is none, and is written only after the machine
+    printed {!ready_line} on it. An open connection has
+    {!Keeper_ssh_connection.answers_within_sec} for that line. With a
+    [deadline] the wait also ends once only the payload time and the drain
+    grace are left. A request that did not get that far ends
+    [Transport_failed] with [Connection_not_ready], and the lane keeps the
+    failure. The slot is free again when the request's [ssh] is gone, which
+    can be after a cancelled call has returned. A caller outside the domain of
+    the server's root switch is refused.
 
     [on_receipt] receives only this runner call's response evidence. The caller
     owns its collection; endpoint-wide [last_dispatch] is never consulted.
@@ -639,9 +663,11 @@ val runner :
     and for one of its shared session slots only while [deadline] still
     leaves more than {!dispatch_overhead_sec}, since a slot taken later could
     not start the request. The payload time is then the smaller of
-    [timeout_sec] and the time left after {!dispatch_overhead_sec}. A call
-    that cannot start in time ends [Transport_failed] with
-    [Request_withheld_at_deadline] and records no lane failure.
+    [timeout_sec] and the time left after {!dispatch_overhead_sec}. An OpenSSH
+    request also opens its connection within that wait, so the wait may take
+    the connect timeout from {!dispatch_overhead_sec} before the payload time
+    gets any shorter. A call that cannot start in time ends [Transport_failed]
+    with [Request_withheld_at_deadline] and records no lane failure.
 
     The probe keeps its own timeout rather than the caller's deadline: every
     Keeper on the endpoint reads its answer, and a probe that timed out would

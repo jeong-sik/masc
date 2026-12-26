@@ -35,7 +35,12 @@ type limits =
   }
 
 val limits : opens_within_sec:float -> limits
-(** The other two as the RFC sets them: 30 minutes (D1) and a minute. *)
+(** The other two as the RFC sets them: 30 minutes (D1) and
+    {!answers_within_sec}. *)
+
+val answers_within_sec : float
+(** A minute, also for a caller that waits for an answer on an open
+    connection. *)
 
 (** Why a connection is over. *)
 type cause =
@@ -100,11 +105,25 @@ val borrow : sw:Eio.Switch.t -> t -> (lease, no_lease) result
     returns [Not_ready] without starting a process. A command that already
     started holds its own use of the connection. *)
 
+val first_answer : lease -> Exec_ssh_protocol.probe option
+(** What the shim answered, when {!borrow} waited for the connection to open.
+    [None] when it was open already: that answer is as old as the connection. *)
+
+(** Why a command never said it was ready for its request. *)
+type unready =
+  | Ready_line_late  (** The time for it ran out first. *)
+  | Other_first_line of string
+      (** Its stdout began with this line instead. *)
+  | Ended_before_ready of Unix.process_status option
+      (** Its stdout ended first. [None] when its exit was not read. *)
+  | Failed_before_ready of string
+      (** Starting it, or reading what it wrote, failed as the text says. *)
+
 (** [connection] says why the connection is over when its end ended the
     [ssh -S], which itself never says why. *)
 type outcome =
   | Not_ready of
-      { cause : Process_eio.unready
+      { cause : unready
       ; stderr : string
       ; connection : ended option
       }  (** No byte of the request was written. *)
@@ -161,5 +180,4 @@ val run :
 
 val cut : t -> unit
 (** End the connections with every command on them, and open none again.
-    Returns when every [ssh -M] is gone, for a caller that removes the key
-    next. *)
+    Returns when every [ssh -M] is gone. *)

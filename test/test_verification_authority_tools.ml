@@ -116,11 +116,9 @@ let ssh_script_for ~layout_body =
   Printf.sprintf
     {|#!/usr/bin/env python3
 import sys, json, base64
-if any(arg.endswith("--probe") for arg in sys.argv[1:]):
-    sys.stdout.write(%s)
+if sys.argv[1:] == ["--probe"]:
+    print(%s)
     sys.exit(0)
-sys.stdout.write("ready\n")
-sys.stdout.flush()
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 frame = prefix + sys.stdin.buffer.read(length)
@@ -165,16 +163,17 @@ let write_runtime_toml ~base_path =
            ; tenant = None
            ; private_home = false
            ; allowed_paths = []
-           }))
+           }));
+  Ssh_stand_in.save_registered_keys ~base_path
 ;;
 
+(* [script] is the endpoint's shim. It finds the arguments of the ssh that
+   started it in [FIXTURE_SSH_ARGS]. *)
 let with_fake_ssh ?(script = fake_ssh_script) f =
   let dir = temp_dir () in
-  let ssh_path = Filename.concat dir "ssh" in
-  Out_channel.with_open_text ssh_path (fun channel ->
-    output_string channel script);
-  Unix.chmod ssh_path 0o755;
-  Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some ssh_path);
+  Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override
+    (Some
+       (Ssh_stand_in.install ~dir ~on_dial:"export FIXTURE_SSH_ARGS=\"$*\"" ~shim:script ()));
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None;
@@ -238,11 +237,10 @@ let with_surface ?(sandbox_profile = "remote_ssh") ?ssh_script f =
       if remote
       then (
         Eio_context.set_clock clock;
-        Eio_context.set_switch sw;
         (* The bootstrap preflight ends in [gh auth status], which a fixture
            endpoint cannot answer; the read path under test never needed it. *)
         with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" (fun () ->
-          with_fake_ssh ?script:ssh_script run))
+          with_fake_ssh ?script:ssh_script (fun () -> Ssh_stand_in.as_server ~sw run)))
       else run ())
 ;;
 
@@ -1472,18 +1470,16 @@ let test_remote_surface_keeps_its_captured_destination () =
       { v=Exec_ssh_protocol.newest; exit=Some 0; signal=None; timed_out=false;
         shim_error=None; observed_syscalls=[] } in
     let script = Printf.sprintf {|#!/usr/bin/env python3
-import sys, json, base64
-if any(arg.endswith("--probe") for arg in sys.argv[1:]):
-    sys.stdout.write(%s)
+import os, sys, json, base64
+if sys.argv[1:] == ["--probe"]:
+    print(%s)
     sys.exit(0)
-sys.stdout.write("ready\n")
-sys.stdout.flush()
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 request, _ = json.JSONDecoder().raw_decode(sys.stdin.buffer.read(length).decode())
 argv = [base64.b64decode(arg).decode() for arg in request['argv']]
 with open(%s, 'a') as log:
-    log.write(json.dumps({'ssh': sys.argv[1:], 'argv': argv, 'cwd': base64.b64decode(request['cwd']).decode()}) + '\n')
+    log.write(json.dumps({'ssh': os.environ['FIXTURE_SSH_ARGS'].split(' '), 'argv': argv, 'cwd': base64.b64decode(request['cwd']).decode()}) + '\n')
 sys.stdout.write('{"entries":[],"checkouts":[],"limit":null}' if %s else 'original endpoint content')
 sys.stderr.write(%s)
 |} python_probe (Yojson.Safe.to_string (`String log_path)) is_layout_probe_py (Yojson.Safe.to_string (`String trailer)) in
@@ -1546,11 +1542,9 @@ let test_keeper_endpoint_read_preserves_png_bytes () =
       {|#!/usr/bin/env python3
 import base64, json, sys
 
-if any(arg.endswith("--probe") for arg in sys.argv[1:]):
-    sys.stdout.write(%s)
+if sys.argv[1:] == ["--probe"]:
+    print(%s)
     sys.exit(0)
-sys.stdout.write("ready\n")
-sys.stdout.flush()
 stream = sys.stdin.buffer
 length = int.from_bytes(stream.read(8), "big")
 request, _ = json.JSONDecoder().raw_decode(stream.read(length).decode())

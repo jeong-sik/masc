@@ -724,8 +724,8 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
       run_inherited install
 ;;
 
-(* Check capacity for shared connections while the request carrier still
-   uses independent connections. *)
+(* The server's requests to an endpoint share one connection, and sshd refuses
+   a session above its MaxSessions. *)
 let check_sessions ~clock ~cwd ~base_path (endpoint : Exec_ssh_endpoint.t) =
   let sessions = Keeper_sandbox_remote.sessions_on_one_connection endpoint in
   let answer =
@@ -739,10 +739,10 @@ let check_sessions ~clock ~cwd ~base_path (endpoint : Exec_ssh_endpoint.t) =
   | Keeper_ssh_session_check.Only taken ->
     Error
       (Printf.sprintf
-         "endpoint %s takes %d SSH sessions at once on one connection. Shared connections \
-          need %d for max_concurrent_sessions = %d. Before using shared connections, \
-          set MaxSessions to %d or more in the sshd_config of %s and reload sshd, or lower \
-          max_concurrent_sessions of [exec.ssh.endpoints.%s] in runtime.toml."
+         "endpoint %s takes %d SSH sessions at once on one connection and needs %d for \
+          max_concurrent_sessions = %d. Set MaxSessions to %d or more in the sshd_config of \
+          %s and reload sshd, or lower max_concurrent_sessions of [exec.ssh.endpoints.%s] in \
+          runtime.toml. Then run this again."
          endpoint.name taken sessions endpoint.max_concurrent_sessions sessions endpoint.host
          endpoint.name)
   | Keeper_ssh_session_check.Unanswered detail ->
@@ -964,9 +964,9 @@ let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
         let* () = Keeper_sandbox_remote.check_endpoint_preflight runtime in
         Ok (Some configured)
     in
-    (match check_sessions ~clock ~cwd ~base_path { endpoint with tenant = provisioned_tenant } with
-     | Ok () -> ()
-     | Error detail -> Format.eprintf "Warning: %s@." detail);
+    let* () =
+      check_sessions ~clock ~cwd ~base_path { endpoint with tenant = provisioned_tenant }
+    in
     let* () =
       List.fold_left
         (fun acc keeper ->
@@ -1091,6 +1091,9 @@ let () =
     let cwd = Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ()) in
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Process_eio.init ~cwd_default:cwd ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock;
+    (* The endpoint checks share a connection, which this switch owns. *)
+    Eio.Switch.run @@ fun sw ->
+    Eio_context.set_switch sw;
     Cmd.eval (command ~clock ~cwd)
   in
   exit status

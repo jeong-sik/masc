@@ -896,7 +896,9 @@ let unlink_path path =
    go with it when they are that entry's own. This runs before the registry
    changes. A file that cannot be unlinked ends the release there: the entry
    then stays declared, with the files not yet reached, and the Keeper's
-   removal goes on. A file already gone is not an error. *)
+   removal goes on. A file already gone is not an error. The connections a
+   key opened end after its file has gone, so that no command opens another
+   in between. *)
 let release_endpoint_credentials config ~keeper_name (endpoint : Exec_ssh_endpoint.t) ~remaining =
   let say detail =
     Log.Keeper.info "Keeper runtime configuration cleanup: keeper=%s endpoint=%s %s"
@@ -907,10 +909,12 @@ let release_endpoint_credentials config ~keeper_name (endpoint : Exec_ssh_endpoi
     | Keeper_sandbox_ssh.Credential_dedicated path :: rest ->
       (match unlink_path path with
        | Error _ as error -> error
-       | Ok Path_removed ->
-         say (Printf.sprintf "removed %s" path);
-         release rest
-       | Ok Path_absent -> release rest)
+       | Ok outcome ->
+         (match outcome with
+          | Path_removed -> say (Printf.sprintf "removed %s" path)
+          | Path_absent -> ());
+         Keeper_sandbox_ssh.end_connections_with_key path;
+         release rest)
     | Keeper_sandbox_ssh.Credential_kept { path; reason } :: rest ->
       say
         (Printf.sprintf "kept %s: %s" path

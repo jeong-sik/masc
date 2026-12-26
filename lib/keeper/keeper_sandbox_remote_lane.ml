@@ -234,9 +234,10 @@ let agent_socket_json endpoint ~host_socket ~(expected : Keeper_guest_socket.exp
 let apple_endpoint_route endpoint =
   let strings values = `List (List.map (fun value -> `String value) values) in
   let carrier = match Keeper_sandbox_remote.carrier endpoint with
-    | Keeper_sandbox_remote.Local_process {request; probe}
-    | Keeper_sandbox_remote.Ssh_client {request; probe} ->
+    | Keeper_sandbox_remote.Local_process {request; probe} ->
       ["transport_argv", strings request; "probe_argv", strings probe]
+    | Keeper_sandbox_remote.Ssh_client {request; openssh = _} ->
+      ["transport_argv", strings request]
     | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
       ["agent_socket", agent_socket_json endpoint ~host_socket ~expected] in
   `Assoc (["name", `String (Keeper_sandbox_remote.name endpoint);
@@ -304,7 +305,7 @@ let read_authority_identity authority =
   let strings values = `List (List.map (fun value -> `String value) values) in
   let carrier = match Keeper_sandbox_remote.carrier authority.endpoint with
     | Keeper_sandbox_remote.Local_process {request; probe = _}
-    | Keeper_sandbox_remote.Ssh_client {request; probe = _} -> ["transport_argv", strings request]
+    | Keeper_sandbox_remote.Ssh_client {request; openssh = _} -> ["transport_argv", strings request]
     | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
       ["agent_socket", agent_socket_json authority.endpoint ~host_socket ~expected] in
   `Assoc (["workspace",`String authority.base_path;"keeper",`String authority.keeper;
@@ -317,7 +318,7 @@ let read_authority_identity authority =
 let microvm_endpoint_route endpoint =
   let carrier = match Keeper_sandbox_remote.carrier endpoint with
     | Keeper_sandbox_remote.Local_process {request; probe = _}
-    | Keeper_sandbox_remote.Ssh_client {request; probe = _} ->
+    | Keeper_sandbox_remote.Ssh_client {request; openssh = _} ->
       ["argv", `List (List.map (fun value -> `String value) request)]
     | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
       ["agent_socket", agent_socket_json endpoint ~host_socket ~expected] in

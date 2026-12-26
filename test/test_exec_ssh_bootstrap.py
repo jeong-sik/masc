@@ -97,10 +97,12 @@ with open(events_path, "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 command = sys.argv[-1]
 # What shares a connection holds one of its sessions until this process ends.
-if any(word.startswith("ControlPath=/") for word in sys.argv):
+socket = next((word for word in sys.argv if word.startswith("ControlPath=/")), None)
+if socket:
+    connection = pathlib.Path(socket).parent.name
     places = pathlib.Path(max_sessions_path)
     for place in range(int(places.read_text())):
-        session = open(f"{places}-{place}", "w")
+        session = open(f"{places}-{connection}-{place}", "w")
         try:
             fcntl.flock(session, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
@@ -180,9 +182,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
             self.assertTrue(shim.is_symlink())
             commands = [shlex.split(json.loads(event)[-1])
                         for event in self.events.read_text().splitlines()]
-            probe = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim), "--probe"]
-            self.assertIn(probe, commands)
-            self.assertIn(["echo", "ready", "&&", "exec", *probe[:-1]], commands)
+            tenant_shim = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim)]
+            self.assertIn([*tenant_shim, "--probe", "&&", "exec", "cat"], commands)
+            self.assertIn(["echo", "ready", "&&", "exec", *tenant_shim], commands)
         self.assertFalse(self.config.exists())
         self.assertFalse((self.workspace / "keeper-a").exists())
         for event in self.events.read_text().splitlines():
@@ -426,13 +428,17 @@ exit 1
         self.assertNotIn("provisioned.", result.stdout)
         self.assertFalse((self.workspace / "keeper-a").exists())
 
-    def test_low_shared_session_capacity_warns_without_blocking_bootstrap(self):
-        # Shared connections would need 8 requests plus 2 reserved sessions.
+    def test_an_endpoint_that_takes_too_few_sessions_is_refused(self):
+        # The default 8 requests, the readiness probe and the connection's own.
         self.max_sessions.write_text("9")
         result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("provisioned.", result.stdout)
+        self.assertFalse((self.workspace / "keeper-a").exists())
+        path = self.root / ".masc/config/runtime.toml"
+        path.write_text(path.read_text() + "max_concurrent_sessions = 7\n")
+        result = self.run_bootstrap("--keeper", "keeper-a")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("takes 9 SSH sessions", result.stderr)
-        self.assertIn("provisioned.", result.stdout)
         self.assertTrue((self.workspace / "keeper-a").is_dir())
 
     def assert_directory_alias_refused(self, link):

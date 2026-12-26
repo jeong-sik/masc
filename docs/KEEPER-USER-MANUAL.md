@@ -803,10 +803,9 @@ answers is a separate choice ([Which model answers](#which-model-answers)).
 
 To move build load off the MASC machine, point `remote_ssh` at a separate
 builder. Sharing an existing guest on the same machine can save per-guest
-overhead. The commands still use that machine's resources, and each SSH
-command opens a fresh connection. If a Linux cloud instance lacks the
-virtualization support Kata needs, use Docker when a shared kernel is
-acceptable or connect by SSH to a separately provisioned Linux VM.
+overhead. The commands still use that machine's resources. If a Linux cloud
+instance lacks the virtualization support Kata needs, use Docker when a shared
+kernel is acceptable or connect by SSH to a separately provisioned Linux VM.
 
 For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary) and
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md).

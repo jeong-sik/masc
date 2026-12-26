@@ -73,9 +73,7 @@ let stub_main () =
   (* [--probe] takes no frame: the shim answers its identity on stdout and
      exits. The two probe modes differ only in what the shim says it can
      build, which is the one fact the observe stage reads. *)
-  if List.exists
-       (fun arg -> String.equal arg "--probe" || String.equal arg "masc-exec-shim --probe")
-       args
+  if List.mem "--probe" args
   then (
     (* "probe-plain" and "probe-v2" are shims from before the Effect box. *)
     let box =
@@ -106,12 +104,8 @@ let stub_main () =
            ; capabilities = capabilities @ box
            ; release = None
            ; boot_id = None
-           });
+           } ^ "\n");
     exit 0);
-  (* Over ssh the machine's shell says it is ready before the shim reads. A
-     guest's exec starts the shim itself, and nothing says so. *)
-  if List.exists (String.starts_with ~prefix:"echo ready && exec ") args
-  then write_all Unix.stdout "ready\n";
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in
@@ -296,6 +290,11 @@ let with_eio_env f =
 let with_eio f = with_eio_env (fun _ -> f ())
 ;;
 
+(* An SSH endpoint is reached only while the server runs. *)
+let with_ssh_server f =
+  with_eio (fun () -> Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw f))
+;;
+
 let with_env key value f =
   let previous = Sys.getenv_opt key in
   Unix.putenv key value;
@@ -417,9 +416,22 @@ let build_box : Exec_ssh_endpoint.t =
   ; allowed_paths = [] }
 ;;
 
-(* The OpenSSH probe stays one shell word, because sshd hands the remote
+(* The stub as the shim of an SSH endpoint. *)
+let openssh_stub ~dir ~mode endpoint : Keeper_sandbox_remote.openssh * string =
+  let cli, frame_path = make_stub ~dir ~mode in
+  let ssh_bin =
+    Ssh_stand_in.install ~dir
+      ~shim:(Printf.sprintf "#!/bin/sh\nexec %s \"$@\"\n" (shell_quote cli)) ()
+  in
+  let identity_file = Filename.concat dir "key" in
+  let known_hosts_file = Filename.concat dir "hosts" in
+  List.iter Ssh_stand_in.save_key [ identity_file; known_hosts_file ];
+  { endpoint; ssh_bin; identity_file; known_hosts_file }, frame_path
+;;
+
+(* The OpenSSH command stays one shell word, because sshd hands the remote
    command to a shell. *)
-let test_openssh_probe_stays_one_word () =
+let test_openssh_command_stays_one_word () =
   let base_path = temp_dir () in
   match Keeper_sandbox_ssh.create ~base_path ~keeper_name:"keeper-a" ~endpoint:build_box () with
   | Error error -> fail error
@@ -429,10 +441,11 @@ let test_openssh_probe_stays_one_word () =
     check string "Keeper control root" "/srv/masc/playground/keeper-a"
       (Keeper_sandbox_remote.keeper_control_root state);
     (match Keeper_sandbox_remote.carrier state with
-     | Keeper_sandbox_remote.Ssh_client { probe; _ } ->
-       (match List.rev probe with
-        | last :: _ -> check string "probe word" "masc-exec-shim --probe" last
-        | [] -> fail "empty probe argv")
+     | Keeper_sandbox_remote.Ssh_client { request; _ } ->
+       (match List.rev request with
+        | (_ : string) :: before_it :: _ ->
+          check string "one word follows the destination" "masc@build.example" before_it
+        | [ _ ] | [] -> fail "the request has no command")
      | Keeper_sandbox_remote.Local_process _ | Keeper_sandbox_remote.Guest_agent _ ->
        fail "ssh carries an OpenSSH endpoint");
     check string "lane prefix" "remote_ssh"
@@ -703,15 +716,12 @@ let test_microvm_guest_local_is_never_sent () =
 ;;
 
 let test_ssh_guest_local_still_requires_private_home () =
-  with_eio @@ fun () ->
+  with_ssh_server @@ fun () ->
   let base_path = temp_dir () in
-  let cli, frame_path = make_stub ~dir:base_path ~mode:"probe-observe" in
+  let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"probe-observe" build_box in
   let endpoint private_home =
-    let openssh : Keeper_sandbox_remote.openssh =
-      { endpoint = { build_box with private_home }; ssh_bin = cli
-      ; identity_file = "key"; known_hosts_file = "hosts" }
-    in
-    Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh
+    Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a"
+      { openssh with endpoint = { build_box with private_home } }
   in
   let route state =
     Keeper_sandbox_shell_ir_target.observe_route_for_endpoint
@@ -736,15 +746,12 @@ let test_ssh_guest_local_still_requires_private_home () =
    the judge. The Keepers of one endpoint share the account, so the box is
    for an account the operator has called this keeper's alone. *)
 let test_ssh_observe_requires_private_home () =
-  with_eio @@ fun () ->
+  with_ssh_server @@ fun () ->
   let base_path = temp_dir () in
-  let cli, _ = make_stub ~dir:base_path ~mode:"probe-observe" in
+  let openssh, _ = openssh_stub ~dir:base_path ~mode:"probe-observe" build_box in
   let endpoint private_home =
-    let openssh : Keeper_sandbox_remote.openssh =
-      { endpoint = { build_box with private_home }; ssh_bin = cli
-      ; identity_file = "key"; known_hosts_file = "hosts" }
-    in
-    Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh
+    Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a"
+      { openssh with endpoint = { build_box with private_home } }
   in
   let route state =
     Keeper_sandbox_shell_ir_target.observe_route_for_endpoint
@@ -1657,10 +1664,12 @@ let process_alive pid =
 ;;
 
 (* #32910: a request whose caller is cancelled ends its local transport
-   process -- ssh, on a Remote_ssh lane. That end closes the channel, and the
-   closed channel is what tells the endpoint's shim to stop the remote command
-   (Exec_shim's On_eof kill). A transport left running would keep the remote
-   command, and the endpoint's session, until the request's own timeout. *)
+   process. That end closes the channel, and the closed channel is what tells
+   the guest's shim to stop the command (Exec_shim's On_eof kill). A transport
+   left running would keep the command, and the endpoint's session, until the
+   request's own timeout. On an OpenSSH endpoint the request shares a connection
+   with others, so there its input is closed instead
+   ({!Keeper_ssh_connection.run}). *)
 let test_cancelled_request_ends_its_transport_process () =
   with_eio_env @@ fun env ->
   let base_path = temp_dir () in
@@ -1824,15 +1833,8 @@ let test_shim_refusal_preserves_its_distinct_observation () =
    commit names, is jailed at the root the run names, and leaves a Keeper on
    the same endpoint with no standing and no dispatch of its own. *)
 let test_check_box_requests_belong_to_no_keeper () =
-  with_eio @@ fun () ->
+  with_ssh_server @@ fun () ->
   let base_path = temp_dir () in
-  let cli, frame_path = make_stub ~dir:base_path ~mode:"exit3" in
-  let ssh_bin = Filename.concat base_path "ssh-protocol-stub" in
-  save ssh_bin
-    (Printf.sprintf
-       "#!/bin/sh\ncase \"$*\" in\n  *--probe*) exec %s --probe ;;\n  *) exec %s \"$@\" ;;\nesac\n"
-       (shell_quote cli) (shell_quote cli));
-  Unix.chmod ssh_bin 0o700;
   let endpoint : Exec_ssh_endpoint.t =
     { name = "web-checker"; host = "checker.invalid"; user = "masc"; port = 22
     ; identity_file = "key"; known_hosts_file = "hosts"
@@ -1841,9 +1843,7 @@ let test_check_box_requests_belong_to_no_keeper () =
     ; tenant = None
     ; private_home = false; allowed_paths = [] }
   in
-  let openssh : Keeper_sandbox_remote.openssh =
-    { endpoint; ssh_bin; identity_file = "key"; known_hosts_file = "hosts" }
-  in
+  let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
   let box = Keeper_sandbox_remote.of_check_box ~base_path openssh in
   check string "the box keeps the declared root" "/srv/masc"
     (Keeper_sandbox_remote.check_box_remote_root box);
@@ -1909,15 +1909,8 @@ let test_check_box_requests_belong_to_no_keeper () =
 ;;
 
 let test_openssh_observation_reads_the_dispatch_cache () =
-  with_eio @@ fun () ->
+  with_ssh_server @@ fun () ->
   let base_path = temp_dir () in
-  let cli, _ = make_stub ~dir:base_path ~mode:"exit3" in
-  let ssh_bin = Filename.concat base_path "ssh-protocol-stub" in
-  save ssh_bin
-    (Printf.sprintf
-       "#!/bin/sh\ncase \"$*\" in\n  *--probe*) exec %s --probe ;;\n  *) exec %s \"$@\" ;;\nesac\n"
-       (shell_quote cli) (shell_quote cli));
-  Unix.chmod ssh_bin 0o700;
   let endpoint : Exec_ssh_endpoint.t =
     { name = "observed-box"; host = "fleet.invalid"; user = "masc"; port = 22
     ; identity_file = "key"; known_hosts_file = "hosts"
@@ -1926,10 +1919,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     ; tenant = None
     ; private_home = false; allowed_paths = [] }
   in
-  let openssh : Keeper_sandbox_remote.openssh =
-    { endpoint; ssh_bin; identity_file = "key"; known_hosts_file = "hosts"
-    }
-  in
+  let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
   let cached () =
     Keeper_sandbox_remote.report_openssh
       ~scope:Keeper_sandbox_remote.Endpoint_dispatch ~base_path openssh
@@ -1943,7 +1933,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
   in
   let status, _, stderr = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) () in
   check status_testable ("stub dispatch ran: " ^ stderr) (Unix.WEXITED 3) status;
-  Sys.remove ssh_bin;
+  Sys.remove openssh.ssh_bin;
   let observed = cached () in
   (match observed.probe, observed.last_dispatch with
    | Probe_answered _, Some (Payload_finished _) -> ()
@@ -1985,18 +1975,16 @@ let test_openssh_observation_reads_the_dispatch_cache () =
 ;;
 
 let test_shared_openssh_dispatches_belong_to_their_keepers () =
-  with_eio @@ fun () ->
+  with_ssh_server @@ fun () ->
   let base_path = temp_dir () in
-  let cli, _ = make_stub ~dir:base_path ~mode:"receipt" in
-  let openssh : Keeper_sandbox_remote.openssh =
-    { endpoint =
-        { name = "shared-box"; host = "fleet.invalid"; user = "masc"; port = 22
-        ; identity_file = "key"; known_hosts_file = "hosts"
-        ; remote_root = "/srv/masc"; connect_timeout_sec = 1
-        ; max_concurrent_sessions = 2; env_allowlist = [ "LANG" ]
-        ; tenant = None
-        ; private_home = false; allowed_paths = [] }
-    ; ssh_bin = cli; identity_file = "key"; known_hosts_file = "hosts" }
+  let openssh, _ =
+    openssh_stub ~dir:base_path ~mode:"receipt"
+      { name = "shared-box"; host = "fleet.invalid"; user = "masc"; port = 22
+      ; identity_file = "key"; known_hosts_file = "hosts"
+      ; remote_root = "/srv/masc"; connect_timeout_sec = 1
+      ; max_concurrent_sessions = 2; env_allowlist = [ "LANG" ]
+      ; tenant = None
+      ; private_home = false; allowed_paths = [] }
   in
   let state keeper_name =
     Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name openssh
@@ -2311,8 +2299,8 @@ let () =
               test_caller_cannot_replace_runner_owned_env
           ; test_case "probe prefers probe_prefix when present" `Quick
               test_container_exec_probe_argv_prefers_probe_prefix
-          ; test_case "openssh probe stays one word" `Quick
-              test_openssh_probe_stays_one_word
+          ; test_case "openssh command stays one word" `Quick
+              test_openssh_command_stays_one_word
           ; test_case "an outdated shim's repair is the transport's" `Quick
               test_the_outdated_shim_repair_is_the_transports
           ; test_case "the outdated-shim warning names the microVM repair" `Quick

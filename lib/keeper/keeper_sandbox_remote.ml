@@ -197,6 +197,12 @@ type shared_state =
   ; last_dispatches : (dispatcher * dispatch_record) list Atomic.t
     (* One most recent dispatch per Keeper and one for check runs, newest
        endpoint dispatch first. *)
+  ; ssh_connection : Keeper_ssh_connection.t option Atomic.t
+    (* The one connection that every request to an OpenSSH endpoint uses.
+       [None] until the first of them, and always on another transport. *)
+  ; ssh_probe_session : Eio.Semaphore.t
+    (* One [--probe] at a time on that connection. A probe whose caller has
+       left keeps the session until its ssh is gone. *)
   }
 
 (* Runner values are rebuilt per typed dispatch, while the active-request
@@ -211,8 +217,8 @@ type endpoint_identity = string * transport * string * string list * int * int
 (* These immutable values bind probes, negotiated major and admission to the
    endpoint and transport that produced them. Names alone survive a host or
    policy edit and cannot identify those observations. Credential references
-   are paths: replacing their contents is not a new observation identity.
-   Every OpenSSH invocation authenticates independently of these observations. *)
+   are paths: replacing their contents is not a new observation identity. An
+   OpenSSH connection reads those contents itself before every command. *)
 let shared_states : (endpoint_identity, shared_state) Hashtbl.t = Hashtbl.create 8
 let shared_states_mu = Stdlib.Mutex.create ()
 
@@ -237,6 +243,8 @@ let shared_state ((_, _, _, _, _, max_concurrent_sessions) as identity : endpoin
         ; probe_observations = Atomic.make
             { latest = Probe_not_asked; previous_boot_id = None; last_boot_change_at = None }
         ; last_dispatches = Atomic.make []
+        ; ssh_connection = Atomic.make None
+        ; ssh_probe_session = Eio.Semaphore.make 1
         }
       in
       Hashtbl.add shared_states identity state;
@@ -507,22 +515,23 @@ type carrier =
       ; probe : string list
       }
   | Ssh_client of
-      { request : string list
-      ; probe : string list
+      { openssh : openssh
+      ; request : string list
       }
   | Guest_agent of
       { host_socket : string
       ; expected : Keeper_guest_socket.expected
       }
 
+(* What the login shell of an OpenSSH endpoint runs for [command]. *)
+let ready_command command = Printf.sprintf "echo %s && exec %s" ready_line command
+
 let carrier t =
   match t.transport with
-  | Openssh o ->
-    let prefix = openssh_prefix o in
-    let command = openssh_shim o.endpoint in
+  | Openssh openssh ->
     Ssh_client
-      { request = prefix @ [ Printf.sprintf "echo %s && exec %s" ready_line command ]
-      ; probe = prefix @ [ command ^ " " ^ probe_flag ]
+      { openssh
+      ; request = openssh_prefix openssh @ [ ready_command (openssh_shim openssh.endpoint) ]
       }
   | Docker_exec c ->
     Local_process
@@ -649,9 +658,15 @@ let local_wall_budget t timeout_sec =
   float_of_int t.connect_timeout_sec +. finish_allowance_sec +. timeout_sec
 ;;
 
+(* For the login and the start of the remote command. *)
+let start_allowance_sec = 5.0
+
 (* How long an endpoint's first answer may take: ssh's own limit for
-   connecting, then the login and the start of the remote command. *)
-let first_answer_sec ~connect_timeout_sec = float_of_int connect_timeout_sec +. 5.0
+   connecting, then that. *)
+let first_answer_sec ~connect_timeout_sec =
+  float_of_int connect_timeout_sec +. start_allowance_sec
+;;
+
 let preflight_timeout_sec t = first_answer_sec ~connect_timeout_sec:t.connect_timeout_sec
 
 let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : openssh) =
@@ -674,8 +689,8 @@ let sessions_on_one_connection (endpoint : Exec_ssh_endpoint.t) =
 
 let dispatch_overhead_sec t =
   match t.transport with
-  (* The request waits for the ready line, so a deadline leaves that line the
-     time the probe's answer has. With less, a machine that answers its probe
+  (* Any request may be the one that opens the connection, so a deadline
+     leaves the time an opening has. With less, a machine that opens in time
      could be too slow for every request. *)
   | Openssh _ -> preflight_timeout_sec t +. finish_allowance_sec
   | Microvm _ | Docker_exec _ -> local_wall_budget t 0.
@@ -755,25 +770,35 @@ let log_first_dispatch t =
       c.container_name c.shim_path
 ;;
 
-(* How long a request waits for {!ready_line}, connecting included. ssh gives
-   up a connect at the endpoint's own timeout and an open connection after 45
-   silent seconds ([ServerAliveInterval] and its count), so a minute is only
-   reached by a machine that keeps the connection and never starts the shell.
-   An operator who set a longer connect timeout gets that one. *)
-let ready_wait_sec t = Float.max 60. (preflight_timeout_sec t)
+(* How long a request with a connection of its own waits for {!ready_line},
+   connecting included. ssh gives up a connect at the endpoint's own timeout
+   and an open connection after 45 silent seconds ([ServerAliveInterval] and
+   its count), so the minute is only reached by a machine that keeps the
+   connection and never starts the shell. An operator who set a longer connect
+   timeout gets that one. *)
+let ready_wait_sec t =
+  Float.max Keeper_ssh_connection.answers_within_sec (preflight_timeout_sec t)
+;;
 
-let request_not_ready ~waited_sec (cause : Process_eio.unready) =
-  "the request was not sent: "
-  ^
-  match cause with
-  | Ready_line_late ->
-    Printf.sprintf "the machine did not say it was ready within %.0fs" waited_sec
-  | Other_first_line line ->
-    Printf.sprintf "the machine answered \"%s\" instead of \"%s\"" line ready_line
-  | Ended_before_ready (Some status) ->
-    Printf.sprintf "ssh %s before the machine was ready" (Process_exit_text.of_status status)
-  | Ended_before_ready None -> "the connection closed before the machine was ready"
-  | Failed_before_ready reason -> "ssh failed before the machine was ready: " ^ reason
+let connection_ended ended =
+  "the connection ended: " ^ Keeper_ssh_connection.ended_to_string ended
+;;
+
+let request_not_ready ?connection ~waited_sec (cause : Keeper_ssh_connection.unready) =
+  let why =
+    match cause with
+    | Ready_line_late ->
+      Printf.sprintf "the machine did not say it was ready within %.0fs" waited_sec
+    | Other_first_line line ->
+      Printf.sprintf "the machine answered \"%s\" instead of \"%s\"" line ready_line
+    | Ended_before_ready (Some status) ->
+      Printf.sprintf "ssh %s before the machine was ready" (Process_exit_text.of_status status)
+    | Ended_before_ready None -> "the connection closed before the machine was ready"
+    | Failed_before_ready reason -> "ssh failed before the machine was ready: " ^ reason
+  in
+  String.concat "; "
+    (("the request was not sent: " ^ why)
+     :: Option.to_list (Option.map connection_ended connection))
 ;;
 
 (* Where a shim is installed is the transport's, so the repair is too. An
@@ -908,80 +933,110 @@ let run_agent_socket t ?on_stdout_chunk ?on_stderr_chunk ~budget_sec ~host_socke
          ~connect_budget_sec:(float_of_int t.connect_timeout_sec) ~budget_sec request)
 ;;
 
-(* A probe has no result trailer, so how its client ended says whether the
-   endpoint answered. *)
-let probe_unanswered t : Process_eio.completion -> bool = function
-  | Deadline_expired _ | Runner_failed
-  | Child_status (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> true
-  | Child_status (Unix.WEXITED _ as status) -> Option.is_some (transport_failure t status)
+let log_ssh_connection ~endpoint (change : Keeper_ssh_connection.change) =
+  let why ended = Exec_policy.truncate_for_log (Keeper_ssh_connection.ended_to_string ended) in
+  match change with
+  | Opened probe ->
+    Log.Keeper.info "ssh connection opened endpoint=%s shim_release=%s" endpoint
+      (Option.value probe.release ~default:"not named")
+  | Not_opened ended ->
+    Log.Keeper.warn "ssh connection did not open endpoint=%s: %s" endpoint (why ended)
+  | Ended { ended; open_sec; commands } ->
+    Log.Keeper.info "ssh connection ended endpoint=%s open_sec=%.0f commands=%d: %s" endpoint
+      open_sec commands (why ended)
 ;;
 
-let run_probe_locked t =
-  let unreachable detail =
-    Error
-      (Preflight_unanswered
-         (Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail))
+(* A connection belongs to the server's root switch and is used only on the
+   domain that made it. *)
+let ssh_connection t openssh =
+  match Fs_compat.execution_context (), Eio_context.get_owner_root_switch_opt () with
+  | Fs_compat.Eio_fiber, None | Fs_compat.Non_eio, (Some _ | None) ->
+    Error "an SSH endpoint is reached only on the server's own domain and while the server runs"
+  | Fs_compat.Eio_fiber, Some sw ->
+    (match Atomic.get t.shared.ssh_connection with
+     | Some connection -> Ok connection
+     | None ->
+       let* clock = Process_eio.get_clock () in
+       let* cwd = Process_eio.get_cwd () in
+       let connection =
+         create_ssh_connections ~sw ~clock ~cwd
+           ~on_change:(log_ssh_connection ~endpoint:t.name)
+           openssh
+       in
+       Atomic.set t.shared.ssh_connection (Some connection);
+       Ok connection)
+;;
+
+(* Forgotten before they are cut, so that the same declaration registered
+   again gets a connection of its own. *)
+let end_ssh_connections picked =
+  let openssh_states =
+    Stdlib.Mutex.protect shared_states_mu (fun () ->
+      Hashtbl.fold
+        (fun ((_, transport, _, _, _, _) as identity : endpoint_identity) shared found ->
+          match transport with
+          | Openssh openssh -> (identity, openssh, shared) :: found
+          | Microvm _ | Docker_exec _ -> found)
+        shared_states [])
   in
-  let response =
-    match carrier t with
-    | Local_process { probe; _ } | Ssh_client { probe; _ } ->
-      (try Ok (Process_eio.run_argv_with_completion
-         ~timeout_sec:(preflight_timeout_sec t)
-         ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-         ~stdin_content:""
-         probe) with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn -> unreachable (Printexc.to_string exn))
-    | Guest_agent { host_socket; expected } ->
-      (match
-         run_agent_socket t ~budget_sec:(preflight_timeout_sec t) ~host_socket ~expected
-           Keeper_guest_socket.Probe
-       with
-       | Error detail -> unreachable detail
-       | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
-         Ok (Process_eio.Child_status (Unix.WEXITED code), stdout, stderr)
-       | Ok (Keeper_guest_socket.Not_sent not_sent) ->
-         unreachable (agent_not_sent_to_string not_sent)
-       | Ok (Keeper_guest_socket.Timed_out _) -> unreachable "the probe ran out of time"
-       | Ok (Keeper_guest_socket.Broken { reason; _ }) -> unreachable reason)
+  (* [picked] may read files, so the registry is not held for it. *)
+  let ended = List.filter (fun (_, openssh, _) -> picked openssh) openssh_states in
+  Stdlib.Mutex.protect shared_states_mu (fun () ->
+    List.iter (fun (identity, _, _) -> Hashtbl.remove shared_states identity) ended);
+  List.iter
+    (fun (_, _, shared) ->
+      Option.iter Keeper_ssh_connection.cut (Atomic.get shared.ssh_connection))
+    ended
+;;
+
+(* One of the sessions a semaphore counts, given back when [sw] ends. *)
+type session =
+  { counted_by : Eio.Semaphore.t
+  ; mutable held : bool
+  }
+
+let take_session ~sw counted_by =
+  Eio.Semaphore.acquire counted_by;
+  let session = { counted_by; held = true } in
+  Eio.Switch.on_release sw (fun () -> if session.held then Eio.Semaphore.release counted_by);
+  session
+;;
+
+(* For a command on a shared connection, whose ssh can outlast its caller: the
+   machine counts the session until that ssh is gone. The result gives the
+   session back. *)
+let hand_over session =
+  session.held <- false;
+  fun () -> Eio.Semaphore.release session.counted_by
+;;
+
+let unreachable t detail =
+  Preflight_unanswered
+    (Printf.sprintf "%s: endpoint %s: %s" (code t "endpoint_unreachable") t.name detail)
+;;
+
+(* Whether the machine itself ended a command that writes no result trailer. *)
+let ended_by_machine t status =
+  match status with
+  | Unix.WEXITED _ -> Option.is_none (transport_failure t status)
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false
+;;
+
+let probe_of_exit t (completion : Process_eio.completion) ~stdout ~stderr =
+  let answered =
+    match completion with
+    | Deadline_expired _ | Runner_failed -> false
+    | Child_status status -> ended_by_machine t status
   in
-  match response with
-  | Error failure ->
-    record_probe_failure t.shared ~at:(Unix.gettimeofday ())
-      ~detail:(preflight_failure_text failure);
-    Error failure
-  | Ok (completion, stdout, stderr) ->
   let failed text =
-    Error
-      (if probe_unanswered t completion then Preflight_unanswered text else Preflight_refused text)
+    Error (if answered then Preflight_refused text else Preflight_unanswered text)
   in
-  let outcome =
-    match Process_eio.status_of_completion completion with
+  match Process_eio.status_of_completion completion with
   | Unix.WEXITED 0 ->
-    (match Exec_ssh_protocol.parse_probe (String.trim stdout) with
-     | Error error ->
-       Error
-         (Preflight_refused
-            (Printf.sprintf "%s: endpoint %s: %s" (code t "probe_invalid") t.name error))
-     | Ok probe ->
-       (match Exec_ssh_protocol.major_of_probe probe with
-        | Ok major ->
-          let answer =
-            { major
-            ; capabilities = probe.capabilities
-            ; release = probe.release
-            ; boot_id = probe.boot_id
-            (* NDT-OK: timestamp the received observation, never a retry deadline. *)
-            ; observed_at = Unix.gettimeofday ()
-            } in
-          record_probe_answer t answer;
-          Ok major
-        | Error detail ->
-          Error
-            (Preflight_refused
-               (Printf.sprintf
-                  "remote_shim_version_skew: endpoint %s: %s (remote reports %s)"
-                  t.name detail probe.version))))
+    Exec_ssh_protocol.parse_probe (String.trim stdout)
+    |> Result.map_error (fun error ->
+      Preflight_refused
+        (Printf.sprintf "%s: endpoint %s: %s" (code t "probe_invalid") t.name error))
   | Unix.WEXITED exit_code ->
     failed
       (Printf.sprintf
@@ -993,13 +1048,136 @@ let run_probe_locked t =
       (Printf.sprintf
          "%s: endpoint %s host %s signal %d"
          (code t "endpoint_unreachable") t.name (host_label t) signal)
+;;
+
+(* The opening of a connection runs the shim's [--probe], so what ended it is
+   read as the end of one. *)
+let probe_failure_of_opening t (no_lease : Keeper_ssh_connection.no_lease) =
+  let text suffix =
+    Printf.sprintf "%s: endpoint %s: %s" (code t suffix) t.name
+      (Keeper_ssh_connection.no_lease_to_string no_lease)
   in
-  (match outcome with
-   | Ok _ -> ()
-   | Error failure ->
-     record_probe_failure t.shared ~at:(Unix.gettimeofday ())
-       ~detail:(preflight_failure_text failure));
-  outcome
+  match no_lease with
+  | No_connection { cause = Not_a_shim _; said = _ } -> Preflight_refused (text "probe_invalid")
+  | No_connection { cause = Ssh_exited status; said = _ } when ended_by_machine t status ->
+    Preflight_refused (text "endpoint_unreachable")
+  | No_connection
+      { cause = Ssh_exited _ | Host_failure _ | No_answer | Let_go _ | Cut_off; said = _ }
+  | Files_unreadable _ -> Preflight_unanswered (text "endpoint_unreachable")
+;;
+
+let ask_shim_over_ssh t (openssh : openssh) =
+  match ssh_connection t openssh with
+  | Error detail -> Error (unreachable t detail)
+  | Ok connection ->
+    Eio.Switch.run @@ fun sw ->
+    let session = take_session ~sw t.shared.ssh_probe_session in
+    (match Keeper_ssh_connection.borrow ~sw connection with
+     | Error no_lease -> Error (probe_failure_of_opening t no_lease)
+     | Ok lease ->
+       (match Keeper_ssh_connection.first_answer lease with
+        | Some probe -> Ok probe
+        | None ->
+          let waited_sec = Keeper_ssh_connection.answers_within_sec in
+          (match
+             Keeper_ssh_connection.run lease
+               ~command:(ready_command (openssh_shim openssh.endpoint ^ " " ^ probe_flag))
+               ~ready_line ~ready_within_sec:waited_sec ~timeout_sec:waited_sec ~request:""
+               ~on_request_write:ignore ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore
+               ~on_ended:(hand_over session)
+           with
+           | Exited { status; stdout; stderr; connection = None } ->
+             probe_of_exit t (Child_status status) ~stdout ~stderr
+           | Exited { connection = Some ended; _ } ->
+             Error (unreachable t (connection_ended ended))
+           | Not_ready { cause; stderr; connection } ->
+             let said =
+               match String.trim stderr with
+               | "" -> []
+               | said -> [ Exec_policy.truncate_for_log said ]
+             in
+             Error
+               (unreachable t
+                  (String.concat ": "
+                     (request_not_ready ?connection ~waited_sec cause :: said)))
+           | Timed_out _ ->
+             Error
+               (unreachable t
+                  (Printf.sprintf "the shim did not answer its probe within %.0fs" waited_sec))
+           | Broken { reason; _ } -> Error (unreachable t reason))))
+;;
+
+(* What the endpoint's shim says to [--probe], or why nobody knows. *)
+let ask_shim t =
+  match carrier t with
+  | Local_process { probe; _ } ->
+    (match
+       Process_eio.run_argv_with_completion
+         ~timeout_sec:(preflight_timeout_sec t)
+         ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+         ~stdin_content:""
+         probe
+     with
+     | completion, stdout, stderr -> probe_of_exit t completion ~stdout ~stderr
+     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+     | exception exn -> Error (unreachable t (Printexc.to_string exn)))
+  | Ssh_client { openssh; _ } -> ask_shim_over_ssh t openssh
+  | Guest_agent { host_socket; expected } ->
+    (match
+       run_agent_socket t ~budget_sec:(preflight_timeout_sec t) ~host_socket ~expected
+         Keeper_guest_socket.Probe
+     with
+     | Error detail -> Error (unreachable t detail)
+     | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
+       probe_of_exit t (Child_status (Unix.WEXITED code)) ~stdout ~stderr
+     | Ok (Keeper_guest_socket.Not_sent not_sent) ->
+       Error (unreachable t (agent_not_sent_to_string not_sent))
+     | Ok (Keeper_guest_socket.Timed_out _) -> Error (unreachable t "the probe ran out of time")
+     | Ok (Keeper_guest_socket.Broken { reason; _ }) -> Error (unreachable t reason))
+;;
+
+let probe_answer_of t (probe : Exec_ssh_protocol.probe) =
+  match Exec_ssh_protocol.major_of_probe probe with
+  | Ok major ->
+    Ok
+      { major
+      ; capabilities = probe.capabilities
+      ; release = probe.release
+      ; boot_id = probe.boot_id
+      (* NDT-OK: timestamp the received observation, never a retry deadline. *)
+      ; observed_at = Unix.gettimeofday ()
+      }
+  | Error detail ->
+    Error
+      (Preflight_refused
+         (Printf.sprintf
+            "remote_shim_version_skew: endpoint %s: %s (remote reports %s)"
+            t.name detail probe.version))
+;;
+
+(* The caller holds [probe_lock]. *)
+let record_probe t = function
+  | Ok answer -> record_probe_answer t answer
+  | Error failure ->
+    record_probe_failure t.shared ~at:(Unix.gettimeofday ())
+      ~detail:(preflight_failure_text failure)
+;;
+
+let run_probe_locked t =
+  let answer = Result.bind (ask_shim t) (probe_answer_of t) in
+  record_probe t answer;
+  Result.map (fun (answer : probe_answer) -> answer.major) answer
+;;
+
+(* A request that waited for its connection to open has the shim's answer, so
+   it does not ask again. A probe that runs now records an answer at least as
+   new as this one. *)
+let answer_of_opening t probe =
+  let answer = probe_answer_of t probe in
+  let (_ : unit option) =
+    Cross_context_mutex.try_with_lock t.shared.probe_lock (fun () -> record_probe t answer)
+  in
+  answer
 ;;
 
 let request_probe t = Atomic.fetch_and_add t.shared.probe_requests 1
@@ -1202,43 +1380,58 @@ let wire_major t =
        Exec_ssh_protocol.newest)
 ;;
 
-(* The major to frame an [Effect] request in, or why it is not sent. A shim
-   that cannot build the Effect box refuses the request itself, but a shim
-   from v0.83.17 or before does not know the box and runs the command without
-   one, inside reach of every other Keeper on the host. So the shim has to say
-   it has the box before this server sends the command
-   (RFC-effect-mode-stays-inside-the-keeper-root, D5). An answer without the
-   box is asked again, because the shim may have been replaced since. A probe
-   that gave no answer sends nothing either, but it is the connection that
-   failed, so it is reported as one; the next request probes again. *)
-let effect_major t =
-  let boxed (answer : probe_answer) =
-    List.mem Exec_ssh_protocol.effect_box_capability answer.capabilities
-  in
-  let unknown detail =
+let boxed (answer : probe_answer) =
+  List.mem Exec_ssh_protocol.effect_box_capability answer.capabilities
+;;
+
+(* The major to frame a request in, by the shim's answer, or why it is not
+   sent. A shim that cannot build the Effect box refuses the request itself,
+   but a shim from v0.83.17 or before does not know the box and runs the
+   command without one, inside reach of every other Keeper on the host. So the
+   shim has to say it has the box before this server sends the command
+   (RFC-effect-mode-stays-inside-the-keeper-root, D5). *)
+let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
+  match mode with
+  | Effect when not (boxed answer) ->
+    Error
+      (Preflight_refused
+         (Printf.sprintf
+            "%s: endpoint %s: the command was not sent, because the shim (release %s) \
+             does not offer %s and could run it outside the Keeper's own folder; %s. If \
+             the shim is already current, the host's kernel lacks Landlock ABI 3"
+            (code t "effect_box_missing") t.name
+            (Option.value answer.release ~default:"not named")
+            Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t)))
+  | Effect | Observe | Guest_local -> Ok answer.major
+;;
+
+let unsent_without_probe t failure =
+  let text detail =
     transport_error t
       ("the command was not sent, because the shim's probe failed: " ^ detail)
   in
+  match failure with
+  | Preflight_refused detail -> Preflight_refused (text detail)
+  | Preflight_unanswered detail -> Preflight_unanswered (text detail)
+;;
+
+(* {!major_of_answer} for an [Effect] request, by the cached answer. An answer
+   without the box is asked again, because the shim may have been replaced
+   since. A probe that gave no answer sends nothing either, but it is the
+   connection that failed, so it is reported as one; the next request probes
+   again. *)
+let effect_major t =
   match Atomic.get t.shared.probe_answer with
   | Some answer when boxed answer -> Ok answer.major
   | Some _ | None ->
-    (match ask_probe t with
-     | Error (Preflight_refused detail) -> Error (Preflight_refused (unknown detail))
-     | Error (Preflight_unanswered detail) -> Error (Preflight_unanswered (unknown detail))
-     | Ok (_ : Exec_ssh_protocol.major) ->
-       (match Atomic.get t.shared.probe_answer with
-        | None -> Error (Preflight_unanswered (unknown "the probe left no answer"))
-        | Some answer when boxed answer -> Ok answer.major
-        | Some answer ->
-          Error
-            (Preflight_refused
-               (Printf.sprintf
-                  "%s: endpoint %s: the command was not sent, because the shim (release %s) \
-                   does not offer %s and could run it outside the Keeper's own folder; %s. If \
-                   the shim is already current, the host's kernel lacks Landlock ABI 3"
-                  (code t "effect_box_missing") t.name
-                  (Option.value answer.release ~default:"not named")
-                  Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t)))))
+    let* (_ : Exec_ssh_protocol.major) =
+      Result.map_error (unsent_without_probe t) (ask_probe t)
+    in
+    (match Atomic.get t.shared.probe_answer with
+     | None ->
+       Error
+         (unsent_without_probe t (Preflight_unanswered "the probe left no answer"))
+     | Some answer -> major_of_answer t ~mode:Effect answer)
 ;;
 
 (* Whether the shim confirmed it accepted this request, read off the front of
@@ -1811,10 +2004,11 @@ end
 type stdout_mode = Text_capture | Binary_bytes
 
 (* How one request came back. [Wire_status] is the transport process's own
-   status; a spent budget reads as [Process_eio.timed_out_status]. The other
-   three are a guest agent connection: the shim's exit code from the exit
-   chunk, the budget running out, or a connection that ended or broke before
-   its exit chunk. A shim exit code is never read as a spent budget. *)
+   status; the spent budget of a [Local_process] reads as
+   [Process_eio.timed_out_status]. [Wire_exit_chunk] is the shim's exit code
+   from a guest agent's exit chunk, and is never read as a spent budget. The
+   other two are the budget running out, or a connection that ended or broke
+   before the request's own end was read, to a guest agent or over ssh. *)
 type wire_end =
   | Wire_status of Unix.process_status
   | Wire_exit_chunk of int
@@ -1823,7 +2017,7 @@ type wire_end =
 
 type wire =
   | Wire_not_sent of string  (* the guest agent took no request *)
-  | Wire_not_ready of  (* ssh never read the ready line, so nothing was written *)
+  | Wire_not_ready of  (* the ready line never came, so nothing was written *)
       { detail : string
       ; raw_stderr : string
       }
@@ -1833,15 +2027,83 @@ type wire =
       ; raw_stderr : string
       }
 
-type 'major dispatch_start =
-  | Start of 'major * float
+let send_to_process request ~budget ~frame ~on_request_write ~on_stdout_chunk ~on_stderr_chunk =
+  on_request_write ();
+  let status, stdout, raw_stderr =
+    Process_eio.run_argv_with_stdin_held_open_and_status_split
+      ~timeout_sec:budget
+      ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+      ~on_stdout_chunk
+      ~on_stderr_chunk
+      ~stdin_content:frame
+      request
+  in
+  Wire_answered { ended = Wire_status status; stdout; raw_stderr }
+;;
+
+let send_to_agent t ~host_socket ~expected ~budget ~frame ~on_request_write ~on_stdout_chunk
+      ~on_stderr_chunk =
+  on_request_write ();
+  match
+    run_agent_socket t ~on_stdout_chunk ~on_stderr_chunk ~budget_sec:budget ~host_socket
+      ~expected
+      (Keeper_guest_socket.Run { frame })
+  with
+  | Error detail -> Wire_not_sent detail
+  | Ok (Keeper_guest_socket.Not_sent not_sent) ->
+    Wire_not_sent (agent_not_sent_to_string not_sent)
+  | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
+    Wire_answered { ended = Wire_exit_chunk code; stdout; raw_stderr = stderr }
+  | Ok (Keeper_guest_socket.Timed_out { stdout; stderr }) ->
+    Wire_answered { ended = Wire_timed_out; stdout; raw_stderr = stderr }
+  | Ok (Keeper_guest_socket.Broken { reason; stdout; stderr }) ->
+    Wire_answered { ended = Wire_broken reason; stdout; raw_stderr = stderr }
+;;
+
+(* [session] is the slot of this request. *)
+let send_over_ssh (openssh : openssh) lease ~session ~deadline ~budget ~frame ~on_request_write
+      ~on_stdout_chunk ~on_stderr_chunk =
+  let ready_within_sec =
+    match deadline with
+    | None -> Keeper_ssh_connection.answers_within_sec
+    | Some deadline ->
+      Monotonic_deadline.remaining_seconds deadline -. budget
+      |> Float.min Keeper_ssh_connection.answers_within_sec
+      |> Float.max 0.
+  in
+  match
+    Keeper_ssh_connection.run lease
+      ~command:(ready_command (openssh_shim openssh.endpoint))
+      ~ready_line ~ready_within_sec ~timeout_sec:budget ~request:frame ~on_request_write
+      ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
+  with
+  | Not_ready { cause; stderr; connection } ->
+    Wire_not_ready
+      { detail = request_not_ready ?connection ~waited_sec:ready_within_sec cause
+      ; raw_stderr = stderr
+      }
+  | Exited { status; stdout; stderr; connection } ->
+    let ended =
+      match connection with
+      | None -> Wire_status status
+      | Some ended -> Wire_broken (connection_ended ended)
+    in
+    Wire_answered { ended; stdout; raw_stderr = stderr }
+  | Timed_out { stdout; stderr } ->
+    Wire_answered { ended = Wire_timed_out; stdout; raw_stderr = stderr }
+  | Broken { reason; stdout; stderr } ->
+    Wire_answered { ended = Wire_broken reason; stdout; raw_stderr = stderr }
+;;
+
+type 'taken dispatch_start =
+  | Start of 'taken * float
   | Withheld of string
 
 (* With a request deadline, the payload gets only what the deadline leaves
    after the host's [overhead], so the waits before a dispatch end once that
    share is gone: a slot taken later could not start the request. Without a
-   deadline, a call waits as long as the probe and the slots take, and the
-   payload gets [timeout_sec]. *)
+   deadline, a call waits as long as they take, and the payload gets
+   [timeout_sec]. *)
 let start_within deadline ~overhead ~timeout_sec take =
   match deadline with
   | None -> Start (take (), timeout_sec)
@@ -1850,7 +2112,7 @@ let start_within deadline ~overhead ~timeout_sec take =
     let no_time_left () =
       Withheld
         (Printf.sprintf
-           "the request deadline left no time after this endpoint's %.0fs connect and drain allowance"
+           "the request deadline left no time after this endpoint's %.0fs start and drain allowance"
            overhead)
     in
     let wait_limit = payload_time () in
@@ -1869,13 +2131,13 @@ let start_within deadline ~overhead ~timeout_sec take =
        | Error `Timeout ->
          Withheld
            (Printf.sprintf
-              "the endpoint's version probe or a free session slot did not come while the \
-               request deadline still left time beyond this endpoint's %.0fs connect and \
-               drain allowance"
+              "a free session slot, the endpoint's connection or its version probe did not \
+               come while the request deadline still left time beyond this endpoint's %.0fs \
+               start and drain allowance"
               overhead)
-       | Ok major ->
+       | Ok taken ->
          let left = payload_time () in
-         if left <= 0. then no_time_left () else Start (major, Float.min timeout_sec left))
+         if left <= 0. then no_time_left () else Start (taken, Float.min timeout_sec left))
 ;;
 
 (* With a [capture_dir], both streams also go to files, whole where the
@@ -1942,6 +2204,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
   in
   fun ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~argv ~env ~cwd ->
     let observation = ref (Execution_unavailable Request_not_sent) in
+    let unavailable reason = observation := Execution_unavailable reason in
     (* The dispatch layer may catch a transport exception and turn it into a
        synthetic status. Publish our last boundary even on that path, so an
        interrupted wire can never masquerade as a remote process exit. *)
@@ -1977,41 +2240,88 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
        | Error error -> transport_failed ~failure:Not_sent error
        | Ok cwd ->
       Eio.Switch.run (fun sw ->
+      let carrier = carrier t in
       (* Both probe a first-time endpoint, so the capability is read after
-         them, not beside them. [sw] releases the slot from the moment it is
-         taken, so a deadline that wins the race against the taking cannot
-         keep it. *)
-      let take_slot () =
-        let admitted =
-          match mode with
-          | Exec_ssh_protocol.Effect ->
-            Result.map_error preflight_failure_text (effect_major t)
-          | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
-        in
-        Result.map
-          (fun v ->
-             Eio.Semaphore.acquire t.shared.semaphore;
-             Eio.Switch.on_release sw (fun () -> Eio.Semaphore.release t.shared.semaphore);
-             v)
-          admitted
+         them, not beside them. *)
+      let major () =
+        match mode with
+        | Exec_ssh_protocol.Effect ->
+          Result.map_error preflight_failure_text (effect_major t)
+        | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
       in
-      match start_within deadline ~overhead:(dispatch_overhead_sec t) ~timeout_sec take_slot with
+      let refused detail = Request_not_sent, detail in
+      (* What the request goes out on, with the shim's answer it is framed by.
+         [sw] gives the slot back from the moment it is taken, so a deadline
+         that wins the race against the taking cannot keep it. *)
+      let take () =
+        match carrier with
+        | Local_process { request; _ } ->
+          let* v = Result.map_error refused (major ()) in
+          let (_ : session) = take_session ~sw t.shared.semaphore in
+          Ok (v, Atomic.get t.shared.probe_answer, send_to_process request)
+        | Guest_agent { host_socket; expected } ->
+          let* v = Result.map_error refused (major ()) in
+          let (_ : session) = take_session ~sw t.shared.semaphore in
+          Ok (v, Atomic.get t.shared.probe_answer, send_to_agent t ~host_socket ~expected)
+        | Ssh_client { openssh; _ } ->
+          (* The slot comes first: a connection borrowed before it could be
+             due for replacement by the time the slot is free. *)
+          let session = take_session ~sw t.shared.semaphore in
+          unavailable Connection_not_ready;
+          let* lease =
+            Result.bind (ssh_connection t openssh) (fun connection ->
+              Keeper_ssh_connection.borrow ~sw connection
+              |> Result.map_error Keeper_ssh_connection.no_lease_to_string)
+            |> Result.map_error (fun detail ->
+              Connection_not_ready, transport_error t ("the request was not sent: " ^ detail))
+          in
+          unavailable Request_not_sent;
+          let* v, answer =
+            Result.map_error refused
+              (match Keeper_ssh_connection.first_answer lease with
+               | None ->
+                 let* v = major () in
+                 Ok (v, Atomic.get t.shared.probe_answer)
+               | Some probe ->
+                 let* answer =
+                   Result.map_error
+                     (fun failure -> preflight_failure_text (unsent_without_probe t failure))
+                     (answer_of_opening t probe)
+                 in
+                 let* v =
+                   Result.map_error preflight_failure_text (major_of_answer t ~mode answer)
+                 in
+                 (* A probe that runs beside this request records its own
+                    answer, and may not have done so yet. *)
+                 Ok (v, Some answer))
+          in
+          Ok (v, answer, send_over_ssh openssh lease ~session ~deadline)
+      in
+      let overhead =
+        match carrier with
+        (* [take] opens the connection, so what is left to allow for is the
+           start of the command on it. *)
+        | Ssh_client _ -> start_allowance_sec +. finish_allowance_sec
+        | Local_process _ | Guest_agent _ -> dispatch_overhead_sec t
+      in
+      match start_within deadline ~overhead ~timeout_sec take with
       | Withheld detail ->
         (* Nothing was written and the endpoint did nothing wrong, so no lane
            failure is recorded. *)
-        observation := Execution_unavailable Request_withheld_at_deadline;
+        unavailable Request_withheld_at_deadline;
         transport_failed ~failure:Not_sent (transport_error t detail)
-      | Start (Error detail, _) ->
+      | Start (Error (reason, detail), _) ->
+        unavailable reason;
         record_dispatch_for t
           (Dispatch_failed { at = Unix.gettimeofday (); failure = Not_sent; detail });
         transport_failed ~failure:Not_sent detail
-      | Start (Ok v, timeout_sec) ->
+      | Start (Ok (v, answer, send), timeout_sec) ->
       (* The frame carries the payload time, so it is built once the slot is
          held and that time is known. *)
       let acceptance_frame =
         (* A v2 frame cannot carry the request, so a probe that changed
            between the two reads never yields a frame that cannot be encoded. *)
-        acceptance_requested_of_probe ~v (Atomic.get t.shared.probe_answer)
+        acceptance_requested_of_probe ~v answer
       in
       let request : Exec_ssh_protocol.request =
         { v
@@ -2036,16 +2346,16 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
               cwd. *)
            let binary_capture_failure = ref None in
            let binary_output = match stdout_mode with Binary_bytes -> Some (Buffer.create 4096) | Text_capture -> None in
-           let on_stdout_chunk = Some (fun chunk ->
+           let deliver_stdout chunk =
              keep Process_output_capture.Stdout chunk;
-             Option.iter (fun emit -> emit chunk) on_stdout_chunk) in
-           let stdout_emit = match binary_output with
-             | None -> on_stdout_chunk
-             | Some buffer -> Some (fun chunk ->
+             Option.iter (fun emit -> emit chunk) on_stdout_chunk in
+           let receive_stdout = match binary_output with
+             | None -> deliver_stdout
+             | Some buffer -> (fun chunk ->
                  (match !binary_capture_failure with
                   | Some _ -> ()
                   | None -> (try Buffer.add_string buffer chunk with (Out_of_memory | Invalid_argument _) as exn -> binary_capture_failure := Some exn));
-                 Option.iter (fun emit -> emit chunk) on_stdout_chunk) in
+                 deliver_stdout chunk) in
            let payload_stderr_capture = Exec_buffer.create
                ~head_cap:Common.max_process_capture_head_bytes
                ~tail_cap:Common.max_process_capture_tail_bytes in
@@ -2055,8 +2365,7 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
                Exec_buffer.add_string payload_stderr_capture bytes;
                pending_stderr_payload := bytes :: !pending_stderr_payload)
                ~acceptance_frame
-               ~on_accepted:(fun () ->
-                 observation := Execution_unavailable (Transport_unavailable Acceptance_read)) ()
+               ~on_accepted:(fun () -> unavailable (Transport_unavailable Acceptance_read)) ()
            in
            let deliver_stderr_payload update =
              update ();
@@ -2071,83 +2380,28 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            let receive_stderr bytes =
              deliver_stderr_payload (fun () -> stream_stderr_chunk stderr_stream bytes)
            in
-           let carrier = carrier t in
            let budget =
              match carrier, deadline with
-             | Ssh_client _, Some _ ->
-               (* Counted from the ready line: the wait for it already spent
-                  the connect share of the deadline. *)
-               finish_allowance_sec +. timeout_sec
-             | Ssh_client _, None | (Local_process _ | Guest_agent _), (Some _ | None) ->
+             | Ssh_client _, Some _ -> finish_allowance_sec +. timeout_sec
+             (* A machine that is only slow has as long to say that the
+                payload ended as it has for any other answer. *)
+             | Ssh_client _, None ->
+               Float.max Keeper_ssh_connection.answers_within_sec
+                 (local_wall_budget t timeout_sec)
+             | (Local_process _ | Guest_agent _), (Some _ | None) ->
                local_wall_budget t timeout_sec
            in
            let on_request_write () =
-             observation :=
-               Execution_unavailable
-                 (Transport_unavailable
-                    (if acceptance_frame then Acceptance_not_read else Acceptance_not_asked))
+             unavailable
+               (Transport_unavailable
+                  (if acceptance_frame then Acceptance_not_read else Acceptance_not_asked))
            in
+           (match carrier with
+            | Ssh_client _ -> unavailable Connection_not_ready
+            | Local_process _ | Guest_agent _ -> ());
            let wire =
-             match carrier with
-             | Ssh_client { request; _ } ->
-               observation := Execution_unavailable Connection_not_ready;
-               let ready_within_sec =
-                 match deadline with
-                 | None -> ready_wait_sec t
-                 | Some deadline ->
-                   Monotonic_deadline.remaining_seconds deadline -. budget
-                   |> Float.min (ready_wait_sec t)
-                   |> Float.max 0.
-               in
-               (match
-                  Process_eio.run_argv_with_stdin_after_ready
-                    ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                    ?on_stdout_chunk:stdout_emit
-                    ~on_stderr_chunk:receive_stderr
-                    ~ready_line
-                    ~ready_within_sec
-                    ~timeout_sec:budget
-                    ~on_request_write
-                    ~stdin_content:frame
-                    request
-                with
-                | Process_eio.Request_withheld { cause; stderr } ->
-                  Wire_not_ready
-                    { detail = request_not_ready ~waited_sec:ready_within_sec cause
-                    ; raw_stderr = stderr
-                    }
-                | Process_eio.Request_written (status, stdout, raw_stderr) ->
-                  Wire_answered { ended = Wire_status status; stdout; raw_stderr })
-             | Local_process { request; _ } ->
-               on_request_write ();
-               let status, stdout, raw_stderr =
-                 Process_eio.run_argv_with_stdin_held_open_and_status_split
-                   ~timeout_sec:budget
-                   ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                   ?on_stdout_chunk:stdout_emit
-                   ~on_stderr_chunk:receive_stderr
-                   ~stdin_content:frame
-                   request
-               in
-               Wire_answered { ended = Wire_status status; stdout; raw_stderr }
-             | Guest_agent { host_socket; expected } ->
-               on_request_write ();
-               (match
-                  run_agent_socket t
-                    ?on_stdout_chunk:stdout_emit
-                    ~on_stderr_chunk:receive_stderr
-                    ~budget_sec:budget ~host_socket ~expected
-                    (Keeper_guest_socket.Run { frame })
-                with
-                | Error detail -> Wire_not_sent detail
-                | Ok (Keeper_guest_socket.Not_sent not_sent) ->
-                  Wire_not_sent (agent_not_sent_to_string not_sent)
-                | Ok (Keeper_guest_socket.Exited { code; stdout; stderr }) ->
-                  Wire_answered { ended = Wire_exit_chunk code; stdout; raw_stderr = stderr }
-                | Ok (Keeper_guest_socket.Timed_out { stdout; stderr }) ->
-                  Wire_answered { ended = Wire_timed_out; stdout; raw_stderr = stderr }
-                | Ok (Keeper_guest_socket.Broken { reason; stdout; stderr }) ->
-                  Wire_answered { ended = Wire_broken reason; stdout; raw_stderr = stderr })
+             send ~budget ~frame ~on_request_write ~on_stdout_chunk:receive_stdout
+               ~on_stderr_chunk:receive_stderr
            in
            (* No byte of the request was written, so it cannot have run. *)
            let not_sent ?prefix_stderr detail =
@@ -2159,10 +2413,10 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            in
            match wire with
            | Wire_not_sent detail ->
-             observation := Execution_unavailable Request_not_sent;
+             unavailable Request_not_sent;
              not_sent detail
            | Wire_not_ready { detail; raw_stderr } ->
-             observation := Execution_unavailable Connection_not_ready;
+             unavailable Connection_not_ready;
              deliver_stderr_payload (fun () ->
                settle_stderr_head stderr_stream;
                flush_stderr_payload stderr_stream (Stderr.tail stderr_stream));
@@ -2397,10 +2651,9 @@ let verdict_for access verdict =
    through reuses it for [ssh_read_ttl_sec]: a reader leaves nothing on the
    disk, and its own command reports a host that went away since. A refusal and
    every answer a writer relies on keep [ssh_ttl_sec], so a freed disk or a
-   repaired workspace is noticed within that time. Each step costs an SSH
-   connection when the transport does not reuse connections. A check the
-   endpoint did not answer is asked again: the endpoint may be back, and
-   nothing it said refuses the caller. *)
+   repaired workspace is noticed within that time. Each step costs a request
+   to the endpoint. A check the endpoint did not answer is asked again: the
+   endpoint may be back, and nothing it said refuses the caller. *)
 let cached_preflight ~now ~access ~ttl = function
   | None -> None
   | Some entry ->

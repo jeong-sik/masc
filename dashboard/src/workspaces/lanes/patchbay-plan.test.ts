@@ -21,7 +21,7 @@ const cable: PatchbayCable = {
 const candidate = { ...saved, cables: [cable] }
 const proposal: Proposal = {
   kind: 'proposed', explanation: '제출 시 리뷰 담당자에게 전달합니다.', added: [cable.id], removed: [],
-  toml: renderPatchToml(candidate), activationBlocked: null,
+  toml: renderPatchToml(candidate), activationBlocked: null, note: '반려하면 누구에게 전할까요?',
 }
 const signed = makeSignedInSession({ role: 'worker' })
 const runtime = { id: 'mine', model: 'Reviewer', availability: 'available' as const }
@@ -106,6 +106,18 @@ describe('planning a patch', () => {
     expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
     fireEvent.change(view.getByLabelText('작업 계획서'), { target: { value: '검수팀입니다.' } })
     expect(view.queryByText('어느 팀인가요?')).toBeNull()
+  })
+
+  it('keeps a question alongside a partial proposal and on returning to edit the plan', async () => {
+    const props = inputs()
+    const view = render(h(PatchPlanAction, props))
+    await begin(view)
+    await view.findByRole('button', { name: '초안에 반영' })
+    expect(view.getByText(proposal.note!)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '계획 수정' }))
+    expect(view.getByText(proposal.note!)).toBeTruthy()
+    expect(view.getByDisplayValue('제출할 때 리뷰 담당자에게 전달')).toBeTruthy()
+    expect(props.apply).not.toHaveBeenCalled()
   })
 
   it('withholds approval after another editor saves the file', async () => {

@@ -11,6 +11,7 @@ export interface CheckedPlan {
   readonly added: readonly PatchbayCable[]
   readonly removed: readonly PatchbayCable[]
   readonly explanation: string
+  readonly note: string | null
   readonly activationBlocked: string | null
 }
 
@@ -47,7 +48,7 @@ export function reviewedConnections(
   // came with its own access, layout, or edited patch metadata.
   const next = { ...base, cables: [...base.cables.filter((cable) => after.has(cable.id)), ...added] }
   const patch = { ...next, toml: renderPatchToml(next) }
-  return ok({ patch, added, removed, explanation: proposal.explanation, activationBlocked: proposal.activationBlocked })
+  return ok({ patch, added, removed, explanation: proposal.explanation, note: proposal.note, activationBlocked: proposal.activationBlocked })
 }
 
 export async function readCheckedPlan(

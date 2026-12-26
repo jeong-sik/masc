@@ -24,6 +24,7 @@ export type PlanAnswer =
   | {
       readonly kind: 'proposed'
       readonly explanation: string
+      readonly note: string | null
       readonly toml: string
       readonly added: readonly string[]
       readonly removed: readonly string[]
@@ -74,6 +75,7 @@ export function readPlanAnswer(raw: unknown): PlanAnswer {
     kind, added, removed,
     toml: required(row, 'toml'),
     explanation: required(row, 'explanation'),
+    note: row.note === null ? null : required(row, 'note'),
     activationBlocked: row.activation_blocked === null ? null : required(row, 'activation_blocked'),
   }
 }

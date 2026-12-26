@@ -175,6 +175,12 @@ function PlanSheet(props: SheetProps) {
             <p className="pb-plan-note">${origin.revision ? `편집 기준 ${origin.revision}` : '처음 저장할 패치'} · ${runtime?.model}</p>
           </div>
           <p className="pb-plan-answer">${turn.change.explanation}</p>
+          ${turn.change.note && html`
+            <section aria-label="모델의 추가 답변">
+              <strong>추가 답변</strong>
+              <p className="pb-plan-answer">${turn.change.note}</p>
+            </section>
+          `}
           <${ConnectionChanges} ...${turn.change} groups=${groups} />
           <p className="pb-plan-note">${turn.change.patch.enabled
             ? '켜진 초안입니다. 저장하면 이후 신호부터 변경한 연결을 사용합니다.'
@@ -252,7 +258,8 @@ function PlanSheet(props: SheetProps) {
         ${problem && html`<p role="alert">${problem}</p>`}
         <footer>
           ${reviewing ? html`
-            <button type="button" className="pb-btn" onClick=${() => show({ step: 'write' })}>계획 수정</button>
+            <button type="button" className="pb-btn" onClick=${() => show(turn.step === 'review' && turn.change.note
+              ? { step: 'reply', message: turn.change.note } : { step: 'write' })}>계획 수정</button>
             <button type="button" className="pb-btn pb-btn--primary" disabled=${!!problem || busy}
               onClick=${apply}>초안에 반영</button>
           ` : html`

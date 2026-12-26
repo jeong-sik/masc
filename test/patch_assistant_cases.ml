@@ -36,7 +36,12 @@ let correct expected answer =
   | Reply_only _, Replied (_, (Unreviewed | Misses))
   | Wiring _, Replied _ | Reply_only _, Proposed _ | (Wiring _ | Reply_only _), Failed -> false
 
-let directory = "fixtures/patch_assistant_eval"
+(* Both the test alias (from test/) and dune exec (from an arbitrary
+   directory) must read the same declared cases. *)
+let directory =
+  match Sys.getenv_opt "DUNE_SOURCEROOT" with
+  | Some root -> Filename.concat root "test/fixtures/patch_assistant_eval"
+  | None -> Filename.concat (Filename.dirname Sys.executable_name) "fixtures/patch_assistant_eval"
 
 let names () =
   let cases = Sys.readdir directory |> Array.to_list |> List.sort String.compare in

@@ -137,12 +137,15 @@
 .wk-when-place {
   display: inline-flex;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: var(--sp-1);
   margin-inline-start: auto;
 }
 
 .wk-when .wk-when-place :is(button, input, select) { width: auto; color: var(--fg-3); }
+.wk-when-place select { max-width: 100%; }
 .wk-when .wk-when-place :is(button[aria-pressed="true"], input) { color: var(--fg-1); }
 
 .wk-schedule-form .wk-when-next,

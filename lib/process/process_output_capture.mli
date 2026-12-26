@@ -18,9 +18,9 @@ type t
 val with_capture :
   ?stdout_limit:int -> ?stderr_limit:int -> capture_dir:string -> (t -> 'a) -> 'a * files
 (** Create fresh 0600 stream files below [capture_dir], creating that
-    directory lazily. Close descriptors on every exit, including cancellation;
-    preserve the original cancellation and leave partial files for evidence.
-    File I/O errors and an optional per-stream byte limit become
+    directory lazily. Close descriptors on every exit, including cancellation.
+    When [f] raises, remove the files, whose names nobody learns, and let the
+    exception through. File I/O errors and an optional per-stream byte limit become
     [Capture_failed] and never prevent [f] from running or the pipe draining.
     Limits must be nonnegative; the default leaves a stream unbounded.
     The caller must eventually publish or remove the returned files. *)

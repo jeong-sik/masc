@@ -809,7 +809,9 @@ let bootstrap_server_state_blocking (state : Mcp_server.server_state) =
      direct state constructors used by tests and execute contexts can leave a
      stale process-global config resolution in place. *)
   Config_dir_resolver.reset ();
-  let (_init_msg : string) = Workspace.init (Mcp_server.workspace_config state) ~agent_name:None in
+  let config = Mcp_server.workspace_config state in
+  let (_init_msg : string) = Workspace.init config ~agent_name:None in
+  remove_command_output_files ~base_path:config.base_path;
   Mcp_server.set_sse_callback state Sse.broadcast
 
 

@@ -135,6 +135,12 @@ val sweep_stale_temp_orphans :
     belongs to the effective user. Links, other names and the rest of
     [temp_dir] are not touched. *)
 
+val remove_command_output_files : base_path:string -> unit
+(** Removes {!Keeper_execute_output_files.capture_directory}: the output that
+    commands were writing when an earlier server stopped, with its secret values
+    not yet removed, and the work folders of its document checks. The caller
+    holds the workspace and has started none of either. A failure is logged. *)
+
 val sweep_antigravity_folders : config_dir:string option -> base_path:string -> unit
 (** Removes what the Antigravity hosts of a server that was killed left in
     their Keepers' folders, the copy of the login among it, and keeps the

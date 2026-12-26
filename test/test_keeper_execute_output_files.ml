@@ -362,6 +362,18 @@ let test_capture_limits_preserve_only_complete_streams () =
       | Capture.Complete_file _ | Capture.Redirected_file _ | Capture.Incomplete_file _ ->
         Alcotest.fail "over-limit stream was reported as complete or merely incomplete"))
 
+let test_a_run_that_raises_leaves_no_output_file () =
+  let root = Filename.temp_dir "capture-raise-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    Eio_main.run (fun _env ->
+      Alcotest.check_raises "the caller's exception comes through" Exit (fun () ->
+        ignore
+          (Capture.with_capture ~capture_dir:root (fun capture ->
+             Capture.append capture ~stream:Capture.Stdout "not yet redacted";
+             raise Exit)
+           : unit * Capture.files));
+      Alcotest.(check (array string)) "no file is left" [||] (Sys.readdir root)))
+
 (* Neither the child streams nor the fixture configuration exceed one
    KiB. The redaction or concatenation alone takes a file over the limit. *)
 let publication_limit_probe which =
@@ -422,6 +434,8 @@ let () =
           test_worker_publication_preserves_secret_snapshot
       ; Alcotest.test_case "non-UTF-8 child output survives JSON transport" `Quick
           test_non_utf8_child_output_is_preserved
+      ; Alcotest.test_case "a run that raises leaves no output file" `Quick
+          test_a_run_that_raises_leaves_no_output_file
       ; Alcotest.test_case "capture limits retain only complete streams" `Quick
           test_capture_limits_preserve_only_complete_streams
       ]

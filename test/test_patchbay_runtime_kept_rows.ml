@@ -1,0 +1,434 @@
+open Test_patchbay_runtime_fixture
+
+module Patchbay_event_words = Masc.Patchbay_event_words
+
+module Patchbay_keeper_delivery = Masc.Patchbay_keeper_delivery
+
+module Patchbay_kept_sources = Masc.Patchbay_kept_sources
+
+module S = Patchbay_signal
+module FC = Patchbay_first_class
+
+let test_operator_summary_and_waiting_inventory_ko () =
+  let module Inventory = Masc.Server_keeper_waiting_inventory in
+  let module State = Keeper_event_queue_state in
+  let webhook_id = "webhook:" ^ String.make 64 'a' in
+  let mk_envelope ~event_id ~fact ~subject_key ~refs ~actor : S.trigger_envelope =
+    { event_id
+    ; source = FC.Mod_tasks
+    ; subject_key
+    ; fact
+    ; refs = List.map (fun (kind, id) -> { FC.kind; id; revision_digest = "rev" }) refs
+    ; actor
+    }
+  in
+  let webhook_env =
+    mk_envelope ~event_id:webhook_id
+      ~fact:(S.Addon_output_committed { output_id = "inbox" })
+      ~subject_key:"run-1/inst-1:inbox"
+      ~refs:[ (FC.Addon_output_ref, "run-1/inst-1:inbox") ]
+      ~actor:None
+  in
+  let webhook_summary = Patchbay_event_words.operator_note_sentence_ko webhook_env in
+  Alcotest.(check bool) "webhook Korean summary preserves event id" true
+    (String_util.contains_substring webhook_summary webhook_id);
+  Alcotest.(check bool) "webhook Korean summary preserves output id" true
+    (String_util.contains_substring webhook_summary "inbox");
+  Alcotest.(check bool) "webhook Korean summary preserves tool name" true
+    (String_util.contains_substring webhook_summary "masc_lane_evidence");
+  let delivered_cases =
+    [ ( mk_envelope ~event_id:"ev-ko-task" ~fact:S.Task_submitted
+          ~subject_key:"task-7" ~refs:[ (FC.Task_ref, "task-7") ] ~actor:(Some "ana")
+      , "Task task-7 was submitted for verification by ana."
+      , [ "task-7"; "ana" ] )
+    ; ( mk_envelope ~event_id:"ev-ko-goal"
+          ~fact:(S.Goal_phase_changed S.Goal_verifying)
+          ~subject_key:"goal-3" ~refs:[ (FC.Goal_ref, "goal-3") ] ~actor:(Some "ana")
+      , "Goal goal-3 moved to verifying by ana."
+      , [ "goal-3"; "ana" ] )
+    ; ( mk_envelope ~event_id:"ev-ko-addon-action"
+          ~fact:(S.Addon_action_completed { action_id = "lint" })
+          ~subject_key:"task-42" ~refs:[ (FC.Task_ref, "task-42") ] ~actor:None
+      , "Add-on action lint finished for Task task-42. Check whether there is work for you."
+      , [ "task-42"; "lint" ] )
+    ; ( mk_envelope ~event_id:"ev-ko-walk-answered"
+          ~fact:(S.Walk_ended S.Walk_answered)
+          ~subject_key:"task-9" ~refs:[ (FC.Task_ref, "task-9") ] ~actor:None
+      , "A walk about Task task-9 answered. Check whether there is work for you."
+      , [ "task-9" ] )
+    ; ( mk_envelope ~event_id:"ev-ko-walk-blocked"
+          ~fact:(S.Walk_ended (S.Walk_blocked Patch_walk_laws.Private_record))
+          ~subject_key:"task-9" ~refs:[ (FC.Task_ref, "task-9") ] ~actor:None
+      , "A walk about Task task-9 ended without an answer: its reviewer blocked the draft (private_record). Check whether there is work for you."
+      , [ "task-9" ] )
+    ; ( mk_envelope ~event_id:"ev-ko-walk-failed"
+          ~fact:(S.Walk_ended (S.Walk_failed Patch_walk_laws.Review_no_verdict))
+          ~subject_key:"task-9" ~refs:[ (FC.Task_ref, "task-9") ] ~actor:None
+      , "A walk about Task task-9 ended without an answer: it failed (review_no_verdict). Check whether there is work for you."
+      , [ "task-9" ] )
+    ]
+  in
+  with_workspace @@ fun ~base_path ~config_root:_ ~config ->
+  List.iter
+    (fun (envelope, _, _) ->
+      match
+        Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0 ~keeper_name:"gamma"
+          ~wake:FC.Wake_carry ~cable_id:"c-ko" ~operator_authority:false
+          envelope
+      with
+      | Patchbay_passage.Delivered _ -> ()
+      | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+      | Patchbay_passage.Not_delivered _ ->
+          Alcotest.failf "%s was not queued" envelope.event_id)
+    delivered_cases;
+  let queue =
+    match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "gamma" with
+    | Ok queue -> queue
+    | Error detail -> Alcotest.fail detail
+  in
+  let by_event_id rows =
+    List.sort (fun (a, _) (b, _) -> String.compare a b) rows
+  in
+  let observed_pairs =
+    List.filter_map
+      (fun stimulus ->
+        Option.map
+          (fun (event : Keeper_event_queue.patchbay_event) ->
+            (event.pe_event_id, (event.pe_sentence, event.pe_operator_summary)))
+          (Keeper_event_queue.patchbay_event stimulus))
+      (Keeper_event_queue.to_list queue)
+    |> by_event_id
+  in
+  Alcotest.(check int) "delivered event count" (List.length delivered_cases)
+    (List.length observed_pairs);
+  List.iter
+    (fun ((env : S.trigger_envelope), expected_sentence, expected_tokens) ->
+      match List.assoc_opt env.event_id observed_pairs with
+      | None -> Alcotest.failf "missing queued event %s" env.event_id
+      | Some (sentence, summary_opt) ->
+          Alcotest.(check string) (env.event_id ^ " English prompt sentence")
+            expected_sentence sentence;
+          (match summary_opt with
+           | None -> Alcotest.failf "missing Korean operator summary for %s" env.event_id
+           | Some summary ->
+               List.iter
+                 (fun tok ->
+                   Alcotest.(check bool)
+                     (Printf.sprintf "%s summary includes %s" env.event_id tok)
+                     true (String_util.contains_substring summary tok))
+                 expected_tokens))
+    delivered_cases;
+  let rows =
+    Inventory.For_testing.rows_for_queue_snapshot
+      ~keeper_name:"gamma"
+      ~source:Inventory.Event_queue_pending
+      ~next_action:Inventory.Keeper_drain_event_queue
+      (State.pending_selections (State.with_pending queue State.empty))
+  in
+  Alcotest.(check int) "waiting inventory row count" (List.length delivered_cases)
+    (List.length rows);
+  List.iter
+    (fun (_, (_, summary_opt)) ->
+      let summary = Option.get summary_opt in
+      Alcotest.(check bool) ("waiting inventory includes summary: " ^ summary) true
+        (List.exists
+           (fun (row : Inventory.waiting_row) ->
+             String_util.contains_substring row.what summary)
+           rows))
+    observed_pairs;
+  let legacy_event : Keeper_event_queue.patchbay_event =
+    { pe_event_id = "ev-legacy"
+    ; pe_sentence = "Task legacy-1 was created."
+    ; pe_operator_summary = None
+    ; pe_outcome = None
+    ; pe_receiver_admitted = false
+    ; pe_cue = None
+    }
+  in
+  let legacy_stimulus : Keeper_event_queue.stimulus =
+    { post_id = Keeper_event_queue.patchbay_event_post_id legacy_event
+    ; urgency = Keeper_event_queue.Normal
+    ; arrived_at = t0
+    ; payload = Keeper_event_queue.Patchbay_event legacy_event
+    }
+  in
+  let legacy_rows =
+    Inventory.For_testing.rows_for_queue_snapshot
+      ~keeper_name:"gamma"
+      ~source:Inventory.Event_queue_pending
+      ~next_action:Inventory.Keeper_drain_event_queue
+      (State.pending_selections
+         (State.with_pending
+            (Keeper_event_queue.enqueue Keeper_event_queue.empty legacy_stimulus)
+            State.empty))
+  in
+  Alcotest.(check int) "legacy fallback row count" 1 (List.length legacy_rows);
+  Alcotest.(check bool) "missing operator summary falls back to pe_sentence" true
+    (String_util.contains_substring (List.hd legacy_rows).what "Task legacy-1 was created.")
+
+let tick_patch ~config_root ~wake =
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches") "tick.toml")
+    (Printf.sprintf
+       "[patch]\nname = \"tick\"\ndescription = \"\"\nenabled = true\n\
+        operator_authority = false\n\n\
+        [[cables]]\nid = \"c-tick\"\nfrom = \"schedule:morning.out.tick\"\n\
+        to = \"keeper:lead.in.inbox\"\nwake = \"%s\"\nwhen = \"any\"\n\
+        exclude_actor = false\n"
+       wake)
+
+let morning_tick ~config ~needs_reply =
+  Patchbay_kept_sources.schedule_tick ~config ~now:t0 ~due_at:t0
+    ~schedule_id:"morning" ~occurrence_id:"morning-1" ~keeper_name:"lead"
+    ~message:"stand-up" ~needs_reply
+
+(* A cable that wakes its Keeper for a tick leaves the row to the scheduler:
+   the tick adds no row and no line, and what the scheduler's queueing came
+   to becomes the cable's line. *)
+let test_a_cable_that_wakes_leaves_the_tick_to_the_scheduler () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  tick_patch ~config_root ~wake:"now";
+  match morning_tick ~config ~needs_reply:true with
+  | Error refusal ->
+      Alcotest.failf "the tick was not decided: %s"
+        (Patchbay_kept_sources.schedule_tick_refusal_to_string refusal)
+  | Ok (Patchbay_kept_sources.Tick_only _) ->
+      Alcotest.fail "a cable that wakes hands the tick to the scheduler"
+  | Ok (Patchbay_kept_sources.Scheduler_wakes { wake_at; settle }) -> (
+      Alcotest.(check (float 0.)) "the turn may open when the occurrence was due"
+        t0 wake_at;
+      (match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "lead" with
+       | Ok queue ->
+           Alcotest.(check int) "the tick added no row" 0
+             (Keeper_event_queue.length queue)
+       | Error detail ->
+           Alcotest.failf "the lead's queue was not read: %s" detail);
+      Alcotest.(check int) "and no line before the scheduler queued it" 0
+        (List.length (passage_lines ~config));
+      settle (Patchbay_passage.Delivered { row_id = Some "morning-1" });
+      match passage_lines ~config with
+      | [ (line : Patchbay_passage.t) ] -> (
+          Alcotest.(check string) "the scheduler's row is the cable's line"
+            "c-tick" line.cable_id;
+          match line.outcome with
+          | Patchbay_passage.Delivered { row_id = Some row_id } ->
+              Alcotest.(check string) "and names the row" "morning-1" row_id
+          | Patchbay_passage.Delivered { row_id = None }
+          | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+          | Patchbay_passage.Not_delivered _ ->
+              Alcotest.fail "the line does not say the row was queued")
+      | lines ->
+          Alcotest.failf "expected one line for the scheduler's row, got %d"
+            (List.length lines))
+
+(* A [carry] cable does not wake, so the tick is routed as any other event.
+   A due occurrence of a schedule is for one Keeper. While that Keeper's
+   queue refuses rows the tick answers [Error], so the scheduler keeps the
+   occurrence and hands it over again. Once the queue takes rows the same
+   occurrence is delivered, and handing it over again adds no second row.
+   The pass the queue refused is a line of the passage record. A schedule
+   that names where its result goes is not routed through such a cable. *)
+let test_a_tick_the_queue_refuses_stays_with_the_scheduler () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  tick_patch ~config_root ~wake:"carry";
+  Alcotest.(check bool) "a reply needs a cable that wakes" true
+    (Result.is_error (morning_tick ~config ~needs_reply:true));
+  let tick () =
+    match morning_tick ~config ~needs_reply:false with
+    | Ok (Patchbay_kept_sources.Tick_only { deliver }) -> deliver ()
+    | Ok (Patchbay_kept_sources.Scheduler_wakes _) ->
+        Alcotest.fail "a carry cable does not hand the tick to the scheduler"
+    | Error refusal ->
+        Error (Patchbay_kept_sources.schedule_tick_refusal_to_string refusal)
+  in
+  let queued () =
+    match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "lead" with
+    | Ok queue -> Keeper_event_queue.length queue
+    | Error detail -> Alcotest.failf "the lead's queue was not read: %s" detail
+  in
+  let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+  (match
+     Masc.Keeper_shutdown_intake_fence.begin_shutdown ~base_path
+       ~keeper_name:"lead" ~operation_id
+   with
+   | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
+   | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
+       Alcotest.fail "the lead was already shutting down");
+  let while_refusing =
+    Fun.protect
+      ~finally:(fun () ->
+        ignore
+          (Masc.Keeper_shutdown_intake_fence.rollback_shutdown ~base_path
+             ~keeper_name:"lead" ~operation_id
+            : Masc.Keeper_shutdown_intake_fence.rollback_result))
+      tick
+  in
+  Alcotest.(check bool) "a tick the queue refused is not accepted" true
+    (Result.is_error while_refusing);
+  Alcotest.(check int) "and it left no row" 0 (queued ());
+  (match passage_lines ~config with
+   | [ (line : Patchbay_passage.t) ] -> (
+       Alcotest.(check string) "the refusal is a line on the tick's cable"
+         "c-tick" line.cable_id;
+       match line.outcome with
+       | Patchbay_passage.Refused _ -> ()
+       | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+       | Patchbay_passage.Not_delivered _ ->
+           Alcotest.fail "the line does not say the queue refused")
+   | lines ->
+       Alcotest.failf "expected one line for the refused pass, got %d"
+         (List.length lines));
+  let has_the_row = Alcotest.(result bool string) in
+  Alcotest.check has_the_row "the occurrence handed over again is delivered"
+    (Ok true) (tick ());
+  Alcotest.check has_the_row "handing it over once more finds its row"
+    (Ok true) (tick ());
+  Alcotest.(check int) "and the Keeper holds it once" 1 (queued ())
+
+(* A folder in a patch file's place is a patch that was read and refused, so
+   the tick passes. A patches folder that cannot be read is not an empty rack:
+   any cable may be in it, so the tick answers [Error] and the scheduler keeps
+   the occurrence. *)
+let test_unread_patches_keep_the_tick_with_the_scheduler () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let patches = Filename.concat config_root "patches" in
+  mkdir_p (Filename.concat patches "folder.toml");
+  Alcotest.(check bool) "a folder in a patch file's place holds nothing back"
+    true
+    (Result.is_ok (morning_tick ~config ~needs_reply:false));
+  cleanup_dir patches;
+  write_raw patches "";
+  Alcotest.(check bool) "the occurrence stays with the scheduler" true
+    (Result.is_error (morning_tick ~config ~needs_reply:false))
+
+let test_one_file_one_seat () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  let group = Filename.concat (Filename.concat config_root "groups") "reviewers.toml" in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  write_raw group "[group]\nname=\"Reviewers\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
+  let write file name =
+    write_raw (Filename.concat keepers (file ^ ".toml"))
+      (Printf.sprintf "[keeper]\nname=\"%s\"\ngroup=\"reviewers\"\ninstructions=\"review\"\n" name) in
+  write "rev-a" "alias-x";
+  write "rev-b" "rev-b";
+  let issue ?(gated=false) n =
+    let gate = if gated then "gate=\"group_has_idle:reviewers\"\n" else "" in
+    write_carry_patch ~config_root ~name:"same-file"
+      [carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted"
+        ~to_:(Printf.sprintf "group:reviewers.in.quorum:%d" n) ^ gate];
+    Patchbay_kept_sources.emit_kept ~config ~now:t0 ~happened_at:t0
+      (task_submitted ~event_id:"same-file" ~task_id:"test") in
+  (match issue 3 with
+   | Ok [Patchbay_engine.Withheld_quorum_short _] -> ()
+   | _ -> Alcotest.fail "two files cannot supply three recipients");
+  let retry = function
+    | Error (`Receiver_refused _) -> ()
+    | _ -> Alcotest.fail "this many recipients can be recovered" in
+  Alcotest.(check bool) "an undecided gate cannot supply a missing third seat"
+    true (Result.is_ok (issue ~gated:true 3));
+  retry (issue ~gated:true 2);
+  retry (issue 2);
+  write "alias-x" "alias-x";
+  retry (issue 3)
+
+(* A queue storage failure keeps the Task outbox row so the next recovery pass
+   delivers it once the store is readable again. A single Keeper's shutdown
+   fence is a settled refusal that does not stall the outbox for other
+   receivers. Each step is read after its block has ended, once the routing
+   fiber has run, and the fence is held until the block that routes past it
+   has ended. *)
+let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"task-retry"
+    [ carry_cable ~id:"c-watch" ~from:"domain:tasks.out.task_submitted"
+        ~to_:"keeper:watcher.in.inbox"
+    ];
+  let outbox_head () =
+    Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs
+  in
+  let queue_path =
+    Filename.concat
+      (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "watcher")
+      "event-queue-v19.json"
+  in
+  mkdir_p queue_path;
+  with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"worker-1" ~task_id:"task-retry" ())
+        ());
+  Alcotest.(check bool)
+    "queue storage error leaves the Task outbox row pending" true
+    (Option.is_some (outbox_head ()));
+  Alcotest.(check bool)
+    "the failed delivery is recorded as Refused" true
+    (List.exists
+       (fun (line : Patchbay_passage.t) ->
+         String.equal line.cable_id "c-watch"
+         &&
+         match line.outcome with
+         | Patchbay_passage.Refused _ -> true
+         | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+         | Patchbay_passage.Not_delivered _ ->
+             false)
+       (passage_lines ~config));
+  cleanup_dir queue_path;
+  with_installed_runtime ~config (fun () ->
+      Patchbay_kept_sources.recover_sources ~config);
+  Alcotest.(check bool)
+    "recover_sources drains the Task outbox once the queue is readable" true
+    (Option.is_none (outbox_head ()));
+  Alcotest.(check int)
+    "the Keeper receives the retried Task event once" 1
+    (List.length (queued_events ~config "watcher"));
+  let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+  (match
+     Masc.Keeper_shutdown_intake_fence.begin_shutdown ~base_path
+       ~keeper_name:"watcher" ~operation_id
+   with
+  | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
+  | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
+      Alcotest.fail "watcher was already shutting down");
+  Fun.protect
+    ~finally:(fun () ->
+      ignore
+        (Masc.Keeper_shutdown_intake_fence.rollback_shutdown ~base_path
+           ~keeper_name:"watcher" ~operation_id
+          : Masc.Keeper_shutdown_intake_fence.rollback_result))
+    (fun () ->
+      with_installed_runtime ~config (fun () ->
+          publish_committed_move config
+            (submitted_move ~agent_name:"worker-1" ~task_id:"task-shutdown" ())
+            ()));
+  Alcotest.(check bool)
+    "a Keeper shutdown fence does not stall the Task outbox" true
+    (Option.is_none (outbox_head ()));
+  Alcotest.(check int)
+    "the shutdown-refused event was not queued" 1
+    (List.length (queued_events ~config "watcher"))
+
+let suites =
+  [ ( "kept rows"
+    , [ Alcotest.test_case
+            "a cable that wakes leaves the tick to the scheduler" `Quick
+            test_a_cable_that_wakes_leaves_the_tick_to_the_scheduler
+      ; Alcotest.test_case
+            "a tick the queue refuses stays with the scheduler" `Quick
+            test_a_tick_the_queue_refuses_stays_with_the_scheduler
+      ; Alcotest.test_case
+            "unread patches keep the tick with the scheduler" `Quick
+            test_unread_patches_keep_the_tick_with_the_scheduler
+      ; Alcotest.test_case "a file with two names can only recover one seat"
+            `Quick test_one_file_one_seat
+      ; Alcotest.test_case "an unread queue cannot redirect a retry to another member"
+            `Quick (test_group_replay `Unread)
+      ; Alcotest.test_case "an unread queue cannot redirect an already projected event"
+            `Quick (test_group_replay `Unread_after_ledger)
+      ; Alcotest.test_case
+            "a queue storage failure keeps the Task outbox row until recovered"
+            `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row
+      ; Alcotest.test_case
+            "Korean operator summaries render in waiting inventory without altering prompts"
+            `Quick test_operator_summary_and_waiting_inventory_ko
+      ] )
+  ]

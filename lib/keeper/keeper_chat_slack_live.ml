@@ -491,9 +491,11 @@ let show_text t ~response draft =
 (* ------------------------------------------------------------------ *)
 (* The last message *)
 
+type line = stream_transport
+
 type place =
-  | On_message of stream_transport * open_stream
-  | On_new_message of stream_transport
+  | On_message of line * open_stream
+  | On_new_message of line
   | May_be_shown of Post.error
   | Off_stream
 
@@ -513,29 +515,43 @@ let fresh_cards t = Deck.for_fresh_message t.deck ~also:[]
 
 (* A successful terminal start leaves a real stream until stop succeeds.
    Keep its identity while the final stop is pending, even for cards alone. *)
-let opened_last t ~ts ~cards ~plan_phase ~wire =
-  let text_state =
-    if String.equal wire ""
-    then No_text
-    else Streaming_text { response = Keeper_chat_events.Server_text; wire }
+let start_last ?acknowledge t (line : line) ~cards ~plan_phase ~wire =
+  let chunks =
+    Option.to_list (Option.map plan_chunk plan_phase)
+    @ task_chunks cards
+    @ text_chunks wire
   in
-  opened t ~ts ~cards ~plan_phase ~text_state
+  Receipt.stream ?acknowledge t.receipt ~chunks ~blocks:[] (fun () ->
+    line.start_stream ~chunks)
+  |> Result.map (fun ts ->
+    let text_state =
+      if String.equal wire ""
+      then No_text
+      else Streaming_text { response = Keeper_chat_events.Server_text; wire }
+    in
+    opened t ~ts ~cards ~plan_phase ~text_state)
 ;;
 
-let finish t (transport : stream_transport) message ~chunks ~blocks =
+let delete_last t (line : line) message =
+  let deleted = line.delete_stream ~ts:message.ts in
+  if Result.is_ok deleted then t.stream <- Finished;
+  deleted
+;;
+
+let finish t (line : line) message ~chunks ~blocks =
   let { ts; card_ids; _ } = message in
   let held = task_chunks (Deck.untaken t.deck card_ids) in
   let session_status = last_session_status t in
   let end_with chunks =
     match
-      transport.stop_stream ~wait:Api.Return_at_once ~ts ~chunks ~blocks:[] ~session_status
+      line.stop_stream ~wait:Api.Return_at_once ~ts ~chunks ~blocks:[] ~session_status
     with
     | Ok () -> t.stream <- Finished
     | Error error -> log_failed_call "chat.stopStream" error
   in
   match
     Receipt.stream t.receipt ~chunks ~blocks (fun () ->
-      transport.stop_stream ~wait:Api.Wait_once ~ts ~chunks:(held @ chunks) ~blocks
+      line.stop_stream ~wait:Api.Wait_once ~ts ~chunks:(held @ chunks) ~blocks
         ~session_status)
   with
   | Ok () ->

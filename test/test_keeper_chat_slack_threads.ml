@@ -1,11 +1,9 @@
 open Alcotest
 open Test_keeper_chat_slack_fixture
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 let test_message_body_preserves_reply_thread () =
   let body =
-    Masc.Keeper_chat_slack.For_testing.build_message_body
+    Masc.Keeper_chat_slack_post.build_message_body
       ~channel:"C-thread" ~content:"deferred reply" ~blocks:[]
       ~thread_ts:"1710000000.123456" ()
     |> Yojson.Safe.from_string
@@ -145,7 +143,7 @@ let test_tool_made_files_go_with_the_reply () =
          ];
        Masc.Keeper_chat_events.close stream;
        let outcomes = ref [] in
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+       run_turn ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~base_path
@@ -188,7 +186,7 @@ let test_cancelled_file_notice_keeps_the_answer_receipt () =
   let run ?(stream = false) text =
     let pages = ref [] and suffix_sent = ref false in
     let transport =
-      { S.start_stream = (fun ~chunks:_ -> Ok "preview")
+      { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ -> Ok "preview")
       ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
       ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks ~blocks:_ ~session_status:_ ->
           suffix_sent := chunks <> []; Ok ())
@@ -206,7 +204,7 @@ let test_cancelled_file_notice_keeps_the_answer_receipt () =
              ; tool_call_id = None; caption = None } ]
          @ prefix @ [reply_details ~terminal_stream_scope:0 text; run_finished]);
       E.close events;
-      S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
+      run_turn ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
         ~upload_files:(fun ~on_sharing:_ _ -> Error (R.Staging_failed R.Delivery_withdrawn))
         ~send_blocks:(fun ~content ~blocks:_ -> pages := content :: !pages; Ok ())
         ~send_plain:(fun ~content:_ ->
@@ -237,7 +235,7 @@ let test_supplementary_file_before_refused_text () =
     E.close events;
     let reports = ref [] and receipts = ref [] and outcomes = ref [] in
     let posts = ref 0 in
-    S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ~upload_files
+    run_turn ~keeper_name:feedback_keeper ~events ~base_path ~upload_files
       ~on_upload:(fun (report : Masc.Connector_upload.t) ->
         reports := (report.required, report.status) :: !reports)
       ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
@@ -293,7 +291,7 @@ let test_local_media_delivery () =
          let stream = Masc.Keeper_chat_events.create () in
          List.iter (Masc.Keeper_chat_events.publish stream) events;
          Masc.Keeper_chat_events.close stream;
-         S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain
+         run_turn ~keeper_name:feedback_keeper ~events:stream ~send_plain
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
@@ -396,7 +394,7 @@ let test_local_media_delivery () =
                snapshot. A media-only turn has no mentions, so use its
                first unread attachment's separate receipt instead. *)
             let cancel () = Eio.Switch.fail sw Exit in
-            S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+            run_turn ~keeper_name:feedback_keeper ~events ~base_path
               ~extra_mentionable:(fun () -> cancel (); [])
               ~upload_files:(fun ~on_sharing:_ _ -> fail "cancelled upload")
               ~send_plain:(fun ~content:_ -> fail "cancelled notice")
@@ -469,7 +467,7 @@ let test_local_media_delivery () =
        cancel_at ~batch:2 ~signals:[In_flight; Rejected_429] Connector_laws.Possibly_visible;
        let transport ?(start = Ok "s1") ?(append = fun ~ts:_ ~chunks:_ -> Ok ())
            ?(stop = fun () -> Ok ()) ?(delete = fun () -> Ok ()) () =
-         { S.start_stream = (fun ~chunks:_ -> start)
+         { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ -> start)
          ; append_stream = append
          ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> stop ())
          ; delete_stream = (fun ~ts:_ -> delete ())
@@ -911,7 +909,7 @@ let test_local_media_delivery () =
            let events = E.create () in
            List.iter (E.publish events) (started :: body @ [run_finished]);
            E.close events;
-           S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+           run_turn ~keeper_name:feedback_keeper ~events ~base_path
              ?stream_transport ?upload_files
              ~on_upload:(fun report -> reports := report :: !reports)
              ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
@@ -949,7 +947,7 @@ let test_local_media_delivery () =
              (started :: preview @ files @
                [reply_details ~terminal_stream_scope:0 "Done. More follows."; run_finished]);
            E.close events;
-           S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
+           run_turn ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
              ~upload_files:(accept_files ignore) ~begin_post ?set_activity_status
              ~on_upload:(fun report -> reports := report :: !reports)
              ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
@@ -995,7 +993,7 @@ let test_local_media_delivery () =
                ; args = "{}"; question = "Allow?"; because = "policy" }
            ; made named; media_only; run_finished ];
          E.close events;
-         S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ~upload_files:no_upload
+         run_turn ~keeper_name:feedback_keeper ~events ~base_path ~upload_files:no_upload
            ~send_plain:(fun ~content:_ -> fail "unexpected text")
            ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post")
            ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000201.000003")

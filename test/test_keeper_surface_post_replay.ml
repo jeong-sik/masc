@@ -565,7 +565,6 @@ let test_registered_post_context () =
 let check_slack_post_receipts ~base_path ~config ~meta =
   let module Replay = Masc.Keeper_connector_post_replay in
   let module Keeper_chat_slack_blocks = Masc.Keeper_chat_slack_blocks in
-  let module Keeper_chat_slack = Masc.Keeper_chat_slack in
   let post ?thread_ts ?blocks ~ts content =
     let blocks = match blocks with
       | Some blocks -> blocks
@@ -656,7 +655,6 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        (* One Markdown block and a picture per paragraph exceed Slack's
           limit. The gate must pin exactly the list the live sender uses. *)
        let module Keeper_chat_slack_blocks = Masc.Keeper_chat_slack_blocks in
-       let module Keeper_chat_slack = Masc.Keeper_chat_slack in
        let content =
          List.init SP.max_rich_blocks (fun i -> Printf.sprintf "![plot](https://example.org/%d.png)" i)
          |> String.concat "\n\n"
@@ -665,7 +663,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        check bool "explicit blocks cannot use the generated-content allowance" true
          (Result.is_error (posted_blocks generated));
        let expected =
-         Keeper_chat_slack.For_testing.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
+         Masc.Keeper_chat_slack_post.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
          |> Yojson.Safe.from_string |> Yojson.Safe.Util.member "blocks" |> Yojson.Safe.Util.to_list
        in
        let post content =

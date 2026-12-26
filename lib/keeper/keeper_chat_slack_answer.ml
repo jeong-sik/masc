@@ -43,19 +43,15 @@ let blocks t blocks =
   let phase = Live.last_plan_phase t.live in
   let instead () = t.send_blocks ~content:"" ~blocks in
   match Live.place t.live with
-  | Live.On_message (transport, message) ->
+  | Live.On_message (line, message) ->
     ended ~instead
-      (Live.finish t.live transport message ~chunks:(title_change message phase) ~blocks)
-  | Live.On_new_message transport ->
+      (Live.finish t.live line message ~chunks:(title_change message phase) ~blocks)
+  | Live.On_new_message line ->
     (match Live.fresh_cards t.live with
      | [] -> instead ()
      | _ :: _ as cards ->
-       (match transport.start_stream ~chunks:(plan_chunk phase :: task_chunks cards) with
-        | Ok ts ->
-          let message =
-            Live.opened_last t.live ~ts ~cards ~plan_phase:(Some phase) ~wire:""
-          in
-          ended ~instead (Live.finish t.live transport message ~chunks:[] ~blocks)
+       (match Live.start_last t.live line ~cards ~plan_phase:(Some phase) ~wire:"" with
+        | Ok message -> ended ~instead (Live.finish t.live line message ~chunks:[] ~blocks)
         | Error error ->
           log_failed_call "chat.startStream" error;
           instead ()))
@@ -64,31 +60,22 @@ let blocks t blocks =
 
 let notice t content =
   let wire = Text.notice_wire content in
-  let chunk = Slack_chat_stream.Markdown_text wire in
   Live.fail_cards t.live;
   Live.retire_text t.live;
   let instead () = t.send_plain ~content in
   match Live.place t.live with
-  | Live.On_message (transport, message) ->
-    ended ~instead (Live.finish t.live transport message ~chunks:[ chunk ] ~blocks:[])
-  | Live.On_new_message transport ->
+  | Live.On_message (line, message) ->
+    ended ~instead (Live.finish t.live line message ~chunks:(text_chunks wire) ~blocks:[])
+  | Live.On_new_message line ->
     (match Live.fresh_cards t.live with
      | [] -> instead ()
      | _ :: _ as cards ->
-       let chunks = (plan_chunk Plan_working :: task_chunks cards) @ [ chunk ] in
-       (match
-          Receipt.stream t.receipt ~chunks ~blocks:[] (fun () ->
-            transport.start_stream ~chunks)
-        with
-        | Ok ts ->
-          let message =
-            Live.opened_last t.live ~ts ~cards ~plan_phase:(Some Plan_working) ~wire
-          in
+       (match Live.start_last t.live line ~cards ~plan_phase:(Some Plan_working) ~wire with
+        | Ok message ->
           (* startStream already contained the notice. The empty stop is
              cleanup only, even on a 429 or a lost acknowledgement. *)
           Receipt.confirm t.receipt None;
-          ignore
-            (Live.finish t.live transport message ~chunks:[] ~blocks:[] : stream_end);
+          ignore (Live.finish t.live line message ~chunks:[] ~blocks:[] : stream_end);
           Ok ()
         | Error error ->
           log_failed_call "chat.startStream" error;
@@ -201,29 +188,21 @@ let after_text t head outcome =
   | Withdrawn error -> Head_sent (Error error)
 ;;
 
-let on_new_message t (transport : stream_transport) head =
-  let cards = Live.fresh_cards t.live in
-  let plan_phase =
-    if List.is_empty cards then None else Some (Live.last_plan_phase t.live)
-  in
-  match
-    Option.to_list (Option.map plan_chunk plan_phase)
-    @ task_chunks cards
-    @ text_chunks head.wire
-  with
-  | [] -> Head_not_sent No_stream
-  | _ :: _ as chunks ->
+let on_new_message t line head =
+  match Live.fresh_cards t.live with
+  | [] when String.equal head.wire "" -> Head_not_sent No_stream
+  | cards ->
+    let plan_phase =
+      if List.is_empty cards then None else Some (Live.last_plan_phase t.live)
+    in
     (match
-       Receipt.stream t.receipt ~chunks ~blocks:[]
+       Live.start_last t.live line ~cards ~plan_phase ~wire:head.wire
          ~acknowledge:(fun () -> Receipt.await t.receipt Laws.Committed)
-         (fun () -> transport.start_stream ~chunks)
      with
-     | Ok ts ->
+     | Ok message ->
        confirm t head;
-       let message = Live.opened_last t.live ~ts ~cards ~plan_phase ~wire:head.wire in
        after_text t head
-         (Live.finish t.live transport message ~chunks:[]
-            ~blocks:(head.blocks @ head.feedback))
+         (Live.finish t.live line message ~chunks:[] ~blocks:(head.blocks @ head.feedback))
      | Error error ->
        (match stream_refusal error with
         | Ended_by_slack | Method_paused | Applied_nothing ->
@@ -241,14 +220,14 @@ let unless_shown t head ~error send =
 ;;
 
 (* [shown] is on the message, and the call that carried the rest ended so. *)
-let after_rest t (transport : stream_transport) message ~shown outcome =
+let after_rest t line message ~shown outcome =
   let shown_stays () =
     if not (String.equal shown "") then Receipt.remember t.receipt Laws.Committed
   in
   match outcome with
   | Ended_as_asked -> Head_sent (Ok ())
   | Refused ->
-    (match transport.delete_stream ~ts:message.ts with
+    (match Live.delete_last t.live line message with
      | Ok () -> Receipt.retract_preview t.receipt
      | Error error ->
        shown_stays ();
@@ -260,9 +239,9 @@ let after_rest t (transport : stream_transport) message ~shown outcome =
     Head_sent (Error error)
 ;;
 
-let on_message t transport message head =
+let on_message t line message head =
   let finish text =
-    Live.finish t.live transport message
+    Live.finish t.live line message
       ~chunks:(title_change message (Live.last_plan_phase t.live) @ text_chunks text)
       ~blocks:(head.blocks @ head.feedback)
   in
@@ -283,22 +262,22 @@ let on_message t transport message head =
       after_text t head (finish ""))
     else (
       let rest = String.sub head.wire already (String.length head.wire - already) in
-      after_rest t transport message ~shown (finish rest))
+      after_rest t line message ~shown (finish rest))
   | Text_uncertain _ | Streaming_text _ ->
     Receipt.await t.receipt head.preview.on_removal;
     Live.replace t.live;
     (match Live.stream t.live with
      | Unconfirmed_preview { error; _ } ->
        Receipt.remember t.receipt head.preview.on_upload;
-       unless_shown t head ~error (fun () -> on_new_message t transport head)
+       unless_shown t head ~error (fun () -> on_new_message t line head)
      | Not_started | Open _ | Stopped_by_user _ | Finished | Unavailable ->
-       on_new_message t transport head)
+       on_new_message t line head)
 ;;
 
 let send_head t head =
   match Live.place t.live with
-  | Live.On_message (transport, message) -> on_message t transport message head
-  | Live.On_new_message transport -> on_new_message t transport head
+  | Live.On_message (line, message) -> on_message t line message head
+  | Live.On_new_message line -> on_new_message t line head
   | Live.May_be_shown error ->
     unless_shown t head ~error (fun () ->
       Receipt.remember t.receipt head.preview.on_upload;

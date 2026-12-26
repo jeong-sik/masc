@@ -20,8 +20,8 @@ function lone(page: Right): Planted | undefined {
     const whole = read(page.html, mark)!, tag = OPENING.exec(whole)![0], inside = whole.slice(tag.length).replace(/<\/[\w-]+>\s*$/, '')
     const all = inside.trim().split(/\s+/), last = all.at(-1) ?? '', rest = all.slice(0, -1), em = wide(rest.join(' '))
     if (!all.every(word => PLAIN.test(word)) || em < wide(last) * WIDER || em * Math.max(n.size, w.size) > FITS) continue
-    const done = edit(page.html, [{ kind: 'swap', in: mark, old: inside, new: broken(rest, last) }])
-    if (done.ok) return { html: dress(done.source, mark, ALONE) }
+    const done = edit(page.html, [], [{ in: mark, old: inside, new: broken(rest, last) }])
+    if (done.ok) return { html: dress(done.value.sheet, mark, ALONE) }
   }
   const said = words(page, 60).split(/\s+/).filter(word => PLAIN.test(word)), rest: string[] = []
   const short = said.filter(word => /^\p{L}{2,3}$/u.test(word)).toSorted((a, b) => a.length - b.length)[0]

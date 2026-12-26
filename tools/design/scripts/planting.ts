@@ -6,7 +6,8 @@ import { type Colour, contrast, fromHex, fromRgb, type Rgb, toHex, toRgb } from 
 import type { Check } from '../src/eyes/checks.ts'
 import type { Seen } from '../src/eyes/look.ts'
 import type { Placed } from '../src/eyes/nodes.ts'
-import { edit, type Element, elements, type Where } from '../src/nodes.ts'
+import { edit, type Element, elements } from '../src/nodes.ts'
+import type { SheetEdit } from '../src/protocol.ts'
 
 export type Width = 390 | 1440
 /** A page that looks right, as it was drawn at both widths. */
@@ -102,10 +103,10 @@ export function dress(html: string, mark: string, plain: string): string {
   const bare = had ? tag.replace(had[0], '') : tag, next = bare.replace(/^<[\w-]+/, `$& ${PLANTED} style="${had ? `${had[1]};` : ''}${css}"`)
   return html.slice(0, e.from) + next + html.slice(e.from + tag.length)
 }
-export function put(html: string, where: Where, of: string, markup: string): string {
-  const done = edit(html, [{ kind: 'put', html: markup, where, of }])
+export function put(html: string, where: Extract<SheetEdit, { readonly put: string }>['where'], of: string, markup: string): string {
+  const done = edit(html, [], [{ put: markup, where, of }])
   if (!done.ok) throw new Error(done.why)
-  return done.source
+  return done.value.sheet
 }
 /** Styles that hold on a phone alone. */
 export const onPhone = (html: string, css: string) => html.replace(/<\/style>/i, `\n@media (max-width: 700px) { [${PLANTED}] { ${css} } }\n</style>`)

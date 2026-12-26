@@ -1517,7 +1517,7 @@ let test_reconcilable_stop_reasons_keep_tool_blocks () =
     ]
 ;;
 
-let openai_wire_stop_admission finish_reason =
+let wire_admission ~events_of chunks =
   let module B = Masc.Keeper_chat_agent_core_stream_bridge in
   let keeper = A.create () in
   let bridge = ref (B.empty_state ()) in
@@ -1531,50 +1531,16 @@ let openai_wire_stop_admission finish_reason =
     translated.chat_events
   in
   let producer = S.create_stream_acc () in
-  let state = Agent_core.Llm_provider.Streaming.create_openai_stream_state () in
-  let chunk delta finish =
-    Yojson.Safe.to_string
-      (`Assoc
-        [ "id", `String "wire-response"
-        ; "model", `String "wire-model"
-        ; "choices", `List
-            [ `Assoc [ "index", `Int 0; "delta", `Assoc delta; "finish_reason", finish ] ]
-        ])
-  in
   let feed wire =
-    let parsed =
-      Agent_core.Llm_provider.Openai_wire.parse_openai_sse_chunk
-        ~streaming_reasoning:Agent_core.Llm_provider.Reasoning_dialect.No_streaming_reasoning wire
-    in
-    let events, _ = Agent_core.Llm_provider.Streaming.openai_sse_parse_result_to_events state parsed in
     List.concat_map
       (fun event ->
          match S.resolve_event producer event with
          | Agent_core.Types.Stream_event_accepted canonical -> project canonical
          | Agent_core.Types.Stream_event_suppressed -> []
          | Agent_core.Types.Stream_event_rejected _ -> fail "OpenAI wire fixture was rejected")
-      events
+      (events_of wire)
   in
-  let emitted =
-    List.concat_map feed
-      [ chunk [ "content", `String "surviving text" ] `Null
-      ; chunk
-          [ "tool_calls", `List
-              [ `Assoc
-                  [ "index", `Int 1
-                  ; "id", `String "wire-call"
-                  ; "type", `String "function"
-                  ; "function", `Assoc
-                      [ "name", `String "masc_keeper_delegate"
-                      ; "arguments", `String {|{"prompt":"handoff"}|}
-                      ]
-                  ]
-              ]
-          ] `Null
-      ; chunk [] (`String finish_reason)
-      ; "[DONE]"
-      ]
-  in
+  let emitted = List.concat_map feed chunks in
   let response =
     match S.finalize_stream_acc producer with
     | Ok response -> response
@@ -1593,6 +1559,113 @@ let openai_wire_stop_admission finish_reason =
       response.content
   in
   keeper, bridge, emitted, response, admission
+;;
+
+let openai_wire_stop_admission finish_reason =
+  let state = Agent_core.Llm_provider.Streaming.create_openai_stream_state () in
+  let chunk delta finish =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ "id", `String "wire-response"
+        ; "model", `String "wire-model"
+        ; "choices", `List
+            [ `Assoc [ "index", `Int 0; "delta", `Assoc delta; "finish_reason", finish ] ]
+        ])
+  in
+  let events_of wire =
+    let parsed =
+      Agent_core.Llm_provider.Openai_wire.parse_openai_sse_chunk
+        ~streaming_reasoning:Agent_core.Llm_provider.Reasoning_dialect.No_streaming_reasoning wire
+    in
+    fst (Agent_core.Llm_provider.Streaming.openai_sse_parse_result_to_events state parsed)
+  in
+  wire_admission ~events_of
+    [ chunk [ "content", `String "surviving text" ] `Null
+    ; chunk
+        [ "tool_calls", `List
+            [ `Assoc
+                [ "index", `Int 1
+                ; "id", `String "wire-call"
+                ; "type", `String "function"
+                ; "function", `Assoc
+                    [ "name", `String "masc_keeper_delegate"
+                    ; "arguments", `String {|{"prompt":"handoff"}|}
+                    ]
+                ]
+            ]
+        ] `Null
+    ; chunk [] (`String finish_reason)
+    ; "[DONE]"
+    ]
+;;
+
+let test_responses_wire_withdraws_just_one_call () =
+  let module B = Masc.Keeper_chat_agent_core_stream_bridge in
+  let module E = Masc.Keeper_chat_events in
+  let module Stream = Agent_core.Llm_provider.Streaming in
+  let state = Stream.create_openai_stream_state () in
+  let events_of (kind, data) =
+    fst (Stream.responses_sse_to_events state (Some kind) (Yojson.Safe.to_string data))
+  in
+  let call id status arguments =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "id", `String ("fc_" ^ id)
+      ; "call_id", `String id
+      ; "name", `String "masc_keeper_delegate"
+      ; "status", `String status
+      ; "arguments", `String arguments
+      ]
+  in
+  let response fields =
+    `Assoc [ "response", `Assoc (("id", `String "wire-response") :: fields) ]
+  in
+  let message =
+    `Assoc
+      [ "type", `String "message"
+      ; "role", `String "assistant"
+      ; "content", `List [ `Assoc [ "type", `String "output_text"; "text", `String "checking" ] ]
+      ]
+  in
+  let partial = {|{"prompt":"unfinished"}|} in
+  let finished = {|{"prompt":"handoff"}|} in
+  let output = [ message; call "cut" "incomplete" partial; call "kept" "completed" finished ] in
+  (* The first block to open is the second output item. Both calls have
+     valid arguments and the same name, and only one of them can run. *)
+  let keeper, bridge, emitted, result, admission =
+    wire_admission ~events_of
+      [ "response.created", response [ "model", `String "wire-model" ]
+      ; "response.output_item.added",
+        `Assoc [ "output_index", `Int 1; "item", call "cut" "in_progress" "" ]
+      ; "response.function_call_arguments.delta",
+        `Assoc [ "output_index", `Int 1; "item_id", `String "fc_cut"; "delta", `String partial ]
+      ; "response.completed",
+        response [ "status", `String "completed"; "output", `List output ]
+      ]
+  in
+  check bool "sibling requests execution" true (result.stop_reason = Agent_core.Types.StopToolUse);
+  check bool "message reaches chat" true (B.terminal_message_had_text !bridge);
+  check int "one admitted source" 1 admission.tool_source_map.source_tool_use_count;
+  (match A.seal_turn keeper ~turn:0 ~tool_source_map:admission.tool_source_map with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  check (list tool_call) "only the finished call persists"
+    [ { call_id = "kept"; call_name = "masc_keeper_delegate"; args = finished; execution_id = None } ]
+    (A.to_tool_calls keeper);
+  let errors = List.filter_map
+      (function E.Agent_core_stream_protocol_error error -> Some error | _ -> None)
+      emitted
+  in
+  (match errors with
+   | [ { E.kind = E.Tool_call_incomplete; tool_call_id = Some "cut"
+       ; quarantined_occurrence = Some occurrence; _ } ] ->
+     check int "current scope" (A.current_stream_scope keeper) occurrence.stream_scope;
+     check int "quarantine follows the physical block" 0 occurrence.block_index
+   | _ -> fail "expected one live diagnostic for the unfinished call");
+  check (list string) "the completed sibling closes normally" [ "kept" ]
+    (List.filter_map
+       (function E.Tool_call_end { tool_call_id; _ } -> tool_call_id | _ -> None)
+       emitted)
 ;;
 
 let test_openai_wire_stop_reasons_align_admission_and_seal () =
@@ -2147,6 +2220,8 @@ let () =
             test_reconcilable_stop_reasons_keep_tool_blocks
         ; test_case "OpenAI wire stops align admission and seal" `Quick
             test_openai_wire_stop_reasons_align_admission_and_seal
+        ; test_case "a Responses item can stop while a sibling finishes" `Quick
+            test_responses_wire_withdraws_just_one_call
         ] )
     ; ( "execution identity"
       , [ test_case "recovered admission emits exact source and persists registered name" `Quick

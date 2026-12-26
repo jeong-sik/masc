@@ -124,28 +124,45 @@ let drop_thinking_blocks ?(keep_newest = 0) context =
   stripped, !dropped
 ;;
 
-(* What {!Keeper_gate_causal_context.for_judge} adds to a snapshot. The row of a call
-   can hold it from a time when the judges were shown it. *)
-let without_results context =
-  let without name = List.filter (fun (key, _) -> not (String.equal key name)) in
+(* A pending call may outlive permission to read its extra evidence. Select
+   the window and its omission count before either kind of judge sees it. *)
+let permitted_evidence ~reads_results context =
+  let open Keeper_gate_types in
+  let visible (key, _) =
+    not (String.equal key only_when_reading_results_key)
+    && (reads_results || not (String.equal key returned_key))
+  in
   let call = function
-    | `Assoc fields -> `Assoc (without Keeper_gate_types.returned_key fields)
-    | other -> other
+    | `Assoc fields ->
+      let selected =
+        match List.assoc_opt only_when_reading_results_key fields with
+        | None -> true
+        | Some (`Bool enabled) -> Bool.equal enabled reads_results
+        | Some _ -> false
+      in
+      if selected then Some (`Assoc (List.filter visible fields)) else None
+    | other -> Some other
   in
   match context with
   | `Assoc fields ->
-    `Assoc
-      (without Keeper_gate_types.tool_description_key fields
-       |> List.map (fun (key, value) ->
-         match value with
-         | `List calls when String.equal key Keeper_gate_types.completed_calls_key ->
-           key, `List (List.map call calls)
-         | _ -> key, value))
+    let field (key, value) =
+      if String.equal key ordinary_omitted_key
+         || (not reads_results && String.equal key tool_description_key)
+      then None
+      else if not reads_results && String.equal key omitted_calls_key
+      then Some (key, Option.value (List.assoc_opt ordinary_omitted_key fields) ~default:value)
+      else
+        match value with
+        | `List calls when String.equal key completed_calls_key ->
+          Some (key, `List (List.filter_map call calls))
+        | _ -> Some (key, value)
+    in
+    `Assoc (List.filter_map field fields)
   | other -> other
 ;;
 
 let shown_to_judge ~reads_results ~keep_newest context =
-  (if reads_results then context else without_results context)
+  permitted_evidence ~reads_results context
   |> drop_thinking_blocks ~keep_newest
 ;;
 

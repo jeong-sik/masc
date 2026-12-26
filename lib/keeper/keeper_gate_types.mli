@@ -47,11 +47,20 @@ val destination_key : string
 (** The field that holds the answer: of the turn, in the row of a waiting call,
     and of the call that a patch's judge is shown. *)
 
-(** {!Keeper_gate_causal_context} writes these fields of a snapshot, and
-    {!Hitl_summary_request.shown_to_judge} takes the last two out again. *)
+(** {!Keeper_gate_causal_context} writes these fields of a snapshot.
+    {!Hitl_summary_request.shown_to_judge} selects what the judge may read. *)
 
 val completed_calls_key : string
 (** The calls of the turn that ended. *)
+
+val omitted_calls_key : string
+(** How many earlier calls exceeded the budget. *)
+
+val ordinary_omitted_key : string
+(** The count without the additional calls, when different. Never sent. *)
+
+val only_when_reading_results_key : string
+(** A call for just one setting carries that boolean. Never sent. *)
 
 val returned_key : string
 (** What one of these calls gave back. *)

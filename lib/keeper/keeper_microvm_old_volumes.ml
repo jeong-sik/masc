@@ -12,6 +12,7 @@ type standing =
   | Uses_it
   | Not_answered
   | Folder_missing
+  | Unverified of string
   | Left
 
 type obstacle =
@@ -56,9 +57,21 @@ let containers users ~volume =
   | Error detail -> [ Unreadable detail ]
 ;;
 
-let holds = function
-  | Uses_it | Not_answered | Folder_missing -> true
-  | Left -> false
+let marker_obstacles = function
+  | [] -> [ Nobody_named ]
+  | workspaces ->
+    let held, unreadable =
+      List.fold_right
+        (fun ((_, standing) as row) ((held, errors) as acc) ->
+           match standing with
+           | Unverified detail -> held, Unreadable detail :: errors
+           | Uses_it | Not_answered | Folder_missing -> row :: held, errors
+           | Left -> acc)
+        workspaces ([], [])
+    in
+    (match held with
+     | [] -> unreadable
+     | holding -> Held_by holding :: unreadable)
 ;;
 
 (* A workspace may be named in either list, or in both. *)
@@ -66,7 +79,7 @@ let workspaces ~here ~standing_here ~standing_of_other { Choice.paths; departed 
   (* One that said it left may have chosen the volume again since. *)
   let standing_of_departed path =
     match standing_of_other path with
-    | Uses_it -> Uses_it
+    | (Uses_it | Unverified _) as standing -> standing
     | Not_answered | Folder_missing | Left -> Left
   in
   List.sort_uniq String.compare (paths @ departed)
@@ -128,12 +141,7 @@ let older_work ~base_path ~volume ~record ~keeper_here ~users ~claims ~standing_
        let workspaces =
          workspaces ~here:(Record.workspace_of ~base_path) ~standing_here ~standing_of_other read
        in
-       let of_marker =
-         match workspaces, List.filter (fun (_, standing) -> holds standing) workspaces with
-         | [], _ -> [ Nobody_named ]
-         | _ :: _, [] -> []
-         | _ :: _, holding -> [ Held_by holding ]
-       in
+       let of_marker = marker_obstacles workspaces in
        { volume; kind = Older_work; workspaces; obstacles = of_record @ of_marker })
 ;;
 
@@ -151,7 +159,7 @@ let leftover ~base_path ~volume ~kind ~origin_gone ~record ~users =
          let missing = [ path, Folder_missing ] in
          missing, [ Held_by missing ]
        | Record.Another_folder -> [ path, Not_answered ], [ Another_workspace_at path ]
-       | Record.Not_known detail -> [ path, Not_answered ], [ Unreadable detail ])
+       | Record.Not_known detail -> [ path, Unverified detail ], [ Unreadable detail ])
   in
   { volume; kind; workspaces; obstacles = origin @ containers users ~volume }
 ;;

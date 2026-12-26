@@ -20,6 +20,9 @@ type standing =
   | Folder_missing
       (** Nothing is at its path. The operator may know that it is gone for good
           and say so; until then it holds the volume. *)
+  | Unverified of string
+      (** The folder or its record could not be read. A previous departure
+          cannot rule out a later return. *)
   | Left
 
 (** Why a volume cannot be chosen. *)
@@ -71,8 +74,8 @@ val list :
     [users] are the containers that may have the volume mounted, and
     [claims] what is written on it. [claims] starts a helper on the volume, so it
     is not called while a container may use it. [standing_of_other] is asked
-    about the other workspaces named on it. Of one that said it left, only
-    {!Uses_it} counts.
+    about the other workspaces named on it. Even one that said it left still
+    holds the volume when it uses it again or that check failed.
 
     [Error] only when [keeper_name] cannot name a volume. A record that cannot be
     read is an obstacle of the volumes of the older name; the leftovers it names

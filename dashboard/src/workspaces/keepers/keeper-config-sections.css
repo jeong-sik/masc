@@ -45,31 +45,15 @@
   font-weight: 600;
 }
 
-/* A control under the save bar counts as out of view, so focus scrolls it above the bar (WCAG 2.2 SC 2.4.11). The room is
-   the bar's height and a gap. On a narrow phone the bar's words take their own row above the buttons. */
-.kp-scroll-pane:has(.kp-config-save) {
-  scroll-padding-block: var(--sp-3) 4rem;
+/* A group that an address asks for stands a little below the edge. */
+.kp-scroll-pane:has(.kp-config-card) {
+  scroll-padding-top: var(--sp-3);
 }
 
-@media (max-width: 30rem) {
-  .kp-scroll-pane:has(.kp-config-save) { scroll-padding-bottom: 6.5rem; }
-}
-
-/* One save for every group, in view wherever the page is scrolled. */
-.kp-lifecycle-bar.kp-config-save {
-  position: sticky;
-  /* Down to the edge of the pane: what scrolls must not show under it. */
+/* Down to the edge of the pane: what scrolls must not show under it, nor between its boxes. */
+.kp-config-card > .set-save-dock {
   bottom: calc(-1 * var(--ws-pad, var(--sp-4)));
-  z-index: 1;
-  padding-block: var(--sp-2);
-  border-top: 1px solid var(--line-1);
   background: var(--bg-1);
-}
-
-.kp-config-when {
-  margin-inline-end: auto;
-  color: var(--fg-2);
-  font-size: var(--fs-12);
 }
 
 .kp-config-sections .kp-field-row {

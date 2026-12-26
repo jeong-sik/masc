@@ -34,12 +34,11 @@ import {
   sessionEpoch,
 } from '../../core'
 import { useFollowedReads } from '../../core/followed-reads'
-import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
+import { NAV_TRUNK_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
 import { SETTINGS_MEMBER_PAGES, navigate } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
-import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
 import { SettingsCategoryNav, type CategoryChoice } from './settings-category-nav'
 import { ReadAgain } from '../../components/common/read-state'
@@ -64,7 +63,7 @@ import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { isOff, switchOf } from './settings-switches'
 import { settingsPageOf, type SettingsPageId } from './settings-catalog'
-import { type FieldDraft, forgetStagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
+import { type FieldDraft, forgetStagedEdits, type StagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
 import { isChanged, isDotKeyQuery } from './settings-field-state'
 import { placeSettings, type SettingsSection } from './settings-places'
@@ -73,7 +72,8 @@ import { useCopyConfigKey } from './use-copy-config-key'
 import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settings-change-preview'
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
-import { SettingsSaveBar, whenASaveApplies, whenEditsApply, type EditNotice } from './settings-save-bar'
+import { sayWhenEditsApply, SettingsSaveBar, whenASaveApplies, whenEditsApply, type EditNotice } from './settings-save-bar'
+import { SaveDock, SavePreview } from './settings-save-dock'
 import { besideSearchOrder, rowShowing } from './settings-search-order'
 import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
@@ -86,7 +86,6 @@ import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from '../runtime/graphql
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, RUNTIME_TARGET, SETTINGS_READS } from './runtime-settings'
-import { reloadScopeNotice } from './types'
 
 const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
@@ -187,12 +186,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   // Kept outside this component, so another screen and back finds the edits.
   const staged = stagedEdits()
+  // What the save bar took out. One press puts it back until the next save.
+  const [dropped, setDropped] = useState<StagedEdits | null>(null)
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
   const [applyResult, setApplyResult] = useState<ConfigPatchResult | null>(null)
-  const [casConflict, setCasConflict] = useState<string | null>(null)
+  const [casConflict, setCasConflict] = useState(false)
   const [failure, setFailure] = useState<{ message: string; changes?: readonly ConfigPatchChange[] } | null>(null)
   const [busy, setBusy] = useState<'preview' | 'apply' | null>(null)
-  const saveButton = useRef<HTMLButtonElement>(null)
   const previewPanelId = useId()
   const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(busy !== null)
   const mountedRef = useRef(true)
@@ -216,9 +216,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setShownScope({ epoch, adminLocked })
     setPreview(null)
     setApplyResult(null)
-    setCasConflict(null)
+    setCasConflict(false)
     setFailure(null)
     setBusy(null)
+    setDropped(null)
   }
 
   useEffect(() => {
@@ -437,13 +438,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     stageDraft(field, change ?? { op: 'invalid_number', value: typed.text, scale: typed.scale })
   }
 
-  // The save bar moves focus inside itself first; when this was the last edit
-  // its buttons cannot be pressed any more, and focus goes where 「모두 취소」 sends it.
-  const dropFromBar = (fullKey: string) => {
-    if (drafts.length === 1) (fieldsRef.current ?? searchRef.current)?.focus()
-    dropDraft(fullKey)
-  }
-
   const unstageField = (fullKey: string, focus?: 'stays') => {
     if (focus === undefined) pendingFocus.current = { page: pageId, id: fieldId(fullKey) }
     dropDraft(fullKey)
@@ -456,7 +450,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setBusy('preview')
     setPreview(null)
     setFailure(null)
-    setCasConflict(null)
+    setCasConflict(false)
     setApplyResult(null)
 
     const res = await postConfigPatchApi({
@@ -470,7 +464,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
     if (!res.ok) {
       if (res.error.kind === 'conflict_cas') {
-        setCasConflict(res.error.message)
+        setCasConflict(true)
       } else {
         setFailure({
           message: `바뀌는 것을 확인하지 못했습니다 · ${res.error.message}`,
@@ -494,8 +488,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     // (after leaving and coming back) is a new draft and keeps waiting.
     const sent = new Set<FieldDraft>(stagedList)
     setBusy('apply')
+    setDropped(null)
     setFailure(null)
-    setCasConflict(null)
+    setCasConflict(false)
     setApplyResult(null)
 
     const res = await postConfigPatchApi({
@@ -517,7 +512,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       // Somebody else's save was not read while this one ran.
       void loadSchema('mount')
       if (res.error.kind === 'conflict_cas') {
-        setCasConflict(res.error.message)
+        setCasConflict(true)
       } else {
         setFailure({
           message: `저장하지 못했습니다 · ${res.error.message}`,
@@ -538,7 +533,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const handleReloadAfterConflict = () => {
-    setCasConflict(null)
+    setCasConflict(false)
     setPreview(null)
     setFailure(null)
     void loadSchema('manual')
@@ -929,69 +924,41 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
         ${showsHive && html`<${GraphqlHivePanel} />`}
 
-        <div className="set-save-dock">
-          ${casConflict && html`
-            <section className="ap-error set-conflict" data-testid="settings-cas-conflict" role="alert" ref=${errorRef} tabIndex=${-1}>
-              <div>
-                <strong>그 사이 설정 파일이 바뀌었습니다.</strong> 다시 읽어도 고치던 값은 그대로 남습니다.
-                <div className="mono">${casConflict}</div>
-              </div>
-              <button type="button" className="btn-primary" onClick=${handleReloadAfterConflict}>
-                바뀐 파일 다시 읽기
-              </button>
-            </section>
-          `}
-          ${errorBanner && html`<div ref=${errorRef} tabIndex=${-1}><${ErrorState} message=${errorBanner} /></div>`}
-          ${applyResult && html`
-            <section className="set-receipt" data-testid="settings-apply-receipt" ref=${resultRef} tabIndex=${-1} role="status">
-              <div>
-                ${applyResult.changed
-                  ? html`<strong>저장했습니다.</strong> ${reloadScopeNotice(applyResult.reload_scope).detail}`
-                  : html`<strong>파일에 이미 같은 값이 있습니다.</strong>`}
-                ${applyResult.changed && applyResult.snapshot_id !== null && html`
-                  <div className="set-receipt-meta">저장하기 전 파일 <span className="mono">${applyResult.snapshot_id}</span></div>
-                `}
-              </div>
-              <button type="button" className="btn-ghost btn-sm" onClick=${() => setApplyResult(null)}>${tCommon('close')}</button>
-            </section>
-          `}
+        <${SaveDock}
+          isStale=${casConflict}
+          onReadAgain=${handleReloadAfterConflict}
+          error=${errorBanner}
+          saved=${applyResult}
+          onCloseSaved=${() => setApplyResult(null)}
+          errorRef=${errorRef}
+          resultRef=${resultRef}
+        >
           ${dryRunResult && html`
-            <section className="set-dry-run" id=${previewPanelId} data-testid="settings-dry-run-panel">
-              <h3 ref=${resultRef} tabIndex=${-1}>저장하면 바뀌는 것</h3>
+            <${SavePreview} id=${previewPanelId} result=${dryRunResult} resultRef=${resultRef}>
               <${ChangeCards} changes=${previewChanges} />
-              ${dryRunResult.validation_warnings.length > 0 && html`
-                <div className="ap-error sev-warn">
-                  ${dryRunResult.validation_warnings.map((warning, i) => html`<div key=${i}>${warning}</div>`)}
-                </div>
-              `}
-              ${dryRunResult.unified_diff
-                ? html`
-                  <details className="set-diff-details">
-                    <summary>파일에서 바뀌는 줄</summary>
-                    <${UnifiedDiffView} diffText=${dryRunResult.unified_diff} testId="settings-unified-diff" />
-                  </details>
-                `
-                : html`<${EmptyState} compact message="파일에서 바뀌는 줄이 없습니다." />`}
-            </section>
+            <//>
           `}
           <${SettingsSaveBar}
             count=${adminLocked ? 0 : drafts.length}
             resting=${/* A page with a panel of its own saves there, and at other times than its fields. */ adminLocked || (panel !== null && !searching) ? null : whenASaveApplies(openFields)}
-            applies=${editsApply}
+            applies=${editsApply && sayWhenEditsApply(editsApply)}
             notices=${editNotices}
-            onDrop=${dropFromBar}
+            onDrop=${(fullKey: string) => {
+              setDropped((before) => ({ ...before, [fullKey]: staged[fullKey]! }))
+              dropDraft(fullKey)
+            }}
             busy=${busy}
             blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
             previewId=${dryRunResult ? previewPanelId : null}
-            saveButtonRef=${saveButton}
             onDiscard=${() => {
-              // The pressed button leaves with the edits. Focus moves to the
-              // field list, or to search when the page draws no field.
-              const focusTarget = fieldsRef.current ?? searchRef.current
-              focusTarget?.focus()
+              setDropped((before) => ({ ...before, ...staged }))
               forgetStagedEdits()
               setPreview(null)
             }}
+            onPutBack=${dropped && (() => {
+              updateStagedEdits((now) => ({ ...dropped, ...now }))
+              setDropped(null)
+            })}
             onPreview=${(event: MouseEvent<HTMLButtonElement>) => {
               if (dryRunResult) {
                 setPreview(null)
@@ -1005,7 +972,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               void handleSave()
             }}
           />
-        </div>
+        <//>
       </div>
     </div>
   `

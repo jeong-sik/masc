@@ -1,0 +1,196 @@
+/* The account panel and dialog share the same options and keyboard order. */
+.dl-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: max(var(--sp-3), env(safe-area-inset-top))
+    max(var(--sp-3), env(safe-area-inset-right))
+    max(var(--sp-3), env(safe-area-inset-bottom))
+    max(var(--sp-3), env(safe-area-inset-left));
+  background-color: var(--dialog-overlay-bg);
+}
+
+.dl-gallery {
+  width: min(100%, 49rem);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--dialog-panel-border);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  box-shadow: var(--shadow-3);
+  padding: 0 var(--ws-pad) var(--ws-pad);
+  scroll-padding: calc(var(--mobile-touch-target-min) + var(--sp-4)) var(--sp-2) var(--sp-2);
+}
+
+.dl-heading {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-base);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-block: var(--sp-3);
+  background: var(--bg-1);
+}
+
+.dl-heading h2 {
+  font-weight: 700;
+  font-size: var(--fs-20);
+  line-height: var(--lh-tight);
+}
+
+.dl-options {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.dl-pictures,
+.up-theme-grid {
+  display: grid;
+  gap: var(--sp-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.up-theme-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line-1);
+}
+
+.up-theme-swatch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-2);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-2);
+  color: var(--fg-1);
+  background: var(--bg-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.up-theme-swatch:hover {
+  border-color: var(--fg-3);
+  background-color: var(--bg-3);
+}
+
+.up-theme-swatch[aria-pressed="true"] {
+  border-color: var(--selection-border);
+  background-color: var(--selection-bg);
+}
+
+.dl-print,
+.up-swatch-preview {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px oklch(0.5 0 0 / 0.25);
+  overflow: hidden;
+}
+
+.dl-print {
+  display: block;
+  aspect-ratio: 3 / 1;
+  background: var(--look-panorama) center / cover no-repeat;
+}
+
+/* A miniature of the original slate dashboard, including the rail and selected row. */
+[data-theme-option="dark"] .dl-print {
+  --slate: oklch(0.18 0.020 253);
+  --panel: oklch(0.255 0.029 253);
+  --type: oklch(0.83 0.018 248);
+  --bar: oklch(0.52 0.031 253);
+  --accent: oklch(0.77 0.135 74);
+  background:
+    linear-gradient(var(--accent) 0 0) 6% 12% / 6% 17%,
+    repeating-linear-gradient(to bottom, var(--bar) 0 10%, transparent 10% 30%) 6% 83% / 12% 50%,
+    linear-gradient(var(--type) 0 0) 35% 16% / 28% 7%,
+    linear-gradient(var(--accent) 0 0) 94% 15% / 11% 11%,
+    linear-gradient(var(--accent) 0 0) 30% 52% / 12% 6%,
+    linear-gradient(var(--bar) 0 0) 69% 52% / 36% 6%,
+    linear-gradient(var(--bar) 0 0) 43% 78% / 39% 6%,
+    linear-gradient(var(--panel) 0 0) 85% 79% / 72% 56%,
+    linear-gradient(to right, var(--panel) 21%, var(--slate) 21%);
+  background-repeat: no-repeat;
+}
+
+.up-swatch-preview {
+  height: var(--ctrl-h-md);
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.up-swatch-bar {
+  height: var(--sp-1);
+  border-radius: var(--radius-pill);
+  width: 64%;
+}
+
+.up-swatch-bar--short {
+  width: 40%;
+}
+
+.up-swatch-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+}
+
+.dl-pictures .up-swatch-label {
+  font-size: var(--fs-14);
+}
+
+.dl-default {
+  color: var(--fg-3);
+  font-weight: 500;
+  font-size: var(--fs-12);
+}
+
+.dl-check {
+  margin-inline-start: auto;
+  color: var(--focus);
+  font-weight: 700;
+}
+
+.dl-options p {
+  margin-block-start: var(--sp-2);
+}
+
+@container (max-width: 36rem) {
+  .dl-pictures, .up-theme-grid {
+    gap: var(--sp-2);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .up-theme-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: var(--sp-2);
+    padding-top: var(--sp-2);
+  }
+}
+
+@container (max-width: 18rem) {
+  .up-theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (forced-colors: active) {
+  .up-theme-swatch[aria-pressed="true"] { border-color: Highlight; }
+  .dl-print, .up-swatch-preview { display: none; }
+}

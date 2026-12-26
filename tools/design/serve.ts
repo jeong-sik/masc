@@ -5,7 +5,6 @@
 // draw other pictures under its name. It takes its browser with it.
 //
 //   node tools/design/serve.ts
-import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { clearProfiles } from './src/eyes/browser.ts'
 import { openFetcher } from './src/fetch.ts'
@@ -15,6 +14,7 @@ import { openAnswers } from './src/serve/answers.ts'
 import { openEyes } from './src/serve/browser.ts'
 import { openBytes } from './src/serve/bytes.ts'
 import { engineId } from './src/serve/engine.ts'
+import { linesOf } from './src/serve/input.ts'
 import { openLine, type Studio } from './src/serve/line.ts'
 import { Refused, refuse } from './src/serve/refused.ts'
 
@@ -30,7 +30,6 @@ async function open({ protocol, kept, drawn, fonts: folder, browser }: Hello): P
   return { hello: { engine, ...seen }, answers }
 }
 
-const answer = openLine(open, line => { process.stdout.write(`${line}\n`) }), lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
-ending.signal.addEventListener('abort', () => { lines.close() })
-for await (const line of lines) if (line.trim()) void answer(line)
+const answer = openLine(open, line => { process.stdout.write(`${line}\n`) })
+for await (const line of linesOf(process.stdin, ending.signal)) if (line.trim()) void answer(line)
 ending.abort()

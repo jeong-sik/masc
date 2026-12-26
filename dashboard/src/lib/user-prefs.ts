@@ -217,6 +217,10 @@ export const userPrefs: ReadonlySignal<UserPrefs> = storedPrefs
 const systemLight = signal(false)
 const systemHighContrast = signal(false)
 const forcedColors = signal(false)
+const systemReducedMotion = signal(false)
+
+/** The OS can request less motion independently of the saved dashboard choice. */
+export const reducedMotion = computed(() => systemReducedMotion.value || userPrefs.value.reduceMotion === 'on')
 
 export const concreteTheme = computed<ConcreteThemePreset>(() => {
   const preset = userPrefs.value.theme
@@ -257,7 +261,7 @@ function applyDocumentPrefs(): void {
   root.dataset.density = prefs.density
   root.dataset.chatLayout = prefs.chatLayout
   root.dataset.chatMeasure = prefs.chatMeasure
-  root.dataset.reduceMotion = prefs.reduceMotion
+  root.dataset.reduceMotion = reducedMotion.value ? 'on' : prefs.reduceMotion
   root.dataset.uiFont = prefs.uiFont
   root.dataset.codeFont = prefs.codeFont
 
@@ -333,10 +337,12 @@ export function initUserPrefs(): () => void {
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
   const high = window.matchMedia?.('(prefers-contrast: more)')
   const forced = window.matchMedia?.('(forced-colors: active)')
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)')
   const syncDisplay = () => batch(() => {
     systemLight.value = scheme?.matches ?? false
     systemHighContrast.value = high?.matches ?? false
     forcedColors.value = forced?.matches ?? false
+    systemReducedMotion.value = reduce?.matches ?? false
   })
 
   batch(() => {
@@ -346,7 +352,7 @@ export function initUserPrefs(): () => void {
     }
   })
 
-  const queries = [scheme, high, forced]
+  const queries = [scheme, high, forced, reduce]
   for (const query of queries) query?.addEventListener('change', syncDisplay)
   const disposeEffect = effect(applyDocumentPrefs)
   return () => {

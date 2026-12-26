@@ -94,6 +94,24 @@ async function checkNarrowBar(page) {
   assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
+// The phone hides the whole list when its detail opens. The actual row must
+// be focusable as soon as the list returns, even with reduced motion.
+async function checkScheduleReturn(page) {
+  const list = page.getByRole('region', { name: '예약 목록', exact: true })
+  const detail = page.getByRole('region', { name: '예약 상세', exact: true })
+  const first = list.locator('.wk-schedule-row').first()
+  await first.focus()
+  const opener = await first.elementHandle()
+  for (const key of ['Enter', 'Space']) {
+    await page.keyboard.press(key)
+    await detail.and(page.locator(':focus')).waitFor()
+    await page.keyboard.press('Escape')
+    await list.and(page.locator(':focus-within')).waitFor()
+    assert(await opener.evaluate(button => document.activeElement === button),
+      `Escape must restore the schedule button opened with ${key}`)
+  }
+}
+
 async function scenario(origin, mobile) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
@@ -167,6 +185,7 @@ async function scenario(origin, mobile) {
     await page.locator('.wk-schedule-row').first().waitFor()
     assert.equal((await inspect(page, mobile)).selected, 'ink')
     await capture(page, size + '-schedules')
+    await checkScheduleReturn(page)
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ contrast: 'no-preference' })

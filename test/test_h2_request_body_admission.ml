@@ -818,6 +818,9 @@ sources=[]
     |> Yojson.Safe.Util.member "impact" in
   check (list string) "a package has no installation-specific endpoint" [] (names "endpoint" preview);
   let installed = response (read (inspect "first")) in
+  check string "the impact identifies the exact declaration the operator read"
+    (Agent_core_sha256.hex (Fs_compat.load_file first))
+    Yojson.Safe.Util.(member "source_revision" installed |> to_string);
   let complete json = Yojson.Safe.Util.(member "complete" json |> to_bool) in
   check bool "the operator can inspect this intact installation" true (complete installed);
   let inbound = Masc.Lane_webhook_config.endpoint_path ~installation_id:"first" ~binding_id:"intake" in

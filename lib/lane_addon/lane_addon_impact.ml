@@ -202,7 +202,8 @@ let pages (package : Package.package) = function
       List.filter_map page package.presentation.readings
 
 let identity (d : Installation.declaration) =
-  ["installation_id", `String d.id; "source_revision", `String d.source_revision;
+  ["installation_id", `String d.id;
+   "source_revision", `String (Agent_core_sha256.to_hex d.source_revision);
    "desired_revision", `String d.revision]
 
 let installed d ~complete items =

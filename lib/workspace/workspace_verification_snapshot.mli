@@ -85,7 +85,8 @@ type checked_files =
           [reference], so the address is unknown. *)
 
 type submitted_evidence_item =
-  | Evidence_collaboration of { reference : string; content : string; sha256 : string }
+  | Evidence_collaboration of
+      { reference : string; content : string; sha256 : Agent_core_sha256.t }
   | Evidence_check of
       { reference : string
       ; run : (string * Yojson.Safe.t) list
@@ -116,7 +117,7 @@ type submitted_evidence_item =
   | Evidence_artifact_binary of
       { reference : string
       ; bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; format : binary_format
       ; body : string option
       }

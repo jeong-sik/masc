@@ -9,15 +9,7 @@
 
 type t
 
-type invalid_sha256 = Tool_output.invalid_sha256 =
-  | Invalid_sha256_length of { actual : int }
-  | Invalid_sha256_character of { index : int; found : char }
-
-val validate_sha256 : string -> (unit, invalid_sha256) result
-val invalid_sha256_to_string : invalid_sha256 -> string
-
 type fetch_error =
-  | Invalid_sha256 of invalid_sha256
   | Owned_read_failed of Fs_compat.owned_regular_file_read_error
   | Too_large of { path : string; actual : int; maximum : int }
   | Invalid_max_bytes of int
@@ -103,7 +95,7 @@ val prepare_payload : bytes:string -> prepared_payload
 (** Hash once without filesystem access. Pure; safe on a CPU worker. *)
 
 val prepared_bytes : prepared_payload -> string
-val prepared_sha256 : prepared_payload -> string
+val prepared_sha256 : prepared_payload -> Agent_core_sha256.t
 
 val address : t -> bytes:string -> mime:string -> addressed
 (** The content address of [bytes] under [mime], computed without touching the
@@ -170,7 +162,8 @@ val put_file_durable_blocking : t -> path:string -> mime:string -> Tool_output.a
     offload hashing and copying to another system thread. *)
 
 val put_file_descriptor_durable_blocking :
-  t -> source:Unix.file_descr -> expected_sha256:string -> mime:string -> Tool_output.artifact_ref
+  t -> source:Unix.file_descr -> expected_sha256:Agent_core_sha256.t -> mime:string ->
+  Tool_output.artifact_ref
 (** Ingest an already opened and authority-checked regular descriptor. The caller
     retains it and must grant exclusive use of its shared file offset during this
     synchronous operation. No pathname is opened. A duplicate is closed on every
@@ -196,14 +189,14 @@ val put_file_durable : t -> path:string -> mime:string -> Tool_output.artifact_r
     validates its artifact with a streaming digest, not a whole-file
     materialisation. *)
 
-val fetch : t -> sha256:string -> (string option, fetch_error) result
-(** Validate and retrieve bytes by sha256. Returns [Ok None] only when the
-    validated path is absent. The owned-file read validates the no-follow
+val fetch : t -> sha256:Agent_core_sha256.t -> (string option, fetch_error) result
+(** Retrieve bytes by sha256. Returns [Ok None] only when the
+    path is absent. The owned-file read validates the no-follow
     parent chain and [lstat]/[fstat] identity before and after descriptor I/O.
     Read and content-integrity failures remain typed. Cancellation propagates. *)
 
 val fetch_bounded :
-  t -> sha256:string -> max_bytes:int -> (string option, fetch_error) result
+  t -> sha256:Agent_core_sha256.t -> max_bytes:int -> (string option, fetch_error) result
 (** Validate the digest while reading at most [max_bytes] through one owned
     descriptor. An oversized file returns [Too_large] before whole-file
     allocation. Negative bounds return [Invalid_max_bytes]. This does not
@@ -222,7 +215,7 @@ type range =
 
 val fetch_range :
   t ->
-  sha256:string ->
+  sha256:Agent_core_sha256.t ->
   offset:int ->
   max_bytes:int ->
   (range option, fetch_error) result
@@ -253,7 +246,7 @@ module For_testing : sig
   val fetch_range
     :  after_window_read:(unit -> unit)
     -> t
-    -> sha256:string
+    -> sha256:Agent_core_sha256.t
     -> offset:int
     -> max_bytes:int
     -> (range option, fetch_error) result
@@ -267,7 +260,7 @@ module For_testing : sig
 
   val validated_snapshot
     :  t
-    -> sha256:string
+    -> sha256:Agent_core_sha256.t
     -> Fs_compat.owned_regular_file_snapshot option
   (** The snapshot the range cache currently holds as validated for this
       address, if any. *)
@@ -278,17 +271,17 @@ type list_error =
   ; reason : string
   }
 
-val list_all : t -> (string list, list_error) result
+val list_all : t -> (Agent_core_sha256.t list, list_error) result
 (** All sha256 hashes in the store. A store that is not there is empty; a
     directory that cannot be read is an error. *)
 
 type delete_error =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; path : string
   ; reason : string
   }
 
-val delete : t -> sha256:string -> (bool, delete_error) result
+val delete : t -> sha256:Agent_core_sha256.t -> (bool, delete_error) result
 (** Delete one exact blob. [Ok false] means it is already absent; filesystem
     failures remain typed and visible. Bulk retention/deletion is owned
     exclusively by offline {!Tool_blob_maintenance} under the BasePath process
@@ -322,7 +315,7 @@ val observe_touches : unit -> touches
 (** One atomic read of the ledger. A caller deciding about many addresses
     takes one observation and asks {!touch_of} against it. *)
 
-val touch_of : touches -> sha256:string -> touch option
+val touch_of : touches -> sha256:Agent_core_sha256.t -> touch option
 (** The marks of [sha256] across both generations, merged; [None] when this
     process neither wrote nor read it since the record before the last one. *)
 
@@ -346,7 +339,7 @@ type touch_probe =
   | Ledger_evicted
 (** Result of an O(1) point check against the live touch ledger. *)
 
-val probe_touch : sha256:string -> touch_probe
+val probe_touch : sha256:Agent_core_sha256.t -> touch_probe
 (** Check whether [sha256] is present in either touch-ledger generation or
     whether either generation overflowed, without snapshotting the ledger. *)
 
@@ -359,11 +352,11 @@ type blob_status =
   | Not_regular of Unix.file_kind
   | Stat_failed of string
 
-val blob_status : t -> sha256:string -> blob_status
+val blob_status : t -> sha256:Agent_core_sha256.t -> blob_status
 (** [lstat] of the blob file, without following a link. [modified_at] is the
     file's mtime: a first [put] of an address in a process and every
     [put_durable] write the file again, so a blob another process wrote after
-    some instant has an mtime after it. An invalid digest is [Stat_failed].
+    some instant has an mtime after it.
     It checks no directory ownership and is only an observation: a caller that
     removes a blob goes through {!delete}, which checks the owned path. *)
 

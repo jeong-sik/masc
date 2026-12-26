@@ -644,15 +644,16 @@ let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes
                       | Some _ | None ->
                         if aged then demotable_bodies ~min_bytes:min_result_bytes block else []
                     in
-                    (* The body's place in this plan, not a content address.
-                       All digest hex digits encode with equal width. A [Text]
-                       block's digits open with [f], which a whole block's
-                       never do, so no two bodies share them. *)
-                    let placeholder_sha256 = function
-                      | Result_body | Call_arguments ->
-                        Printf.sprintf "%032x%032x" message_index block_index
-                      | Result_text_block index ->
-                        Printf.sprintf "f%021x%021x%021x" message_index block_index index
+                    (* The digest of the body's place in this plan, not a
+                       content address. All digests encode with equal width,
+                       and no two bodies share a place. *)
+                    let placeholder_sha256 kind =
+                      Agent_core_sha256.digest_string
+                        (match kind with
+                         | Result_body | Call_arguments ->
+                           Printf.sprintf "%d.%d" message_index block_index
+                         | Result_text_block index ->
+                           Printf.sprintf "%d.%d.%d" message_index block_index index)
                     in
                     (* A result body is kept as a marker only when the lane's
                        request for this block alone shrinks with it, each body

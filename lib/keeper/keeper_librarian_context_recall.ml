@@ -228,10 +228,10 @@ let render_with ~before_retain ?(before_retire = fun () -> ())
       (* Which pockets are readable can change while the revision stays, so
          the revision alone does not say the index is current. It is current
          while it points at the bytes the readable pockets render to now. *)
-      let readable_sha256 = Agent_core_sha256.hex body in
+      let readable_sha256 = Agent_core_sha256.digest_string body in
       let names_readable_bytes (index : index) =
         Context.version current = (index.generation, index.revision)
-        && String.equal index.artifact.sha256 readable_sha256
+        && Agent_core_sha256.equal index.artifact.sha256 readable_sha256
       in
       let repair () =
         (* The index is a projection, not authority. Repair it without a new
@@ -280,7 +280,7 @@ let render_with ~before_retain ?(before_retire = fun () -> ())
                ["revision", string_of_int index.revision;
                 "pocket_count", string_of_int index.pocket_count;
                 "source_count", string_of_int index.source_count;
-                "sha256", index.artifact.sha256] in
+                "sha256", Agent_core_sha256.to_hex index.artifact.sha256] in
            let* preview = Prompt_registry.render_prompt_template
                Prompt_names.keeper_context_librarian_preview [] in
            Ok (Some (String.trim guidance ^ "\n" ^

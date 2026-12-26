@@ -1,11 +1,11 @@
 type message_digest =
   { role : Agent_core.Types.role
   ; bytes : int
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 type request_digests =
-  { tool_schema_sha256s : string list
+  { tool_schema_sha256s : Agent_core_sha256.t list
   ; messages : message_digest array
   }
 
@@ -35,12 +35,12 @@ module Tool_digest_memo = Hashtbl.Make (Tool_schema_value)
 
 type digest_memo =
   { message_memo : message_digest Message_digest_memo.t
-  ; tool_memo : string Tool_digest_memo.t
+  ; tool_memo : Agent_core_sha256.t Tool_digest_memo.t
   }
 
 type fresh_digest =
   | Fresh_message of Agent_core.Types.message * message_digest
-  | Fresh_tool of Agent_core.Types.tool_schema * string
+  | Fresh_tool of Agent_core.Types.tool_schema * Agent_core_sha256.t
 
 let create_digest_memo () =
   { message_memo = Message_digest_memo.create 128
@@ -159,7 +159,7 @@ type change =
 let common_prefix_length ~previous ~current =
   let limit = Int.min (Array.length previous) (Array.length current) in
   let rec scan index =
-    if index < limit && String.equal previous.(index).sha256 current.(index).sha256
+    if index < limit && Agent_core_sha256.equal previous.(index).sha256 current.(index).sha256
     then scan (index + 1)
     else index
   in
@@ -181,7 +181,9 @@ let longest_suffix_that_prefixes ~previous ~current =
     then None
     else Some previous.(position - current_count - 1).sha256
   in
-  let same left right = Option.equal String.equal (digest_at left) (digest_at right) in
+  let same left right =
+    Option.equal Agent_core_sha256.equal (digest_at left) (digest_at right)
+  in
   let failure = Array.make length 0 in
   for position = 1 to length - 1 do
     let rec fall_back candidate =
@@ -208,7 +210,7 @@ let rewritten_in_place ~previous ~current ~from =
     let rec scan index ((rewritten, last_index, previous_bytes, current_bytes) as acc) =
       if index = previous_count
       then acc
-      else if String.equal previous.(index).sha256 current.(index).sha256
+      else if Agent_core_sha256.equal previous.(index).sha256 current.(index).sha256
       then scan (index + 1) acc
       else
         scan
@@ -287,7 +289,11 @@ let compare_messages ~previous ~current =
 ;;
 
 let tool_schemas_differ ~previous ~current =
-  not (List.equal String.equal previous.tool_schema_sha256s current.tool_schema_sha256s)
+  not
+    (List.equal
+       Agent_core_sha256.equal
+       previous.tool_schema_sha256s
+       current.tool_schema_sha256s)
 ;;
 
 let compare_requests ~previous ~current =

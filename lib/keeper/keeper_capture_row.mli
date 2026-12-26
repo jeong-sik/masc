@@ -22,9 +22,9 @@ val artifact_of_json : Yojson.Safe.t -> (artifact, string) result
 type artifact_error =
   | Invalid_reference of string
   | Read_failed of string
-  | Missing of string  (** The blob store holds no body of this digest. *)
+  | Missing of Agent_core_sha256.t  (** The blob store holds no body of this digest. *)
   | Length_mismatch of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; expected : int
       ; actual : int
       }
@@ -49,5 +49,6 @@ val store_artifact :
   artifact * reusable
 (** The reusable artifact with these bytes, or the bytes stored durably. *)
 
-val fetch_artifact : Tool_blob_store.t -> artifact -> (string * string, artifact_error) result
+val fetch_artifact :
+  Tool_blob_store.t -> artifact -> (Agent_core_sha256.t * string, artifact_error) result
 (** The body's SHA-256 and its bytes. *)

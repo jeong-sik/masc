@@ -834,7 +834,7 @@ let make_bundle ~authorize ~page_info_typ =
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
               ~resolve:(fun _ (_, _, (reference : Tool_output.artifact_ref)) ->
-                reference.sha256)
+                Agent_core_sha256.to_hex reference.sha256)
           ; Schema.field "bytes"
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]

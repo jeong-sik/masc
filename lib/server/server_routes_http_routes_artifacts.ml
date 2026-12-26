@@ -54,19 +54,21 @@ let add_routes router =
            | None ->
              respond_json_value_with_cors ~status:`Bad_request request reqd
                (`Assoc [ "error", `String "sha256 path parameter required" ])
-           | Some sha256 ->
-             (match Tool_blob_store.validate_sha256 sha256 with
+           | Some raw ->
+             (match Agent_core_sha256.of_hex raw with
               | Error invalid ->
                 respond_json_value_with_cors ~status:`Bad_request request reqd
-                  (`Assoc [ "error", `String (Tool_blob_store.invalid_sha256_to_string invalid) ])
-              | Ok () ->
+                  (`Assoc [ "error", `String (Agent_core_sha256.hex_error_to_string invalid) ])
+              | Ok sha256 ->
                 (match artifact_bytes ~base_path ~sha256 with
                  | Ok (Some bytes) ->
                    Http.Response.bytes ~content_type:"application/octet-stream"
                      ~headers:
                        ([ "cache-control", "no-store"
                         ; "x-content-type-options", "nosniff"
-                        ; "content-disposition", "attachment; filename=artifact-" ^ sha256 ^ ".bin"
+                        ; "content-disposition",
+                          "attachment; filename=artifact-"
+                          ^ Agent_core_sha256.to_hex sha256 ^ ".bin"
                         ] @ Server_auth.admitted_cors_headers request)
                      bytes reqd
                  | Ok None ->
@@ -76,12 +78,12 @@ let add_routes router =
                    respond_json_value_with_cors ~status:`Payload_too_large request reqd
                      (too_large_response actual maximum)
                  | Error
-                     ((Tool_blob_store.Invalid_sha256 _
-                      | Tool_blob_store.Owned_read_failed _
+                     ((Tool_blob_store.Owned_read_failed _
                       | Tool_blob_store.Invalid_max_bytes _
                       | Tool_blob_store.Integrity_mismatch _) as error) ->
                    Log.Misc.error "tool blob raw read failed sha256=%s cause=%s"
-                     sha256 (Tool_blob_store.fetch_error_to_string error);
+                     (Agent_core_sha256.to_hex sha256)
+                     (Tool_blob_store.fetch_error_to_string error);
                    respond_json_value_with_cors ~status:`Service_unavailable request reqd
                      (`Assoc [ "error", `String "tool blob read failed" ]))))
   |> Server_route.prefix_get (Server_route.Token_permission artifact_read_permission)

@@ -12,11 +12,6 @@ let error_to_string = Sweep.error_to_string ~store:"media reading store"
 let record_suffix = ".json"
 let sha256_hex_length = 64
 
-let is_lower_hex = function
-  | '0' .. '9' | 'a' .. 'f' -> true
-  | _ -> false
-;;
-
 (* Mirrors Keeper_media_reading.record_path: "<kind>-<sha>-<reading-key>.json".
    The suffix binds the MIME, source length and reader identity. The digest is
    the attachment's, as its history [Stored] source names it. *)
@@ -37,10 +32,9 @@ let record_digest name =
   | None -> None
   | Some rest ->
     if String.length rest > sha256_hex_length + 1 + String.length record_suffix
-       && String.for_all is_lower_hex (String.sub rest 0 sha256_hex_length)
        && rest.[sha256_hex_length] = '-'
        && String.ends_with ~suffix:record_suffix rest
-    then Some (String.sub rest 0 sha256_hex_length)
+    then Result.to_option (Agent_core_sha256.of_hex (String.sub rest 0 sha256_hex_length))
     else None
 ;;
 

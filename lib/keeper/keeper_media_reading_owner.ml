@@ -10,12 +10,12 @@ type error =
   | Invalid_original of Original.error
   | Store_workspace_mismatch of { expected : string; actual : string }
   | Invalid_reply of string
-  | Reply_blob_missing of string
+  | Reply_blob_missing of Agent_core_sha256.t
   | Reply_blob_unavailable of Tool_blob_store.fetch_error
   | Reply_blob_write_failed of string
   | Reply_update_error of Owner.update_error
   | Invalid_transport of string
-  | Transport_blob_missing of string
+  | Transport_blob_missing of Agent_core_sha256.t
   | Transport_blob_unavailable of Tool_blob_store.fetch_error
   | Transport_blob_write_failed of string
   | Transport_update_error of Owner.update_error
@@ -27,12 +27,14 @@ let error_to_string = function
     Printf.sprintf "media original store belongs to another workspace: expected %s, got %s"
       expected actual
   | Invalid_reply detail -> "invalid media reply: " ^ detail
-  | Reply_blob_missing sha256 -> "retained media reply blob is missing: " ^ sha256
+  | Reply_blob_missing sha256 ->
+    "retained media reply blob is missing: " ^ Agent_core_sha256.to_hex sha256
   | Reply_blob_unavailable error -> Tool_blob_store.fetch_error_to_string error
   | Reply_blob_write_failed detail -> "media reply blob publication failed: " ^ detail
   | Reply_update_error error -> Owner.update_error_to_string error
   | Invalid_transport detail -> "invalid media transport observation: " ^ detail
-  | Transport_blob_missing sha256 -> "retained media transport blob is missing: " ^ sha256
+  | Transport_blob_missing sha256 ->
+    "retained media transport blob is missing: " ^ Agent_core_sha256.to_hex sha256
   | Transport_blob_unavailable error -> Tool_blob_store.fetch_error_to_string error
   | Transport_blob_write_failed detail -> "media transport blob publication failed: " ^ detail
   | Transport_update_error error -> Owner.update_error_to_string error

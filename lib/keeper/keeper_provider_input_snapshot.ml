@@ -123,7 +123,7 @@ type part =
   { part_index : int
   ; part_kind : part_kind
   ; part_bytes : int
-  ; part_sha256 : string
+  ; part_sha256 : Agent_core_sha256.t
   }
 
 type manifest =
@@ -1110,7 +1110,9 @@ let part_to_json ~include_message_origin part =
   `Assoc
     (("index", `Int part.part_index)
      :: kind
-     @ [ "bytes", `Int part.part_bytes; "sha256", `String part.part_sha256 ])
+     @ [ "bytes", `Int part.part_bytes
+       ; "sha256", `String (Agent_core_sha256.to_hex part.part_sha256)
+       ])
 ;;
 
 (* The manifest is an HTTP answer, so its [wire] is written field by field.

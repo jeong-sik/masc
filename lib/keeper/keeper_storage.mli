@@ -22,7 +22,7 @@ type grant = Keeper_id.Keeper_name.t granted
     inputs. The host supplies both from the applied declaration. *)
 type lane =
   { installation_id : string
-  ; worker_revision : string
+  ; worker_revision : Agent_core_sha256.t
   }
 
 type lane_grant = { lane : lane; permission : access }

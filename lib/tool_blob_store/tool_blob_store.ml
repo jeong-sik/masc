@@ -121,7 +121,7 @@ type touch =
   ; read : bool
   }
 
-module Touch_map = Map.Make (String)
+module Touch_map = Map.Make (Agent_core_sha256)
 
 type touches =
   { current : touch Touch_map.t
@@ -131,10 +131,10 @@ type touches =
   }
 
 type touch_ledger_state =
-  { mutable current : (string, touch) Hashtbl.t
-  ; mutable current_order : string Queue.t
+  { mutable current : (Agent_core_sha256.t, touch) Hashtbl.t
+  ; mutable current_order : Agent_core_sha256.t Queue.t
   ; mutable current_evicted : bool
-  ; mutable previous : (string, touch) Hashtbl.t
+  ; mutable previous : (Agent_core_sha256.t, touch) Hashtbl.t
   ; mutable previous_evicted : bool
   }
 
@@ -173,17 +173,7 @@ let record_touch sha256 (mark : touch) =
 let mark_put sha256 = record_touch sha256 { put = true; read = false }
 let mark_read sha256 = record_touch sha256 { put = false; read = true }
 
-(* sha256 validation SSOT lives in {!Tool_output} (the artifact-ref owner);
-   re-exported here so the store boundary keeps its historical surface. *)
-type invalid_sha256 = Tool_output.invalid_sha256 =
-  | Invalid_sha256_length of { actual : int }
-  | Invalid_sha256_character of { index : int; found : char }
-
-let validate_sha256 = Tool_output.validate_sha256
-let invalid_sha256_to_string = Tool_output.invalid_sha256_to_string
-
 type fetch_error =
-  | Invalid_sha256 of invalid_sha256
   | Owned_read_failed of Fs_compat.owned_regular_file_read_error
   | Too_large of { path : string; actual : int; maximum : int }
   | Invalid_max_bytes of int
@@ -194,7 +184,6 @@ type fetch_error =
     }
 
 let fetch_error_to_string = function
-  | Invalid_sha256 invalid -> invalid_sha256_to_string invalid
   | Owned_read_failed error ->
       Fs_compat.owned_regular_file_read_error_to_string error
   | Too_large { path; actual; maximum } ->
@@ -298,8 +287,8 @@ let create ~base_path =
 let root_dir t = t.root
 
 let shard_path t sha256 =
-  let prefix = String.sub sha256 0 2 in
-  Filename.concat (Filename.concat t.root prefix) sha256
+  let name = Agent_core_sha256.to_hex sha256 in
+  Filename.concat (Filename.concat t.root (String.sub name 0 2)) name
 
 type parent_durability =
   | Durable
@@ -373,66 +362,72 @@ let prepare_owned_parent ~durability ~ownership_root path =
          (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
 
 let fetch t ~sha256 =
-  match validate_sha256 sha256 with
-  | Error invalid -> Error (Invalid_sha256 invalid)
-  | Ok () ->
-      mark_read sha256;
-      let path = shard_path t sha256 in
-      (match
-         Fs_compat.load_owned_regular_file_with_snapshot
-           ~ownership_root:t.ownership_root
-           path
-       with
-       | Error error ->
-         forget_written path;
-         Error (Owned_read_failed error)
-       | Ok None ->
-         remove_validated_snapshot path;
-         forget_written path;
-         Ok None
-       | Ok (Some { content = bytes; snapshot }) ->
-         let actual = Agent_core_sha256.hex bytes in
-         if String.equal sha256 actual
-         then (
-           cache_validated_snapshot path snapshot;
-           Ok (Some bytes))
-         else (
-           remove_validated_snapshot path;
-           forget_written path;
-           Error (Integrity_mismatch { path; expected = sha256; actual })))
+  mark_read sha256;
+  let path = shard_path t sha256 in
+  match
+    Fs_compat.load_owned_regular_file_with_snapshot
+      ~ownership_root:t.ownership_root
+      path
+  with
+  | Error error ->
+    forget_written path;
+    Error (Owned_read_failed error)
+  | Ok None ->
+    remove_validated_snapshot path;
+    forget_written path;
+    Ok None
+  | Ok (Some { content = bytes; snapshot }) ->
+    let actual = Agent_core_sha256.digest_string bytes in
+    if Agent_core_sha256.equal sha256 actual
+    then (
+      cache_validated_snapshot path snapshot;
+      Ok (Some bytes))
+    else (
+      remove_validated_snapshot path;
+      forget_written path;
+      Error
+        (Integrity_mismatch
+           { path
+           ; expected = Agent_core_sha256.to_hex sha256
+           ; actual = Agent_core_sha256.to_hex actual
+           }))
 
 let max_served_bytes = 32 * 1024 * 1024
 
 let fetch_bounded t ~sha256 ~max_bytes =
-  match validate_sha256 sha256 with
-  | Error invalid -> Error (Invalid_sha256 invalid)
-  | Ok () when max_bytes < 0 -> Error (Invalid_max_bytes max_bytes)
-  | Ok () ->
+  if max_bytes < 0
+  then Error (Invalid_max_bytes max_bytes)
+  else (
     mark_read sha256;
     let path = shard_path t sha256 in
-    (match
-       Fs_compat.load_owned_regular_file_prefix
-         ~ownership_root:t.ownership_root
-         ~max_bytes
-         path
-     with
-     | Error error ->
-       forget_written path;
-       Error (Owned_read_failed error)
-     | Ok None ->
-       remove_validated_snapshot path;
-       forget_written path;
-       Ok None
-     | Ok (Some { truncated = true; file_size; _ }) ->
-       Error (Too_large { path; actual = file_size; maximum = max_bytes })
-     | Ok (Some { content = bytes; _ }) ->
-       let actual = Agent_core_sha256.hex bytes in
-       if String.equal sha256 actual
-       then Ok (Some bytes)
-       else (
-         remove_validated_snapshot path;
-         forget_written path;
-         Error (Integrity_mismatch { path; expected = sha256; actual })))
+    match
+      Fs_compat.load_owned_regular_file_prefix
+        ~ownership_root:t.ownership_root
+        ~max_bytes
+        path
+    with
+    | Error error ->
+      forget_written path;
+      Error (Owned_read_failed error)
+    | Ok None ->
+      remove_validated_snapshot path;
+      forget_written path;
+      Ok None
+    | Ok (Some { truncated = true; file_size; _ }) ->
+      Error (Too_large { path; actual = file_size; maximum = max_bytes })
+    | Ok (Some { content = bytes; _ }) ->
+      let actual = Agent_core_sha256.digest_string bytes in
+      if Agent_core_sha256.equal sha256 actual
+      then Ok (Some bytes)
+      else (
+        remove_validated_snapshot path;
+        forget_written path;
+        Error
+          (Integrity_mismatch
+             { path
+             ; expected = Agent_core_sha256.to_hex sha256
+             ; actual = Agent_core_sha256.to_hex actual
+             })))
 ;;
 
 type range =
@@ -441,9 +436,8 @@ type range =
   }
 
 let fetch_range_with ~after_window_read t ~sha256 ~offset ~max_bytes =
-  match validate_sha256 sha256 with
-  | Error invalid -> Error (Invalid_sha256 invalid)
-  | Ok () when offset < 0 || max_bytes < 0 ->
+  if offset < 0 || max_bytes < 0
+  then
     Error
       (Owned_read_failed
          { failure =
@@ -456,7 +450,7 @@ let fetch_range_with ~after_window_read t ~sha256 ~offset ~max_bytes =
                }
          ; close_failure = None
          })
-  | Ok () ->
+  else (
     mark_read sha256;
     let path = shard_path t sha256 in
     let cached =
@@ -490,8 +484,9 @@ let fetch_range_with ~after_window_read t ~sha256 ~offset ~max_bytes =
         Ok None
       | Ok (Some (observed : Fs_compat.owned_regular_file_range_digest)) ->
         after_window_read ();
+        let expected = Agent_core_sha256.to_hex sha256 in
         let actual = observed.sha256 in
-        if String.equal sha256 actual
+        if String.equal expected actual
         then (
           cache_validated_snapshot path observed.snapshot;
           Ok
@@ -502,31 +497,31 @@ let fetch_range_with ~after_window_read t ~sha256 ~offset ~max_bytes =
         else (
           remove_validated_snapshot path;
           forget_written path;
-          Error (Integrity_mismatch { path; expected = sha256; actual }))
+          Error (Integrity_mismatch { path; expected; actual }))
     in
-    (match cached with
-     | None -> validate_and_read_streaming ()
-     | Some { snapshot = validated_snapshot; _ } ->
-       (match
-          Fs_compat.load_owned_regular_file_range
-            ~ownership_root:t.ownership_root
-            ~offset
-            ~max_bytes
-            path
-        with
-        | Error error ->
-          forget_written path;
-          Error (Owned_read_failed error)
-        | Ok None ->
-          remove_validated_snapshot path;
-          forget_written path;
-          Ok None
-        | Ok (Some { content; snapshot })
-          when Fs_compat.equal_owned_regular_file_snapshot
-                 validated_snapshot
-                 snapshot ->
-          Ok (Some { content; total_bytes = snapshot.file_size })
-        | Ok (Some _) -> validate_and_read_streaming ()))
+    match cached with
+    | None -> validate_and_read_streaming ()
+    | Some { snapshot = validated_snapshot; _ } ->
+      (match
+         Fs_compat.load_owned_regular_file_range
+           ~ownership_root:t.ownership_root
+           ~offset
+           ~max_bytes
+           path
+       with
+       | Error error ->
+         forget_written path;
+         Error (Owned_read_failed error)
+       | Ok None ->
+         remove_validated_snapshot path;
+         forget_written path;
+         Ok None
+       | Ok (Some { content; snapshot })
+         when Fs_compat.equal_owned_regular_file_snapshot
+                validated_snapshot
+                snapshot ->
+         Ok (Some { content; total_bytes = snapshot.file_size })
+       | Ok (Some _) -> validate_and_read_streaming ()))
 ;;
 
 let fetch_range t ~sha256 ~offset ~max_bytes =
@@ -556,21 +551,18 @@ type addressed =
 
 type prepared_payload =
   { prepared_bytes : string
-  ; prepared_sha256 : string
+  ; prepared_sha256 : Agent_core_sha256.t
   }
 
 let prepare_payload ~bytes =
-  { prepared_bytes = bytes
-  ; prepared_sha256 = Agent_core_sha256.hex bytes
-  }
+  { prepared_bytes = bytes; prepared_sha256 = Agent_core_sha256.digest_string bytes }
 
 let prepared_bytes payload = payload.prepared_bytes
 let prepared_sha256 payload = payload.prepared_sha256
 
 let address_with_digest ~operation t ~bytes ~mime ~sha256 =
-  (* A digestif-produced sha256 and a byte length are always valid; an empty
-     [mime] is the only reachable rejection and is a caller bug, raised
-     visibly rather than stored. *)
+  (* A byte length is always valid; an empty [mime] is the only reachable
+     rejection and is a caller bug, raised visibly rather than stored. *)
   match
     Tool_output.make_artifact_ref ~sha256 ~bytes:(String.length bytes)
       ~preview:(make_preview bytes) ~mime
@@ -587,7 +579,7 @@ let address_with_digest ~operation t ~bytes ~mime ~sha256 =
          (Tool_output.make_error_to_string err))
 
 let address_with ~operation t ~bytes ~mime =
-  let sha256 = Agent_core_sha256.hex bytes in
+  let sha256 = Agent_core_sha256.digest_string bytes in
   address_with_digest ~operation t ~bytes ~mime ~sha256
 
 let address_prepared_with ~operation t ~payload ~mime =
@@ -712,7 +704,7 @@ let store_durable_reuse ~operation addressed =
           | Error _ | Ok None -> None
           | Ok (Some digest) ->
             if Fs_compat.equal_owned_regular_file_snapshot observed_snap digest.snapshot
-               && String.equal digest.sha256 expected_sha256
+               && String.equal digest.sha256 (Agent_core_sha256.to_hex expected_sha256)
             then Some digest.snapshot
             else None)
   in
@@ -855,13 +847,12 @@ let ingest_open_file_blocking ~after_hash ~expected_sha256 t ~source_path ~sourc
         in
         seek_in source 0;
         let buffer = Bytes.create Sys.io_buffer_size in
-        let digest, bytes, preview = scan_file_for_ingest ~buffer ~copy_to:None source in
+        let sha256, bytes, preview = scan_file_for_ingest ~buffer ~copy_to:None source in
         check_source_snapshot ();
         after_hash ();
-        let sha256 = Agent_core_sha256.to_hex digest in
         mark_put sha256;
         (match expected_sha256 with
-         | Some expected when not (String.equal expected sha256) ->
+         | Some expected when not (Agent_core_sha256.equal expected sha256) ->
              raise (Sys_error "tool_blob_store: descriptor contents do not match the granted digest")
          | Some _ | None -> ());
         let reference =
@@ -876,10 +867,10 @@ let ingest_open_file_blocking ~after_hash ~expected_sha256 t ~source_path ~sourc
         seek_in source 0;
         let publication =
           Fs_compat.write_file_atomic_strict_staged_blocking target ~write:(fun output_channel ->
-            let copied_digest, copied_bytes, _ =
+            let copied_sha256, copied_bytes, _ =
               scan_file_for_ingest ~buffer ~copy_to:(Some output_channel) source
             in
-            if copied_bytes <> bytes || not (Agent_core_sha256.equal copied_digest digest)
+            if copied_bytes <> bytes || not (Agent_core_sha256.equal copied_sha256 sha256)
             then
               raise
                 (Sys_error
@@ -1015,9 +1006,9 @@ let list_all t =
             let acc =
               Array.fold_left
                 (fun current filename ->
-                   match validate_sha256 filename with
-                   | Ok () -> filename :: current
-                   | Error _ -> current)
+                   match Agent_core_sha256.of_hex filename with
+                   | Ok sha256 -> sha256 :: current
+                   | Error (_ : Agent_core_sha256.hex_error) -> current)
                 acc
                 files
             in
@@ -1026,93 +1017,85 @@ let list_all t =
       scan_shards [] 0
 
 type delete_error =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; path : string
   ; reason : string
   }
 
 let delete t ~sha256 =
-  match validate_sha256 sha256 with
-  | Error invalid ->
+  let path = shard_path t sha256 in
+  remove_validated_snapshot path;
+  forget_written path;
+  let parent = Filename.dirname path in
+  match
+    Fs_compat.inspect_owned_directory_chain
+      ~ownership_root:t.ownership_root
+      parent
+  with
+  | Error rejection ->
     Error
       { sha256
-      ; path = t.root
-      ; reason = invalid_sha256_to_string invalid
+      ; path
+      ; reason =
+          Fs_compat.owned_directory_chain_rejection_to_string rejection
       }
-  | Ok () ->
-    let path = shard_path t sha256 in
-    remove_validated_snapshot path;
-    forget_written path;
-    let parent = Filename.dirname path in
-    (match
-       Fs_compat.inspect_owned_directory_chain
-         ~ownership_root:t.ownership_root
-         parent
-     with
-     | Error rejection ->
-       Error
-         { sha256
-         ; path
-         ; reason =
-             Fs_compat.owned_directory_chain_rejection_to_string rejection
-         }
-     | Ok Fs_compat.Owned_directory_missing -> Ok false
-     | Ok (Fs_compat.Owned_directory parent_before) ->
-       (try
-          let target = Unix.lstat path in
-          if target.st_kind <> Unix.S_REG
-          then
+  | Ok Fs_compat.Owned_directory_missing -> Ok false
+  | Ok (Fs_compat.Owned_directory parent_before) ->
+    (try
+       let target = Unix.lstat path in
+       if target.st_kind <> Unix.S_REG
+       then
+         Error
+           { sha256
+           ; path
+           ; reason =
+               Printf.sprintf
+                 "refusing to delete non-regular blob kind=%s"
+                 (Fs_compat.file_kind_to_string target.st_kind)
+           }
+       else
+         (match
+            Fs_compat.inspect_owned_directory_chain
+              ~ownership_root:t.ownership_root
+              parent
+          with
+          | Error rejection ->
             Error
               { sha256
               ; path
               ; reason =
-                  Printf.sprintf
-                    "refusing to delete non-regular blob kind=%s"
-                    (Fs_compat.file_kind_to_string target.st_kind)
+                  Fs_compat.owned_directory_chain_rejection_to_string
+                    rejection
               }
-          else
-            (match
-               Fs_compat.inspect_owned_directory_chain
-                 ~ownership_root:t.ownership_root
-                 parent
-             with
-             | Error rejection ->
-               Error
-                 { sha256
-                 ; path
-                 ; reason =
-                     Fs_compat.owned_directory_chain_rejection_to_string
-                       rejection
-                 }
-             | Ok Fs_compat.Owned_directory_missing ->
-               Error { sha256; path; reason = "blob parent disappeared" }
-             | Ok (Fs_compat.Owned_directory parent_after) ->
-               if
-                 parent_before.st_dev <> parent_after.st_dev
-                 || parent_before.st_ino <> parent_after.st_ino
-               then
-                 Error
-                   { sha256
-                   ; path
-                   ; reason = "blob parent identity changed before deletion"
-                   }
-               else (
-                 Unix.unlink path;
-                 Ok true))
-        with
-        | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
-        | Unix.Unix_error (code, fn, arg) ->
-          Error
-            { sha256
-            ; path
-            ; reason =
-                Printf.sprintf
-                  "%s(%s): %s"
-                  fn
-                  arg
-                  (Unix.error_message code)
-            }
-        | Sys_error reason -> Error { sha256; path; reason }))
+          | Ok Fs_compat.Owned_directory_missing ->
+            Error { sha256; path; reason = "blob parent disappeared" }
+          | Ok (Fs_compat.Owned_directory parent_after) ->
+            if
+              parent_before.st_dev <> parent_after.st_dev
+              || parent_before.st_ino <> parent_after.st_ino
+            then
+              Error
+                { sha256
+                ; path
+                ; reason = "blob parent identity changed before deletion"
+                }
+            else (
+              Unix.unlink path;
+              Ok true))
+     with
+     | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+     | Unix.Unix_error (code, fn, arg) ->
+       Error
+         { sha256
+         ; path
+         ; reason =
+             Printf.sprintf
+               "%s(%s): %s"
+               fn
+               arg
+               (Unix.error_message code)
+         }
+     | Sys_error reason -> Error { sha256; path; reason })
 
 (* Once a scan has written its record, the sweep drops the
    older generation and starts a new one in O(1). *)
@@ -1191,15 +1174,12 @@ type blob_status =
   | Stat_failed of string
 
 let blob_status t ~sha256 =
-  match validate_sha256 sha256 with
-  | Error invalid -> Stat_failed (invalid_sha256_to_string invalid)
-  | Ok () ->
-    (match Unix.lstat (shard_path t sha256) with
-     | { Unix.st_kind = Unix.S_REG; st_size; st_mtime; _ } ->
-       Present { bytes = st_size; modified_at = st_mtime }
-     | { Unix.st_kind = (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) as kind; _ } ->
-       Not_regular kind
-     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
-     | exception Unix.Unix_error (code, fn, arg) ->
-       Stat_failed (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
+  match Unix.lstat (shard_path t sha256) with
+  | { Unix.st_kind = Unix.S_REG; st_size; st_mtime; _ } ->
+    Present { bytes = st_size; modified_at = st_mtime }
+  | { Unix.st_kind = (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) as kind; _ } ->
+    Not_regular kind
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
+  | exception Unix.Unix_error (code, fn, arg) ->
+    Stat_failed (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
 ;;

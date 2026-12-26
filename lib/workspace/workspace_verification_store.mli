@@ -40,7 +40,8 @@ type checked_files = Workspace_verification_snapshot.checked_files =
   | Not_compared of { reference : string; reason : string }
 
 type submitted_evidence_item = Workspace_verification_snapshot.submitted_evidence_item =
-  | Evidence_collaboration of { reference : string; content : string; sha256 : string }
+  | Evidence_collaboration of
+      { reference : string; content : string; sha256 : Agent_core_sha256.t }
   | Evidence_check of
       { reference : string
       ; run : (string * Yojson.Safe.t) list
@@ -69,7 +70,7 @@ type submitted_evidence_item = Workspace_verification_snapshot.submitted_evidenc
   | Evidence_artifact_binary of
       { reference : string
       ; bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; format : Workspace_verification_snapshot.binary_format
       ; body : string option
       }
@@ -197,7 +198,7 @@ type artifact_payload =
   | Binary_payload of
       { data : string
       ; bytes : int
-      ; sha256 : string
+      ; sha256 : Agent_core_sha256.t
       ; format : Workspace_verification_snapshot.binary_format
       }
 
@@ -263,8 +264,8 @@ val delete_filed_bodies : base_path:string -> request_id:string -> (unit, string
 type binary_body_identity_mismatch =
   { expected_bytes : int
   ; actual_bytes : int
-  ; expected_sha256 : string
-  ; actual_sha256 : string
+  ; expected_sha256 : Agent_core_sha256.t
+  ; actual_sha256 : Agent_core_sha256.t
   }
 
 type read_binary_error =

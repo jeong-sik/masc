@@ -456,6 +456,7 @@ let test_lane_addon_asks_lifecycle_and_workspace_precondition () =
    whole. *)
 let ask_selection =
   {|__typename id declarationId title askId askedAt context
+    keeper { name called detail }
     questions {
       questionId header prompt mode
       freeText { allowed hint }
@@ -515,18 +516,28 @@ let test_lane_addon_ask_node_is_the_listed_question () =
   (* Two declarations use one request id. One declaration id and one request id
      hold the character that separates the two columns. *)
   let asks =
-    [ "decl-1", "shared", 1700000001.0
-    ; "decl-1", "req/2", 1700000002.0
-    ; "decl-1", "withdrawn", 1700000003.0
-    ; "decl/2", "shared", 1700000004.0
+    [ "decl-1", "shared", 1700000001.0, None
+    ; "decl-1", "req/2", 1700000002.0, Some ("alpha", true)
+    ; "decl-1", "withdrawn", 1700000003.0, Some ("beta", false)
+    ; "decl/2", "shared", 1700000004.0, None
     ]
   in
   List.iter
-    (fun (declaration_id, ask_id, asked_at) ->
+    (fun (declaration_id, ask_id, asked_at, keeper) ->
+      let asked_for =
+        Option.map
+          (fun (name, called) ->
+            { Lane_addon_asks.keeper =
+                ok "Keeper name" (Keeper_id.Keeper_name.of_string name)
+            ; called
+            })
+          keeper
+      in
       let ask =
         ok "ask"
           (Lane_addon_asks.ask ~ask_id ~declaration_id ~title:"Demo Addon"
-             ~questions:[ question ] ~context:("about " ^ ask_id) ~asked_at ())
+             ~questions:[ question ] ~context:("about " ^ ask_id) ?asked_for
+             ~asked_at ())
       in
       match ok "record" (Lane_addon_asks.record store ask) with
       | Lane_addon_asks.Recorded -> ()
@@ -575,6 +586,18 @@ let test_lane_addon_ask_node_is_the_listed_question () =
          ( row |> member "declarationId" |> to_string
          , row |> member "askId" |> to_string
          , row |> member "resolution" |> member "__typename" |> to_string ))
+       rows);
+  Alcotest.(check (list (option (pair string bool))))
+    "each names the Keeper it was asked for"
+    [ None; Some ("alpha", true); Some ("beta", false); None ]
+    (List.map
+       (fun row ->
+         match row |> member "keeper" with
+         | `Null -> None
+         | keeper ->
+             Some
+               ( keeper |> member "name" |> to_string
+               , keeper |> member "called" |> to_bool ))
        rows);
   let ids = List.map (fun row -> row |> member "id" |> to_string) rows in
   Alcotest.(check int) "each question has its own id" (List.length ids)

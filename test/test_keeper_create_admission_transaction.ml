@@ -637,6 +637,33 @@ let check_create_only_refusal_preserves_existing ?(config_only = false) ~create_
   check_refusal_preserves_existing ~config_only ~run ()
 ;;
 
+let test_create_only_keeps_an_undecodable_snapshot () =
+  with_workspace @@ fun ~env ~sw ~config ~keepers_dir ~runtime_path:_ ->
+  let name = "old-snapshot" in
+  let path = Profile.keeper_meta_path config name in
+  mkdir_p (Filename.dirname path);
+  let written = "{}" in
+  write_file path written;
+  (match Store.read_meta_presence config name with
+   | Ok (Meta_not_current _) -> ()
+   | Ok (Meta_present _ | Meta_absent) -> fail "expected a snapshot of another schema"
+   | Error detail -> fail detail);
+  let ctx : _ Profile.context =
+    { config; agent_name = "test-agent"; sw; clock = Eio.Stdenv.clock env
+    ; proc_mgr = None; net = None
+    ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider }
+  in
+  let result = Turn_up.handle_keeper_up ctx
+    (`Assoc [ "name", `String name; "create_only", `Bool true
+            ; "instructions", `String "Review the change."
+            ; "sandbox_profile", `String "docker"; "sandbox_image", `String "base"
+            ; "activation_mode", `String "manual"; "network_mode", `String "none" ])
+  in
+  check bool "no replacement" false (Profile.tool_result_success result);
+  check string "retained the old snapshot" written (read_file path);
+  check bool "no declaration" false (Sys.file_exists (Filename.concat keepers_dir (name ^ ".toml")))
+;;
+
 let test_manifest_changed_during_preflight () =
   let module Config = Masc.Keeper_turn_up_config_persistence in
   let scenario change (ctx : _ Profile.context) ~keeper_name ~toml_path ~declaration_before args =
@@ -712,6 +739,8 @@ let () =
                ~expected_runtime:"other")
         ; test_case "a concurrent manifest change stops both creation and update" `Quick
             test_manifest_changed_during_preflight
+        ; test_case "create-only keeps a snapshot this binary cannot decode" `Quick
+            test_create_only_keeps_an_undecodable_snapshot
         ; test_case "create-only refuses existing Keeper without metadata or config writes" `Quick
             (check_create_only_refusal_preserves_existing ~create_only:(`Bool true)
                ~expected_error:"Keeper already exists; creation did not reconfigure it. Choose a new name.")

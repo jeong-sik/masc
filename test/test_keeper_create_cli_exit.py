@@ -147,6 +147,7 @@ class KeeperCreateExitTest(unittest.TestCase):
         }
         cases = (
             (200, created, 0),
+            (409, {'ok': False, 'error': 'existing keeper'}, 1),
             (400, {'ok': False, 'error': 'existing keeper'}, 1),
             (200, update_receipt(), 1),
             (200, {**created, 'name': 'someone-else'}, 1),

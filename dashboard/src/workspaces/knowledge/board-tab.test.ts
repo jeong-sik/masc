@@ -712,6 +712,45 @@ describe('a new post', () => {
     expect([title().value, body().value]).toEqual(['', ''])
   })
 
+  it('keeps a reopened draft even if its words match an earlier accepted post', async () => {
+    const { release } = await sendSlowly()
+    press(list().getByRole('button', { name: '취소' }))
+    openForm()
+    await release()
+    await list().findByText('My post')
+    expect([title().value, body().value]).toEqual(['My post', 'What I say'])
+    write(body(), 'A separate post')
+    send()
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(board.posts.map((one) => one.body)).toEqual(['A separate post', 'What I say', 'Body of p-1'])
+  })
+
+  it('keeps an edit undone before the first post came back', async () => {
+    const { release } = await sendSlowly()
+    write(body(), 'Changed before delivery')
+    write(body(), 'What I say')
+    await release()
+    await list().findByText('My post')
+    expect(body().value).toBe('What I say')
+    expect(board.variablesOf(creation)).toHaveLength(1)
+  })
+
+  it('delivers a late refusal outside a reopened form', async () => {
+    const { release } = await sendSlowly()
+    press(list().getByRole('button', { name: '취소' }))
+    openForm()
+    board.refusal = 'the earlier post was refused'
+    await release()
+    await waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    expect(list().queryByRole('alert')).toBeNull()
+    expect([title().value, body().value]).toEqual(['My post', 'What I say'])
+    expect(board.posts).toHaveLength(1)
+    board.refusal = null
+    send()
+    await list().findByText('My post')
+    expect(board.posts).toHaveLength(2)
+  })
+
   it('is named by its title when it is refused and another one stands in the form', async () => {
     const { release } = await sendSlowly()
     write(title(), 'Another post')

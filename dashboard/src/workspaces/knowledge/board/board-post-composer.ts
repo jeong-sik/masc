@@ -1,6 +1,6 @@
 /** Writes a new post. What was typed stays while the form is closed. */
 
-import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostComposerCreateMutation } from '../../../__generated__/BoardPostComposerCreateMutation.graphql'
 import { AttachmentComposer } from '../../../components/attachments'
@@ -45,11 +45,15 @@ export function BoardPostComposer(props: {
 }) {
   const [commit, sending] = useMutation<BoardPostComposerCreateMutation>(createMutation)
   const [draft, setDraft] = useState(EMPTY)
-  const latest = useRef(draft)
-  latest.current = draft
   const [failure, setFailure] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
   const files = useDraftAttachments()
+  // An accepted post clears its own draft even if it was closed. Reopening
+  // the form or editing anything starts a new revision, even after an undo.
+  const revision = useRef<symbol | null>(null)
+  useLayoutEffect(() => {
+    if (props.open) revision.current = Symbol()
+  }, [props.open, draft, files.items])
   if (!props.open) return null
   const { title, hearth, body } = draft
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }))
@@ -57,19 +61,18 @@ export function BoardPostComposer(props: {
 
   const send = (event: FormEvent | KeyboardEvent) => {
     event.preventDefault()
-    if (sending) return
+    const submittedForm = form.current
+    if (sending || !submittedForm) return
     const refusal = files.blocked ?? (empty ? '제목과 본문을 입력하세요.' : null)
     setFailure(refusal)
     if (refusal !== null) return
     const epoch = currentSessionEpoch()
-    // Words typed before the answer comes are another draft.
-    const untouched = () =>
-      latest.current.title === title && latest.current.hearth === hearth && latest.current.body === body
-    // The form can be closed, or its screen left, before the answer comes.
+    const submitted = revision.current
     const tell = (what: string) => {
-      const told = untouched() ? what : `「${title.trim()}」 ${what}`
-      if (form.current) setFailure(told)
-      else if (isEpochCurrent(epoch)) pushShellToast(told, 'error')
+      if (!isEpochCurrent(epoch)) return
+      const told = revision.current === submitted ? what : `「${title.trim()}」 ${what}`
+      if (form.current === submittedForm) setFailure(told)
+      else pushShellToast(told, 'error')
     }
     commit({
       variables: {
@@ -77,10 +80,11 @@ export function BoardPostComposer(props: {
       },
       onError: (error) => tell(`게시글 작성 실패: ${error.message}`),
       onCompleted: ({ createBoardPost: answer }) => {
+        if (!isEpochCurrent(epoch)) return
         switch (answer.__typename) {
           case 'BoardPostCreated':
             pushShellToast('게시글을 작성했습니다.', 'success')
-            if (untouched()) {
+            if (revision.current === submitted) {
               setDraft(EMPTY)
               files.clear()
               props.onClose()

@@ -186,11 +186,6 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_state.t)
          holds nothing back (D4): the limit is drawn, not judged. *)
       (Format_val.format_cost acct.cost_state ~lang, Theme.Status_attention)
 
-let has_pulse_runtime_strip (model : Model.t) =
-  match Observed.to_option model.runtime.usage_windows with
-  | Some { accounts = _ :: _; _ } -> true
-  | Some { accounts = []; _ } | None -> false
-
 let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
   if Rect.is_empty rect || rect.h < 1 then ()

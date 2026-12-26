@@ -33,6 +33,21 @@ let sandboxes ~bp (rect : Rect.t) (m : Model.t) =
     in
     { summary; list; detail }
 
+type repos = {
+  repositories : Rect.t;
+  changes : Rect.t;
+  change : Rect.t;
+}
+
+let repos ~bp rect m =
+  let left, change = Pane_split.list_and_detail ~bp ~beside:0.42 ~over:0.46 rect m in
+  let repositories, changes =
+    match Layout.split_v_bp bp left [ Layout.Ratio 0.50; Layout.Flex 1 ] with
+    | [ repositories; changes ] -> (repositories, changes)
+    | _ -> (left, Rect.empty)
+  in
+  { repositories; changes; change }
+
 let code ~bp = Pane_split.tab ~bp ~beside:0.32 ~over:0.42
 
 let code_text ~bp card =

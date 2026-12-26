@@ -1,0 +1,98 @@
+import { useCallback } from 'react'
+import { RefreshButton } from '../../components/primitives'
+import { apiGet } from '../../core'
+import { useFollowedReads } from '../../core/followed-reads'
+import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
+import { useKeeperRead } from '../keepers/keeper-read'
+import {
+  IMPACT_EFFECTS, IMPACT_KINDS, decodeInstallationImpact,
+  type AddonImpact, type ImpactItem, type ImpactTarget,
+} from './addon-impact'
+import './addon-impact.css'
+
+const kinds: Record<ImpactItem['kind'], string> = {
+  input: '입력', output: '출력', action: '명령', tool: '도구',
+  patch_in: '패치 입력', patch_out: '패치 출력', patch: '패치', consumer: '사용처',
+  screen: '화면', endpoint: '서버 주소', external: '외부 주소', storage: '저장소', capability: '권한과 기능',
+}
+
+type Mode = 'preview' | 'installed' | 'remove'
+const headings: Record<Mode, Record<ImpactItem['effect'], string>> = {
+  preview: { provided: '등록하면 생기는 기능', dependent: '함께 쓰는 항목', retained: '등록을 해제해도 남는 항목' },
+  installed: { provided: '등록된 기능', dependent: '연결된 항목', retained: '등록을 해제해도 남는 항목' },
+  remove: { provided: '사라지는 기능', dependent: '연결이 끊기는 항목 · 설정은 남음', retained: '남는 항목' },
+}
+
+export function ImpactChanges({ impact, mode }: { readonly impact: AddonImpact; readonly mode: Mode }) {
+  return html`
+    <div className="la-changes" data-mode=${mode}>
+      ${!impact.complete && html`<p role="status">일부 항목만 확인했습니다. 목록에 없는 연결이 있을 수 있습니다.</p>`}
+      ${impact.complete && !impact.items.length && html`<p>표시할 변경 사항이 없습니다.</p>`}
+      ${IMPACT_EFFECTS.map(effect => {
+        const items = impact.items.filter(item => item.effect === effect)
+        if (!items.length) return null
+        return html`
+          <section key=${effect} data-effect=${effect}>
+            <h4>${headings[mode][effect]}</h4>
+            <dl>
+              ${IMPACT_KINDS.map(kind => {
+                const changes = items.filter(item => item.kind === kind)
+                if (!changes.length) return null
+                return html`
+                  <div key=${kind} data-kind=${kind}>
+                    <dt>${kinds[kind]}</dt>
+                    <dd>
+                      ${changes.map(({ name, detail }, index) => html`
+                        <span key=${index}>
+                          ${kind === 'patch'
+                            ? html`<a href=${`#${patchbayPath(name)}`}><bdi>${name}</bdi></a>`
+                            : html`<bdi>${name}</bdi>`}
+                          ${detail && html`<small>${detail}</small>`}
+                        </span>
+                      `)}
+                    </dd>
+                  </div>
+                `
+              })}
+            </dl>
+          </section>
+        `
+      })}
+    </div>
+  `
+}
+
+const PATCH_READS = ['patchbay'] as const
+
+export function readInstallationImpact(target: ImpactTarget, signal?: AbortSignal) {
+  return apiGet<AddonImpact>(`/api/v1/lane-addons/impact?installation_id=${encodeURIComponent(target.installation_id)}`, {
+    signal, decode: raw => decodeInstallationImpact(raw, target),
+  })
+}
+
+interface InstalledProps {
+  readonly target: ImpactTarget
+  readonly serving: boolean
+}
+
+export function InstalledChanges({ target, serving }: InstalledProps) {
+  const { installation_id, source_revision, desired_revision } = target
+  const fetcher = useCallback((signal: AbortSignal) =>
+    readInstallationImpact({ installation_id, source_revision, desired_revision }, signal),
+  [installation_id, source_revision, desired_revision])
+  const read = useKeeperRead(fetcher, false, true, { retainOnError: false })
+  useFollowedReads(PATCH_READS, () => void read.refresh())
+  return html`
+    <section className="la-impact" data-testid="addon-impact">
+      <div className="la-topline">
+        <h3>기능과 연결 · <bdi>${installation_id}</bdi></h3>
+        <${RefreshButton} targetLabel="기능과 연결" reading=${read.loading} onRefresh=${read.refresh} />
+      </div>
+      ${!serving && html`<p>저장된 설정 기준입니다. 현재 실행 중인 기능은 확인되지 않았습니다.</p>`}
+      ${read.error !== null
+        ? html`<p role="status" className="la-notice">기능과 연결을 읽지 못했습니다. ${read.error}</p>`
+        : read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} />`}
+    </section>
+  `
+}

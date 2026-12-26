@@ -116,6 +116,8 @@ import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
 import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
+import { impactTarget } from './addon-impact'
+import { ImpactChanges, InstalledChanges } from './addon-impact-view'
 import { isActiveMusicLane, missingForMusic, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import { PlayInvitesPanel } from './play-invites-panel'
@@ -1489,6 +1491,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     </div>
   `
 
+  const inspected = !rackError && selectionMatches && selectedModule?.declared
+    ? configuration?.declarations.find(declaration => declaration.id === selectedModule.installationId)
+    : undefined
+  const target = inspected ? impactTarget(inspected) : null
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
@@ -1869,6 +1875,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ${preview && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <h3 tabIndex=${-1} ref=${previewHeading}>미리보기 · ${preview.package.title} (${preview.execution.kind})</h3>
+              <${ImpactChanges} mode="preview" impact=${preview.impact} />
               ${canAdminAddons
                 ? html`
                     <p className="la-instructions">‘등록 설정’은 서버가 다시 사용할 파일을 만듭니다. ‘등록 없이 실행’은 현재 설정으로 새 워커를 바로 시작합니다.</p>
@@ -1971,6 +1978,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <h2>${selectedInstance.title}</h2>
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
+      `}
+      ${canAdminAddons && selectionMatches && selectedModule?.installationId && html`
+        <${AddonInstallationLogs} key=${`logs:${epoch}:${selectedModule.installationId}`} installationId=${selectedModule.installationId} />
+      `}
+      ${detailVisible && target && html`
+        <${InstalledChanges} key=${JSON.stringify([epoch, target])} target=${target}
+          serving=${selectedModule?.enabled === true && selectedModule.application === 'applied'
+            && selectedInstance !== null && isServingWorker(selectedInstance)} />
+      `}
+      ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
+      ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
+        <p className="la-instructions">등록 없이 실행한 워커입니다. 설치별 메뉴와 로그가 없습니다.</p>
+        ${moduleFacts}
       `}
       ${!rackError && selectedInstance && html`
           ${restartRequest !== null && html`
@@ -2116,9 +2136,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
             <//>
           `}
-          ${canAdminAddons && selectionMatches && selectedModule?.installationId && html`
-            <${AddonInstallationLogs} key=${`logs:${epoch}:${selectedModule.installationId}`} installationId=${selectedModule.installationId} />
-          `}
           ${canAdminAddons && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`
             <${AddonSection} key=${`permissions:${selectedModule.id}`} title="파일 접근 권한" hint="이 플러그인이 사용할 공유 폴더를 선택합니다.">
               <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
@@ -2127,7 +2144,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
             <//>
           `}
-          ${moduleFacts && selectedModule && html`
+          ${moduleFacts && selectedModule?.installationId && html`
             <${AddonSection} key=${`technical:${selectedModule.id}`} title="연결 상세와 구독"
               hint="입력과 출력, Keeper에게 전달되는 정보, 설치 정보를 봅니다.">
               ${moduleFacts}

@@ -52,6 +52,11 @@ val answerer : review -> Outside_text_laws.answerer
     [No_question] marks a question ordinary policy asked, which a person
     answers. *)
 
+val shown : review -> Yojson.Safe.t
+(** What whoever answers reads of the call: its arguments, where a stored file
+    that the call publishes stands as {!Keeper_artifact_publish.shown} writes
+    it. *)
+
 val because : review -> string
 val approval_reason : review -> ordinary:string -> string
 val slack_owner_registration : review -> string option

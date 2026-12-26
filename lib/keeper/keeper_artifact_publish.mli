@@ -6,11 +6,19 @@ val handle :
 
     [args] gives the document as [content], or names a file of the workspace's
     store as [artifact], its sha256. Both together are refused, and so is a
-    file that is absent, not UTF-8 text or larger than a document may be. *)
+    file that is absent, empty, not UTF-8 text or larger than a document may
+    be. *)
 
 val names_stored_file : Yojson.Safe.t -> bool
 (** Whether [args] names a stored file. The answer quotes the document, and the
     store keeps no writer of a file. *)
+
+val shown :
+  base_path:string -> Yojson.Safe.t -> (Yojson.Safe.t, Tool_result.tool_failure_class * string) result
+(** [args] for whoever approves the publication. A sha256 tells them nothing of
+    the document, so the store's own reference to the file stands in its place:
+    how many bytes it has, how it begins and how it ends. A file that {!handle}
+    refuses is refused here, before anybody is asked. *)
 
 module For_testing : sig
   val handle_with_manifest :

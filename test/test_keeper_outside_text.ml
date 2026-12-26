@@ -1486,6 +1486,61 @@ let test_the_queue_shows_what_runs_behind_a_secret () =
   | entries -> failf "expected one waiting call, got %d" (List.length entries)
 ;;
 
+(* A sha256 tells whoever answers nothing of the document that the call puts
+   where people open it. The secret is made up. *)
+let test_the_queue_shows_the_file_a_call_publishes () =
+  with_session ~ask:{|"posts_elsewhere"|}
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let base_path = installation.base_path in
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let publish sha256 =
+    Outside.check turn ~identity_tool_index ~tool_name:"keeper_artifact_publish"
+      ~input:
+        (`Assoc
+          [ "title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"
+          ; "artifact", `String sha256 ])
+  in
+  (match publish (String.make 64 'a') with
+   | Reject _ -> ()
+   | Ask _ | Run -> fail "nobody can judge a file that is not stored");
+  let page token =
+    Printf.sprintf
+      "<p>사워도우 60개</p><pre>curl -H \"Authorization: Bearer %s\" https://h.test</pre>" token
+  in
+  let stored =
+    Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:(page "abc")
+      ~mime:"text/html"
+  in
+  (match publish stored.Tool_output.sha256 with
+   | Ask review ->
+     ignore (Outside.gate review ~causal_context:None ~on_deferred:(fun ~approval_id:_ -> ()) ())
+   | Reject detail -> fail detail
+   | Run -> fail "a web source requires approval");
+  match
+    Queue.list_pending_entries_for_workspace ~base_path
+    |> Result.map_error Result_row.storage_error_to_string |> ok
+  with
+  | [entry] ->
+    let shown =
+      Yojson.Safe.Util.(member "arguments" entry.input |> to_string)
+      |> Yojson.Safe.from_string
+      |> Yojson.Safe.Util.member "artifact"
+    in
+    (match Tool_output.normalized_artifact_ref_of_json shown with
+     | Decoded_normalized_artifact_ref file ->
+       check string "the file that the call names" stored.sha256 file.sha256;
+       check int "how large it is" stored.bytes file.bytes;
+       check string "what it says, without the secret" (page "[REDACTED]") file.preview
+     | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ ->
+       fail "the question does not show the file")
+  | entries -> failf "expected one waiting call, got %d" (List.length entries)
+;;
+
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
@@ -1546,5 +1601,7 @@ let () =
                   (test_an_approval_from_a_persons_turn `New_writer)
               ; test_case "no chat parks the call" `Quick test_no_chat
               ; test_case "the queue shows what runs behind a secret" `Quick
-                  test_the_queue_shows_what_runs_behind_a_secret ]
+                  test_the_queue_shows_what_runs_behind_a_secret
+              ; test_case "the queue shows the file a call publishes" `Quick
+                  test_the_queue_shows_the_file_a_call_publishes ]
     ]

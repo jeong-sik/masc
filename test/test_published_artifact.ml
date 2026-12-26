@@ -567,6 +567,7 @@ let test_a_stored_file_is_published () = with_base (fun base_path ->
     | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.failf "%s was published" reason in
   refused "a text beside a file" Tool_result.Policy_rejection [named; "content", `String page];
   refused "a picture" Tool_result.Policy_rejection [stored ~mime:"image/png" "\x89PNG\r\n\x1a\n"];
+  refused "a file of blank lines" Tool_result.Policy_rejection [stored ~mime:"text/html" "\n \n"];
   refused "a file that nobody stored" Tool_result.Workflow_rejection
     ["artifact", `String (String.make 64 'a')];
   let listing = S.list_latest ~base_path |> store_ok in

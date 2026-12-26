@@ -14,9 +14,11 @@ let stored_text ~base_path (file : Keeper_peer_artifact_ref.t) =
   match Systhread_host.run ~label:"artifact-publish-read" (fun () ->
       Tool_blob_store.fetch_bounded (Tool_blob_store.create ~base_path) ~sha256
         ~max_bytes:Tool_blob_store.max_served_bytes) with
-  | Ok (Some text) when String.is_valid_utf_8 text -> Ok text
-  | Ok (Some (_ : string)) ->
+  | Ok (Some text) when not (String.is_valid_utf_8 text) ->
     Error (Tool_result.Policy_rejection, "The stored file is not UTF-8 text.")
+  | Ok (Some text) when String.equal (String.trim text) "" ->
+    Error (Tool_result.Policy_rejection, "The stored file has no text.")
+  | Ok (Some text) -> Ok text
   | Ok None ->
     Error ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Absent
           , Printf.sprintf "No stored file has the sha256 %s." sha256 )
@@ -28,22 +30,42 @@ let stored_text ~base_path (file : Keeper_peer_artifact_ref.t) =
     Error ( Keeper_blob_lookup_failure.failure_class_of_blob_store_error error
           , Tool_blob_store.fetch_error_to_string error )
 
+let rejected message = Tool_result.Policy_rejection, message
+
+(* [stand_in] makes the field that takes the place of the stored file's name.
+   Arguments that name no file stay as they are. *)
+let in_place_of_the_file ~base_path (args : Yojson.Safe.t) stand_in =
+  match args with
+  | `Assoc fields ->
+    (match List.assoc_opt stored_file_key fields with
+     | None -> Ok args
+     | Some (_ : Yojson.Safe.t) when List.mem_assoc "content" fields ->
+       Error (rejected "Give the text as content or name a stored file as artifact, not both.")
+     | Some named ->
+       let* file = Keeper_peer_artifact_ref.of_json named |> Result.map_error rejected in
+       let* text = stored_text ~base_path file in
+       let* field = stand_in file text in
+       Ok (`Assoc (field :: List.remove_assoc stored_file_key fields)))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok args
+
 (* The text of a stored file stands in the request as its content, so one
    reader decides what a request may say. *)
-let request_of_args ~base_path (args : Yojson.Safe.t) =
-  let rejected message = Tool_result.Policy_rejection, message in
-  let* args = match args with
-    | `Assoc fields ->
-      (match List.assoc_opt stored_file_key fields with
-       | None -> Ok args
-       | Some (_ : Yojson.Safe.t) when List.mem_assoc "content" fields ->
-         Error (rejected "Give the text as content or name a stored file as artifact, not both.")
-       | Some named ->
-         let* file = Keeper_peer_artifact_ref.of_json named |> Result.map_error rejected in
-         let* text = stored_text ~base_path file in
-         Ok (`Assoc (("content", `String text) :: List.remove_assoc stored_file_key fields)))
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok args in
+let request_of_args ~base_path args =
+  let* args =
+    in_place_of_the_file ~base_path args (fun (_ : Keeper_peer_artifact_ref.t) text ->
+      Ok ("content", `String text)) in
   Published_artifact.request_of_json args |> Result.map_error rejected
+
+(* The store keeps no media type of a file. *)
+let stored_mime = "application/octet-stream"
+
+let shown ~base_path args =
+  in_place_of_the_file ~base_path args (fun file text ->
+    let* reference =
+      Tool_output.make_artifact_ref ~sha256:(file :> string) ~bytes:(String.length text)
+        ~preview:(Tool_blob_store.make_preview text) ~mime:stored_mime
+      |> Result.map_error (fun error -> rejected (Tool_output.make_error_to_string error)) in
+    Ok (stored_file_key, Tool_output.normalized_artifact_ref_to_json reference))
 
 let handle_with_manifest ~persist_manifest ~public_base ~base_path ~author ~args =
   let start_time = Tool_timing.start () in

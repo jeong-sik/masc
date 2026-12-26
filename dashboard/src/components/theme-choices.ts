@@ -3,6 +3,7 @@ import { COLOR_THEMES, PICTURE_THEMES, THEMES, isPictureTheme, type ColorTheme, 
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { focusNavigationControl, isUnmodifiedKeyDown, preventRepeatedEnter } from '../lib/keyboard'
+import { paletteKey, type LocalPalette } from '../lib/local-palettes'
 import { contrastHidesArtwork, updateUserPrefs, userPrefs } from '../lib/user-prefs'
 
 const ILLUSTRATED = ['dark', ...PICTURE_THEMES] as const
@@ -23,7 +24,7 @@ const THEME_SWATCH: Readonly<Record<Exclude<ColorTheme, 'dark'>, { readonly bg: 
 /** Between rows of different widths follow the closest centre, including after a resize. */
 function moveFocus(event: KeyboardEvent<HTMLDivElement>): void {
   const target = event.target
-  if (!(target instanceof HTMLButtonElement) || !isUnmodifiedKeyDown(event)) return
+  if (!(target instanceof HTMLButtonElement) || !target.hasAttribute('data-theme-option') || !isUnmodifiedKeyDown(event)) return
   const selector = 'button[data-theme-option]'
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
     focusNavigationControl(event, selector, 'horizontal')
@@ -68,30 +69,36 @@ interface ThemeChoicesProps {
 
 /** Moving focus visits the samples. Only activation changes the saved theme. */
 export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): ReactElement {
-  const current = userPrefs.value.theme
+  const { theme: current, palettes } = userPrefs.value
   const contrastNote = useId()
   const hidden = contrastHidesArtwork.value
-  const option = (theme: ThemePreset) => {
-    const selected = current === theme
+  const option = (theme: ThemePreset, palette?: LocalPalette) => {
+    const key = palette ? paletteKey(palette) : theme
+    const selected = current === key
     return html`
       <button
-        key=${theme}
+        key=${key}
         ref=${selected ? selectedRef : undefined}
         type="button"
         className="up-theme-swatch"
-        data-theme-option=${theme}
+        data-theme-option=${key}
         aria-pressed=${selected}
-        aria-describedby=${hidden && isPictureTheme(theme) ? contrastNote : undefined}
+        aria-describedby=${hidden && (palette || isPictureTheme(theme)) ? contrastNote : undefined}
         onKeyDown=${preventRepeatedEnter}
         onClick=${() => {
-          if (!selected) updateUserPrefs({ theme })
+          if (!selected) updateUserPrefs({ theme: key })
           onChoose?.()
         }}
       >
-        ${preview(theme)}
+        ${palette ? html`
+          <span className="up-swatch-preview" style=${{ backgroundColor: palette.panel }} aria-hidden="true">
+            <span className="up-swatch-bar" style=${{ backgroundColor: palette.text }} />
+            <span className="up-swatch-bar up-swatch-bar--short" style=${{ backgroundColor: palette.action }} />
+          </span>
+        ` : preview(theme)}
         <span className="up-swatch-label">
-          ${resolveCopy(THEMES[theme].name)}
-          ${theme === 'dark' && html`<span className="dl-default">${resolveCopy({ ko: '기본', en: 'Default' })}</span>`}
+          ${palette?.name ?? resolveCopy(THEMES[theme].name)}
+          ${!palette && theme === 'dark' && html`<span className="dl-default">${resolveCopy({ ko: '기본', en: 'Default' })}</span>`}
           ${selected && html`<span className="dl-check" aria-hidden="true">✓</span>`}
         </span>
       </button>
@@ -102,12 +109,15 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
       aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End" onKeyDown=${moveFocus}>
       ${hidden && html`
         <p id=${contrastNote} role="status" className="ap-muted">${resolveCopy({
-          ko: '지금은 대비 설정에 따라 밝기만 바뀝니다. 설정을 해제하면 고른 그림이 보입니다.',
-          en: 'Only the light or dark palette changes while contrast settings hide the artwork.',
+          ko: '대비 설정을 해제하면 선택한 그림과 팔레트가 다시 보입니다.',
+          en: 'Turn off high contrast to see your selected artwork and palette again.',
         })}</p>
       `}
-      <div className="dl-pictures">${ILLUSTRATED.map(option)}</div>
-      <div className="up-theme-grid">${OTHER_COLORS.map(option)}</div>
+      <div className="dl-pictures">${ILLUSTRATED.map(theme => option(theme))}</div>
+      <div className="up-theme-grid">${OTHER_COLORS.map(theme => option(theme))}</div>
+      ${palettes.length > 0 && html`
+        <div className="up-theme-grid dl-local-grid">${palettes.map(p => option(p.base, p))}</div>
+      `}
     </div>
   `
 }

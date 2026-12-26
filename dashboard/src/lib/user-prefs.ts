@@ -4,14 +4,17 @@
  * Covers Appearance (theme presets, accents, contrast, UI/chat/code scale,
  * density, chat layout/measure, reduce motion) and microphone capture settings.
  *
- * Uses `persistentSignal` with strict schema validation and clamping so
- * corrupt or partial `localStorage` payloads can never crash the dashboard.
+ * The preference record contains a theme key. The browser stores imported
+ * files separately so another tab can change preferences without losing them.
  */
 
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
-import { isPictureTheme, THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
+import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
-import { persistentSignal } from './persisted-ui-signal'
+import { applyLocalPalette, paletteKey, parseChoice, parsePalette, selectedChoice, type LocalPalette, type PaletteError, type ThemeChoice } from './local-palettes'
+import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteFile, type PaletteLibrary } from './palette-storage'
+import { readPersistedValue } from './persisted-ui-signal'
+import { ok, type Result } from './result'
 import { isRecord } from './type-guards'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
@@ -37,7 +40,7 @@ export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'lis
 
 export interface UserPrefs {
   // Appearance
-  readonly theme: ThemePreset
+  readonly theme: ThemeChoice
   readonly accent: AccentId
   readonly contrast: ContrastPref
   readonly language: LanguagePref
@@ -162,11 +165,10 @@ function pickLanguage(raw: unknown, fallback: LanguagePref): LanguagePref {
   return parseUiLang(raw) ?? fallback
 }
 
-export function sanitizeUserPrefs(raw: unknown): UserPrefs {
+export function sanitizeUserPrefs(raw: unknown, palettes: readonly LocalPalette[] = []): UserPrefs {
   if (!isRecord(raw)) return DEFAULT_USER_PREFS
-
   return {
-    theme: pickEnum(raw.theme, THEME_PRESETS, DEFAULT_USER_PREFS.theme),
+    theme: parseChoice(raw.theme, palettes, DEFAULT_USER_PREFS.theme),
     accent: pickEnum(raw.accent, ACCENT_IDS, DEFAULT_USER_PREFS.accent),
     contrast: pickEnum(raw.contrast, CONTRAST_PREFS, DEFAULT_USER_PREFS.contrast),
     language: pickLanguage(raw.language, DEFAULT_USER_PREFS.language),
@@ -206,20 +208,61 @@ export function sanitizeUserPrefs(raw: unknown): UserPrefs {
   }
 }
 
-const storedPrefs = persistentSignal<UserPrefs>({
-  key: USER_PREFS_STORAGE_KEY,
-  defaultValue: DEFAULT_USER_PREFS,
-  deserialize: (raw: string) => sanitizeUserPrefs(JSON.parse(raw)),
-})
+const library = signal<PaletteLibrary>({ palettes: [], unreadable: [] })
+const storageAvailable = signal(true)
+const prefsSaved = signal(true)
+export const userPrefsSaved: ReadonlySignal<boolean> = prefsSaved
+export const paletteStorageAvailable: ReadonlySignal<boolean> = storageAvailable
+export const unreadablePalettes = computed(() => library.value.unreadable)
 
-export const userPrefs: ReadonlySignal<UserPrefs> = storedPrefs
+function refreshLibrary(): void {
+  const loaded = readPaletteLibrary()
+  storageAvailable.value = loaded.ok
+  if (loaded.ok) library.value = loaded.value
+}
+
+function readPreferences(fallback: UserPrefs): UserPrefs {
+  try {
+    const raw = window.localStorage.getItem(USER_PREFS_STORAGE_KEY)
+    return readPersistedValue(raw, fallback, text => {
+      const prefs: unknown = JSON.parse(text)
+      // A preference write from a different tab may be visible before
+      // its storage event. Recover a just-installed choice before saving.
+      if (isRecord(prefs) && typeof prefs.theme === 'string' && prefs.theme.startsWith('palette:')
+          && !library.peek().palettes.some(p => paletteKey(p) === prefs.theme)) refreshLibrary()
+      return sanitizeUserPrefs(prefs, library.peek().palettes)
+    })
+  } catch {
+    return fallback
+  }
+}
+
+if (typeof window !== 'undefined') refreshLibrary()
+const storedPrefs = signal<UserPrefs>(typeof window === 'undefined'
+  ? DEFAULT_USER_PREFS
+  : readPreferences(DEFAULT_USER_PREFS))
+
+export const userPrefs = computed(() => ({ ...storedPrefs.value, palettes: library.value.palettes }))
+
+function receivePreferences(event: StorageEvent): void {
+  if (event.key !== null && event.key !== USER_PREFS_STORAGE_KEY && !isPaletteFile(event.key)) return
+  batch(() => {
+    const before = userPrefs.peek()
+    if (event.key !== USER_PREFS_STORAGE_KEY) refreshLibrary()
+    const latest = prefsSaved.peek() ? readPreferences(DEFAULT_USER_PREFS) : storedPrefs.peek()
+    // Apply another tab's writes in memory. Echoing the event back to
+    // storage would let a delayed notification overwrite a newer choice.
+    const theme = parseChoice(latest.theme, library.peek().palettes, selectedChoice(before).base)
+    storedPrefs.value = { ...latest, theme }
+  })
+}
 
 const systemLight = signal(false)
 const systemHighContrast = signal(false)
 const forcedColors = signal(false)
 
 export const concreteTheme = computed<ConcreteThemePreset>(() => {
-  const preset = userPrefs.value.theme
+  const preset = selectedChoice(userPrefs.value).base
   return preset === 'system' ? (systemLight.value ? 'light' : 'dark') : preset
 })
 
@@ -248,7 +291,10 @@ function applyDocumentPrefs(): void {
   else root.dataset.contrast = contrast
 
   root.dataset.themePreset = concreteTheme.value
-  if (isPictureTheme(prefs.theme) && !contrastHidesArtwork.value) root.dataset.dashboardLook = prefs.theme
+  const preset = concreteTheme.value
+  const hidden = contrastHidesArtwork.value
+  applyLocalPalette(root, hidden ? undefined : prefs.palettes.find(p => paletteKey(p) === prefs.theme))
+  if (isPictureTheme(preset) && !hidden) root.dataset.dashboardLook = preset
   else delete root.dataset.dashboardLook
   root.dataset.accent = prefs.accent
   root.dataset.lang = prefs.language
@@ -268,12 +314,62 @@ function applyDocumentPrefs(): void {
   root.style.setProperty('--chat-measure', CHAT_MEASURE_MAP[prefs.chatMeasure])
   root.style.setProperty('--ui-font-family', UI_FONT_MAP[prefs.uiFont])
   root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
+
+  // The installed app starts with the manifest's default. Once CSS is
+  // present the browser bar follows the same surface as the document.
+  const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (chrome) {
+    const surface = getComputedStyle(root).getPropertyValue('--bg-0').trim()
+    if (surface && surface !== chrome.content) chrome.content = surface
+  }
 }
 
 export function updateUserPrefs(patch: Partial<UserPrefs>): UserPrefs {
-  const next = sanitizeUserPrefs({ ...userPrefs.peek(), ...patch })
-  storedPrefs.value = next
+  const current = storedPrefs.peek()
+  const base = prefsSaved.peek() ? readPreferences(current) : current
+  const next = sanitizeUserPrefs({ ...base, ...patch }, library.peek().palettes)
+  let saved = false
+  try {
+    window.localStorage.setItem(USER_PREFS_STORAGE_KEY, JSON.stringify(next))
+    saved = true
+  } catch {
+    // Preferences remain usable when storage is unavailable.
+  }
+  batch(() => {
+    prefsSaved.value = saved
+    storedPrefs.value = next
+  })
   return next
+}
+
+export function installPalette(raw: unknown, select = true): Result<LocalPalette, PaletteError> {
+  const parsed = parsePalette(raw)
+  if (!parsed.ok) return parsed
+  const next = parsed.value
+  const saved = savePaletteFile(next)
+  if (!saved.ok) {
+    if (saved.error === 'duplicate') refreshLibrary()
+    return saved
+  }
+  batch(() => {
+    refreshLibrary()
+    if (select) updateUserPrefs({ theme: paletteKey(next) })
+  })
+  return ok(next)
+}
+
+export function removePalette(palette: PaletteFile): Result<void, PaletteError> {
+  const current = userPrefs.peek()
+  const removed = deletePaletteFile(palette)
+  if (!removed.ok) {
+    if (removed.error === 'changed') refreshLibrary()
+    return removed
+  }
+  batch(() => {
+    refreshLibrary()
+    if ('base' in palette && current.theme === paletteKey(palette)) updateUserPrefs({ theme: palette.base })
+  })
+  return removed
 }
 
 export function resetAppearancePrefs(): UserPrefs {
@@ -305,8 +401,7 @@ export function resetMicrophonePrefs(): UserPrefs {
 }
 
 export function resetUserPrefs(): UserPrefs {
-  storedPrefs.value = DEFAULT_USER_PREFS
-  return DEFAULT_USER_PREFS
+  return updateUserPrefs(DEFAULT_USER_PREFS)
 }
 
 export function cycleDensityPref(): DensityPref {
@@ -325,9 +420,11 @@ export function stepUiScale(delta: number): number {
 
 export function initUserPrefs(): () => void {
   if (typeof window === 'undefined') return () => {}
+  refreshLibrary()
+  window.addEventListener('storage', receivePreferences)
   const params = new URLSearchParams(window.location.search)
   const prefs = userPrefs.peek()
-  const theme = pickEnum(params.get('theme'), THEME_PRESETS, prefs.theme)
+  const theme = parseChoice(params.get('theme'), prefs.palettes, prefs.theme)
   const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, prefs.contrast)
   const language = pickLanguage(params.get('lang'), prefs.language)
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
@@ -351,6 +448,7 @@ export function initUserPrefs(): () => void {
   const disposeEffect = effect(applyDocumentPrefs)
   return () => {
     disposeEffect()
+    window.removeEventListener('storage', receivePreferences)
     for (const query of queries) query?.removeEventListener('change', syncDisplay)
   }
 }

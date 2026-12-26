@@ -76,6 +76,48 @@
   --pb-popover-shadow: 0 10px 28px oklch(0 0 0 / 0.14);
 }
 
+/* The cable legend, jack rings and SVG labels share the same four channels.
+   A change of accent must never turn a warning into a live connection. */
+:root:is([data-dashboard-look], [data-local-palette]) .pb-root {
+  --pb-orange: var(--err-fg);
+  --pb-blue: var(--info-fg);
+  --pb-ochre: var(--warn-fg);
+  --pb-green: var(--ok-fg);
+  --pb-closed: var(--fg-4);
+  --pb-chassis-bg: var(--bg-0);
+  --pb-surface: var(--bg-2);
+  --pb-surface-subtle: var(--bg-1);
+  --pb-surface-hover: var(--bg-3);
+  --pb-in-tint: color-mix(in oklch, var(--pb-blue) 6%, transparent);
+  --pb-out-tint: color-mix(in oklch, var(--pb-orange) 6%, transparent);
+  --pb-hairline: var(--line-1);
+  --pb-hairline-strong: var(--line-2);
+  --pb-ink: var(--fg-1);
+  --pb-ink-soft: var(--fg-2);
+  --pb-muted: var(--fg-3);
+  --pb-ring-idle: var(--line-3);
+  --pb-bore-idle: light-dark(var(--fg-1), var(--bg-0));
+  --pb-bead-fill: light-dark(var(--bg-1), var(--fg-1));
+  --pb-tag-bg: var(--bg-1);
+  --pb-popover-shadow: var(--look-shadow, var(--shadow-2));
+
+  --pb-primary: var(--cta-bg);
+  --pb-primary-hover: var(--cta-bg-hover);
+  --pb-primary-ink: var(--cta-fg);
+  --pb-danger-ink: var(--pb-chassis-bg);
+}
+
+/* Keep the space behind the wires free of illustrations. A card's edge and
+   shadow still belong to the drag target, arrival and pulse indicators. */
+:root[data-dashboard-look] :is(.pb-chassis, .pb-stage) {
+  background-image: var(--look-paper, none);
+  box-shadow: var(--look-shadow, none);
+}
+
+:root[data-dashboard-look] :is(.pb-strip-card:not(.pb-strip-card--empty), .pb-stage-card) {
+  background-image: var(--look-panel, none);
+}
+
 .pb-root .mono {
   font-family: var(--font-mono);
 }

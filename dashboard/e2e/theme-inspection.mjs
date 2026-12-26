@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 
+// Replacing a transition cancels its finished promise. Read the frame
+// after all current transitions on the sampled nodes have settled.
+export async function waitForColours(target) {
+  await target.evaluate(async subject => {
+    const nodes = subject instanceof Element ? [subject] : Object.values(subject)
+    const deadline = performance.now() + 10_000
+    do {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const transitioning = nodes.some(node => node.getAnimations().some(effect =>
+        effect instanceof CSSTransition && (effect.pending || effect.playState === 'running')))
+      if (!transitioning) return
+    } while (performance.now() < deadline)
+    throw new Error('CSS transitions did not settle on ' + nodes.map(node => node.tagName + '.' + node.className))
+  })
+}
+
 export async function inspect(page, mobile) {
+  await waitForColours(page.locator('.ap-topbar'))
   return page.evaluate(async small => {
     const root = document.documentElement
     const css = getComputedStyle(root)
@@ -9,12 +26,7 @@ export async function inspect(page, mobile) {
       if (!el) throw new Error('Missing ' + selector)
       return el
     }
-    // Reduced motion still gives every element a short CSS transition. Wait
-    // for the actual background change before sampling the resulting colour.
     const header = find('.ap-topbar')
-    await Promise.all(header.getAnimations()
-      .filter(effect => effect instanceof CSSTransition && effect.transitionProperty === 'background-color')
-      .map(effect => effect.finished))
     const parts = ['.ap-topbar', '.ap-main', small ? '.ap-mobile-bar' : '.ap-rail', '.dl-trigger']
     for (const selector of parts) {
       const el = find(selector)
@@ -91,17 +103,17 @@ export async function checkExtension(page, choose, pictures) {
     return { mount, card, panel, title, heading }
   })
   try {
-    const sample = () => extension.evaluate(async ({ card, panel, title, heading }) => {
-      await Promise.all([card, panel, title, heading].flatMap(el => el.getAnimations())
-        .filter(animation => animation instanceof CSSTransition)
-        .map(animation => animation.finished))
-      const read = (node, label) => {
-        const style = getComputedStyle(node)
-        return { fill: style.backgroundColor, texture: style.backgroundImage,
-          shadow: style.boxShadow, font: getComputedStyle(label).fontFamily }
-      }
-      return { shared: read(card, heading), custom: read(panel, title) }
-    })
+    const sample = async () => {
+      await waitForColours(extension)
+      return extension.evaluate(({ card, panel, title, heading }) => {
+        const read = (node, label) => {
+          const style = getComputedStyle(node)
+          return { fill: style.backgroundColor, texture: style.backgroundImage,
+            shadow: style.boxShadow, font: getComputedStyle(label).fontFamily }
+        }
+        return { shared: read(card, heading), custom: read(panel, title) }
+      })
+    }
     const before = await sample()
     assert.deepEqual(before.custom, before.shared)
     assert.notEqual(before.custom.texture, 'none')
@@ -125,9 +137,8 @@ export async function checkExtension(page, choose, pictures) {
 }
 
 export async function checkButton(button) {
-  const alpha = await button.evaluate(async el => {
-    await Promise.all(el.getAnimations().filter(animation => animation instanceof CSSTransition)
-      .map(animation => animation.finished))
+  await waitForColours(button)
+  const alpha = await button.evaluate(el => {
     const context = document.createElement('canvas').getContext('2d')
     context.fillStyle = getComputedStyle(el).backgroundColor
     context.fillRect(0, 0, 1, 1)

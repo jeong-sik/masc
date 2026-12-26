@@ -4,6 +4,7 @@
 import type { ReactElement, SyntheticEvent } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { ThemeChoices } from '../../components/theme-choices'
+import { PaletteFiles } from '../../components/palette-files'
 import { DENSITY_NAME } from '../../lib/appearance-names'
 import { html } from '../../lib/html'
 import {
@@ -110,6 +111,7 @@ export function AppearancePanel(): ReactElement {
       <div className="up-rows">
         <${PrefRow} name="테마" wide=${true}>
           <${ThemeChoices} />
+          <${PaletteFiles} />
         <//>
         <${PrefRow} name="강조색">
           <div className="up-accent-row" role="group" aria-label="강조색">

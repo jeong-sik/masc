@@ -16,7 +16,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 |---|---|---|---|
 | 대시보드 프리뷰 | 붙는다 | SVG로 합성된다 | 대시보드 테마를 따른다 |
 | 대시보드 「다운로드」 | 프리뷰와 같은 HTML을 받는다 | 합성된 SVG가 들어 있다 | 받을 때의 대시보드 테마 |
-| 공유 링크(`/shared/artifacts/…`) | 붙는다 | 합성하지 않아 표로 보인다 | `on` 선언 문서는 읽는 사람의 OS 설정, 그 밖은 라이트 |
+| 공유 링크(`/shared/artifacts/…`) | 붙는다 | 합성하지 않아 표로 보인다 | `on` 또는 `theme` 문서는 읽는 사람의 OS 설정, 그 밖은 라이트 |
 | 대시보드 「본문 복사」 | 붙지 않는다(원본) | — | — |
 
 공유 링크는 `<html data-masc-foundation="on">`(또는 `"theme"`)을 선언한 문서에만 테마 색을 입힌다. 이 속성은 문서의 첫 요소인 `<html>` 태그에 둔다. 선언이 없으면 글꼴과 `.masc-*` 부품만 받는다.
@@ -55,6 +55,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | `.masc-grid` | 반응형 카드 그리드 | `data-cols="2\|3\|4"` (좁은 화면 자동 축소) |
 | `.masc-split` | 2열 비교 레이아웃 (720px 이하 1열) | 전후 비교·대안 대조 |
 | `.masc-card` | 표면 카드 (`--bg-1` + `--line-1`) | 일반 섹션/비교 블록 |
+| `.masc-action` | `data-masc-surfaces`를 켠 문서의 버튼 색과 키보드 포커스 표시 | `<summary class="masc-action">` |
 | `.masc-kpi` | 핵심 지표 타일 | `.masc-kpi-label`, `.masc-kpi-value`, `.masc-kpi-delta[data-tone]` |
 | `.masc-badge` | 상태·분류 필 배지 | `data-tone="ok\|warn\|err\|info\|brass\|neutral"` |
 | `.masc-callout` | 결론·경고 박스. 톤은 옅은 바탕색과 테두리로 | `data-tone="ok\|warn\|err\|info\|brass"` |
@@ -64,6 +65,42 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임 | 가로 스크롤 안전·중앙 정렬 |
 | `.masc-code-block` | 제목 표시줄이 있는 코드·증명 블록 | `.masc-code-head` + `.masc-code-lang` + `<pre><code>` |
 | `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
+
+### 카드 질감과 버튼 색을 함께 쓰기
+
+첫 `<html>` 태그에 `data-masc-foundation="on"`과 `data-masc-surfaces`를 함께 쓴다.
+`"theme"`은 `"on"`과 같다. 어느 쪽이든 `data-masc-surfaces`는 값 없이 붙인다.
+기존 모양을 유지하려면 이 속성을 뺀다. `data-masc-surfaces="false"`도 켜진 상태다.
+
+```html
+<!doctype html>
+<html lang="ko" data-masc-foundation="on" data-masc-surfaces>
+  <head><meta charset="utf-8"><title>측정 기록</title></head>
+  <body>
+    <article class="masc-card">
+      <h1>첫 화면 열기</h1>
+      <details>
+        <summary class="masc-action">측정 조건 보기</summary>
+        <p>브라우저 캐시를 비우고 첫 화면을 열었다.</p>
+      </details>
+    </article>
+  </body>
+</html>
+```
+
+예시에서 내용을 펼치고 접는 동작은 `<details>`가 맡는다.
+미리보기와 다운로드에는 대시보드에서 고른 카드 질감과 그림자, 버튼 색이 들어간다.
+공유 링크의 기본 카드는 질감과 그림자가 없다. 버튼 색은 읽는 사람의 라이트·다크 설정을 따른다.
+
+직접 CSS를 쓸 때는 공유 링크에 없는 값도 고려한다.
+
+| 쓰는 곳 | 대시보드 변수 | 공유 링크의 기본값 |
+|---|---|---|
+| 카드 질감과 그림자 | `--look-panel`, `--look-shadow` | 둘 다 `none` |
+| 버튼 배경과 글자 | `--cta-bg`, `--cta-fg` | `--brass-1`, `--bg-0` |
+| 버튼에 마우스를 올릴 때와 키보드로 선택할 때 | `--cta-bg-hover`, `--focus` | `--brass-2`, `--brass-1` |
+
+버튼 배경은 `var(--cta-bg, var(--brass-1))`, 글자는 `var(--cta-fg, var(--bg-0))`으로 짝지어 쓴다.
 
 ### 켜고 끄기
 

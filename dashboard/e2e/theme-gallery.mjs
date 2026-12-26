@@ -7,9 +7,12 @@ import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
+import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
+import { checkCustomPalettes } from './theme-palette-check.mjs'
+import { checkRoutes } from './theme-routes.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
@@ -98,11 +101,19 @@ async function scenario(origin, mobile) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
-    reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul', serviceWorkers: 'block' })
+    reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   try {
+    // Playwright's serviceWorkers:block injects a navigator.serviceWorker
+    // read even into sandboxed srcdoc frames. Keep those opaque and stop
+    // workers at the script request in each fresh context instead.
+    context.on('serviceworker', () => errors.push('Unexpected service worker in theme preview'))
     await context.route('**/*', route => {
       const url = new URL(route.request().url())
-      return url.origin === origin ? route.continue() : route.abort()
+      if (url.origin !== origin || url.pathname === DASHBOARD_WORKER_URL) {
+        errors.push('Unexpected request outside the preview: ' + url.pathname)
+        return route.abort()
+      }
+      return route.continue()
     })
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(String(error)))
@@ -203,6 +214,8 @@ async function scenario(origin, mobile) {
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')
     }
+    await checkRoutes({ page, choose, size, directory, capture, errors })
+    await checkCustomPalettes(page, choose, size, capture)
     for (const theme of COLOR_THEMES) {
       await choose(theme)
       assert.equal((await inspect(page, mobile)).selected, null)
@@ -240,7 +253,8 @@ try {
       errors.push(error instanceof Error ? error.stack : String(error))
     }
   }
-  assert.deepEqual(errors, [])
+  assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
+    'Check the example responses and the browser scenarios')
 } finally {
   await browser?.close()
   fixtures.close()

@@ -355,7 +355,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
             ? null
             : html`<div className="dtable-absent">${accountsObs.kind === 'loading'
               ? resolveCopy({ ko: '불러오는 중…', en: 'Loading…' })
-              : integrationsObs.kind === 'value'
+              : integrationsObs.kind === 'value' && connectRows.some(row => row.refusal === null && row.ways.length > 0)
                 ? resolveCopy({ ko: '연결한 계정이 없습니다. 아래에서 연결하세요.', en: 'No account is connected. Connect one below.' })
                 : resolveCopy({ ko: '연결한 계정이 없습니다.', en: 'No account is connected.' })}</div>`)
           : filteredAccounts.length === 0

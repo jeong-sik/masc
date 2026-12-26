@@ -3,11 +3,15 @@
   .rack-list > [data-target-visible="true"] { display: none; }
 }
 .rack-list > [data-target-visible] { overflow-wrap: anywhere; }
+.rack-list > .wka-h h2, .la-overview h2, .la-row-form h2 {
+  font-family: var(--look-heading, inherit);
+}
 .la-views {
   display: grid;
   grid-template-columns: 1fr 1fr 2fr;
   gap: var(--sp-1);
   border: 1px solid var(--line-1);
+  background-image: var(--look-panel, none);
   padding: 3px;
   border-radius: var(--radius-lg);
 }
@@ -18,9 +22,38 @@
   word-break: keep-all;
 }
 .la-views .btn-ghost[aria-pressed="true"] { font-weight: 650; }
+:root:is([data-dashboard-look], [data-local-palette]) .la-views .btn-ghost[aria-pressed="true"] {
+  position: relative;
+  background-image: var(--look-active, none);
+}
+
+/* Animate only the rule beneath the selected view. Keep its label still. */
+:root:is([data-dashboard-look], [data-local-palette]) .la-views .btn-ghost[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto var(--sp-2) 0;
+  height: var(--sp-0);
+  border-radius: var(--radius-pill);
+  background: var(--look-rule, var(--brass-1));
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-dashboard-look]:not([data-reduce-motion="on"]) .la-views .btn-ghost[aria-pressed="true"]::after {
+    animation: var(--look-arrival, none) var(--t-slow) var(--ease-out);
+  }
+}
+
 .la-diagram-hint { margin: 0; font-size: var(--fs-12); line-height: 1.6; color: var(--fg-2); }
 .rack[data-view] .rack-group-h { flex-wrap: wrap; overflow-wrap: anywhere; }
 .rack[data-view="diagram"] .rack-cables { z-index: 0; }
+.rack[data-view="diagram"] .rack-group {
+  background-image: var(--look-paper, none);
+  box-shadow: var(--look-shadow, none);
+}
+.rack[data-view="diagram"] .rack-module {
+  background-image: var(--look-panel, none);
+}
 .rack[data-view="diagram"] .rack-row {
   padding-top: 20px;
   row-gap: 25px;
@@ -54,6 +87,9 @@
   border-color: color-mix(in oklch, var(--info-fg) 35%, var(--line-1));
   box-shadow: inset 3px 0 var(--info-fg);
   background: color-mix(in oklch, var(--info-fg) 8%, var(--bg-2));
+}
+.rack[data-view] .rack-module[aria-pressed="true"] {
+  background-image: var(--look-active, none);
 }
 .rack[data-view="list"] .rack-module:is(:focus-visible,[data-kbd-cursor]) {
   outline: 2px solid var(--info-fg);
@@ -118,6 +154,8 @@
   display: grid; gap: var(--sp-3); width: 100%; max-width: 520px; max-height: 90dvh; box-sizing: border-box;
   overflow: auto; overflow-wrap: anywhere; padding: var(--sp-4); border: 1px solid var(--line-2);
   border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 .la-row-form h2 { margin: 0; font-size: var(--fs-16); font-weight: 600; }
 .la-row-form p { margin: 0; color: var(--fg-2); }
@@ -141,10 +179,13 @@
 .la-detail > *, .la-body > * { min-width: 0; flex-shrink: 0; }
 .la-overview, .la-fold {
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-lg);
   color: var(--fg-1);
 }
+header.la-overview { background: var(--look-watermark, var(--bg-1)); }
 .la-overview {
   display: grid;
   grid-template-columns: minmax(0,1fr);
@@ -262,7 +303,7 @@
 }
 .la-more > summary:hover { color: var(--fg-1); }
 .la-more > :not(summary) { margin-block-start: var(--sp-2); }
-.la-more .la-fold { background: var(--bg-2); }
+.la-more .la-fold { background: var(--bg-2); box-shadow: none; }
 .la-more .la-fold > summary { padding: var(--sp-2) var(--sp-3); }
 .la-more .la-fold > summary b { font-size: var(--fs-13); }
 .la-more .la-fold > summary small { color: var(--fg-3); }

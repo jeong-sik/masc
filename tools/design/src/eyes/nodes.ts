@@ -31,7 +31,6 @@ export interface Placed {
   readonly behind: Pattern | undefined
   /** What a picture says it shows. */
   readonly shows: string | undefined
-  readonly goes: string | undefined
 }
 
 /** `MARK` is the attribute that holds the mark of an element. */
@@ -97,7 +96,7 @@ export function readNodes(MARK: string): Placed[] {
       x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
       words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: sizeOf(e), weight: Number(s.fontWeight),
       family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: inkOf(e), outlined: parseFloat(s.webkitTextStrokeWidth) > 0 ? hex(s.webkitTextStrokeColor) : undefined,
-      fill: isCut(s) ? undefined : hex(s.backgroundColor), behind: isCut(s) ? undefined : patternOf(s.backgroundImage), shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
+      fill: isCut(s) ? undefined : hex(s.backgroundColor), behind: isCut(s) ? undefined : patternOf(s.backgroundImage), shows: label?.trim() || undefined,
     }
     // A part whose markup begins with several elements is one thing on the page.
     const first = placed.get(mark)

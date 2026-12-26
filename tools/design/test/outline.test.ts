@@ -30,7 +30,7 @@ assert.ok(values.ok)
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, WORDS = 'Three times a day, every day'
 const PLAIN: Placed = {
   mark: 'e1', tag: 'p', within: undefined, x: 0, y: 0, w: 300, h: 20, words: WORDS, rows: 1, size: 16, weight: 400, family: 'Inter',
-  ink: '#2a1a10', outlined: undefined, fill: undefined, behind: undefined, shows: undefined, goes: undefined,
+  ink: '#2a1a10', outlined: undefined, fill: undefined, behind: undefined, shows: undefined,
 }
 const PAPER = { page: '#f3ead7', behind: undefined } as const
 /** How an element is told, up to its words. */

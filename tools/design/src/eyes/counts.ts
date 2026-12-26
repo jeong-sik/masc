@@ -24,9 +24,6 @@ export interface Counts {
   readonly motion: number
   /** The height of the page, in screens. */
   readonly screens: number
-  /** The size that most characters are set in, and the largest one. */
-  readonly body: number
-  readonly title: number
 }
 
 const middle = (list: readonly number[]): number | null => (list.length ? list.toSorted((a, b) => a - b)[list.length >> 1]! : null)
@@ -47,7 +44,6 @@ const isFrame = (b: Facts['boxes'][number]): boolean =>
 export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'boxes' | 'moves'>, palette: readonly Patch[], frame: Pick<Frame, 'height' | 'fixed'>): Counts {
   const lines = facts.lines.filter(l => l.chars > 1)
   const running = facts.blocks.filter(b => b.rows.length >= RUNNING_ROWS && !b.vertical && b.rows.reduce((n, r) => n + r.chars, 0) >= RUNNING_CHARS)
-  const sizes = heaviest(lines.map(l => [Math.round(l.size * 2) / 2, l.chars] as const))
 
   const hues: { at: number; weight: number }[] = []
   for (const { colour, share } of palette) {
@@ -68,7 +64,7 @@ export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'box
   const frames = facts.boxes.filter(isFrame)
   const corners = facts.boxes.filter(b => !(Math.abs(b.w - b.h) < 2 && b.radius >= b.w / 2 - 1)).map(b => b.radius)
   return {
-    sizes: sizes.map(([size]) => size).sort((a, b) => b - a),
+    sizes: [...new Set(lines.map(l => Math.round(l.size * 2) / 2))].sort((a, b) => b - a),
     weights: [...new Set(lines.map(l => l.weight))].sort((a, b) => a - b),
     faces: heaviest(lines.map(l => [l.family, l.chars] as const)).map(([family]) => family),
     hues: hues.sort((a, b) => b.weight - a.weight).map(h => Math.round(h.at)),
@@ -82,8 +78,6 @@ export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'box
     nest: Math.max(0, ...frames.map(b => b.depth + 1)),
     motion: Math.max(0, ...facts.moves),
     screens: Math.round((lengthOf(frame, facts.height) / frame.height) * 100) / 100,
-    body: sizes[0]?.[0] ?? 0,
-    title: Math.max(0, ...lines.map(l => l.size)),
   }
 }
 

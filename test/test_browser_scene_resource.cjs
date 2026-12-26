@@ -5,8 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const source = readFileSync(path.join(root, 'lib/browser_scene_script.ml'), 'utf8')
-  .split('let runtime = {js|')[1].split('|js}')[0];
+const source = readFileSync(path.join(root, 'assets/browser/scene.js'), 'utf8');
 const limit = 1024 * 1024;
 const rect = {x:0, y:0, width:10, height:10, right:10, bottom:10};
 

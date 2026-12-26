@@ -4,15 +4,12 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const [argumentsPath, outputPath] = process.argv.slice(2);
 const data = JSON.parse(fs.readFileSync(argumentsPath, 'utf8'));
-const script = name => fs.readFileSync(path.join(__dirname, '../lib/', name), 'utf8')
-  .split('let script = {js|')[1].split('|js}')[0];
+const script = name => fs.readFileSync(path.join(__dirname, '../assets/browser/', name), 'utf8');
 // Both production scripts are unchanged. Only the documented native transport
 // is a stand-in; these cases make no real browser/runtime claims.
-const nativeErrorSource = fs.readFileSync(path.join(__dirname, '../lib/browser_ego_workflow.ml'), 'utf8')
-  .split('let native_error_script = {js|')[1].split('|js}')[0];
 const pageEvents = require('./browser_ego_page_events_source.cjs')();
-const run = vm.runInNewContext(nativeErrorSource + '\n' + pageEvents + '\n' + script('browser_ego_raw_type.ml') + '\n('
-  + script('browser_ego_workflow.ml') + ')', {URL});
+const run = vm.runInNewContext(script('ego-native-error.js') + '\n' + pageEvents + '\n' + script('ego-type-window.js') + '\n('
+  + script('ego-workflow.js') + ')', {URL});
 const sentinel = 'PRIVATE_WORKFLOW_NATIVE_HEADER_SENTINEL';
 async function scenario(mode) {
   const calls = [], queues = new Map();

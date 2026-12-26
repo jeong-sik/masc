@@ -2660,6 +2660,8 @@
 (test
  (name test_verification_presentation)
  (modules test_verification_presentation)
+ (deps ../assets/verification/presentation_inspection.py
+       ../scripts/tests/test_presentation_inspection_parser.py)
  (libraries masc_test_deps))
 (include stanzas/test_verification_collaboration_evidence.inc)
 (include stanzas/test_verification_evidence_reads.inc)
@@ -4514,7 +4516,7 @@
  (alias runtest-test_browser_elements)
  (deps
   test_browser_elements.cjs
-  ../lib/browser_page_script.ml)
+  ../assets/browser/page-elements.js)
  (action (run node --test %{dep:test_browser_elements.cjs})))
 
 (alias

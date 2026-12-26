@@ -3,8 +3,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');
-const source=fs.readFileSync(path.join(__dirname,'../lib/browser_ego_workflow.ml'),'utf8').split('let script = {js|')[1].split('|js}')[0];
-const nativeErrorSource=fs.readFileSync(path.join(__dirname,'../lib/browser_ego_workflow.ml'),'utf8').split('let native_error_script = {js|')[1].split('|js}')[0];
+const source=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-workflow.js'),'utf8');
+const nativeErrorSource=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-native-error.js'),'utf8');
 const run=vm.runInNewContext(nativeErrorSource+'\n('+source+')');
 const start='https://fixture.test/opener',childUrl='https://fixture.test/child';
 function fixture({clickError,eventError,raw={},duplicate=false,dialog,watchError=false,receipt}={}) {

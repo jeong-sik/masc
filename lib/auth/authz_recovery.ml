@@ -87,7 +87,62 @@ let ended_by reading (record : R.t) =
      | Ok { Authz_state.high_water = Some change; state = _ } -> all_of change
      | Error (Authz_state.Admin_assignment (Authz_principal_state.Not_an_admin user_id)) ->
        all_of (revoke (Subject.Principal (Principal.Human user_id)))
-     | Ok { Authz_state.high_water = None; state = _ } | Error (_ : Authz_state.refusal) -> [])
+     | Ok { Authz_state.high_water = None; state = _ } -> []
+     | Error
+         (Before_bootstrap _
+         | Mode_event_unreadable _
+         | Mode _
+         | Invite_unreadable _
+         | Invite _
+         | Admission_unreadable _
+         | Admission _
+         | Revocation_pending _
+         | Admin_assignment_unreadable _
+         | Admin_assignment (Revoker_is_not_an_admin _ | Last_admin _)
+         | Admin_grant _
+         | Principal_unreadable _
+         | Principal_event _
+         | Author_inactive _
+         | Accounts_off _
+         | Kind_not_read _
+         | Admission_behind_log _
+         | Closes_without_reduction
+         | Closes_not_held _
+         | Cancel_unreadable _
+         | Canceller_is_not_an_admin _
+         | Cancel_not_held _
+         | Cancel_subject_differs _
+         | Canceller_owns_the_subject _
+         | Cancel_owner_unknown _
+         | Registration_unreadable _
+         | Registration _
+         | Session_unreadable _
+         | Session _
+         | Pat_unreadable _
+         | Pat _
+         | Service_credential_unreadable _
+         | Service_credential _
+         | Player_credential_unreadable _
+         | Player_credential _
+         | Provider_account_unreadable _
+         | Provider_account _
+         | Runtime_unreadable _
+         | Runtime _
+         | Runtime_grant_unreadable _
+         | Runtime_grant _
+         | Permission_revocation_unreadable _
+         | Permission_revocation _
+         | Keeper_unreadable _
+         | Keeper _
+         | Purge_unreadable _
+         | Purge _
+         | Permission_set_unreadable _
+         | Permission_set_attachment_unreadable _
+         | Permission_set _
+         | Slack_link_unreadable _
+         | Slack_link _
+         | Slack_guest_unreadable _
+         | Slack_guest _) -> [])
   | [] ->
     List.filter_map
       (fun aborted ->

@@ -208,7 +208,7 @@ it('shares a draft and one submission with the dialog even when the account chan
   const card = within(await view.findByTestId('lane-addon-ask'))
   fireEvent.input(card.getByRole('textbox'), { target: { value: '남은 작업' } })
   const host = render(html`<${StudyHost} />`)
-  fireEvent.click(await host.findByRole('button', { name: /이어 풀기|답하기/ }))
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
   const dialog = within(await host.findByRole('dialog'))
   expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('남은 작업')
   const send = (scope: typeof card) => scope.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })

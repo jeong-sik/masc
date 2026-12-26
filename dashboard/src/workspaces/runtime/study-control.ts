@@ -2,7 +2,9 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import { apiGet } from '../../core/transport'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { decodeStudyLanes, loadAddonAsks } from '../../api/addon-asks'
-import { html, lazy } from '../../lib/html'
+import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ShellPart } from '../../shell/shell-part'
 import { isRecord } from '../../lib/type-guards'
 import { configurationOf } from './addon-rack'
 import { StudyTotals } from './study-feedback'
@@ -13,9 +15,7 @@ import { readStudyRows, type StudyResults, type StudyTarget } from './study-resu
 import type { LaneAddonInstanceRow } from './types'
 import type { ActionResult } from './addons-tab'
 
-const ModelSetup = lazy(async () => ({
-  default: (await import('./study-models')).StudyModels,
-}))
+const ModelSetup = createPreloadableLazy(async () => (await import('./study-models')).StudyModels).Component
 
 export type StudyInstallation =
   | { readonly kind: 'unreadable'; readonly message: string }
@@ -178,8 +178,10 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
             <small>처음에는 모델을 연결해야 문제가 옵니다.</small>
           </div>
           ${connecting && html`
-            <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
-              <${ModelSetup} jobs=${jobs} />
+            <${ShellPart} name="출제·채점 모델" onFail=${() => showConnections(false)}>
+              <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
+                <${ModelSetup} jobs=${jobs} />
+              <//>
             <//>`}
         `}
       <${StudyTotals} data=${results} />

@@ -1,14 +1,14 @@
 import { Suspense, useEffect } from 'react'
 import { addonAsks, addonAskKey, loadAddonAsks, watchAddonAsks } from '../api/addon-asks'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/auth'
-import { html, lazy } from '../lib/html'
+import { html } from '../lib/html'
+import { createPreloadableLazy } from '../lib/lazy-component'
+import { ShellPart } from './shell-part'
 import { inboxItemPath, ROUTE } from '../routes/paths'
-import { deferQuestion, deferredAsks, lastStudy, openFeedback, openQuestion, progressOf, studyWindow } from '../workspaces/runtime/study-session'
+import { closeStudy, deferQuestion, deferredAsks, lastStudy, openFeedback, openQuestion, progressOf, studyButton, studyWindow } from '../workspaces/runtime/study-session'
 import '../workspaces/runtime/study.css'
 
-const Dialog = lazy(async () => ({
-  default: (await import('../workspaces/runtime/study-dialog')).StudyDialog,
-}))
+const Dialog = createPreloadableLazy(async () => (await import('../workspaces/runtime/study-dialog')).StudyDialog).Component
 
 /** A notice never takes focus or switches the active workspace. Opening
  *  the dialog is a separate, deliberate click, even on a small screen. */
@@ -36,8 +36,8 @@ export function StudyHost() {
         </span>
         ${open.length > 1 && html`<a href=${`#${inboxItemPath('addon_ask', addonAskKey(ask))}`}>전체 ${open.length}</a>`}
         <button type="button" className="btn-ghost" onClick=${() => deferQuestion(ask)}>나중에</button>
-        <button type="button" className="btn-primary" disabled=${!fresh} onClick=${() => openQuestion(ask)}>
-          ${progressOf(ask).draft.size > 0 ? '이어 풀기' : ask.study ? '바로 풀기' : '답하기'}
+        <button type="button" className="btn-primary" disabled=${!fresh || progressOf(ask).sending} onClick=${() => openQuestion(ask)}>
+          ${studyButton(ask)}
         </button>
       </div>
     ` : last && html`
@@ -48,8 +48,10 @@ export function StudyHost() {
       </div>
     `}
     ${studyWindow.value && html`
-      <${Suspense} fallback=${html`<a className="study-bar" href=${`#${ROUTE.workInbox}`}>질문 읽는 중… 질문 목록 열기</a>`}>
-        <${Dialog} />
+      <${ShellPart} name="Add-on 질문과 풀이" onFail=${closeStudy}>
+        <${Suspense} fallback=${html`<a className="study-bar" href=${`#${ROUTE.workInbox}`}>질문 읽는 중… 질문 목록 열기</a>`}>
+          <${Dialog} />
+        <//>
       <//>
     `}
   `

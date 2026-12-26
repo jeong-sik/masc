@@ -1,6 +1,7 @@
 import { batch, signal } from '@preact/signals-react'
 import { addonAsks, addonAskKey, findStudyAddress, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
-import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { holdUnsaved } from '../../core/unsaved'
 import { pushShellToast } from '../../shell/shell-state'
 import { answersOf, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from '../work/ask-answer'
 import type { LaneAddonAskRow, StudyAddress } from './types'
@@ -22,12 +23,29 @@ export const studyWindow = signal<StudyWindow | null>(null)
 export const lastStudy = signal<StudyTarget | null>(null)
 export const deferredAsks = signal<ReadonlySet<string>>(new Set())
 
-// Only the package log survives a switch of accounts or workspaces.
-sessionEpoch.subscribe(() => {
-  progress.value = new Map()
-  studyWindow.value = null
-  lastStudy.value = null
-  deferredAsks.value = new Set()
+function hasDraft(draft: AskDraft): boolean {
+  return [...draft.values()].some(answer => answer.isSkipped || answer.choiceIds.length > 0 || answer.text.trim() !== '')
+}
+
+export function studyButton(ask: LaneAddonAskRow): string {
+  const { draft, sending } = progressOf(ask)
+  if (sending) return '기록 중…'
+  if (ask.study) return hasDraft(draft) ? '이어 풀기' : '바로 풀기'
+  return hasDraft(draft) ? '이어 답하기' : '답하기'
+}
+
+holdUnsaved({
+  isHeld: () => {
+    const read = addonAsks.peek()
+    const open = read.kind === 'value' && !read.stale ? new Set(read.data.asks.map(addonAskKey)) : null
+    return [...progress.peek()].some(([key, { draft }]) => (open === null || open.has(key)) && hasDraft(draft))
+  },
+  forget: () => {
+    progress.value = new Map()
+    studyWindow.value = null
+    lastStudy.value = null
+    deferredAsks.value = new Set()
+  },
 })
 
 export function openQuestion(ask: LaneAddonAskRow) {
@@ -158,6 +176,7 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
     onRecorded?.(notice)
     if (notice !== null) pushShellToast(notice, 'error')
     if (current.study) {
+      if (notice === null && !viewing(current)) pushShellToast('답을 기록했습니다.', 'success')
       showRecorded(current, current.study)
     } else {
       if (viewing(ask)) closeStudy()

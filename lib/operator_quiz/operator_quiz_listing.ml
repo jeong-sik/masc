@@ -38,26 +38,26 @@ let pending_id = function
   | Pending_grade (_, requested) -> requested.request_id
   | Open_ask (_, ask_id) -> ask_id
 
-let resolve ?scopes store sessions entry =
+let resolve ~scopes store sessions entry =
   (* The operator can still answer a question that was already posed.
      A grade it needs will have to pass its own grant check before leaving
      the worker. An unbound worker exposes no retained request. *)
-  let* present = match scopes, entry with
-    | Some [], _ -> Error (`Invalid_binding "the worker has not observed the record grants")
-    | Some active, Pending_grade (session, _) ->
-      (* A withheld grade stays pending and the question reports grants_changed. *)
-      Ok (Operator_quiz_parts.Study.covers active session.study)
-    | Some active, (Next_read session | Pending_author (session, _))
-      when not (Operator_quiz_parts.Study.covers active session.study) ->
-      Error (`Invalid_binding ("the original record grants are not active for " ^ session.session_id))
-    | Some _, (Next_read _ | Pending_author _ | Open_ask _) | None, _ -> Ok true in
-  if not present then Ok None else match entry with
+  let* () = match scopes with
+    | [] -> Error (`Invalid_binding "the worker has not observed the record grants")
+    | _ :: _ -> Ok () in
+  match entry with
+  | (Next_read session | Pending_author (session, _))
+    when not (Operator_quiz_parts.Study.covers scopes session.study) ->
+    Error (`Invalid_binding ("the original record grants are not active for " ^ session.session_id))
   | Next_read session ->
     let* next = Store.next_read store session sessions in
     Ok (Option.map (fun request -> Read { session; request }) next)
   | Pending_author (session, requested) ->
     let* body = Store.read_author store requested in
     Ok (Some (Author { session; request_id = requested.request_id; body }))
+  | Pending_grade (session, _) when not (Operator_quiz_parts.Study.covers scopes session.study) ->
+    (* A withheld grade stays pending and the question reports grants_changed. *)
+    Ok None
   | Pending_grade (_, requested) ->
     let* retained = Store.load_grade store requested in
     let* body = Store.verified_body retained in
@@ -80,13 +80,13 @@ let pending sessions =
         Option.to_list (Option.map (fun ask_id -> Open_ask (session, ask_id)) (Session.ask_id session)))
     (Course.in_order wanted sessions)
 
-let find ?scopes store sessions ~request_id =
+let find ~scopes store sessions ~request_id =
   let requests = pending sessions in
   match List.find_opt (fun entry -> String.equal request_id (pending_id entry)) requests with
   | None -> Ok None
-  | Some entry -> resolve ?scopes store sessions entry
+  | Some entry -> resolve ~scopes store sessions entry
 
-let listed ?scopes store sessions =
+let listed ~scopes store sessions =
   let requests = pending sessions in
   let rec collect available first_error = function
     | [] ->
@@ -94,7 +94,7 @@ let listed ?scopes store sessions =
        | [], Some error -> Error error
        | [], None | _ :: _, _ -> Ok (List.rev available))
     | entry :: rest ->
-      match resolve ?scopes store sessions entry with
+      match resolve ~scopes store sessions entry with
       | Ok None -> collect available first_error rest
       | Ok (Some request) -> collect (request :: available) first_error rest
       | Error error ->
@@ -102,7 +102,7 @@ let listed ?scopes store sessions =
         collect available first_error rest in
   collect [] None requests
 
-let listing ?scopes store =
+let listing ~scopes store =
   let* sessions = Store.sessions store in
-  let* listed = listed ?scopes store sessions in
+  let* listed = listed ~scopes store sessions in
   Ok (List.map to_json listed)

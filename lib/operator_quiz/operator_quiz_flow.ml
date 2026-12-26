@@ -179,10 +179,10 @@ let deliver_ask store (session : Session.t) ~ask_id fields status =
         | Some _ | None -> Ok []) session.posed in
     Store.append store (Event.Answer_received received :: List.concat grades)
 
-let deliver ?scopes store ~request_id result =
+let deliver ~scopes store ~request_id result =
   let* fields, status = Results.status result in
   let* sessions = sessions store in
-  let* found = Listing.find ?scopes store sessions ~request_id in
+  let* found = Listing.find ~scopes store sessions ~request_id in
   match found with
   | None -> Ok false
   | Some found ->

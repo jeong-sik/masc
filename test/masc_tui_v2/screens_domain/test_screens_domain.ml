@@ -903,17 +903,6 @@ let make_rich_model ~lang ~cols ~rows =
             tool_ms = 9_100.0;
           };
         ];
-      fleet =
-        {
-          turns_total = 690;
-          calls_per_turn = 5.1;
-          tool_s_per_turn = 1.4;
-          output_tokens_per_turn = 2637.0;
-          input_tokens_per_turn = 10144.0;
-          cost_usd_per_turn = 0.12;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.known ~observed_at:now_mono 95.7;
-        };
       velocity;
     }
   in
@@ -2293,17 +2282,6 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       generated_at_unix = now_unix;
       days_covered = 22;
       keepers = eff_rows;
-      fleet =
-        {
-          turns_total = 4200;
-          calls_per_turn = 2.4;
-          tool_s_per_turn = 1.2;
-          output_tokens_per_turn = 120.0;
-          input_tokens_per_turn = 2100.0;
-          cost_usd_per_turn = 0.16;
-          cost_complete = true;
-          fleet_cache_hit_pct = Observed.unreported;
-        };
       velocity = [];
     }
   in

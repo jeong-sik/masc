@@ -121,25 +121,9 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let inf = model.infra in
-  let zoomed = Model.is_zoomed_active model in
-  let left_rect, right_rect =
-    if zoomed then (Rect.empty, rect)
-    else
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.42 model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.46 bp rect
-  in
-  let repos_rect, changes_rect =
-    match
-      Layout.split_v_bp bp left_rect [ Layout.Ratio 0.50; Layout.Flex 1 ]
-    with
-    | [ a; b ] -> (a, b)
-    | _ -> (left_rect, Rect.empty)
-  in
+  let panes = Infra_panes.repos ~bp rect model in
   let repos_inner =
-    Card.draw ~cache grid ~rect:repos_rect ~theme
+    Card.draw ~cache grid ~rect:panes.repositories ~theme
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[n] 추가" ~en:"[n] Add"))
          (Say.resolve lang (Say.make ~ko:"등록된 Git 저장소" ~en:"Registered Repos")))
@@ -252,7 +236,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let ch_focused = changes <> [] && Pane_focus.pane_focused model 1 in
   let ch_inner =
-    Card.draw ~cache grid ~rect:changes_rect ~theme
+    Card.draw ~cache grid ~rect:panes.changes ~theme
       (H.card_spec ?subtitle:gap_note ~focused:ch_focused
          (Format_val.title_with_count
             (Say.resolve lang (Say.make ~ko:"Keeper 파일 변경" ~en:"Keeper File Changes"))
@@ -330,7 +314,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let diff_pane_idx = if changes <> [] then 2 else 1 in
   let diff_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
+    Card.draw ~cache grid ~rect:panes.change ~theme
       (H.card_spec ?subtitle:diff_subtitle
          ~focused:(Pane_focus.detail_pane_focused ~detail_index:diff_pane_idx model)
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[o] URL 열기" ~en:"[o] Open URL"))

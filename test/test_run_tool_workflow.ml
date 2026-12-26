@@ -6,6 +6,7 @@ let with_workspace_env ?(memory = false) f =
   Unix.mkdir path 0o700;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () ->
     Eio_main.run @@ fun env ->
+    Masc_test_deps.init_eio_clock env;
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let config = Masc.Workspace.default_config path in
     let config =

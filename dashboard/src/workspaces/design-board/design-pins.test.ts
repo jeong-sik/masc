@@ -1,14 +1,155 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { openLine } from './design-line'
+import { ok } from '../../lib/result'
+import type { DesignPage, Pin, Word } from './design-answers'
+import { openLine, type Post } from './design-line'
 import { openPins } from './design-pins'
 import { openStore } from './design-store'
 
 const remark = { draft: 1, frame: '390', x: 10, y: 20, say: '빼 주세요' }
+const kept = { ...remark, id: 3, at: 1 }
+const bakery = 'bakery'
+
+function page(pins: readonly Pin[] = []) {
+  const result: DesignPage = {
+    design: bakery, brief: '', lang: 'ko', frames: [remark.frame], owner: 'oven',
+    readers: [], drafts: [], rounds: [], pins, releases: [],
+  }
+  return ok({ status: 'confirmed', result })
+}
+
+function tab(post: Post) {
+  const line = openLine(post)
+  return openPins('studio', line, openStore(line))
+}
+
+async function offlineTab(...words: Word[]) {
+  const first = tab(async () => null)
+  for (const word of words) first.leave(bakery, word)
+  await vi.waitFor(() => expect(first.of(bakery).map(({ way }) => way.kind)).toEqual(words.map(() => 'lost')))
+  return first
+}
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   localStorage.clear()
   vi.useRealTimers()
+})
+
+it.each([
+  { answer: 'an empty design', pins: [] },
+  { answer: 'the same word already on the server', pins: [kept] },
+])('respects a withdrawal in the other tab while reading $answer', async ({ pins }) => {
+  const first = await offlineTab(remark)
+  const [pending] = first.of(bakery)
+  if (!pending) throw new Error('The first tab has no pending word')
+  const calls: unknown[] = []
+  const second = tab(async ({ kind }) => {
+    calls.push(kind)
+    if (kind !== 'design') return null
+    await first.takeBack(bakery, pending)
+    return page(pins)
+  })
+  expect(second.of(bakery)).toMatchObject([{ ...remark, key: pending.key, way: { kind: 'lost' } }])
+  second.sendAll()
+
+  await vi.waitFor(() => expect(second.of(bakery).map(({ way }) => way))
+    .toEqual(pins.map(pin => ({ kind: 'kept', pin }))))
+  expect(calls).toEqual(['design'])
+})
+
+it('checks each word when its turn comes, even after the studio answered the read', async () => {
+  const first = await offlineTab(remark, { ...remark, say: '더 크게' })
+  let finish!: () => void
+  const held = new Promise<void>(resolve => { finish = resolve })
+  const sent: unknown[] = []
+  const second = tab(async ({ kind, say }) => {
+    if (kind === 'design') return page()
+    sent.push(say)
+    await held
+    return null
+  })
+  const [ahead, behind] = second.of(bakery)
+  if (!ahead || !behind) throw new Error('Both words should be waiting')
+  try {
+    await second.send(bakery)
+    await vi.waitFor(() => expect(sent).toEqual([ahead.say]))
+    await first.takeBack(bakery, behind)
+  } finally {
+    finish()
+  }
+
+  await vi.waitFor(() => expect(second.of(bakery).map(word => word.say)).toEqual([ahead.say]))
+  expect(sent).toEqual([ahead.say])
+  expect(tab(async () => null).of(bakery).map(word => word.say)).toEqual([ahead.say])
+})
+
+it('retries a word kept only in this tab when the browser cannot store it', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full') } })
+  const sent: unknown[] = []
+  const here = tab(async action => {
+    if (action.kind === 'design') return page()
+    sent.push(action)
+    return sent.length === 1 ? null : ok({ status: 'confirmed', result: kept })
+  })
+  here.leave(bakery, remark)
+  await vi.waitFor(() => expect(here.of(bakery)[0]?.way.kind).toBe('lost'))
+  await here.send(bakery)
+
+  await vi.waitFor(() => expect(here.of(bakery)[0]?.way).toEqual({ kind: 'kept', pin: kept }))
+  const request = { kind: 'pin', design: bakery, ...remark }
+  expect(sent).toEqual([request, request])
+})
+
+it('keeps a saved word for a later retry while it cannot check for a withdrawal', async () => {
+  await offlineTab(remark)
+  const calls: unknown[] = []
+  const here = tab(async ({ kind }) => {
+    calls.push(kind)
+    return kind === 'design' ? page() : ok({ status: 'confirmed', result: kept })
+  })
+  expect(here.of(bakery)).toMatchObject([remark])
+  vi.stubGlobal('localStorage', { getItem: () => { throw new Error('temporarily unavailable') } })
+  await here.send(bakery)
+  await vi.waitFor(() => expect(here.of(bakery)[0]?.way.kind).toBe('lost'))
+  expect(calls).toEqual(['design'])
+
+  vi.unstubAllGlobals()
+  await here.send(bakery)
+  await vi.waitFor(() => expect(here.of(bakery)[0]?.way).toEqual({ kind: 'kept', pin: kept }))
+  expect(calls).toEqual(['design', 'design', 'pin'])
+})
+
+it('withdraws a matching copy saved by another tab after the server pin was shown', async () => {
+  const calls: unknown[] = []
+  const line = openLine(async action => {
+    if (action.kind === 'design') return page([kept])
+    calls.push(action)
+    return ok({ status: 'confirmed', result: null })
+  })
+  const store = openStore(line)
+  const here = openPins('studio', line, store)
+  await store.readDesign(bakery)
+  const [shown] = here.of(bakery)
+  if (shown?.way.kind !== 'kept') throw new Error('Expected a server pin')
+  await offlineTab(remark)
+  expect(await here.takeBack(bakery, shown)).toBeNull()
+  expect(calls).toEqual([{ kind: 'unpin', design: bakery, id: kept.id }])
+  expect(here.of(bakery)).toEqual([])
+  expect(tab(async () => null).of(bakery)).toEqual([])
+})
+
+it('keeps a withdrawal retryable when the browser refuses to remove the saved word', async () => {
+  const here = await offlineTab(remark)
+  const [pending] = here.of(bakery)
+  if (!pending) throw new Error('Missing pending pin')
+  vi.stubGlobal('localStorage', { removeItem: () => { throw new Error('storage denied') } })
+  expect(await here.takeBack(bakery, pending)).not.toBeNull()
+  expect(here.of(bakery)).toMatchObject([{ ...remark, way: { kind: 'refused' } }])
+  vi.unstubAllGlobals()
+  expect(tab(async () => null).of(bakery)).toMatchObject([remark])
+  expect(await here.takeBack(bakery, pending)).toBeNull()
+  expect(tab(async () => null).of(bakery)).toEqual([])
 })
 
 it('keeps the other tab’s unsent word when saving and removing a word', async () => {

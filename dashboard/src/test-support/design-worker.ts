@@ -11,6 +11,7 @@ export interface KeptDesign {
   rounds: readonly Round[]
   pins?: readonly Pin[]
   releases?: readonly Release[]
+  readers?: readonly string[]
 }
 
 export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
@@ -134,7 +135,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
           designs: designs.map(cardOf),
         }
       case 'design':
-        return { pins: [], releases: [], ...designOf(action.design), lang: 'ko', readers: [] }
+        return { pins: [], releases: [], readers: [], ...designOf(action.design), lang: 'ko' }
       case 'pin': {
         const one = designOf(action.design)
         const { draft, frame, x, y, say } = action as unknown as Pin
@@ -148,6 +149,13 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         const one = designOf(action.design)
         one.pins = one.pins?.filter(({ id }) => id !== action.id)
         return {}
+      }
+      case 'reader': {
+        const one = designOf(action.design)
+        const { keeper, enabled } = action as { readonly keeper: string; readonly enabled: boolean }
+        const others = (one.readers ?? []).filter(name => name !== keeper)
+        one.readers = enabled ? [...others, keeper] : others
+        return { readers: one.readers }
       }
       case 'picture': {
         const file = files.get(String(action.sha))

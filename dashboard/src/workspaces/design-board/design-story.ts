@@ -1,17 +1,20 @@
 /** 「내력」: how a design came to be, the newest first. */
 
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { designBoardPath, designDraftLink, designQuestionLink } from '../../routes/paths'
+import { formatBytes } from '../settings/settings-number-format'
 import type { Draft, Facet, Release, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
 import { FACET_NAMES, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear, useTable } from './design-leaf'
 import { sayingOf } from './design-marks'
+import type { Shelf } from './design-pictures'
 import { glassOf } from './design-pinning'
+import { DesignReaders } from './design-readers'
 import { troubleIn, type Design } from './design-store'
 
 /** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
@@ -107,14 +110,44 @@ function Asked({ board: { installationId, shelf, counter }, round }: { board: Bo
     </li>`
 }
 
+/** Fetches a release when it is asked for, and saves it as soon as it is here. */
+function Download({ shelf, tar, name }: { shelf: Shelf; tar: string; name: string }) {
+  const [tries, setTries] = useState(0)
+  const link = useRef<HTMLAnchorElement>(null)
+  const file = shelf.picture(tar).value
+  const here = file.kind === 'here'
+  useEffect(() => {
+    if (tries === 0) return
+    const drop = shelf.want([tar])
+    shelf.retry()
+    return drop
+  }, [shelf, tar, tries])
+  useEffect(() => {
+    if (tries === 0 || !here) return
+    // The button that asked for it is gone, and the focus with it.
+    if (document.activeElement === document.body) link.current?.focus({ preventScroll: true })
+    link.current?.click()
+  }, [tries, here])
+
+  if (here) return html`<a ref=${link} className="db-key" href=${file.url} download=${name}>내려받기</a>`
+  const coming = tries > 0 && file.kind === 'coming'
+  return html`
+    ${file.kind === 'failed' && html`<p role="alert">${file.say}</p>`}
+    <button type="button" className="db-key" aria-disabled=${coming} onClick=${() => { if (!coming) setTries(tries + 1) }}>
+      ${coming ? `내려받는 중 ${Math.floor(file.share * 100)}%` : '내려받기'}
+    </button>`
+}
+
 /** It says who chose the draft by the time it went out, and stays so. */
-function Out({ release: { version, draft, chosen, who, at } }: { release: Release }) {
+function Out({ shelf, design, release }: { shelf: Shelf; design: string; release: Release }) {
+  const { version, draft, chosen, who, at, tar, bytes } = release
   return html`
     <li className="db-across">
       <div className="db-swing">
         <h2>${version}</h2>
         <p>시안 ${draft} · ${chosen === null ? '고른 사람 없음' : `고른 사람 ${chosen.who}, ${formatRelativeTime(chosen.at)}`}</p>
-        <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄</p>
+        <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
+        <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
       </div>
     </li>`
 }
@@ -140,7 +173,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
         </a>
         <h1>${name}</h1>
       </header>
-      ${design !== undefined && html`<p>${design.brief}</p>`}
+      ${design !== undefined && html`<p>${design.brief}</p><${DesignReaders} board=${board} design=${design} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
@@ -149,7 +182,7 @@ export function DesignStory({ board, design: name }: { board: Board; design: str
           switch (event.kind) {
             case 'draft': return html`<${Drawn} key=${`draft-${event.draft.n}`} board=${board} design=${design} draft=${event.draft} />`
             case 'round': return html`<${Asked} key=${`round-${event.round.round}`} board=${board} round=${event.round} />`
-            case 'release': return html`<${Out} key=${`release-${event.release.version}`} release=${event.release} />`
+            case 'release': return html`<${Out} key=${`release-${event.release.version}`} shelf=${shelf} design=${name} release=${event.release} />`
           }
         })}
       </ol>

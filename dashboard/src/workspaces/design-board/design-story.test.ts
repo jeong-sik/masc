@@ -1,13 +1,14 @@
 // The story of a design shows what the studio keeps of it, as it was at the time.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
+import { aDraft, aRound, designStudio, sha256, type Between, type KeptDesign, type KeptFile } from '../../test-support/design-worker'
+import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
@@ -22,6 +23,8 @@ let board: string
 let count = 0
 let bread: KeptDesign
 let between: Between
+const files = new Map<string, KeptFile>()
+const keepers = [{ name: 'bakery' }, { name: 'flour' }, { name: 'minas-own', ownership: { kind: 'person', owner_account_id: 'acct-mina' } }]
 
 beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
@@ -31,11 +34,13 @@ beforeEach(() => {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
     drafts: [aDraft(2, shot(2), { from: 1, at: START + 60 }), aDraft(1, shot(1), { at: START })], rounds: [],
   }
-  const studio = designStudio({ designs: [bread], installation: board, between: (path, body) => between(path, body) })
+  const studio = designStudio({ designs: [bread], files, installation: board, piece: 40, between: (path, body) => between(path, body) })
   const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    return isLaneAddonsRelayUrl(url) ? reply(studio.addons()) : await studio.fetch(url, init) ?? reply({})
+    if (isLaneAddonsRelayUrl(url)) return reply(studio.addons())
+    if (isKeepersRosterGqlUrl(url, init)) return reply(makeKeepersRosterGqlEnvelope({ keepers }))
+    return await studio.fetch(url, init) ?? reply({})
   }) as typeof fetch
   authSession.value = makeSignedInSession()
 })
@@ -135,4 +140,34 @@ it('takes to the next draft only the words that the studio has', async () => {
   await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
   expect(screen.queryByRole('button', { name: /^앞 시안에 남긴 말: 빼 주세요/ })).toBeNull()
   expect(screen.getByRole('button', { name: '남긴 말: 빼 주세요' }).dataset.way).toBe('refused')
+})
+
+it('saves a release under its name when all of its bytes are here', async () => {
+  const bytes = Uint8Array.from({ length: 100 }, (_, index) => index)
+  const tar = await sha256(bytes)
+  files.set(tar, { type: 'application/x-tar', bytes })
+  bread.releases = [{ version: '1.0.0', draft: 2, kind: 'first', at: START + 90, who: 'bakery', chosen: null, tar, bytes: bytes.length }]
+  const kept: Blob[] = []
+  const saved: string[] = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((file) => { kept.push(file as Blob); return 'blob:release' })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download) })
+  await openStory()
+  fireEvent.click(screen.getByRole('button', { name: '내려받기' }))
+
+  await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
+  expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])
+})
+
+it('lets another Keeper in, and out again, and names no personal one', async () => {
+  await openStory()
+  fireEvent.click(screen.getByRole('button', { name: 'Keeper 들이기' }))
+  const flour = await screen.findByRole('button', { name: 'flour' })
+  expect(screen.queryByText('minas-own')).toBeNull()
+  fireEvent.click(flour)
+  await waitFor(() => expect(bread.readers).toEqual(['flour']))
+
+  const out = await screen.findByRole('button', { name: 'flour 빼기' })
+  await waitFor(() => expect(out.closest('li')?.dataset.way).toBeUndefined())
+  fireEvent.click(out)
+  await waitFor(() => expect(bread.readers).toEqual([]))
 })

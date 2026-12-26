@@ -232,8 +232,8 @@ function LeftWord({ word: { say, way }, onTakeBack, onSend, onClose }: {
     setStayed(await onTakeBack())
     setLeaving(false)
   }
-  const trouble = way.kind === 'lost' || way.kind === 'refused' ? `아직 남기지 못했습니다. ${way.say}`
-    : stayed === null ? null : `빼지 못했습니다. ${stayed}`
+  const trouble = stayed !== null ? `빼지 못했습니다. ${stayed}`
+    : way.kind === 'lost' || way.kind === 'refused' ? `아직 남기지 못했습니다. ${way.say}` : null
   return html`
     <div ref=${words} className="db-hand db-said" role="group" aria-label="남긴 말" tabIndex=${-1}>
       <p className=${glassOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>

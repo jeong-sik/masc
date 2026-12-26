@@ -1,4 +1,4 @@
-/** The pictures of the drafts: fetched in pieces, checked, decoded once and kept while the page is open. */
+/** The pictures of the drafts, and the files of the releases: fetched in pieces, checked and kept while the page is open. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Piece } from './design-answers'
@@ -31,7 +31,7 @@ interface Coming {
   whole: boolean
 }
 
-const broken: Picture = { kind: 'failed', say: '받은 그림이 온전하지 않습니다.' }
+const broken: Picture = { kind: 'failed', say: '받은 파일이 온전하지 않습니다.' }
 
 function bytesOf(base64: string): Uint8Array<ArrayBuffer> | null {
   let text: string
@@ -50,9 +50,10 @@ async function sha256(file: Blob): Promise<string> {
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** Decoded before it is shown, so that it is there in the very next frame. The element keeps the decoded picture. */
-async function decoded(file: Blob): Promise<{ readonly url: string; readonly element: HTMLImageElement }> {
+/** A picture is decoded before it is shown, so that it is there in the very next frame. The element keeps it decoded. */
+async function decoded(file: Blob): Promise<{ readonly url: string; readonly element?: HTMLImageElement }> {
   const url = URL.createObjectURL(file)
+  if (!file.type.startsWith('image/')) return { url }
   const element = new Image()
   element.src = url
   try {
@@ -102,7 +103,7 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<{ readonly
     } catch (error) {
       console.error('[design-board] A picture could not be opened:', error)
       // Without a safe connection the browser has nothing to check the bytes with.
-      const say = globalThis.isSecureContext === false ? '그림은 HTTPS 또는 localhost에서 볼 수 있습니다.' : '그림을 열지 못했습니다.'
+      const say = globalThis.isSecureContext === false ? 'HTTPS 또는 localhost에서만 열 수 있습니다.' : '그림을 열지 못했습니다.'
       settle(sha, { kind: 'failed', say })
     }
   }

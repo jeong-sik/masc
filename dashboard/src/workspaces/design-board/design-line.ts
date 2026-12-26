@@ -18,6 +18,8 @@ export interface Readings {
 export interface Acts {
   readonly pin: { readonly design: string } & Word
   readonly unpin: { readonly design: string; readonly id: number }
+  /** Lets a Keeper read and change a design, or no longer. */
+  readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
 }
 
 /** What was read, or what to tell the person about why it was not. */
@@ -77,6 +79,8 @@ export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
   /** What a person does goes before everything that is only read. */
   act<K extends keyof Acts>(kind: K, fields: Acts[K]): Promise<Became<Results[K]>>
+  /** Check when the act reaches the front of the queue. A null result means it was never sent. */
+  actIfCurrent<K extends keyof Acts>(kind: K, fields: Acts[K], current: () => boolean): Promise<Became<Results[K]> | null>
   /** `next` says which piece to fetch whenever nobody waits for anything else. */
   fetchBetween(next: () => Wanted | undefined): void
   /** Something is wanted again. */
@@ -119,6 +123,7 @@ export function openLine(post: Post): Line {
   return {
     read: (kind, fields) => queued(readings, async () => replyOf(await send(kind, fields))),
     act: (kind, fields) => queued(acts, () => send(kind, fields)),
+    actIfCurrent: (kind, fields, current) => queued(acts, async () => current() ? send(kind, fields) : null),
     fetchBetween: (source) => { wanted = source },
     wake: () => { void run() },
   }

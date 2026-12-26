@@ -21,7 +21,12 @@ export interface Left extends Word {
   readonly way: Way
 }
 
-interface Going { readonly word: Word; readonly way: Exclude<Way, { readonly kind: 'kept' }> }
+interface Going {
+  readonly word: Word
+  /** A tab can still send its own word when the browser refused to save it. */
+  readonly inStorage: boolean
+  readonly way: Exclude<Way, { readonly kind: 'kept' }>
+}
 
 /** The same words at the same place are one. */
 const keyOf = ({ draft, frame, x, y, say }: Word) => JSON.stringify([draft, frame, x, y, say])
@@ -63,7 +68,7 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     } catch {
       // A browser that lets nothing be stored has kept nothing.
     }
-    const words = signal<readonly Going[]>(kept.map(word => ({ word, way: { kind: 'lost', say: '' } })))
+    const words = signal<readonly Going[]>(kept.map(word => ({ word, inStorage: true, way: { kind: 'lost', say: '' } })))
     going.set(design, words)
     return words
   }
@@ -73,16 +78,41 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     words.value = to(words.peek())
   }
 
-  function drop(design: string, key: string): void {
-    change(design, had => had.filter(({ word }) => keyOf(word) !== key))
-    try {
-      window.localStorage.removeItem(wordKey(design, key))
-    } catch {
-      // The browser does not allow access to the store.
+  function drop(design: string, key: string): string | null {
+    const local = goingOf(design).peek().find(({ word }) => keyOf(word) === key)
+    // A different tab can have saved a copy since this one opened the design.
+    if (local === undefined || local.inStorage) {
+      try {
+        window.localStorage.removeItem(wordKey(design, key))
+      } catch {
+        // A server pin with no pending copy here can still be removed in a storage-free browser.
+        if (local !== undefined) {
+          const say = '브라우저에 저장한 말을 지우지 못했습니다. 다른 탭에서 다시 보낼 수 있습니다.'
+          turn(design, local.word, { kind: 'refused', say })
+          return say
+        }
+      }
     }
+    change(design, had => had.filter(({ word }) => keyOf(word) !== key))
+    return null
   }
   const turn = (design: string, word: Word, way: Going['way']) =>
-    change(design, had => had.map(one => (keyOf(one.word) === keyOf(word) ? { word, way } : one)))
+    change(design, had => had.map(one => (one.word === word ? { ...one, way } : one)))
+
+  /** Another tab may have withdrawn or delivered this word during the read or while another call was ahead of it. */
+  function stillPending(design: string, word: Word): boolean {
+    const local = goingOf(design).peek().find(one => one.word === word)
+    if (local === undefined) return false
+    if (!local.inStorage) return true
+    try {
+      if (window.localStorage.getItem(wordKey(design, keyOf(word))) !== null) return true
+    } catch {
+      turn(design, word, { kind: 'lost', say: '브라우저에 저장한 말을 확인하지 못했습니다.' })
+      return false
+    }
+    change(design, had => had.filter(one => one.word !== word))
+    return false
+  }
 
   function wordsOf(design: string): readonly Left[] {
     const known = store.design(design).value
@@ -94,7 +124,8 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
   }
 
   async function sendOne(design: string, word: Word): Promise<void> {
-    const became = await line.act('pin', { design, ...word })
+    const became = await line.actIfCurrent('pin', { design, ...word }, () => stillPending(design, word))
+    if (became === null) return
     if (became.kind !== 'done') { turn(design, word, became); return }
     const { value: pin } = became
     // Until the design is known, the word has no other place on the screen.
@@ -125,23 +156,26 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     of: wordsOf,
     leave(design, word) {
       if (wordsOf(design).some(({ key }) => key === keyOf(word))) return
+      let inStorage = false
       try {
         window.localStorage.setItem(wordKey(design, keyOf(word)), JSON.stringify(word))
+        inStorage = true
       } catch {
         // It is sent all the same, as long as the page is open.
       }
-      change(design, had => [...had, { word, way: { kind: 'sending' } }])
+      change(design, had => [...had, { word, inStorage, way: { kind: 'sending' } }])
       void sendOne(design, word)
     },
     async takeBack(design, { key, way }) {
+      // A pending copy must not outlive an unpin, even when the server already has the pin.
+      const trouble = drop(design, key)
+      if (trouble !== null) return trouble
       if (way.kind === 'kept') {
         const { id } = way.pin
         const became = await line.act('unpin', { design, id })
         if (became.kind !== 'done') return became.say
         store.amend(design, had => ({ ...had, pins: had.pins.filter(pin => pin.id !== id) }))
       }
-      // Also when the studio had it: a word whose answer was lost would be sent again.
-      drop(design, key)
       return null
     },
     send,

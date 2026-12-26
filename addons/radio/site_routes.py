@@ -17,6 +17,7 @@ _SCRIPTS = (
     "embeds.js",
     "spotify.js",
     "apple_music.js",
+    "apple_player.js",
     "mini.js",
     "player.js",
     "report.js",

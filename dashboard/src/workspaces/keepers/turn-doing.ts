@@ -12,7 +12,8 @@ export interface TurnDoing {
   readonly phrase: string
   /** When what the phrase names began, in unix seconds. `null` when the preview does not say. */
   readonly sinceUnix: number | null
-  /** `bad` when the turn stopped short: an attempt failed, or a preparation step halted. */
+  /** The server retains last_failure across retries. Only a failed attempt owns that detail. */
+  readonly fault: { readonly kind: 'attempt'; readonly detail: string | null } | { readonly kind: 'preparation' } | null
   readonly tone: ReturnType<typeof formatTurnActivityLabel>['tone']
 }
 
@@ -26,14 +27,15 @@ function preparationDoing(preparation: KeeperTurnPreparation): TurnDoing {
         phrase: `${preparing.label} · ${preparationPhaseLabel(preparation.phase)}`,
         sinceUnix: preparation.started_at_unix,
         tone: preparing.tone,
+        fault: null,
       }
     }
     case 'prepared':
-      return { phrase: `${preparationPhaseLabel(preparation.phase)} 준비 완료`, sinceUnix: null, tone: 'info' }
+      return { phrase: `${preparationPhaseLabel(preparation.phase)} 준비 완료`, sinceUnix: null, tone: 'info', fault: null }
     case 'rejected':
     case 'raised':
     case 'cancelled':
-      return { phrase: preparationHaltedLabel(preparation), sinceUnix: null, tone: 'bad' }
+      return { phrase: preparationHaltedLabel(preparation), sinceUnix: null, tone: 'bad', fault: { kind: 'preparation' } }
   }
 }
 
@@ -59,8 +61,12 @@ export function turnDoing(preview: KeeperActiveTurnPreview): TurnDoing {
   if (preview.preparation !== null) return preparationDoing(preview.preparation)
   const activity = formatTurnActivityLabel(preview.activity)
   const open = listedOpenWork(preview)
-  if (open !== null) return { phrase: openWorkLeadPhrase(open), sinceUnix: open.lead.since_unix, tone: activity.tone }
-  return { phrase: activity.label, sinceUnix: null, tone: activity.tone }
+  return {
+    phrase: open === null ? activity.label : openWorkLeadPhrase(open),
+    sinceUnix: open?.lead.since_unix ?? null,
+    tone: activity.tone,
+    fault: preview.activity === 'failed' ? { kind: 'attempt', detail: preview.last_failure } : null,
+  }
 }
 
 /**

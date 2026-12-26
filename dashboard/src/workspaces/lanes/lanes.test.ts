@@ -22,7 +22,7 @@ import { routed } from '../../test-support/routed-screen'
 import { keeperPath, patchbayPath, patchbayPracticePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
-import type { KeeperRosterItem, TurnActivity } from '../keepers/types'
+import type { KeeperRosterItem, KeeperTurnPreparation, TurnActivity } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
 import type { GoalItem, TaskItem } from '../work/types'
@@ -209,6 +209,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function runningTurn(over: {
   readonly taskId?: string | null
   readonly tail?: string
+  readonly preparation?: KeeperTurnPreparation
   readonly activity?: TurnActivity
   /** Why an earlier attempt of this turn failed, or the attempt in view when `activity` is 'failed'. */
   readonly lastFailure?: string
@@ -220,7 +221,7 @@ function runningTurn(over: {
       status_text: 'running',
       activity: over.activity ?? 'streaming',
       updated_at_unix: 101,
-      preparation: null,
+      preparation: over.preparation ?? null,
       open_activities: [],
       work_context: over.taskId === undefined || over.taskId === null ? null : { task_id: over.taskId, start_reasons: [] },
       text_tail: over.tail ?? '',
@@ -585,6 +586,21 @@ describe('turnViewOf: when the turns behind the Keepers count as read', () => {
     // `stale` alone is routine: an event invalidated the read and nobody refetched it yet.
     expect(turnViewOf(observedValue(turns, 1_000, true))).toBe('live')
     expect(turnViewOf(observedValue(turns, 1_000, false))).toBe('live')
+  })
+
+  it('reports preparation stops without attributing the previous attempt failure to the retry', () => {
+    const stage = (state: KeeperTurnPreparation['state']) => {
+      const active_turn = runningTurn({
+        activity: 'preparing', preparation: { state, phase: 'failed', started_at_unix: 102 },
+        lastFailure: 'previous provider failed',
+      })
+      return buildLanesList({
+        keepers: [makeKeeper('failed', { active_turn })], tasks: [], goals: [], rack: null,
+      }).keepers[0]
+    }
+    expect(stage('active')).toMatchObject({ faultState: 'none', faultText: null })
+    expect(stage('cancelled')).toMatchObject({ faultState: 'active_fault', faultText: null })
+    expect(stage('prepared')).toMatchObject({ faultState: 'none', faultText: null })
   })
 
   it('calls the turns unseen when nothing was read, the read failed, or a refresh failed after it', () => {

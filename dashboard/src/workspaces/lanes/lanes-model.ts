@@ -244,10 +244,10 @@ export function readKeeper(listed: KeeperRosterItem, ownTasks: readonly TaskItem
     ? null
     : preview != null
       ? turnDoing(preview)
-      : { phrase: TURN_RUNNING_PHRASE, sinceUnix: null, tone: 'info' as const }
-  const hasCurrentTurnFault = running && (activeTurnDoing?.tone === 'bad' || preview?.activity === 'failed')
+      : { phrase: TURN_RUNNING_PHRASE, sinceUnix: null, tone: 'info' as const, fault: null }
+  const turnFault = activeTurnDoing?.fault ?? null
   const faultState: LaneKeeperFaultState =
-    roster.attention.state === 'blocked' || hasCurrentTurnFault
+    roster.attention.state === 'blocked' || turnFault !== null
       ? 'active_fault'
       : roster.attention.state === 'retrying'
         ? 'retrying'
@@ -285,8 +285,8 @@ export function readKeeper(listed: KeeperRosterItem, ownTasks: readonly TaskItem
     // here. A fault the next attempt clears is the provider's, said with it.
     blockerText: roster.attention.state === 'blocked'
       ? collapseSingleLine(roster.attention.summary, 140)
-      : hasCurrentTurnFault
-        ? collapseSingleLine(preview?.last_failure, 140)
+      : turnFault?.kind === 'attempt'
+        ? collapseSingleLine(turnFault.detail, 140)
         : null,
     assignedTasks: ownTasks.filter((t) => t.status !== 'Done').sort(compareOpenTasks),
     activeTaskCount: ownTasks.filter((t) => t.status === 'Claimed' || t.status === 'InProgress').length,

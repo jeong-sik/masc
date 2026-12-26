@@ -31,5 +31,11 @@ async function open({ protocol, kept, drawn, fonts: folder, browser }: Hello): P
 }
 
 const answer = openLine(open, line => { process.stdout.write(`${line}\n`) })
-for await (const line of linesOf(process.stdin, ending.signal)) if (line.trim()) void answer(line)
+const pending = new Set<Promise<void>>()
+for await (const line of linesOf(process.stdin, ending.signal)) {
+  if (!line.trim()) continue
+  const work: Promise<void> = answer(line).finally(() => { pending.delete(work) })
+  pending.add(work)
+}
 ending.abort()
+await Promise.allSettled(pending)

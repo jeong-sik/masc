@@ -42,7 +42,7 @@ type Ways = Pick<Finding, 'hangs' | 'parts' | 'far'>
 export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Finding[] {
   const { before, after, page, things, boxes: { holder, inside } } = laid, findings: Finding[] = []
   /** What nothing else holds is held by the page. */
-  const laying = (t: Thing | undefined, axis: Axis): string[] => (t ? wrapped(laid, t) : page).flatMap(o => [...causes.of(o, axis.laying)])
+  const laying = (t: Thing | undefined, axis: Axis): string[] => (t ? wrapped(laid, t) : page).flatMap(o => [...causes.of(o, axis.laying)]).filter(key => !causes.still.has(key))
   const own = (t: Thing): string[] => wrapped(laid, t).flatMap(o => room(o) ?? [])
   const words = (t: Thing) => [...own(t), `${t.mark} words`, `${t.mark} letters`, `${t.mark} lines`]
   const ends = (t: Thing, axis: Axis) => [`${t.mark} ${axis.size}`, `${t.mark} ${axis.at} in it`]
@@ -129,7 +129,9 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     // Something before it that ends as much further on as it begins has pushed it.
     const first = inside(above).filter(s => s !== t && SIDES.every(side => earlier(s, side)))
     const pushing = first.filter(s => Math.abs(by(s, axis.at) + by(s, axis.size) - far) < SAME)
-    if (pushing.length) return { hangs: [], parts: pushing.flatMap(s => ends(s, axis)) }
+    // Each of them was pushed by those before it, so the furthest speaks for all.
+    const furthest = pushing.reduce((most, s) => Math.max(most, end(s, 'is', axis)), -Infinity)
+    if (pushing.length) return { hangs: [], parts: pushing.filter(s => end(s, 'is', axis) > furthest - 1).flatMap(s => ends(s, axis)) }
     // Or it is as far as the last thing before it went, and what is new or gone between the two.
     const came = strangers(above, axis).filter(s => earlier(s, 'was') !== earlier(s, 'is'))
     const last = first.reduce<Thing | undefined>((most, s) => (!most || end(s, 'is', axis) > end(most, 'is', axis) ? s : most), undefined)

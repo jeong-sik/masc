@@ -25,8 +25,8 @@ export interface RuleChange {
   readonly sets: readonly { readonly property: string; readonly was: string | undefined; readonly is: string | undefined }[]
 }
 
-/** What the rules of a sheet are called, since they have no mark. Those of a part are called by its name. */
-export const STYLES = '<style>', PAGE = 'page'
+/** What the rules of a sheet and the page itself are called, since they have no mark. What stands in a part is called by its name. No name of a foundation looks like these. */
+export const STYLES = '<style>', PAGE = '<page>'
 export const partKey = (part: string): string => `<${part}>`
 
 /** The properties that are asked for. An answer is kept by the function itself, so the same question comes with the same one. */
@@ -34,6 +34,8 @@ export type Such = (property: string) => boolean
 export interface Causes {
   /** All names, also those that are as they were. */
   readonly names: readonly NameChange[]
+  /** Those of them that are colours or shadows. Another one moves and stretches nothing. */
+  readonly still: ReadonlySet<string>
   readonly rules: readonly RuleChange[]
   /** Those of them that something in the drawing hangs on. It fills while causes are asked for. */
   readonly shown: ReadonlySet<Rule>
@@ -91,12 +93,19 @@ const FRAMES = '@keyframes ', BY_CONTAINER = /@container/, IN_CONTAINER = /\d(cq
 /** Declarations that decide how much room there is in an element of some size. */
 const inner: Such = property => /^(padding|border|container|zoom)/.test(property)
 
+/** A page is drawn at rest, so nothing in its drawing comes of a time or of a curve. */
+const timed = ({ kind, is }: Named) => kind === 'curve' || (kind === 'number' && is.endsWith('ms'))
+const painted = ({ kind }: Named) => kind === 'colour' || kind === 'shadow'
+
 /** What a changed custom property or animation leads back to: the keys of what was written, and the rules among it. */
 interface Root { readonly keys: ReadonlySet<string>; readonly rules: ReadonlySet<Rule> }
 
 /** `typed` when the sheet was typed anew: then its rules are the page's. */
-export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around }: Wrote): Causes {
+export function causesOf({ before, after, things, page, text: { holder } }: Laid, typed: boolean, { key: own, around, moving }: Wrote): Causes {
   const known = Object.keys({ ...after.names, ...before.names }), names = known.filter(name => before.names[name]?.is !== after.names[name]?.is)
+  /** The names whose value is such a one, before and after. */
+  const only = (such: (name: Named) => boolean): ReadonlySet<string> => new Set(known.filter(name => [before.names[name], after.names[name]].every(n => !n || such(n))))
+  const times = only(timed)
 
   const old = before.worn.rules, now = after.worn.rules, both = sameRules(old, now), then = new Map([...both].map(([b, a]) => [a, b]))
   // Of two rules that set the same the last one counts.
@@ -116,7 +125,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
 
   // The names of the foundation arrive as custom properties. One that is made
   // of a changed one is changed itself, and hangs on the same.
-  const roots = new Map<string, Root>(names.map(n => [cssName(n), { keys: new Set([n]), rules: new Set() }]))
+  const roots = new Map<string, Root>(names.filter(n => !times.has(n)).map(n => [cssName(n), { keys: new Set([n]), rules: new Set() }]))
   /** Whether that told something new. */
   const add = (name: string, more: readonly Root[]): boolean => {
     const root = roots.get(name), all = root ? [root, ...more] : more
@@ -155,11 +164,61 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
     return known
   }
 
+  /** What holds it, and the page what nothing else does. In one of the drawings, when that is asked for. */
+  const over = (thing: Thing, side?: 'was' | 'is'): Thing | undefined => {
+    const at = page.indexOf(thing)
+    return at < 0 ? holder(thing, side) ?? page.at(-1) : page[at - 1]
+  }
   /** All that hold it, the nearest first and the page last. */
   const above = (thing: Thing): Thing[] => {
-    const all: Thing[] = [], at = page.indexOf(thing)
-    for (let h = holder(thing); h; h = holder(h)) all.push(h)
-    return [...all, ...(at < 0 ? page : page.slice(0, at)).toReversed()]
+    const all: Thing[] = []
+    for (let h = over(thing); h; h = over(h)) all.push(h)
+    return all
+  }
+
+  // The names of the foundation stand on the page, and are the same everywhere
+  // unless the styles set them again. An element has a custom property from the
+  // nearest that sets it. So it is another one also where nobody wrote a value
+  // otherwise: something else sets it now, or holds the element.
+  const local = new Set(made.map(([name]) => name)), setting = new Map<One, ReadonlySet<string>>(), saying = new Map<string, Such>()
+  const setsOf = (one: One, all: readonly Rule[]): ReadonlySet<string> => {
+    const known = setting.get(one) ?? new Set([...one.dress.rules.flatMap(i => { const r = all[i]; return r?.on ? Object.keys(r.sets) : [] }), ...Object.keys(inline(one))].filter(custom))
+    setting.set(one, known)
+    return known
+  }
+  const givers = { was: new Map<string, Map<Thing, Thing | undefined>>(), is: new Map<string, Map<Thing, Thing | undefined>>() }
+  /** From whom an element has a custom property: from itself, or from one that holds it. */
+  const giver = (thing: Thing, side: 'was' | 'is', name: string): Thing | undefined => {
+    const known = givers[side].get(name) ?? new Map<Thing, Thing | undefined>(), way: Thing[] = []
+    givers[side].set(name, known)
+    let at: Thing | undefined = thing
+    for (; at && !known.has(at); at = over(at, side)) {
+      const one = at[side]
+      if (one && setsOf(one, side === 'was' ? old : now).has(name)) { known.set(at, at); break }
+      way.push(at)
+    }
+    const found = at && known.get(at)
+    for (const t of way) known.set(t, found)
+    return found
+  }
+  const handing = new Map<string, Map<Thing, ReadonlySet<string>>>()
+  /** What it comes of that a custom property of an element is another one. */
+  const given = (thing: Thing, name: string): ReadonlySet<string> => {
+    const answers = handing.get(name) ?? new Map<Thing, ReadonlySet<string>>(), known = answers.get(thing)
+    if (known) return known
+    handing.set(name, answers)
+    const such = saying.get(name) ?? (property => property === name), [was, is] = [giver(thing, 'was', name), giver(thing, 'is', name)]
+    saying.set(name, such)
+    const found = new Set([was, is].flatMap(t => (t ? [...of(t, such)] : [])))
+    if (was !== is) for (const [end, side] of [[was, 'was'], [is, 'is']] as const) {
+      // Who holds whom is another matter only where something is new, gone or put into something else.
+      for (let t = end && thing; t; t = t === end ? undefined : over(t, side)) {
+        const key = !t.was || !t.is || (moving(t) && over(t, 'was') !== over(t, 'is')) ? own(t) : undefined
+        if (key !== undefined) found.add(key)
+      }
+    }
+    answers.set(thing, found)
+    return found
   }
 
   const shown = new Set<Rule>()
@@ -177,6 +236,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
     let turned = false, anywhere = false, measured = false
     const value = (property: string, text: string) => {
       take(uses(text))
+      for (const name of named(text)) if (local.has(name)) for (const k of given(thing, name)) found.add(k)
       if (property.startsWith('animation')) take(plays.filter(p => text.split(/[\s,]+/).includes(p.slice(FRAMES.length))).flatMap(p => roots.get(p) ?? []))
       measured ||= IN_CONTAINER.test(text)
       turned ||= /\battr\(/.test(text)
@@ -203,22 +263,25 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
     for (const [property, text] of [...Object.entries(wore), ...Object.entries(wears)]) if (counts(property)) value(property, text)
     if (turned) for (const k of around(thing, anywhere)) found.add(k)
     // Strokes without a mark name their colours themselves.
-    if (such('fill')) take(uses([...(was?.look.uses ?? []), ...(is?.look.uses ?? [])].join(' ')))
+    if (such('fill')) value('fill', [...(was?.look.uses ?? []), ...(is?.look.uses ?? [])].join(' '))
     if (measured) for (const h of above(thing)) for (const k of [`${h.mark} w`, `${h.mark} h`, ...of(h, inner)]) found.add(k)
     return found
   }
   const asked = new Map<Such, Map<Thing, ReadonlySet<string>>>()
   /** Many elements ask for what holds them all. */
   const of = (thing: Thing, such: Such): ReadonlySet<string> => {
-    const answers = asked.get(such) ?? new Map<Thing, ReadonlySet<string>>()
+    const answers = asked.get(such) ?? new Map<Thing, ReadonlySet<string>>(), known = answers.get(thing)
+    if (known) return known
     asked.set(such, answers)
-    const known = answers.get(thing) ?? search(thing, such)
-    answers.set(thing, known)
-    return known
+    // A custom property that is made of itself has no value, and asks for itself here.
+    answers.set(thing, new Set())
+    const found = search(thing, such)
+    answers.set(thing, found)
+    return found
   }
   return {
     names: known.map(name => ({ name, was: before.names[name], is: after.names[name], needs: (after.names[name]?.needs ?? []).filter(n => names.includes(n)) })),
-    rules, shown, of,
+    still: only(painted), rules, shown, of,
     handed(thing, such) {
       for (const t of [thing, ...above(thing)]) {
         const found = of(t, such)

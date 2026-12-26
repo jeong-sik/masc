@@ -58,6 +58,8 @@ export interface Broken {
   readonly a: Thing
   /** The one that stayed. */
   readonly b: Thing
+  /** Whether that one lies elsewhere now, too. */
+  readonly both: boolean
   readonly far: number
   /** How many went with it. */
   readonly more: number

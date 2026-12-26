@@ -5,7 +5,7 @@ import type { Placed } from '../eyes/nodes.ts'
 import type { Look } from '../eyes/worn.ts'
 import { PAGE, partKey } from './causes.ts'
 import type { Finding } from './finding.ts'
-import type { Laid, Thing } from './laid.ts'
+import type { Laid, One, Thing } from './laid.ts'
 import { moved } from './order.ts'
 import { called, listed, pieces, px, quoted, sized } from './say.ts'
 
@@ -17,7 +17,7 @@ export interface Wrote {
   room(thing: Thing): string | undefined
   /** Whether it was moved in the page. */
   moving(thing: Thing): boolean
-  /** Whether it changed places with one that is told to have moved, and may be the one that did. */
+  /** Whether one that is told to have moved past it stayed perhaps, and it was moved itself. */
   swapped(thing: Thing): boolean
   /** What was written of an element, or else around it and in it, for rules that count and look around. Or anywhere, for one that looks so far. */
   around(thing: Thing, anywhere: boolean): readonly string[]
@@ -47,14 +47,22 @@ function words(was: string, is: string): string {
 /** Attributes that need no room themselves. What a class or a style asks for is followed through its declarations. */
 const UNFELT = /^(style|class|id|href|title|role|rel|target|name|for|alt|aria-.*|data-.*)$/
 
+/** Out of sight for good, or until somebody opens it. Whoever writes such an element knows that nothing of it is drawn. */
+const shut = ({ tag, look: { attributes } }: One): boolean =>
+  tag === 'datalist' || attributes['type'] === 'hidden' || 'hidden' in attributes || 'popover' in attributes || (/^(details|dialog|select)$/.test(tag) && !('open' in attributes))
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const wordsOf = (look: Look, node: Placed | undefined) => look.words ?? node?.words ?? ''
 const isBoth = (t: Thing | undefined): t is Both => !!t?.was && !!t.is
 
 export function wroteIn({ before, things, page, text: { holder, inside } }: Laid, typed: boolean): Wrote {
-  const byMark = new Map(things.flatMap(t => (t.is ? [[t.is.mark, t] as const] : []))), findings: Finding[] = []
-  /** The element whose part draws this one. The outermost one of a part stands for the element that asked for it. */
-  const askedBy = ({ is, was }: Thing) => { const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/'); return at < 0 ? undefined : byMark.get(mark.slice(0, at)) }
+  const marked = (side: 'was' | 'is') => new Map(things.flatMap(t => { const one = t[side]; return one ? [[one.mark, t] as const] : [] }))
+  const byMark = { was: marked('was'), is: marked('is') }, findings: Finding[] = []
+  /** The element whose part draws this one, or drew it when it is gone. The outermost one of a part stands for the element that asked for it. */
+  const askedBy = ({ is, was }: Thing) => {
+    const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/')
+    return at < 0 ? undefined : byMark[is ? 'is' : 'was'].get(mark.slice(0, at))
+  }
   const partOf = (t: Thing | undefined) => (t?.is ?? t?.was)?.look.of?.at(-1)
   const given = (t: Thing | undefined): t is Both => isBoth(t) && !same(t.was.look.given, t.is.look.given)
   /** Who put it where it is: the part that it is drawn by, or the sheet. */
@@ -84,6 +92,7 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
   }
   /** What came or went with it. What only got another holder is not counted. */
   const inIt = (t: Thing, side: 'was' | 'is') => { const n = heldBy(t, side).filter(o => !isBoth(o)).length; return n ? `, with ${n} element${n > 1 ? 's' : ''} in it` : '' }
+  const waits = (t: Thing | undefined): boolean => { for (let h = t; h; h = holder(h, 'is')) if (h.is && shut(h.is)) return true; return false }
   const movers = new Map<Thing, readonly Thing[]>()
   for (const [, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
     const stays = (t: Thing) => holderIn(t, 'was') === holderIn(t, 'is'), stayed = all.filter(stays)
@@ -100,23 +109,20 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
     other.set(t, along ?? (by === PAGE ? t.mark : by))
     if (along !== undefined) findings.push({ key: t.mark, kind: 'wrote', thing: t, untold: true, hangs: [along], what: { text: '' } })
     else if (!is) findings.push({ ...told(t, by), what: { always: `is gone${inIt(t, 'was')}`, text: '' } })
-    else {
-      const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : 'without a box'
+    else if (is.node || !waits(t)) {
+      const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : heldBy(t, 'is').some(o => o.is?.node) ? 'without a box' : 'not drawn'
       findings.push({ ...told(t, by), what: { always: 'is new', text: `${at}${inIt(t, 'is')}` } })
     }
   }
   const swapped = new Set<Thing>()
   for (const [t, passed] of movers) {
     roomy.add(t)
-    const by = put(t), [one, ...more] = passed
+    const by = put(t), [one, ...more] = passed, or = by === t.mark ? passed : []
     other.set(t, by === PAGE ? t.mark : by)
-    if (one && !more.length && by === t.mark) {
-      swapped.add(one)
-      findings.push({ ...told(t, by), or: [one.mark], what: { text: `and ${called(one)} changed places` } })
-      continue
-    }
+    for (const o of or) swapped.add(o)
     const past = passed.length > 2 ? `${passed.length} others` : listed(passed.map(called))
-    findings.push({ ...told(t, by), what: { text: one ? `was moved past ${past}` : 'was moved in the page' } })
+    const text = !one ? 'was moved in the page' : or.length && !more.length ? `and ${called(one)} changed places` : `was moved past ${past}`
+    findings.push({ ...told(t, by), or: or.map(o => o.mark), what: { text } })
   }
 
   // -- What stands in those that were there and still are. --

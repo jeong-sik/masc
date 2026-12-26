@@ -65,7 +65,7 @@ export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
     'background-color': '', 'background-image': 'none', 'background-size': 'auto', 'background-position': '0% 0%', 'background-repeat': 'repeat', 'background-clip': 'border-box',
     'border-image-source': 'none', 'box-shadow': 'none', 'display': 'block', 'position': 'static', 'float': 'none', 'opacity': '1', 'visibility': 'visible', 'z-index': 'auto',
     'rotate': 'none', 'scale': 'none', 'zoom': '1', 'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal',
-    'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%', 'overflow-x': 'visible', 'overflow-y': 'visible',
+    'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%', 'overflow-x': 'visible', 'overflow-y': 'visible', 'text-overflow': 'clip',
   }
   const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color'])
   const PAINTS = [
@@ -115,7 +115,8 @@ export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
       return line === 'none' || width === '0px' ? 'none' : `${width} ${line} ${hex(s.getPropertyValue(`border-${side}-color`)) || 'transparent'}`
     }, 'none')
     around('radius', ['top-left', 'top-right', 'bottom-right', 'bottom-left'], corner => s.getPropertyValue(`border-${corner}-radius`), '0px')
-    if (s.outlineStyle !== 'none') style['outline'] = `${s.outlineWidth} ${s.outlineStyle} ${hex(s.outlineColor)}`
+    if (s.outlineStyle !== 'none') style['outline'] = `${s.outlineWidth} ${s.outlineStyle} ${hex(s.outlineColor)}${s.outlineOffset === '0px' ? '' : ` ${s.outlineOffset} away`}`
+    if (s.columnRuleStyle !== 'none') style['column-rule'] = `${s.columnRuleWidth} ${s.columnRuleStyle} ${hex(s.columnRuleColor)}`
     if (worded && s.textDecorationLine !== 'none') style['text-decoration-color'] = hex(s.textDecorationColor)
     if (worded && s.webkitTextFillColor !== s.color) style['-webkit-text-fill-color'] = hex(s.webkitTextFillColor)
     if (s.display === 'list-item' && s.listStyleType !== 'none') style['list-style-type'] = s.listStyleType
@@ -195,9 +196,12 @@ export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
     const inner = unmarked.get(e) ?? [], own = svg ? '' : wordsIn(e)
     const uses = [...new Set(inner.flatMap(c => attributesOf(c).flatMap(([, value]) => value.match(/--[\w\u0080-\uffff-]+(?=\s*[,)])/g) ?? [])))]
     const of = e.getAttribute(OF), given = e.getAttribute(GIVEN), line = own ? lineOf(e, s) : undefined
+    const style = comes(s, !!own)
+    // Every element has it from what holds it, and only these are drawn with it.
+    if (/^(input|progress)$/.test(e.localName) && s.accentColor !== 'auto') style['accent-color'] = hex(s.accentColor)
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
-      dress: dressed({ style: comes(s, !!own), ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
+      dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
       attributes: kept(attributesOf(e).filter(([name]) => ![MARK, OF, GIVEN, 'data-eyes'].includes(name))),
       ...(of ? { of: of.split(' ') } : {}),
       ...(given ? { given: kept(Object.entries(JSON.parse(given) as Record<string, string>)) } : {}),

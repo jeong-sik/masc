@@ -31,7 +31,7 @@ async function studio(t: TestContext, { html, foundation, parts = {} }: Page, fr
       const next: Draft = { ...first, sheet: await kept.put(change.html ?? made.sheet), parts: await keep(made.parts), ...(change.foundation ? await decided(change.foundation) : {}) }
       const { changes, same } = await told({ ask: 'differ', before, after: await factsOf(next), ...(typed ? {} : { marks: made.marks }) })
       const names = next.order.filter(name => { const [was, is] = [first, next].map(d => d.foundation?.lines.find(l => l.key === name)?.text); return was !== is })
-      return { changes, same, ...sorted([...names, ...(typed ? ['page'] : made.edited)], changes) }
+      return { changes, same, ...sorted([...names, ...(typed ? ['<page>'] : made.edited)], changes) }
     },
   }
 }
@@ -50,12 +50,14 @@ const WIDE = '@media (min-width:900px){main{padding:48px}}'
 const BREAD = `<style>
 body{margin:0;color:var(--ink)} main{padding:16px;container-type:inline-size}
 h1{font-size:var(--title-size);margin:0 0 var(--room)}
-.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--gap)}
+.days{--shade:#f1e4d0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--gap)}
 @container (min-width:340px){.days{padding:6px}}
 h1::after{content:"";position:absolute;left:0;top:4px;width:40px;height:4px;background:var(--accent)}
 .since{float:left;width:60px;height:60px;display:grid;place-items:center;background:rgba(42,26,16,.05)}
-.note{color:var(--accent)} table:has(em){margin-top:20px} main:has(em) h1{color:var(--accent)}
+.note{color:var(--accent);background:var(--shade,#fff)} table:has(em){margin-top:20px} main:has(em) h1{color:var(--accent)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:var(--gap)} dl>*{display:contents}
+form{display:grid;justify-items:start;gap:60px;margin-top:60px;accent-color:#2050c0} button{outline:2px solid;outline-offset:2px}
+.cut{width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis} .halves{width:300px;columns:2;column-rule:2px solid #b3401a}
 ${WIDE}
 </style>
 <main>
@@ -65,6 +67,7 @@ ${WIDE}
   <div><aside class="since">Since 1987</aside><p class="note">Order a day before.</p></div>
   <footer><p>We bake three days a week, in an oven that a neighbour built from the bricks of an old mill. What is left on Saturday goes to the school across the street.</p></footer>
   <dl><div><dt>Rye</dt><dd>4,000</dd></div><div><dt>Oat</dt><dd>3,000</dd></div><price-row of="Fig">5,000</price-row></dl>
+  <form><input type="checkbox" checked><button>Order</button><p class="cut">Flour, water, salt and time</p><p class="halves">Rye from the hills in the north and oats from the fields by the river</p></form>
 </main>`
 const CARD = '<style>.card{border:1px solid var(--ink);padding:var(--gap)}</style><article class="card"><day-name of="{day}"></day-name> <slot></slot></article>'
 const PARTS = { 'day-card': CARD, 'day-name': '<b>{of}</b>', 'price-row': '<div><dt>{of}</dt><dd><slot></slot></dd></div>' }
@@ -86,6 +89,11 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'a zoom of what holds some words': { edits: [{ old: 'body{', new: 'footer{zoom:1.3} body{' }] },
     // A canvas that is asked for either says the same.
     'a colour that is nearly clear': { edits: [{ old: '42,26,16,.05', new: '36,24,14,.05' }] },
+    // Each stands so far from the others that one which is not read would show in the picture alone.
+    'a tick, an outline, the end of a cut line and the line between two columns': { edits: [
+      { old: 'accent-color:#2050c0', new: 'accent-color:#1b5e20' }, { old: 'outline-offset:2px', new: 'outline-offset:6px' },
+      { old: 'text-overflow:ellipsis', new: 'text-overflow:clip' }, { old: '2px solid #b3401a', new: '2px solid #2050c0' },
+    ] },
     'what the styles draw beside an element': { edits: [{ old: 'left:0', new: 'left:30px' }] },
     'a longer title': { edits: [{ in: 'e2', old: 'Slow bread', new: 'Bread that rises slowly for two whole days' }] },
     'an element that is new': { edits: [{ put: '<p>Closed on Monday</p>', where: 'before', of: 'e3' }] },
@@ -93,6 +101,10 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'one that was moved': { edits: [{ move: 'e13', where: 'before', of: 'e2' }] },
     'one that holds now what held it': { edits: [{ move: 'e14', where: 'before', of: 'e13' }, { move: 'e13', where: 'last', of: 'e14' }] },
     'a cell of a table whose tbody nobody wrote': { edits: [{ in: 'e9', old: 'Rye', new: 'Rye with a little honey' }] },
+    // The ground of the note is another one, though nothing was done to the note itself or to a rule.
+    'a class that sets what is used inside': { edits: [{ in: 'e13', old: '<div>', new: '<div class="days">' }] },
+    'something moved into what sets what is used inside': { edits: [{ move: 'e13', where: 'last', of: 'e3' }] },
+    'a property that is made of itself': { edits: [{ old: 'background:var(--shade,#fff)', new: '--shade:var(--shade);background:var(--shade,#eee)' }] },
     'an element that a rule looks for in another': { edits: [{ put: '<em>new</em>', where: 'last', of: 'e9' }] },
     // The rows of the last list hold two elements each and have no box themselves.
     'the look of what has no box': { edits: [{ old: 'dl>*{', new: 'dl>*{color:#2050c0;' }] },
@@ -101,6 +113,8 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'the markup of a part that has no box': { edits: [{ in: 'price-row', old: '{of}', new: '{of} from our garden' }] },
     'what a part is given and hands on': { edits: [{ in: 'e4', old: 'Thu', new: 'Thursday morning' }] },
     'the markup of a part': { edits: [{ in: 'day-card', old: '</day-name>', new: '</day-name> <em>soon</em>' }] },
+    // The cards have other marks after the change than before it.
+    'what a part draws no more, and something new before it': { edits: [{ in: 'day-card', old: '<day-name of="{day}"></day-name>', new: '' }, { put: '<p>Closed on Monday</p>', where: 'before', of: 'e3' }] },
     'the styles of a part': { edits: [{ in: 'day-card', old: 'padding:var(--gap)', new: 'padding:20px' }] },
     'a page typed anew': { html: BREAD.replace('<h1>Slow', '<p>Closed on Monday</p><h1>Slower') },
     'a page typed anew that comes with another part': { html: BREAD, edits: [{ in: 'day-card', old: 'padding:var(--gap)', new: 'padding:20px' }, { in: 'day-card', old: '</day-name>', new: '</day-name> <em>soon</em>' }] },
@@ -115,12 +129,12 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
   })
 })
 
-const SPACES = 'foundation list\nspace\n  day = 60px\n  gap = 8px'
+const SPACES = 'foundation list\ncolour\n  line = #2a1c12\nspace\n  page = 24px\n  day = 60px\n  gap = 8px\nmotion\n  slow = 200ms'
 /** Two days with their prices below each other. A part draws the second one. */
 const LIST: Page = {
   foundation: SPACES,
   html: `<style>p{display:flex;margin:0}</style><main>
-<p><b style="min-width:var(--day)">Thu</b><span style="margin-left:var(--gap)">4,000</span></p>
+<p><b style="min-width:var(--day)">Thu</b><span style="margin-left:var(--gap);border:0 solid var(--line);animation:none var(--slow)">4,000</span></p>
 <day-row></day-row></main>`,
   parts: { 'day-row': '<p><b style="min-width:60px">Fri</b><span style="margin-left:8px">5,000</span></p>' },
 }
@@ -134,6 +148,12 @@ test('a line that broke was not asked for, unless one of its two elements was ch
     { foundation: SPACES.replace('day = 60px', 'day = 90px') },
     { edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
     { edits: [{ in: 'day-row', old: 'margin-left:8px', new: 'margin-left:30px' }] },
+    // Its colour and its time are others, too, but neither moves a price.
+    { foundation: SPACES.replace('#2a1c12', '#b3401a').replace('200ms', '300ms'), edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
+    // The foundation has a name that is called page, which is not the page that was typed anew.
+    { html: LIST.html.replace('margin:0}', 'margin:0} p:first-child span{position:relative;left:20px}') },
+    // Other words in the price that stayed are no reason for the other one to leave.
+    { edits: [{ old: 'margin:0}', new: 'margin:0} p:last-child span{position:relative;left:20px}' }, { in: 'e4', old: '4,000', new: '4,100' }] },
   ]
   for (const change of pushed) {
     const { followed, unasked } = await after(change)
@@ -147,6 +167,14 @@ test('a line that broke was not asked for, unless one of its two elements was ch
     assert.ok(keys(followed).includes(PRICES))
   }
   assert.deepEqual((await after({ edits: [{ move: 'e4', where: 'before', of: 'e3' }] })).unasked, [])
+})
+
+test('a move leads back to whoever was moved, also where another one seems to have moved instead', PATIENT, async t => {
+  // Less stands in the line that the two sections pass than in the sections.
+  const html = '<main><section><h2>Rye</h2><p>Dark</p></section><section><h2>Fig</h2><p>Sweet</p></section><p>Open on Thursday</p><footer>Since 1987</footer></main>'
+  const { changes, unasked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ move: 'e2', where: 'before', of: 'e9' }, { move: 'e5', where: 'before', of: 'e9' }] })
+  assert.ok(changes.length > 0)
+  assert.deepEqual(unasked, [])
 })
 
 test('two drawings of a page are the same, and what looks otherwise without a reason is told', PATIENT, async t => {
@@ -165,9 +193,31 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   const SHOP = '<main><p hidden>Sold out</p><h1>Slow bread</h1><p>Open on Thursday</p><aside>Since 1987</aside></main>'
   const { after } = await studio(t, { html: SHOP }, ['390'])
   /** How many are still there, of how many, and how many are new. */
-  const counted = async (html: string) => (await after({ html })).asked.flatMap(c => (c.key === 'page' ? c.say.match(/\d+/g) ?? [] : []))
+  const counted = async (html: string) => (await after({ html })).asked.flatMap(c => (c.key === '<page>' ? c.say.match(/\d+/g) ?? [] : []))
   assert.deepEqual(await counted(SHOP.replace('Thursday', 'Friday')), ['4', '4', '0'])
   assert.deepEqual(await counted(SHOP.replace('<aside>Since 1987</aside>', '<nav>Rye</nav><footer>Fig</footer>')), ['3', '4', '2'])
+})
+
+test('something new that is not drawn is told, unless it is written to be out of sight', PATIENT, async t => {
+  const { after } = await studio(t, { html: '<style>.note{display:none}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>' }, ['390'])
+  const asked = async (put: string) => keys((await after({ edits: [{ put, where: 'after', of: 'e2' }] })).asked)
+  assert.deepEqual(await asked('<p class="note">Closed on Monday</p>'), ['e3'])
+  for (const put of ['<p hidden>Closed on Monday</p>', '<dialog><p>Closed on Monday</p></dialog>']) assert.deepEqual(await asked(put), [])
+})
+
+test('a line that speaks for several elements tells what each of them did', PATIENT, async t => {
+  // One of them becomes higher, one wider, and two do both, each in a way of its own.
+  const html = `<style>
+i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--day)} .wide{width:var(--day)}
+.flat{width:calc(var(--day)*2);height:calc(200px - var(--day))} .slim{width:calc(200px - var(--day));height:var(--day)}
+</style><main><i class="tall"></i><i class="wide"></i><i class="flat"></i><i class="slim"></i><p>Rye</p></main>`
+  const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
+  const { followed } = await after({ foundation: SPACES.replace('day = 60px', 'day = 90px') }), sizes = followed.filter(c => c.key.endsWith(' size'))
+  assert.deepEqual(sizes.map(({ say }) => [/wide/.test(say), /tall/.test(say)]), [[true, true]])
+  /** The marks that are named when these are taken out. Those in a row are told by its ends. */
+  const named = async (...gone: readonly string[]) => (await after({ edits: gone.map(remove => ({ remove })) })).asked.flatMap(({ say }) => say.match(/e\d+/g) ?? [])
+  assert.deepEqual(await named('e2', 'e4', 'e6'), ['e2', 'e4', 'e6'])
+  assert.deepEqual(await named('e3', 'e4', 'e5'), ['e3', 'e5'])
 })
 
 test('the facts of a drawing, which are kept for good, hold no picture and no style sheet', PATIENT, async t => {
@@ -183,6 +233,13 @@ test('an answer comes also when one element holds now what held it, and has no b
     { move: 'e3', where: 'before', of: 'e2' }, { move: 'e2', where: 'last', of: 'e3' }, { old: 'padding:8px', new: 'display:contents' },
   ] })
   assert.ok(asked.length > 0)
+})
+
+// All rows before one have pushed it. An answer that follows each of them to each other one takes minutes.
+test('a list of thousands is told soon after it is drawn', { ...drawing, timeout: 100_000 }, async t => {
+  const rows = Array.from({ length: 3000 }, (_, i) => `<li>row ${i}</li>`).join(''), { after } = await studio(t, { html: `<main><ul>${rows}</ul></main>` }, ['390'])
+  const { asked, unasked } = await after({ edits: [{ put: '<li>One more row</li>', where: 'before', of: 'e3' }] })
+  assert.deepEqual([keys(asked), unasked], [['e3'], []])
 })
 
 test('a page that nests deeper than a function can call itself is told like any other', PATIENT, async t => {

@@ -11,7 +11,7 @@ const HUES = /^(color|background-color|text-decoration-color|-webkit-text-fill-c
 /** Nobody sees these themselves. What comes of them is told where it shows. */
 const UNSEEN = /^(display|position|float)$/
 /** What a child has from what holds it, when nothing on it says otherwise. */
-const HANDED_DOWN = /^(font|line-height|letter-spacing|word-spacing|text-|writing-mode|white-space|word-break|color|visibility|-webkit-text|list-style|paints)/
+const HANDED_DOWN = /^(font|line-height|letter-spacing|word-spacing|text-|writing-mode|white-space|word-break|color|visibility|-webkit-text|list-style|accent-color|paints)/
 
 /** The declarations that decide a property. */
 function deciding(property: string): Such {
@@ -44,6 +44,7 @@ const LABELS: Readonly<Record<string, readonly [name: string, begins: string]>> 
   'line-height': ['line height', 'normal'],
   'letter-spacing': ['letter spacing', '0'],
   'text-align': ['aligned', 'start'],
+  'text-overflow': ['cut line', 'clip'],
   'text-decoration-line': ['line on words', 'none'],
   'color': ['words', 'none'],
   'background-color': ['fill', 'none'],

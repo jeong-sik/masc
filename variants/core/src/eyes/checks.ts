@@ -5,14 +5,23 @@
 import data from '../../data/eyes.json' with { type: 'json' }
 import type { Share } from '../share.ts'
 import type { Frame } from './look.ts'
-import type { Lettered } from './ink.ts'
-import type { Facts, Meeting } from './page.ts'
+import type { Lettered, Read } from './ink.ts'
+import type { Facts, Meeting, Writing } from './page.ts'
 import type { Figured } from './figures.ts'
 
 interface Limit { readonly kind: string; readonly text: string; readonly low?: Share; readonly high?: Share }
 export type Check = keyof typeof data.checks
 /** What every drawing promises from the start, in the order in which it is told. */
 export const CHECKS = Object.entries(data.checks).map(([check, limit]) => ({ check, ...limit })) as unknown as readonly (Limit & { readonly check: Check })[]
+
+/** Where a check draws the line, as a number to tell its author. */
+export function boundOf(check: Check): number {
+  const limit = data.checks[check], [parts = 0, whole = 1] = 'low' in limit ? limit.low : limit.high
+  return parts / whole
+}
+
+/** Beyond this share something lies over the words of a line. What can be seen in their place belongs to that, not to them. */
+export const HIDDEN = boundOf('covered')
 
 /** What was found at one place, or at all places where there is nothing to tell. */
 export interface Measured {
@@ -29,8 +38,12 @@ export interface Measured {
 export interface Sight {
   readonly facts: Facts
   readonly lines: readonly Lettered[]
+  /** What stands in the fields of a form. */
+  readonly typed: readonly (Writing & Read)[]
   readonly meetings: readonly Meeting[]
   readonly figures: readonly Figured[]
+  /** The picture has one colour, and no words stand on it. */
+  readonly blank: boolean
   readonly frame: Pick<Frame, 'height' | 'fixed'>
 }
 

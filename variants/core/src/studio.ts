@@ -68,10 +68,12 @@ const same = (asked: string, drew: string) => {
   return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
 }
 
+export interface Scaled extends Sized { readonly scale: number }
+
 export interface Hand {
   make(job: Job): Promise<Made>
-  /** An element of a sheet at its own size or larger, by a selector, or the whole of it. None when it is not drawn there. */
-  look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Sized | undefined>
+  /** An element of a sheet, by a selector, or the whole of it, at the scale that is asked for or at the largest that a picture has room for. None when it is not drawn there. */
+  look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Scaled | undefined>
 }
 
 // A page for a phone is looked at larger than it is, so its picture has more pixels than the page.
@@ -158,10 +160,12 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           return { frames, glimpsed: seen => { glimpsed.push(seen) } }
         })
     },
-    look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },
-      async (drawing, { whole }): Promise<Sized | undefined> => {
+    look: (job, frame, where, asked) => drawn({ ...job, frames: [frame] },
+      async (drawing, { whole }): Promise<Scaled | undefined> => {
         const region: Region | undefined = where === undefined ? whole : await drawing.find(where)
-        return region?.width && region.height ? { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale) } : undefined
+        if (!region?.width || !region.height) return undefined
+        const scale = Math.min(asked, TALLEST / Math.max(region.width, region.height))
+        return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale }
       },
       async (_drawing, _composed, [seen]) => seen),
   }

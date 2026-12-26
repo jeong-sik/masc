@@ -1,9 +1,10 @@
 // Edges that stood in one line and do not any more. Nobody asks for that, so
-// each hangs only on what was done to the two elements themselves: they were
-// moved or written otherwise, or a name that they use has another value. What
-// pushed them is left out: nearly every push begins at an edit, and then its
-// author would read the broken line as a part of what they wanted. So are the
-// rules of the styles and the parts, since one of them reaches many places.
+// each hangs only on what was done to the two elements themselves, as far as
+// they lie elsewhere now: they were moved or written otherwise, or a name that
+// they use has another value. What pushed them is left out: nearly every push
+// begins at an edit, and then its author would read the broken line as a part of
+// what they wanted. So are the rules of the styles and the parts, since one of
+// them reaches many places.
 import { movable } from './axes.ts'
 import { beyond } from './beyond.ts'
 import type { Causes } from './causes.ts'
@@ -89,7 +90,7 @@ function broken(laid: Laid, along: Along, chain: Chains): Broken[] {
         if (!best) return
         const { a, b } = best, [mine, other] = chain.apart(a.thing, b.thing), blocks = [mine, other].map(c => c.at(-1)!.mark).sort().join(' ')
         const deep = (mine.length + other.length) * SIDES[along].length + rank, known = found.get(blocks)
-        if (!known || deep < known.deep) found.set(blocks, { one: { side, a: a.thing, b: b.thing, far: is(a) - is(b), more: movers.length - 1 }, deep })
+        if (!known || deep < known.deep) found.set(blocks, { one: { side, a: a.thing, b: b.thing, both: Math.abs(is(b) - at(b, 'was')) > ALIGNED, far: is(a) - is(b), more: movers.length - 1 }, deep })
       })
     }
   })
@@ -104,7 +105,7 @@ export function lost(laid: Laid, causes: Causes, wrote: Wrote): Finding[] {
     if (!known && !(one.side === 'right' && out.some(o => o.a === one.a))) told.push(one)
   }
 
-  const names = new Set(causes.names.map(n => n.name))
+  const names = new Set(causes.names.flatMap(({ name }) => (causes.still.has(name) ? [] : [name])))
   /** What was done to an element itself that can have moved its edges. */
   const itself = (t: Thing, along: Along): string[] => [...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === t.mark || names.has(key))
 
@@ -112,7 +113,7 @@ export function lost(laid: Laid, causes: Causes, wrote: Wrote): Finding[] {
   const inner = (t: Thing) => t.mark.replace(/^[^/]*/, ''), place = (t: Thing) => t.mark.replace(/\/.*$/, '')
   const alike = Map.groupBy([...out, ...told], one => (inner(one.a) && place(one.a) === place(one.b) ? `${one.side} ${inner(one.a)} ${inner(one.b)} ${Math.round(one.far)}` : one))
   return [...alike.values()].map((all): Finding => {
-    const [one, ...others] = all, two = all.flatMap(({ a, b, side }) => [a, b].map(thing => ({ thing, along: axisOf(side) })))
+    const [one, ...others] = all, two = all.flatMap(({ a, b, both, side }) => (both ? [a, b] : [a]).map(thing => ({ thing, along: axisOf(side) })))
     const { side, a, b, far, more, beyond } = one!, [edge, on, back] = SAID[side], pair = [a, b].sort((x, y) => order.get(x)! - order.get(y)!).map(t => t.mark)
     const many = more ? `and ${more} more are` : 'is', also = others.length ? `, and so in ${others.length} more place${others.length > 1 ? 's' : ''}` : ''
     return {

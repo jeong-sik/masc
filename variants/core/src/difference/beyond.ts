@@ -17,7 +17,7 @@ export function beyond(laid: Laid, { of }: Chains): Broken[] {
       const column = stacked.filter(b => !h || of(b.thing).includes(h))
       if (column.length < 2) continue
       const furthest = column.reduce((most, b) => (b.ends > most.ends ? b : most)), far = a.ends - furthest.ends
-      return far >= SEEN && a.ended <= Math.max(...column.map(b => b.ended)) + ALIGNED ? [{ side: 'right', a: a.thing, b: furthest.thing, far, more: 0, beyond: true }] : []
+      return far >= SEEN && a.ended <= Math.max(...column.map(b => b.ended)) + ALIGNED ? [{ side: 'right', a: a.thing, b: furthest.thing, both: Math.abs(furthest.ends - furthest.ended) > ALIGNED, far, more: 0, beyond: true }] : []
     }
     return []
   })

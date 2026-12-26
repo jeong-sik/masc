@@ -80,8 +80,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       const seen = await hand.look(await jobOf(draft, [], bytes), frameOf(frame), at === undefined ? undefined : `[${MARK}="${at}"]`, scale)
       if (!seen) return refuse('no_place', `there is no ${at} in the drawing at ${frame}`)
       const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen)
-      const size = `${Math.round(seen.width / scale)}x${Math.round(seen.height / scale)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
-      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * scale * 100)}% of its size`] }
+      const size = `${Math.round(seen.width / seen.scale)}x${Math.round(seen.height / seen.scale)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
+      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * seen.scale * 100)}% of its size`] }
     }),
     beside: ({ cells }) => inTurn(async () => {
       const pictures = await Promise.all(cells.map(async c => ({ ...c, picture: await bytes.find(c.picture, `the picture "${c.label}"`) })))

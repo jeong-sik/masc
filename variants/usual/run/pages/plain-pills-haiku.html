@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘의 약</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #e9ecef; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; color: #1a1a1a; }
+  body { display: flex; justify-content: center; }
+  .screen { width: 390px; min-height: 844px; background: #f7f8fa; display: flex; flex-direction: column; overflow: hidden; }
+
+  .header { background: #ffffff; padding: 22px 20px 16px; border-bottom: 1px solid #e2e5ea; }
+  .date { font-size: 18px; color: #555b66; }
+  .title { font-size: 30px; font-weight: 800; margin-top: 4px; }
+
+  .summary { margin: 16px 16px 0; background: #ffffff; border-radius: 18px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .summary-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .summary-label { font-size: 20px; font-weight: 700; }
+  .summary-count { font-size: 22px; font-weight: 800; color: #1f6feb; }
+  .progress { height: 14px; background: #e3e7ee; border-radius: 7px; margin-top: 14px; overflow: hidden; }
+  .progress-fill { height: 100%; width: 33.3%; background: #1f6feb; border-radius: 7px; }
+  .summary-note { font-size: 18px; color: #555b66; margin-top: 10px; }
+
+  .section { padding: 0 16px; margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: #ffffff; border-radius: 18px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); border: 2px solid transparent; }
+  .card.done { border-color: #2e9e5b; background: #f1faf5; }
+  .card.next { border-color: #1f6feb; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; }
+  .slot { font-size: 24px; font-weight: 800; }
+  .time { font-size: 18px; color: #555b66; margin-top: 2px; }
+  .badge { font-size: 17px; font-weight: 700; padding: 6px 12px; border-radius: 999px; white-space: nowrap; }
+  .badge.done { background: #2e9e5b; color: #ffffff; }
+  .badge.wait { background: #fff4d6; color: #8a5a00; }
+  .badge.later { background: #e9ecef; color: #444a54; }
+
+  .pills { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .pill-dot { width: 26px; height: 26px; border-radius: 50%; background: #2e9e5b; border: 3px solid #2e9e5b; }
+  .pill-dot.todo { background: #ffffff; border: 3px solid #9aa3af; }
+  .pill-text { font-size: 20px; font-weight: 700; margin-left: 4px; }
+  .done-text { font-size: 19px; color: #1f7a45; margin-top: 12px; font-weight: 600; }
+
+  .btn { display: block; width: 100%; margin-top: 16px; min-height: 60px; border: none; border-radius: 14px; background: #1f6feb; color: #ffffff; font-size: 22px; font-weight: 800; font-family: inherit; }
+  .btn:active { background: #1758c0; }
+
+  .child-card { margin: 16px 16px 0; background: #ffffff; border-radius: 18px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .child-title { font-size: 20px; font-weight: 800; }
+  .child-body { font-size: 18px; color: #333842; margin-top: 8px; line-height: 1.5; }
+  .child-status { font-size: 17px; color: #1f7a45; font-weight: 700; margin-top: 10px; }
+  .btn-outline { display: block; width: 100%; margin-top: 12px; min-height: 52px; border: 2px solid #1f6feb; border-radius: 14px; background: #ffffff; color: #1f6feb; font-size: 20px; font-weight: 700; font-family: inherit; }
+
+  .spacer { flex: 1; }
+
+  .nav { display: flex; background: #ffffff; border-top: 1px solid #e2e5ea; padding: 10px 0 14px; }
+  .nav-item { flex: 1; text-align: center; font-size: 16px; color: #6b7280; font-weight: 600; }
+  .nav-item.active { color: #1f6feb; font-weight: 800; }
+  .nav-bar { width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 auto 6px; }
+</style>
+</head>
+<body>
+<div class="screen">
+
+  <header class="header">
+    <div class="date">2026년 12월 25일 금요일</div>
+    <div class="title">오늘의 약</div>
+  </header>
+
+  <section class="summary" aria-label="오늘 복용 현황">
+    <div class="summary-top">
+      <div class="summary-label">오늘 복용 현황</div>
+      <div class="summary-count">2 / 6알</div>
+    </div>
+    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="6" aria-valuenow="2">
+      <div class="progress-fill"></div>
+    </div>
+    <div class="summary-note">아침 약을 드셨습니다. 점심 약 1알이 남았습니다.</div>
+  </section>
+
+  <section class="section" aria-label="시간대별 약">
+
+    <article class="card done">
+      <div class="card-head">
+        <div>
+          <div class="slot">아침</div>
+          <div class="time">오전 8:00</div>
+        </div>
+        <span class="badge done">복용 완료</span>
+      </div>
+      <div class="pills">
+        <span class="pill-dot"></span>
+        <span class="pill-dot"></span>
+        <span class="pill-text">2알</span>
+      </div>
+      <div class="done-text">오전 8시 12분에 드셨습니다.</div>
+    </article>
+
+    <article class="card next">
+      <div class="card-head">
+        <div>
+          <div class="slot">점심</div>
+          <div class="time">오후 12:30</div>
+        </div>
+        <span class="badge wait">지금 드세요</span>
+      </div>
+      <div class="pills">
+        <span class="pill-dot todo"></span>
+        <span class="pill-text">1알</span>
+      </div>
+      <button class="btn" type="button">점심 약 먹었어요</button>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div>
+          <div class="slot">저녁</div>
+          <div class="time">오후 7:00</div>
+        </div>
+        <span class="badge later">예정</span>
+      </div>
+      <div class="pills">
+        <span class="pill-dot todo"></span>
+        <span class="pill-dot todo"></span>
+        <span class="pill-dot todo"></span>
+        <span class="pill-text">3알</span>
+      </div>
+    </article>
+
+  </section>
+
+  <section class="child-card" aria-label="자녀 알림">
+    <div class="child-title">자녀에게 알림</div>
+    <div class="child-body">약을 드실 때마다 자녀분에게 알림이 전달됩니다.</div>
+    <div class="child-status">아침 약 복용 알림이 자녀분에게 전달되었습니다.</div>
+    <button class="btn-outline" type="button">자녀에게 안부 알림 보내기</button>
+  </section>
+
+  <div class="spacer"></div>
+
+  <nav class="nav" aria-label="하단 메뉴">
+    <div class="nav-item active"><div class="nav-bar"></div>오늘</div>
+    <div class="nav-item"><div class="nav-bar" style="opacity:0"></div>약 목록</div>
+    <div class="nav-item"><div class="nav-bar" style="opacity:0"></div>복용 기록</div>
+    <div class="nav-item"><div class="nav-bar" style="opacity:0"></div>설정</div>
+  </nav>
+
+</div>
+</body>
+</html>

@@ -34,13 +34,14 @@ function went(steps: readonly number[], on: string, back: string): string[] {
   return [`${way} by ${between(steps)}`]
 }
 
+/** Of several elements some can be as wide as they were, and others as high. Those have no step here. */
 function grew(steps: readonly (Step | undefined)[], side: string, more: string, less: string): string[] {
-  const [one] = steps, by = steps.map(delta)
+  const own = steps.flatMap(s => (s ? [s] : [])), all = own.length === steps.length, by = own.map(delta), [one] = own
   if (!one) return []
   // Those that were alike and are alike are told by what they are.
-  if (steps.every(s => s && step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
+  if (all && own.every(s => step(s[0], s[1]) === step(one[0], one[1]))) return [`${step(one[0], one[1])} ${side}`]
   const way = by.every(n => n > 0) ? more : by.every(n => n < 0) ? less : `${more} or ${less}`
-  return [`${between(by)} ${way}`]
+  return [`${all ? '' : 'some '}${between(by)} ${way}`]
 }
 
 function said(whats: readonly What[]): string {
@@ -148,7 +149,9 @@ function phrased(said: Line['said'], frames: number): string {
 const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
 
 export function lines(frames: readonly Framed[]): Changed[] {
-  const found = new Map<string, Line>(), speaks = new Map<string, Line>(), order = new Map(frames[0]?.laid.things.map((t, i) => [t.mark, i]))
+  const found = new Map<string, Line>(), speaks = new Map<string, Line>(), [one] = frames, order = new Map(one?.laid.things.map((t, i) => [t.mark, i]))
+  /** The order of the text before. In it stand those that are gone. */
+  const then = new Map(Object.keys(one?.laid.before.worn.looks ?? {}).map((mark, i) => [mark, i]))
   const parted = frames.flatMap(framed => groupsOf(framed).map(group => {
     const { frame } = framed, id = idOf(group), at = order.get(group.things[0]?.mark ?? '') ?? found.size
     const line = found.get(id) ?? { ...group, at, said: new Map<Kind, Map<string, string>>(), because: new Set<string>() }
@@ -166,7 +169,7 @@ export function lines(frames: readonly Framed[]): Changed[] {
   const named = (things: readonly Thing[]): string => {
     if (things.length === 1) return called(things[0]!)
     const gone = things.every(t => !t.is), names = things.map(t => (gone ? t.was!.mark : t.mark))
-    const told = marks(names, gone ? new Map(names.map((mark, i) => [mark, i])) : order)
+    const told = marks(names, gone ? then : order)
     return /^\S+ to \S+$/.test(told) && !gone ? `${things.length} elements from ${told}` : `${things.length} elements (${told}${gone ? ' before' : ''})`
   }
   const first = (a: Line, b: Line) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.at - b.at

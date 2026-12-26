@@ -16,7 +16,8 @@ export function readCuts(): Used[] {
     const weight = Number(s.fontWeight), italic = s.fontStyle !== 'normal', key = `${s.fontFamily}|${weight}|${italic}`
     let cut = found.get(key)
     if (!cut) { cut = { stack: s.fontFamily.split(',').map(f => f.replace(/["']/g, '').trim()), weight, italic, seen: new Set() }; found.set(key, cut) }
-    for (const letter of s.textTransform === 'uppercase' ? text.toUpperCase() : text) if (letter > ' ') cut.seen.add(letter)
+    // A font holds a syllable of Hangul as one letter, and a text can hold it as three.
+    for (const letter of (s.textTransform === 'uppercase' ? text.toUpperCase() : text).normalize('NFC')) if (letter > ' ') cut.seen.add(letter)
   }
   const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node = words.nextNode() as Text | null; node; node = words.nextNode() as Text | null) {

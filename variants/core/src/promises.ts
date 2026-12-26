@@ -12,7 +12,7 @@ import { inParts, type Share, toNumber } from './share.ts'
 import type { Settled, Values } from './values.ts'
 
 /** How fine each measure is. The others are counted. */
-const FINE: Partial<Record<Measure, number>> = { contrast: 1e6, smallest: 100, lead: 100, radius: 100, screens: 100 }
+const FINE: Partial<Record<Measure, number>> = { contrast: 1e6, smallest: 100, lead: 100, radius: 100, screens: 1e6 }
 
 const colourOf = (settled: Settled | undefined, dark: boolean) => {
   const value = (dark ? settled?.dark : undefined) ?? settled?.light

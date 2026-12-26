@@ -69,7 +69,9 @@ let parse_failed reason = Types.Stream_parse_failed { reason; raw = "" }
    field replaces the seeded value, an unreported field keeps it. Nothing is
    ever added — addition double-counts whenever the final delta repeats a
    counter the start event already carried. *)
-let overlay_delta_usage current (delta : Types.delta_usage) : Types.delta_usage option =
+let overlay_delta_usage (current : Types.delta_usage option) (delta : Types.delta_usage)
+  : Types.delta_usage option
+  =
   match current with
   | None ->
     if { delta with cache_snapshot = false } = Types.empty_delta_usage

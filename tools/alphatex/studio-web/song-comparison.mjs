@@ -17,7 +17,7 @@ function topLine(track, range, otherPpq) {
   // Cross-multiply once. Distinct tick fractions stay distinct without rounding.
   const unit = BigInt(otherPpq)
   return attacks.map(({ tick, duration, pitch }, index) => ({
-    tick, pitch, length: BigInt(duration) * unit,
+    tick, pitch, endTick: tick + duration, length: BigInt(duration) * unit,
     step: index ? pitch - attacks[index - 1].pitch : null,
     gap: index ? BigInt(tick - attacks[index - 1].tick) * unit : null,
   }))
@@ -62,7 +62,8 @@ export async function comparePassage({ song, track, range }, reference, signal) 
       const hits = matching(source, line, from, best?.hits.total ?? -1)
       if (!hits) continue
       const first = line[from], last = line[from + count - 1]
-      best = { kind: 'match', track: part.name, firstTick: first.tick, lastTick: last.tick,
+      best = { kind: 'match', track: part.name, trackId: part.id,
+        firstTick: first.tick, lastTick: last.tick, endTick: last.endTick,
         count, hits, transposition: hits.intervals === count - 1 ? first.pitch - source[0].pitch : null }
       if (hits.total === possible) break
     }
@@ -92,21 +93,29 @@ export function comparisonPanel(host, actions) {
     <select aria-label="비교할 곡" data-compare="reference" hidden></select>
     <button type="button" data-compare="start" hidden>선택 구간과 비교</button>
     <output data-compare="result" role="status"></output>
+    <button type="button" data-compare="here" hidden>A · 현재 구간 듣기</button>
+    <button type="button" data-compare="there" hidden>B · 비교 구간 듣기</button>
     <details><summary>비교 기준</summary>
       <p>선택 트랙에서 동시에 시작한 음은 가장 높은 음만 셉니다. 드럼은 뺍니다.</p>
       <p>다른 곡에서 같은 개수의 음을 연달아 대조합니다. 반음 단위의 진행 방향과 거리, 박자 단위의 시작 간격과 길이가 가장 많이 일치하는 곳을 찾습니다.</p>
     </details>`
   const fields = Object.fromEntries([...host.querySelectorAll('[data-compare]')].map(el => [el.dataset.compare, el]))
-  const { list, reference, start, result } = fields
-  let state, listing, reading
+  const { list, reference, start, result, here, there } = fields
+  let state, listing, reading, match
+  here.onclick = () => { if (match && !here.disabled) actions.compareHere() }
+  there.onclick = () => { if (match && !there.disabled) actions.compareThere(match.song, match.passage) }
   function controls() {
     list.disabled = !state || state.busy || !!listing
     start.disabled = !state || state.busy || !!reading || !reference.value
     reference.disabled = !state || state.busy || !!listing
+    here.hidden = there.hidden = !match
+    here.disabled = there.disabled = !match || !state || state.busy
   }
   function invalidate() {
     reading?.abort()
     reading = null
+    if (match) actions.stopSample()
+    match = null
     result.textContent = ''
     controls()
   }
@@ -135,6 +144,7 @@ export function comparisonPanel(host, actions) {
   }
   start.onclick = async () => {
     if (start.disabled) return
+    invalidate()
     const request = reading = new AbortController()
     const source = state, id = reference.value
     controls()
@@ -144,7 +154,10 @@ export function comparisonPanel(host, actions) {
       if (request.signal.aborted) return
       if (target.id !== id) throw new Error('고른 곡과 다른 곡이 열렸어요. 목록을 다시 불러오세요.')
       const comparison = await comparePassage(source, target, request.signal)
-      if (!request.signal.aborted) result.textContent = description(comparison)
+      if (!request.signal.aborted) {
+        if (comparison.kind === 'match') match = { song: target, passage: comparison }
+        result.textContent = description(comparison)
+      }
     } catch (error) {
       if (!request.signal.aborted) result.textContent = error.message
     } finally {

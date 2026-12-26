@@ -12,6 +12,7 @@ import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, ke
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
+import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -213,6 +214,11 @@ export function mountStudio(host, bridge) {
   const active = () => !disposed && !bridge.signal.aborted
   const selectAccess = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
   const arrangements = bridge.arrangements ?? bindArrangementPort(import.meta.url, bridge.signal)
+  const samples = compositionAudition(bridge, {
+    pause() { stop(false); notePlayer.stop() },
+    status(text, before) { if (!before || ui.message.textContent === before) message(text) },
+    failed: fail,
+  })
   const takePlayer = arrangements && proposalAudition(bridge, (error) => { stopTake(); fail(error) })
   let range, rangeAnchor, rangeFocus
   const proposals = arrangements && arrangementPanel(ui.arrangePanel, arrangements, {
@@ -251,6 +257,7 @@ export function mountStudio(host, bridge) {
     },
   })
   function stopTake() {
+    samples.stop()
     takePlayer?.stop()
     proposals?.listening(null)
   }
@@ -578,6 +585,21 @@ export function mountStudio(host, bridge) {
       if (ids.length) previewNote(lead())
     },
     preview: note => previewNote({ velocity: insertionPoint().velocity, ...note }),
+    transition({ tick, pitch }) {
+      if (busy || !writable()) return
+      const song = timing, snapshot = draft, t = track(), mix = audibleTrackIds()
+      const note = newNote(t, { tick, pitch, duration: step(), velocity: insertionPoint().velocity })
+      samples.listen(() => transitionMidi(song, snapshot, t, note, mix), '앞 마디와 ' + pitchName(pitch) + ' 이어 듣는 중')
+    },
+    compareHere() {
+      const song = timing, snapshot = draft, passage = range, id = selectedTrack
+      samples.listen(() => passageMidi(song, snapshot, passage, [id]), 'A · 선택 트랙의 현재 구간 듣는 중')
+    },
+    compareThere(reference, { firstTick, endTick, trackId }) {
+      samples.listen(() => passageMidi(reference, reference, { startTick: firstTick, endTick }, [trackId]),
+        'B · ' + reference.title + '의 비슷한 구간 듣는 중')
+    },
+    stopSample: samples.stop,
     place: note => placeEntry(note.tick, note.pitch, insertionPoint().velocity, note.string),
     insert(note) {
       if (busy || !track() || sourceOnly()) return
@@ -846,7 +868,7 @@ export function mountStudio(host, bridge) {
       return
     }
     message(notices())
-    const joined = { ...n, duration: n.duration + next.duration, release: next.release }
+    const joined = { ...n, duration: n.duration + next.duration, release: next.release, off: next.off }
     setNotes(t.notes.filter((other) => other !== next).map((other) => (other === n ? joined : other)),
       { tie: { kind: 'tie', id: n.id, nextId: next.id } })
     previewNote(joined)
@@ -2003,7 +2025,7 @@ export function mountStudio(host, bridge) {
     stopObservingGestures()
     window.removeEventListener('beforeunload', beforeUnload)
     stop(false)
-    for (const one of [player, notePlayer, takePlayer]) one?.close()
+    for (const one of [player, notePlayer, takePlayer, samples]) one?.close()
     waveEditor?.close()
     cubaseView?.close()
     roll.close()

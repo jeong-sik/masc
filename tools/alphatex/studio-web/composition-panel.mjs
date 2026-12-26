@@ -134,6 +134,7 @@ export function compositionPanel(host, actions) {
         </section>
         <section class="ms-next-bar">
           <header><strong data-compose="next"></strong><label>느낌<select data-compose="genre"></select></label></header>
+          <label><input type="checkbox" data-compose="leadIn">앞 마디부터 이어 듣기</label>
           <p data-compose="nextHarmony"></p><p data-compose="nextCaution"></p>
           <div data-compose="ideas"></div>
           <p data-compose="direction"></p>
@@ -181,6 +182,8 @@ export function compositionPanel(host, actions) {
     ui.nextHarmony.textContent = borrowed ? '앞 음계로 제안 · ' + scaleText(current) :
       next ? [scaleText(next), chordText(next)].join(' · ') : ''
     ui.nextCaution.textContent = next ? tensionText(next) : ''
+    ui.leadIn.parentElement.hidden = !writable
+    ui.leadIn.disabled = busy
     ui.ideas.replaceChildren(...ideas.map(idea => {
       const row = document.createElement('div')
       const hear = document.createElement('button'), insert = document.createElement('button')
@@ -191,7 +194,10 @@ export function compositionPanel(host, actions) {
       hear.dataset.pitch = idea.pitch
       hear.title = kindLabel[idea.tone.kind]
       hear.disabled = busy
-      hear.onclick = () => play(idea.pitch, destination, false)
+      hear.onclick = () => {
+        if (writable && ui.leadIn.checked) actions.transition({ pitch: idea.pitch, tick: destination })
+        else play(idea.pitch, destination, false)
+      }
       insert.textContent = '＋'
       insert.title = name + '을 다음 마디 첫 박에 입력'
       insert.setAttribute('aria-label', insert.title)
@@ -298,7 +304,7 @@ export function compositionPanel(host, actions) {
   }
   panel.ontoggle = () => {
     if (panel.open) draw()
-    else { ahead = false; setWriting(false); compare(null) }
+    else { ahead = false; setWriting(false); actions.stopSample(); compare(null) }
   }
 
   function update(next) {
@@ -306,13 +312,14 @@ export function compositionPanel(host, actions) {
     state = next?.range && next.track && next.track.channel !== drumChannel ? next : null
     panel.hidden = !state
     if (!state || !previous || state.song.id !== previous.song.id || state.track.id !== previous.track.id) {
+      if (previous) actions.stopSample()
       setWriting(false)
       ahead = false
       pending = undefined
       compare(null)
-    } else if (ahead && (state.range.startTick !== previous.range.startTick || state.range.endTick !== previous.range.endTick)) {
-      setWriting(false)
-      ahead = false
+    } else if (state.range.startTick !== previous.range.startTick || state.range.endTick !== previous.range.endTick) {
+      actions.stopSample()
+      if (ahead) { setWriting(false); ahead = false }
     }
     if (!state) return
     ui.scope.textContent = passage(state.range)

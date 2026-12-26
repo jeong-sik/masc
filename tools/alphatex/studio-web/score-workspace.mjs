@@ -19,6 +19,7 @@ export function scoreWorkspace(ui, bridge, actions) {
   })
   const compose = compositionPanel(ui.composition, {
     preview: actions.preview, insert: actions.insert, setSection: actions.setSection, message: actions.message,
+    transition: actions.transition, compareHere: actions.compareHere, compareThere: actions.compareThere, stopSample: actions.stopSample,
     list: signal => bridge.command({ op: 'list' }, signal),
     open: (id, signal) => bridge.command({ op: 'open', id }, signal),
     ask: bridge.arrangements?.question && bridge.keeperAccess ? coach.ask : undefined,

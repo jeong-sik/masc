@@ -25,6 +25,8 @@ ATTEMPT = 2
 T1 = "2026-12-26T06:00:00Z"
 RETARGETED = "2026-12-26T06:15:00Z"
 T2 = "2026-12-26T06:30:00Z"
+MANUAL = "BASE_REF_CHANGED_EVENT"
+AUTOMATIC = "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT"
 REQUIRED = ("changes", "type-check", "rocq-proofs")
 PR_WORKFLOW = ".github/workflows/pr-type-check.yml"
 
@@ -127,6 +129,7 @@ class Publication(unittest.TestCase):
         self.required = REQUIRED
         self.files = [{"filename": "dune-project", "status": "modified"}]
         self.check_overrides: dict[str, object] = {}
+        self.base_events: tuple[tuple[str, str], ...] = ()
         self.truncated = False
         self.checks_head: str | None = None
         self.api_calls: list[tuple[str, bool]] = []
@@ -140,7 +143,11 @@ class Publication(unittest.TestCase):
     def graphql(self, command: list[str], *, text: bool) -> str:
         self.assertEqual(command[:3], ["gh", "api", "graphql"])
         self.assertTrue(text)
-        number = int(command[-1].removeprefix("number="))
+        # Serve only the requested timeline kinds, in chronological order.
+        fields = [arg.partition("=") for flag, arg in zip(command, command[1:]) if flag == "-F"]
+        number = int(next(value for key, _, value in fields if key == "number"))
+        targets = {value for key, _, value in fields if key == "targets[]"}
+        changes = [{"createdAt": at} for kind, at in self.base_events if kind in targets]
         rows = self.commit_pulls or {COMMIT: [[pull_request(base_ref=self.branch)]]}
         pr = next(pr for pages in rows.values() for page in pages for pr in page if pr["number"] == number)
         base, head = pr["base"], pr["head"]
@@ -149,7 +156,7 @@ class Publication(unittest.TestCase):
             "headRefOid": head["sha"], "headRefName": head["ref"], "baseRefName": base["ref"],
             "state": "OPEN" if pr["state"] == "open" else "MERGED", "reviewDecision": "APPROVED",
             "changedFiles": len(self.files),
-            "timelineItems": {"nodes": []},
+            "timelineItems": {"nodes": changes[-1:]},
             "statusCheckRollup": {
                 "commit": {"oid": self.checks_head or head["sha"]},
                 "contexts": {"nodes": self.checks, "pageInfo": {"hasNextPage": self.truncated}},
@@ -333,7 +340,7 @@ class Publication(unittest.TestCase):
 
     def test_approval_must_cover_the_last_base_change_even_after_merge(self) -> None:
         # Same head throughout. The PR is merged into release/v1.2.3 at T2.
-        self.check_overrides = {"timelineItems": {"nodes": [{"createdAt": RETARGETED}]}}
+        self.base_events = ((MANUAL, RETARGETED),)
         for when in (T1, RETARGETED):
             self.pr_reviews = {100: [[review_row(when=when)]]}
             with self.subTest(approved=when), self.assertRaisesRegex(ValueError, "after its last base change"):
@@ -343,6 +350,21 @@ class Publication(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
         self.pr_reviews = {100: [[review_row(), review_row(12, when=later)]]}
+        self.check()
+
+    def test_github_retargeting_after_a_stack_merge_needs_a_new_approval(self) -> None:
+        # Failed attempts and commits landing on the base preserve the diff target.
+        self.base_events = (("AUTOMATIC_BASE_CHANGE_FAILED_EVENT", RETARGETED),)
+        self.check()
+        self.base_events = ((AUTOMATIC, RETARGETED),)
+        with self.assertRaises(ValueError):
+            self.check()
+        self.pr_reviews = {100: [[review_row(when="2026-12-26T06:10:00Z")]]}
+        for first, last in ((MANUAL, AUTOMATIC), (AUTOMATIC, MANUAL)):
+            self.base_events = ((first, T1), (last, RETARGETED))
+            with self.subTest(last=last), self.assertRaises(ValueError):
+                self.check()
+        self.pr_reviews = {100: [[review_row(when="2026-12-26T06:20:00Z")]]}
         self.check()
 
     def test_self_approved_or_unapproved_pr_on_release_branch_is_refused(self) -> None:
@@ -443,7 +465,7 @@ class Publication(unittest.TestCase):
                 ("branch_sha", OTHER),
                 ("newest", RUN + 1),
                 ("checks", [check_run("changes", "FAILURE"), *self.checks[1:]]),
-                ("check_overrides", {"timelineItems": {"nodes": [{"createdAt": RETARGETED}]}}),
+                ("base_events", ((AUTOMATIC, RETARGETED),)),
                 ("run_data", {**self.run_data, "run_attempt": ATTEMPT + 1}),
                 ("pr_reviews", {100: [[review_row(10, "APPROVED", when=T1),
                                        review_row(11, "CHANGES_REQUESTED", when=T2)]]}),

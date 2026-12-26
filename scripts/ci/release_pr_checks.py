@@ -10,12 +10,15 @@ from pr_source_changes import needs_rocq_check, needs_type_check
 
 
 QUERY = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $targets: [PullRequestTimelineItemsItemType!]!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       headRefOid baseRefName headRefName state reviewDecision changedFiles
-      timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT]) {
-        nodes { ... on BaseRefChangedEvent { createdAt } }
+      timelineItems(last: 1, itemTypes: $targets) {
+        nodes {
+          ... on BaseRefChangedEvent { createdAt }
+          ... on AutomaticBaseChangeSucceededEvent { createdAt }
+        }
       }
       statusCheckRollup {
         commit { oid }
@@ -73,7 +76,8 @@ def read_checks(repo: str, number: int) -> PullRequest:
     owner, name = repo.split('/')
     result = json.loads(subprocess.check_output([
         'gh', 'api', 'graphql', '-f', f'query={QUERY}', '-f', f'owner={owner}',
-        '-f', f'name={name}', '-F', f'number={number}',
+        '-f', f'name={name}', '-F', 'targets[]=BASE_REF_CHANGED_EVENT',
+        '-F', 'targets[]=AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT', '-F', f'number={number}',
     ], text=True))
     if result.get('errors'):
         raise ValueError(f'Cannot read checks of candidate PR #{number}')

@@ -1375,25 +1375,17 @@ let test_observed_and_format_val () =
     "[masc-tui] exit: abnormal (exception boom)"
     (Exit_reason.wire_line (Exit_reason.Exception "boom"));
 
-  (* Nav converged counts *)
-  Alcotest.(check int) "6 workspaces" 6 (List.length Nav.all_workspaces);
-  Alcotest.(check int) "6 work tabs" 6 (List.length Nav.all_work_tabs);
-  Alcotest.(check int) "5 knowledge tabs" 5 (List.length Nav.all_knowledge_tabs);
-  Alcotest.(check int) "34 unified menu items" 34 (List.length Nav.all_menu_items);
   List.iteri
     (fun idx (it : Nav.menu_item) ->
       Alcotest.(check int)
         (Printf.sprintf "menu_item_index round-trip #%d" idx)
         idx (Nav.menu_item_index it.target))
     Nav.all_menu_items;
-  Alcotest.(check int) "6 runtime tabs" 6 (List.length Nav.all_runtime_tabs);
-  Alcotest.(check int) "4 infra tabs" 4 (List.length Nav.all_infra_tabs);
-  Alcotest.(check int) "6 keeper tabs" 6 (List.length Nav.all_keeper_tabs);
-  Alcotest.(check int) "5 settings tabs" 5 (List.length Nav.all_settings_tabs);
   Alcotest.(check bool) "strict workspace_of_index 0 = None" true
     (Option.is_none (Nav.workspace_of_index 0));
-  Alcotest.(check bool) "strict workspace_of_index 7 = None" true
-    (Option.is_none (Nav.workspace_of_index 7))
+  let beyond_last = List.length Nav.all_workspaces + 1 in
+  Alcotest.(check bool) "no workspace after the last one" true
+    (Option.is_none (Nav.workspace_of_index beyond_last))
 
 let test_hit_map_probe_clipboard () =
   (* Hit_map painter's order *)

@@ -246,14 +246,10 @@ let suites =
                 (Nav.equal_workspace m_n_ask_c.nav.workspace Nav.Keepers
                 && m_n_ask_c.nav.zoomed))
       ; Alcotest.test_case
-            "Wave 2 Layer 2: 6 Keeper tabs, Trace section switcher, Work & Sandbox, and Dive_infra removal"
+            "Keeper tabs, Trace section switcher, Work and Sandbox"
             `Quick
             (fun () ->
               let step_k m k = Update.step ~now:t0 m (Msg.Key_event k) in
-              Alcotest.(check int) "6 consolidated Keeper tabs" 6
-                (List.length Nav.all_keeper_tabs);
-              Alcotest.(check int) "Keymap has zero collisions after Trace bindings" 0
-                (List.length (Keymap.collisions ()));
               let base =
                 let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
                 {

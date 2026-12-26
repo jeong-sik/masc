@@ -1122,7 +1122,7 @@ let test_cross_domain_shutdown_submit () =
       seed_keeper_sandbox_profile ~base_dir keeper_name;
       Eio.Switch.run @@ fun root_sw ->
       Eio_context.set_switch root_sw;
-      Masc.Keeper_process_switch.set root_sw;
+      Sup.set_global_switch root_sw;
       install_owner_inventory_exn ~sw:root_sw config;
       ensure_owner_meta_exn config meta;
       let ctx : _ Keeper_types_profile.context =

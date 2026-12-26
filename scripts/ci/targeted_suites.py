@@ -528,6 +528,33 @@ def suites_need_sandbox(repo_root: pathlib.Path, suites_csv: str) -> bool:
     return False
 
 
+def workflow_setup(
+    repo_root: pathlib.Path, suites_csv: str, *, pull_request: bool
+) -> dict[str, bool]:
+    """Choose host tools for the canonical names from enumerate_suite_sources.
+
+    Manual runs also accept arbitrary paths and aliases. Preserve their setup,
+    including isolating the real Codex CLI from the full root @runtest.
+    """
+    suites = frozenset(name.strip() for name in suites_csv.split(",") if name.strip())
+    general = not pull_request or not suites
+    presentation = general or not suites.isdisjoint({
+        "test_verification_presentation", "test_operator_media_inspection",
+    })
+    return {
+        "image": not suites_csv or suites_need_sandbox(repo_root, suites_csv),
+        "presentation": presentation,
+        "media": presentation or not suites.isdisjoint({
+            "test_verification_authority_tools", "test_verification_pdf_inspection_budgets",
+            "test_attachment_store", "test_attachments_http_and_gc",
+        }),
+        "codex": bool(suites_csv) and (
+            general or "test/codex_read_boundary/test_codex_read_boundary" in suites
+        ),
+        "pnpm": general or "test_run_local_script" in suites,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -541,12 +568,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_verify.add_argument("--repo-root", default=".", help="repository checkout root")
 
-    p_sandbox = sub.add_parser(
-        "needs-sandbox",
-        help="print true if any requested targeted suite requires the Keeper sandbox image",
+    p_setup = sub.add_parser(
+        "workflow-setup", help="emit the test workflow's image and host tool requirements",
     )
-    p_sandbox.add_argument("--repo-root", default=".", help="repository checkout root")
-    p_sandbox.add_argument(
+    p_setup.add_argument("--repo-root", default=".", help="repository checkout root")
+    p_setup.add_argument("--event", required=True, help="event that triggered the caller")
+    p_setup.add_argument(
         "--suites",
         required=True,
         help="comma-separated targeted suite names (same syntax as TARGET_SUITES)",
@@ -568,8 +595,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{suite_path}\t{status}")
             return 0
 
-        if args.cmd == "needs-sandbox":
-            print("true" if suites_need_sandbox(repo_root, args.suites) else "false")
+        if args.cmd == "workflow-setup":
+            setup = workflow_setup(repo_root, args.suites, pull_request=args.event == "pull_request")
+            for name, needed in setup.items():
+                print(f"{name}={str(needed).lower()}")
             return 0
     except StanzaError as exc:
         print(f"targeted_suites: {exc}", file=sys.stderr)

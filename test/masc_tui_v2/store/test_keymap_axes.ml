@@ -248,8 +248,6 @@ let test_axis_a_screen_dive_matrix () =
       ("x", char_key "x");
     ]
   in
-  Alcotest.(check int) "Axis A contexts" 37 (List.length contexts);
-  Alcotest.(check int) "Axis C keys" 20 (List.length keys);
   List.iter
     (fun (ctx_name, (m : Model.t)) ->
       let panes_before = Pane_layout.focusable_pane_count m in
@@ -257,7 +255,6 @@ let test_axis_a_screen_dive_matrix () =
       let is_micro = Model.equal_breakpoint m.breakpoint Model.Micro in
       List.iter
         (fun (kname, ev) ->
-          record_case ();
           let tag = Printf.sprintf "[%s x %s]" ctx_name kname in
           let m', cmds = step m ev in
           (* Invariant 1: pane_index strictly within focusable_pane_count *)
@@ -470,7 +467,7 @@ let test_axis_a_screen_dive_matrix () =
         keys)
     contexts
 
-(* ---------- 2. Axis B x C: 33 Overlay/Focus States x 14 Isolation Keys = 462 Cases ---------- *)
+(* ---------- 2. Axis B x C: Overlay and focus isolation ---------- *)
 
 let test_axis_b_overlay_isolation_matrix () =
   let base = populated_model ~cols:140 ~rows:40 () in
@@ -611,8 +608,6 @@ let test_axis_b_overlay_isolation_matrix () =
       ("Ctrl+A", char_key ~ctrl:true "a");
     ]
   in
-  Alcotest.(check int) "Axis B states" 31 (List.length states);
-  Alcotest.(check int) "Axis B isolation keys" 14 (List.length iso_keys);
   List.iter
     (fun (sname, (m : Model.t)) ->
       let has_overlay = Option.is_some m.nav.overlay in
@@ -627,7 +622,6 @@ let test_axis_b_overlay_isolation_matrix () =
       let draft_before = Drafts.current_draft m.drafts in
       List.iter
         (fun (kname, ev) ->
-          record_case ();
           let tag = Printf.sprintf "[%s x %s]" sname kname in
           let m', cmds = step m ev in
           (* Invariant 1: Ctrl+Shift+Q NEVER emits Quit *)
@@ -835,11 +829,11 @@ let suites =
             `Quick test_enter_hint_follows_enter_plan
       ] )
   ; ( "axis_a_screen_dive_x_keys"
-    , [ Alcotest.test_case "37 contexts x 20 keys (740 cases)" `Quick
+    , [ Alcotest.test_case "focus and navigation stay within the active screen" `Quick
             test_axis_a_screen_dive_matrix
       ] )
   ; ( "axis_b_overlay_focus_x_isolation"
-    , [ Alcotest.test_case "31 states x 14 isolation keys (434 cases)" `Quick
+    , [ Alcotest.test_case "overlays isolate input from the underlying pane" `Quick
             test_axis_b_overlay_isolation_matrix
       ] )
   ]

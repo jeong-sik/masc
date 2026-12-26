@@ -56,10 +56,6 @@ let type_str m s =
 
 let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds)
 
-let matrix_case_count = ref 0
-
-let record_case () = incr matrix_case_count
-
 let render_full ~(model : Model.t) =
   let cols = model.viewport.cols in
   let rows = model.viewport.rows in

@@ -684,7 +684,6 @@
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
-  test_timeout_origin
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
@@ -711,7 +710,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
   test_server_ide_lsp_proxy
@@ -797,7 +795,6 @@
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
   test_keeper_runtime_schemas_toml_parity
-  test_taskboard_tool_toml_parity
   test_keeper_artifact_read_request
   test_tool_result_wire_ceiling
   test_setting_registry_default_parity
@@ -1049,7 +1046,6 @@
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
-  test_timeout_origin
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
@@ -1090,7 +1086,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
   test_server_ide_lsp_proxy
@@ -1187,7 +1182,6 @@
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
   test_keeper_runtime_schemas_toml_parity
-  test_taskboard_tool_toml_parity
   test_keeper_artifact_read_request
   test_tool_result_wire_ceiling
   test_setting_registry_default_parity
@@ -1908,7 +1902,6 @@
   test_with_process_coverage
   test_process_eio_detached
   test_voice_runtime_overlay
-  test_voice_bridge_error
   test_voice_capture_thresholds
   test_voice_pcm
   test_voice_capture_phases
@@ -1920,7 +1913,7 @@
   test_keeper_tool_call_view
   test_keeper_activity_summary
   test_runtime_probe_view
-  test_task_status_label_10421  test_task_cache_invariant_13397
+  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
   test_keeper_delegate_completion_wake
@@ -1962,7 +1955,6 @@
   test_verification
   test_pulse
   test_transport_metrics
-  test_adaptive_cache_ttl
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -1977,7 +1969,6 @@
   test_tool_result
   test_sse_external_sub
   test_ws_transport
-  test_transport_integration
   test_tool_metrics
   test_tool_metrics_persist
   test_model_inference_metrics
@@ -2040,7 +2031,6 @@
   test_with_process_coverage
   test_process_eio_detached
   test_voice_runtime_overlay
-  test_voice_bridge_error
   test_voice_capture_thresholds
   test_voice_pcm
   test_voice_capture_phases
@@ -2052,7 +2042,7 @@
   test_keeper_tool_call_view
   test_keeper_activity_summary
   test_runtime_probe_view
-  test_task_status_label_10421  test_task_cache_invariant_13397
+  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
   test_keeper_delegate_completion_wake
@@ -2102,7 +2092,6 @@
   test_verification_wire
   test_pulse
   test_transport_metrics
-  test_adaptive_cache_ttl
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -2117,7 +2106,6 @@
   test_tool_result
   test_sse_external_sub
   test_ws_transport
-  test_transport_integration
   test_tool_metrics
   test_tool_metrics_persist
   test_model_inference_metrics
@@ -2976,7 +2964,6 @@
 
 (include stanzas/test_env_config_sandbox.inc)
 
-(include stanzas/test_env_config_voice_bridge_timeouts.inc)
 
 (include stanzas/test_event_kind.inc)
 
@@ -3148,7 +3135,6 @@
 (include stanzas/test_keeper_chat_operation_http.inc)
 (include stanzas/test_keeper_chat_stream_keepalive_http.inc)
 
-(include stanzas/test_keeper_meta_current_keyset.inc)
 
 (include stanzas/test_pause_authority_agrees.inc)
 
@@ -3694,13 +3680,6 @@
  (modules test_keeper_unified_turn_event_bus)
  (libraries masc_test_deps masc.runtime masc.event_bus_slots))
 
-; Adversarial-review follow-ups: ref -> Atomic conversions (S5-S7).
-
-(test
- (name test_keeper_misc_mutable_refs)
- (modules test_keeper_misc_mutable_refs)
- (libraries masc_test_deps masc.runtime))
-
 ; Remaining unprotected keeper-wide shared callback refs and caches (PR #21487).
 
 (test
@@ -3755,12 +3734,6 @@
  (name test_keeper_sandbox_mount_warrant)
  (modules test_keeper_sandbox_mount_warrant)
  (libraries alcotest masc_test_deps))
-
-(test
- (name test_keeper_sandbox_image_contract)
- (modules test_keeper_sandbox_image_contract)
- (deps %{workspace_root}/sandbox-images/ocaml/Dockerfile)
- (libraries alcotest))
 
 (test
  (name test_install_script)

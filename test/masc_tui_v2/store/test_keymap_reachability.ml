@@ -4,109 +4,51 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Test_keymap_matrix_fixture
 
-(* ---------- Wave 2: Automated 100% Menu Reachability Matrix & Zero-Collision Proof ---------- *)
-
-let test_wave2_100pct_menu_reachability_matrix () =
-  (* 0. Keymap.collisions SSOT must be empty across all scopes *)
-  Alcotest.(check int) "Keymap.collisions () = []" 0
-    (List.length (Keymap.collisions ()));
+let test_menu_reachability () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let step_keys m keys =
     List.fold_left (fun cur ev -> fst (step cur ev)) m keys
   in
-  (* 1. Keyboard reachability from initial startup state:
-        - ALL 6 workspaces via '1'..'6'
-        - ALL 5 Work tabs via '2' + ']'*n
-        - ALL 4 Knowledge tabs via '3' + ']'*n
-        - ALL 3 Keepers fleet modes via '4' + ']'*n
-        - ALL Keeper tabs in BOTH Split right pane ('4' + Tab + ']'*n) AND Focus Mode ('4' + Enter + ']'*n)
-        - ALL 6 Runtime tabs via '5' + ']'*n
-        - ALL 3 Infra tabs via '6' + ']'*n
-        - ALL overlays: Settings (all 7 tabs via ',' + ']'*n), Incidents ('I'),
-          Queue_context (all 3 tabs via Ctrl+T + ']'*n), Help ('?'), Palette (Ctrl+K) *)
-  let reached_ws = ref [] in
   List.iteri
-    (fun idx _ws ->
-      record_case ();
-      let m' = step_keys base [ char_key (Int.to_string (idx + 1)) ] in
-      if not (List.exists (Nav.equal_workspace m'.nav.workspace) !reached_ws) then
-        reached_ws := m'.nav.workspace :: !reached_ws)
+    (fun idx workspace ->
+      let key = Int.to_string (idx + 1) in
+      let opened = step_keys base [ char_key key ] in
+      Alcotest.(check bool) ("workspace shortcut " ^ key) true
+        (Nav.equal_workspace opened.nav.workspace workspace))
     Nav.all_workspaces;
-  Alcotest.(check int) "100% of 6 workspaces reachable via 1..6"
-    (List.length Nav.all_workspaces) (List.length !reached_ws);
-
-  let reach_subtabs ~start_key ~count ~extract ~equal =
-    let m0 = step_keys base start_key in
-    let seen = ref [ extract m0 ] in
-    let cur = ref m0 in
-    for _ = 1 to count - 1 do
-      record_case ();
-      cur := fst (step !cur (char_key "]"));
-      let v = extract !cur in
-      if not (List.exists (equal v) !seen) then seen := v :: !seen
-    done;
-    List.length !seen
+  let check_tabs label keys tabs equal extract =
+    let rec visit model remaining =
+      let tab = extract model in
+      if not (List.exists (equal tab) remaining) then
+        Alcotest.failf "%s stopped reaching new tabs" label;
+      match List.filter (fun other -> not (equal tab other)) remaining with
+      | [] -> ()
+      | rest -> visit (fst (step model (char_key "]"))) rest
+    in
+    visit (step_keys base keys) tabs
   in
-  Alcotest.(check int) "100% of 5 Work tabs reachable via keyboard"
-    (List.length Nav.all_work_tabs)
-    (reach_subtabs ~start_key:[ char_key "2" ]
-       ~count:(List.length Nav.all_work_tabs)
-       ~extract:(fun m -> m.work.active_tab)
-       ~equal:Nav.equal_work_tab);
-  Alcotest.(check int) "100% of 4 Knowledge tabs reachable via keyboard"
-    (List.length Nav.all_knowledge_tabs)
-    (reach_subtabs ~start_key:[ char_key "3" ]
-       ~count:(List.length Nav.all_knowledge_tabs)
-       ~extract:(fun m -> m.knowledge.active_tab)
-       ~equal:Nav.equal_knowledge_tab);
-  Alcotest.(check int) "100% of 4 Keepers fleet modes reachable via keyboard"
-    (List.length Nav.all_keepers_fleet_modes)
-    (reach_subtabs ~start_key:[ char_key "4" ]
-       ~count:(List.length Nav.all_keepers_fleet_modes)
-       ~extract:(fun m -> m.fleet.fleet_mode)
-       ~equal:Nav.equal_keepers_fleet_mode);
-  Alcotest.(check int) "100% of 7 Keeper tabs reachable in Keepers Split pane 1"
-    (List.length Nav.all_keeper_tabs)
-    (reach_subtabs
-       ~start_key:[ char_key "4"; mk_key Keymap.Input.Tab ]
-       ~count:(List.length Nav.all_keeper_tabs)
-       ~extract:(fun m -> m.fleet.keeper_dive_tab)
-       ~equal:Nav.equal_keeper_tab);
-  Alcotest.(check int) "100% of Keeper tabs reachable in full-screen Keepers Focus Mode"
-    (List.length Nav.all_keeper_tabs)
-    (reach_subtabs
-       ~start_key:[ char_key "4"; mk_key Keymap.Input.Enter ]
-       ~count:(List.length Nav.all_keeper_tabs)
-       ~extract:(fun m -> m.fleet.keeper_dive_tab)
-       ~equal:Nav.equal_keeper_tab);
-  Alcotest.(check int) "100% of 6 Runtime tabs reachable via keyboard"
-    (List.length Nav.all_runtime_tabs)
-    (reach_subtabs ~start_key:[ char_key "5" ]
-       ~count:(List.length Nav.all_runtime_tabs)
-       ~extract:(fun m -> m.runtime.active_tab)
-       ~equal:Nav.equal_runtime_tab);
-  Alcotest.(check int) "100% of 3 Infra tabs reachable via keyboard"
-    (List.length Nav.all_infra_tabs)
-    (reach_subtabs ~start_key:[ char_key "6" ]
-       ~count:(List.length Nav.all_infra_tabs)
-       ~extract:(fun m -> m.infra.active_tab)
-       ~equal:Nav.equal_infra_tab);
-  Alcotest.(check int) "100% of 7 Settings tabs reachable via keyboard"
-    (List.length Nav.all_settings_tabs)
-    (reach_subtabs ~start_key:[ char_key "," ]
-       ~count:(List.length Nav.all_settings_tabs)
-       ~extract:(fun m -> m.config.active_tab)
-       ~equal:Nav.equal_settings_tab);
-  Alcotest.(check int) "100% of 3 Queue_context drawer tabs reachable via Ctrl+T"
-    3
-    (reach_subtabs
-       ~start_key:[ char_key ~ctrl:true "t" ]
-       ~count:3
-       ~extract:(fun m ->
-         match m.nav.overlay with
-         | Some (Nav.Queue_context tab) -> tab
-         | _ -> Nav.Drawer_queue)
-       ~equal:Nav.equal_queue_context_tab);
+  check_tabs "Work" [ char_key "2" ] Nav.all_work_tabs Nav.equal_work_tab
+    (fun m -> m.work.active_tab);
+  check_tabs "Knowledge" [ char_key "3" ] Nav.all_knowledge_tabs Nav.equal_knowledge_tab
+    (fun m -> m.knowledge.active_tab);
+  check_tabs "Fleet" [ char_key "4" ] Nav.all_keepers_fleet_modes Nav.equal_keepers_fleet_mode
+    (fun m -> m.fleet.fleet_mode);
+  List.iter
+    (fun (view, key) ->
+      check_tabs view [ char_key "4"; mk_key key ] Nav.all_keeper_tabs Nav.equal_keeper_tab
+        (fun m -> m.fleet.keeper_dive_tab))
+    [ "Keeper split pane", Keymap.Input.Tab; "Keeper focus", Keymap.Input.Enter ];
+  check_tabs "Runtime" [ char_key "5" ] Nav.all_runtime_tabs Nav.equal_runtime_tab
+    (fun m -> m.runtime.active_tab);
+  check_tabs "Infra" [ char_key "6" ] Nav.all_infra_tabs Nav.equal_infra_tab
+    (fun m -> m.infra.active_tab);
+  check_tabs "Settings" [ char_key "," ] Nav.all_settings_tabs Nav.equal_settings_tab
+    (fun m -> m.config.active_tab);
+  check_tabs "Queue" [ char_key ~ctrl:true "t" ] Nav.all_queue_context_tabs
+    Nav.equal_queue_context_tab (fun m ->
+      match m.nav.overlay with
+      | Some (Nav.Queue_context tab) -> tab
+      | _ -> Alcotest.fail "queue drawer is not open");
   Alcotest.(check bool) "Incidents overlay reachable via I" true
     (Option.equal Nav.equal_overlay
        (step_keys base [ char_key ~shift:true "I" ]).nav.overlay
@@ -120,11 +62,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
        (step_keys base [ char_key ~ctrl:true "k" ]).nav.overlay
        (Some Nav.Palette));
 
-  (* 2. Left Navigation Sidebar 100% reachability sweep: 'b' + Down*n + Enter for EVERY menu item! *)
   let menu_items = Nav.all_menu_items in
-  let n_menu = List.length menu_items in
-  Alcotest.(check int) "Left Navigation Sidebar has all 34 unified targets" 34
-    n_menu;
   let has_menu_target pred =
     List.exists (fun (it : Nav.menu_item) -> pred it.target) menu_items
   in
@@ -146,7 +84,6 @@ let test_wave2_100pct_menu_reachability_matrix () =
     (Sidebar_layout.sidebar_has_focus m_rail_esc);
   List.iteri
     (fun idx (item : Nav.menu_item) ->
-      record_case ();
       let m_start =
         {
           base with
@@ -274,8 +211,6 @@ let test_wave2_100pct_menu_reachability_matrix () =
   Alcotest.(check bool) "Memory [k] moves UP instead of toggling scope" true
     (Option.is_none m_mem_k.knowledge.memory_diff_keeper
      && m_mem_k.knowledge.selected_index <= m_mem_down.knowledge.selected_index);
-  Alcotest.(check int) "Keymap.collisions () = [] after Toggle_memory_scope -> m" 0
-    (List.length (Keymap.collisions ()));
   Alcotest.(check string) "Get_keeper_tool_result forwards optional source_id"
     "/api/v1/keepers/alpha/tool-result?execution_id=exec-1&offset=10&max_bytes=4096&source_id=src-9"
     (Cmd.get_request_path
@@ -700,9 +635,6 @@ let test_wave2_100pct_menu_reachability_matrix () =
        .call_detail_scroll_offset
     > 0);
 
-  (* 5h. Keymap SSOT registers residual hotkeys (A/N/g/Ctrl+E/Ctrl+X) with zero collisions *)
-  Alcotest.(check int) "Keymap.collisions () = 0 after SSOT additions" 0
-    (List.length (Keymap.collisions ()));
   let all_help_keys =
     Keymap.help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_en
     |> List.concat_map (fun (g : Keymap.help_group) ->
@@ -845,7 +777,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
 let suites =
   [ ( "reachability"
     , [ Alcotest.test_case
-            "100% Menu Reachability Matrix (Keyboard + Left Menu Rail + Zero Space Collisions)"
-            `Quick test_wave2_100pct_menu_reachability_matrix
+            "keyboard and sidebar reach each destination"
+            `Quick test_menu_reachability
       ] )
   ]

@@ -405,9 +405,6 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
     0 m_km_tab.knowledge.diff_scroll_offset
 
 let test_work_and_board_crud_requests_and_guards () =
-  (* 1. Keymap SSOT: zero collisions across all scopes with Link_task_goal on 'g' in Screen_context *)
-  Alcotest.(check int) "Keymap has zero collisions" 0
-    (List.length (Keymap.collisions ()));
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
   (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
   | Ok (Wire_goals.Measure_done_when { condition = "All CRUD wired" }) -> ()

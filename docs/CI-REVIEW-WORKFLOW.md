@@ -71,6 +71,21 @@ boundary. Existing stalled-job and runner hang guards are separate resource
 safeguards. Incomplete or skipped coverage is never a successful build or test
 result.
 
+Choose the failure a test must catch before choosing a suite. For example,
+reject a submission, submit a revision and read back both decisions in
+the task history after accepting the revision.
+Keep a separate test for a write failure or a race that this sequence cannot
+reproduce. Remove a lower-level check once the same fault breaks the feature
+test. A refactor that preserves the outcome should leave the test intact.
+
+Continue independent source review while checks run. Before adding a PR
+check, look for distinct P0/P1 failures it would catch before merge. Trace
+the failing head to the diagnosis, fix and passing case. Count repeated
+stack failures with the same cause once. Compare recovery work with runner
+time, time from approval until required checks finish, and actual conflict
+repairs separately. Parallel job time can overlap review and a shared file
+path alone does not establish a conflict.
+
 Choose suites that exercise the change. For edits under `config/tools/`,
 include `test_tool_definition_toml`. It loads the same immutable
 `Tool_definition_embedded.tree` used at startup. Building that tree through
@@ -117,15 +132,19 @@ reaches, so a suite split into modules is selected as one file would be.
 A constructor with the module's name is no use of it, and a change under
 `test/deps`, the fixtures suites share, selects no suite by itself: `type-check`
 compiles every suite that uses them.
-An empty `suite` runs the full root `@runtest`; named suites run on the targeted
-path. Both paths install the native media tools, the presentation verification
-inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a
-failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
-then failed. Without the pinned codex-cli on PATH `test_codex_read_boundary`
-skips its cases.
+An empty `suite` runs the full root `@runtest`. Named suites run on the targeted
+path. On PRs, `workflow_setup` in `scripts/ci/targeted_suites.py` combines the
+host requirements of the selected suites. Declare a new dependency there
+using the name printed by the selector, including the directory for nested
+suites. Presentation tests also need native media tools and the managed
+parser tests. The real Codex boundary skips cases without its pinned CLI.
+Manual runs accept paths and aliases, so they always prepare native media,
+presentation inputs and pnpm. Manual targeted runs also install Codex. The
+full run keeps Codex off PATH because a failed run left `/tmp/.git` for
+unrelated suites (run 50627606397).
 The full path always builds the Keeper sandbox image. A targeted run builds it
 only when one of a selected suite's sources names `live_sandbox_image_tag` or
-`MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).
+`MASC_TEST_ALLOW_REAL_DOCKER`.
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation

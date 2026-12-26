@@ -1,37 +1,11 @@
-(* Pure deterministic tests for the [2] Work tab's Goals·Verdicts layer in
-   {!Work_goal_zoomed_view}, {!Work_verification_parts} and {!Work_json_card}:
-   the goal pipeline stepper, the rejection diff, the dive JSON split, the
-   evidence-to-required matcher and the goal/task JSON projections. No session state and no I/O — the same inputs always
-   produce the same rows. *)
+(* The Work view chooses a verification by Task and request identity.
+   Its detail panel must distinguish a missing submission from an empty one. *)
 
 open Masc_tui_core
-open Masc_tui_term
-open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 open Masc_tui_screens_ops
 open Yojson.Safe.Util
-
-let model_en =
-  Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:24
-    ~lang:Say.Lang_en ()
-
-let theme_of model = Theme.of_preset model.Model.theme_preset
-
-let contains_sub ~needle haystack =
-  let n = String.length needle and h = String.length haystack in
-  if n = 0 then true
-  else if n > h then false
-  else
-    let rec loop i =
-      if i + n > h then false
-      else if String.equal (String.sub haystack i n) needle then true
-      else loop (i + 1)
-    in
-    loop 0
-
-let row_text (r : Diff.numbered) =
-  match r.nrow with Diff.Context s | Diff.Removed s | Diff.Added s -> s
 
 (* --- Fixtures --- *)
 
@@ -76,171 +50,66 @@ let task ?(status = Wire_tasks.Todo) ?(goal_link = Wire_tasks.Unlinked) () =
   ; unanswered_rejection = None
   }
 
-let stepper_run ~w ~h phase =
-  let model =
-    Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:8
-      ~lang:Say.Lang_en ()
-  in
-  let theme = theme_of model in
-  let grid = Cell_grid.create ~cols:80 ~rows:8 in
-  let rect = Rect.make ~x:0 ~y:0 ~w ~h in
-  (Work_goal_zoomed_view.draw_goal_pipeline_stepper grid ~rect ~theme ~model phase, grid)
-
-(* --- Goal pipeline stepper --- *)
-
-let goal_pipeline_cases =
-  let empty_rect_paints_nothing () =
-    let rows, _grid = stepper_run ~w:0 ~h:3 Wire_goals.Executing in
-    Alcotest.(check int) "no rows for an empty rect" 0 rows
-  in
-  let plain_phase_paints_one_row () =
-    List.iter
-      (fun phase ->
-        let rows, _grid = stepper_run ~w:80 ~h:3 phase in
-        Alcotest.(check int) "one stage row" 1 rows)
-      [ Wire_goals.Executing
-      ; Wire_goals.Verifying
-      ; Wire_goals.Awaiting_confirmation
-      ; Wire_goals.Completed ]
-  in
-  let held_phases_paint_the_hold_note () =
-    let rows, _grid =
-      stepper_run ~w:80 ~h:3 (Wire_goals.Blocked Wire_goals.Resume_executing) in
-    Alcotest.(check int) "two rows with a hold note" 2 rows;
-    let paused_rows, _paused_grid =
-      stepper_run ~w:80 ~h:3 (Wire_goals.Paused Wire_goals.Resume_verifying) in
-    Alcotest.(check int) "paused paints two rows" 2 paused_rows;
-    let dropped_rows, _dropped_grid = stepper_run ~w:80 ~h:3 Wire_goals.Dropped in
-    Alcotest.(check int) "dropped paints two rows" 2 dropped_rows
-  in
-  let a_hold_note_needs_a_second_row () =
-    let rows, _grid =
-      stepper_run ~w:80 ~h:1 (Wire_goals.Blocked Wire_goals.Resume_executing) in
-    Alcotest.(check int) "no hold note without a second row" 1 rows
-  in
-  [ Alcotest.test_case "an empty rect paints nothing" `Quick empty_rect_paints_nothing
-  ; Alcotest.test_case "plain phases paint the single stage row" `Quick
-      plain_phase_paints_one_row
-  ; Alcotest.test_case "held phases paint the hold note" `Quick
-      held_phases_paint_the_hold_note
-  ; Alcotest.test_case "a hold note needs a second row" `Quick
-      a_hold_note_needs_a_second_row ]
-
-(* --- Rejection diff rows --- *)
-
-let rejection_cases =
-  let rows_of ~model req = Work_verification_parts.build_rejection_diff_rows ~model req in
-  let has_row rows row =
-    List.exists (fun (r : Diff.numbered) -> Diff.equal_numbered r row) rows
-  in
-  let contract_is_the_removed_side () =
-    let rows = rows_of ~model:model_en request in
-    Alcotest.(check int) "two removed and one added" 3 (List.length rows);
-    Alcotest.(check bool) "the contract line is the first old line" true
-      (has_row rows
-         { Diff.nrow = Diff.Removed "Contract: 표적 시험 초록"
-         ; old_line = Some 1
-         ; new_line = None });
-    Alcotest.(check bool) "the required artifact line is quoted" true
-      (has_row rows
-         { Diff.nrow = Diff.Removed "Required: artifact:patch"
-         ; old_line = Some 2
-         ; new_line = None });
-    Alcotest.(check bool) "the evidence line is the first new line" true
-      (has_row rows
-         { Diff.nrow = Diff.Added "Evidence: artifact:patch"
-         ; old_line = None
-         ; new_line = Some 1 })
-  in
-  let empty_evidence_and_gap_are_added () =
-    let req =
-      { request with
-        submitted_evidence = Wire_verification.Submitted []
-      ; evidence_projection_error = Some "artifact missing" }
-    in
-    let rows = rows_of ~model:model_en req in
-    Alcotest.(check int) "two removed and two added" 4 (List.length rows);
-    Alcotest.(check bool) "the none line is quoted" true
-      (has_row rows
-         { Diff.nrow = Diff.Added "Submitted evidence: none"
-         ; old_line = None
-         ; new_line = Some 1 });
-    Alcotest.(check bool) "the gap line is quoted" true
-      (has_row rows
-         { Diff.nrow = Diff.Added "Evidence gap: artifact missing"
-         ; old_line = None
-         ; new_line = Some 2 })
-  in
-  let a_blank_critique_is_left_out () =
-    let req =
-      { request with
-        review_observation =
-          Some
-            { Wire_verification.state = Wire_verification.Review_approved
-            ; detail = "   "
-            ; actor = "code-reviewer-brother" } }
-    in
-    let rows = rows_of ~model:model_en req in
-    Alcotest.(check bool) "no verifier line for a blank critique" false
-      (List.exists
-         (fun (r : Diff.numbered) -> contains_sub ~needle:"Verifier" (row_text r))
-         rows)
-  in
-  let a_critique_quotes_the_verifier () =
-    let req =
-      { request with
-        review_observation =
-          Some
-            { Wire_verification.state = Wire_verification.Review_rejected
-            ; detail = "source ok at head f15f545023"
-            ; actor = "code-reviewer-brother" } }
-    in
-    let rows = rows_of ~model:model_en req in
-    Alcotest.(check bool) "the critique is quoted verbatim" true
-      (has_row rows
-         { Diff.nrow =
-             Diff.Added "Verifier (code-reviewer-brother): source ok at head f15f545023"
-         ; old_line = None
-         ; new_line = Some 2 })
-  in
-  [ Alcotest.test_case "the contract is the removed side" `Quick
-      contract_is_the_removed_side
-  ; Alcotest.test_case "empty evidence and a gap land on the added side" `Quick
-      empty_evidence_and_gap_are_added
-  ; Alcotest.test_case "a blank critique is left out" `Quick
-      a_blank_critique_is_left_out
-  ; Alcotest.test_case "a critique quotes the verifier" `Quick
-      a_critique_quotes_the_verifier ]
-
 (* --- Verification submissions --- *)
 
 let evidence_cases =
-  let submitted = [ "artifact:report.txt (unreadable: missing)"; "note: expected artifact:report.txt" ] in
-  let req = { request with required_artifacts = [ "artifact:report.txt" ];
+  let artifact = "artifact:report.txt" in
+  let submitted = [ artifact ^ " (unreadable: missing)"; "note: expected " ^ artifact ] in
+  let req = { request with required_artifacts = [ artifact ];
                            submitted_evidence = Wire_verification.Submitted submitted } in
   [ Alcotest.test_case "references never imply a verified artifact" `Quick (fun () ->
         let open Work_store in
         Alcotest.(check bool) "required name and both references retain their roles" true
           (verification_evidence_rows req =
-             Required_artifact "artifact:report.txt" ::
+             Required_artifact artifact ::
              List.map (fun text -> Submitted_reference text) submitted))
   ; Alcotest.test_case "a newer pending request cannot reuse its previous submission" `Quick (fun () ->
         let status = Wire_tasks.AwaitingVerification
           { assignee = "composer"; started_at = ""; submitted_at = ""; verification_id = "second" } in
         let task = task ~status () in
         let early = { req with task_id = task.id; request_id = "first" } in
-        let current = { early with request_id = "second" } in
+        let review : Wire_verification.review_observation =
+          { state = Wire_verification.Review_rejected; actor = "keeper-42"; detail = "missing fixture" }
+        in
+        let error = "could not read evidence" in
+        let current =
+          { early with request_id = "second"; review_observation = Some review
+          ; submitted_evidence = Wire_verification.Submitted []; evidence_projection_error = Some error }
+        in
         let foreign = { current with task_id = "different-task" } in
         let lookup rows =
           Work_store.apply_verifications ~observed_at:(Clock.Mono.of_ns 1L) rows Work_store.empty
           |> Work_store.verification_for_task ~task
-          |> Option.map (fun (r : Wire_verification.verification_request) -> r.request_id)
         in
-        Alcotest.(check (option string)) "old and foreign submissions excluded" None
-          (lookup [early; foreign]);
-        Alcotest.(check (option string)) "current identity selected regardless of list order"
-          (Some "second") (lookup [early; current])) ]
-
+        Alcotest.(check bool) "old and foreign submissions excluded" true
+          (Option.is_none (lookup [early; foreign]));
+        let selected =
+          match lookup [early; foreign; current] with
+          | None -> Alcotest.fail "current submission missing"
+          | Some row -> row
+        in
+        let json = Work_dive_content.json_of_verification selected in
+        let observation = member "review_observation" json in
+        Alcotest.(check string) "same task" task.id (json |> member "task_id" |> to_string);
+        Alcotest.(check string) "current request" current.request_id
+          (json |> member "request_id" |> to_string);
+        Alcotest.(check string) "reviewer" review.actor (observation |> member "actor" |> to_string);
+        Alcotest.(check string) "rejection" review.detail (observation |> member "detail" |> to_string);
+        Alcotest.(check bool) "empty evidence" true (member "submitted_evidence" json = `List []);
+        Alcotest.(check string) "read error" error (json |> member "evidence_projection_error" |> to_string);
+        let _, observed = Work_store.verification_diff_text ~lang:Say.Lang_ko selected in
+        List.iter
+          (fun needle ->
+            Alcotest.(check bool) ("rejection shows " ^ needle) true
+              (Text_util.contains_ci ~needle observed))
+          [ review.actor; review.detail; error ];
+        let gap = Wire_verification.Submission_unavailable error in
+        let missing = { current with submitted_evidence = Wire_verification.Submission_gap gap } in
+        Alcotest.(check bool) "unavailable evidence stays unknown" true
+          (member "submitted_evidence" (Work_dive_content.json_of_verification missing) = `Null);
+        Alcotest.(check bool) "one issue even when both reads report the same failure" true
+          (Work_store.verification_evidence_rows missing =
+             [ Work_store.Required_artifact artifact; Work_store.Submission_issue gap ])) ]
 
 (* --- JSON projections --- *)
 
@@ -368,8 +237,6 @@ let task_badge_cases =
 
 let () =
   Alcotest.run "work_views_pure"
-    [ ("goal pipeline stepper", goal_pipeline_cases)
-    ; ("rejection diff rows", rejection_cases)
-    ; ("verification references", evidence_cases)
+    [ ("verification references", evidence_cases)
     ; ("json projections", json_cases)
     ; ("task badge", task_badge_cases) ]

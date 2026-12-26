@@ -43,3 +43,21 @@ val added : int option -> int -> int
 val counts_from : int -> int -> int option -> int
 
 val due : int -> int -> bool
+
+type 'limits access =
+| Counting_off
+| Unknown_channel
+| Show of 'limits
+
+val report : 'a1 option -> bool -> 'a1 access
+
+val includes : string option -> string -> bool
+
+val first_hour : int -> int -> int -> int
+
+val complete : int -> int -> int -> bool
+
+val newest :
+  (int -> 'a1 list -> bool) -> int -> 'a1 list -> (int * 'a1 list) option
+
+val page : (int -> 'a1 list -> bool) -> 'a1 list -> int * 'a1 list

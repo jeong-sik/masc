@@ -13,3 +13,10 @@ Print Assumptions an_hour_gets_the_time_in_it.
 Print Assumptions another_hour_gets_nothing.
 Print Assumptions the_average_is_between_the_lowest_and_the_highest.
 Print Assumptions the_count_waits_only_for_every_receiver.
+Print Assumptions only_a_counted_station_can_be_read.
+Print Assumptions no_other_channel_is_shown.
+Print Assumptions one_hour_means_the_current_hour.
+Print Assumptions only_a_past_hour_is_complete.
+Print Assumptions every_fitting_page_is_a_suffix.
+Print Assumptions the_longest_fitting_suffix_is_kept.
+Print Assumptions no_partial_hour_is_offered.

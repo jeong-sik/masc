@@ -123,3 +123,51 @@ let counts_from gone now = function
 
 let due =
   (<=)
+
+type 'limits access =
+| Counting_off
+| Unknown_channel
+| Show of 'limits
+
+(** val report : 'a1 option -> bool -> 'a1 access **)
+
+let report counting known =
+  match counting with
+  | Some settings -> if known then Show settings else Unknown_channel
+  | None -> Counting_off
+
+(** val includes : string option -> string -> bool **)
+
+let includes requested channel =
+  match requested with
+  | Some named -> (=) named channel
+  | None -> true
+
+(** val first_hour : int -> int -> int -> int **)
+
+let first_hour width current hours =
+  (fun a b -> if a <= b then 0 else a - b) current
+    (( * ) ((fun a b -> if a <= b then 0 else a - b) hours (Stdlib.Int.succ
+      0)) width)
+
+(** val complete : int -> int -> int -> bool **)
+
+let complete width start now =
+  (<=) ((+) start width) now
+
+(** val newest :
+    (int -> 'a1 list -> bool) -> int -> 'a1 list -> (int * 'a1 list) option **)
+
+let rec newest fits omitted rows = match rows with
+| [] -> None
+| _ :: later ->
+  if fits omitted rows
+  then Some (omitted, rows)
+  else newest fits (Stdlib.Int.succ omitted) later
+
+(** val page : (int -> 'a1 list -> bool) -> 'a1 list -> int * 'a1 list **)
+
+let page fits rows =
+  match newest fits 0 rows with
+  | Some result -> result
+  | None -> (0, rows)

@@ -18,4 +18,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_audience_laws.ml"
-  still_here takes counted within lowest highest added counts_from due.
+  still_here takes counted within lowest highest added counts_from due
+  report includes first_hour complete page.

@@ -23,6 +23,7 @@ module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script
 module Audience = Radio_store_audience
+module Listener_hours = Radio_store_listener_hours
 module Date = Radio_store_date
 module Excerpt = Radio_store_excerpt
 module Research = Radio_store_research

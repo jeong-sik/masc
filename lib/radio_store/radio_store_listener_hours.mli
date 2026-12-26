@@ -1,0 +1,21 @@
+(** A [radio_listeners] read. The station and channel share the same UTC
+    hours even when their printed local hour repeats. *)
+
+type trouble =
+  | Refused of { code : string; reason : string }
+  | Failed of string
+
+type request
+
+val request : Yojson.Safe.t -> (request, trouble) result
+(** [hours] includes the current hour, defaults to 24 and ranges from 1 to
+    168. [channel] selects the per-channel detail, never the station total. *)
+
+val answer :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_store_audience.t -> now:float ->
+  fits:(Yojson.Safe.t -> bool) -> request -> (Yojson.Safe.t, trouble) result
+(** Use a single observation of [now]. The caller owns the transport and
+    measures the entire encoded frame with [fits], including any operator
+    envelope. The newest whole hours that fit stay. If even one hour cannot
+    fit, the full reply is left to the transport's ordinary oversize error.
+    No receiver id or receiver-level history is included. *)

@@ -11,6 +11,17 @@ let to_string (year, month, day) = Printf.sprintf "%04d-%02d-%02d" year month da
 let month_to_string year month = Printf.sprintf "%04d-%02d" year month
 (* Every [t] is a day of the calendar, so the default is never needed. *)
 let day date = fst (Ptime.Span.to_d_ps (Ptime.to_span (Option.value (Ptime.of_date date) ~default:Ptime.epoch)))
+
+let minute zone second =
+  let open Result.Syntax in
+  let+ date = at zone second in
+  let offset = Iana_zone.offset_seconds zone second in
+  let since_midnight = second + offset - (day date * seconds_a_day) in
+  let hhmm seconds = Printf.sprintf "%02d:%02d" (seconds / 3600) (seconds / 60 mod 60) in
+  let extra = abs offset mod 60 in
+  Printf.sprintf "%sT%s%c%s%s" (to_string date) (hhmm since_midnight) (if offset < 0 then '-' else '+')
+    (hhmm (abs offset)) (if extra = 0 then "" else Printf.sprintf ":%02d" extra)
+
 let year (year, _, _) = year
 let month (_, month, _) = month
 let compare (a : t) (b : t) = Stdlib.compare a b

@@ -40,11 +40,13 @@ let status_at row column =
 let longest_title = 120
 let longest_note = 200
 
+let a_note = Text.plain ~most:longest_note
+
 let shift ~channel ~start ~until ~title ~host ~status ~roster ~note =
   let* sh_channel = Text.slug channel in
   let* sh_host = Text.handle host in
   let* sh_title = if title = "" then Ok sh_channel else Text.plain ~most:longest_title title in
-  let* sh_note = if note = "" then Ok "" else Text.plain ~most:longest_note note in
+  let* sh_note = if note = "" then Ok "" else a_note note in
   if start < 0 || until <= start then Error "a shift ends after it starts"
   else
     Ok { Laws.sh_id = ""; sh_channel; sh_start = start; sh_end = until; sh_title; sh_host; sh_status = status;
@@ -284,7 +286,7 @@ let move db id status ~by ~note ~at =
   let reading = Database.reading db in
   let* note = match note with
     | None | Some "" -> Ok None
-    | Some note -> Result.map Option.some (Text.plain ~most:longest_note note) in
+    | Some note -> Result.map Option.some (a_note note) in
   let* { shift = was; _ } = Result.bind (find reading id) there in
   let* hours = hours reading was in
   let* () =

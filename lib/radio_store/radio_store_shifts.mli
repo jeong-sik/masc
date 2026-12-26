@@ -16,6 +16,9 @@ type kept = {
 val status_to_string : Radio_shifts_laws.status -> string
 val status_of_string : string -> Radio_shifts_laws.status option
 
+val a_note : string -> (string, string) result
+(** One line for whoever reads the shift. *)
+
 val shift :
   channel:string -> start:int -> until:int -> title:string -> host:string ->
   status:Radio_shifts_laws.status -> roster:bool -> note:string -> (Radio_shifts_laws.shift, string) result

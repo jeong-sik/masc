@@ -13,7 +13,8 @@
   radio_ask_requests radio_outside_requests radio_edit_requests
   radio_brief_requests radio_sound_requests radio_call_requests radio_voice_requests
   radio_desk_requests radio_bulletin_requests radio_theme_requests
-  radio_search_requests radio_presenter_requests)
+  radio_search_requests radio_presenter_requests
+  radio_rota_requests)
  (libraries digestif eio eio_main otoml uri yojson masc.addon_database masc.addon_records masc.fs_compat
   masc.http_client masc.iana_zone masc.lane_action_laws masc.otoml_strings masc.radio_briefs_laws
   masc.radio_bulletins masc.radio_calls masc.radio_calls_laws masc.radio_catalog_laws masc.radio_news_laws masc.radio_outside

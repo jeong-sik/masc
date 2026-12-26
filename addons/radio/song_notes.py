@@ -161,19 +161,26 @@ def opening(text: str, limit: int = ABOUT_LETTERS) -> str:
 
 
 def _photo(fetch: Fetch, wiki: str, name: str) -> dict | None:
-    """A picture whose licence is written down, with the credit it asks for."""
+    """Only show a picture when we can credit its maker and name its licence."""
     page = _ask(fetch, wiki, action="query", prop="imageinfo", iiprop="url|extmetadata", iiurlwidth=PHOTO_WIDTH,
                 iiextmetadatafilter="Artist|LicenseShortName|NonFree", titles=f"File:{name}",
                 format="json", formatversion=2)["query"]["pages"][0]
     if not page.get("imageinfo"):
         return None
     info = page["imageinfo"][0]
-    said = {key: " ".join(unescape(re.sub(r"<[^>]*>", " ", str(one["value"]))).split())
-            for key, one in info.get("extmetadata", {}).items()}
-    if not said.get("LicenseShortName") or said.get("NonFree"):
+    metadata = info.get("extmetadata")
+    if not isinstance(metadata, dict):
+        return None
+    non_free = metadata.get("NonFree", {})
+    if not isinstance(non_free, dict) or non_free.get("value"):
+        return None
+    said = {key: " ".join(unescape(re.sub(r"<[^>]*>", " ", value)).split())
+            for key, item in metadata.items()
+            if isinstance(item, dict) and isinstance(value := item.get("value"), str)}
+    if not said.get("Artist") or not said.get("LicenseShortName"):
         return None
     return {"url": info["thumburl"], "source": info["descriptionurl"],
-            "credit": " · ".join(filter(None, (said.get("Artist", "")[:120], said["LicenseShortName"])))}
+            "credit": f"{said['Artist'][:120]} · {said['LicenseShortName']}"}
 
 
 def about(fetch: Fetch, entity: str, languages: tuple[str, ...]) -> dict | None:

@@ -150,8 +150,16 @@ class SongNotesLookupTests(unittest.TestCase):
         self.look_up()
         self.assertEqual(self.kept(f"artist:{ARTIST}")["about"]["source"], "https://en.wikipedia.org/wiki/The_Jam")
 
-    def test_a_photo_without_a_free_licence_is_left_out(self):
-        for licence in ({}, {"LicenseShortName": {"value": "Fair use"}, "NonFree": {"value": "true"}}):
+    def test_a_photo_needs_both_a_maker_and_a_free_licence(self):
+        credited = self.services.licence
+        for licence in (
+            {},
+            {"Artist": credited["Artist"]},
+            {"LicenseShortName": credited["LicenseShortName"]},
+            {**credited, "Artist": {"value": None}},
+            {**credited, "Artist": {"value": "<span>&nbsp;</span>"}},
+            {**credited, "NonFree": {"value": "true"}},
+        ):
             with self.subTest(licence=licence):
                 self.services.licence = licence
                 found = song_notes.artist_notes(self.services, ARTIST, ("en",))
@@ -257,6 +265,21 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
     async def page(self, segment):
         reply = await self.client.get(f"/notes/{segment}")
         return await reply.json() if reply.status == 200 else reply.status
+
+    async def test_the_station_keeps_the_artist_page_and_cover_without_fetching_an_uncredited_photo(self):
+        services = Services()
+        del services.licence["Artist"]
+        pictures = mock.Mock(return_value=JPEG)
+        song_notes.look_up(self.shelf, Song(VIDEO, ISRC), ("ko", "en"), self.now, fetch=services, pictures=pictures)
+        pictures.assert_called_once_with(song_notes.cover_url(VIDEO))
+        self.assertIsNone(self.shelf.picture(song_notes.picture_key(PHOTO_URL)))
+
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+        page = await self.page(song)
+        self.assertTrue(page["artist"]["about"]["text"])
+        self.assertIsNone(page["artist"]["about"]["photo"])
+        cover = await self.client.get(page["cover"])
+        self.assertEqual((cover.status, await cover.read()), (200, JPEG.body))
 
     async def test_a_song_opens_its_story_its_artist_and_its_earlier_plays(self):
         self.keep()

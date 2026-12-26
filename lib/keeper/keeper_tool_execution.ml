@@ -10,6 +10,7 @@ type t =
   { retained_artifacts : Tool_output.artifact_ref list
   ; model_artifact : Tool_output.artifact_ref option
   ; raw_output : string
+  ; whole_text : string option
   ; data : Yojson.Safe.t option
   ; content_blocks : Llm_provider.Types.content_block list option
   ; metadata : Yojson.Safe.t option
@@ -42,6 +43,7 @@ let success raw_output =
   { retained_artifacts = []
   ; model_artifact = None
   ; raw_output
+  ; whole_text = None
   ; data = None
   ; content_blocks = None
   ; metadata = None
@@ -62,6 +64,7 @@ let success_data ?metadata data =
   { retained_artifacts = []
   ; model_artifact = None
   ; raw_output = text_of data
+  ; whole_text = None
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -82,6 +85,7 @@ let deferred_data ?(effect_disposition = Tool_result.Effect_outcome_unknown) ?me
   { retained_artifacts = []
   ; model_artifact = None
   ; raw_output = text_of data
+  ; whole_text = None
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -102,6 +106,7 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
   { retained_artifacts = []
   ; model_artifact = None
   ; raw_output = text_of data
+  ; whole_text = None
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -125,6 +130,7 @@ let failure
   { retained_artifacts = []
   ; model_artifact = None
   ; raw_output
+  ; whole_text = None
   ; data = None
   ; content_blocks = None
   ; metadata = None
@@ -156,6 +162,7 @@ let failure_data
   { retained_artifacts = []
   ; model_artifact = None
   ; raw_output = message
+  ; whole_text = None
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -270,6 +277,8 @@ let with_model_artifact model_artifact result =
   | Tool_result.Deferred () -> result
 ;;
 
+let with_whole_text whole_text result = { result with whole_text = Some whole_text }
+
 let success_with_blocks ~content_blocks raw_output =
   { (success raw_output) with content_blocks }
 ;;
@@ -291,6 +300,7 @@ let of_tool_result
     { retained_artifacts = Tool_result.retained_artifacts result
     ; model_artifact = None
     ; raw_output
+    ; whole_text = None
     ; data
     ; content_blocks
     ; metadata
@@ -308,6 +318,7 @@ let of_tool_result
     { retained_artifacts = Tool_result.retained_artifacts result
     ; model_artifact = None
     ; raw_output
+    ; whole_text = None
     ; data
     ; content_blocks
     ; metadata
@@ -325,6 +336,7 @@ let of_tool_result
     { retained_artifacts = Tool_result.retained_artifacts result
     ; model_artifact = None
     ; raw_output
+    ; whole_text = None
     ; data
     ; content_blocks = None
     ; metadata = Tool_result.metadata result

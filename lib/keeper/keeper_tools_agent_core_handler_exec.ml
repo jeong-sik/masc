@@ -4,7 +4,7 @@ open Keeper_tools_agent_core_handler_telemetry
 
 type execution_result =
   { tool_result : Tool_result.result
-  ; raw_output : string
+  ; returned : string
   ; failure_effect_disposition : Tool_result.failure_effect_disposition option
   ; deferred_kind : Keeper_tool_execution.deferred_kind option
   ; terminal_effect_receipt : Keeper_tool_execution.terminal_effect_receipt option
@@ -41,7 +41,7 @@ let project ~name ~start_time (result : Keeper_tool_execution.t) =
       failure, Some result.failure_effect_disposition
   in
   { tool_result
-  ; raw_output = raw
+  ; returned = Option.value result.whole_text ~default:raw
   ; failure_effect_disposition
   ; deferred_kind = result.deferred_kind
   ; terminal_effect_receipt = result.terminal_effect_receipt

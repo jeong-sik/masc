@@ -22,11 +22,12 @@ let completed_call ~operation ~input ~returned disposition =
   }
 ;;
 
-let answered_call ~operation ~input (answer : Agent_core.Types.tool_result) disposition =
+let answered_call ?whole_text ~operation ~input (answer : Agent_core.Types.tool_result) disposition =
   let returned =
-    match answer with
-    | Ok output -> output.content
-    | Error error -> error.message
+    match whole_text, answer with
+    | Some text, (Ok _ | Error _) -> text
+    | None, Ok output -> output.content
+    | None, Error error -> error.message
   in
   completed_call ~operation ~input ~returned disposition
 ;;
@@ -92,7 +93,7 @@ let head_and_tail text =
    reads as JSON and can hold half a secret value, so this one is masked whole. *)
 let as_shown ~secrets text =
   String_util.sanitize_utf8 text
-  |> Secret_key_name.mask_json_text
+  |> Secret_key_name.mask_read_text
   |> Keeper_secret_redaction.redact_prose secrets
   |> head_and_tail
 ;;

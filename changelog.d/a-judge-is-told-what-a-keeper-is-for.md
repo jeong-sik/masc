@@ -6,10 +6,16 @@
   `judge.effect` or `judge.tool_call` does not say either what the new `returned` of a finished
   call and `request_context.tool_description` are. The shipped texts do.
 - More of a turn now goes to the models of the `hitl_auto_judge` lane: the instructions of the
-  Keeper and of its group, what the tools gave back in the turn, and what the called tool says of
-  itself. What the tools gave back also goes to the model of a patch's judge. These models can
-  belong to another provider than the Keeper's. Stored secrets, texts that look like tokens and
-  JSON fields that are named like a secret are masked. A password written out in a sentence is not.
+  Keeper and of its group, what the tools gave back in the turn, and, once the Keeper has read
+  someone else's text, what the called tool says of itself. What the tools gave back also goes to
+  the model of a patch's judge. These models can belong to another provider than the Keeper's.
+  Stored secrets, texts that look like tokens and JSON fields that are named like a secret are
+  masked. A password in other text, as in `DB_PASSWORD=x` or in a sentence, is not.
+- What the tools gave back is also written to disk in two more places: the files of the approval
+  queue, until they are written anew after the answer, and the records of the `hitl_auto_judge`
+  lane, which keep the last 2,000 runs.
+- If `skill_applicability` is on, the inputs of the calls to attached services, to the Skill reader
+  and to the tool listing now go to that service too. What these calls gave back does not.
 
 ### Fixed
 
@@ -23,8 +29,10 @@
   saw only which tools ran. So they could not check whether the shift is still the Keeper's or an
   offer is still open, and could not see that a text the Keeper had just read asked for the call. A
   question holds at most 64 KiB of it: the newest results, each with its first 12 KiB and its last
-  4 KiB, and how many bytes are left out. The model that decides on an approval reads the called
-  tool's description too, because the host files a tool of unknown effect as one that changes
-  something outside.
+  4 KiB, and how many bytes are left out. Once the Keeper has read someone else's text, the model
+  that decides on an approval reads the called tool's description too, because the host files a
+  tool of unknown effect as one that changes something outside.
 - The calls of attached services, of the Skill reader and of the tool listing are in the list of
   finished calls that these judges read. They were missing.
+- The question whether an attached reader may open a picture or a file lists the calls that ended
+  before it. That list was always empty.

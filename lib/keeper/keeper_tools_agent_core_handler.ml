@@ -249,7 +249,7 @@ let make_keeper_tool_handler
                    ~deferred_kind:execution.deferred_kind)
               observe_execution_evidence;
             execution.tool_result
-            |> record_result ~input ~returned:execution.raw_output
+            |> record_result ~input ~returned:execution.returned
             |> observe_terminal_execution_result
                  ~failure_effect_disposition:
                    execution.failure_effect_disposition

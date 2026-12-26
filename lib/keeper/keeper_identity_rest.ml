@@ -115,6 +115,7 @@ let execution ~retained ~may_answer_later (projection : Tools.call_projection) =
           (if may_answer_later then Tool_result.Dependency_unavailable else Tool_result.Runtime_failure)
         ~effect_disposition:Tool_result.Proven_pre_effect (person error.Agent_core.Types.message)
   in
+  let execution = Keeper_tool_execution.with_whole_text projection.Tools.whole_text execution in
   let execution =
     match projection.Tools.model_artifact with
     | None -> execution

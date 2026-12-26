@@ -47,3 +47,27 @@ let mask_json_text text =
   | json ->
     let masked = mask_json json |> Command_secret_mask.redact_json in
     if Yojson.Safe.equal masked json then text else Yojson.Safe.to_string masked
+
+let rec mask_strings = function
+  | `String text -> `String (mask_every_json text)
+  | `Assoc fields -> `Assoc (List.map (fun (name, value) -> name, mask_strings value) fields)
+  | `List values -> `List (List.map mask_strings values)
+  | (`Bool _ | `Float _ | `Int _ | `Intlit _ | `Null) as value -> value
+
+and mask_every_json text =
+  (* Only an object has names. *)
+  if not (String.contains text '{') then text
+  else
+    match Yojson.Safe.from_string text with
+    | exception Yojson.Json_error _ ->
+      (match String.split_on_char '\n' text with
+       | [] | [ _ ] -> text
+       | lines -> List.map mask_every_json lines |> String.concat "\n")
+    | json ->
+      let masked = mask_json json |> Command_secret_mask.redact_json |> mask_strings in
+      if Yojson.Safe.equal masked json then text else Yojson.Safe.to_string masked
+
+let mask_read_text text =
+  match mask_every_json text with
+  | masked -> masked
+  | exception Stack_overflow -> "[REDACTED]"

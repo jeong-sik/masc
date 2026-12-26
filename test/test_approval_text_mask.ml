@@ -415,6 +415,23 @@ let test_a_key_name_says_its_value_is_a_secret () =
     ; "{\"db_password\":\n\"run1\"\n}", "{\"db_password\":\n\"run1\"\n}"
     ]
 
+(* Nothing runs what a tool gave back, so a name counts wherever its JSON stands. *)
+let test_a_read_text_is_masked_in_its_strings_and_lines () =
+  let print output = Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "output", `String output ]) in
+  let given = {|{"db_password":"fake one","run":"./next.sh"}|} in
+  let shown = {|{"db_password":"[REDACTED]","run":"./next.sh"}|} in
+  List.iter
+    (fun (given, shown) -> check string given shown (Secret_key_name.mask_read_text given))
+    [ given, shown
+    ; print given, print shown
+    ; print (print given), print (print shown)
+    ; "two rows\n" ^ given ^ "\n" ^ given, "two rows\n" ^ shown ^ "\n" ^ shown
+    ; print (given ^ "\nend"), print (shown ^ "\nend")
+    ];
+  List.iter
+    (fun text -> check string "stays as written" text (Secret_key_name.mask_read_text text))
+    [ {|{ "run": "./next.sh" } // a comment|}; print "{ not json"; "DB_PASSWORD=fake1"; "" ]
+
 (* The arguments as a reader of the chat gets them. *)
 let test_printed_arguments_hide_more_and_never_less () =
   let log = Secret_patterns.redact_text in
@@ -864,6 +881,8 @@ let () =
         ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
         ; test_case "a command below a sensitive key is shown" `Quick
             test_a_command_below_a_sensitive_key_is_shown
+        ; test_case "a read text is masked in its strings and lines" `Quick
+            test_a_read_text_is_masked_in_its_strings_and_lines
         ; test_case "a key name says its value is a secret" `Quick
             test_a_key_name_says_its_value_is_a_secret
         ; test_case "printed arguments hide more and never less" `Quick

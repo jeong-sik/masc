@@ -677,7 +677,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const [claimQuery, setClaimQuery] = useState('')
   const memoryRootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(memoryRootRef)
-  const visibleSection = world === null ? 'diff' : section
+  // The Curator ledger and the change history each have their own read.
+  const visibleSection = world === null && section !== 'conflicts' ? 'diff' : section
   const sectionTabs = useManualTabs(visibleSection)
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
@@ -888,8 +889,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
   const hasFreshWorld = worldObs.kind === 'value' && !worldObs.stale
-  const conflictCount = world?.ledgerState === 'available' && hasFreshWorld && !worldObs.refreshError
-    ? world.activeConflicts.length : null
+  const currentWorld = hasFreshWorld && !worldObs.refreshError ? world : null
+  const publicConflicts = currentWorld?.ledgerState === 'available' ? currentWorld.activeConflicts : null
+  const conflictCount = publicConflicts?.length ?? null
   const freshWorldRevision = canReadMember && hasFreshWorld ? world?.observedRev : undefined
   const currentHistoryRevision = diffObs.kind === 'value' && !diffObs.stale && diffData?.observedRev === freshWorldRevision
     ? freshWorldRevision : undefined
@@ -1592,7 +1594,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${(world || diffData) && html`
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`
             <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
@@ -1601,10 +1602,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
             <button type="button" ...${sectionTabs.tab('posts')} className="btn-ghost btn-sm" onClick=${() => setSection('posts')}>
               같은 Board 글
             </button>
-            <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
-              충돌
-            </button>
           `}
+          <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
+            충돌
+          </button>
           <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
             바뀐 기억 · ${period}
           </button>
@@ -1652,19 +1653,20 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
         ${world && visibleSection === 'posts' && html`<${BoardPostMemories} />`}
 
-        ${world && visibleSection === 'conflicts' && html`
+        ${visibleSection === 'conflicts' && html`
           <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
             <${CuratorConflicts} key=${epoch} />
             <h3>공개 기억 간 충돌${conflictCount === null ? '' : ` · ${conflictCount}건`}</h3>
             <div className="kn-notice kn-notice--info" role="note">
               읽기 전용 충돌 검사기에서 현재 공개된 두 기억과 각각을 뒷받침하는 Keeper를 비교합니다.
             </div>
-            ${conflictCount === null
-              ? html`<p role="status">${world.ledgerState === 'missing'
-                ? '공유 기억 저장소가 없습니다.' : '현재 충돌 목록을 확인할 수 없습니다.'}</p>`
-              : conflictCount === 0
+            ${publicConflicts === null
+              ? html`<p role="status">${worldObs.kind === 'loading' ? '공유 기억을 읽고 있습니다.'
+                : currentWorld?.ledgerState === 'missing' ? '공유 기억 저장소가 없습니다.'
+                : '현재 충돌 목록을 확인할 수 없습니다.'}</p>`
+              : publicConflicts.length === 0
               ? html`<div className="kn-section"><span className="dtable-absent">현재 충돌로 연결된 공개 기억이 없습니다.</span></div>`
-              : world.activeConflicts.map((cf) => html`
+              : publicConflicts.map((cf) => html`
                   <section key=${cf.conflictId} className="kn-section">
                     <div className="kn-section-head">
                       <strong>${cf.description || cf.conflictId}</strong>
@@ -1880,7 +1882,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
           </section>
         `}
         </div>
-      `}
       `}
       <${ReadState}
         reads=${[

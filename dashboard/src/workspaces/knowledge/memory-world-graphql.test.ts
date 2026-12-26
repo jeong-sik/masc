@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
@@ -290,6 +290,42 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
         snapshotFault: 'absent',
       },
     ])
+  })
+
+  it.each([true, false])('reads Curator conflicts on demand after the first World read fails (history available=%s)', async historyAvailable => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const entry = { id: 'conflict-1', text: 'The opening times differ.' }
+    const readLedger = vi.fn(() => jsonResponse({
+      data: { workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [entry] } },
+    }))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const operation = graphqlOperation(input, init)
+      if (operation === 'MemoryTabWorldMemoryQuery') {
+        return jsonResponse({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
+      }
+      if (operation === 'CuratorConflictsQuery') return readLedger()
+      if (new URL(String(input), window.location.origin).pathname === '/api/v1/memory/diff') {
+        return historyAvailable ? jsonResponse(EMPTY_DIFF) : jsonResponse({ error: 'history unavailable' }, 500)
+      }
+      return jsonResponse({}, 404)
+    }))
+
+    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await vi.waitFor(() => {
+      expect(resourceCache.observe('kn:memory:world').value.kind).toBe('failed')
+      expect(resourceCache.observe('kn:memory:diff:24h').value.kind).toBe(historyAvailable ? 'value' : 'failed')
+    })
+    fireEvent.click(view.getByRole('button', { name: '관계와 상세' }))
+    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
+    const panel = within(await view.findByRole('tabpanel', { name: '충돌' }))
+    expect(readLedger).not.toHaveBeenCalled()
+    fireEvent.click(panel.getByRole('button', { name: '분류 읽기' }))
+    const card = await panel.findByRole('article')
+    expect(readLedger).toHaveBeenCalledTimes(1)
+    expect(card.textContent).toContain(entry.id)
+    expect(card.textContent).toContain(entry.text)
+    expect(panel.getByText('현재 충돌 목록을 확인할 수 없습니다.')).toBeTruthy()
+    expect(panel.queryByText('현재 충돌로 연결된 공개 기억이 없습니다.')).toBeNull()
   })
 
   it('handles MISSING ledger state, WorldMemoryLogUnavailable, and GraphQL errors honestly', async () => {

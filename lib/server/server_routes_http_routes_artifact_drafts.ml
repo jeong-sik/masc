@@ -90,7 +90,7 @@ let full_view_json ~mention_statuses (view : Store.full_view) =
     [ "mode", `String "full"
     ; "target", Draft.target_to_json view.draft.target
     ; "base_publication", `Int view.draft.base_publication
-    ; "base_sha256", `String view.draft.base_sha256
+    ; "base_sha256", `String (Agent_core_sha256.to_hex view.draft.base_sha256)
     ; "rev", `Int view.draft.rev
     ; "blocks", `List (List.map Draft.block_to_json view.blocks)
     ; "content", `String view.content
@@ -104,7 +104,7 @@ let delta_view_json ~mention_statuses (view : Store.delta_view) =
     [ "mode", `String "delta"
     ; "target", Draft.target_to_json view.target
     ; "base_publication", `Int view.base_publication
-    ; "base_sha256", `String view.base_sha256
+    ; "base_sha256", `String (Agent_core_sha256.to_hex view.base_sha256)
     ; "from_rev", `Int view.delta.from_rev
     ; "rev", `Int view.delta.rev
     ; "changed_blocks", `List (List.map Draft.block_to_json view.delta.changed_blocks)
@@ -484,7 +484,7 @@ let publish ~config ~actor ~artifact_id ~body =
                      ~id:draft.target.artifact_id publication
                  ; "target", Draft.target_to_json draft.target
                  ; "base_publication", `Int draft.base_publication
-                 ; "base_sha256", `String draft.base_sha256
+                 ; "base_sha256", `String (Agent_core_sha256.to_hex draft.base_sha256)
                  ; "rev", `Int draft.rev
                  ; "next_request_id", `String (Random_id.uuid_v7 ())
                  ]
@@ -927,11 +927,9 @@ let import_draft
           [ "attachment_id"; "title"; "summary"; "task_id"; "goal_id" ]
           json
       in
-      let* attachment_id =
+      let* sha256 =
         match List.assoc_opt "attachment_id" fields with
-        | Some (`String raw) ->
-          let* _sha = Attachment_store.parse_id raw in
-          Ok raw
+        | Some (`String raw) -> Attachment_store.parse_id raw
         | Some _ | None ->
           Error "attachment_id must be a canonical att_<64hex> identifier"
       in
@@ -939,17 +937,17 @@ let import_draft
       let* summary = Published_artifact.optional_text "summary" fields in
       let* task_id = Published_artifact.link_update "task_id" fields in
       let* goal_id = Published_artifact.link_update "goal_id" fields in
-      Ok (attachment_id, title, summary, task_id, goal_id)
+      Ok (sha256, title, summary, task_id, goal_id)
     in
     (match parsed with
      | Error msg ->
        refusal Server_refusal.Code.(Draft Invalid_draft_import) msg
-     | Ok (attachment_id, title_opt, summary_opt, task_id, goal_id) ->
+     | Ok (sha256, title_opt, summary_opt, task_id, goal_id) ->
        let base_path = config.Workspace.base_path in
        let store = Attachment_store.create ~base_path in
        let loaded =
          Systhread_host.run ~label:"artifact-draft-import-attachment" (fun () ->
-           match Attachment_store.get_meta store ~id:attachment_id with
+           match Attachment_store.get_meta_by_sha256 store ~sha256 with
            | Error _ -> Error draft_unavailable
            | Ok None ->
              Error
@@ -962,7 +960,7 @@ let import_draft
                   (refusal Server_refusal.Code.(Draft Attachment_not_found)
                      "attachment not found")
               | Attachment_store.Durable ->
-                (match Attachment_store.get_bytes store ~id:attachment_id with
+                (match Attachment_store.get_bytes_by_sha256 store ~sha256 with
                  | Error _ -> Error draft_unavailable
                  | Ok None ->
                    Error
@@ -1056,7 +1054,7 @@ let import_draft
                      | Some s -> s
                      | None ->
                        let label =
-                         Option.value ~default:attachment_id
+                         Option.value ~default:meta.Attachment_store.id
                            meta.Attachment_store.filename
                        in
                        Printf.sprintf "Imported from %s (%s)" label
@@ -1122,7 +1120,7 @@ let import_draft
                          ; json =
                              `Assoc
                                [ "status", `String "imported"
-                               ; "source_attachment_id", `String attachment_id
+                               ; "source_attachment_id", `String meta.Attachment_store.id
                                ; "source_format",
                                  `String (Document_renderer.format_token doc_fmt)
                                ; "artifact",

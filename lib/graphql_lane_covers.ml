@@ -3,7 +3,7 @@ module Patch_store = Patchbay_patch_store
 type lane_cover_generator = {
   is_available : unit -> bool;
   generate :
-    base_path:string -> prompt:string -> (string * string, string) result;
+    base_path:string -> prompt:string -> (Agent_core_sha256.t * string, string) result;
 }
 
 type generate_cover_success_view = {
@@ -47,7 +47,7 @@ let default_has_image_generator () =
   | _ -> false
 
 let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
-    (string * string, string) result =
+    (Agent_core_sha256.t * string, string) result =
   let open Result.Syntax in
   match exec.disposition with
   | Tool_result.Completed _ ->
@@ -83,17 +83,13 @@ let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
         | Some s -> Ok s
         | None -> Error "image generator payload missing attachment_id"
       in
-      (* Attachment_store.parse_id strips the "att_" prefix and returns the
-         validated bare 64-hex sha256, whereas url_of_id expects the full
-         "att_<64hex>" attachment id (see keeper_generate_image.ml:861). *)
-      let* _sha256 = Attachment_store.parse_id raw_att_id in
-      let cover_url = Attachment_store.url_of_id raw_att_id in
+      let* image = Attachment_store.parse_id raw_att_id in
       let runtime_id =
         match Option.bind (json_field "runtime_id" fields) json_string_opt with
         | Some s when not (String.equal (String.trim s) "") -> s
         | Some _ | None -> "unknown"
       in
-      Ok (cover_url, runtime_id)
+      Ok (image, runtime_id)
   | Tool_result.Failed _ ->
       let detail =
         match
@@ -122,7 +118,7 @@ let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
   | Tool_result.Deferred _ -> Error "image_generation_deferred"
 
 let default_generate_lane_cover ~base_path ~prompt :
-    (string * string, string) result =
+    (Agent_core_sha256.t * string, string) result =
   match (Eio_context.get_net_opt (), Eio_context.get_clock_opt ()) with
   | None, _ | _, None -> Error "no_image_generator_available"
   | Some net, Some clock -> (
@@ -237,12 +233,9 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
       | Error reason -> Generate_cover_unavailable (scrub reason)
       | Ok prompt -> (
           match gen.generate ~base_path:config.base_path ~prompt with
-          | Ok (cover_url, runtime_id) ->
-              if
-                String.starts_with ~prefix:Attachment_store.url_prefix cover_url
-                && not (String.equal (String.trim runtime_id) "")
-              then Generate_cover_ok { cover_url; runtime_id }
-              else Generate_cover_unavailable "invalid generated attachment url"
+          | Ok (image, runtime_id) ->
+              let cover_url = Attachment_store.(url_of_id (id_of_sha256 image)) in
+              Generate_cover_ok { cover_url; runtime_id }
           | Error reason -> Generate_cover_unavailable (scrub reason)
           | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
           | exception exn ->

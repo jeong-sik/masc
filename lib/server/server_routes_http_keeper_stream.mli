@@ -278,5 +278,5 @@ module For_testing : sig
     dated_store_root:Dated_jsonl.Store.root ->
     keeper_name:string ->
     execution_id:Ids.Execution_id.t ->
-    string list
+    Agent_core_sha256.t list
 end

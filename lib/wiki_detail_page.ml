@@ -44,7 +44,7 @@ type t =
   ; body : string
   ; outgoing_links : link_view list
   ; embeds : embed_view list
-  ; media_refs : string list
+  ; media_refs : Agent_core_sha256.t list
   ; backlinks : string list
   ; sources : Wiki_sources.t
   ; findings : Wiki_lint.finding list
@@ -91,7 +91,8 @@ let embed_view ~graph ~base_path ~artifact_exists (embed : Wiki_link.embed) =
       | Ok None -> Some false, None
       | Error _ -> None, None
     in
-    view (Embed_media { path }) (Workspace_media.sha256 reference) exists
+    view (Embed_media { path }) (Agent_core_sha256.to_hex (Workspace_media.sha256 reference))
+      exists
   | Wiki_link.Wiki_embed slug ->
     view Embed_wiki slug (Some (Wiki_graph.file_exists graph slug))
   | Wiki_link.Artifact_embed id ->

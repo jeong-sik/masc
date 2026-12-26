@@ -35,9 +35,10 @@ val collect :
     and failures in upload order, keeping the first name for each content
     ID and charging its bytes once. *)
 
-val validate_replay :
+val accepted_files :
   admitted:Keeper_chat_operation_payload.connector_attachment list ->
   Keeper_chat_store.attachment list ->
-  (unit, string) result
-(** Each accepted file consumes one admission, carries a canonical
-    {!Attachment_store} ID, and must match a supported media format. *)
+  ((Agent_core_sha256.t * Keeper_chat_store.attachment) list, string) result
+(** The files of an accepted message with the stored file each one names. Each
+    consumes one admission, carries a canonical {!Attachment_store} ID, and must
+    match a supported media format. *)

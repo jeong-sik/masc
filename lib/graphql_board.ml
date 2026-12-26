@@ -156,11 +156,17 @@ let resolve_attachments ~base_path attachment_ids =
   let store = Attachment_store.create ~base_path in
   List.map
     (fun attachment_id ->
-      match Attachment_store.get_meta store ~id:attachment_id with
-      | Ok (Some meta) -> Attached meta
-      | Ok None -> Not_read { attachment_id; detail = "attachment not found" }
-      | Error (_ : Attachment_store.get_error) ->
-          Not_read { attachment_id; detail = attachment_unreadable })
+      let unreadable =
+        Not_read { attachment_id; detail = attachment_unreadable }
+      in
+      match Attachment_store.parse_id attachment_id with
+      | Error (_ : string) -> unreadable
+      | Ok sha256 -> (
+          match Attachment_store.get_meta_by_sha256 store ~sha256 with
+          | Ok (Some meta) -> Attached meta
+          | Ok None ->
+              Not_read { attachment_id; detail = "attachment not found" }
+          | Error (_ : Attachment_store.get_error) -> unreadable))
     attachment_ids
 
 (* What a Node load answers for a Board read that gave no object. A source
@@ -537,7 +543,7 @@ let load_sub_board auth sub_board_id =
 (* The answers of [GET /api/v1/attachments/<id>] for the same caller. The
    judge runs here and not in the pool: it moves its own file reads off the
    request's domain. *)
-let load_attachment { store; reads_attachment } id =
+let load_attachment { store; reads_attachment } sha256 =
   let unreadable error =
     Log.Misc.error "attachment read failed: %s"
       (Attachment_store.get_error_to_string error);
@@ -545,7 +551,7 @@ let load_attachment { store; reads_attachment } id =
   in
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Attachment_store.get_meta store ~id)
+        Attachment_store.get_meta_by_sha256 store ~sha256)
   with
   | Ok None -> Graphql_node_ref.Hidden
   | Ok (Some meta) -> (
@@ -742,7 +748,7 @@ let make_bundle ~authorize ~page_info_typ =
             ~typ:(Schema.non_null Schema.guid)
             ~args:Arg.[]
             ~resolve:(fun _ (m : Attachment_store.meta) ->
-              Graphql_node_ref.(encode (Attachment m.id)))
+              Graphql_node_ref.(encode (Attachment m.sha256)))
         ; Schema.field "attachmentId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -750,7 +756,8 @@ let make_bundle ~authorize ~page_info_typ =
         ; Schema.field "sha256"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : Attachment_store.meta) -> m.sha256)
+            ~resolve:(fun _ (m : Attachment_store.meta) ->
+              Agent_core_sha256.to_hex m.sha256)
         ; Schema.field "url"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -759,12 +766,13 @@ let make_bundle ~authorize ~page_info_typ =
         ; Schema.field "mimeType"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : Attachment_store.meta) -> m.mime_type)
+            ~resolve:(fun _ (m : Attachment_store.meta) ->
+              Attachment_store.mime_type_of_content m.content)
         ; Schema.field "kind"
             ~typ:(Schema.non_null attachment_media_kind_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (m : Attachment_store.meta) ->
-              attachment_media_kind_of m.kind)
+              attachment_media_kind_of (Attachment_store.media_kind_of_content m.content))
         ; Schema.field "bytes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]

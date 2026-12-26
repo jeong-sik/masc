@@ -4,7 +4,8 @@
 
 val with_lane_cover_generator_for_test :
   is_available:(unit -> bool) ->
-  generate:(base_path:string -> prompt:string -> (string * string, string) result) ->
+  generate:
+    (base_path:string -> prompt:string -> (Agent_core_sha256.t * string, string) result) ->
   (unit -> 'a) ->
   'a
 (** Temporarily override the Patchbay lane cover image generator for offline

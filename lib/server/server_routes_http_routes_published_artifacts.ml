@@ -202,7 +202,7 @@ let read ~host_detail ~base_path ~actor ~request =
       Response (ok (`Assoc
         ["artifact", Published_artifact.summary_to_json ~id:artifact.id selected;
          "content", `String content;
-         "media_refs", `List (List.map (fun s -> `String s) media_refs);
+         "media_refs", Json_encode.string_list (List.map Agent_core_sha256.to_hex media_refs);
          "revisions", `List (List.map Published_artifact.revision_to_json artifact.revisions);
          "shared", `Bool snapshot.shared; "share_version", `Int snapshot.version]))
 

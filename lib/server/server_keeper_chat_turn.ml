@@ -59,13 +59,9 @@ let chat_operation_failure_kind_of_queued = function
 let canonical_user_attachment_ids (payload : Server_keeper_chat_request.keeper_chat_stream_request) =
   List.fold_left
     (fun ids (att : Keeper_chat_store.attachment) ->
-       let named =
-         match Attachment_store.id_of_reference att.id with
-         | Some _ as id -> id
-         | None -> Attachment_store.id_of_reference att.data
-       in
-       match named with
-       | Some id when not (List.mem id ids) -> ids @ [ id ]
+       match Keeper_chat_attachment.stored_sha256 att with
+       | Some sha256 when not (List.exists (Agent_core_sha256.equal sha256) ids) ->
+         ids @ [ sha256 ]
        | Some _ | None -> ids)
     [] payload.Server_keeper_chat_request.attachments
 

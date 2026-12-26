@@ -71,8 +71,12 @@ let store ~store ~held ~created_by ~max_bytes ?declared_mime ?filename bytes =
         ~retention:Attachment_store.Durable store ~bytes
     in
     (* Deduplication keeps the first sidecar, including opaque captures. *)
-    if meta.kind = held && meta.bytes = String.length bytes
-       && supported_kind meta.mime_type = Some held
+    let kind =
+      match meta.content with
+      | Attachment_store.Known format -> kind_of_format format
+      | Attachment_store.Opaque_binary -> None
+    in
+    if kind = Some held && meta.bytes = String.length bytes
     then Ok meta
     else Error (Attachment_store.Unsupported_or_unknown_format { declared_mime }))
 
@@ -110,18 +114,21 @@ let collect ~budget ~kind ~read ~duplicate inputs =
   in
   List.rev files, List.rev failures
 
-let validate_replay ~admitted files =
-  let rec check seen = function
-    | [] -> Ok ()
+let accepted_files ~admitted files =
+  let rec read accepted = function
+    | [] -> Ok (List.rev accepted)
     | (file : Keeper_chat_store.attachment) :: rest ->
-      if Ids.mem file.id seen then Error "An accepted attachment is repeated"
-      else if Result.is_error (Attachment_store.parse_id file.id)
-      then Error "An accepted attachment does not carry a canonical store ID"
-      else if supported_kind file.mime_type <> Some file.att_type
-      then Error "The accepted attachment format is unavailable"
-      else check (Ids.add file.id () seen) rest
+      (match Attachment_store.parse_id file.id with
+       | Error (_ : string) ->
+         Error "An accepted attachment does not carry a canonical store ID"
+       | Ok sha256 ->
+         if List.exists (fun (earlier, _) -> Agent_core_sha256.equal earlier sha256) accepted
+         then Error "An accepted attachment is repeated"
+         else if supported_kind file.mime_type <> Some file.att_type
+         then Error "The accepted attachment format is unavailable"
+         else read ((sha256, file) :: accepted) rest)
   in
   if List.length files > List.length admitted
   then Error "Accepted file count exceeds the original operation"
-  else check Ids.empty files
+  else read [] files
 ;;

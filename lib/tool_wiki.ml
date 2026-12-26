@@ -510,7 +510,10 @@ let announce_page_saved ~page ~revision =
    page changed and which file did not follow. The notice goes out once the
    page is in place, whatever fails after that. *)
 let media_refs_of_body ~base_path body =
-  Wiki_link.page_media_references body |> Workspace_media.check_references ~base_path
+  let refs, missing =
+    Wiki_link.page_media_references body |> Workspace_media.check_references ~base_path
+  in
+  List.map Agent_core_sha256.to_hex refs, List.map Agent_core_sha256.to_hex missing
 
 let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) ~body ~action
     ~revision ~page ~(author : Line.t) ~(note : Line.t) ~written

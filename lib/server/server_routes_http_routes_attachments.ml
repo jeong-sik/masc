@@ -127,9 +127,9 @@ let format_content_disposition ~download ~fallback_name fname =
 
 let content_disposition_of ~download ~(meta : Attachment_store.meta) =
   let ext =
-    match Attachment_store.mime_of_string meta.mime_type with
-    | Some mime -> Attachment_store.extension_of_mime mime
-    | None -> ".bin"
+    match meta.content with
+    | Attachment_store.Known mime -> Attachment_store.extension_of_mime mime
+    | Attachment_store.Opaque_binary -> ".bin"
   in
   let fallback_name = meta.id ^ ext in
   let fname =
@@ -567,18 +567,21 @@ let invalid_query message =
 ;;
 
 let etag_for_query ~(meta : Attachment_store.meta) (q : fetch_query) =
+  let hex = Agent_core_sha256.to_hex meta.sha256 in
   let etag =
-    if q.poster || (meta.kind = Attachment_store.Video && q.target_format = Attachment_store.Force_png)
-    then Printf.sprintf "%s-poster-%d" meta.sha256 (Option.value q.max_px ~default:640)
+    if q.poster
+       || (Attachment_store.media_kind_of_content meta.content = Attachment_store.Video
+           && q.target_format = Attachment_store.Force_png)
+    then Printf.sprintf "%s-poster-%d" hex (Option.value q.max_px ~default:640)
     else
       match q.target_format, q.max_px with
-      | Attachment_store.Native_format, None -> meta.sha256
-      | Attachment_store.Force_png, None -> meta.sha256 ^ "-png"
-      | Attachment_store.Native_format, Some px -> Printf.sprintf "%s-max%d" meta.sha256 px
-      | Attachment_store.Force_png, Some px -> Printf.sprintf "%s-max%d-png" meta.sha256 px
+      | Attachment_store.Native_format, None -> hex
+      | Attachment_store.Force_png, None -> hex ^ "-png"
+      | Attachment_store.Native_format, Some px -> Printf.sprintf "%s-max%d" hex px
+      | Attachment_store.Force_png, Some px -> Printf.sprintf "%s-max%d-png" hex px
   in
   if (q.poster || q.target_format = Attachment_store.Force_png)
-     && String.equal meta.mime_type "image/gif"
+     && meta.content = Attachment_store.Known Attachment_store.Image_gif
   then etag ^ "-gif-canvas"
   else etag
 ;;
@@ -608,14 +611,6 @@ let parse_byte_range ~total (request : Httpun.Request.t) =
 
 let respond_get_error delivery request reqd err =
   match err with
-  | Attachment_store.Invalid_id _ ->
-    respond_serve_error
-      delivery
-      ~status:`Bad_request
-      ~code:Server_refusal.Code.(Attachment Invalid_id)
-      ~message:(Attachment_store.get_error_to_string err)
-      request
-      reqd
   | Attachment_store.Integrity_mismatch _
   | Attachment_store.Corrupt_metadata _
   | Attachment_store.Read_failed _ ->
@@ -734,7 +729,7 @@ let serve_loaded_meta
       | true, Satisfiable { start_pos; end_pos } ->
         let slice_len = end_pos - start_pos + 1 in
         let slice_res =
-          Attachment_store.get_byte_range_chunks store ~id:meta.id
+          Attachment_store.get_byte_range_chunks store ~sha256:meta.sha256
             ~start:start_pos ~length:slice_len ~chunk_bytes:range_window
         in
         (match slice_res with
@@ -817,7 +812,7 @@ let serve_loaded_meta
            in
            if query.poster
            then
-             (match meta.kind with
+             (match Attachment_store.media_kind_of_content meta.content with
               | Attachment_store.Video ->
                 respond_derivative
                   (Attachment_store.get_video_poster
@@ -836,7 +831,10 @@ let serve_loaded_meta
                      ~meta
                      ~raw_bytes)
               | Attachment_store.Audio | Attachment_store.Document ->
-                respond_derivative (Error (Attachment_store.Not_an_image meta.mime_type)))
+                respond_derivative
+                  (Error
+                     (Attachment_store.Not_an_image
+                        (Attachment_store.mime_type_of_content meta.content))))
            else
              (match query.target_format, query.max_px with
               | Attachment_store.Native_format, None ->
@@ -949,27 +947,24 @@ let respond_rendition_err
 ;;
 
 let document_format_of_meta (meta : Attachment_store.meta) : Document_format.t option =
-  if Attachment_store.is_opaque_binary meta
-  then None
-  else (
-    match Attachment_store.mime_of_string meta.mime_type with
-    | Some (Attachment_store.Document fmt) -> Some fmt
-    | Some
-        ( Attachment_store.Text _
-        | Attachment_store.Image_png
-        | Attachment_store.Image_jpeg
-        | Attachment_store.Image_webp
-        | Attachment_store.Image_gif
-        | Attachment_store.Audio_mpeg
-        | Attachment_store.Audio_wav
-        | Attachment_store.Audio_ogg
-        | Attachment_store.Audio_midi
-        | Attachment_store.Audio_mp4
-        | Attachment_store.Audio_webm
-        | Attachment_store.Video_mp4
-        | Attachment_store.Video_webm
-        | Attachment_store.Video_quicktime )
-    | None -> None)
+  match meta.content with
+  | Attachment_store.Known (Attachment_store.Document fmt) -> Some fmt
+  | Attachment_store.Known
+      ( Attachment_store.Text _
+      | Attachment_store.Image_png
+      | Attachment_store.Image_jpeg
+      | Attachment_store.Image_webp
+      | Attachment_store.Image_gif
+      | Attachment_store.Audio_mpeg
+      | Attachment_store.Audio_wav
+      | Attachment_store.Audio_ogg
+      | Attachment_store.Audio_midi
+      | Attachment_store.Audio_mp4
+      | Attachment_store.Audio_webm
+      | Attachment_store.Video_mp4
+      | Attachment_store.Video_webm
+      | Attachment_store.Video_quicktime )
+  | Attachment_store.Opaque_binary -> None
 ;;
 
 let refusal_message = function
@@ -998,14 +993,6 @@ let unavailable_message = function
 
 let respond_rendition_get_error ~extra_headers request reqd err =
   match err with
-  | Attachment_store.Invalid_id _ ->
-    respond_rendition_err
-      ~status:`Bad_request
-      ~code:Server_refusal.Code.(Attachment Invalid_id)
-      ~message:(Attachment_store.get_error_to_string err)
-      ~extra_headers
-      request
-      reqd
   | Attachment_store.Integrity_mismatch _
   | Attachment_store.Corrupt_metadata _
   | Attachment_store.Read_failed _ ->
@@ -1144,7 +1131,7 @@ let serve_document_rendition
        match outcome with
        | Document_renderer.Rendered r ->
          let body_str = Yojson.Safe.to_string body in
-         let content_digest = Agent_core_sha256.hex body_str in
+         let content_digest = Agent_core_sha256.digest_string body_str in
          let etag =
            Document_renderer.rendition_etag ~renderer:r.renderer ~content_digest
          in
@@ -1165,7 +1152,7 @@ let serve_document_rendition
          let etag_opt =
            match resolve_cached () with
            | Ok renderer ->
-             let content_digest = Agent_core_sha256.hex body_str in
+             let content_digest = Agent_core_sha256.digest_string body_str in
              Some (Document_renderer.rendition_etag ~renderer ~content_digest)
            | Error _ -> None
          in
@@ -1332,7 +1319,7 @@ let serve_document_page
                         let digest =
                           if String.equal out_bytes png_bytes
                           then png_sha256
-                          else Agent_core_sha256.hex out_bytes
+                          else Agent_core_sha256.digest_string out_bytes
                         in
                         Ok ("image/png", out_bytes, digest)
                       | Error err -> Error err))

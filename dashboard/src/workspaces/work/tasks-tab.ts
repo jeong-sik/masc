@@ -71,6 +71,7 @@ import {
 } from './task-inspection'
 import { deleteTask } from './task-deletion'
 import { TaskFlawRejectionsSection } from './task-flaw-rejections'
+import { blankTask, taskArguments, TaskTextFields, type TaskDraft } from './task-draft'
 import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
@@ -421,10 +422,8 @@ export function TasksTab(props: TasksTabProps) {
 
   // Task Create form
   const [showCreateTask, setShowCreateTask] = useState(false)
-  const [newTaskTitle, setNewTaskTitle] = useState('')
-  const [newTaskDesc, setNewTaskDesc] = useState('')
-  const [newTaskPriority, setNewTaskPriority] = useState(2)
-  const [newTaskGoalId, setNewTaskGoalId] = useState('')
+  const [draft, setDraft] = useState(blankTask)
+  const changeDraft = (patch: Partial<TaskDraft>) => setDraft(current => ({ ...current, ...patch }))
   const [createError, setCreateError] = useState<string | null>(null)
   const createForm = useRef<HTMLFormElement>(null)
 
@@ -459,14 +458,16 @@ export function TasksTab(props: TasksTabProps) {
   const canReadTaskVerifications = canReadMember && !sharedReadOnly
 
   const taskDescMedia = useWorkspaceMediaComposer({
-    value: newTaskDesc,
-    onChange: setNewTaskDesc,
+    value: draft.description,
+    onChange: description => changeDraft({ description }),
     draftKey: showCreateTask ? 'tasks:new-task' : 'tasks:new-task:closed',
     disabled: busyAction !== null || !canWriteTasks,
   })
 
   useEffect(() => {
     setBusyAction(null)
+    setDraft(blankTask)
+    setCreateError(null)
     setDeletingTask(null)
     setFeedback(null)
     setLeftBehind(null)
@@ -705,24 +706,18 @@ export function TasksTab(props: TasksTabProps) {
 
   const handleCreateTask = async (e: SyntheticEvent) => {
     e.preventDefault()
-    if (!canWriteWorkspaceContent(authSession.peek())) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || busyAction !== null) return
     if (taskDescMedia.uploading) {
       setCreateError('이미지 업로드가 끝난 뒤 Task를 생성할 수 있습니다.')
       return
     }
-    const trimmed = newTaskTitle.trim()
-    if (!trimmed) {
+    const args = taskArguments(draft)
+    if (!args.title) {
       setCreateError('Task 제목을 입력하세요.')
       return
     }
     setBusyAction('create-task')
     setCreateError(null)
-    const args: Record<string, unknown> = {
-      title: trimmed,
-      description: newTaskDesc.trim(),
-      priority: newTaskPriority,
-    }
-    if (newTaskGoalId.trim()) args.goal_id = newTaskGoalId.trim()
     const res = await callMcpToolViaCore('masc_add_task', args)
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
@@ -734,11 +729,9 @@ export function TasksTab(props: TasksTabProps) {
       return
     }
     taskDescMedia.reset()
-    setNewTaskTitle('')
-    setNewTaskDesc('')
-    setNewTaskGoalId('')
+    setDraft({ ...blankTask, priority: draft.priority })
     setShowCreateTask(false)
-    pushShellToast(`Task "${trimmed}" 생성 완료`, 'success')
+    pushShellToast(`Task "${args.title}" 생성 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
@@ -928,66 +921,18 @@ export function TasksTab(props: TasksTabProps) {
       ${canWriteTasks && showCreateTask && html`
         <form ref=${createForm} className="wk-form wk-inset" onSubmit=${handleCreateTask}>
           <div className="wk-section-title">새 Task 추가</div>
-          <div className="wk-field">
-            <label htmlFor="new-task-title">제목</label>
-            <input id="new-task-title" className="wk-input" required value=${newTaskTitle} onInput=${(e: SyntheticEvent) => setNewTaskTitle((e.target as HTMLInputElement).value)} />
-          </div>
-          <div className="wk-field">
-            <label htmlFor="new-task-desc">설명</label>
-            <div
-              className="kn-editor-dropzone"
-              data-testid="task-desc-dropzone"
-              data-drag-active=${taskDescMedia.dragActive ? 'true' : 'false'}
-              onDragEnter=${taskDescMedia.handleDragEnter}
-              onDragOver=${taskDescMedia.handleDragOver}
-              onDragLeave=${taskDescMedia.handleDragLeave}
-              onDrop=${taskDescMedia.handleDrop}
-            >
-              <textarea
-                id="new-task-desc"
-                ref=${taskDescMedia.textareaRef}
-                className="wk-textarea"
-                value=${newTaskDesc}
-                onInput=${(e: SyntheticEvent) => {
-                  taskDescMedia.syncSelection()
-                  setNewTaskDesc((e.target as HTMLTextAreaElement).value)
-                }}
-                onPaste=${taskDescMedia.handlePaste}
-                onSelect=${taskDescMedia.syncSelection}
-                onKeyUp=${taskDescMedia.syncSelection}
-                onClick=${taskDescMedia.syncSelection}
-                onKeyDown=${(e: ReactKeyboardEvent) => {
-                  if (isImeComposing(e)) return
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && busyAction === null && !taskDescMedia.uploading) {
-                    e.preventDefault()
-                    void handleCreateTask(e)
-                  }
-                }}
-              />
-              ${taskDescMedia.dragActive && html`
-                <div className="kn-editor-drop-overlay">이미지를 놓아 업로드 (PNG, JPEG, GIF, WebP)</div>
-              `}
-            </div>
-            ${taskDescMedia.uploadProgress && html`
-              <div className="kn-notice kn-notice--info kn-section-head" role="status" aria-live="polite" data-testid="task-desc-upload-status">
-                <span>이미지 업로드 중… (${taskDescMedia.uploadProgress.current}/${taskDescMedia.uploadProgress.total})</span>
-                <button type="button" className="btn-ghost kn-btn-compact" onClick=${taskDescMedia.cancelUpload}>업로드 취소</button>
-              </div>
-            `}
-            ${taskDescMedia.uploadError && html`
-              <div className="kn-notice kn-notice--err" role="alert" data-testid="task-desc-upload-error">${taskDescMedia.uploadError}</div>
-            `}
-          </div>
+          <${TaskTextFields} draft=${draft} change=${changeDraft} media=${taskDescMedia}
+            busy=${busyAction !== null} submit=${handleCreateTask} />
           <div className="wk-form-grid">
             <div className="wk-field">
               <label htmlFor="new-task-pri">우선순위</label>
-              <input id="new-task-pri" type="number" min="1" max="5" className="wk-input tnum" value=${newTaskPriority} onInput=${(e: SyntheticEvent) => setNewTaskPriority(Number((e.target as HTMLInputElement).value))} />
+              <input id="new-task-pri" type="number" min="1" max="5" className="wk-input tnum" disabled=${busyAction !== null} value=${draft.priority} onInput=${(e: SyntheticEvent<HTMLInputElement>) => changeDraft({ priority: Number(e.currentTarget.value) })} />
             </div>
             <div className="wk-field">
               <label htmlFor="new-task-goal">연결 Goal (선택 — 미지정 시 독립 Task)</label>
-              <select id="new-task-goal" className="wk-select" value=${newTaskGoalId} onChange=${(e: SyntheticEvent) => setNewTaskGoalId((e.target as HTMLSelectElement).value)}>
+              <select id="new-task-goal" className="wk-select" disabled=${busyAction !== null} value=${draft.goalId} onChange=${(e: SyntheticEvent<HTMLSelectElement>) => changeDraft({ goalId: e.currentTarget.value })}>
                 <option value="">(없음 — 독립 Task)</option>
-                ${goalSelectChoices(planning?.goals ?? [], newTaskGoalId).map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
+                ${goalSelectChoices(planning?.goals ?? [], draft.goalId).map((g) => html`<option key=${g.id} value=${g.id}>${goalChoiceLabel(g)}</option>`)}
               </select>
             </div>
           </div>

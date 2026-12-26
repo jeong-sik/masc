@@ -1,38 +1,6 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let addon_catalog_preview_lines ~width (p : Wire_lane_addon_packages.addon_package_preview)
-    : Detail_text.styled_line list =
-  let w = max 20 width in
-  let lines = ref [] in
-  let push ?(tone = Detail_text.Line_plain) s = lines := Detail_text.styled_line ~tone s :: !lines in
-  push (Printf.sprintf "%s (%s @ %s)" p.title p.id p.revision);
-  push ("Manifest: " ^ p.manifest_path);
-  push
-    (Printf.sprintf "Category: %s · Execution: %s"
-       (Option.value ~default:"uncategorized" p.ui_category)
-       p.execution_kind);
-  (match p.image_name, p.image_state with
-  | Some img, Some st ->
-      push (Printf.sprintf "Image: %s [%s]" img st)
-  | Some img, None -> push ("Image: " ^ img)
-  | None, Some st -> push ("Image state: " ^ st)
-  | None, None -> ());
-  Option.iter (fun d -> push ("Directory: " ^ d)) p.directory;
-  if p.command <> [] then
-    List.iter (fun s -> push s)
-      (Detail_text.wrap_lines ~width:w
-         ("Command: "
-          ^ Chat_secrets.scrub_secrets_in_text (String.concat " " p.command)));
-  push ~tone:Detail_text.Line_accent
-    (Printf.sprintf "Exported tools (%d):" (List.length p.exported_tools));
-  List.iter (fun t -> push ("  · " ^ t)) p.exported_tools;
-  if p.contributions <> [] then (
-    push ~tone:Detail_text.Line_accent
-      (Printf.sprintf "Contributions (%d):" (List.length p.contributions));
-    List.iter (fun c -> push ("  · " ^ c)) p.contributions);
-  List.rev !lines
-
 let preset_runtime_warning_say : Wire_presets.preset_runtime_warning -> Say.t =
   let of_server = Chat_secrets.scrub_secrets_in_text in
   function

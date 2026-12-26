@@ -102,26 +102,11 @@ let runtime_detail_max_scroll (m : Model.t) =
           let _, body = Pane_split.under_bar br in
           tool_series_buckets_max_scroll ~bp ~model:m ~rect:body ~buckets_n
       | Runtime_state.Tools_catalog_tree -> 0)
-  | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
-      match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-      | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) -> (
-          match Runtime_addons_store.addon_preview_for ~manifest_path m.runtime with
-          | None -> 0
-          | Some preview ->
-              let rc = detail_text (Runtime_panes.addons ~bp br m) in
-              if Rect.is_empty rc then 0
-              else
-                let total =
-                  List.length (Runtime_detail_lines.addon_catalog_preview_lines ~width:rc.w preview)
-                in
-                max 0 (total - max 1 rc.h))
-      | Some (Wire_lane_addon_packages.Catalog_issue _)
-      | None ->
-          0)
-  | Nav.Runtime_efficiency_spend
-  | Nav.Runtime_connectors
   | Nav.Runtime_addons_browser ->
-      0
+      let rc = detail_text (Runtime_panes.addons ~bp br m) in
+      if Rect.is_empty rc then 0
+      else Detail_text.rows_max_scroll rc (List.length (Runtime_addon_detail.lines ~width:rc.w m))
+  | Nav.Runtime_efficiency_spend | Nav.Runtime_connectors -> 0
 
 let runtime_pane_max_scroll ~pane_index (m : Model.t) =
   if pane_index <> 0 then runtime_detail_max_scroll m

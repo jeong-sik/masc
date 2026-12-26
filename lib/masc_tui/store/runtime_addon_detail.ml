@@ -1,0 +1,168 @@
+open Masc_tui_core
+open Masc_tui_protocol
+open Detail_text
+
+let word lang ko en = Say.resolve lang (Say.make ~ko ~en)
+
+let kind_label lang = function
+  | Wire_addon_impact.Input -> word lang "입력" "Input"
+  | Output -> word lang "출력" "Output"
+  | Action -> word lang "실행" "Action"
+  | Tool -> word lang "도구" "Tool"
+  | Screen -> word lang "화면" "View"
+  | Endpoint -> word lang "서버 주소" "Endpoint"
+  | External -> word lang "외부 주소" "External URL"
+  | Patch_in -> word lang "입력 잭" "Input jack"
+  | Patch_out -> word lang "출력 잭" "Output jack"
+  | Patch -> word lang "패치" "Patch"
+  | Consumer -> word lang "사용처" "Consumer"
+  | Storage -> word lang "저장소" "Storage"
+  | Capability -> word lang "기능" "Capability"
+
+let line ~width ?(tone = Line_plain) text =
+  let text = Text_util.sanitize_single_line (Chat_secrets.scrub_secrets_in_text text) in
+  Detail_text.wrap_lines ~width text |> List.map (styled_line ~tone)
+
+let impact_lines ~width ~lang (impact : Wire_addon_impact.t) =
+  let describe (item : Wire_addon_impact.item) =
+    let info = match item.detail with
+      | None -> item.name
+      | Some detail -> item.name ^ " · " ^ detail
+    in
+    line ~width (kind_label lang item.kind ^ "  " ^ info)
+  in
+  let section effect title tone =
+    match List.filter (fun (item : Wire_addon_impact.item) -> item.effect = effect) impact.items with
+    | [] -> []
+    | rows -> line ~width ~tone title @ List.concat_map describe rows
+  in
+  (if not impact.complete then
+     line ~width ~tone:Line_warn (word lang "일부 연결은 확인하지 못했습니다" "Some links could not be checked")
+   else if impact.items = [] then
+     line ~width (word lang "등록된 기능이 없습니다" "No contributions declared")
+   else [])
+  @ section Wire_addon_impact.Provided
+      (word lang "제공 기능 · 등록 해제 시 사라짐" "Provided · removed on uninstall") Line_ok
+  @ section Wire_addon_impact.Dependent
+      (word lang "등록 해제 시 연결이 끊김" "Disconnected on uninstall") Line_warn
+  @ section Wire_addon_impact.Retained
+      (word lang "등록 해제 후에도 남음" "Kept after uninstall") Line_accent
+
+let log_lines ~width ~lang (logs : Wire_addon_impact.logs) =
+  let entry (row : Wire_infra.system_log_entry) =
+    let tone = match row.level with
+      | Log_debug | Log_info -> Line_plain
+      | Log_warn -> Line_warn
+      | Log_error -> Line_error
+    in
+    line ~width ~tone
+      (String.concat " · " [ row.ts; Wire_infra.log_level_to_string row.level; row.module_name ])
+    @ line ~width ~tone row.message
+  in
+  line ~width ~tone:Line_accent
+    (word lang "오늘과 어제 · 최근 기록부터" "Today and yesterday · newest first")
+  @ (if logs.unreadable_rows = 0 then [] else
+       line ~width ~tone:Line_warn
+         (word lang "읽지 못한 기록 " "Unreadable rows " ^ string_of_int logs.unreadable_rows))
+  @ (match logs.entries with
+     | [] -> line ~width (word lang "이 기간에 읽을 수 있는 로그가 없습니다" "No readable logs in this period")
+     | rows -> List.concat_map entry rows)
+
+let observed ~width ~lang render = function
+  | Observed.Value { data; freshness = Fresh; _ } -> render data
+  | Observed.Failed failure ->
+      line ~width ~tone:Line_error (failure.reason ^ " · [r] " ^ word lang "다시 읽기" "Reload")
+  | Observed.Value { freshness = Stale; _ } ->
+      line ~width ~tone:Line_warn (word lang "정보가 바뀌었습니다 · [r] 다시 읽기" "Out of date · [r] Reload")
+  | Observed.Loading _ -> line ~width (word lang "읽는 중" "Loading")
+  | Observed.Absent | Observed.Unreported -> line ~width (word lang "[r] 다시 읽기" "[r] Reload")
+
+let worker_lines ~width (m : Model.t) (inst : Wire_lane_addons.addon_instance) =
+  let say = word m.lang in
+  let row label value = line ~width (label ^ "  " ^ value) in
+  line ~width ~tone:Line_accent (say "실행 정보" "Run")
+  @ row (say "패키지" "Package") (inst.addon_id ^ " @ " ^ inst.revision)
+  @ row "ID" inst.instance_id
+  @ (match inst.config_declaration_id with
+     | Some id -> row (say "등록 이름" "Installation") id
+     | None -> [])
+  @ (match inst.execution_kind with Some kind -> row (say "실행 방식" "Runtime") kind | None -> [])
+  @ (match inst.visibility_kind, inst.visibility_keeper with
+     | Some kind, Some keeper -> row (say "공개 범위" "Visibility") (kind ^ " · " ^ keeper)
+     | Some kind, None -> row (say "공개 범위" "Visibility") kind
+     | None, _ -> [])
+  @ row (say "관측 순번" "Observation") (string_of_int inst.observation_seq)
+  @ row (say "출력 행" "Rows") (string_of_int inst.rows_count)
+  @ (if inst.observation_pending then line ~width ~tone:Line_warn
+       (say "다음 관측 대기 중" "Observation pending") else [])
+  @ (match inst.host_issue_kind with Some issue -> line ~width ~tone:Line_error issue | None -> [])
+  @ (match inst.action_names with
+     | [] -> []
+     | names -> row (say "실행 명령" "Actions") (String.concat ", " names))
+  @ (match Observed.to_option m.runtime.addon_last_action_receipt with
+     | Some receipt when String.equal receipt.instance_id inst.instance_id ->
+         row (say "최근 요청" "Last request")
+           (String.concat " · " ([receipt.request_id; receipt.state] @ Option.to_list receipt.detail))
+     | Some _ | None -> [])
+
+let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declaration) instance =
+  let lang = m.lang in
+  let header = line ~width ~tone:Line_accent (d.title ^ " · " ^ d.id) in
+  let same = Wire_addon_impact.equal_target (Wire_addon_impact.target d) in
+  let read = match m.runtime.addon_view, m.runtime.addon_detail with
+    | Logs, Some (Journal (target, logs)) when same target && Rbac.is_allowed m.auth_session Rbac.Admin_only ->
+        observed ~width ~lang (log_lines ~width ~lang) logs
+    | Installations, Some (Impact (target, items)) when same target ->
+        observed ~width ~lang (impact_lines ~width ~lang) items
+    | (Installations | Logs | History | Browser | Catalog), _ ->
+        line ~width (word lang "선택한 설치를 읽는 중" "Reading this installation")
+  in
+  if m.runtime.addon_view = Logs then header @ read
+  else
+    let asks = Runtime_addons_store.selected_open_asks m.runtime in
+    header
+    @ (if d.enabled then [] else line ~width ~tone:Line_warn
+         (word lang "꺼짐 · 켜면 제공하는 기능입니다" "Disabled · these contributions require activation"))
+    @ List.concat_map (line ~width ~tone:Line_error) d.application_messages
+    @ List.concat_map (fun (ask : Wire_lane_addons.lane_addon_ask_row) ->
+         line ~width ~tone:Line_warn ("[c] " ^ ask.title)) asks
+    @ read
+    @ Option.fold ~none:[] ~some:(worker_lines ~width m) instance
+    @ line ~width d.source_path
+
+let preview_lines ~width ~lang (p : Wire_lane_addon_packages.addon_package_preview) =
+  line ~width ~tone:Line_accent (p.title ^ " · " ^ p.id ^ " @ " ^ p.revision)
+  @ impact_lines ~width ~lang p.impact
+  @ line ~width ~tone:Line_accent (word lang "실행 정보" "Runtime")
+  @ line ~width p.manifest_path
+  @ line ~width (String.concat " · " (p.execution_kind :: Option.to_list p.image_name @ Option.to_list p.image_state))
+  @ List.concat_map (line ~width ~tone:Line_plain) (Option.to_list p.directory)
+  @ (if p.command = [] then [] else line ~width (String.concat " " p.command))
+
+let lines ~width (m : Model.t) =
+  let rt = m.runtime and lang = m.lang in
+  match rt.addon_view with
+  | Browser -> []
+  | Catalog -> (
+      match Runtime_addons_store.selected_addon_catalog_entry rt with
+      | None -> []
+      | Some (Catalog_issue { path; message }) ->
+          line ~width ~tone:Line_error path @ line ~width message
+      | Some (Catalog_package { manifest_path; id; revision; _ }) ->
+          match Runtime_addons_store.addon_preview_for ~manifest_path rt with
+          | Some p when String.equal p.id id && String.equal p.revision revision ->
+              preview_lines ~width ~lang p
+          | Some _ -> line ~width ~tone:Line_warn (word lang "패키지 변경됨 · [r] 다시 읽기" "Package changed · [r] Reload")
+          | None ->
+              match rt.addon_package_preview with
+              | Observed.Failed error -> line ~width ~tone:Line_error error.reason
+              | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Value _ ->
+                  line ~width (word lang "[Enter] 미리보기" "[Enter] Preview"))
+  | Installations | History | Logs ->
+      match Runtime_addon_rows.selected rt with
+      | None -> []
+      | Some (Issue issue) ->
+          line ~width ~tone:Line_error issue.message @ line ~width issue.source_path
+      | Some (Installation (d, instance)) -> installation_lines ~width m d instance
+      | Some (Worker instance | Record instance) ->
+          line ~width ~tone:Line_accent instance.title @ worker_lines ~width m instance

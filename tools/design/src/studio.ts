@@ -131,7 +131,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
         async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
-          const all = [...shown.map(s => s.seen), ...glimpsed], values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
+          const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
           return {
             // A family draws the letters that it has, which can be the fewer ones on a page.
             fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),

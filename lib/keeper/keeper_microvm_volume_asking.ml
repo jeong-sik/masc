@@ -288,12 +288,22 @@ let choice_waits ask_id =
     ask_id
 ;;
 
+(* A failed copy can change the question from shared files to an unfinished
+   destination. Keep the actual request across that change of family. *)
+type failure =
+  | Copy_failed of { request : string; detail : string }
+  | Notice of string
+
 let write_ask ~base_path ~keeper_name ~ask_id ~failure ~context questions =
   let open Result.Syntax in
   let context =
     match failure with
     | None -> context
-    | Some detail -> context ^ "\n\n" ^ detail
+    | Some (Notice detail) -> context ^ "\n\n" ^ detail
+    | Some (Copy_failed { request; detail }) ->
+      Printf.sprintf
+        "%s\n\n앞 질문에서 선택한 복사를 마치지 못했습니다. 이 질문에서 다시 골라 주세요.\n앞 질문 번호 %s\n%s"
+        context request detail
   in
   let* continuation = Keeper_continuation_channel.keeper ~keeper_name in
   let* ask =
@@ -350,15 +360,17 @@ let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~create
      answered its notice while the copy marker could not be cleared. Only
      the latest question in this family can take effect. *)
   let superseded =
-    match last with
-    | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ } ->
+    match last, failure with
+    | Some { ask_id; _ }, Some (Copy_failed { request; _ }) when String.equal request ask_id ->
+      "" (* [write_ask] already identifies this answer. *)
+    | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ }, _ ->
       (match Other.chosen ~offered answers with
        | Other.Chosen _ | Other.Not_offered_now ->
          Printf.sprintf
            "\n\n앞 질문의 선택은 반영되지 않았습니다. 이 질문에서 다시 골라 주세요.\n앞 질문 번호 %s"
            ask_id
        | Other.Nothing_chosen -> "")
-    | Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ } | None -> ""
+    | (Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ } | None), _ -> ""
   in
   let copying =
     if List.mem Other.Copy_it offered
@@ -504,10 +516,10 @@ let removed_since ~before after =
   | Error _ -> true
 ;;
 
-let interrupted = "복사하던 중에 서버가 꺼졌습니다."
+let interrupted = Notice "복사하던 중에 서버가 꺼졌습니다."
 
 type recovery =
-  | Continue of string option
+  | Continue of failure option
   | Notice_pending of
       { expected : Record.t option
       ; working_on : string
@@ -620,7 +632,7 @@ and apply_choice t ~spent ~failure ~loaded ~listed decision =
          match answer_given question answers with
          | None ->
            ask_again
-             ~failure:(Some "보기에 있는 답이 아니었습니다. 보기에서 골라 주세요.")
+             ~failure:(Some (Notice "보기에 있는 답이 아니었습니다. 보기에서 골라 주세요."))
          | Some answer -> carry_out t ~ask_id ~record ~listed ~answers question answer))
 
 (* The volume in use is clear, and the operator may have chosen another one. *)
@@ -657,7 +669,7 @@ and use_or_change t ~spent ~failure ~record ~listed ~rows ~current =
       match Other.chosen ~offered answers with
       | Other.Nothing_chosen -> stay ~keep:None
       | Other.Not_offered_now ->
-        stay_and_say (Some "고른 볼륨이 이제 없습니다. 지금 볼륨을 계속 씁니다.")
+        stay_and_say (Some (Notice "고른 볼륨이 이제 없습니다. 지금 볼륨을 계속 씁니다."))
       | Other.Chosen Other.Copy_it -> copy_in_background t ~ask_id ~source ~record ~question:None
       | Other.Chosen Other.Stay ->
         change_record t ~ask_id ~record ~after:ignore
@@ -721,7 +733,7 @@ and copy_in_background t ~ask_id ~source ~record ~question =
     if not (removed_since ~before (Record.load ~base_path ~keeper_name))
     then (
       (* The operator sees at once that it did not work out. *)
-      let failure = Some detail in
+      let failure = Some (Copy_failed { request = ask_id; detail }) in
       match settle t ~spent:(Some ask_id) ~failure with
       | Ok (_ : string) -> ()
       | Error detail ->

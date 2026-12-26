@@ -12,6 +12,7 @@ type authorized =
   ; authz_state : Authz_state.t
   ; observer_instance_id : string
   ; read_turn_census :
+      caller:Keeper_access.caller ->
       Workspace.config ->
       (Server_keeper_waiting_inventory.turns_waiting, string) result
         (** The Keeper census with waiting summaries that [Query.keeperTurns]

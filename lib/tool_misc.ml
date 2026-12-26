@@ -155,14 +155,15 @@ let handle_sandbox_volume_gc ~tool_name ~start_time (ctx : context) args : Tool_
                    report))
            ())
 
-let handle_keeper_waiting_inventory ~tool_name ~start_time ctx args : Tool_result.result =
+let handle_keeper_waiting_inventory ~keeper_caller ~tool_name ~start_time ctx args
+  : Tool_result.result =
   match expect_no_args ~tool_name ~start_time args with
   | Error result -> result
   | Ok () ->
       Tool_result.make_ok
         ~tool_name
         ~start_time
-        ~data:(Server_keeper_waiting_inventory.dashboard_json ctx.config)
+        ~data:(Server_keeper_waiting_inventory.dashboard_json ~caller:keeper_caller ctx.config)
         ()
 
 let strip_mcp_prefix = Tool_transport_prefix.strip
@@ -461,7 +462,13 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
   | Some Tool_schemas_misc.Misc_dashboard ->
       Some (handle_dashboard ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_keeper_waiting_inventory ->
-      Some (handle_keeper_waiting_inventory ~tool_name:name ~start_time:start ctx args)
+      Some
+        (handle_keeper_waiting_inventory
+           ~keeper_caller
+           ~tool_name:name
+           ~start_time:start
+           ctx
+           args)
   | Some Tool_schemas_misc.Misc_pull_requests ->
       Some (Tool_pull_requests.handle ~tool_name:name ~start_time:start ~caller:lane_caller args)
   | Some Tool_schemas_misc.Misc_gc ->

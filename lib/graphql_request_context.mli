@@ -101,6 +101,7 @@ type sources = {
   (* The Keeper census with waiting summaries that [Query.keeperTurns] and
      [Keeper.activeTurn] read. *)
   keeper_turn_census :
+    caller:Keeper_access.caller ->
     Workspace.config ->
     (Server_keeper_waiting_inventory.turns_waiting, string) result;
   (* The Board reader of the caller: which posts the caller may read. *)

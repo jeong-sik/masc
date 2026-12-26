@@ -93,11 +93,13 @@ val caller_lacks_own_keeper_pat
   -> scope:Keeper_access_scope.t
   -> bool
 
-(** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
-    ([masc_schedule_create] with [allow_unregistered_keeper = true]): an Admin
-    browser session or [Operator_keeper_turn]. Never a PAT, never a
-    [Person_keeper_turn], never a [Slack_linked_person]: without a state to
-    read the person's role in, a Slack person names no unregistered Keeper. *)
+(** Whether [caller] holds [CanAdmin], for what no Keeper's owner answers: a
+    Keeper that is not registered yet ([masc_schedule_create] with
+    [allow_unregistered_keeper = true], and the schedule that makes), or what
+    waits for an operator to confirm. An Admin browser session or
+    [Operator_keeper_turn] does. Never a PAT, never a [Person_keeper_turn],
+    never a [Slack_linked_person]: without a state to read the person's role
+    in, a Slack person names no unregistered Keeper. *)
 val holds_admin : caller:caller -> bool
 
 (** Whether [caller] may do [scope] to [keeper] under the process's published
@@ -221,10 +223,10 @@ type definition_refusal =
     assignment, the configuration export and the purge. Their gate admits an
     Admin and knows no Keeper, and [Operator_admin] on a Person Keeper is
     nobody's ({!check}), so they ask here. The waiting inventory asks too: it
-    gives every reader one answer, so it quotes a patch's sentence only in the
-    row of a Keeper whose definition is open here. A definition the log names
-    no Keeper for stays open: an operator may have to repair it before it is
-    registered. *)
+    gives everyone who may read a Keeper the same row, so it quotes a patch's
+    sentence only in the row of a Keeper whose definition is open here. A
+    definition the log names no Keeper for stays open: an operator may have to
+    repair it before it is registered. *)
 val operator_edits_definition : keeper:string -> (unit, definition_refusal) result
 
 (** One sentence, without a final period, that names [keeper]. *)

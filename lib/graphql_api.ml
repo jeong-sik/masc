@@ -639,9 +639,10 @@ let keeper_waiting_inventory_query_field =
       with
       | Error msg -> Error msg
       | Ok live ->
+          let caller = Keeper_access.Caller live.Graphql_request_context.caller in
           Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
               Server_keeper_waiting_inventory.keeper_summary_for_keeper
-                live.Graphql_request_context.workspace_config ~keeper_name:keeper))
+                ~caller live.Graphql_request_context.workspace_config ~keeper_name:keeper))
 
 let keeper_tool_stats_query_field =
   Schema.io_field "keeperToolStats"

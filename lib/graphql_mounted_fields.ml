@@ -325,6 +325,7 @@ let authorize_gate ctx ~parent ~field =
   | Ok live ->
       Ok
         { Graphql_gate.config = live.Graphql_request_context.workspace_config
+        ; caller = live.Graphql_request_context.caller
         ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
         ; answers_keeper = Graphql_field_permissions.caller_answers_keeper live
         }

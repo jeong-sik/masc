@@ -21,6 +21,17 @@ val installation_keeper_owner
 (** The Keeper of a [Keeper_only] {!installation_visibility}. [Ok None] when
     the installation is shared, operator-only, or not yet attached. *)
 
+val installation_visibility_now
+  :  config:Workspace.config
+  -> installation_id:string
+  -> (Lane_addon_visibility.visibility option, string) result
+(** {!installation_visibility} for a read. A configuration pass holds its lock
+    while a container engine answers, and a list of rows does not wait for that.
+    A read during a pass answers from what stands at that moment: an installation
+    whose worker the pass has stopped and not yet started again has the visibility its
+    declaration gives, as an installation that is turned off has. What changes an
+    installation or its schedules asks {!installation_visibility}. *)
+
 val installation_keeper_owner_for_provision :
   config:Workspace.config -> installation_id:string -> (string option, string) result
 (** Reconciles current ownership with retained ownership before a personal

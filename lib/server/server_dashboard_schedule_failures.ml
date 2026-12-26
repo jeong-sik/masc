@@ -97,9 +97,6 @@ let to_json ~caller config =
         state.schedules
     in
     let snapshot = Evidence.capture ~config (List.map snd latest) in
-    (* Judged once the failure is known. The judgement of a lane action waits
-       while a lane is attached or detached, and a schedule that did not fail
-       is no reason for the Inbox to wait. *)
     let failures =
       List.filter_map
         (fun (request, wake) ->

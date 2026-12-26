@@ -3,8 +3,12 @@
     The actions reported here are suggestions, never authority to act on
     a previously observed entry. *)
 
-val dashboard_json : Workspace.config -> Yojson.Safe.t
-(** Cross-subsystem keeper waiting/deferred read model for dashboard tools.
+val dashboard_json : caller:Keeper_access.caller -> Workspace.config -> Yojson.Safe.t
+(** Cross-subsystem keeper waiting/deferred read model for dashboard tools,
+    holding what [caller] may read: the Keepers [caller] holds [Private_read]
+    on, the schedules {!Tool_schedule.schedule_readable_by} admits, and the
+    operator confirmations of {!confirm_shown_to}. Every count comes from
+    those rows alone. It does not overwrite fleet-wide waiting metrics.
     This parent-library module is shared by server and tool entrypoints; it may
     join MASC stores, but it does not add a dashboard dependency to lower
     keeper/runtime libraries. *)
@@ -21,9 +25,22 @@ val health_placeholder : status:Health_status.t -> Yojson.Safe.t
     supplies the background snapshot's grade, including warming/error. *)
 
 val dashboard_json_for_keeper :
-  Workspace.config -> keeper_name:string -> Yojson.Safe.t
+  caller:Keeper_access.caller -> Workspace.config -> keeper_name:string -> Yojson.Safe.t
 (** The same typed projection narrowed to one keeper for latency-sensitive
-    detail surfaces. It does not overwrite fleet-wide waiting metrics. *)
+    detail surfaces. The surface has judged that [caller] may read that keeper.
+    A schedule that this keeper made is here when
+    {!Tool_schedule.schedule_readable_by} admits it: the keeper it wakes can be
+    one that [caller] may not read. An operator confirmation of the whole
+    workspace, or one that names the keeper, is here when {!confirm_shown_to}
+    admits it. It does not overwrite fleet-wide waiting metrics. *)
+
+val confirm_shown_to :
+  caller:Keeper_access.caller -> Workspace_hooks.operator_pending_confirm_request -> bool
+(** Whether [caller] sees a staged operator action. Only an administrator
+    confirms one, so it takes {!Keeper_access.holds_admin}; without that an
+    answer does not say either that the store of these actions failed. An
+    action that names a Keeper takes the right to read that Keeper too, unless
+    the Keeper is not registered: no other reader could find it. *)
 
 type waiting_source =
   | Event_queue_pending
@@ -152,12 +169,19 @@ type turns_waiting =
           recovery mirror. Errors of one Keeper stay in that Keeper's rows. *)
 
 val keeper_turns_by_name :
-  Workspace.config -> (turns_waiting, string) result
+  caller:Keeper_access.caller -> Workspace.config -> (turns_waiting, string) result
 (** Every Keeper's waiting from one name census, in [String.compare] order.
+    A Keeper's rows are for a reader who may read that Keeper, so the surface
+    leaves out the others. The schedules in them are those
+    {!Tool_schedule.schedule_readable_by} admits for [caller], each in the row
+    of the Keeper that made it, or of the one it wakes when [caller] may not
+    read the maker. The operator confirmations are those of
+    {!confirm_shown_to}.
     [Error] means the census itself could not be read. The scan runs on the
-    domain pool, and calls that overlap share it: a call that arrives before
-    the scan starts takes its answer, and one that arrives later waits for the
-    next scan. Call it from the request's fiber, not from a pool worker. *)
+    domain pool, and calls that overlap share it, whoever calls: a call that
+    arrives before the scan starts takes its answer, and one that arrives later
+    waits for the next scan. Call it from the request's fiber, not from a pool
+    worker. *)
 
 type keeper_summary =
   { keeper_count : int
@@ -174,7 +198,7 @@ type keeper_summary =
     age, from the same snapshot, without the per-row detail. *)
 
 val keeper_summary_for_keeper :
-  Workspace.config -> keeper_name:string -> keeper_summary
+  caller:Keeper_access.caller -> Workspace.config -> keeper_name:string -> keeper_summary
 (** The typed counterpart of {!dashboard_json_for_keeper}. *)
 
 module For_testing : sig

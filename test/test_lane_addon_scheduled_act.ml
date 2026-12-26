@@ -49,9 +49,11 @@ let declaration ?(enabled = true) ?(id = "quiz") ?(manifest = "../../package.tom
     id enabled manifest
 
 (* The worker: the actions it was called with, the instance that observed last,
-   and the barriers its start and its action wait on. *)
+   and the barriers its start and its action wait on. [image_asked] runs when a
+   configuration pass asks the engine whether an image is ready. *)
 type worker = { calls : string list ref; observed : string option ref;
-                attach : unit Eio.Promise.t option ref; barrier : unit Eio.Promise.t option ref }
+                attach : unit Eio.Promise.t option ref; barrier : unit Eio.Promise.t option ref;
+                image_asked : (unit -> unit) ref }
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
@@ -83,6 +85,7 @@ let backend worker : Lane_addon_runtime.For_testing.backend = {
   (* A package whose image is not ready never gets a worker: declared and
      enabled, with no live instance. *)
   package_ready = (fun ~(package : Lane_addon_types.package) ->
+    !(worker.image_asked) ();
     if String.equal package.id "broken-package" then Error "image is not loaded" else Ok ());
   acquire = (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_ ~read_browser_document:_ ~binding:_ -> Ok (`List []));
   recover_stop = (fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
@@ -193,17 +196,20 @@ let start_and_accept ~clock ~config ~worker ~now schedule_id =
   await clock (fun () -> List.length !(worker.calls) = started + 1);
   handed_over (dispatch_of (tick config ~now:(now +. 1.)) schedule_id)
 
-let schedule_tool ~keeper_caller config ~caller ~name ~schedule_id timing =
+let call_schedule_tool ~keeper_caller config ~caller ~name args =
   let context : Tool_schedule.context =
     { config; caller
     ; stamp_keeper_wake_result_delivery = (fun ~payload -> Ok payload)
     ; admit_keeper_wake_creation = Keeper_schedule_creation_admission.run
     ; withdraw_queued_keeper_wakes = Keeper_schedule_cancel_withdrawal.run
     ; result_boundary = Tool_output.Sent_to_client } in
-  match Tool_schedule.dispatch ~keeper_caller context ~name
-          ~args:(obj ([ "schedule_id", str schedule_id; "installation_id", str "quiz"; "action", compose ] @ timing)) with
+  match Tool_schedule.dispatch ~keeper_caller context ~name ~args:(obj args) with
   | Some result -> result
   | None -> failf "the %s tool is missing" name
+
+let schedule_tool ~keeper_caller config ~caller ~name ~schedule_id timing =
+  call_schedule_tool ~keeper_caller config ~caller ~name
+    ([ "schedule_id", str schedule_id; "installation_id", str "quiz"; "action", compose ] @ timing)
 
 (* An operator changes the schedule through the tool and names no due time. *)
 let change config schedule_id =
@@ -233,7 +239,8 @@ let with_installation ?(unread = fun (_ : Workspace.config) -> ()) f =
               Lane_addon_instance.register_owed_scheduled_acts Consumers.owed_lane_acts;
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
-              let worker = { calls = ref []; observed = ref None; attach = ref None; barrier = ref None } in
+              let worker = { calls = ref []; observed = ref None; attach = ref None; barrier = ref None
+                           ; image_asked = ref ignore } in
               let refuse_write = ref (fun (_ : Yojson.Safe.t) -> false) in
               let writer ~store ~instance_id ~request_id json =
                 if !refuse_write json then Error "the fixture refused this write"
@@ -498,6 +505,35 @@ let test_a_start_accepted_twice_names_one_receipt () =
     check bool "the same receipt" true (Yojson.Safe.equal first second);
     check int "run once" 1 (List.length !(worker.calls)))
 
+(* A pass that attaches a lane asks the engine about its image, and nothing else
+   changes a lane until the engine answers. Every list of schedules and of
+   Keepers asks whose an installation is, and does not wait for that answer.
+   The guard is on, as in a running server: before that the records answer, and
+   nothing waits. *)
+let test_a_list_of_schedules_does_not_wait_for_a_pass () =
+  with_installation (fun ~clock:_ ~config ~worker ~refuse_write:_ ~declare ->
+    ignore (create_schedule ~schedule_id:"quiz-listed" config);
+    let asked, ask = Eio.Promise.create () in
+    let answered, answer = Eio.Promise.create () in
+    worker.image_asked := (fun () ->
+      ignore (Eio.Promise.try_resolve ask () : bool);
+      Eio.Promise.await answered);
+    Eio_guard.enable ();
+    Fun.protect ~finally:Eio_guard.disable (fun () ->
+      Eio.Fiber.both
+        (fun () -> declare ~id:"second" "second.toml")
+        (fun () ->
+          Eio.Promise.await asked;
+          let listed =
+            call_schedule_tool ~keeper_caller:Keeper_access.Operator_keeper_turn config
+              ~caller:(Tool_schedule.Operator_caller operator.id)
+              ~name:"masc_schedule_list" [ "owner", str "all" ]
+          in
+          Eio.Promise.resolve answer ();
+          check (list string) "the list answers while the pass waits" [ "quiz-listed" ]
+            (member "schedules" (Tool_result.data listed) |> Yojson.Safe.Util.to_list
+             |> List.map (text "schedule_id")))))
+
 (* A Lane action acts with its scheduler's access, so removing a Keeper
    cancels the ones it scheduled. An operator's schedule stays, even under
    the same name. *)
@@ -745,6 +781,8 @@ let () =
             test_an_act_waits_while_nothing_can_take_it
         ; test_case "a start accepted twice names one receipt" `Quick
             test_a_start_accepted_twice_names_one_receipt
+        ; test_case "a list of schedules does not wait for a pass" `Quick
+            test_a_list_of_schedules_does_not_wait_for_a_pass
         ; test_case "removing a Keeper cancels the Lane actions it scheduled" `Quick
             test_removing_a_keeper_cancels_the_lane_actions_it_scheduled
         ; test_case "an act on a Keeper's installation is judged as its scheduler" `Quick

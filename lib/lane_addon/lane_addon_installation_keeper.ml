@@ -54,30 +54,41 @@ let visibility_from_retained_bindings ~installation_id records =
   in
   scan false [] [] None records
 
-let installation_visibility ~config ~installation_id =
+let visibility_as_it_stands m ~installation_id =
+  match
+    Lane_addon_instance.entries m
+    |> List.filter (fun e ->
+      match e.Lane_addon_instance.configuration with
+      | Some owner -> String.equal owner.Lane_addon_retained_binding.id installation_id
+      | None -> false)
+  with
+  | [ producer ] -> Ok (Some producer.Lane_addon_instance.visibility)
+  | _ :: _ :: _ -> Error "lane installation identity is ambiguous"
+  | [] ->
+    (match List.assoc_opt installation_id m.Lane_addon_instance.configuration_visibility with
+     | Some visibility -> Ok (Some visibility)
+     | None ->
+       let* records =
+         Lane_addon_instance.offload (fun () -> Lane_addon_store.bindings m.Lane_addon_instance.store)
+       in
+       visibility_from_retained_bindings ~installation_id records)
+
+(* Before the server runs nothing is live, so the records alone answer. *)
+let ask_manager ~config ~installation_id ask =
   if not (Eio_guard.is_ready ())
   then
     let* records = Lane_addon_store.bindings (Lane_addon_store.of_config config) in
     visibility_from_retained_bindings ~installation_id records
   else
-    Eio_context.run_on_owner_domain (fun () ->
-      let m = Lane_addon_instance.manager config in
-      Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
-        match
-          Lane_addon_instance.entries m
-          |> List.filter (fun e ->
-            match e.Lane_addon_instance.configuration with
-            | Some owner -> String.equal owner.Lane_addon_retained_binding.id installation_id
-            | None -> false)
-        with
-        | [ producer ] -> Ok (Some producer.Lane_addon_instance.visibility)
-        | _ :: _ :: _ -> Error "lane installation identity is ambiguous"
-        | [] ->
-          (match List.assoc_opt installation_id m.Lane_addon_instance.configuration_visibility with
-           | Some visibility -> Ok (Some visibility)
-           | None ->
-             let* records = Lane_addon_instance.offload (fun () -> Lane_addon_store.bindings m.Lane_addon_instance.store) in
-             visibility_from_retained_bindings ~installation_id records)))
+    Eio_context.run_on_owner_domain (fun () -> ask (Lane_addon_instance.manager config))
+
+let installation_visibility ~config ~installation_id =
+  ask_manager ~config ~installation_id (fun m ->
+    Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
+      visibility_as_it_stands m ~installation_id))
+
+let installation_visibility_now ~config ~installation_id =
+  ask_manager ~config ~installation_id (visibility_as_it_stands ~installation_id)
 
 let keeper_owner visibility =
   Result.map (fun visibility -> Option.bind visibility keeper_of_visibility) visibility

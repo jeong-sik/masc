@@ -271,6 +271,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
             }
         | `Tabs ->
             let len = List.length (Runtime_browser_store.filtered_browser_tabs t) in
+            if len = 0 then t else
             let browser_tab_selected_index =
               Text_util.clamp_index len (t.Runtime_state.browser_tab_selected_index + delta)
             in

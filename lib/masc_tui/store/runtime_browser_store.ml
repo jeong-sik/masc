@@ -8,26 +8,30 @@ let apply_browser_lane ~observed_at lane t =
       Observed.settle (Observed.answer ~observed_at lane) t.Runtime_state.browser_lane;
   }
 
-let browser_tabs_for ~client_id t =
+let tab_slot ~client_id t =
   match Runtime_state.String_map.find_opt client_id t.Runtime_state.browser_tabs with
   | Some obs -> obs
   | None -> Observed.absent
+
+(* The old page identifies the cursor when the reply arrives. Until then
+   neither the screen nor a command may use an old URL or tab id. *)
+let browser_tabs_for ~client_id t =
+  let slot = tab_slot ~client_id t in
+  match slot with
+  | Observed.Value { reading = Reading _; _ } -> Observed.without_value slot
+  | Observed.Value { reading = Idle | Read_failed _; _ }
+  | Observed.Loading _ | Observed.Failed _ | Observed.Unreported | Observed.Absent -> slot
 
 let mark_browser_tabs_loading ~read ~client_id t =
   {
     t with
     Runtime_state.browser_tabs =
-      (* The tab list is dropped while it is re-read, as before: the screen
-         shows a spinner only for [Loading]. *)
-      Runtime_state.String_map.add client_id (Observed.reserve read Observed.unreported) t.Runtime_state.browser_tabs;
+      Runtime_state.String_map.add client_id (Observed.supersede read (tab_slot ~client_id t))
+        t.Runtime_state.browser_tabs;
   }
 
 let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =
-  let held =
-    match Runtime_state.String_map.find_opt client_id t.Runtime_state.browser_tabs with
-    | Some tabs -> Observed.without_value tabs
-    | None -> Observed.unreported
-  in
+  let held = Observed.without_value (tab_slot ~client_id t) in
   {
     t with
     Runtime_state.browser_tabs =
@@ -79,13 +83,13 @@ let selected_browser_client t =
   List.nth_opt items
     (Text_util.clamp_index (List.length items) t.Runtime_state.browser_client_selected_index)
 
-let filtered_browser_tabs t =
+let tabs_from read t =
   match selected_browser_client t with
   | None -> []
   | Some cl -> (
-      match Observed.to_option (browser_tabs_for ~client_id:cl.client_id t) with
+      match Observed.to_option (read ~client_id:cl.client_id t) with
       | None -> []
-      | Some resp ->
+      | Some (resp : Wire_browser_lane.browser_tabs_response) ->
           let q = String.trim t.Runtime_state.filter_query in
           if String.equal q "" then resp.tabs
           else
@@ -99,10 +103,13 @@ let filtered_browser_tabs t =
                 | None -> false)
               resp.tabs)
 
-let selected_browser_tab t =
-  let items = filtered_browser_tabs t in
+let filtered_browser_tabs t = tabs_from browser_tabs_for t
+
+let selected_tab t items =
   List.nth_opt items
     (Text_util.clamp_index (List.length items) t.Runtime_state.browser_tab_selected_index)
+
+let selected_browser_tab t = selected_tab t (filtered_browser_tabs t)
 
 let apply_browser_tabs ~observed_at ~client_id resp t =
   let selected_client_matches =
@@ -114,14 +121,11 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
     if selected_client_matches then
       Option.map
         (fun (tb : Wire_browser_lane.browser_tab_row) -> tb.id)
-        (selected_browser_tab t)
+        (selected_tab t (tabs_from tab_slot t))
     else None
   in
   let next_map =
-    let held =
-      Option.value ~default:Observed.unreported
-        (Runtime_state.String_map.find_opt client_id t.Runtime_state.browser_tabs)
-    in
+    let held = tab_slot ~client_id t in
     Runtime_state.String_map.add client_id
       (Observed.settle (Observed.answer ~observed_at resp) held)
       t.Runtime_state.browser_tabs

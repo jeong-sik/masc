@@ -420,39 +420,46 @@ let test_ux_batch4_knowledge_runtime_infra () =
       issues = [];
     }
   in
-  let rt_tabs =
-    m0.runtime
-    |> Runtime_state.set_tab Nav.Runtime_addons_browser
-    |> Runtime_browser_store.apply_browser_lane ~observed_at:t0 br_lane
-    |> Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
-         {
-           client_id = Some "cli-1";
-           tabs = [ tab_row 10 "https://a.test"; tab_row 20 "https://b.test" ];
-           complete = true;
-           unavailable_count = 0;
-           error = None;
-         }
-    |> Runtime_browser_store.toggle_browser_right_focus
-    |> Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~pane_index:1 ~delta:1
+  let reply (m : Model.t) reply =
+    fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
-  let rt_tabs_refreshed =
-    Runtime_browser_store.apply_browser_tabs ~observed_at:t0 ~client_id:"cli-1"
-      {
-        client_id = Some "cli-1";
-        tabs =
-          [
-            tab_row 99 "https://new.test";
-            tab_row 10 "https://a.test";
-            tab_row 20 "https://b.test";
-          ];
-        complete = true;
-        unavailable_count = 0;
-        error = None;
-      }
-      rt_tabs
+  let tabs m rows = reply m (Msg.Reply_browser_tabs {
+    client_id = br_client.client_id;
+    result = Ok { client_id = Some br_client.client_id; tabs = rows;
+                  complete = true; unavailable_count = 0; error = None } })
   in
-  Alcotest.(check int) "UX-33 apply_browser_tabs preserves selected tab id=20 at index 2"
-    2 rt_tabs_refreshed.browser_tab_selected_index;
+  let request m =
+    let reading, commands = step m (char_key "t") in
+    Alcotest.(check bool) "refresh the chosen browser client" true
+      (List.exists (function
+         | Cmd.Http_post { req = Cmd.Post_browser_tabs { client_id }; _ } ->
+             String.equal client_id br_client.client_id
+         | _ -> false) (Cmd.flatten commands));
+    reading
+  in
+  let selected (m : Model.t) =
+    Option.map (fun (tab : Wire_browser_lane.browser_tab_row) -> tab.id)
+      (Runtime_browser_store.selected_browser_tab m.runtime) in
+  let browser, _ = step m_addons (char_key "t") in
+  let clients = reply browser (Msg.Reply_browser_lane (Ok br_lane)) in
+  let first = tab_row 10 "https://a.test" in
+  let listed = tabs (request clients) [first; tab_row 20 "https://b.test/before"] in
+  let focused, _ = step listed (char_key " ") in
+  let chosen, _ = step focused (mk_key Keymap.Input.Down) in
+  Alcotest.(check (option int)) "select the second tab before refreshing" (Some 20) (selected chosen);
+  let reading = request chosen in
+  Alcotest.(check (option int)) "a pending refresh cannot target the old page" None (selected reading);
+  let _, during = step reading (char_key "o") in
+  Alcotest.(check bool) "no external navigation during a pending tab refresh" false
+    (List.exists (function Cmd.Open_external_url _ -> true | _ -> false) (Cmd.flatten during));
+  let moved, _ = step reading (mk_key Keymap.Input.Down) in
+  let refreshed = tabs moved [tab_row 99 "https://new.test"; first; tab_row 20 "https://b.test/after"] in
+  Alcotest.(check (option int)) "the same tab survives an insertion" (Some 20) (selected refreshed);
+  let _, commands = step refreshed (char_key "o") in
+  Alcotest.(check bool) "open the selected tab's URL after reordering" true
+    (List.exists (function
+       | Cmd.Open_external_url url -> String.equal (url :> string) "https://b.test/after"
+       | _ -> false) (Cmd.flatten commands));
 
   (* UX-34: Single-member succession chain is not expandable via Space; [g] jumps Home on Memory *)
   let solo_chain_post : Wire_board.board_post =

@@ -3,4 +3,4 @@
 
 open Masc_tui_store
 
-val window : Screen_models_line.view -> Models_choice.t -> Screen_models_window.t
+val window : rows:int -> Screen_models_line.view -> Models_choice.t -> Screen_models_window.t

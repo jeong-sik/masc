@@ -161,9 +161,6 @@ let least_list = 4
 let least_items = 4
 
 let paint_sheet grid ~(rect : Rect.t) look (view : view) (store : Models_store.t) panel =
-  let { Screen_models_window.head; items; cursor; foot } =
-    Screen_models_sheet.window { view with width = rect.w - 1 } store panel
-  in
   let refused =
     notice_lines look ~width:rect.w (Models_notice.in_panel view.settings store)
     |> List.map words_line
@@ -171,6 +168,10 @@ let paint_sheet grid ~(rect : Rect.t) look (view : view) (store : Models_store.t
   let hints = key_rows look ~width:(words_width rect.w) (Models_keys.hints store).here in
   let keys = List.map key_line (List.take key_lines hints) in
   let most = Int.max 1 (rect.h - least_list) in
+  let rows = Int.max 0 (most - List.length keys - List.length refused) in
+  let { Screen_models_window.head; items; cursor; foot } =
+    Screen_models_sheet.window ~rows { view with width = rect.w - 1 } store panel
+  in
   (* The keys stay when there is no room for everything that is said. *)
   let said =
     most - List.length head - List.length keys - Int.min 1 (List.length items)

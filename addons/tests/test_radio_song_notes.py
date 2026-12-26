@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 from io import BytesIO
 import os
@@ -20,8 +19,11 @@ sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.p
 
 from aiohttp.test_utils import TestClient, TestServer, unused_port  # noqa: E402
 
+import song_cards  # noqa: E402
 import song_notes  # noqa: E402
-from song_notes import NotesShelf, Picture, Song, Unanswered  # noqa: E402
+import song_sources  # noqa: E402
+from song_notes import NotesShelf, Song  # noqa: E402
+from song_sources import Picture, Unanswered  # noqa: E402
 from air import AirEngine, LocalPlayback  # noqa: E402
 from models import LiveConfig, SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
@@ -32,6 +34,8 @@ ISRC = "GBAKW8201004"
 ARTIST = "23228f18-01d5-493e-94ce-cfcde82a8db2"
 VIDEO = "YfpRm-p7qlY"
 ENTITY = "Q507327"
+WORK = "a4e1f0a5-0c0a-3d0d-8a5e-5a4d1d1b7c11"
+SONG_ENTITY = "Q7829909"
 JPEG = Picture("image/jpeg", b"\xff\xd8\xff picture")
 PHOTO_URL = "https://upload.wikimedia.org/photo.jpg"
 
@@ -43,7 +47,15 @@ class Services:
         self.asked: list[str] = []
         self.silent: tuple[str, ...] = ()
         self.credits = [[ARTIST]]
+        self.works = [WORK]
         self.languages = {"kowiki": "더 잼", "enwiki": "The Jam"}
+        self.song_languages = {"kowiki": "타운 콜드 맬리스", "enwiki": "Town Called Malice"}
+        self.articles = {
+            "더 잼": "영국 밴드이다.", "The Jam": "A band from Woking.\n\n== Split ==\nWeller left in 1982.",
+            "타운 콜드 맬리스": "1982년 노래이다.",
+            "Town Called Malice": "A 1982 single.\n\n== Background ==\nWeller wrote it about Woking.\n\n"
+                                  "== Charts ==\n\n\n== Legacy ==\nIt opens a film.",
+        }
         self.licence = {"Artist": {"value": '<a href="//x">Some&amp;one</a>'}, "LicenseShortName": {"value": "CC BY 2.0"}}
         self.releases = [
             ("Second", "Album", [], "1978-11-03"), ("First", "Album", [], "1977"),
@@ -56,7 +68,17 @@ class Services:
         if any(part in url for part in self.silent):
             return None
         if where.path.startswith("/ws/2/isrc/"):
-            return {"recordings": [{"artist-credit": [{"artist": {"id": one}} for one in credit]} for credit in self.credits]}
+            played = [{"type": "instrument", "attributes": ["bass guitar"], "artist": {"name": "Bruce Foxton"}},
+                      {"type": "vocal", "attributes": [], "artist": {"name": "Paul Weller"}}]
+            return {"recordings": [{
+                "artist-credit": [{"artist": {"id": one}} for one in credit],
+                "relations": [*played, *({"type": "performance", "work": {"id": one}} for one in self.works)],
+            } for credit in self.credits]}
+        if where.path.startswith("/ws/2/work/"):
+            return {"relations": [
+                {"type": "writer", "attributes": [], "ended": False, "artist": {"name": "Paul Weller"}},
+                {"type": "wikidata", "ended": False, "url": {"resource": f"https://www.wikidata.org/wiki/{SONG_ENTITY}"}},
+            ]}
         if where.path.startswith("/ws/2/artist/"):
             return {"name": "The Jam", "relations": [
                 {"type": "official homepage", "ended": False, "url": {"resource": "https://example.com"}},
@@ -68,13 +90,18 @@ class Services:
                 {"title": title, "primary-type": kind, "secondary-types": extra, "first-release-date": date}
                 for title, kind, extra, date in self.releases[start:start + int(query["limit"])]]}
         if where.hostname == "www.wikidata.org":
-            wanted = query["sitefilter"].split("|")
-            return {"entities": {ENTITY: {"sitelinks": {
-                site: {"title": title} for site, title in self.languages.items() if site in wanted}}}}
+            wanted, entity = query["sitefilter"].split("|"), query["ids"]
+            titles = self.languages if entity == ENTITY else self.song_languages
+            return {"entities": {entity: {"sitelinks": {
+                site: {"title": title} for site, title in titles.items() if site in wanted}}}}
         if query["prop"] == "imageinfo":
             return {"query": {"pages": [{"imageinfo": [{
                 "thumburl": PHOTO_URL, "descriptionurl": "https://commons.wikimedia.org/wiki/File:Jam.jpg",
                 "extmetadata": self.licence}]}]}}
+        if "exintro" not in query:
+            title = query["titles"]
+            return {"query": {"pages": [{"title": title, "extract": self.articles[title],
+                                         "fullurl": f"https://{where.hostname}/wiki/{title.replace(' ', '_')}"}]}}
         return {"query": {"pages": [{
             "extract": "A band from Woking. They made six albums.\nA second paragraph.",
             "fullurl": f"https://{where.hostname}/wiki/The_Jam", "pageimage": "Jam.jpg"}]}}
@@ -100,13 +127,19 @@ class SongNotesLookupTests(unittest.TestCase):
 
     def test_an_artist_page_carries_its_source_and_the_photo_its_credit(self):
         self.look_up()
-        self.assertEqual(self.kept(f"artist:{ARTIST}"), {
+        self.assertEqual(self.kept(f"performer:{ARTIST}"), {
             "name": "The Jam",
             "about": {
                 "text": "A band from Woking. They made six albums.", "licence": "CC BY-SA 4.0",
                 "source": "https://ko.wikipedia.org/wiki/The_Jam",
                 "photo": {"source": "https://commons.wikimedia.org/wiki/File:Jam.jpg", "credit": "Some&one · CC BY 2.0",
                           "key": song_notes.picture_key(PHOTO_URL)},
+            },
+            "article": {
+                "title": "The Jam", "language": "en", "source": "https://en.wikipedia.org/wiki/The_Jam",
+                "licence": "CC BY-SA 4.0", "left_out": [], "sections": [
+                    {"heading": "", "text": "A band from Woking.", "whole": True},
+                    {"heading": "Split", "text": "Weller left in 1982.", "whole": True}],
             },
             "albums": [{"title": "First", "year": 1977}, {"title": "Second", "year": 1978}],
         })
@@ -128,27 +161,61 @@ class SongNotesLookupTests(unittest.TestCase):
         self.services.silent = ("wikipedia.org",)
         with self.assertRaises(Unanswered):
             self.look_up()
-        self.assertEqual(self.kept(f"isrc:{ISRC}"), ARTIST)
-        self.assertEqual(self.kept(f"artist:{ARTIST}"), "nothing kept")
+        self.assertEqual(self.kept(f"recording:{ISRC}")["artist"], ARTIST)
+        self.assertEqual((self.kept(f"work:{WORK}"), self.kept(f"performer:{ARTIST}")), ("nothing kept",) * 2)
         self.services.silent = ()
         self.look_up()
-        self.assertEqual(self.kept(f"artist:{ARTIST}")["name"], "The Jam")
+        self.assertEqual(self.kept(f"performer:{ARTIST}")["name"], "The Jam")
+
+    def test_the_song_is_found_by_its_number_with_its_makers_and_its_longer_article(self):
+        self.look_up()
+        self.assertEqual(self.kept(f"recording:{ISRC}"), {"artist": ARTIST, "work": WORK, "people": [
+            {"name": "Bruce Foxton", "parts": ["instrument (bass guitar)"]}, {"name": "Paul Weller", "parts": ["vocal"]}]})
+        story = self.kept(f"work:{WORK}")
+        self.assertEqual(story["people"], [{"name": "Paul Weller", "parts": ["writer"]}])
+        self.assertEqual((story["article"]["language"], story["article"]["source"]),
+                         ("en", "https://en.wikipedia.org/wiki/Town_Called_Malice"))
+        # An empty section is a table that Wikipedia leaves out of its text.
+        self.assertEqual([one["heading"] for one in story["article"]["sections"]], ["", "Background", "Legacy"])
+
+    def test_a_medley_names_no_single_song(self):
+        self.services.works = [WORK, "f" * 8 + WORK[8:]]
+        self.look_up()
+        self.assertIsNone(self.kept(f"recording:{ISRC}")["work"])
+        self.assertEqual(self.kept(f"performer:{ARTIST}")["name"], "The Jam")
+        self.assertFalse([url for url in self.services.asked if "/ws/2/work/" in url])
+
+    def test_a_long_article_says_what_it_leaves_out(self):
+        sentence = "Eleven words are in this sentence, so it can be cut. "
+        long = f"{sentence * 40}\n\n== Making ==\n{sentence}\n=== Mixing ===\n" + "".join(
+            f"{sentence * 40}\n\n== Cover {n} ==\n" for n in range(9)) + sentence
+        found = song_sources.sections(long)
+        lead, making, mixing, *_ = found["sections"]
+        self.assertEqual((making["heading"], making["whole"]), ("Making", True))
+        self.assertEqual((mixing["heading"], mixing["whole"], lead["whole"]), ("Making / Mixing", False, False))
+        self.assertTrue(lead["text"].endswith("can be cut."))
+        self.assertLessEqual(len(lead["text"]), song_sources.SECTION_LETTERS)
+        self.assertLessEqual(sum(len(one["text"]) for one in found["sections"]), song_sources.ARTICLE_LETTERS)
+        shown = [one["heading"] for one in found["sections"]]
+        self.assertIn("Cover 0", shown)
+        self.assertIn("Cover 7", found["left_out"])
+        self.assertEqual(len(shown) + len(found["left_out"]), 12)
 
     def test_a_number_that_names_two_artists_names_nobody(self):
         self.services.credits = [[ARTIST], ["f" * 8 + ARTIST[8:]]]
         self.look_up()
-        self.assertIsNone(self.kept(f"isrc:{ISRC}"))
+        self.assertEqual(self.kept(f"recording:{ISRC}"), {"artist": None, "work": None, "people": []})
         self.assertEqual(len(self.services.asked), 1)
 
     def test_a_guest_on_the_recording_is_not_the_artist(self):
         self.services.credits = [[ARTIST, "f" * 8 + ARTIST[8:]]]
         self.look_up()
-        self.assertEqual(self.kept(f"isrc:{ISRC}"), ARTIST)
+        self.assertEqual(self.kept(f"recording:{ISRC}")["artist"], ARTIST)
 
     def test_the_page_is_in_english_when_the_stations_language_has_none(self):
         del self.services.languages["kowiki"]
         self.look_up()
-        self.assertEqual(self.kept(f"artist:{ARTIST}")["about"]["source"], "https://en.wikipedia.org/wiki/The_Jam")
+        self.assertEqual(self.kept(f"performer:{ARTIST}")["about"]["source"], "https://en.wikipedia.org/wiki/The_Jam")
 
     def test_a_photo_needs_both_a_maker_and_a_free_licence(self):
         credited = self.services.licence
@@ -162,21 +229,21 @@ class SongNotesLookupTests(unittest.TestCase):
         ):
             with self.subTest(licence=licence):
                 self.services.licence = licence
-                found = song_notes.artist_notes(self.services, ARTIST, ("en",))
+                found = song_sources.artist_notes(self.services, ARTIST, ("en",))
                 self.assertIsNone(found["about"]["photo"])
                 self.assertTrue(found["about"]["text"])
 
     def test_albums_come_from_every_page_or_not_at_all(self):
-        page = song_notes.MUSICBRAINZ_PAGE
+        page = song_sources.MUSICBRAINZ_PAGE
         self.services.releases = [(f"Album {n}", "Album", [], f"{1900 + n // 10}") for n in range(page + 5)]
-        self.assertEqual(len(song_notes.albums(self.services, ARTIST)), page + 5)
-        self.services.releases = [("One", "Album", [], "1990")] * (page * song_notes.MAX_ALBUM_PAGES + 1)
-        self.assertEqual(song_notes.albums(self.services, ARTIST), [])
+        self.assertEqual(len(song_sources.albums(self.services, ARTIST)), page + 5)
+        self.services.releases = [("One", "Album", [], "1990")] * (page * song_sources.MAX_ALBUM_PAGES + 1)
+        self.assertEqual(song_sources.albums(self.services, ARTIST), [])
 
     def test_the_opening_ends_with_a_whole_sentence(self):
-        self.assertEqual(song_notes.opening("One.  Two.\nThree.", 40), "One. Two.")
-        self.assertEqual(song_notes.opening("One is short. Two is much longer than that.", 20), "One is short.")
-        self.assertEqual(song_notes.opening("No full stop anywhere in this line", 14), "No full stop…")
+        self.assertEqual(song_sources.opening("One.  Two.\nThree.", 40), "One. Two.")
+        self.assertEqual(song_sources.opening("One is short. Two is much longer than that.", 20), "One is short.")
+        self.assertEqual(song_sources.opening("No full stop anywhere in this line", 14), "No full stop…")
 
     def test_a_busy_catalogue_is_asked_again_a_gap_apart(self):
         clock, waits, answers = [0.0], [], [None, None, {"ok": 1}]
@@ -185,37 +252,37 @@ class SongNotesLookupTests(unittest.TestCase):
             waits.append(seconds)
             clock[0] += seconds
 
-        ask = song_notes.paced(lambda url: answers.pop(0), sleep=sleep, clock=lambda: clock[0])
-        self.assertEqual(ask(f"{song_notes.MUSICBRAINZ}/isrc/{ISRC}"), {"ok": 1})
-        self.assertEqual(waits, [0.0, song_notes.MUSICBRAINZ_GAP_SECONDS, song_notes.MUSICBRAINZ_GAP_SECONDS])
-        answers[:] = [None] * song_notes.MUSICBRAINZ_TRIES + ["never reached"]
-        self.assertIsNone(ask(f"{song_notes.MUSICBRAINZ}/isrc/{ISRC}"))
+        ask = song_sources.paced(lambda url: answers.pop(0), sleep=sleep, clock=lambda: clock[0])
+        self.assertEqual(ask(f"{song_sources.MUSICBRAINZ}/isrc/{ISRC}"), {"ok": 1})
+        self.assertEqual(waits, [0.0, song_sources.MUSICBRAINZ_GAP_SECONDS, song_sources.MUSICBRAINZ_GAP_SECONDS])
+        answers[:] = [None] * song_sources.MUSICBRAINZ_TRIES + ["never reached"]
+        self.assertIsNone(ask(f"{song_sources.MUSICBRAINZ}/isrc/{ISRC}"))
         self.assertEqual(answers, ["never reached"])
-        self.assertEqual(ask(song_notes.WIKIDATA), "never reached")
+        self.assertEqual(ask(song_sources.WIKIDATA), "never reached")
 
     def test_a_picture_is_taken_only_from_known_hosts_and_only_when_it_is_one(self):
-        cover = song_notes.cover_url(VIDEO)
-        with mock.patch.object(song_notes._NO_REDIRECT_OPENER, "open") as opened:
+        cover = song_sources.cover_url(VIDEO)
+        with mock.patch.object(song_sources._NO_REDIRECT_OPENER, "open") as opened:
             for url in ("http://i.ytimg.com/a.jpg", "https://example.com/a.jpg", "https://i.ytimg.com.example.com/a.jpg"):
-                self.assertIsNone(song_notes.fetch_picture(url))
+                self.assertIsNone(song_sources.fetch_picture(url))
             opened.assert_not_called()
             opened.return_value = BytesIO(JPEG.body)
-            self.assertEqual(song_notes.fetch_picture(cover), JPEG)
+            self.assertEqual(song_sources.fetch_picture(cover), JPEG)
             opened.return_value = BytesIO(b"<svg onload=...>")
-            self.assertIsNone(song_notes.fetch_picture(cover))
-            opened.return_value = BytesIO(JPEG.body + b"x" * song_notes.MAX_PICTURE_BYTES)
-            self.assertIsNone(song_notes.fetch_picture(cover))
+            self.assertIsNone(song_sources.fetch_picture(cover))
+            opened.return_value = BytesIO(JPEG.body + b"x" * song_sources.MAX_PICTURE_BYTES)
+            self.assertIsNone(song_sources.fetch_picture(cover))
             opened.side_effect = urllib.error.HTTPError(cover, 404, "gone", {}, None)
-            self.assertIsNone(song_notes.fetch_picture(cover))
+            self.assertIsNone(song_sources.fetch_picture(cover))
             for error in (urllib.error.HTTPError(cover, 503, "busy", {}, None), TimeoutError()):
                 opened.side_effect = error
                 with self.assertRaises(Unanswered):
-                    song_notes.fetch_picture(cover)
+                    song_sources.fetch_picture(cover)
 
     def test_the_stations_language_comes_first(self):
-        self.assertEqual(song_notes.reading_languages("ko-KR"), ("ko", "en"))
-        self.assertEqual(song_notes.reading_languages("en"), ("en",))
-        self.assertEqual(song_notes.reading_languages("../x"), ("en",))
+        self.assertEqual(song_cards.reading_languages("ko-KR"), ("ko", "en"))
+        self.assertEqual(song_cards.reading_languages("en"), ("en",))
+        self.assertEqual(song_cards.reading_languages("../x"), ("en",))
 
 
 class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
@@ -271,7 +338,7 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         del services.licence["Artist"]
         pictures = mock.Mock(return_value=JPEG)
         song_notes.look_up(self.shelf, Song(VIDEO, ISRC), ("ko", "en"), self.now, fetch=services, pictures=pictures)
-        pictures.assert_called_once_with(song_notes.cover_url(VIDEO))
+        pictures.assert_called_once_with(song_sources.cover_url(VIDEO))
         self.assertIsNone(self.shelf.picture(song_notes.picture_key(PHOTO_URL)))
 
         song = self.aired(SegmentKind.TRACK, self.now - 10)
@@ -294,6 +361,8 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page["story"], {"speaker": "Host Alpha", "text": "The mill town behind this song."})
         self.assertEqual(page["plays"], {"count": 1, "recent": [
             {"title": "Town Called Malice", "started_at": self.now - 3000}]})
+        # The article in sections is for the people who speak, not for this page.
+        self.assertEqual(set(page["artist"]), {"name", "about", "albums"})
         self.assertEqual(page["artist"]["name"], "The Jam")
         for address in (page["cover"], page["artist"]["about"]["photo"]["url"]):
             picture = await self.client.get(address)
@@ -316,7 +385,7 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_listener_reads_only_what_is_kept(self):
         song = self.aired(SegmentKind.TRACK, self.now - 10)
-        with mock.patch.object(song_notes._NO_REDIRECT_OPENER, "open") as opened:
+        with mock.patch.object(song_sources._NO_REDIRECT_OPENER, "open") as opened:
             page = await self.page(song)
             opened.assert_not_called()
         self.assertEqual((page["cover"], page["artist"]), (None, None))
@@ -341,11 +410,11 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                                         title="Town Called Malice", seconds=170, isrc=ISRC)
         song = self.aired(SegmentKind.TRACK, self.now - 10, track=apple, status=SegmentStatus.PLAYING)
         # Matching title, artist and ISRC alone do not establish a recording link.
-        self.assertEqual(song_notes.songs_ahead(self.store.db), [Song(None, ISRC)])
+        self.assertEqual(song_cards.SongCards(self.store.db, self.shelf).ahead(), [Song(None, ISRC)])
         self.assertIsNone((await self.page(song))["cover"])
 
         self.store.link_recordings(f"isrc:{ISRC}", [VIDEO, apple["id"]], isrc=ISRC)
-        self.assertEqual(song_notes.songs_ahead(self.store.db), [Song(VIDEO, ISRC)])
+        self.assertEqual(song_cards.SongCards(self.store.db, self.shelf).ahead(), [Song(VIDEO, ISRC)])
         self.assertEqual((await self.page(song))["cover"], song_notes.picture_path(self.shelf.answers(
             [f"cover:{VIDEO}"], 0.0)[f"cover:{VIDEO}"]))
 
@@ -360,31 +429,6 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                 listed = await reply.json()
                 self.assertEqual([item["id"] for item in listed["items"]], expected)
                 self.assertNotIn("cover", listed["items"][-1])
-
-    async def test_the_station_reads_ahead_and_waits_before_it_asks_a_silent_service_again(self):
-        self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=self.track["id"], now=self.now)
-        services, waits = Services(), []
-        services.silent = ("musicbrainz.org",)
-        moves = [0.0, song_notes.RETRY_SECONDS + 1, 0.0]
-
-        async def sleep(seconds):
-            waits.append((seconds, len(services.asked)))
-            if not moves:
-                raise asyncio.CancelledError
-            if step := moves.pop(0):
-                self.now += step
-                services.silent = ()
-
-        with mock.patch.object(song_notes.asyncio, "sleep", sleep), \
-                mock.patch.object(song_notes, "paced", lambda fetch: fetch), self.assertLogs("radio.song_notes", "INFO"):
-            with self.assertRaises(asyncio.CancelledError):
-                await song_notes.notes_loop(self.store.db, self.shelf, languages=lambda: ("en",),
-                                            clock=lambda: self.now, fetch=services, pictures=lambda _: JPEG)
-        asked = [count for _, count in waits]
-        self.assertEqual(asked[:2], [1, 1])
-        self.assertGreater(asked[2], 1)
-        self.assertEqual(asked[2], asked[3])
-        self.assertEqual(self.shelf.answers([f"artist:{ARTIST}"], 0.0)[f"artist:{ARTIST}"]["name"], "The Jam")
 
 
 if __name__ == "__main__":

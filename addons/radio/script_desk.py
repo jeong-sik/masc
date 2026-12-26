@@ -883,6 +883,8 @@ class ScriptDesk:
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 if before_revision is None and row["state"] in (State.REVIEW, State.CHANGES):
+                    if self.air.song_cards and (card := self.air.song_cards.card(song["id"], float(self.air.clock()))):
+                        detail["song_notes"] = card
                     # The draft under review can itself account for song_reserved.
                     # An unrelated inbox entry does not reserve this song.
                     if station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE:
@@ -898,6 +900,9 @@ class ScriptDesk:
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             if grant and actor and actor != row["author"] and before_revision is None:
+                if (self.air.song_cards and not song and "newsroom" not in copy and row["state"] == State.REVIEW
+                        and (heard := self.air.song_cards.recent(row["channel"], float(self.air.clock())))):
+                    detail["recent_songs"] = heard
                 if "panel_reply" not in copy and "newsroom" not in copy and row["state"] == State.REVIEW:
                     now = float(self.air.clock())
                     ch = station.channel(row["channel"])

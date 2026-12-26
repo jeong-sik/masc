@@ -1360,8 +1360,8 @@ with nothing to show is left out. `/notes/<segment>` returns the page for a song
 that aired in the last seven days, and `/notes/pictures/<key>` returns a picture.
 
 The station looks the song up while it waits in the queue. It sends MusicBrainz
-the recording's ISRC and the artist's id, Wikidata and Wikipedia the artist's
-page, and YouTube the id of the video. A listener's page reads only what the
+the recording's ISRC and the ids of its artist and its song, Wikidata and
+Wikipedia the pages of both, and YouTube the id of the video. A listener's page reads only what the
 station has kept, so nothing about a listener reaches those services. The
 Wikipedia text is the first paragraph, shown with its source and licence, and a
 photo appears only when its licence and maker can be named.
@@ -1371,6 +1371,25 @@ that does not answer is asked again after a minute. An artist whose recording
 number names more than one artist, and an artist with more than 500 releases,
 gets no page or no album list instead of a wrong one. Delete the file to look
 everything up again.
+
+### Read about a song before speaking about it
+
+`radio_song_notes` shows a Keeper who wrote, played and produced a song, the
+sections of the song's own Wikipedia article, and the performer's albums and
+article. A reviewer finds the same notes in `radio_scripts` beside the script,
+and a guest finds those of the last two songs in `radio_inbox`.
+
+The station collects the notes for the first three songs of each search and for
+every song in a queue. Station tools answer one at a time, so reading never
+waits: `looking_up` means that more is on its way. MusicBrainz answers about one
+request a second, and a new song takes four or five of them.
+
+A song is found by its recording number and never by its title, because many
+songs share one. A recording without a number, a number that MusicBrainz does
+not know, and a medley get no article. Of the pages in the station's language
+and in English, the longer one is kept, up to 1,200 letters of each section and
+7,000 in all. Without a data directory there are no notes and the tool is
+refused.
 
 ### Review a completed programme
 

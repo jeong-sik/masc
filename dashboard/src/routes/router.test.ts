@@ -88,6 +88,14 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       query: { project: 'p1' },
       access: 'admin',
     })
+    // So does the design board, whose query says where it stands.
+    expect(resolveRoute('/lanes/addons/design-studio/board?design=slow-bread&round=2')).toMatchObject({
+      path: '/lanes/addons/design-studio/board',
+      entityId: 'design-studio',
+      entityTab: 'board',
+      query: { design: 'slow-bread', round: '2' },
+      access: 'admin',
+    })
     // Another segment after the installation keeps the installation's own view.
     expect(resolveRoute('/lanes/addons/music-studio/rows')).toMatchObject({
       path: '/lanes/addons/music-studio',

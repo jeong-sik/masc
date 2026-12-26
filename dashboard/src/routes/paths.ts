@@ -194,6 +194,15 @@ export function musicStudioLink(installationId: string, project?: string): strin
   return project === undefined ? path : `${path}?project=${encodeURIComponent(project)}`
 }
 
+/** The segment after an Add-on installation that opens its design board. */
+export const DESIGN_BOARD_SEGMENT = 'board'
+
+/** The board of one design studio installation: the installation's address
+ *  followed by {@link DESIGN_BOARD_SEGMENT}. */
+export function designBoardPath(installationId: string): string {
+  return `${entityPath(ROUTE.lanesAddons, installationId)}/${DESIGN_BOARD_SEGMENT}`
+}
+
 /** The path of one Keeper's tab. */
 export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`

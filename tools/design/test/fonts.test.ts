@@ -19,6 +19,7 @@ test('a weight that a family lacks becomes the one that a browser takes', () => 
 test('the files of a family are told apart by the names Google Fonts gives them', () => {
   const plain = families.get('dongle')!, varies = families.get('fraunces')!
   assert.deepEqual(styleOf('Dongle-Light.ttf', plain), { weight: '300', italic: false })
+  assert.deepEqual(styleOf('Lato-Italic.ttf', plain), { weight: '400', italic: true })
   assert.deepEqual(styleOf('static/Fraunces_72pt-SemiBoldItalic.ttf', varies), { weight: '600', italic: true })
   assert.deepEqual(styleOf('Fraunces-Italic-VariableFont_SOFT,WONK,opsz,wght.ttf', varies), { weight: '100 900', italic: true })
   assert.equal(styleOf('README.txt', plain), undefined)

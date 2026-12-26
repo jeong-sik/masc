@@ -16,7 +16,8 @@ const NAMED: Record<string, number> = { Thin: 100, ExtraLight: 200, Light: 300, 
 export function styleOf(filename: string, family: Family): Style | undefined {
   const name = filename.slice(filename.lastIndexOf('/') + 1), variable = /^[^-]+(-Italic)?-VariableFont_.+\.ttf$/.exec(name)
   if (variable) return family.axes.wght ? { weight: family.axes.wght.join(' '), italic: !!variable[1] } : { weight: String(family.weights[0]), italic: !!variable[1] }
-  const single = /-([A-Z][A-Za-z]*?)?(Italic)?\.ttf$/.exec(name), weight = single && NAMED[single[1] ?? 'Regular']
+  // The regular italic is `-Italic` alone. That is no name of a weight, so a name is looked for last.
+  const single = /-([A-Z][A-Za-z]*?)??(Italic)?\.ttf$/.exec(name), weight = single && NAMED[single[1] ?? 'Regular']
   return weight === null || weight === undefined ? undefined : { weight: String(weight), italic: !!single![2] }
 }
 

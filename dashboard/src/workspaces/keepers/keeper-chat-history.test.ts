@@ -250,6 +250,20 @@ describe('rows that came while the chat was open', () => {
     await waitFor(() => expect(words()).toEqual(lines(121, 170)))
   })
 
+  it('can load the missing rows from the new tail once the file is readable again', async () => {
+    storeLines(1, 60)
+    open()
+    await waitFor(() => expect(words()).toEqual(lines(21, 60)))
+    storeLines(61, 160)
+    readBefore = () => Response.json({ error: 'Conversation history could not be read: I/O error' }, { status: 500 })
+    await readAgain()
+    await waitFor(() => expect(words()).toEqual(lines(121, 160)))
+
+    readBefore = pageOf
+    await readToTheStart()
+    expect(words()).toEqual(lines(1, 160))
+  })
+
   it('take the place of the old ones when they are too many to read, and lead back in order', async () => {
     storeLines(1, 60)
     open()

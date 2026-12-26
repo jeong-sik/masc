@@ -131,10 +131,13 @@ is an explicit error and is never silently skipped. A malformed row rejects its
 whole page. The dashboard retains loaded pages through tail refresh and live
 appends. When a tail refresh has no row that is on screen, it reads the pages
 before the tail, at most three of 400 rows, until one has, and shows the rows
-between. When none has, or one of them is malformed, it retires the retained
-pages and begins again at the tail. Transient or malformed-page failures
-preserve its last successful cursor for retry. A stale cursor retires the
-retained pages and reloads the current tail; the next explicit request starts
+between. If the gap still extends beyond those pages or an intermediate read
+returns HTTP 500, the dashboard starts again at the tail. An invalid row, an
+oversized row and a file read error all return 500. Once the file is readable,
+the operator can load earlier rows from the new tail. An intermediate 503
+keeps the current view for retry. A failed explicit request for earlier rows
+preserves its last successful cursor for retry. A stale cursor retires the
+retained pages and reloads the current tail. The next explicit request starts
 from the newest file prefix.
 
 ## Non-goals

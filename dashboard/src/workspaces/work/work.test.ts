@@ -4030,6 +4030,9 @@ describe('workspaces/work', () => {
     render(null, { container })
     await open(inboxItemPath('tool_approval', 'tool-c'))
     expect(heading()).toBe('tool-c')
+    await open()
+    expect(heading()).toBe('tool-c')
+    await open(inboxItemPath('tool_approval', 'tool-c'))
     render(null, { container })
     await open()
     expect(heading()).toBe('tool-c')
@@ -4054,12 +4057,15 @@ describe('workspaces/work', () => {
     expect(gone()).toBeNull()
     expect(heading()).toBe('tool-c')
 
-    // Answered here, it gives its place to the next. Waiting again under the same key, it is a new request.
+    // A request answered from a link can return under the same key.
+    await open(inboxItemPath('tool_approval', 'tool-c'))
     clock.pass(500)
     approve()!.click()
-    await vi.waitFor(() => expect(heading()).toBe('tool-a'))
+    await vi.waitFor(() => expect(heading()).toBeNull())
     await reread(['tool-a', 'tool-c'])
-    await pick('tool-c')
+    expect(heading()).toBe('tool-c')
+    await open()
+    expect(heading()).toBe('tool-c')
     await reread(['tool-a'])
     expect(heading()).toBeNull()
     expect(gone()).not.toBeNull()

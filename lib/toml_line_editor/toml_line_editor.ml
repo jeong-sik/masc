@@ -845,15 +845,6 @@ let split_value ~opening rest =
   | None -> [], rest
 ;;
 
-let boolean_assignment ~key line =
-  match Otoml_strings.parse (String.trim line) with
-  | Ok (Otoml.TomlTable [(name, Otoml.TomlBoolean _)]) -> String.equal name key
-  | Ok (Otoml.TomlString _) | Error _ | Ok (Otoml.TomlInteger _) | Ok (Otoml.TomlFloat _)
-  | Ok (Otoml.TomlBoolean _) | Ok (Otoml.TomlOffsetDateTime _) | Ok (Otoml.TomlLocalDateTime _)
-  | Ok (Otoml.TomlLocalDate _) | Ok (Otoml.TomlLocalTime _) | Ok (Otoml.TomlArray _)
-  | Ok (Otoml.TomlTable _) | Ok (Otoml.TomlInlineTable _) | Ok (Otoml.TomlTableArray _) -> false
-;;
-
 let complete_assignment text =
   match Otoml_strings.parse (String.trim text) with
   | Ok (Otoml.TomlTable [ _ ]) -> true
@@ -887,25 +878,6 @@ let trailing_comment_of_span ~opening ~extra_lines =
       in
       let index = start at in
       String.sub closing index (String.length closing - index)
-    | Some at -> comment (at + 1)
-  in
-  comment 0
-;;
-
-let boolean_trailing_comment ~key opening =
-  (* A # in a quoted key is data. Only a prefix that the grammar reads as
-     the complete boolean assignment can end the value. *)
-  let rec comment from =
-    match String.index_from_opt opening from '#' with
-    | None -> if String.ends_with ~suffix:"\r" opening then "\r" else ""
-    | Some at when boolean_assignment ~key (String.sub opening 0 at) ->
-      let rec start index =
-        if index > 0 && (opening.[index - 1] = ' ' || opening.[index - 1] = '\t')
-        then start (index - 1)
-        else index
-      in
-      let index = start at in
-      String.sub opening index (String.length opening - index)
     | Some at -> comment (at + 1)
   in
   comment 0
@@ -1033,25 +1005,6 @@ let edit_table_int content ~path ~key ~value =
 
 let edit_table_bool content ~path ~key ~value =
   edit_table_value content ~path ~key ~value:(Some (Bool value))
-;;
-
-let edit_root_bool content ~key ~value =
-  let* lines, trailing_newline = readable_lines content in
-  let root, rest = match find_structural_index is_table_header lines with
-    | None -> lines, [] | Some index -> split_at index lines in
-  let line = value_line ~key ~value:(Bool value) in
-  let* root = match find_structural_index (boolean_assignment ~key) root with
-    | None ->
-        if holds_as_table ~table:[] ~headers:rest ~key root
-        then Error (held_as_table ~table:[] ~key)
-        else Ok (line :: root)
-    | Some index ->
-        let before, found = split_at index root in
-        match found with
-        | [] -> Ok (line :: root)
-        | opening :: after ->
-            Ok (before @ ((line ^ boolean_trailing_comment ~key opening) :: after)) in
-  Ok (join_lines (root @ rest) ~trailing_newline)
 ;;
 
 type nested_edit_error =

@@ -27,6 +27,10 @@ export function firstOnRack(
   },
 ): PatchOnRack {
   const listed = initialSnapshot?.patches ?? NO_PATCHES
+  const savedPatch = listed.find((p) => p.id === (restored?.patch.id ?? requestedPatchId)) ?? listed[0]
+  const restorePatch = restored !== undefined && (
+    restored.pending?.patchEdited !== false || initialSnapshot === undefined
+  )
   const drawn = (): PatchbayPatch | null => {
     switch (practice) {
       case 'course-1':
@@ -36,13 +40,13 @@ export function firstOnRack(
       case 'it-studio':
         return null
       case null: {
-        const patch = restored?.patch ?? listed.find((p) => p.id === requestedPatchId) ?? listed[0]
+        const patch = restorePatch ? restored.patch : savedPatch
         return patch === undefined ? null : clonePatch(patch)
       }
     }
   }
   return {
-    patchId: restored?.patch.id ?? requestedPatchId ?? listed[0]?.id ?? null,
+    patchId: restorePatch ? restored.patch.id : restored ? savedPatch?.id ?? null : requestedPatchId ?? listed[0]?.id ?? null,
     draft: drawn(),
     dirty: restored?.pending?.patchEdited ?? (restored !== undefined),
     isNew: restored?.isNew ?? false,

@@ -210,7 +210,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
   const ruleKey = JSON.stringify([epoch, presetId, draftId])
-  const ruleEntry = useApprovalEntry(ruleKey, restored?.pending?.rule)
+  const ruleEntry = useApprovalEntry(
+    ruleKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
+  )
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
@@ -280,7 +282,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     desk,
     sandbox,
     writes,
-    awaitsFirstLoad: restored !== undefined && props.initialSnapshot === undefined,
+    awaitsFirstLoad: restored !== undefined && restored.pending?.patchEdited !== false
+      && props.initialSnapshot === undefined,
     askedPatchIdRef,
     editsOnRack,
     holdsInput: forms.hasInput,
@@ -915,7 +918,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               }
             : null}
           saving=${saving}
-          onRevert=${editsOnRack ? () => exits.ask({ kind: 'revert' }) : null}
+          onRevert=${editsOnRack ? () => { if (!forms.keepRule()) exits.ask({ kind: 'revert' }) } : null}
           save=${viewing ? null : save}
           confirmsDelete=${desk.confirmsDelete}
           onDelete=${rights.canDelete && (!viewing || viewOnly)

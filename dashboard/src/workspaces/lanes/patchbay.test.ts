@@ -5812,6 +5812,23 @@ describe('PatchbayRack DOM integration', () => {
       expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
     })
 
+    it('focuses unfinished rule input before asking to discard patch edits', async () => {
+      const initial = withRules([rule])
+      await mountRack(initial, { transport: makeMockTransport([]) })
+      await start()
+      await remove()
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      const revert = q('patchbay-revert-btn')!
+      await click(revert)
+      const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
+      expect(document.activeElement).toBe(panel.getByRole('combobox', { description: /패치에 추가/ }))
+      expect(q('patchbay-unsaved-discard')).toBeNull()
+      await click(control('취소'))
+      await click(revert)
+      expect(q('patchbay-unsaved-discard')).not.toBeNull()
+    })
+
     it('lets a user leave a new rule untouched, undo its choices, or explicitly cancel', async () => {
       const first = withRules([])
       const transport = makeMockTransport([])
@@ -5870,8 +5887,12 @@ describe('PatchbayRack DOM integration', () => {
       await click(control('코드 실행'))
       await leaveRack()
       expect(leavePage()).toBe(true)
-      await mountRack(first, { transport })
+      const saved = { ...first.patches[0]!, enabled: !first.patches[0]!.enabled }
+      await mountRack({ ...first, patches: [saved, first.patches[1]!] }, { transport })
       await start()
+      expect(powerButton().getAttribute('aria-checked')).toBe(String(saved.enabled))
+      const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
+      expect(panel.getByRole('checkbox', { name: '코드 실행', checked: true })).toBeTruthy()
       expect(saveButton().disabled).toBe(true)
       expect((control('패치에 추가') as HTMLButtonElement).disabled).toBe(true)
       await click(control('취소'))

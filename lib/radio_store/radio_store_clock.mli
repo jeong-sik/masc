@@ -1,0 +1,73 @@
+(** A station tick assembled in OCaml. The station holds its database
+    transaction while a channel is read and the resulting action applied. *)
+
+module Laws = Radio_clock_laws
+
+type context = {
+  station : Radio_station.Config.t;
+  place : Radio_store_presenters.t;
+  programme : string option;
+  playing : Radio_store_piece.kept option;
+  at : float;
+}
+
+type 'a front = {
+  id : string;
+  private_question : bool;
+  continues : bool;
+  voice_ready : bool;
+  item : 'a;
+}
+
+type 'a clip = { item : 'a; seconds : float }
+
+type 'a available = {
+  stage_audio : bool;
+  turn_running : bool;
+  recording_request : (string * string) option;
+  first : 'a front option;
+  announced : 'a option;
+  chime : 'a option;
+  answer_by : float option;
+  next_minute : float option;
+  served : int option;
+  timed : (Laws.occurrence * 'a) option;
+  opening : 'a clip option;
+  song : 'a clip option;
+  news : 'a clip option;
+  report : 'a clip option;
+  part : 'a clip option;
+  ambience : 'a option;
+}
+
+type 'a decision = private {
+  world : Laws.world;
+  served : int;
+  deadline : float;
+  reason : Laws.boundary;
+  action : Laws.action;
+  start : 'a option;
+}
+
+val read :
+  Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->
+  observe:(context -> ('a available, string) result) ->
+  classify:(context -> Radio_store_piece.kept -> (Laws.playing, string) result) ->
+  live_question:(context -> Radio_store_ask.kept -> (bool, string) result) ->
+  current_script:(context -> Radio_store_script.kept -> (bool, string) result) ->
+  ('a decision, string) result
+(** Supply the settings file's station and the tick's Unix time. Dynamic
+    channels and timetables are read in this transaction. The callbacks read
+    the same programme and time without mutating the station.
+
+    [first] is what remains at the head after removing ineligible items.
+    The first id and the channel's playing row are read in this transaction.
+    [classify] identifies the recording of a still active row.
+    [recording_request] names the programme and request being recorded.
+    [answer_by] and [next_minute] are absolute deadlines. [served] and the
+    booked occurrence are identifiers in whole seconds. In a forecast at
+    the projected end the preceding sound has already left the air.
+
+    [start] is the exact offer for the chosen action, with no second lookup.
+    It is absent on continue, stop or silence. An unavailable start fails the
+    read so the caller cannot silently substitute a different sound. *)

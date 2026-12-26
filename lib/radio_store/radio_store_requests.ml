@@ -81,9 +81,18 @@ let unanswered db ?channel ?since () =
   let since = Option.map Instant.parts since in
   Result.map (List.filter (fun kept -> Laws.unanswered since kept.request)) (pending db ?channel ())
 
+let holding since kept = Laws.holds_airtime since kept.request
+
 let hold_airtime db ~channel ?since () =
-  let since = Option.map Instant.parts since in
-  Result.map (List.exists (fun kept -> Laws.holds_airtime since kept.request)) (pending db ~channel ())
+  Result.map (List.exists (holding (Option.map Instant.parts since))) (pending db ~channel ())
+
+type priority = { pending : string list; recording : bool; holds : bool }
+
+let priority db ~channel ~since ~recording =
+  let+ rows = pending db ~channel () in
+  let recorded kept = Option.equal String.equal (Some kept.id) recording in
+  { pending = List.map (fun kept -> kept.id) rows; recording = List.exists recorded rows;
+    holds = List.exists (holding (Some since)) rows }
 
 let songs db ~channel =
   Result.map (fun there -> List.sort_uniq String.compare (List.filter_map (fun kept -> kept.request.rq_song) there))

@@ -190,7 +190,8 @@ let number_in db key =
   | None -> Ok 0
   | Some text -> Option.to_result (int_of_string_opt text) ~none:(key ^ " is not a number")
 
-let instant_in db key =
+let stopped_at db ~channel =
+  let key = "stopped_at:" ^ channel in
   let* text = Database.meta db key in
   match text with
   | None -> Ok None
@@ -199,7 +200,7 @@ let instant_in db key =
 
 let decided_early db ~channel ~host ~programme ?ask ~now () =
   let* closed = number_in db (closed_through channel) in
-  let* stopped = instant_in db ("stopped_at:" ^ channel) in
+  let* stopped = stopped_at db ~channel in
   let oldest = Piece.oldest ~now in
   let* there =
     found db

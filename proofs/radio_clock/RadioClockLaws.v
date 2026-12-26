@@ -772,3 +772,287 @@ Proof.
   intros H N. apply crosses_minute_iff.
   destruct candidate; try contradiction; apply andb_true_iff in H; exact (proj1 H).
 Qed.
+
+(** ---- Building the world at a channel's tick ----
+
+    All instants and durations entering this section use the same subdivisions
+    of a second. Only the projection to [world] uses whole seconds. The last
+    served occurrence and the identity of a booking are unchanged. *)
+
+Inductive boundary := Day_end | Slot_end | Timed_minute | Answer_window.
+Record limit := { lim_at : nat; lim_reason : boundary }.
+
+Definition earlier (current : limit) (why : boundary) (at_time : option nat) : limit :=
+  match at_time with
+  | Some t => if t <? lim_at current then {| lim_at := t; lim_reason := why |} else current
+  | None => current
+  end.
+
+(** A tie keeps the first reason in this order. An unscheduled channel
+    has no programme end, even though its timetable has hourly ticks. *)
+Definition deadline (day : nat) (closing timed panel_end : option nat) : limit :=
+  let last := {| lim_at := day; lim_reason := Day_end |} in
+  let slot_limit := earlier last Slot_end closing in
+  let booked := earlier slot_limit Timed_minute timed in
+  earlier booked Answer_window panel_end.
+
+Definition rounded_up (scale ticks : nat) : nat :=
+  match ticks with 0 => 0 | S n => S (n / scale) end.
+
+Definition length_in (scale left : nat) (duration : option nat) : option nat :=
+  match duration with
+  | None => None
+  | Some n =>
+      let whole := rounded_up scale n in
+      Some (if n <=? left then Nat.min whole (left / scale) else whole)
+  end.
+
+(** A length that fits in the remaining fraction of the last second must
+    still fit. A length one subdivision too long must not. *)
+Theorem the_projection_preserves_fit :
+  forall scale left ticks, 0 < scale ->
+    fits (left / scale) (length_in scale left (Some ticks)) = true <-> ticks <= left.
+Proof.
+  intros scale left ticks Hscale. cbn [length_in fits].
+  rewrite Nat.leb_le.
+  destruct (Nat.leb_spec ticks left) as [Hfit|Hlong].
+  - split; [intros _; exact Hfit|intros _; apply Nat.le_min_r].
+  - destruct ticks as [|n]; [lia|]. cbn [rounded_up].
+    assert (Hle : left <= n) by lia.
+    pose proof (Nat.Div0.div_le_mono left n scale Hle). lia.
+Qed.
+
+Lemma earlier_never_extends :
+  forall current why t, lim_at (earlier current why t) <= lim_at current.
+Proof.
+  intros current why [t|]; [|reflexivity].
+  cbn [earlier]. destruct (Nat.ltb_spec t (lim_at current)); cbn [lim_at]; lia.
+Qed.
+
+Theorem the_day_is_a_hard_limit :
+  forall day closing timed window, lim_at (deadline day closing timed window) <= day.
+Proof.
+  intros. unfold deadline.
+  eapply Nat.le_trans; [apply earlier_never_extends|].
+  eapply Nat.le_trans; [apply earlier_never_extends|].
+  eapply Nat.le_trans; [apply earlier_never_extends|]. reflexivity.
+Qed.
+
+Lemma earlier_limits_both :
+  forall prior why t, lim_at (earlier prior why (Some t)) <= t.
+Proof.
+  intros prior why t. unfold earlier.
+  destruct (Nat.ltb_spec t (lim_at prior)); cbn [lim_at]; lia.
+Qed.
+
+Theorem the_answer_window_is_a_hard_limit :
+  forall day closing timed window,
+    lim_at (deadline day closing timed (Some window)) <= window.
+Proof. intros. unfold deadline. apply earlier_limits_both. Qed.
+
+Theorem the_first_deadline_owns_a_tie :
+  forall prior why, earlier prior why (Some (lim_at prior)) = prior.
+Proof. intros. unfold earlier. rewrite Nat.ltb_irrefl. reflexivity. Qed.
+
+(** A private question is still in the queue while the station waits
+    for its recording. It cannot air, nor can a promised song replace it. *)
+Record line := {
+  ln_private : bool;
+  ln_panel : bool;
+  ln_linked : bool;
+  ln_own_voice : bool
+}.
+
+Inductive following := Nobody | From_queue | Announced_song | Reply_chime.
+Inductive pickup := No_pickup | Reply_on_air | Signed_off (ended : nat).
+
+Record floor := {
+  fl_line : option line;
+  fl_announced : bool;
+  fl_chime : bool;
+  fl_question : bool;
+  fl_pickup : pickup;
+  fl_turn : bool
+}.
+
+Definition follows (f : floor) : following :=
+  let next := if fl_chime f then Reply_chime else Nobody in
+  match fl_line f with
+  | Some l => if ln_private l then next else From_queue
+  | None => if fl_announced f then Announced_song else next
+  end.
+
+Definition front (f : floor) : head :=
+  match follows f with
+  | Nobody => HD_none
+  | From_queue =>
+      match fl_line f with
+      | Some l => if ln_linked l then HD_continues else HD_ready
+      | None => HD_none
+      end
+  | Announced_song | Reply_chime => HD_continues
+  end.
+
+Definition answer_ready (f : floor) : bool :=
+  match fl_line f with
+  | Some l => negb (ln_private l) && ln_panel l
+  | None => false
+  end.
+
+Definition waiting_for_host (now hold : nat) (p : pickup) : bool :=
+  match p with
+  | No_pickup => false
+  | Reply_on_air => true
+  | Signed_off ended => now <? ended + hold
+  end.
+
+Definition conversation (now hold : nat) (f : floor) : panel :=
+  if answer_ready f then PA_answer_ready
+  else if fl_question f then PA_waiting
+  else if waiting_for_host now hold (fl_pickup f) then PA_pickup else PA_none.
+
+Theorem a_private_question_is_never_offered :
+  forall f l, fl_line f = Some l -> ln_private l = true ->
+    follows f <> From_queue /\ follows f <> Announced_song /\ answer_ready f = false.
+Proof.
+  intros f l H P. unfold follows, answer_ready. rewrite H, P.
+  destruct (fl_chime f); repeat split; discriminate.
+Qed.
+
+Theorem a_ready_answer_has_the_floor :
+  forall f now hold, answer_ready f = true ->
+    conversation now hold f = PA_answer_ready /\ follows f = From_queue.
+Proof.
+  intros f now hold E. unfold conversation. rewrite E. split; [reflexivity|].
+  unfold answer_ready in E. unfold follows.
+  destruct (fl_line f) as [l|]; [|discriminate E].
+  destruct (ln_private l); [discriminate E|reflexivity].
+Qed.
+
+Theorem the_host_gets_no_extra_tick :
+  forall ended hold, waiting_for_host (ended + hold) hold (Signed_off ended) = false.
+Proof. intros. cbn [waiting_for_host]. apply Nat.ltb_irrefl. Qed.
+
+Record programme := {
+  pr_live : bool;
+  pr_stopped_until : option nat;
+  pr_stage : bool;
+  pr_unfilled : bool;
+  pr_booked : bool;
+  pr_reading : bool;
+  pr_host : bool
+}.
+
+Definition before_end (now : nat) (finish : option nat) : bool :=
+  match finish with Some t => now <? t | None => false end.
+
+Definition running (now : nat) (p : programme) : regime :=
+  if pr_live p then
+    if before_end now (pr_stopped_until p) || pr_stage p || pr_unfilled p
+    then RG_held else RG_live
+  else RG_off.
+
+Definition format_of (p : programme) : slot :=
+  if pr_reading p then SL_reading else if pr_host p then SL_hosted else SL_hostless.
+
+Record requests := {
+  rq_pending : bool;
+  rq_recording : bool;
+  rq_holds : bool;
+  rq_reserved : bool
+}.
+
+Definition listener_turn (p : programme) (r : requests) : bool :=
+  negb (pr_reading p) && rq_pending r &&
+  (rq_recording r || rq_holds r || rq_reserved r).
+
+(** A request at the programme start belongs to it. A request exactly
+    [hold] ticks old no longer holds the floor. *)
+Definition request_start (now start hold : nat) : nat :=
+  Nat.max start (if now <? hold then 0 else S (now - hold)).
+
+Theorem request_time_is_half_open :
+  forall now start hold asked,
+    request_start now start hold <= asked <-> start <= asked /\ now < asked + hold.
+Proof.
+  intros now start hold asked. unfold request_start.
+  destruct (Nat.ltb_spec now hold); lia.
+Qed.
+
+(** A script reserves time only for its own pending request. An approved
+    answer awaiting audio has its own deadline and does not block fill. *)
+Definition reserves (since first : nat) (pending recording : bool) : bool :=
+  pending && (since <=? first) && negb recording.
+
+Theorem only_the_waiting_listener_can_reserve :
+  forall since first pending recording,
+    reserves since first pending recording = true <->
+    pending = true /\ since <= first /\ recording = false.
+Proof.
+  intros. unfold reserves.
+  rewrite !Bool.andb_true_iff, Nat.leb_le, Bool.negb_true_iff. tauto.
+Qed.
+
+Definition before_line (f : floor) : bool :=
+  match fl_line f with
+  | Some l => ln_own_voice l && negb (ln_panel l)
+  | None => true
+  end.
+
+Definition welcomes (p : programme) (f : floor) (listener : bool) : bool :=
+  pr_booked p && negb (pr_reading p) && pr_host p && negb listener && before_line f.
+
+Record offers := {
+  of_timed : option occurrence;
+  of_opening : option nat;
+  of_song : option nat;
+  of_news : option nat;
+  of_report : option nat;
+  of_part : option nat;
+  of_ambience : bool
+}.
+
+Definition world_of (scale now hold : nat) (cut : limit)
+    (p : programme) (f : floor) (r : requests) (o : offers)
+    (active : playing) (ends : option nat) : world :=
+  let left := lim_at cut - now in
+  let seconds := length_in scale left in
+  let listener := listener_turn p r in
+  {| w_regime := running now p;
+     w_occurrence := of_timed o;
+     w_slot := format_of p;
+     w_head := front f;
+     w_turn := fl_turn f;
+     w_panel := conversation now hold f;
+     w_air := if before_end now ends then active else PL_nothing;
+     w_left := left / scale;
+     w_opening := if welcomes p f listener then seconds (of_opening o) else None;
+     w_song := seconds (of_song o);
+     w_news := seconds (of_news o);
+     w_report := seconds (of_report o);
+     w_part := seconds (of_part o);
+     w_ambience := of_ambience o;
+     w_listener := listener |}.
+
+Theorem a_reading_is_not_held_for_a_listener :
+  forall p r, pr_reading p = true -> listener_turn p r = false.
+Proof. intros p r H. unfold listener_turn. rewrite H. reflexivity. Qed.
+
+Theorem an_opening_waits_for_a_listener :
+  forall p f, welcomes p f true = false.
+Proof.
+  intros p f. unfold welcomes.
+  destruct (pr_booked p), (pr_reading p), (pr_host p); reflexivity.
+Qed.
+
+Theorem the_previous_sound_has_ended :
+  forall scale now hold cut p f r o active,
+    w_air (world_of scale now hold cut p f r o active (Some now)) = PL_nothing.
+Proof.
+  intros. cbn [world_of w_air before_end]. rewrite Nat.ltb_irrefl. reflexivity.
+Qed.
+
+Theorem a_world_keeps_the_booking :
+  forall scale now hold cut p f r o active ends,
+    w_occurrence (world_of scale now hold cut p f r o active ends) = of_timed o.
+Proof. reflexivity. Qed.

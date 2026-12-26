@@ -33,6 +33,14 @@ val unanswered :
 
 val hold_airtime : Radio_store_database.t -> channel:string -> ?since:float -> unit -> (bool, string) result
 
+type priority = { pending : string list; recording : bool; holds : bool }
+
+val priority :
+  Radio_store_database.t -> channel:string -> since:int -> recording:string option -> (priority, string) result
+(** One read for the channel clock. [since] is the inclusive lower bound
+    in {!Radio_store_instant.parts}. A reply in the queue can still keep an
+    older request. [recording] names the request being recorded right now. *)
+
 val songs : Radio_store_database.t -> channel:string -> (string list, string) result
 (** The songs that listeners still wait for, which nobody else should play. *)
 

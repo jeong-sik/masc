@@ -3,6 +3,7 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { HOLE, slotOf } from '../../built.ts'
 import type { Part } from '../../expand.ts'
+import { ended } from '../../lift/syntax.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { attributeOf, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'
@@ -111,7 +112,7 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
       lost.push({ in: `components/${name}`, what: 'srcdoc', outcome: 'dropped', say: 'The words that fill it would be read as a page, and could run in the site, so it is left out.' })
     }
     // Which attributes a part asks for is known when nothing is left in it that runs.
-    const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(stylesOf).join('\n')
+    const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(style => ended(stylesOf(style))).join('\n')
     return [name, { name, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
   }))
 

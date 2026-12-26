@@ -71,6 +71,23 @@ function nested(tokens: readonly Token[]): Term[] {
   return terms
 }
 
+/**
+ * A style sheet that another one can follow in the same file. A page ends each
+ * with its element, so one bracket too few or too many does no harm there.
+ */
+export function ended(css: string): string {
+  const open: string[] = []
+  let isEven = true
+  for (const token of tokensOf(css)) {
+    const end = closes(token)
+    if (end) open.push(end)
+    else if (token.kind === 'mark' && token.text === open.at(-1)) open.pop()
+    else if (token.text === '}' && !open.length) isEven = false
+  }
+  // A brace too many begins a rule, and an empty block ends that.
+  return isEven && !open.length ? css : `${css}${open.reverse().join('')} {}`
+}
+
 /** The terms of one value on its own. */
 export const termsOf = (value: string): Term[] => nested(tokensOf(value))
 

@@ -699,7 +699,7 @@ let test_journeys_tab_multipane_dives_safety () =
              {
                req =
                  Cmd.Post_config_patch
-                   { keeper_name = Some "nova"; ops = []; _ };
+                   { patch = { keeper_name = Some "nova"; ops = []; _ }; _ };
                _;
              } ->
              true

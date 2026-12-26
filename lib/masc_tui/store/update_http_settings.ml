@@ -84,30 +84,44 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
           ~en:"Config schema fetch" err m
       else (m, [])
 
-let config_patch ~now ~(target : Wire_config.config_target) ~dry_run ~(ops : Wire_config.patch_op list)
+let config_patch ~now ~(submission : Cmd.config_submission)
     (result : (Wire_config.patch_response, Msg.http_error) result) (m : Model.t) =
+  let { Wire_config.target; keeper_name; dry_run; ops; _ } = submission.patch in
+  (* A preview describes every edit against one file revision. A save can
+     still acknowledge a subset while more edits arrive. For creation the
+     Keeper name travels outside those edits. *)
+  let same_draft =
+    if dry_run then
+      Config_store.awaits_preview ~generation:submission.preview_generation submission.patch m.config
+    else
+      match target with
+      | Target_keeper_create -> Option.equal String.equal keeper_name (Some m.config.new_keeper_name)
+      | Target_keeper _ | Target_runtime -> true
+  in
+  let label message =
+    match target, keeper_name with
+    | Target_keeper_create, Some name -> Say.concat ~sep:" · " [ Say.literal name; message ]
+    | Target_keeper_create, None | (Target_keeper _ | Target_runtime), _ -> message
+  in
+  let matches_current = same_draft && Config_store.equal_config_target target m.config.target in
   match result with
+  | Ok _ | Error _ when dry_run && not matches_current -> m, []
   | Ok resp ->
-      let matches_current =
-        Config_store.equal_config_target target m.config.target
-      in
       let config =
-        Config_store.apply_patch_response ~target ~dry_run ~ops resp m.config
+        if same_draft then Config_store.apply_patch_response ~target ~dry_run ~ops resp m.config
+        else m.config
       in
       let next = { m with config } in
       if dry_run then
-        if matches_current then
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:"TOML 변경 미리보기 준비됨"
-                 ~en:"TOML diff preview ready")
-              next
-          , [] )
-        else (next, [])
+        ( Model.with_toast ~now ~level:Model.Toast_info
+            (label (Say.make ~ko:"TOML 변경 미리보기 준비됨" ~en:"TOML diff preview ready"))
+            next
+        , [] )
       else
         let next =
           Model.with_toast ~now ~level:Model.Toast_success
-            (Say.make ~ko:"설정이 원자적으로 저장되었습니다"
-               ~en:"Configuration saved atomically")
+            (label (Say.make ~ko:"설정이 원자적으로 저장되었습니다"
+                      ~en:"Configuration saved atomically"))
             next
         in
         let refresh_cmds =
@@ -124,18 +138,19 @@ let config_patch ~now ~(target : Wire_config.config_target) ~dry_run ~(ops : Wir
         (next, refresh_cmds)
   | Error err ->
       let config =
-        Config_store.apply_patch_error ~target ~dry_run
-          (Msg.http_error_detail err) m.config
+        if same_draft then
+          Config_store.apply_patch_error ~target ~dry_run (Msg.http_error_detail err) m.config
+        else m.config
       in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:
-            (if dry_run then Say.make ~ko:"설정 미리보기" ~en:"Config dry-run"
-            else Say.make ~ko:"설정 저장" ~en:"Config save")
+          ~context:(label
+              (if dry_run then Say.make ~ko:"설정 미리보기" ~en:"Config dry-run"
+               else Say.make ~ko:"설정 저장" ~en:"Config save"))
           err { m with config }
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
+          (label (Msg.http_error_summary err)) next
       , cmds )
 
 let skill_editor_sources ~now

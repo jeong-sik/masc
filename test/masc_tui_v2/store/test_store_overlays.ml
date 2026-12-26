@@ -962,7 +962,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     true
     (List.exists
        (function
-         | Cmd.Http_post { req = Cmd.Post_config_patch { dry_run = true; _ }; _ } ->
+         | Cmd.Http_post { req = Cmd.Post_config_patch { patch = { dry_run = true; _ }; _ }; _ } ->
              true
          | _ -> false)
        cmds_diff);

@@ -39,7 +39,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     // Following playback changes what is being inspected. An edit or a
     // question must never target a different range behind the moving view.
     const follows = playing && (range.startTick !== current.range?.startTick || range.endTick !== current.range?.endTick)
-    compose.update({ ...current, range, tick, nextBar, busy: current.busy || follows,
+    compose.update({ ...current, editRange: current.range ?? range, range, tick, nextBar, busy: current.busy || follows,
       ...(playing && { entry: null, picked: new Set() }) })
   }
   function draw(state) {

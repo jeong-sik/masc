@@ -220,8 +220,11 @@ export function compositionPanel(host, actions) {
 
   function drawForm() {
     const { selected, scale, mixed, candidates } = analysis.current
-    const { song, range, track, sections, canSetSection, busy } = state
-    formKey = JSON.stringify([song.id, track.id, range.startTick, range.endTick, selected])
+    const { song, range, editRange, track, sections, canSetSection, busy } = state
+    // The fretboard follows the sounding bar. A partly filled form still
+    // belongs to the selected passage and the harmony it started with.
+    const original = sections.filter(row => row.startTick < editRange.endTick && editRange.startTick < row.endTick)
+    formKey = JSON.stringify([song.id, track.id, editRange.startTick, editRange.endTick, original])
     if (pending !== formKey) {
       pending = undefined
       ui.tonic.value = scale?.tonic ?? ''
@@ -234,10 +237,10 @@ export function compositionPanel(host, actions) {
     ui.candidates.hidden = candidates.length < 2
     if (!ui.candidates.hidden) ui.candidates.replaceChildren(new Option('음계 후보 ' + candidates.length + '개', ''),
       ...candidates.map((item, index) => new Option(item.tonic + ' ' + item.scale, String(index))))
-    ui.passage.textContent = passage(range)
+    ui.passage.textContent = passage(pending ? editRange : range)
     const editable = !busy && canSetSection !== false
     for (const field of form.elements) field.disabled = !editable
-    ui.reset.disabled = !editable || !sections.some(s => s.startTick < range.endTick && range.startTick < s.endTick)
+    ui.reset.disabled = !editable || !original.length
   }
 
   function draw() {

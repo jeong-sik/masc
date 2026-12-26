@@ -559,8 +559,8 @@ export function mountStudio(host, bridge) {
       copyNotes()
       removeNotes()
     },
-    paste: pasteNotes,
-    repeat: repeatNotes,
+    paste: () => ui.pasteNotes.click(),
+    repeat: () => ui.repeatNotes.click(),
     key: (pitch) => {
       if (busy || !track()) return
       const at = insertionPoint()

@@ -343,6 +343,68 @@ it('reloads tuning before applying a capo when a remote save arrived with the se
   })))
 })
 
+it('keeps the unfinished chord and label for the selected bars while the fretboard follows playback', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Guitar', 60)], { ppq: 480 })
+  const sheet = { clock: null, endTick: 3840, sections: [], staves: [] }
+  const { host, field, command, heard, moveTo } = await studio({ id: 'section', title: 'Study', revision: 'r1', kind: 'midi',
+    midi, ...describePerformance({ kind: 'midi', sheet }, midi), sheet, parts: [] }, 'Guitar')
+  field('scoreView').click()
+  const tools = field('scoreTools')
+  tools.querySelector<HTMLDetailsElement>('[data-tool=jump]')!.open = true
+  tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = '1'
+  tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = '2'
+  tools.querySelector<HTMLFormElement>('[data-tool=chooseBars]')!.requestSubmit()
+  const form = host.querySelector<HTMLDetailsElement>('.ms-composition')!
+  form.open = true
+  const section = { label: '후렴', tonic: 'C', scale: 'major', chord: 'Cmaj7' }
+  for (const [name, value] of Object.entries(section)) {
+    const input = form.querySelector<HTMLInputElement | HTMLSelectElement>('[data-compose=' + name + ']')!
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const apply = form.querySelector<HTMLButtonElement>('[data-compose=apply]')!
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  moveTo(2040)
+  expect(apply.disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+  field('stop').click()
+  expect(apply.disabled).toBe(false)
+  form.querySelector('form')!.requestSubmit()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', sheet: expect.objectContaining({ sections: [{ ...section, startTick: 0, endTick: 3840 }] }),
+  })))
+})
+
+it.each(['v', 'd'])('reports a pinned string collision for the piano roll shortcut ⌘%s and keeps both notes', async key => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
+    { id: 'one', tick: 0, pitch: 60, velocity: 80, duration: 240 },
+    { id: 'two', tick: 480, pitch: 62, velocity: 80, duration: 240 },
+  ] }
+  const instrument = { tuning: [64, 59, 55, 50, 45, 40], clef: 'treble8', capo: 0, frets: 24 }
+  const staves = [{ id: part.id, instrument, positions: part.notes.map(n => ({ id: n.id, string: 2 })) }]
+  const { field, heard } = await studio({ id: 'busy', title: 'Study', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part],
+    sheet: { clock: null, endTick: 0, sections: [], staves } }, 'Guitar')
+  field('rollView').click()
+  const { roll, pointer } = notesOf(field)
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  const press = (shortcut: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key: shortcut, metaKey: true, bubbles: true, cancelable: true }))
+  if (key === 'v') {
+    press('c')
+    field('seek').value = '480'
+    field('seek').dispatchEvent(new Event('input'))
+  }
+  press(key)
+  await vi.waitFor(() => expect(field('message').textContent).toContain('2번 줄'))
+  expect(field('save').disabled).toBe(true)
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60, 62]]))
+})
+
 it('plays with Space wherever the last click was, but not from a text or a button that Tab went to', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { host, field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

@@ -154,13 +154,18 @@ let test_a_document_says_whether_its_link_is_open () =
     in
     let is label = check_place config meta label in
     let open_link yes = Some (at "document" [ "open_link", `Bool yes ]) in
+    let stored_page =
+      ("artifact", `String (String.make 64 'a')) :: List.remove_assoc "content" document
+    in
     let new_versions label expected =
-      is (label ^ ": a new version") expected publish
-        (("id", `String id) :: ("expected_revision", `Int 1) :: document);
+      let revises = [ "id", `String id; "expected_revision", `Int 1 ] in
+      is (label ^ ": a new version") expected publish (revises @ document);
+      is (label ^ ": a stored page as a new version") expected publish (revises @ stored_page);
       is (label ^ ": a draft made public") expected draft
         [ "action", `String "publish"; "target", target; "draft_revision", `Int 1 ]
     in
     is "a new document" (open_link false) publish document;
+    is "a stored page as a new document" (open_link false) publish stored_page;
     new_versions "a document nobody shared" (open_link false);
     check bool "it is shared now" true
       (Published_artifact_store.set_shared ~base_path ~id ~shared:true |> stored);

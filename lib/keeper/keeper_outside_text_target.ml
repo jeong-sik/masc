@@ -61,11 +61,15 @@ let place_in_input ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~contin
   match Effect.place descriptor args with
   | None -> Keeper_call_destination.nowhere
   | Some Effect.Document ->
-    (match Published_artifact.request_of_json args with
-     | Ok { Published_artifact.update = Create; _ } -> document None
-     | Ok { Published_artifact.update = Revise { id; expected_revision = (_ : int) }; _ } ->
-       document (Some id)
-     | Error (_ : string) -> Keeper_call_destination.nowhere)
+    (* The text may be a stored file, which only the publication reads. *)
+    (match args with
+     | `Assoc fields ->
+       (match Published_artifact.update_of_fields fields with
+        | Ok Create -> document None
+        | Ok (Revise { id; expected_revision = (_ : int) }) -> document (Some id)
+        | Error (_ : string) -> Keeper_call_destination.nowhere)
+     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+       Keeper_call_destination.nowhere)
   | Some Effect.Draft ->
     (match Keeper_artifact_draft.published_document args with
      | Some _ as id -> document id

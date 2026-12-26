@@ -94,6 +94,14 @@ let positive name fields =
   | Some (`Int n) when n > 0 -> Ok n
   | _ -> Error (name ^ " must be a positive integer")
 
+let update_of_fields fields =
+  match List.assoc_opt "id" fields, List.assoc_opt "expected_revision" fields with
+  | None, None -> Ok Create
+  | Some (`String id), Some _ when valid_id id ->
+    let* expected_revision = positive "expected_revision" fields in
+    Ok (Revise { id; expected_revision })
+  | _ -> Error "updates require a valid id and expected_revision together"
+
 let request_of_json json =
   let* fields = fields
     ["id"; "expected_revision"; "title"; "summary"; "format"; "content";
@@ -104,12 +112,7 @@ let request_of_json json =
   let* format = format_of_json (Option.value ~default:`Null (List.assoc_opt "format" fields)) in
   let* task_id = link_update "task_id" fields in
   let* goal_id = link_update "goal_id" fields in
-  let* update = match List.assoc_opt "id" fields, List.assoc_opt "expected_revision" fields with
-    | None, None -> Ok Create
-    | Some (`String id), Some _ when valid_id id ->
-      let* expected_revision = positive "expected_revision" fields in
-      Ok (Revise { id; expected_revision })
-    | _ -> Error "updates require a valid id and expected_revision together" in
+  let* update = update_of_fields fields in
   Ok { update; title; summary; format; content; task_id; goal_id }
 
 let revision_fields (r : revision) =

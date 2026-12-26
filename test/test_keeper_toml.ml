@@ -763,8 +763,6 @@ names = ["a", "b"]
     | Ok doc -> doc
     | Error e -> fail e
   in
-  check (list string) "inline table produces no unknown keys" []
-    (KTP.detect_unknown_keeper_toml_keys inline_doc);
   let inline_defaults =
     match KTP.profile_defaults_of_toml inline_doc with
     | Ok defaults -> defaults
@@ -788,9 +786,11 @@ names = ["a", "b"]
     | Ok doc -> doc
     | Error e -> fail e
   in
-  check (list string) "unknown key inside inline table is surfaced"
-    [ "keeper.tools.nativ" ]
-    (KTP.detect_unknown_keeper_toml_keys typo_doc);
+  (match KTP.profile_defaults_of_toml typo_doc with
+   | Ok _ -> fail "an unknown key inside an inline table was accepted"
+   | Error detail ->
+     check bool "the refusal names the key inside the inline table" true
+       (String_util.contains_substring detail "keeper.tools.nativ"));
   let wrong_type_doc =
     match TL.parse_toml "[keeper]\ntools = { native = 42 }\n" with
     | Ok doc -> doc
@@ -1528,86 +1528,24 @@ let test_profile_defaults_materializable_for_name_uses_base_path () =
 (* Unknown-key detection                                             *)
 (* ================================================================ *)
 
-let test_detect_unknown_keys_empty_when_all_canonical () =
-  let input = {|
-[keeper]
-mention_targets = ["a", "b"]
-activation_mode = "manual"
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    let unknown = KTP.detect_unknown_keeper_toml_keys doc in
-    check (list string) "no unknown keys" [] unknown
-
-let test_detect_unknown_keys_flags_provider_health_table () =
-  let input = {|
-[keeper]
-mention_targets = ["a"]
-
-[provider_health]
-ttfrc_degraded_ms = 5000.0
-timeout_count_5m_unhealthy = 3
-|} in
-  match TL.parse_toml input with
-  | Error e -> fail e
-  | Ok doc ->
-    let unknown = KTP.detect_unknown_keeper_toml_keys doc in
-    check (list string) "provider health table is not keeper config"
-      [ "provider_health.timeout_count_5m_unhealthy"
-      ; "provider_health.ttfrc_degraded_ms"
-      ]
-      (List.sort String.compare unknown)
-
 let test_load_keeper_toml_rejects_unknown_keys () =
-  let tmp = Filename.temp_file "keeper_unknown" ".toml" in
-  write_file tmp "[keeper]\ntypo_field = 42\n";
-  match KTP.load_keeper_toml tmp with
-  | Ok _ ->
-    Sys.remove tmp;
-    fail "unknown Keeper TOML key must fail closed"
-  | Error error ->
-    Sys.remove tmp;
-    check bool "profile error" true (error.kind = KTP.Profile_error);
-    check bool "generic unknown-key error" true
-      (String_util.contains_substring error.detail "unknown keeper TOML keys");
-    check bool "unknown key retained" true
-      (String_util.contains_substring error.detail "keeper.typo_field")
+  with_temp_dir "keeper-unknown-key" @@ fun dir ->
+  let path = Filename.concat dir "alpha.toml" in
+  List.iter
+    (fun (input, key) ->
+       write_file path input;
+       match KTP.load_keeper_toml path with
+       | Ok _ -> failf "%s was accepted" key
+       | Error error ->
+         check bool "profile error" true (error.kind = KTP.Profile_error);
+         check bool ("the refusal names " ^ key) true
+           (String_util.contains_substring error.detail key))
+    [ "[keeper]\ntypo_field = 42\n", "keeper.typo_field"
+    ; ( "[keeper]\n[provider_health]\nttfrc_degraded_ms = 5000.0\n"
+      , "provider_health.ttfrc_degraded_ms" )
+    ]
 
-let test_keeper_toml_unknown_keys_in_dir_reports_files () =
-  with_temp_dir "keeper-unknown-dir" @@ fun dir ->
-  write_file (Filename.concat dir "alpha.toml")
-    {|
-[keeper]
-name = "alpha"
-typo_field = "unexpected"
-|};
-  write_file (Filename.concat dir "beta.toml")
-    {|
-[keeper]
-name = "beta"
-|};
-  write_file (Filename.concat dir "bad.toml")
-    {|
-[keeper
-name = "bad"
-|};
-  let rows = KTP.keeper_toml_unknown_keys_in_dir dir in
-  match rows with
-  | [ row ] ->
-    check string "keeper name" "alpha" row.KTP.keeper_name;
-    check string "path"
-      (Filename.concat dir "alpha.toml")
-      row.KTP.path;
-    check (list string) "unknown keys"
-      [ "keeper.typo_field" ]
-      row.KTP.unknown_keys
-  | _ ->
-    fail
-      (Printf.sprintf "expected one unknown-key row, got %d"
-         (List.length rows))
-
-let test_health_json_surfaces_keeper_toml_unknown_keys () =
+let test_health_json_reports_an_unknown_key_once () =
   with_config_dir @@ fun config_dir ->
   let keepers_dir = Filename.concat config_dir "keepers" in
   mkdir_p keepers_dir;
@@ -1635,8 +1573,6 @@ typo_field = "unexpected"
     (match listener |> member "active_connections" with
     | `Int _ -> true
     | _ -> false);
-  check int "unknown key count" 1
-    (json |> member "keeper_config_unknown_key_count" |> to_int);
   check string "schema status" "blocked"
     (json |> member "keeper_config_schema_status" |> to_string);
   check bool "schema blocks" true
@@ -1645,23 +1581,13 @@ typo_field = "unexpected"
     (json |> member "keeper_config_schema_terminal_reason" |> to_string);
   check bool "operator action required" true
     (json |> member "keeper_config_operator_action_required" |> to_bool);
-  let rows = json |> member "keeper_config_unknown_keys" |> to_list in
-  (match rows with
-   | [ row ] ->
-     check string "keeper" "alpha" (row |> member "keeper" |> to_string);
-     check string "terminal reason" "config_unknown_keys"
-       (row |> member "terminal_reason" |> to_string);
-     check string "severity" "error" (row |> member "severity" |> to_string);
-     check string "row next action" "remove_unknown_keeper_toml_keys"
-       (row |> member "next_action" |> to_string);
-     check (list string) "unknown keys"
-       [ "keeper.typo_field" ]
-       (row |> member "unknown_keys" |> to_list |> List.map to_string)
-   | _ ->
-     fail
-       (Printf.sprintf "expected one health unknown-key row, got %d"
-          (List.length rows)));
-  ()
+  match json |> member "keeper_config_errors" |> to_list with
+  | [ row ] ->
+    check string "keeper" "alpha" (row |> member "keeper" |> to_string);
+    check bool "the row names the key" true
+      (String_util.contains_substring (row |> member "detail" |> to_string)
+         "keeper.typo_field")
+  | rows -> failf "expected one config error row, got %d" (List.length rows)
 
 let test_health_json_surfaces_typed_keeper_config_error () =
   with_config_dir @@ fun config_dir ->
@@ -2539,16 +2465,10 @@ let () =
         ] );
       ( "unknown_keys",
         [
-          test_case "empty when all canonical" `Quick
-            test_detect_unknown_keys_empty_when_all_canonical;
-          test_case "flags provider_health table as unknown" `Quick
-            test_detect_unknown_keys_flags_provider_health_table;
           test_case "load_keeper_toml rejects unknown keys" `Quick
             test_load_keeper_toml_rejects_unknown_keys;
-          test_case "unknown-key scanner reports files" `Quick
-            test_keeper_toml_unknown_keys_in_dir_reports_files;
-          test_case "health JSON surfaces unknown keys" `Quick
-            test_health_json_surfaces_keeper_toml_unknown_keys;
+          test_case "health JSON reports an unknown key once" `Quick
+            test_health_json_reports_an_unknown_key_once;
           test_case "health JSON surfaces typed config errors" `Quick
             test_health_json_surfaces_typed_keeper_config_error;
           test_case "health JSON build exposes runtime binary identity" `Quick

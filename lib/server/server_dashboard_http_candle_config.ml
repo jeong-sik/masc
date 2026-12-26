@@ -885,7 +885,7 @@ let validate_boot_fields ~target ~ops ~keeper_name
     |> Result.map_error (fun message -> None, message)
 ;;
 
-let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
+let validate_patched_toml ~target ~after_text ~target_path
     ~config ~config_root ~stores_group ~ops =
   let reject message = Error (None, message) in
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
@@ -924,96 +924,27 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                | Ok () -> Ok []
                | Error msg -> reject ("runtime validation failed: " ^ msg))))
      | Target_keeper _ | Target_keeper_create ->
-       (match Keeper_toml_loader.parse_toml after_text with
-        | Error msg -> reject ("keeper TOML parse failed: " ^ msg)
-        | Ok doc ->
-          let unknown = Keeper_types_profile.detect_unknown_keeper_toml_keys doc in
-          if unknown <> []
-          then
-            reject
-              ("unknown keeper TOML keys: " ^ String.concat ", " unknown)
-          else (
-            (* Verify keeper.name matches target filename and passes validate_name *)
-            let name_check =
-              match List.assoc_opt "keeper.name" doc, expected_keeper_name with
-              | Some (Keeper_toml_loader.Toml_string actual_name), Some expected ->
-                let trimmed = String.trim actual_name in
-                if not (Keeper_config.validate_name trimmed)
-                then Error (Printf.sprintf "invalid keeper.name %S" actual_name)
-                else if not (String.equal trimmed expected)
-                then
-                  Error
-                    (Printf.sprintf
-                       "keeper.name %S must match target keeper %S"
-                       trimmed
-                       expected)
-                else Ok trimmed
-              | Some (Keeper_toml_loader.Toml_string actual_name), None ->
-                let trimmed = String.trim actual_name in
-                if Keeper_config.validate_name trimmed
-                then Ok trimmed
-                else Error (Printf.sprintf "invalid keeper.name %S" actual_name)
-              | ( Some
-                    ( Keeper_toml_loader.Toml_int _
-                    | Keeper_toml_loader.Toml_float _
-                    | Keeper_toml_loader.Toml_bool _
-                    | Keeper_toml_loader.Toml_string_array _
-                    | Keeper_toml_loader.Toml_array _
-                    | Keeper_toml_loader.Toml_table _
-                    | Keeper_toml_loader.Toml_inline_table _
-                    | Keeper_toml_loader.Toml_table_array _
-                    | Keeper_toml_loader.Toml_offset_datetime _
-                    | Keeper_toml_loader.Toml_local_datetime _
-                    | Keeper_toml_loader.Toml_local_date _
-                    | Keeper_toml_loader.Toml_local_time _ )
-                , _ ) -> Error "keeper.name must be a string"
-              | None, Some expected ->
-                Error
-                  (Printf.sprintf
-                     "keeper.name is required and must equal %S"
-                     expected)
-              | None, None -> Error "keeper.name is required"
-            in
-            match name_check with
-            | Error msg -> reject msg
-            | Ok keeper_name ->
-              (match Keeper_types_profile.profile_defaults_of_toml doc with
-               | Error msg -> reject ("keeper profile validation failed: " ^ msg)
-               | Ok defaults ->
-                 let open Result.Syntax in
-                 let* () = validate_boot_fields ~target ~ops ~keeper_name defaults in
-                 (* A [keeper.group] this patch stores has to name a group
-                    file that exists and reads, like one stored by any other
-                    Keeper write. *)
-                 let group_check =
-                   if not stores_group then
-                     Ok ()
-                   else
-                     match defaults.group with
-                     | None -> Ok ()
-                     | Some group -> (
-                         match
-                           Keeper_group_config.resolve_stored_group ~config_root group
-                         with
-                         | Ok _ -> Ok ()
-                         | Error error ->
-                             Error
-                               ( "keeper.group: "
-                               ^ Keeper_group_config.stored_group_error_to_string
-                                   error ))
-                 in
-                 (match group_check with
-                  | Error msg -> reject msg
-                  | Ok () ->
-                    let unknown_deny =
-                      Keeper_types_profile.unknown_deny_tools defaults.tool_deny
-                    in
-                    if unknown_deny <> []
-                    then
-                      reject
-                        ("unknown keeper.tools.deny tools: "
-                         ^ String.concat ", " unknown_deny)
-                    else Ok [])))))
+       let open Result.Syntax in
+       let* defaults =
+         Keeper_types_profile.declared_profile_of_content ~path:target_path after_text
+         |> Result.map_error (fun (error : Keeper_types_profile.keeper_toml_load_error) ->
+           None, error.detail)
+       in
+       let* () =
+         validate_boot_fields ~target ~ops
+           ~keeper_name:(Keeper_types_profile_toml.keeper_toml_stem target_path)
+           defaults
+       in
+       (* A [keeper.group] this patch stores has to name a group file that
+          exists and reads, like one stored by any other Keeper write. *)
+       (match defaults.group with
+        | Some group when stores_group ->
+          Keeper_group_config.resolve_stored_group ~config_root group
+          |> Result.map (fun _ -> [])
+          |> Result.map_error (fun error ->
+            ( None
+            , "keeper.group: " ^ Keeper_group_config.stored_group_error_to_string error ))
+        | Some _ | None -> Ok []))
 ;;
 
 let max_retained_config_snapshots = 32
@@ -1382,7 +1313,6 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                    else
                      validate_patched_toml
                        ~target
-                       ~expected_keeper_name
                        ~after_text
                        ~target_path
                        ~config

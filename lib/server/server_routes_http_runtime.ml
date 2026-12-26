@@ -329,28 +329,14 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
     | Ok errors -> errors, None
     | Error error -> [], Some error
   in
-  let keeper_config_unknown_keys =
-    match keeper_config_probe_error with
-    | Some _ -> []
-    | None -> Keeper_types_profile.keeper_toml_unknown_keys ()
-  in
-  let keeper_config_unknown_key_count =
-    List.fold_left
-      (fun acc (entry : Keeper_types_profile.keeper_toml_unknown_keys) ->
-        acc + List.length entry.unknown_keys)
-      0
-      keeper_config_unknown_keys
-  in
   let keeper_config_error_count = List.length keeper_config_errors in
   let keeper_config_schema_blocking =
     keeper_config_error_count > 0
     || Option.is_some keeper_config_probe_error
-    || keeper_config_unknown_key_count > 0
   in
   let keeper_config_schema_terminal_reason =
     if keeper_config_error_count > 0 then "config_invalid"
     else if Option.is_some keeper_config_probe_error then "config_probe_failed"
-    else if keeper_config_unknown_key_count > 0 then "config_unknown_keys"
     else "none"
   in
   let key_paused_keepers = "paused_keepers" in
@@ -596,12 +582,6 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
       Json_encode.option
         Keeper_types_profile.keeper_config_probe_error_to_json
         keeper_config_probe_error );
-    ( "keeper_config_unknown_key_count",
-      `Int keeper_config_unknown_key_count );
-    ( "keeper_config_unknown_keys",
-      `List
-        (List.map Keeper_types_profile.keeper_toml_unknown_keys_to_json
-           keeper_config_unknown_keys) );
     ( "keeper_config_schema_status",
       `String (if keeper_config_schema_blocking then "blocked" else "ok") );
     ( "keeper_config_schema_blocking",

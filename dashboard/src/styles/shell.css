@@ -2373,6 +2373,21 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   .ap-topbar {
     padding: 0 var(--sp-2);
     gap: var(--sp-2);
+    height: auto;
+    min-height: var(--topbar-h);
+  }
+  /* Keep the account, theme and command buttons reachable when two alerts
+     share the bar. The alerts can use another line at their natural width. */
+  .ap-topbar-left {
+    flex: none;
+  }
+  .ap-topbar-right {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .ap-topbar-right .ap-prov-wrap {
+    flex: none;
   }
   .ap-switcher-trigger {
     max-width: 148px;

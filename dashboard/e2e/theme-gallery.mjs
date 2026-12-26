@@ -7,6 +7,7 @@ import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 
@@ -37,6 +38,37 @@ async function checkWindowReturn(page) {
   await page.locator('.ap-shell[data-window-focused="true"]').waitFor()
   assert(await art.evaluate(el => el.getAnimations().every(animation => animation.playState !== 'running')),
     'Returning to the window must leave the illustration in place')
+}
+
+async function checkNarrowBar(page) {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.route(url => url.pathname === '/health/ready', route =>
+    route.fulfill({ json: { ready: true, phase: 'degraded' } }))
+  await page.route(url => url.pathname === '/graphql', route => {
+    const request = route.request()
+    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'ShellStateHostDiskQuery') {
+      return route.fallback()
+    }
+    return route.fulfill({ json: { data: { hostDisk: {
+      status: 'CRITICAL', healthStatus: 'CRITICAL_SPACE', exhaustionTotal: 0,
+      filesystem: { __typename: 'DashboardShellDiskFilesystemMeasured', capacityPercent: 99 },
+    } } } })
+  })
+  await page.reload()
+  await page.getByTestId('server-boot-pill').waitFor()
+  await page.getByTestId('topbar-disk-pressure-pill').waitFor()
+  await capture(page, 'phone-alerts')
+  for (const selector of ['.ap-switcher-trigger', '.dl-trigger', '[data-testid=cmdk-trigger]', '[data-disk-level]', '[data-boot]']) {
+    const reachable = await page.locator('.ap-topbar ' + selector).evaluate(el => {
+      const r = el.getBoundingClientRect()
+      const centre = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return r.left >= 0 && r.right <= innerWidth && el.contains(centre)
+    })
+    assert(reachable, 'Clipped or covered header control ' + selector)
+  }
+  await page.locator('.dl-trigger').tap()
+  await page.locator('.dl-gallery [data-theme-option=machine]').tap()
+  assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
 async function inspect(page, mobile) {
@@ -191,6 +223,7 @@ async function scenario(origin, mobile) {
     assert.equal((await inspect(page, mobile)).background, original.background)
     await visit(ROUTE.lanes, '[data-testid=lanes-filter-input]')
     await capture(page, size + '-default')
+    if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()

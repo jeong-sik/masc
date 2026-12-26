@@ -27,6 +27,11 @@ const patchbay = {
 function query(url, init) {
   const data = fields => Response.json({ data: fields })
   switch (graphqlOperation(url, init)) {
+    case 'ShellStateHostDiskQuery':
+      return data({ hostDisk: {
+        status: 'OK', healthStatus: 'HEALTHY', exhaustionTotal: 0,
+        filesystem: { __typename: 'DashboardShellDiskFilesystemMeasured', capacityPercent: 40 },
+      } })
     case 'modelsScreenQuery':
       return data({ modelSettings: makeExample() })
     case 'WorkflowsTabQuery':

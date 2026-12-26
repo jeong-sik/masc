@@ -66,6 +66,20 @@ describe('what a turn is doing, in one line', () => {
     expect(turnDoing(preview('tool', null))).toMatchObject({ sinceUnix: null, tone: 'info' })
   })
 
+  it('keeps only the current failure through a retry on the same turn', () => {
+    const failed = { ...preview('failed', []), last_failure: 'earlier attempt' }
+    expect(turnDoing(failed).fault).toEqual({ kind: 'attempt', detail: failed.last_failure })
+    expect(turnDoing({ ...failed, last_failure: null }).fault).toEqual({ kind: 'attempt', detail: null })
+    const retry = { ...failed, activity: 'preparing' as const }
+    for (const state of ['active', 'prepared'] as const) {
+      expect(turnDoing({ ...retry, preparation: step(state, 'failed') }).fault).toBeNull()
+    }
+    for (const state of ['rejected', 'raised', 'cancelled'] as const) {
+      expect(turnDoing({ ...retry, preparation: step(state) }).fault).toEqual({ kind: 'preparation' })
+    }
+    expect(turnDoing({ ...failed, activity: 'streaming' }).fault).toBeNull()
+  })
+
   it('ignores open work for a failed attempt or a turn that still prepares', () => {
     expect(turnDoing(preview('failed', [tool('Execute', 'executing')]))).toMatchObject({ sinceUnix: null, tone: 'bad' })
     expect(turnDoing(preview('preparing', [tool('Execute', 'executing')]))).toMatchObject({ sinceUnix: null, tone: 'info' })

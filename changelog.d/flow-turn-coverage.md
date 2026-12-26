@@ -1,3 +1,4 @@
 ### Fixed
 
-- The list, cards and flow pictures now share one turn observation. They clear a previous turn when the read becomes unavailable and mark incomplete running totals even when an idle Keeper is visible.
+- 목록·카드·그림에서 읽을 수 없는 턴의 이전 발화와 진행 시간이 사라집니다. 실행 인원을 일부만 확인한 경우 하한 또는 미확인으로 표시합니다.
+- 재시도를 준비하다 중단됐을 때 이전 시도의 오류를 현재 원인으로 보여 주지 않습니다.

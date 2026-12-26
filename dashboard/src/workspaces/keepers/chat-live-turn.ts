@@ -112,7 +112,7 @@ export function describeLiveTurn(
   // turn that stopped short. One a later attempt has left behind is not what
   // happens now: its cause is the provider's, shown with the provider, and
   // the card names the model the attempt in view calls instead.
-  const lastFailure = preview?.activity === 'failed' ? preview.last_failure ?? null : null
+  const lastFailure = doing?.fault?.kind === 'attempt' ? doing.fault.detail : null
   const failure = lastFailure !== null ? `${activity.label} · ${lastFailure}` : null
   const cardDoing = preview && openWork !== null && failure === null ? turnDoingBesideRows(preview) : null
 

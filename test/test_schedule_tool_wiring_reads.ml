@@ -295,50 +295,67 @@ let test_an_administrator_finds_the_schedule_of_an_unregistered_keeper () =
   check (pair (list string) bool) "a member" ([], false) (lists_and_gets member)
 ;;
 
-(* A lane action wakes no Keeper. Who reads it is who reads the Keeper its
-   installation belongs to, which the installation's own record names. *)
-let test_a_lane_action_is_for_who_reads_its_installations_keeper () =
+let test_lane_schedules_follow_installation_visibility () =
   with_config
   @@ fun config ->
   with_two_readers config
   @@ fun ~member ~admin ->
-  let instance_id = "private-instance" and installation_id = "private-installation" in
-  (match
-     Lane_addon_store.save_binding (Lane_addon_store.of_config config) ~instance_id
-       (`Assoc
-         [ "instance_id", `String instance_id
-         ; ( "configuration"
-           , `Assoc
-               [ "id", `String installation_id
-               ; "source_path", `String "private.toml"
-               ; "revision", `String "1"
-               ] )
-         ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String "personal" ]
-         ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
-         ])
-   with
-   | Ok () -> ()
-   | Error detail -> fail detail);
-  ignore
-    (create_service_exn config ~schedule_id:"sched-lane" ~due_at:future_due_at
-       ~payload:
-         (`Assoc
-           [ "kind", `String Schedule_supported_kinds.lane_act
-           ; ( "body"
-             , `Assoc
-                 [ "installation_id", `String installation_id
-                 ; "action", `Assoc [ "kind", `String "compose" ]
-                 ] )
-           ])
-       ()
-     : Schedule_domain.schedule_request);
-  let listed keeper_caller =
-    listed_ids
-      (dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
-         (`Assoc [ "owner", `String "all" ]))
+  let store = Lane_addon_store.of_config config in
+  let schedule installation_id visibility =
+    let instance_id = installation_id ^ "-instance" in
+    let binding =
+      `Assoc
+        [ "instance_id", `String instance_id
+        ; "observation_seq", `Int 0
+        ; ( "configuration"
+          , Lane_addon_retained_binding.configuration_owner_json
+              { id = installation_id; source_path = installation_id ^ ".toml"; revision = "1" } )
+        ; "visibility", Lane_addon_visibility.visibility_to_json visibility
+        ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
+        ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
+        ; "execution_authority", `Null
+        ; "resource", `Null
+        ]
+    in
+    (match Lane_addon_retained_binding.check_retained_binding binding with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    (match Lane_addon_store.save_binding store ~instance_id binding with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    let body =
+      `Assoc
+        [ "installation_id", `String installation_id
+        ; "action", `Assoc [ "kind", `String "compose" ]
+        ]
+    in
+    ignore
+      (create_service_exn config ~schedule_id:("sched-" ^ installation_id) ~due_at:future_due_at
+         ~payload:(`Assoc [ "kind", `String Schedule_supported_kinds.lane_act; "body", body ])
+         ()
+       : Schedule_domain.schedule_request)
   in
-  check (list string) "the owner of that Keeper" [ "sched-lane" ] (listed member);
-  check (list string) "an administrator" [] (listed admin)
+  schedule "personal" (Lane_addon_visibility.Keeper_only "personal");
+  schedule "operator" Lane_addon_visibility.Operator_only;
+  schedule "shared" Lane_addon_visibility.Shared;
+  let check_reads keeper_caller expected =
+    let listed =
+      dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+        (`Assoc [ "owner", `String "all" ])
+    in
+    check (list string) "visible schedules" expected (listed_ids listed);
+    List.iter
+      (fun schedule_id ->
+        let result =
+          dispatch_exn ~keeper_caller config Tool_schemas_schedule.Get_request
+            (`Assoc [ "schedule_id", `String schedule_id ])
+        in
+        check bool schedule_id (List.mem schedule_id expected) (Tool_result.is_success result))
+      [ "sched-operator"; "sched-personal"; "sched-shared" ]
+  in
+  check_reads member [ "sched-personal"; "sched-shared" ];
+  check_reads admin [ "sched-operator"; "sched-shared" ];
+  check_reads Keeper_access.Operator_keeper_turn [ "sched-shared" ]
 ;;
 
 (* An MCP caller that gave no name has only a name the endpoint minted for
@@ -932,6 +949,31 @@ let test_status_active_lists_every_status_that_is_not_terminal () =
           ]))
 ;;
 
+let test_notes_check_readers_before_the_definition () =
+  with_config @@ fun config ->
+  with_two_readers config @@ fun ~member ~admin ->
+  let schedule_id = "personal-with-notes" in
+  store_keeper_wakes config [ schedule_id, "personal", "wake" ];
+  let current = (stored_schedule config schedule_id).schedule_instance_id in
+  let read keeper_caller expected =
+    dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_notes
+      (`Assoc
+        [ "schedule_id", `String schedule_id
+        ; "expected_schedule_instance_id", `String expected
+        ])
+  in
+  let previous = "previous" in
+  check bool "the owner can read the observed definition" true
+    (Tool_result.is_success (read member current));
+  check bool "the owner must refresh a stale definition" true
+    (Tool_result.failure_class (read member previous) = Some Tool_result.Workflow_rejection);
+  List.iter
+    (fun expected ->
+      check bool "a non-reader cannot distinguish the two definitions" true
+        (Tool_result.failure_class (read admin expected) = Some Tool_result.Policy_rejection))
+    [ current; previous ]
+;;
+
 let test_notes_match_the_requested_definition () =
   with_config @@ fun config ->
   let schedule_id = "observed-definition" in
@@ -1315,6 +1357,8 @@ let suites =
             test_note_pages_keep_older_history_when_new_notes_arrive
       ; test_case "a note request can pin the definition it observed" `Quick
             test_notes_match_the_requested_definition
+      ; test_case "note reads check permissions before matching a definition" `Quick
+            test_notes_check_readers_before_the_definition
       ; test_case "note filter returns matching notes and pages over them" `Quick
             test_note_filter_returns_matching_notes_and_pages_over_them
       ; test_case "note page follows the result ceiling" `Quick
@@ -1335,8 +1379,8 @@ let suites =
             test_list_pages_hold_the_rows_the_caller_may_read
       ; test_case "an administrator finds the schedule of an unregistered Keeper" `Quick
             test_an_administrator_finds_the_schedule_of_an_unregistered_keeper
-      ; test_case "a lane action is for who reads its installation's Keeper" `Quick
-            test_a_lane_action_is_for_who_reads_its_installations_keeper
+      ; test_case "lane schedules follow installation visibility on list and get" `Quick
+            test_lane_schedules_follow_installation_visibility
       ; test_case "an unnamed caller names the actor itself" `Quick
             test_an_unnamed_caller_names_the_actor_itself
       ; test_case "the recorded actor is the caller, not an argument" `Quick

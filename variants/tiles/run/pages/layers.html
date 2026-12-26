@@ -1,0 +1,34 @@
+<style>
+  body { margin: 0; background: linear-gradient(#f6efe2, #d9c7a6 60%, #34506b); color: #22303c; font: 17px/1.6 "Noto Sans KR", sans-serif; }
+  header { position: sticky; top: 0; padding: 14px 20px; background: rgb(255 255 255 / .55); backdrop-filter: blur(10px); }
+  main { padding: 24px 20px 120px; display: grid; gap: 28px; }
+  .card { padding: 22px; background: #fff; transform: perspective(600px) rotateY(18deg); }
+  .turned { padding: 18px; background: #de3e2d; color: #fff; will-change: transform; rotate: -2deg; }
+  .blend { padding: 22px; background: linear-gradient(90deg, #ffcf6b, #ff8a4c); isolation: isolate; }
+  .blend b { mix-blend-mode: multiply; color: #7a1f3d; font-size: 30px; }
+  .list { height: 130px; overflow: auto; background: #fff; scroll-snap-type: y mandatory; }
+  .list p { margin: 0; padding: 12px 18px; border-bottom: 1px solid #d8d2c4; scroll-snap-align: start; }
+  .glow { padding: 18px; background: #ffffff; filter: drop-shadow(0 6px 10px rgb(0 0 0 / .35)); }
+  .faded { padding: 18px; background: #22303c; color: #fff; -webkit-mask-image: linear-gradient(90deg, #000 60%, transparent); mask-image: linear-gradient(90deg, #000 60%, transparent); }
+  .round { width: 150px; height: 150px; display: grid; place-items: center; background: #34506b; color: #fff; clip-path: circle(50%); }
+  @keyframes pulse { 50% { scale: 1.06; opacity: .8 } }
+  .pulse { padding: 18px; background: #ffe9c9; animation: pulse 2s ease-in-out infinite; }
+  iframe { width: 100%; height: 90px; border: 0; background: #fff; }
+  .far { margin-top: 900px; padding: 24px; background: #7a1f3d; color: #fff; will-change: transform, opacity; }
+  footer { position: fixed; bottom: 0; left: 0; right: 0; padding: 12px 20px; background: #22303c; color: #fff; opacity: .92; }
+</style>
+<header>부두 앞 우체국</header>
+<main>
+  <p>편지는 아침 배를 타고 섬으로 갑니다.</p>
+  <div class="card">기울어진 카드에 적은 글</div>
+  <div class="turned">살짝 돌린 쪽지</div>
+  <div class="blend"><b>겹쳐 찍은 도장</b></div>
+  <div class="list"><p>첫째 칸 우표</p><p>둘째 칸 봉투</p><p>셋째 칸 엽서</p><p>넷째 칸 소포</p><p>다섯째 칸 노끈</p></div>
+  <div class="glow">그림자가 진 상자</div>
+  <div class="faded">오른쪽으로 흐려지는 줄에 적은 안내</div>
+  <div class="round">둥근 소인</div>
+  <div class="pulse">숨 쉬는 듯한 단추</div>
+  <iframe srcdoc="&lt;p style='font:16px sans-serif;margin:16px'&gt;안쪽 쪽에 적은 글&lt;/p&gt;"></iframe>
+  <div class="far">가장 아래 상자에 적은 글</div>
+</main>
+<footer>저녁 여섯 시에 닫습니다</footer>

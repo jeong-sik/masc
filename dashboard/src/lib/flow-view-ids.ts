@@ -2,6 +2,6 @@
 export const FLOW_VIEW_IDS = [
   'glass', 'cult', 'btop', 'machine', 'ink',
   'news', 'metro', 'stitch', 'najeon', 'city', 'samguk',
-  'quiet',
+  'quiet', 'dusk',
 ] as const
 export type LookId = typeof FLOW_VIEW_IDS[number]

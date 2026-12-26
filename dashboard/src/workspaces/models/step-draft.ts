@@ -17,7 +17,7 @@ import {
   type StepUse,
 } from './model-types'
 import { callersOf, callerSpot, type Part } from './parts'
-import { modelManner, NO_EFFORT, THINKING_ON } from './words'
+import { modelManner, NO_EFFORT, THINKING_ON, tokenWords } from './words'
 
 /** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
 export const ALL_EFFORTS: readonly string[] = serverContract.efforts
@@ -185,6 +185,18 @@ export function saidOf({ described }: StepDraft): Said | null {
 
 /** Whether something of the model has to be said before the draft can be saved. */
 export const isUnfinished = (draft: StepDraft): boolean => draft.described !== null && saidOf(draft) === null
+
+/** Adds what a person wrote down of the models: once for each, as only the first draft of a model describes it. */
+export function withSizes(says: BilingualCopy, drafts: readonly StepDraft[]): BilingualCopy {
+  const sizes = drafts.flatMap((draft, index) => {
+    const said = drafts.findIndex(callsOf(draft)) === index ? saidOf(draft) : null
+    return said ? [{ model: draft.model, size: tokenWords(said.window) }] : []
+  })
+  return {
+    ko: [says.ko, ...sizes.map(({ model, size }) => `${model} 모델의 컨텍스트 크기는 ${size}입니다.`)].join(' '),
+    en: [says.en, ...sizes.map(({ model, size }) => `The context size of ${model} is ${size}.`)].join(' '),
+  }
+}
 
 /** The models that saving the drafts can describe: what the person says of one, or the efforts that go with the first one chosen. */
 export const offersSaid = (drafts: readonly StepDraft[]): readonly Part[] =>

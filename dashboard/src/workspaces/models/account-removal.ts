@@ -64,6 +64,7 @@ export function AccountRemoval({ service, account, onClose }: AccountRemovalProp
         <p>${title}</p>
         <${LostSteps} places=${places} bare=${bare} />
         ${called !== null && html`<p className="mdl-hint">${called}</p>`}
+        ${stays && html`<p className="mdl-hint">${resolveCopy(stays.before)}</p>`}
         <p className="mdl-hint">${say('되돌릴 수 없습니다. 다시 쓰려면 새로 연결하세요.', 'This cannot be undone. To use it again, connect it again.')}</p>
       </div>
       <div className="mdl-note-acts">

@@ -223,11 +223,32 @@ export const unfitServices = (services: readonly ModelService[], listings: Listi
     return offer !== undefined && !serves(offer, uses) && partlyFit(service, listings, model, uses) === null
   })
 
-/** The models that match, and at the end the typed text itself through each service that does not list it: it may still take it. */
-export function groupsFor(settings: ModelSettings, now: number, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
+/** What stands before the first dash of a name. The models of one maker mostly share it. */
+const family = (model: string): string | undefined => model.split('-', 1)[0]
+
+function hasKinOf({ offers, accounts }: ModelService, listings: Listings, model: string): boolean {
+  const heard = accounts.flatMap(({ name }) => {
+    const listing = listings.get(name)
+    return listing?.kind === 'listed' ? listing.models.map((listed) => listed.model) : []
+  })
+  return [...offers.map((offer) => offer.model), ...heard].some((name) => family(name) === family(model))
+}
+
+/**
+ * The models that match, and at the end the typed text itself through each service that does not list it: it may still
+ * take it. The first of those is what Enter chooses: a service of `calls` that has others of its family, any other of
+ * `calls`, and only then the rest.
+ */
+export function groupsFor(
+  settings: ModelSettings, now: number, listings: Listings, query: string, uses: readonly StepUse[], calls: readonly string[] = [],
+): readonly Group[] {
   const { services } = settings
   const typed = query.trim()
-  const others = typed.length < 2 || /\s/.test(typed) ? [] : services.filter((service) => !known(service, listings, typed))
+  const kin = services.filter((service) => hasKinOf(service, listings, typed)).map(({ name }) => name)
+  const near = [...calls.filter((name) => kin.includes(name)), ...calls, ...kin, ...services.map(({ name }) => name)]
+  const others = typed.length < 2 || /\s/.test(typed) ? [] : services
+    .filter((service) => !known(service, listings, typed))
+    .sort((one, other) => near.indexOf(one.name) - near.indexOf(other.name))
   return [
     ...services.flatMap((service) => offered(service, now, listings, query, uses)),
     ...services.flatMap((service) => more(settings, service, listings, query, uses)),

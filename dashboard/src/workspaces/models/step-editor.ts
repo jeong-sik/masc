@@ -13,7 +13,7 @@ import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
 import { isHeldBy, type Edit } from './edit'
 import { ModelPicker } from './model-picker'
-import { useOf, type Caller, type StepUse } from './model-types'
+import { servicesOf, useOf, type Caller, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
@@ -164,6 +164,7 @@ export function StepEditor(props: StepEditorProps) {
         <${Fields} saving=${saving}>
           <${ModelPicker}
             uses=${uses}
+            calls=${[...servicesOf(stored, props.caller), ...drafts.map(({ service }) => service)]}
             isPicked=${(service: string, model: string) => drafts.some((entry) => entry.service === service && entry.model === model)}
             onPick=${pick}
           />
@@ -172,8 +173,8 @@ export function StepEditor(props: StepEditorProps) {
           <${Fields} saving=${saving}>
             ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} onAt=${setAt} onDrop=${drop} />`}
             ${draft && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
-            ${lost && html`<p className="mdl-hint">${mannerLostWords(lost)}</p>`}
-            ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
+            ${lost && html`<p className="mdl-hint" data-tone="rest">${mannerLostWords(lost)}</p>`}
+            ${leftBehind.length > 0 && html`<p className="mdl-hint" data-tone="rest">${leftBehindWords(leftBehind)}</p>`}
             ${props.foot}
           <//>
           ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}

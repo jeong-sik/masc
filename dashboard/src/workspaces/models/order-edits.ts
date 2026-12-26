@@ -4,7 +4,7 @@ import type { BilingualCopy } from '../../lib/copy'
 import { setOrder, type Change } from './changes'
 import { joined, type Edit } from './edit'
 import { orderNamed, type ModelOrder, type ModelSettings } from './model-types'
-import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
+import { describeChanges, drawDescribed, drawStep, offersSaid, withSizes, type StepDraft } from './step-draft'
 import { assignKeepers, everybodyOn, everybodyWords, sendEverybody } from './who-uses-edits'
 import { chainWords, tokenWords } from './words'
 
@@ -26,7 +26,7 @@ export function newOrder(before: ModelSettings, { name, drafts, window, everybod
     target: { kind: 'order', order: name },
     also: [...offersSaid(drafts), ...(everybody ? [{ kind: 'default' }, { kind: 'set_apart' }] as const : [])],
     title: { ko: `${words.ko} 만들기`, en: `Make ${words.en}` },
-    says: everybody ? everybodyWords(before, name) : { ko: `${words.ko}를 만들었습니다.`, en: `Made ${words.en}.` },
+    says: withSizes(everybody ? everybodyWords(before, name) : { ko: `${words.ko}를 만들었습니다.`, en: `Made ${words.en}.` }, drafts),
     deed: everybody
       ? { ko: `${words.ko}를 만들고 모든 Keeper를 옮긴 것`, en: `making ${words.en} and moving every Keeper to it` }
       : { ko: `${words.ko}를 만든 것`, en: `making ${words.en}` },
@@ -61,7 +61,7 @@ export function newOrderFor(before: ModelSettings, form: Omit<NewOrderForm, 'eve
   return {
     ...joined(newOrder(before, { ...form, everybody: false }), assignKeepers([keeper], form.name)),
     title: { ko: `${keeper} Keeper가 쓸 ${words.ko} 만들기`, en: `Make ${words.en} for ${keeper}` },
-    says: { ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮겼습니다.`, en: `Made ${words.en} and moved ${keeper} to it.` },
+    says: withSizes({ ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮겼습니다.`, en: `Made ${words.en} and moved ${keeper} to it.` }, form.drafts),
     deed: { ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮긴 것`, en: `making ${words.en} and moving ${keeper} to it` },
     gone: {
       ko: '그 사이에 같은 이름의 순서가 생겼거나 Keeper가 없어졌습니다.',

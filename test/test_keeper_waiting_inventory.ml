@@ -1891,9 +1891,11 @@ let test_per_keeper_projections_hide_due_unauthorized_schedule_metadata () =
   check int "admin turn waiting_count is 0" 0 admin_turn.waiting_count;
   check int "admin turn state_holding_count is 0" 0 admin_turn.state_holding_count;
   check (list (pair string int)) "admin turn sources is empty" [] admin_turn.sources;
-  check bool "admin turn since is None" true (Option.is_none admin_turn.since);
+  let head_times (turn : W.keeper_turn_waiting) =
+    List.map (fun (head : W.waiting_row) -> head.since) turn.waiting_heads
+  in
+  check (list (option (float 0.0))) "admin has no waiting heads" [] (head_times admin_turn);
   check bool "admin turn due_at is None" true (Option.is_none admin_turn.due_at);
-  check int "admin turn waiting_heads is empty" 0 (List.length admin_turn.waiting_heads);
   (* Owner can read [private]: all three projections observe the due wait. *)
   let owner_http = W.dashboard_json_for_keeper ~caller:owner config ~keeper_name:"shared" in
   let owner_shared =
@@ -1921,7 +1923,8 @@ let test_per_keeper_projections_hide_due_unauthorized_schedule_metadata () =
    | W.Idle | W.Busy | W.Deferred -> fail "owner turn state must be Waiting");
   check int "owner turn waiting_count is 1" 1 owner_turn.waiting_count;
   check int "owner turn state_holding_count is 1" 1 owner_turn.state_holding_count;
-  check (option (float 0.0)) "owner turn since is 200.0" (Some 200.0) owner_turn.since;
+  check (list (option (float 0.0))) "owner sees the due schedule's wait"
+    [ Some 200.0 ] (head_times owner_turn);
   check (option (float 0.0)) "owner turn due_at is 200.0" (Some 200.0) owner_turn.due_at
 ;;
 
@@ -2446,7 +2449,10 @@ let test_turns_queue_rows_stay_with_their_keepers () =
   in
   save_text wal "truncated";
   let rows = read () in
-  let since rows name = (List.assoc name rows : W.keeper_turn_waiting).since in
+  let since rows name =
+    (List.assoc name rows : W.keeper_turn_waiting).waiting_heads
+    |> List.find_map (fun (head : W.waiting_row) -> head.since)
+  in
   check (list (option (float 0.0))) "the corrupt owner keeps its place"
     [ Some 33.0; None; Some 11.0 ] (List.map (since rows) names);
   let middle : W.keeper_turn_waiting = List.assoc "middle" rows in
@@ -2459,21 +2465,21 @@ let test_turns_queue_rows_stay_with_their_keepers () =
 
 let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   let module W = Server_keeper_waiting_inventory in
-  let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source ~waiting_on since =
+  let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source waiting_on =
     { W.keeper_name = Some "alpha"; source; bearing; waiting_on
-    ; what = waiting_on ^ " what"; wake_producer; since = Some since; due_at = None
+    ; what = waiting_on ^ " what"; wake_producer; since = None; due_at = None
     ; next_action = W.Wait_until_due; detail = `Assoc [ "private", `String "detail-text" ] }
   in
   let rows =
-    [ row ~source:W.Event_queue_pending ~waiting_on:"e1" 3.0
-    ; row ~source:W.Event_queue_pending ~waiting_on:"e2" 1.0
-    ; row ~source:W.Event_queue_pending ~wake_producer:W.Keeper_delegate ~waiting_on:"d1" 5.0
-    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~bearing:W.Listed_only ~waiting_on:"s1" 4.0
-    ; row ~source:W.Event_queue_pending ~waiting_on:"e3" 2.0
-    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~waiting_on:"s2" 6.0
+    [ row ~source:W.Event_queue_pending "e1"
+    ; row ~source:W.Event_queue_pending "e2"
+    ; row ~source:W.Event_queue_pending ~wake_producer:W.Keeper_delegate "d1"
+    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~bearing:W.Listed_only "s1"
+    ; row ~source:W.Event_queue_pending "e3"
+    ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner "s2"
     ]
   in
-  let waiting = W.For_testing.keeper_turn_waiting "alpha" ~busy:false rows in
+  let waiting = W.For_testing.keeper_turn_waiting ~busy:false rows in
   check (list string) "the first row of each source and producer, in inventory order"
     [ "e1"; "d1"; "s1" ]
     (List.map (fun (head : W.waiting_row) -> head.waiting_on) waiting.waiting_heads);
@@ -2481,8 +2487,7 @@ let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   check int "an upcoming schedule stays out of the state-holding count" 5
     waiting.state_holding_count;
   check (list (pair string int)) "rows per source"
-    [ "event_queue_pending", 4; "schedule_waiting", 2 ] waiting.sources;
-  check (option (float 0.0)) "the earliest row starts the wait" (Some 1.0) waiting.since
+    [ "event_queue_pending", 4; "schedule_waiting", 2 ] waiting.sources
 ;;
 
 let test_health_partial_source_failure_and_exception_are_not_empty () =

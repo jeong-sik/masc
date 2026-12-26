@@ -304,7 +304,7 @@ let test_check_harness_and_cancel_mutations () =
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let upload_mut =
     {|mutation Upload($content: String!) {
-        uploadCheckHarness(contentBase64: $content) { sha256 bytes } }|}
+        uploadCheckHarness(contentBase64: $content) { sha256 } }|}
   in
   let cancel_mut = {|mutation Cancel($runId: String!) { cancelCheckRun(runId: $runId) }|} in
   let upload ~caller content =
@@ -338,7 +338,6 @@ let test_check_harness_and_cancel_mutations () =
     |> gql_member "data" |> gql_member "uploadCheckHarness"
   in
   let sha256 = gql_string (gql_member "sha256" uploaded) in
-  Alcotest.(check int) "its size" (String.length bundle) (gql_int (gql_member "bytes" uploaded));
   (* A read refuses bytes that hash to another name, so reading the bundle
      back under the answered digest shows that the digest is its name. *)
   Alcotest.(check (option string)) "the check service reads it back by its digest" (Some bundle)

@@ -475,7 +475,6 @@ enum CandleHalfLifeMode {
 }
 
 type CandleLedgerReady {
-  generatedAtUnix: Float!
   ledgerState: CandleLedgerState!
   totalEvents: Int!
   balanceError: String
@@ -528,7 +527,6 @@ enum CandleUnattributedReason {
 
 type CheckHarnessUpload {
   sha256: String!
-  bytes: Int!
 }
 
 enum CheckRunCancel {
@@ -749,9 +747,7 @@ union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable
 type DashboardEffectiveKeeperSurfaceAvailable {
   keeperName: String!
   runtimeId: String!
-  officialClientKind: String!
   toolDelivery: DashboardToolDelivery!
-  mascEnabled: Boolean!
   toolSurfaceBytes: Int!
   skillToolSurfaceBytes: Int!
   skillDiscoveryBytes: Int!
@@ -1157,9 +1153,6 @@ type DashboardLogEntry {
   turnId: Int
   message: String!
   detailsJson: String!
-  category: String
-  diagnosticKindJson: String
-  diagnosticRecorded: Boolean!
 }
 
 enum DashboardLogLevel {
@@ -1170,49 +1163,14 @@ enum DashboardLogLevel {
 }
 
 type DashboardLogs {
-  generatedAtIso: String!
-  dashboardSurface: String!
   source: DashboardLogsSource!
-  retention: DashboardLogsRetention!
   query: DashboardLogsQuery!
-  returned: Int!
-  total: Int!
-  latestSeq: Int
-  oldestSeq: Int
-  latestTsIso: String
-  ring: DashboardLogsRing!
   entries: [DashboardLogEntry!]!
 }
 
 type DashboardLogsQuery {
-  limit: Int!
-  level: String!
-  appliedLevel: DashboardLogLevel!
-  minLevel: Int!
-  module: String!
-  sinceSeq: Int
-  beforeSeq: Int
-  category: [String!]
-  excludeCategory: [String!]
   installation: String
   unreadableRows: Int
-}
-
-type DashboardLogsRetention {
-  scope: String!
-  workspaceRoot: String!
-  buffer: String!
-  capacity: Int!
-  durableStore: String!
-  filePattern: String!
-  keepDays: Int!
-  cachePolicy: String!
-}
-
-type DashboardLogsRing {
-  startSeq: Int!
-  total: Int!
-  droppedBefore: Boolean!
 }
 
 enum DashboardLogsSource {
@@ -1239,14 +1197,7 @@ type DashboardShellCounts {
 union DashboardShellDiskFilesystem = DashboardShellDiskFilesystemMeasured | DashboardShellDiskFilesystemProbeError
 
 type DashboardShellDiskFilesystemMeasured {
-  path: String!
-  filesystem: String!
-  mountedOn: String!
-  totalBytes: String!
-  usedBytes: String!
-  availableBytes: String!
   capacityPercent: Float!
-  availablePercent: Float!
 }
 
 type DashboardShellDiskFilesystemProbeError {
@@ -1262,14 +1213,9 @@ enum DashboardShellDiskHealthStatus {
 }
 
 type DashboardShellDiskObservation {
-  mascRoot: String!
-  snapshotTtlSec: Float!
   status: DashboardShellDiskStatus!
   healthStatus: DashboardShellDiskHealthStatus!
-  statusReasons: [DashboardShellDiskStatusReason!]!
-  operatorActionRequired: Boolean!
   exhaustionTotal: Int!
-  lastExhaustionTs: Float
   filesystem: DashboardShellDiskFilesystem!
 }
 
@@ -1281,13 +1227,6 @@ enum DashboardShellDiskStatus {
   UNAVAILABLE
 }
 
-enum DashboardShellDiskStatusReason {
-  LOW_DISK_SPACE
-  CRITICAL_DISK_SPACE
-  DISK_PROBE_UNAVAILABLE
-  STORAGE_SPACE_EXHAUSTED_ENOSPC
-}
-
 type DashboardShellGroup {
   group: String
   keeperCount: Int!
@@ -1295,19 +1234,8 @@ type DashboardShellGroup {
 }
 
 type DashboardShellPaths {
-  processCwd: String!
   effectiveBasePath: String!
   effectiveMascRoot: String!
-  currentTaskPath: String!
-  currentTaskShape: String!
-  currentTaskError: String
-  inputBasePath: String
-  resolutionSource: String
-  effectiveHasMascDir: Boolean!
-  rootsDiverge: Boolean!
-  startupRejected: Boolean!
-  startupAbortEligible: Boolean!
-  warning: String
 }
 
 type DashboardShellScorecard {
@@ -1328,12 +1256,7 @@ type DashboardShellScorecard {
 }
 
 type DashboardShellStatus {
-  basePath: String!
-  workspaceRoot: String!
-  workspacePath: String!
-  workspaceDiffers: Boolean!
   project: String!
-  tempoIntervalS: Float
   version: String
 }
 
@@ -1344,24 +1267,9 @@ enum DashboardToolBoundary {
   LANE_ADDON_EXPORT
 }
 
-type DashboardToolCatalogUsage {
-  visibleTotal: Int!
-  visibleCalled: Int!
-  visibleWithoutObservedCall: Int!
-  hiddenCalled: Int!
-  outsideCatalogCalled: Int!
-}
-
 enum DashboardToolDelivery {
   DELIVERED
   SUPPRESSED_RUNTIME_UNSUPPORTED
-}
-
-type DashboardToolDistribution {
-  total: Int!
-  publicCount: Int!
-  visible: Int!
-  hidden: Int!
 }
 
 type DashboardToolInventoryEntry {
@@ -1369,7 +1277,6 @@ type DashboardToolInventoryEntry {
   backendToolName: String!
   usage: DashboardToolUsageRow
   description: String!
-  dispatchRegistered: Boolean!
   directCallAllowed: Boolean
   visibility: String
   requiredPermission: String
@@ -1377,13 +1284,7 @@ type DashboardToolInventoryEntry {
   family: String
   surfaces: [String!]!
   docRefs: [String!]!
-  promptHints: [String!]!
   boundary: DashboardToolBoundary!
-}
-
-type DashboardToolNamedEntry {
-  name: String!
-  publicNames: [String!]!
 }
 
 enum DashboardToolOrigin {
@@ -1392,30 +1293,19 @@ enum DashboardToolOrigin {
 }
 
 type DashboardToolUsageRow {
-  name: String!
   publicNames: [String!]!
   callCount: Int!
-  successCount: Int!
   deferredCount: Int!
   failureCount: Int!
   durationObservedCount: Int!
-  p50Ms: Float
   p95Ms: Float
-  p99Ms: Float
-  meanMs: Float
 }
 
 type DashboardTools {
-  generatedAt: String!
   totalCalls: Int!
   distinctToolsCalled: Int!
   registeredCount: Int!
-  neverCalledCount: Int!
-  toolDistribution: DashboardToolDistribution!
-  catalogUsage: DashboardToolCatalogUsage!
   tools: [DashboardToolInventoryEntry!]!
-  usageByTool: [DashboardToolUsageRow!]!
-  neverCalled: [DashboardToolNamedEntry!]!
   effectiveKeeperSurface: DashboardEffectiveKeeperSurface
 }
 
@@ -1455,7 +1345,6 @@ type EvidenceTask {
 
 type EvidenceUnresolvable {
   reference: String!
-  text: String!
 }
 
 enum ExactSlotKind {
@@ -1495,7 +1384,6 @@ type GateConnector {
   bindings: GateConnectorBindings
   gateway: GateConnectorGateway
   channel: String!
-  connected: Boolean!
   enabled: Boolean!
   configState: GateConnectorConfigState!
   botTokenPresent: Boolean
@@ -1735,7 +1623,6 @@ type Goal implements Node {
   linkedKeepers: [Keeper!]
   activity: GoalActivity!
   tasks: [Task!]!
-  tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
   verificationRuns(after: String, first: Int): GoalVerificationReviewRunConnection!
   pushedToOperator: Boolean
 }
@@ -1746,8 +1633,6 @@ type GoalActivityObserved {
   source: GoalActivitySource!
   lastActivityAt: String!
   stagnationSeconds: Int!
-  latestKeeperRef: String
-  latestTurnRef: Int
 }
 
 enum GoalActivitySource {
@@ -1763,13 +1648,6 @@ type GoalActivityUnavailable {
   detail: String!
 }
 
-enum GoalCandleCandidateStage {
-  CANDIDATES_UNRECORDED
-  CANDIDATES_CONSISTENT
-  CANDIDATES_INCONSISTENT
-  CANDIDATES_UNCHECKED
-}
-
 enum GoalCandleExecutionState {
   NOT_OBSERVED
 }
@@ -1781,17 +1659,6 @@ enum GoalCandleHoldOrigin {
 
 type GoalCandleInvalidWorkspace {
   message: String!
-}
-
-type GoalCandleIssueObservation {
-  state: GoalCandleIssueObservationState!
-  entries: [GoalCandleWindowIssue!]!
-}
-
-enum GoalCandleIssueObservationState {
-  COMPLETE
-  SNAPSHOT_INDEPENDENT
-  UNAVAILABLE
 }
 
 type GoalCandleLedger {
@@ -1819,14 +1686,7 @@ type GoalCandlePayout {
   state: GoalCandlePayoutState!
   requestId: String
   verificationRunId: String
-  snapshot: GoalCandleSnapshotState
-  stage: GoalCandleCandidateStage
   origin: GoalCandleHoldOrigin
-  issues: GoalCandleIssueObservation
-  recordedAt: String
-  allocations: [CandleAllocation!]!
-  unattributedReason: CandleUnattributedReason
-  failureReason: String
 }
 
 enum GoalCandlePayoutState {
@@ -1841,38 +1701,10 @@ enum GoalCandlePayoutState {
 
 union GoalCandleResult = GoalCandleInvalidWorkspace | GoalCandleObserved | GoalCandleWorkspaceMismatch
 
-enum GoalCandleSnapshotState {
-  MATCHING
-  MISSING
-  CONFLICTING
-}
-
 enum GoalCandleUnavailableReason {
   LOCKED
   UNREADABLE
   INVALID_ROW
-}
-
-enum GoalCandleWindowBoundary {
-  GOAL_CREATED
-  HUMAN_CONFIRMED
-}
-
-type GoalCandleWindowIssue {
-  kind: GoalCandleWindowIssueKind!
-  taskId: String
-  boundary: GoalCandleWindowBoundary
-  completedAt: String
-  goalCreatedAt: String
-  confirmedAt: String
-}
-
-enum GoalCandleWindowIssueKind {
-  SAME_SECOND
-  TASK_MISSING
-  TASK_UNOBSERVED
-  UNFENCED_NONTERMINAL
-  REVERSED_WINDOW
 }
 
 type GoalCandleWorkspaceMismatch {
@@ -2002,44 +1834,30 @@ type GoalCriterion {
 union GoalCriterionReview = GoalCriterionReviewDeferred | GoalCriterionReviewDispatching | GoalCriterionReviewExecutionUnknown | GoalCriterionReviewJudgmentPending | GoalCriterionReviewNeedsRevision | GoalCriterionReviewPending | GoalCriterionReviewSuperseded | GoalCriterionReviewUnavailable | GoalCriterionReviewUnchecked | GoalCriterionReviewViable
 
 type GoalCriterionReviewDeferred {
-  requestId: String!
-  criterionRevision: String!
   detail: String
 }
 
 type GoalCriterionReviewDispatching {
-  requestId: String!
-  criterionRevision: String!
   dispatching: Boolean!
 }
 
 type GoalCriterionReviewExecutionUnknown {
-  requestId: String!
-  criterionRevision: String!
   detail: String
 }
 
 type GoalCriterionReviewJudgmentPending {
-  requestId: String!
-  criterionRevision: String!
   judgmentPending: Boolean!
 }
 
 type GoalCriterionReviewNeedsRevision {
-  requestId: String!
-  criterionRevision: String!
   reason: String!
 }
 
 type GoalCriterionReviewPending {
-  requestId: String!
-  criterionRevision: String!
   detail: String
 }
 
 type GoalCriterionReviewSuperseded {
-  requestId: String!
-  criterionRevision: String!
   superseded: Boolean!
 }
 
@@ -2052,8 +1870,6 @@ type GoalCriterionReviewUnchecked {
 }
 
 type GoalCriterionReviewViable {
-  requestId: String!
-  criterionRevision: String!
   reason: String!
 }
 
@@ -2093,11 +1909,7 @@ type GoalHumanConfirmed {
 type GoalLinkedTaskSummary {
   total: Int!
   done: Int!
-  open: Int!
-  terminal: Int!
   awaitingVerification: Int!
-  cancelled: Int!
-  unassigned: Int!
 }
 
 union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure
@@ -2114,7 +1926,6 @@ type GoalMeasurementNotRecorded {
 }
 
 type GoalMeasurementReported {
-  measurementId: String!
   criterionRevision: String!
   observedValue: String!
   evidence: EvidenceReference!
@@ -2123,13 +1934,7 @@ type GoalMeasurementReported {
 }
 
 type GoalMeasurementUnavailable {
-  reason: GoalMeasurementUnavailableReason!
   detail: String!
-}
-
-enum GoalMeasurementUnavailableReason {
-  SOURCE_UNAVAILABLE
-  EVIDENCE_UNRESOLVABLE
 }
 
 enum GoalMirrorStatusKind {
@@ -2181,7 +1986,6 @@ type GoalProofVerdict {
   criterion: GoalCriterion!
   verificationRunId: String!
   verificationRun: GoalVerificationReviewRunResult!
-  authorityKind: CompletionAuthorityKind!
   actor: String!
   evidence: EvidenceReference!
   recordedAt: String!
@@ -2204,16 +2008,6 @@ enum GoalResumablePhase {
   EXECUTING
   VERIFYING
   AWAITING_CONFIRMATION
-}
-
-type GoalRollup {
-  activeCount: Int!
-  verifyingCount: Int!
-  awaitingConfirmationCount: Int!
-  doneCount: Int!
-  droppedCount: Int!
-  pausedCount: Int!
-  blockedCount: Int!
 }
 
 type GoalStaleCriterion {
@@ -2272,26 +2066,15 @@ type GoalVerificationOutcomeSuperseded {
 }
 
 type GoalVerificationRecord {
-  updatedAt: String!
   completion: GoalCompletionState!
-  submittedEvidenceCount: Int!
 }
 
 union GoalVerificationResult = GoalVerificationLedgerError | GoalVerificationRecord
 
-enum GoalVerificationReviewKind {
-  PROOF
-}
-
 type GoalVerificationReviewRun implements Node {
   id: ID!
   runId: String!
-  goalId: String!
-  requestId: String!
-  criterion: GoalCriterion!
-  reviewKind: GoalVerificationReviewKind!
   authorityActor: String!
-  startedAt: Float!
   state: GoalVerificationRunState!
   goal: Goal
 }
@@ -2313,25 +2096,10 @@ type GoalVerificationReviewRunUnavailable {
   reason: VerificationRunUnavailableReason!
 }
 
-union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
-
-type GoalVerificationRowConnection {
-  edges: [GoalVerificationRowEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
-type GoalVerificationRowEdge {
-  cursor: String!
-  node: GoalVerificationRow!
-}
-
 type GoalVerificationRunCompleted {
   outcome: GoalVerificationOutcome!
   evaluatedVerdict: GoalEvaluatedVerdict
   evaluatorRuntime: String
-  elapsedSeconds: Float!
-  tools: [VerificationToolObservation!]!
 }
 
 type GoalVerificationRunRunning {
@@ -2340,25 +2108,11 @@ type GoalVerificationRunRunning {
 
 union GoalVerificationRunState = GoalVerificationRunCompleted | GoalVerificationRunRunning
 
-type GoalVerificationRunsSnapshot {
-  generatedAt: String!
-  rows: [GoalVerificationRow!]!
-  rowsConnection(after: String, before: String, first: Int, last: Int): GoalVerificationRowConnection!
-}
-
-type GoalVerificationScanSkipped {
-  runId: String!
-  startedAt: Float!
-  unavailable: GoalStoreUnavailable!
-}
-
 union GoalsResult = ApprovalQueueUnavailable | GoalStoreUnavailable | GoalTaskLinksUnavailable | GoalsSnapshot
 
 type GoalsSnapshot {
-  generatedAt: String!
   goals: [Goal!]!
   pendingApprovalsTotal: Int!
-  rollup: GoalRollup!
 }
 
 union GraphqlHiveDeployment = GraphqlHiveDeploymentDeployed | GraphqlHiveDeploymentNoDocuments | GraphqlHiveDeploymentRetired | GraphqlHiveDeploymentRetrying | GraphqlHiveDeploymentSkipped | GraphqlHiveDeploymentStopped | GraphqlHiveDeploymentWaiting
@@ -2562,7 +2316,6 @@ type HarnessCalibrationStats {
   verdictsWithGeneratorRuntime: Int!
   distinctRuntimeCount: Int!
   distinctRuntimeRate: Float
-  modelIdentityObservation: HarnessModelIdentityObservation!
   unreadableRecordCount: Int!
 }
 
@@ -2583,38 +2336,11 @@ type HarnessHealthSnapshot {
   calibration: HarnessCalibrationStats!
   recentVerdicts: [HarnessVerdictRow!]!
   recentVerdictsUnreadableCount: Int!
-  recentVerdictsConnection(after: String, before: String, first: Int, last: Int): HarnessVerdictConnection!
-}
-
-type HarnessModelIdentityObservation {
-  observedVerdictCount: Int!
-  unobservedVerdictCount: Int!
-  sameModelIdentityCount: Int!
-  distinctModelIdentityCount: Int!
-  distinctModelIdentityRate: Float
-  unobservedCauses: HarnessModelIdentityUnobservedCauses!
-}
-
-type HarnessModelIdentityUnobservedCauses {
-  producer: Int!
-  evaluator: Int!
-  both: Int!
-}
-
-type HarnessVerdictConnection {
-  edges: [HarnessVerdictEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
 }
 
 enum HarnessVerdictDecision {
   APPROVE
   REJECT
-}
-
-type HarnessVerdictEdge {
-  cursor: String!
-  node: HarnessVerdictRow!
 }
 
 type HarnessVerdictRow {
@@ -2631,7 +2357,6 @@ type HarnessVerdictRow {
 type Keeper implements Node {
   id: ID!
   name: String!
-  keeperId: String
   observation: KeeperRosterRow!
   activeTurn: KeeperTurnEntry
 }
@@ -2660,7 +2385,6 @@ type KeeperAsk implements Node {
   keeper: Keeper
   keeperName: String!
   askedAt: Float!
-  sourceTurnRef: KeeperAskSourceTurnRef
   context: String
   returnsTo: KeeperAskReturnsTo!
   taskId: String
@@ -2717,16 +2441,6 @@ enum KeeperAskReturnsTo {
   ELSEWHERE
 }
 
-enum KeeperAskScope {
-  KEEPER
-  FLEET
-}
-
-type KeeperAskSourceTurnRef {
-  traceId: String!
-  absoluteTurn: Int!
-}
-
 type KeeperAskToolCall {
   tool: String!
   at: Float!
@@ -2759,10 +2473,6 @@ type KeeperAskWithdrawn {
 }
 
 type KeeperAsksList {
-  scope: KeeperAskScope!
-  keeper: String
-  keeperCount: Int
-  openCount: Int!
   returned: Int!
   asks: [KeeperAsk!]!
 }
@@ -2846,24 +2556,7 @@ type KeeperBoardAttentionWaiting {
 }
 
 type KeeperBriefMeta {
-  name: String!
-  traceId: String!
-  createdAt: String!
-  updatedAt: String!
   sandboxProfile: String!
-}
-
-type KeeperCandleDecayBasis {
-  issuedMilli: String!
-  burnedMilli: String!
-  halfLifeHours: Int
-  keepers: [KeeperCandleDecayEntry!]!
-}
-
-type KeeperCandleDecayEntry {
-  keeper: String!
-  since: String!
-  amountMilli: String!
 }
 
 type KeeperCandleDisabled {
@@ -2972,7 +2665,6 @@ type KeeperContextObservation {
   contextRatio: Float
   contextTokens: Int
   contextMax: Int
-  contextSource: String
   provenance: KeeperContextProvenance!
   estimatedContextRatio: Float
   metricsUnavailableReason: String
@@ -3004,8 +2696,6 @@ type KeeperCostRow {
   totalOutputTokens: Int
   p50LatencyMs: Float
   p95LatencyMs: Float
-  cacheReadTokens: Int
-  cacheCreationTokens: Int
   cacheHitPct: Float
 }
 
@@ -3027,12 +2717,7 @@ enum KeeperCycleChannel {
 }
 
 type KeeperEffectiveMetaError {
-  keeper: String!
   message: String!
-  terminalReason: String!
-  severity: String!
-  operatorActionRequired: Boolean!
-  nextAction: String!
 }
 
 type KeeperEfficiencyFleet {
@@ -3164,7 +2849,6 @@ type KeeperGatewaySpendWindow {
 
 type KeeperGroup implements Node {
   id: ID!
-  groupId: String!
   name: String
   keepers: [String!]!
 }
@@ -3235,8 +2919,6 @@ enum KeeperLateApprovalUnavailableReason {
 }
 
 type KeeperMemoryActivity {
-  limit: Int!
-  journalLines: Int!
   events: [KeeperMemoryActivityEvent!]!
   notes: [String!]!
 }
@@ -3268,7 +2950,6 @@ enum KeeperMemoryActivityKind {
 }
 
 type KeeperMemoryBasisDerived {
-  kind: String!
   derivations: [KeeperMemoryDerivation!]!
 }
 
@@ -3277,12 +2958,10 @@ type KeeperMemoryBasisObserved {
 }
 
 type KeeperMemoryBasisObservedBoard {
-  kind: String!
   board: KeeperMemoryBoardRef!
 }
 
 type KeeperMemoryBasisPersonal {
-  kind: String!
   scope: KeeperMemoryPersonalScope!
   messageIds: [String!]!
 }
@@ -3296,13 +2975,9 @@ type KeeperMemoryCanonicalTurnsStats {
   present: Boolean!
   turnCount: Int!
   latestTurnId: String
-  latestRuntimeKind: String
-  latestRuntimeId: String
-  latestCreatedAt: Float
   compactionWatermarkSeq: Int
   compactionWatermarkEpoch: Int
   historyResetsCount: Int!
-  latestResetAt: Float
   readError: String
 }
 
@@ -3477,19 +3152,11 @@ type KeeperMemoryDigestMeta {
   derivedCount: Int!
 }
 
-type KeeperMemoryDroppedFact {
-  memoryId: String!
-  reason: String!
-}
-
 union KeeperMemoryFactBasis = KeeperMemoryBasisDerived | KeeperMemoryBasisObserved | KeeperMemoryBasisObservedBoard | KeeperMemoryBasisPersonal
 
 type KeeperMemoryFactEvents {
   searchTurns: [KeeperMemorySearchTurn!]!
   retrievedCount: Int!
-  retrievedDistinctDays: Int!
-  lastRetrievedAt: Float
-  retractedCount: Int!
   revisedFrom: [String!]!
 }
 
@@ -3500,7 +3167,6 @@ enum KeeperMemoryFactOrigin {
 
 type KeeperMemoryFacts {
   keeper: String!
-  dashboardSurface: String!
   ordinary: KeeperMemoryOrdinaryBranch!
   sourceBound: KeeperMemorySourceBoundBranch!
   searchHistory: KeeperMemorySearchHistory!
@@ -3608,19 +3274,15 @@ type KeeperMemoryJournalChange {
 
 type KeeperMemoryJournalCommittedEntry {
   structuralId: String!
-  ok: Boolean!
-  outcome: String!
   recordedAt: Float!
   revision: Int!
   source: KeeperMemoryUpdateSource!
   change: KeeperMemoryJournalChange!
-  dropped: [KeeperMemoryDroppedFact!]!
 }
 
 union KeeperMemoryJournalEntry = KeeperMemoryJournalCommittedEntry | KeeperMemoryJournalUndecodableEntry
 
 type KeeperMemoryJournalInvalidation {
-  fact: KeeperMemorySnapshotFact!
   missingPremiseIds: [String!]!
 }
 
@@ -3633,7 +3295,6 @@ union KeeperMemoryJournalResult = KeeperMemoryJournalReadError | KeeperMemoryJou
 
 type KeeperMemoryJournalSnapshot {
   keeper: String!
-  dashboardSurface: String!
   returned: Int!
   undecodableLines: Int!
   entries: [KeeperMemoryJournalEntry!]!
@@ -3642,7 +3303,6 @@ type KeeperMemoryJournalSnapshot {
 
 type KeeperMemoryJournalUndecodableEntry {
   structuralId: String!
-  ok: Boolean!
   error: String!
 }
 
@@ -3673,7 +3333,6 @@ type KeeperMemoryOrdinaryFact {
 }
 
 type KeeperMemoryOrdinaryPresent {
-  present: Boolean!
   revision: Int!
   snapshotSha256: String!
   updatedAt: Float!
@@ -3687,7 +3346,6 @@ type KeeperMemoryOrdinaryReadError {
 
 type KeeperMemoryOsInternals {
   keeper: String!
-  dashboardSurface: String!
   compaction: KeeperMemoryCompactionStats!
   canonicalTurns: KeeperMemoryCanonicalTurnsStats!
   memoryDigest: KeeperMemoryDigestMeta!
@@ -3696,10 +3354,6 @@ type KeeperMemoryOsInternals {
 
 type KeeperMemoryPersonalScope {
   connector: String!
-  accountKind: String!
-  accountVersion: Int!
-  accountUserId: String!
-  guildId: String
   channelId: String!
 }
 
@@ -3707,8 +3361,6 @@ type KeeperMemorySearchHistory {
   source: String!
   scope: String!
   status: KeeperMemorySearchHistoryStatus!
-  unreadableRows: Int!
-  unlinkedSearches: Int!
 }
 
 enum KeeperMemorySearchHistoryStatus {
@@ -3731,13 +3383,7 @@ type KeeperMemorySequenceGap {
 
 type KeeperMemorySnapshotFact {
   memoryId: String!
-  claim: String!
   category: String!
-  firstSeen: Float!
-  lastSeen: Float!
-  originKind: KeeperMemoryFactOrigin!
-  originTraceId: String!
-  basis: KeeperMemoryFactBasis!
 }
 
 type KeeperMemorySnapshotFile {
@@ -3760,7 +3406,6 @@ type KeeperMemorySourceBoundAbsent {
 union KeeperMemorySourceBoundBranch = KeeperMemorySourceBoundAbsent | KeeperMemorySourceBoundPresent | KeeperMemorySourceBoundReadError
 
 type KeeperMemorySourceBoundPresent {
-  present: Boolean!
   revision: Int!
   updatedAt: Float!
   facts: [KeeperMemorySourceFact!]!
@@ -3798,13 +3443,11 @@ enum KeeperMemorySourceKind {
 type KeeperMemorySupportInvalidation {
   memoryId: String!
   claim: String!
-  basis: KeeperMemoryFactBasis!
   missingPremiseIds: [String!]!
 }
 
 type KeeperMemoryUpdateSource {
   kind: KeeperMemorySourceKind!
-  traceId: String!
 }
 
 type KeeperMemoryVisionErrorReason {
@@ -4120,8 +3763,6 @@ type KeeperRecentTurns {
 }
 
 type KeeperRosterDeclared {
-  name: String!
-  runtimeClass: String!
   group: String
   ownership: KeeperOwnership!
   status: String!
@@ -4138,7 +3779,6 @@ type KeeperRosterDeclared {
 type KeeperRosterPage {
   observerInstanceId: String!
   members: [Keeper!]!
-  count: Int!
   total: Int!
   limit: Int!
   truncated: Boolean!
@@ -4146,14 +3786,10 @@ type KeeperRosterPage {
   nextOffset: Int
   rosterRevision: String
   name: String
-  projectionCacheBypassed: Boolean!
   candle: KeeperCandleObservation
-  candleDecay: KeeperCandleDecayBasis
 }
 
 type KeeperRosterReady {
-  name: String!
-  runtimeClass: String!
   group: String
   ownership: KeeperOwnership!
   meta: KeeperBriefMeta!
@@ -4178,8 +3814,6 @@ type KeeperRosterReady {
   keepaliveRunning: Boolean!
   activationMode: String!
   runtimeId: String
-  createdAt: String!
-  updatedAt: String!
   context: KeeperContextObservation!
   portrait: KeeperPortraitReading!
   candleBalanceMilli: String
@@ -4189,15 +3823,11 @@ type KeeperRosterReady {
 union KeeperRosterRow = KeeperRosterDeclared | KeeperRosterReady | KeeperRosterUnreadable
 
 type KeeperRosterUnreadable {
-  name: String!
-  runtimeClass: String!
   group: String
   ownership: KeeperOwnership!
   keepaliveRunning: Boolean!
   effectiveMetaError: KeeperEffectiveMetaError!
   persistedMeta: KeeperBriefMeta
-  persistedCreatedAt: String
-  persistedUpdatedAt: String
   persistedActivationMode: String
   portrait: KeeperPortraitReading!
   candleBalanceMilli: String
@@ -4217,12 +3847,6 @@ type KeeperSandboxInvalidName {
   message: String!
 }
 
-enum KeeperSandboxKataAlignment {
-  SELECTORS_MATCH
-  SELECTORS_DIFFER
-  SELECTORS_UNAVAILABLE
-}
-
 type KeeperSandboxLogInstance {
   instanceId: String!
   instanceName: String!
@@ -4233,30 +3857,24 @@ type KeeperSandboxLogInstance {
 }
 
 type KeeperSandboxLogsBackendFailed {
-  keeper: String!
   message: String!
 }
 
 type KeeperSandboxLogsMetaReadFailed {
-  keeper: String!
   message: String!
 }
 
 type KeeperSandboxLogsNotFound {
-  keeper: String!
   message: String!
 }
 
 union KeeperSandboxLogsResult = KeeperSandboxLogsBackendFailed | KeeperSandboxLogsMetaReadFailed | KeeperSandboxLogsNotFound | KeeperSandboxLogsSnapshot
 
 type KeeperSandboxLogsSnapshot {
-  keeper: String!
   backend: String
   state: KeeperSandboxLogsState!
   reason: String
   reasonCode: String
-  kataHostEnvironmentAlignment: KeeperSandboxKataAlignment
-  tail: Int!
   instances: [KeeperSandboxLogInstance!]!
 }
 
@@ -4541,11 +4159,8 @@ type KeeperTurnPrefillProgress {
 
 type KeeperTurnPreparation {
   phase: KeeperTurnPreparationPhase!
-  turnRef: String
   startedAtUnix: Float!
   state: KeeperTurnPreparationState!
-  finishedAtUnix: Float
-  elapsedNs: String
 }
 
 enum KeeperTurnPreparationPhase {
@@ -4558,12 +4173,6 @@ enum KeeperTurnPreparationPhase {
   LANE_INPUTS
   WORKSPACE_MEMORY
   WIKI
-}
-
-type KeeperTurnPreparationSpan {
-  scopeId: Int!
-  parentScopeId: Int
-  preparation: KeeperTurnPreparation!
 }
 
 enum KeeperTurnPreparationState {
@@ -4580,14 +4189,11 @@ type KeeperTurnPreview {
   activity: KeeperTurnActivity!
   openActivities: [KeeperTurnOpenActivity!]!
   textTail: String!
-  textPosition: KeeperTurnSourcePosition!
   lastTool: String
   lastFailure: String
   updatedAtUnix: Float!
   revision: Int!
   preparation: KeeperTurnPreparation
-  preparationTimeline: [KeeperTurnPreparationSpan!]
-  executionScopeJson: String
   workContext: KeeperTurnWorkContext
 }
 
@@ -4596,7 +4202,6 @@ type KeeperTurnReady {
   chatControlToken: String!
   turn: KeeperActiveTurn
   waiting: KeeperTurnWaiting
-  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnRecordRow {
@@ -4638,11 +4243,6 @@ type KeeperTurnService {
   held: Int!
 }
 
-type KeeperTurnSourcePosition {
-  generation: Int!
-  startByte: Int!
-}
-
 type KeeperTurnSubject {
   providerId: String!
   label: String!
@@ -4671,16 +4271,13 @@ type KeeperTurnUnavailable {
   keeperName: String!
   detail: String!
   waiting: KeeperTurnWaiting
-  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnWaiting {
-  keeperName: String!
   state: KeeperTurnWaitingState!
   waitingCount: Int!
   stateHoldingCount: Int!
   sources: [KeeperTurnWaitingSourceCount!]!
-  since: Float
   dueAt: Float
   waitingHeads: [KeeperTurnWaitingHead!]!
 }
@@ -4695,10 +4292,7 @@ type KeeperTurnWaitingError {
 
 type KeeperTurnWaitingHead {
   source: String!
-  waitingOn: String!
   what: String!
-  wakeProducer: String!
-  since: Float
   dueAt: Float
   nextAction: String!
 }
@@ -5462,8 +5056,6 @@ type ModelCall {
   runtimeId: String!
   enabled: Boolean!
   standing: RuntimeStanding
-  lastAnsweredAt: Float
-  failedAttempt: RuntimeFailedAttempt
 }
 
 enum ModelConnectBy {
@@ -5487,7 +5079,6 @@ type ModelConnectableService {
   takesAnother: Boolean!
   suggested: ModelSuggestion
   offers: [ModelOffer!]!
-  unknownModelEfforts: [String!]
 }
 
 type ModelConnections {
@@ -5552,10 +5143,8 @@ type ModelKeeperPosition {
 
 type ModelLastAnswer {
   runtimeId: String!
-  service: String
   model: String
   effort: String
-  account: String
   at: Float!
 }
 
@@ -5790,7 +5379,6 @@ type PatchbayAddonPort {
   installationId: String!
   enabled: Boolean!
   title: String!
-  description: String
   outputs: [String!]!
   actions: [String!]!
   inPorts: [String!]!
@@ -5809,8 +5397,6 @@ type PatchbayCable {
   fromJack: String!
   fromJackProduced: Boolean!
   toJack: String!
-  from: PatchbayOutJackParts!
-  to: PatchbayInJackParts!
   wake: PatchbayWakeMode!
   whenFilter: String!
   excludeActor: Boolean!
@@ -5834,8 +5420,6 @@ enum PatchbayCableGeometry {
 }
 
 type PatchbayCablePassage {
-  deliveredCount: Int!
-  alreadyHeldCount: Int!
   undelivered: [PatchbayUndelivered!]!
   waiting: PatchbayCableWaiting
   recentDeliveries: [PatchbayCableDeliverySlot!]!
@@ -6075,28 +5659,7 @@ type PatchbayDraftView {
   patch: PatchbayPatch!
 }
 
-type PatchbayGoalProducerFileUnreadable {
-  detail: String!
-}
-
-union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised
-
-type PatchbayGoalProducerLedgerUnreadable {
-  detail: String!
-  since: Float!
-}
-
-type PatchbayGoalProducerPassRaised {
-  detail: String!
-  since: Float!
-}
-
 type PatchbayGoalThroughput {
-  activeGoalCount: Int!
-  patchedGroupCount: Int!
-  idleVoiceCount: Int!
-  busyVoiceCount: Int!
-  activeCableCount: Int!
   linkedGoalIds: [String!]!
 }
 
@@ -6136,29 +5699,6 @@ type PatchbayGroupMember {
   status: PatchbayMemberStatus!
 }
 
-type PatchbayInJackParts {
-  module: PatchbayModuleAddr!
-  port: PatchbayInPort!
-  argument: String
-  quorum: Int
-}
-
-enum PatchbayInPort {
-  KEEPER_INBOX
-  GROUP_DISPATCH_ONE
-  GROUP_ROUTE_OWNER
-  GROUP_BROADCAST
-  GROUP_QUORUM
-  FUSION_DELIBERATE
-  ADDON_REFRESH
-  ADDON_ACT
-  UTILITY_TRIGGER
-  WALK_RUN
-  CONNECTOR_TURN
-  CONNECTOR_REPLY
-  TOOL_RUN
-}
-
 type PatchbayJudge {
   id: String!
   order: String
@@ -6182,14 +5722,6 @@ enum PatchbayMemberStatus {
   IDLE
   BUSY
   STOPPED
-}
-
-type PatchbayModuleAddr {
-  kind: PatchbayModuleKind!
-  address: String!
-  name: String
-  runId: String
-  installationId: String
 }
 
 enum PatchbayModuleKind {
@@ -6228,64 +5760,6 @@ type PatchbayOperatorPatch implements PatchbayPatchAuthority {
 type PatchbayOutJack {
   jack: String!
   produced: Boolean!
-  parts: PatchbayOutJackParts!
-}
-
-type PatchbayOutJackParts {
-  module: PatchbayModuleAddr!
-  port: PatchbayOutPort!
-  argument: String
-}
-
-enum PatchbayOutPort {
-  ALL
-  TURN_CLOSED
-  APPROVAL_REQUESTED
-  APPROVAL_APPROVED
-  APPROVAL_REJECTED
-  TASK_SUBMITTED
-  TASK_CREATED
-  TASK_CLAIMED
-  TASK_STARTED
-  TASK_DONE
-  TASK_CANCELLED
-  VERDICT_APPROVED
-  VERDICT_REJECTED
-  VERDICT_STOPPED
-  GROUP_ALL_IDLE
-  GOAL_PHASE_CHANGED
-  GOAL_EXECUTING
-  GOAL_VERIFYING
-  GOAL_AWAITING_CONFIRMATION
-  GOAL_COMPLETED
-  GOAL_BLOCKED
-  GOAL_PAUSED
-  GOAL_DROPPED
-  GOAL_CRITERION_REVIEWED
-  FUSION_SETTLED
-  FUSION_DEGRADED
-  BOARD_POST_PUBLISHED
-  BOARD_COMMENT_PUBLISHED
-  BOARD_UPVOTED
-  SCHEDULE_TICK
-  ADDON_OUTPUT
-  ADDON_ACTION_COMPLETED
-  TOOL_CALLED
-  TOOL_SUCCEEDED
-  TOOL_FAILED
-  UTILITY_FIRE
-  SWITCH_BRANCH
-  WALK_ANSWERED
-  WALK_BLOCKED
-  WALK_FAILED
-  CHECK_PASSED
-  CHECK_FAILED
-  CHECK_STOPPED
-  CHECK_INVALID
-  CONNECTOR_MESSAGE
-  OWNER_MENTION
-  CONNECTOR_ANSWER
-  TOOL_INPUT
 }
 
 type PatchbayOutsideTextRule {
@@ -6395,10 +5869,8 @@ type PatchbaySnapshot {
   refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
   availableAddons: [PatchbayAddonPort!]!
-  refusedAddons: [PatchbayRefusedFile!]!
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
-  goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
   outsideTextWriters: [String!]!
   outsideTextEffects: [String!]!
@@ -6487,7 +5959,6 @@ type PatchbayToolPort {
   toolName: String!
   category: PatchbayToolCategory!
   outPorts: [String!]!
-  outJacks: [PatchbayOutJack!]!
 }
 
 type PatchbayUndelivered {
@@ -6536,7 +6007,6 @@ type PatchbayUtility {
   fusionMember: String
   gate: String
   branches: [PatchbaySwitchBranch!]!
-  outJacks: [PatchbayOutJack!]!
 }
 
 enum PatchbayUtilityKind {
@@ -6647,9 +6117,7 @@ enum PersonalKeeperReaders {
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
 
 type PlanningSnapshot {
-  generatedAt: String!
   goals: [Goal!]!
-  rollup: GoalRollup!
   taskBacklog: TaskBacklogCounts!
 }
 
@@ -6680,7 +6148,6 @@ type PresetDetailFound {
   directory: String!
   savedSettings: PresetSavedSettings!
   jobsBackToDefault: [PresetJobBackToDefault!]
-  promptFiles: [PresetPromptFile!]!
   defaultPrompts: PresetDefaultPrompts!
 }
 
@@ -6725,17 +6192,10 @@ type PresetManifest {
   laneCount: Int!
 }
 
-type PresetPromptFile {
-  key: String!
-  path: String
-  source: PromptSource!
-}
-
 type PresetPromptOverride {
   key: String!
   value: String!
   bytes: Int!
-  authoredAgainst: String!
   templateVariables: [String!]!
 }
 
@@ -7056,7 +6516,6 @@ type PullRequest {
   author: String
   keeper: String
   title: String
-  headOid: String
   headReview: PullHeadReview!
 }
 
@@ -7173,7 +6632,6 @@ type Query {
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!
   verificationRequests(limit: Int, offset: Int, taskId: String, view: VerificationRequestsView!): VerificationRequestsResult!
-  goalVerificationRuns: GoalVerificationRunsSnapshot!
   laneRuns(cursor: String, laneId: String, limit: Int, runKind: LaneRunKind, status: LaneRunStatusFilter): [LaneRun!]!
   laneRunsPage(cursor: String, laneId: String, limit: Int, runKind: LaneRunKind, status: LaneRunStatusFilter): LaneRunPage!
   laneRun(runId: String!): LaneRunDetailResult!
@@ -7263,7 +6721,7 @@ type Query {
   sandboxes: SandboxFleetResult!
   keeperSandbox(keeper: String!): KeeperSandboxResult!
   keepers(fresh: Boolean, limit: Int, name: String, offset: Int): KeeperRosterPage!
-  keeperTurns(preparationDetailsFor: String): KeeperTurnsSnapshot!
+  keeperTurns: KeeperTurnsSnapshot!
   candleLedger(keeper: String, limit: Int): CandleLedgerResult!
   goalCandle(expectedBasePath: String!, expectedMascRoot: String!, goalId: String!): GoalCandleResult!
   dashboardTools(keeper: String): DashboardTools!
@@ -7308,7 +6766,6 @@ type Repository implements Node {
   autoSync: Boolean!
   syncInterval: Int!
   updatedAt: Float!
-  aliases: [String!]!
 }
 
 type RepositoryPulls {
@@ -7320,7 +6777,6 @@ type RepositoryPulls {
 
 type RepositoryPullsEntry {
   repositoryId: String!
-  url: String!
   slug: String
   pulls: RepositoryPullsState!
 }
@@ -7427,11 +6883,6 @@ type RuntimeConfigRaw {
   sourceText: String!
 }
 
-type RuntimeConsoleSinkMetrics {
-  queueDepth: Int
-  droppedTotal: Int
-}
-
 enum RuntimeCredentialState {
   CONFIGURED
   NOT_REQUIRED
@@ -7439,21 +6890,6 @@ enum RuntimeCredentialState {
   PERSON_SCOPED
   MISSING
   UNCONFIGURED
-}
-
-type RuntimeEventBusContract {
-  purpose: String!
-  capacity: Int
-  overflow: String!
-  depth: Int!
-  droppedTotal: Int
-  capacityTotal: Int
-}
-
-type RuntimeEventBusMetrics {
-  bus: String!
-  subscribers: Int!
-  contracts: [RuntimeEventBusContract!]!
 }
 
 type RuntimeExactLane {
@@ -7475,24 +6911,6 @@ type RuntimeFailedAttempt {
   notedAt: Float!
   failure: RuntimeAttemptFailure!
   recordedBy: String!
-}
-
-type RuntimeFdMetrics {
-  open: Int
-  limit: Int
-  activeOperations: [RuntimeFdOperationCount!]!
-  resourceErrors: [RuntimeFdResourceErrorCount!]!
-}
-
-type RuntimeFdOperationCount {
-  kind: String!
-  count: Int!
-}
-
-type RuntimeFdResourceErrorCount {
-  kind: String!
-  error: String!
-  count: Int!
 }
 
 type RuntimeKeeperAssignment {
@@ -7572,24 +6990,7 @@ enum RuntimeMetricsUnavailableCause {
 }
 
 type RuntimeObservablesSnapshot {
-  lastWriteUnixtime: Float
-  ageSeconds: Float
-  providerDiagnosticFailuresTotal: String
-  consoleSink: RuntimeConsoleSinkMetrics!
-  transitionAudit: RuntimeTransitionAuditMetrics!
-  fd: RuntimeFdMetrics!
   stores: [RuntimeStoreObservation!]!
-  eventBus: [RuntimeEventBusMetrics!]!
-  pool: RuntimePoolMetrics!
-}
-
-type RuntimePoolMetrics {
-  idle: Int
-  inflight: Int
-  reuseTotal: Int
-  evictTotal: Int
-  evictFailureTotal: Int
-  createTotal: Int
 }
 
 type RuntimeQuotaRest {
@@ -7711,10 +7112,6 @@ type RuntimeStoreUnavailable {
 enum RuntimeStoreUnavailableReason {
   NOT_A_DIRECTORY
   ROOT_READ_FAILED
-}
-
-type RuntimeTransitionAuditMetrics {
-  queueDepth: Int
 }
 
 union SandboxAgentSocket = SandboxSocketAbsent | SandboxSocketNonSocket | SandboxSocketPresent | SandboxSocketUnreadable
@@ -7936,7 +7333,6 @@ type SandboxSshPool {
   activeSessions: Int
   reachability: SandboxSshReachability!
   shimProbe: SandboxShimProbeReport!
-  lastDispatch: SandboxDispatchRecord
   accounts: [SandboxSshAccount!]!
   keeperSessions: [SandboxSshKeeperSession!]!
   toolMetrics24h: SandboxToolMetrics24h!
@@ -8056,7 +7452,6 @@ type SaveWikiPageValidationFailure {
 type ScheduleActor {
   actorId: String!
   kind: ScheduleActorKind!
-  displayName: String
 }
 
 enum ScheduleActorKind {
@@ -8073,17 +7468,6 @@ type ScheduleCancellation {
 type ScheduleDispatchReceipt {
   kind: ScheduleDispatchReceiptKind!
   rawKind: String
-  keeperName: String
-  installationId: String
-  instanceId: String
-  requestId: String
-  occurrenceId: String
-  stimulusId: String
-  occurrenceStatus: String
-  activationStatus: String
-  activationReason: String
-  activationDetail: String
-  reason: String
 }
 
 enum ScheduleDispatchReceiptKind {
@@ -8095,30 +7479,14 @@ enum ScheduleDispatchReceiptKind {
 }
 
 type ScheduleFsm {
-  state: ScheduleFsmState!
   activeCount: Int!
-  terminalCount: Int!
-  nextDueAt: String
-  nextDueAtUnix: Float
-}
-
-enum ScheduleFsmState {
-  RUNNING
-  DUE
-  SCHEDULED
-  IDLE
 }
 
 type ScheduleGithubChecksWatch {
-  repo: String!
-  sha: String!
   url: String!
 }
 
 type ScheduleGithubRunWatch {
-  repo: String!
-  runId: String!
-  runAttempt: Int
   url: String!
 }
 
@@ -8136,11 +7504,9 @@ enum ScheduleHoldStartWait {
 
 type ScheduleHoldTargetIntakeFenced {
   target: String!
-  fenceOwner: String!
 }
 
 type ScheduleHoldTargetNotStarted {
-  target: String!
   wait: ScheduleHoldStartWait!
 }
 
@@ -8179,7 +7545,6 @@ type ScheduleLaneActDefinition {
 
 type ScheduleOpaquePayloadDefinition {
   kind: String
-  payloadJson: String!
 }
 
 union SchedulePayloadDefinition = ScheduleKeeperWakeDefinition | ScheduleLaneActDefinition | ScheduleOpaquePayloadDefinition
@@ -8192,17 +7557,6 @@ enum SchedulePayloadSupport {
 
 type ScheduleQueueEvidence {
   status: ScheduleQueueStatus!
-  keeperName: String
-  resolvedOwner: String
-  transferTarget: String
-  terminalOutcome: String
-  terminalReason: String
-  transitionId: String
-  pendingCount: Int
-  matchedBucket: String
-  matchedArrivedAt: Float
-  matchedAgeSeconds: Float
-  reason: String
 }
 
 enum ScheduleQueueStatus {
@@ -8221,17 +7575,7 @@ enum ScheduleQueueStatus {
 
 type ScheduleReactionEvidence {
   status: ScheduleReactionStatus!
-  keeperName: String
-  stimulusId: String
-  stimulusSeen: Boolean
-  turnStartedSeen: Boolean
   turnFinishedDisposition: ScheduleTurnDisposition
-  eventQueueAckSeen: Boolean
-  eventQueueCancelledSeen: Boolean
-  matchedRecordCount: Int
-  quarantinedRecordCount: Int
-  stimulusRecordedAt: Float
-  stimulusRecordedAtIso: String
   turnStartedRecordedAt: Float
   turnStartedRecordedAtIso: String
   turnFinishedRecordedAt: Float
@@ -8240,8 +7584,6 @@ type ScheduleReactionEvidence {
   eventQueueAckRecordedAtIso: String
   eventQueueCancelledRecordedAt: Float
   eventQueueCancelledRecordedAtIso: String
-  latestRecordedAt: Float
-  latestRecordedAtIso: String
   reason: String
 }
 
@@ -8295,7 +7637,6 @@ type ScheduleRequest {
   createdAtIso: String
   editedAt: Float
   editedAtIso: String
-  cancelledAt: Float
   cancelledAtIso: String
   cancellation: ScheduleCancellation
   dueAt: Float!
@@ -8307,10 +7648,8 @@ type ScheduleRequest {
   recurrence: ScheduleRecurrence!
   recurrenceKind: String!
   recurrenceSummary: String!
-  payloadDigest: String!
   payloadKind: String
   payloadSupport: SchedulePayloadSupport!
-  payloadDispatchTool: String
   payloadTarget: String
   payloadKeeperName: String
   payloadSummary: String
@@ -8321,20 +7660,8 @@ type ScheduleRequest {
 }
 
 type ScheduleRunnerHold {
-  occurrenceId: String!
-  dueAt: Float!
-  dueAtIso: String!
   reason: ScheduleHoldReason!
-  observedAt: Float!
   observedAtIso: String!
-}
-
-enum ScheduleRunnerStatus {
-  NOT_STARTED
-  RUNNING
-  STALE
-  DEGRADED
-  OK
 }
 
 enum ScheduleSource {
@@ -8354,13 +7681,7 @@ enum ScheduleStatus {
 }
 
 type ScheduleStatusCounts {
-  scheduled: Int!
   due: Int!
-  running: Int!
-  succeeded: Int!
-  failed: Int!
-  cancelled: Int!
-  expired: Int!
 }
 
 enum ScheduleTurnDisposition {
@@ -8385,19 +7706,14 @@ type ScheduleWake {
   startedAtIso: String!
   finishedAt: Float
   finishedAtIso: String
-  payloadDigest: String!
   error: String
   dispatchReceipt: ScheduleDispatchReceipt
   keeperReactionEvidence: ScheduleReactionEvidence
 }
 
 type ScheduleWakeCounts {
-  retained: Int!
-  running: Int!
   succeeded: Int!
   failed: Int!
-  activeWithFailedNewestWake: Int!
-  retentionPerSchedule: Int!
 }
 
 enum ScheduleWakeSettlementKind {
@@ -8418,13 +7734,10 @@ enum ScheduleWakeStatus {
 }
 
 type ScheduledAutomationDetail {
-  generatedAt: String!
   scheduleId: String!
-  runnerStatus: ScheduleRunnerStatus!
   request: ScheduleRequest!
   wakes: [ScheduleWake!]!
   priorWakes: [ScheduleWake!]!
-  wakeCount: Int!
   wakeRetentionPerSchedule: Int!
 }
 
@@ -8433,22 +7746,17 @@ type ScheduledAutomationInvalidCursor {
 }
 
 type ScheduledAutomationInvalidId {
-  generatedAt: String!
   detail: String!
 }
 
 type ScheduledAutomationNotFound {
-  generatedAt: String!
   scheduleId: String!
 }
 
 type ScheduledAutomationPage {
-  generatedAt: String!
   payloadTargetSelector: String
   activeOnlySelector: Boolean!
-  runnerStatus: ScheduleRunnerStatus!
   requestCount: Int!
-  requestLimit: Int!
   keeperTargets: [String!]
   truncated: Boolean!
   pageCursor: String
@@ -8462,7 +7770,6 @@ type ScheduledAutomationPage {
 union ScheduledAutomationResult = ScheduledAutomationDetail | ScheduledAutomationInvalidCursor | ScheduledAutomationInvalidId | ScheduledAutomationNotFound | ScheduledAutomationPage | ScheduledAutomationUnavailable
 
 type ScheduledAutomationUnavailable {
-  generatedAt: String!
   detail: String!
 }
 
@@ -8484,7 +7791,6 @@ type SetupAccountNotRead {
 
 type SetupAccountRead {
   email: String!
-  plan: [String!]!
 }
 
 union SetupAccountState = SetupAccountNotRead | SetupAccountRead
@@ -8724,7 +8030,6 @@ type SkillInstructionSurface {
   activationTool: String!
   execution: String!
   bodyBytes: Int!
-  diagnostics: [String!]!
 }
 
 type SkillReference {
@@ -8768,7 +8073,6 @@ type Task implements Node {
   lastTransitionAt: String!
   goalId: String
   lifecycle: TaskLifecycle!
-  contract: TaskContract
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
   flawRejections: [TaskFlawRejection!]!
@@ -8806,19 +8110,6 @@ type TaskClaimed {
   claimedAt: String!
 }
 
-type TaskConnection {
-  edges: [TaskEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
-type TaskContract {
-  completionContract: [String!]!
-  requiredEvidence: [String!]!
-  inspectGateEvidence: [String!]!
-  verifyGateEvidence: [String!]!
-}
-
 enum TaskDeletionCleanupState {
   REQUIRED
   VERIFIED
@@ -8829,11 +8120,6 @@ type TaskDone {
   assigneeName: String!
   completedAt: String!
   notes: String
-}
-
-type TaskEdge {
-  cursor: String!
-  node: Task!
 }
 
 type TaskFlaw {
@@ -8902,21 +8188,17 @@ type TaskInProgress {
 }
 
 type TaskInspectionArchive {
-  schema: String!
   taskId: String!
   task: Task!
 }
 
 type TaskInspectionBacklog {
-  schema: String!
   taskId: String!
   task: Task!
 }
 
 type TaskInspectionDeletionRecorded {
-  schema: String!
   taskId: String!
-  deletionId: String!
   requestedAt: String!
   cleanup: TaskDeletionCleanupState!
 }
@@ -8926,7 +8208,6 @@ type TaskInspectionInvalidRequest {
 }
 
 type TaskInspectionNotObserved {
-  schema: String!
   taskId: String!
 }
 
@@ -9002,10 +8283,8 @@ type TasksBacklogUnavailable {
 union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 
 type TasksSnapshot {
-  generatedAt: String!
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
-  tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
 }
 
 type ToolQuality {
@@ -9054,20 +8333,14 @@ type ToolSeries {
   buckets: [ToolSeriesBucket!]!
   windowSince: Float!
   total: ToolSeriesStat!
-  topByTime: [ToolSeriesToolUsage!]!
 }
 
 type ToolSeriesBucket {
   start: Float!
   callCount: Int!
   failureCount: Int!
-  failureClasses: ToolSeriesFailureClasses!
-  failureUnclassifiedCount: Int!
   deferredCount: Int!
-  totalMs: Float!
-  p50Ms: Float
   p95Ms: Float
-  maxMs: Float
 }
 
 type ToolSeriesFailureClasses {
@@ -9088,11 +8361,6 @@ type ToolSeriesStat {
   p50Ms: Float
   p95Ms: Float
   maxMs: Float
-}
-
-type ToolSeriesToolUsage {
-  name: String!
-  usage: ToolSeriesStat!
 }
 
 enum ToolSeriesWidth {
@@ -9472,17 +8740,6 @@ type VerificationRunCompleted {
   tools: [VerificationToolObservation!]!
 }
 
-type VerificationRunConnection {
-  edges: [VerificationRunEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
-type VerificationRunEdge {
-  cursor: String!
-  node: VerificationRun!
-}
-
 union VerificationRunResult = VerificationRun | VerificationRunUnavailable
 
 type VerificationRunRunning {
@@ -9504,7 +8761,6 @@ union VerificationRunsResult = VerificationRunsSnapshot | VerificationRunsUnavai
 type VerificationRunsSnapshot {
   generatedAt: String!
   runs: [VerificationRun!]!
-  runsConnection(after: String, before: String, first: Int, last: Int): VerificationRunConnection!
 }
 
 type VerificationRunsUnavailable {
@@ -9603,7 +8859,6 @@ type WikiIndex {
   pages(after: String, before: String, first: Int, last: Int, sort: WikiPageSort, source: WikiSource, tag: String): WikiPageConnection!
   tags: [WikiTagCount!]!
   sources: [WikiSourceCount!]!
-  unreadablePages: [WikiUnreadablePage!]!
   lint: WikiLint!
 }
 
@@ -9782,11 +9037,6 @@ type WikiTagCount {
   count: Int!
 }
 
-type WikiUnreadablePage {
-  file: String!
-  reason: String!
-}
-
 type WorkspaceMemoryContext {
   generatedAt: Float!
   discovery: WorkspaceMemoryContextDiscovery!
@@ -9883,22 +9133,6 @@ enum WorldMemoryAct {
   SKIP_LINE
 }
 
-type WorldMemoryChange {
-  seq: Int!
-  kind: WorldMemoryChangeKind!
-  factId: String!
-  summary: String!
-  recordedAt: Float!
-}
-
-enum WorldMemoryChangeKind {
-  FACT_UPSERTED
-  FACT_LIFECYCLE_CHANGED
-  EDGE_ADDED
-  INDEX_UPSERTED
-  DIGEST_COMMITTED
-}
-
 type WorldMemoryClaim {
   claimId: String!
   claim: String!
@@ -9909,8 +9143,6 @@ type WorldMemoryClaim {
   scope: String!
   facets: [String!]!
   revision: Int!
-  createdSeq: Int!
-  updatedSeq: Int!
   proposals: [WorldMemoryProposal!]!
 }
 
@@ -10040,8 +9272,6 @@ union WorldMemoryLog = WorldMemoryLogAvailable | WorldMemoryLogUnavailable
 
 type WorldMemoryLogAvailable {
   lastCommittedSeq: Int!
-  committedChangesCount: Int!
-  recent: [WorldMemoryChange!]!
 }
 
 type WorldMemoryLogUnavailable {

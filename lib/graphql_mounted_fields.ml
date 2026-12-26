@@ -5,19 +5,11 @@ module Arg = Schema.Arg
 (* Runtime observables                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-let runtime_observable_served_metric_names = Graphql_runtime_observables.metric_names
-
 let runtime_observables_field =
   Graphql_runtime_observables.make_field ~read:(fun ctx ->
     match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"runtimeObservables" with
     | Error msg -> Error msg
-    | Ok _ ->
-        let metrics, stores =
-          Otel_runtime_observables.read ~names:runtime_observable_served_metric_names
-        in
-        (* NDT-OK: wall time determines only the displayed age. *)
-        let now = Unix.gettimeofday () in
-        Ok (Graphql_runtime_observables.project ~now ~stores metrics))
+    | Ok _ -> Ok (Otel_runtime_observables.store_observations ()))
 
 (* A hearth is a Board topic; the count is the posts of it the caller may read.
    A Service or a Player is refused, and a caller without a Board reader gets an error instead of

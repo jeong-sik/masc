@@ -1,9 +1,10 @@
 (** What a reader of World Memory is shown: the shared, active facts, the
-    edges between them, the contradictions, the digest and the recent changes,
-    all read from [world_memory.db] at one SQLite read boundary.
+    edges between them, the contradictions, the digest and the sequence of the
+    last committed change, all read from [world_memory.db] at one SQLite read
+    boundary.
 
-    A keeper-private fact never appears here, in a fact list, an edge or a
-    change. [Query.worldMemory] answers from {!read}. *)
+    A keeper-private fact never appears here, in a fact list or an edge.
+    [Query.worldMemory] answers from {!read}. *)
 
 type conflict =
   { from_fact_id : string
@@ -13,37 +14,19 @@ type conflict =
         (** The contradicting facts that are shared and active, in edge order. *)
   }
 
-type change =
-  { seq : int
-  ; kind : World_memory_types.change_event_kind
-  ; fact_id : string
-  ; summary : string
-  ; recorded_at : float
-  }
-
-type log =
-  | Log_unavailable of World_memory_store.store_error
-      (** The change log did not read; the facts above it did. *)
-  | Log_available of
-      { last_committed_seq : int
-      ; committed_changes_count : int  (** Changes a reader may see. *)
-      ; recent : change list  (** The latest {!recent_limit}, newest first. *)
-      }
-
 type available =
   { facts : World_memory_types.world_fact list
   ; edges : World_memory_types.world_edge list
   ; conflicts : conflict list
   ; digest : World_memory_types.world_digest option
   ; index_count : int
-  ; log : log
+  ; last_committed_seq : (int, World_memory_store.store_error) result
+        (** [Error] when the change log did not read; the facts above it did. *)
   }
 
 type t =
   | Missing  (** There is no [world_memory.db] yet. *)
   | Available of available
-
-val recent_limit : int
 
 (** The Keepers whose proposals support the fact, in provenance order. *)
 val supporting_keepers : World_memory_types.world_fact -> string list

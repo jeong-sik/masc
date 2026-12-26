@@ -6,16 +6,10 @@ type named = { name : string; public_names : string list }
 type measured = { stats : Tool_metrics.tool_stats; public_names : string list }
 type observation = Called of measured | Never_called of named
 
-type distribution = { total : int; public : int; visible : int }
-type coverage = { visible_called : int; hidden_called : int; outside_catalog_called : int }
-
 type t = private
-  { by_tool : measured list
-  ; never_called : named list
+  { tools_called : int  (** Names with a call, whether the catalog lists them or not. *)
   ; total_calls : int
   ; registered_count : int
-  ; distribution : distribution
-  ; coverage : coverage
   ; index : observation Set_util.StringMap.t
   }
 
@@ -26,8 +20,8 @@ val read :
 
 val lookup : t -> string -> observation option
 (** Look up the internal tool name. Public names annotate an observation.
-    An explicit zero is only available for a visible tool in [never_called].
-    A missing name has no observation. *)
+    A visible tool nobody called is [Never_called]. A hidden one and an
+    unknown name have no observation. *)
 
 val measurement : observation -> measured
 (** An explicit [Never_called] projects to zero outcomes with no latency. *)

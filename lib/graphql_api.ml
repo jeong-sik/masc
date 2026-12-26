@@ -55,11 +55,9 @@ let goals_query_field =
                       Ok
                         (Graphql_planning.goals_as_snapshot
                            {
-                             Graphql_planning.generated_at = Masc_domain.now_iso ();
-                             goals;
+                             Graphql_planning.goals;
                              pending_approvals_total =
                                List.length pending_approvals;
-                             rollup = Goal_store.compute_rollup goals;
                            })))))
 
 let tasks_query_field =
@@ -76,8 +74,7 @@ let tasks_query_field =
                Ok
                  (Graphql_planning.tasks_as_snapshot
                     {
-                      Graphql_planning.ts_generated_at = Masc_domain.now_iso ();
-                      ts_tasks = mt.Graphql_goal_ledgers.mt_tasks;
+                      Graphql_planning.ts_tasks = mt.Graphql_goal_ledgers.mt_tasks;
                       ts_backlog = Graphql_planning.compute_task_backlog_counts mt.Graphql_goal_ledgers.mt_tasks;
                     })))
 
@@ -156,23 +153,6 @@ let verification_rocq_query_field =
               in
               Ok Graphql_rocq.{ generated_at; report })
           |> Result.map_error Gql_field_error.failed)
-
-let goal_verification_runs_query_field =
-  Schema.io_field "goalVerificationRuns"
-    ~typ:(Schema.non_null Graphql_verification_run_lists.goal_verification_runs_snapshot_typ)
-    ~args:Arg.[]
-    ~resolve:(fun info () ->
-      match
-        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query"
-          ~field:"goalVerificationRuns"
-      with
-      | Error msg -> Error msg
-      | Ok live ->
-          Ok
-            {
-              Graphql_verification_run_lists.gvr_generated_at = Masc_domain.now_iso ();
-              gvr_rows = (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_rows;
-            })
 
 let mcp_clients_query_field =
   Schema.io_field "mcpClients"
@@ -551,9 +531,9 @@ let preset_query_field =
             Error (Gql_field_error.Failed ("invalid preset name: " ^ raw_name))
           else
             let base_path = live.Graphql_request_context.workspace_config.base_path in
-            (* Reads preset files (cached by stat version), compares saved
-               settings against durable workspace files, and resolves prompt
-               file locations, so it runs on the I/O pool. *)
+            (* Reads preset files (cached by stat version) and compares saved
+               settings against durable workspace files, so it runs on the I/O
+               pool. *)
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 match Prompt_preset.load_detail ~base_path name with
                 | Prompt_preset.Preset_invalid_name invalid ->
@@ -576,18 +556,6 @@ let preset_query_field =
                       Prompt_preset.jobs_back_to_default ~base_path snapshot
                       |> Result.to_option
                     in
-                    let pdf_prompt_files =
-                      List.map
-                        (fun (entry : Prompt_override_persistence.entry) ->
-                          let resolved =
-                            Prompt_registry.resolve_prompt entry.key
-                          in
-                          { Graphql_presets.ppf_key = entry.key
-                          ; ppf_path = resolved.Prompt_registry.file_path
-                          ; ppf_source = resolved.Prompt_registry.source
-                          })
-                        snapshot.prompt_overrides
-                    in
                     let pdf_default_prompts =
                       Prompt_preset.compare_defaults snapshot
                     in
@@ -597,7 +565,6 @@ let preset_query_field =
                          ; pdf_directory
                          ; pdf_saved_settings
                          ; pdf_jobs_back_to_default
-                         ; pdf_prompt_files
                          ; pdf_default_prompts
                          })))
 
@@ -1068,7 +1035,6 @@ let execution =
         ; keeper_groups_query_field
         ; verification_runs_query_field
         ; verification_rocq_query_field
-        ; goal_verification_runs_query_field
         ; mcp_clients_query_field
         ; keeper_tool_approvals_query_field
         ; keeper_tool_approval_modes_query_field
@@ -1162,7 +1128,6 @@ let execution =
                          vs_fd_observation = Keeper_fd_pressure.observation ();
                        }))
     ; Graphql_mounted_fields.world_memory_and_skills_fields.verification_requests_field
-    ; goal_verification_runs_query_field
     ; lane_runs_query_field
     ; lane_runs_page_query_field
     ; lane_run_query_field

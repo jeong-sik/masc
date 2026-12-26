@@ -40,8 +40,6 @@ type keeper_row =
   ; total_input_tokens : int option
   ; total_output_tokens : int option
   ; total_tokens : int option
-  ; cache_read_tokens : int option
-  ; cache_creation_tokens : int option
   ; cache_hit_pct : float option
         (** Cache reads over input tokens in percent, between 0 and 100, from
             the samples that reported both with input tokens above 0. *)

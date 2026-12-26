@@ -1,5 +1,4 @@
 module Schema = Gql_field_error.Schema
-module Arg = Schema.Arg
 
 (* ------------------------------------------------------------------------- *)
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
@@ -36,18 +35,6 @@ let make_timed_id_key_codec ~prefix :
         | order -> order);
   }
 
-let map_connection_nodes (f : 'a -> 'b)
-    (conn : 'a Graphql_relay_connection.connection) :
-    'b Graphql_relay_connection.connection =
-  {
-    conn with
-    edges =
-      List.map
-        (fun (e : 'a Graphql_relay_connection.edge) ->
-          { Graphql_relay_connection.node = f e.node; cursor = e.cursor })
-        conn.edges;
-  }
-
 let make_connection_typ ~prefix ?total_count_doc
     (node_typ : (Graphql_request_context.ctx, 'a option) Schema.typ) :
     (Graphql_request_context.ctx, 'a Graphql_relay_connection.connection option) Schema.typ =
@@ -72,24 +59,6 @@ let in_cursor_order ~(codec : 'k Graphql_relay_connection.key_codec) ~key_of ite
   | node :: rest ->
       if ordered (key_of node) rest then items
       else List.stable_sort (fun a b -> codec.compare_key (key_of a) (key_of b)) items
-
-let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
-    ~(conn_typ : (Graphql_request_context.ctx, 'b Graphql_relay_connection.connection option) Schema.typ)
-    ~(items : 'src -> 'a list) : (Graphql_request_context.ctx, 'src) Schema.field =
-  Schema.io_field ~doc name
-    ~typ:(Schema.non_null conn_typ)
-    ~args:
-      Arg.
-        [ Arg.arg "first" ~typ:Arg.int
-        ; Arg.arg "after" ~typ:Arg.string
-        ; Arg.arg "last" ~typ:Arg.int
-        ; Arg.arg "before" ~typ:Arg.string
-        ]
-    ~resolve:(fun _ (src : 'src) first after last before ->
-      Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
-        ?last ?before (in_cursor_order ~codec ~key_of (items src))
-      |> Result.map (map_connection_nodes map_node)
-      |> Result.map_error Gql_field_error.failed)
 
 let task_history_connection_typ =
   Graphql_task_history.connection_typ ~page_info_typ

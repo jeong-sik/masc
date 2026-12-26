@@ -240,12 +240,6 @@ let keeper_cost_row_typ =
       ; Schema.field "p95LatencyMs" ~typ:Schema.float ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
             r.p95_latency_ms)
-      ; Schema.field "cacheReadTokens" ~typ:Schema.int ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.cache_read_tokens)
-      ; Schema.field "cacheCreationTokens" ~typ:Schema.int ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.cache_creation_tokens)
       ; Schema.field "cacheHitPct" ~typ:Schema.float ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cache_hit_pct)
       ]

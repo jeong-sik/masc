@@ -55,21 +55,6 @@ let harness_scope_note =
    rails, so these signals are not a direct keep/discard judge for generator \
    iterations."
 
-type harness_model_identity_unobserved_causes = {
-  hmi_producer : int;
-  hmi_evaluator : int;
-  hmi_both : int;
-}
-
-type harness_model_identity_observation = {
-  hmio_observed_verdict_count : int;
-  hmio_unobserved_verdict_count : int;
-  hmio_same_model_identity_count : int;
-  hmio_distinct_model_identity_count : int;
-  hmio_distinct_model_identity_rate : float option;
-  hmio_unobserved_causes : harness_model_identity_unobserved_causes;
-}
-
 type harness_calibration_stats = {
   hcs_total_verdicts : int;
   hcs_approve_count : int;
@@ -81,7 +66,6 @@ type harness_calibration_stats = {
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
   hcs_distinct_runtime_rate : float option;
-  hcs_model_identity_observation : harness_model_identity_observation;
   hcs_unreadable_record_count : int;
 }
 
@@ -248,9 +232,6 @@ let effective_harness_health_window ~since ~until =
       (Some s, Some "9999-12-31")
   | None, None | None, Some _ | Some _, None | Some _, Some _ -> (since, until)
 
-let identity_matching predicate identity =
-  Option.bind identity (fun id -> if predicate id then Some id else None)
-
 let newest_by_hash hash_of records =
   List.fold_left
     (fun newest record -> StringMap.add (hash_of record) record newest)
@@ -330,55 +311,6 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
         (float_of_int distinct_runtime_count
         /. float_of_int verdicts_with_generator)
   in
-  let pair_summary =
-    List.map
-      (fun (record : Eval_calibration.verdict_record) ->
-        let producer_identity =
-          identity_matching
-            (fun (identity : Runtime_response_identity.t) ->
-              String.equal identity.actor record.agent_name)
-            record.producer_execution
-        in
-        let evaluator_identity =
-          identity_matching
-            (fun (identity : Runtime_response_identity.t) ->
-              String.equal identity.runtime_id record.evaluator_runtime)
-            record.evaluator_execution
-        in
-        (producer_identity, evaluator_identity))
-      window.verdicts
-    |> Runtime_response_identity.summarize_pairs
-  in
-  let observed =
-    pair_summary.same_model_identity_count
-    + pair_summary.distinct_model_identity_count
-  in
-  let unobserved =
-    pair_summary.producer_unobserved_count
-    + pair_summary.evaluator_unobserved_count
-    + pair_summary.both_unobserved_count
-  in
-  let model_identity_observation =
-    {
-      hmio_observed_verdict_count = observed;
-      hmio_unobserved_verdict_count = unobserved;
-      hmio_same_model_identity_count = pair_summary.same_model_identity_count;
-      hmio_distinct_model_identity_count =
-        pair_summary.distinct_model_identity_count;
-      hmio_distinct_model_identity_rate =
-        (if observed = 0 then None
-         else
-           Some
-             (float_of_int pair_summary.distinct_model_identity_count
-             /. float_of_int observed));
-      hmio_unobserved_causes =
-        {
-          hmi_producer = pair_summary.producer_unobserved_count;
-          hmi_evaluator = pair_summary.evaluator_unobserved_count;
-          hmi_both = pair_summary.both_unobserved_count;
-        };
-    }
-  in
   {
     hcs_total_verdicts = total_verdicts;
     hcs_approve_count = approve_count;
@@ -390,7 +322,6 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
     hcs_verdicts_with_generator_runtime = verdicts_with_generator;
     hcs_distinct_runtime_count = distinct_runtime_count;
     hcs_distinct_runtime_rate = distinct_runtime_rate;
-    hcs_model_identity_observation = model_identity_observation;
     hcs_unreadable_record_count = window.unreadable_rows;
   }
 
@@ -486,61 +417,6 @@ let harness_verdict_decision_typ =
          (fun v -> Schema.enum_value (harness_verdict_decision_name v) ~value:v)
          all_of_harness_verdict_decision)
 
-let harness_model_identity_unobserved_causes_typ =
-  Schema.obj "HarnessModelIdentityUnobservedCauses"
-    ~fields:
-      [ Schema.field "producer"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
-            c.hmi_producer)
-      ; Schema.field "evaluator"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
-            c.hmi_evaluator)
-      ; Schema.field "both"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
-            c.hmi_both)
-      ]
-
-let harness_model_identity_observation_typ =
-  Schema.obj "HarnessModelIdentityObservation"
-    ~fields:
-      [ Schema.field "observedVerdictCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_observed_verdict_count)
-      ; Schema.field "unobservedVerdictCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_unobserved_verdict_count)
-      ; Schema.field "sameModelIdentityCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_same_model_identity_count)
-      ; Schema.field "distinctModelIdentityCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_distinct_model_identity_count)
-      ; Schema.field "distinctModelIdentityRate"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_distinct_model_identity_rate)
-      ; Schema.field "unobservedCauses"
-          ~typ:(Schema.non_null harness_model_identity_unobserved_causes_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_unobserved_causes)
-      ]
-
 let harness_calibration_stats_typ =
   Schema.obj "HarnessCalibrationStats"
     ~fields:
@@ -593,11 +469,6 @@ let harness_calibration_stats_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_distinct_runtime_rate)
-      ; Schema.field "modelIdentityObservation"
-          ~typ:(Schema.non_null harness_model_identity_observation_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_calibration_stats) ->
-            c.hcs_model_identity_observation)
       ; Schema.field "unreadableRecordCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
@@ -651,59 +522,6 @@ let harness_verdict_row_typ =
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
       ]
 
-let harness_verdict_key_codec :
-    (float * string * string * string * string)
-    Graphql_relay_connection.key_codec =
-  {
-    prefix = "HarnessVerdict";
-    encode_key =
-      (fun (ts, task_id, notes_hash, agent_name, evaluator_runtime) ->
-        Yojson.Safe.to_string
-          (`List
-            [
-              `String (Graphql_relay_connection.encode_float_bits_hex ts);
-              `String task_id;
-              `String notes_hash;
-              `String agent_name;
-              `String evaluator_runtime;
-            ]));
-    decode_key =
-      (fun raw ->
-        match Yojson.Safe.from_string raw with
-        | exception Yojson.Json_error _ ->
-            Error "Invalid HarnessVerdict cursor JSON"
-        | `List
-            [
-              `String ts_hex;
-              `String task_id;
-              `String notes_hash;
-              `String agent_name;
-              `String evaluator_runtime;
-            ] ->
-            (match Graphql_relay_connection.decode_float_bits_hex ts_hex with
-             | Error _ as err -> err
-             | Ok ts ->
-                 Ok (ts, task_id, notes_hash, agent_name, evaluator_runtime))
-        | _ -> Error "Invalid HarnessVerdict cursor tuple");
-    equal_key = (fun k1 k2 -> compare_harness_verdict_key k1 k2 = 0);
-    compare_key = compare_harness_verdict_key;
-  }
-
-let harness_verdict_key (r : harness_verdict_row) =
-  ( r.hvr_timestamp,
-    r.hvr_task_id,
-    r.hvr_notes_hash,
-    r.hvr_agent_name,
-    r.hvr_evaluator_runtime )
-
-let harness_verdict_connection_typ =
-  Graphql_connections.make_connection_typ ~prefix:"HarnessVerdict"
-    ~total_count_doc:
-      "Count of recent verdicts in this snapshot's recentVerdicts window, \
-       distinct from HarnessCalibrationStats.totalVerdicts across the full \
-       scan window."
-    harness_verdict_row_typ
-
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -735,14 +553,4 @@ let harness_health_snapshot_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : harness_health_snapshot) ->
             s.hhs_recent_verdicts_unreadable_count)
-      ; Graphql_connections.keyset_connection_field
-          ~doc:
-            "Relay cursor connection over this snapshot's recentVerdicts \
-             window, ordered deterministically newest-first with keyset \
-             cursors; totalCount reflects the recentVerdicts window, not \
-             HarnessCalibrationStats.totalVerdicts."
-          ~name:"recentVerdictsConnection" ~codec:harness_verdict_key_codec
-          ~key_of:harness_verdict_key ~map_node:Fun.id
-          ~conn_typ:harness_verdict_connection_typ
-          ~items:(fun (s : harness_health_snapshot) -> s.hhs_recent_verdicts)
       ]

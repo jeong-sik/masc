@@ -81,7 +81,7 @@ let test_a_pass_that_fires_announces_the_patchbay () =
 (* A Task submission told through the hook the backlog calls, on two cables:
    one to a Keeper, one to a name no Keeper has. The first adds a queue row
    and a line that names the row. The second adds no row, and a line that
-   says why. Query.patchbay counts both from the record. *)
+   says why. Query.patchbay tells the two apart from the record. *)
 let test_a_delivery_is_a_line_of_the_passage_record () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"told"
@@ -139,9 +139,8 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
   Alcotest.(check (option (float 0.001)))
     "at the time its line records" (Some told.at)
     (to_number_option (member "lastFiredAt" told_answer));
-  Alcotest.check json "one delivery, and its row still waits"
-    (Yojson.Safe.from_string
-       {|{"deliveredCount":1,"alreadyHeldCount":0,"undelivered":[],"waiting":{"rowCount":1}}|})
+  Alcotest.check json "nothing undelivered, and its row still waits"
+    (Yojson.Safe.from_string {|{"undelivered":[],"waiting":{"rowCount":1}}|})
     (member "passage" told_answer);
   let nobody_answer = List.assoc "c-nobody" cables in
   Alcotest.(check (option string))
@@ -149,7 +148,7 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
     (to_string_option (member "lastSubjectKey" nobody_answer));
   Alcotest.check json "and counts the line with its reason"
     (Yojson.Safe.from_string
-       {|{"deliveredCount":0,"alreadyHeldCount":0,"undelivered":[{"reason":"KEEPER_ABSENT","count":1}],"waiting":{"rowCount":0}}|})
+       {|{"undelivered":[{"reason":"KEEPER_ABSENT","count":1}],"waiting":{"rowCount":0}}|})
     (member "passage" nobody_answer);
   (* Both cables are changed under their ids. The one that delivered nothing
      now ends at a group's jack, and the one that delivered starts at another
@@ -166,8 +165,7 @@ let test_a_delivery_is_a_line_of_the_passage_record () =
     ];
   let changed = queried_cables ~config in
   let no_line =
-    Yojson.Safe.from_string
-      {|{"deliveredCount":0,"alreadyHeldCount":0,"undelivered":[],"waiting":{"rowCount":0}}|}
+    Yojson.Safe.from_string {|{"undelivered":[],"waiting":{"rowCount":0}}|}
   in
   Alcotest.check json "a cable moved to a group's jack has no line yet" no_line
     (member "passage" (List.assoc "c-nobody" changed));

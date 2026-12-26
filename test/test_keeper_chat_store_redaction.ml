@@ -151,7 +151,7 @@ let test_text_attachments_are_redacted_wherever_they_are_stored () =
            | Ok (Some content) -> content
            | Ok None ->
              Alcotest.failf "missing Tool_blob_store payload for %s (sha256=%s)"
-               att.K.name sha256
+               att.K.name (Agent_core_sha256.to_hex sha256)
            | Error err ->
              Alcotest.failf "Tool_blob_store fetch failed for %s: %s"
                att.K.name (Tool_blob_store.fetch_error_to_string err))

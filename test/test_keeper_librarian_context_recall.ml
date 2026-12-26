@@ -72,7 +72,7 @@ let test_growth_does_not_expand_prompt () = with_store @@ fun ~base_path ~keeper
       (Yojson.Safe.Util.member "next_steps" pocket = `Null)) pockets;
   (* The actual reader does not depend on a sandbox-visible host path. *)
   let result = Keeper_artifact_read.handle ~base_path ~args:(`Assoc
-      ["sha256", `String reference.sha256; "offset", `Int 0]) in
+      ["sha256", `String (Agent_core_sha256.to_hex reference.sha256); "offset", `Int 0]) in
   check bool "artifact reader returns a page" true
     (match result.Keeper_tool_execution.disposition with
      | Tool_result.Completed () -> true
@@ -242,8 +242,9 @@ let test_gc_and_missing_blob_repair () = with_store @@ fun ~base_path ~keepers_d
   check (option string) "missing artifact repairs to the same prompt" before
     (render ~base_path ~keepers_dir ~keeper_name:"keeper" ());
   check string "repair restores exact authoritative context" current_body (fetch current);
+  let current_hex = Agent_core_sha256.to_hex current.sha256 in
   let blob_path = Filename.concat
-      (Filename.concat (Tool_blob_store.root_dir store) (String.sub current.sha256 0 2)) current.sha256 in
+      (Filename.concat (Tool_blob_store.root_dir store) (String.sub current_hex 0 2)) current_hex in
   Fs_compat.save_file blob_path "damaged working context";
   check (option string) "corrupt artifact repairs to the same prompt" before
     (render ~base_path ~keepers_dir ~keeper_name:"keeper" ());
@@ -390,8 +391,9 @@ let test_late_empty_read_preserves_same_artifact_publication () =
         (first.generation = reopened.generation);
       check int "the restored owner repeats the numeric revision" first.revision reopened.revision;
       ok (Recall.publish ~base_path ~keepers_dir ~keeper_name:"keeper" reopened);
-      check string "new publication reuses the same artifact bytes" reference.sha256
-        (artifact_of_index ~keepers_dir).sha256;
+      check string "new publication reuses the same artifact bytes"
+        (Agent_core_sha256.to_hex reference.sha256)
+        (Agent_core_sha256.to_hex (artifact_of_index ~keepers_dir).sha256);
       newer := Fs_compat.load_file pin) () |> ok);
   check bool "same artifact publication has a fresh generation" true
     (original <> !newer);
@@ -440,9 +442,9 @@ let test_managed_guidance_preserves_artifact_payload () =
   check bool "actual recall consumes managed preview" true
     (String_util.contains_substring recall "MANAGED_CONTEXT_PREVIEW");
   check bool "summary without a reference variable still carries the typed reference" true
-    (String_util.contains_substring recall artifact.sha256);
+    (String_util.contains_substring recall (Agent_core_sha256.to_hex artifact.sha256));
   let read = Keeper_artifact_read.handle ~base_path ~args:(`Assoc
-      ["sha256", `String artifact.sha256; "offset", `Int 0]) in
+      ["sha256", `String (Agent_core_sha256.to_hex artifact.sha256); "offset", `Int 0]) in
   check bool "published artifact remains readable through the real tool" true
     (match read.Keeper_tool_execution.disposition with
      | Tool_result.Completed () -> true
@@ -456,7 +458,7 @@ let test_missing_guidance_precedes_artifact_publication () =
   let index = Fs_compat.load_file index_path in
   let next = commit ~keepers_dir ~previous:(Some first) "unpublished context" in
   let body = Option.get (ok (Context.render {Context.empty with previous=Some next})) in
-  let sha256 = Agent_core_sha256.hex body in
+  let sha256 = Agent_core_sha256.digest_string body in
   let empty_dir = Filename.concat base_path "empty-prompts" in
   Unix.mkdir empty_dir 0o700;
   Prompt_registry.clear ();
@@ -533,7 +535,7 @@ let test_unreadable_board_pocket_is_left_out () =
     check int "and the source of that pocket" 1 (index_count ~keepers_dir "source_count");
     let recall = Option.get (render ~base_path ~keepers_dir ~keeper_name:"keeper" ()) in
     check bool "recall names the published artifact" true
-      (String_util.contains_substring recall published.sha256);
+      (String_util.contains_substring recall (Agent_core_sha256.to_hex published.sha256));
     check string "the stored context is not changed" stored (stored_context ~keepers_dir))
     unreadable_board_payloads
 
@@ -564,10 +566,10 @@ let test_index_holding_an_unreadable_pocket_is_rebuilt () =
     (String_util.contains_substring (artifact_body ~base_path earlier) "PRIVATE_RETAINED_CONTEXT");
   let recall = Option.get (render ~base_path ~keepers_dir ~keeper_name:"keeper" ()) in
   check bool "recall does not name the earlier artifact" false
-    (String_util.contains_substring recall earlier.sha256);
+    (String_util.contains_substring recall (Agent_core_sha256.to_hex earlier.sha256));
   let rebuilt = artifact_of_index ~keepers_dir in
   check bool "recall names the rebuilt artifact" true
-    (String_util.contains_substring recall rebuilt.sha256);
+    (String_util.contains_substring recall (Agent_core_sha256.to_hex rebuilt.sha256));
   let body = artifact_body ~base_path rebuilt in
   check bool "the rebuilt artifact leaves the Board pocket out" false
     (String_util.contains_substring body "PRIVATE_RETAINED_CONTEXT");
@@ -595,7 +597,7 @@ let test_repair_does_not_take_another_publication_of_the_revision () =
         save_whole_index ~keepers_dir mixed earlier) () |> ok |> Option.get in
   check int "the other publication landed inside the one repair" 1 !landed;
   check bool "the recall does not name the artifact that holds the Board pocket" false
-    (String_util.contains_substring body earlier.sha256);
+    (String_util.contains_substring body (Agent_core_sha256.to_hex earlier.sha256));
   check bool "it says the working context is unavailable" true
     (String_util.contains_substring body "working context is unavailable");
   check bool "and names no artifact" false (String_util.contains_substring body "sha256=");
@@ -603,9 +605,9 @@ let test_repair_does_not_take_another_publication_of_the_revision () =
   let recall = Option.get (render ~base_path ~keepers_dir ~keeper_name:"keeper" ()) in
   let rebuilt = artifact_of_index ~keepers_dir in
   check bool "the next recall names the rebuilt artifact" true
-    (String_util.contains_substring recall rebuilt.sha256);
+    (String_util.contains_substring recall (Agent_core_sha256.to_hex rebuilt.sha256));
   check bool "which is not the one that holds the Board pocket" false
-    (String.equal rebuilt.sha256 earlier.sha256);
+    (Agent_core_sha256.equal rebuilt.sha256 earlier.sha256);
   check bool "and leaves the Board pocket out" false
     (String_util.contains_substring (artifact_body ~base_path rebuilt) "PRIVATE_RETAINED_CONTEXT")
 

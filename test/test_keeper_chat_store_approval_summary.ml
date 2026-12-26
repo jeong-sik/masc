@@ -111,7 +111,7 @@ let test_replay_reconcile_with_a_different_summary_writes_no_correction () =
     let approval_id = "appr_summary_replay" in
     let artifact_ref =
       Tool_output.make_artifact_ref
-        ~sha256:(String.make 64 'a')
+        ~sha256:(Agent_core_sha256.digest_string "applied")
         ~bytes:12
         ~preview:"applied"
         ~mime:"text/plain"

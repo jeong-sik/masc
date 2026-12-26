@@ -4,7 +4,8 @@ module Media = Masc.Keeper_client_tool_outbox_media
 module P = Llm_provider.Types
 
 let reference ?(mime = "application/octet-stream") () =
-  match Tool_output.make_artifact_ref ~sha256:(String.make 64 'a') ~bytes:7
+  match Tool_output.make_artifact_ref
+      ~sha256:(Agent_core_sha256.digest_string "returned bytes") ~bytes:7
       ~preview:"opaque bytes" ~mime with
   | Ok reference -> reference
   | Error error -> fail (Tool_output.make_error_to_string error)

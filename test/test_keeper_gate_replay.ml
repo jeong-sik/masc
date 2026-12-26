@@ -496,8 +496,8 @@ let test_applied_replay_result_is_model_visible () =
           Alcotest.check
             Alcotest.string
             "replay reference reaches the current provider turn"
-            output_ref.sha256
-            decoded.sha256
+            (Agent_core_sha256.to_hex output_ref.sha256)
+            (Agent_core_sha256.to_hex decoded.sha256)
         | Tool_output.Not_normalized_artifact_ref ->
           Alcotest.fail "provider replay evidence lost its artifact reference"
         | Tool_output.Invalid_normalized_artifact_ref { detail } ->
@@ -583,8 +583,8 @@ let test_large_replay_result_stays_reference_only () =
           Alcotest.check
             Alcotest.string
             "canonical replay reference keeps exact sha256"
-            artifact.sha256
-            decoded.sha256;
+            (Agent_core_sha256.to_hex artifact.sha256)
+            (Agent_core_sha256.to_hex decoded.sha256);
           Alcotest.check
             Alcotest.int
             "canonical replay reference keeps exact byte count"
@@ -621,8 +621,8 @@ let test_large_replay_result_stays_reference_only () =
           Alcotest.check
             Alcotest.string
             "provider projection keeps the exact artifact identity"
-            artifact.sha256
-            decoded.sha256
+            (Agent_core_sha256.to_hex artifact.sha256)
+            (Agent_core_sha256.to_hex decoded.sha256)
         | Tool_output.Not_normalized_artifact_ref ->
           Alcotest.fail "provider projection lost the replay reference"
         | Tool_output.Invalid_normalized_artifact_ref { detail } ->
@@ -753,7 +753,7 @@ let test_replay_projection_recovers_when_canonical_reference_is_absent () =
            true
            (String_util.contains_substring
               (Agent_core.Types.text_of_content recovered.content)
-              artifact.sha256)
+              (Agent_core_sha256.to_hex artifact.sha256))
        | Ok _ ->
          Alcotest.fail
            "replay recovery did not append one exact provider message")
@@ -1534,7 +1534,8 @@ module Media_replay_tests = struct
   let missing_linked_reply () = with_fixture (fun fixture ->
     let before, reply_ref, _ = retain_answer fixture in
     let root = Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:fixture.config.base_path) in
-    Unix.unlink (Filename.concat (Filename.concat root (String.sub reply_ref.sha256 0 2)) reply_ref.sha256);
+    let reply_hex = Agent_core_sha256.to_hex reply_ref.sha256 in
+    Unix.unlink (Filename.concat (Filename.concat root (String.sub reply_hex 0 2)) reply_hex);
     (match (run fixture).outcome with
      | Replay.Indeterminate _ -> ()
      | Not_applicable | Applied _ | Applied_with_warning _ | Failed _ | Repair_required _

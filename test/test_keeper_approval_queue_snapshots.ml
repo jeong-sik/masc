@@ -641,7 +641,8 @@ let test_replay_sidecar_private_roots_codec () =
   let module Codec = Masc.Keeper_approval_queue_codec in
   let module Result = Masc.Keeper_approval_queue_result in
   let reference digest preview =
-    match Tool_output.make_artifact_ref ~sha256:(String.make 64 digest)
+    match Tool_output.make_artifact_ref
+        ~sha256:(Stdlib.Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digest)))
         ~bytes:3 ~preview ~mime:"application/json" with
     | Ok reference -> reference
     | Error _ -> Alcotest.fail "invalid test artifact reference"
@@ -663,7 +664,8 @@ let test_replay_sidecar_private_roots_codec () =
         | Result.Replay_failed evidence
         | Result.Replay_indeterminate evidence -> evidence in
       Alcotest.(check (list string)) "decoded private root identities" expected
-        (List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256)
+        (List.map (fun (reference : Tool_output.artifact_ref) ->
+           Agent_core_sha256.to_hex reference.sha256)
            evidence.retained_artifacts);
       List.iter (fun (reference : Tool_output.artifact_ref) ->
         Alcotest.(check string) "private root has no preview" "" reference.preview)
@@ -672,7 +674,7 @@ let test_replay_sidecar_private_roots_codec () =
   let evidence = replay_evidence ~retained_artifacts:[ private_ref ] output_ref in
   List.iter (fun outcome ->
     let wire = Codec.resolution_replay_outcome_to_yojson outcome in
-    check_evidence [ private_ref.sha256 ] wire;
+    check_evidence [ Agent_core_sha256.to_hex private_ref.sha256 ] wire;
     Alcotest.(check bool) "private preview is not persisted" false
       (String_util.contains_substring (Yojson.Safe.to_string wire) "private preview"))
     [ Result.Replay_applied evidence; Result.Replay_applied_with_warning evidence

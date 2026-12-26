@@ -19,6 +19,11 @@ let success_json result =
     fail ("unexpected failure: " ^ Tool_result.message result);
   Yojson.Safe.from_string (Tool_result.message result)
 
+let digest_named hex =
+  match Agent_core_sha256.of_hex hex with
+  | Ok digest -> digest
+  | Error error -> fail (Agent_core_sha256.hex_error_to_string error)
+
 let test_html_metadata_and_article_extraction () =
   let html =
     {|
@@ -498,7 +503,7 @@ let test_truncation_offloads_full_text () =
              reads (#28820): fetch it back through Tool_blob_store. *)
           let store = Tool_blob_store.create ~base_path:tmp_base in
           let stored =
-            match Tool_blob_store.fetch store ~sha256 with
+            match Tool_blob_store.fetch store ~sha256:(digest_named sha256) with
             | Ok (Some bytes) -> bytes
             | Ok None -> Alcotest.fail "offloaded blob is absent from the store"
             | Error error ->
@@ -661,7 +666,7 @@ let test_a_page_is_cut_to_what_its_reader_is_sent () =
             (String.starts_with ~prefix:(line 0 ^ "\n" ^ line 1 ^ "\n") text);
           check bool "it ends as the page does" true
             (String.ends_with ~suffix:("\n" ^ line 1_998 ^ "\n" ^ line 1_999) text);
-          let sha256 = cut |> member "full_text_sha256" |> to_string in
+          let sha256 = digest_named (cut |> member "full_text_sha256" |> to_string) in
           (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path:tmp_base) ~sha256 with
            | Ok (Some stored) -> check string "the whole page is stored" body stored
            | Ok None -> fail "the whole page is absent from the store"
@@ -805,7 +810,7 @@ let test_truncation_outline_maps_headings () =
           let sha256 = json |> member "full_text_sha256" |> to_string in
           let store = Tool_blob_store.create ~base_path:tmp_base in
           let stored =
-            match Tool_blob_store.fetch store ~sha256 with
+            match Tool_blob_store.fetch store ~sha256:(digest_named sha256) with
             | Ok (Some bytes) -> bytes
             | Ok None -> Alcotest.fail "offloaded blob is absent from the store"
             | Error error ->
@@ -1040,7 +1045,7 @@ let test_handle_trims_url_and_isolates_workspace_base_path () =
       check string "content hash matches across workspaces" sha_a sha_b;
       let check_blob_in label base sha =
         let store = Tool_blob_store.create ~base_path:base in
-        match Tool_blob_store.fetch store ~sha256:sha with
+        match Tool_blob_store.fetch store ~sha256:(digest_named sha) with
         | Ok (Some bytes) -> check string label body bytes
         | Ok None -> Alcotest.fail (label ^ ": blob absent")
         | Error err -> Alcotest.fail (Tool_blob_store.fetch_error_to_string err)

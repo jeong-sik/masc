@@ -95,8 +95,8 @@ let test_screenshot_receipt_names_bytes_by_address () = with_workspace (fun base
   check bool "the receipt names the image by its address" true (contains (address png));
   check bool "no text excerpt of the image bytes rides in the receipt" false
     (contains (Tool_blob_store.make_preview png));
-  check (option string) "the store holds the image bytes" (Some png) (held store (address png));
-  check (option string) "the store holds the text bytes" (Some screen) (held store (address screen)))
+  check (option string) "the store holds the image bytes" (Some png) (held store (Agent_core_sha256.digest_string png));
+  check (option string) "the store holds the text bytes" (Some screen) (held store (Agent_core_sha256.digest_string screen)))
 
 (* What [Outbox.host_response] writes for each payload. An undecodable payload
    is still what the tool returned, so it is kept by address instead of
@@ -818,7 +818,7 @@ let test_address_text_differs_only_in_numbers () = with_workspace (fun base_path
         (get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)) in
     switch carrier;
     let text = carried_text carrier in
-    without_numbers (hiding (carried_reference text).Tool_output.sha256 text) in
+    without_numbers (hiding (Agent_core_sha256.to_hex (carried_reference text).Tool_output.sha256) text) in
   let one = shape 1 in
   check string "248 receipts change only the numbers" one (shape 248);
   check string "5,000 receipts change only the numbers" one (shape 5000))
@@ -920,7 +920,8 @@ let test_carrier_step_switches_once_and_only_when_shorter () = with_workspace (f
   check form "the run stays inline" Outbox.Inline (Outbox.carrier_form tiny);
   check (option string) "no blob is written for a form that is not taken" None
     (held (blob_store base_path)
-       (sha256_hex (String.concat "\n\n" (Outbox.developer_context tiny_snapshot))));
+       (Agent_core_sha256.digest_string
+          (String.concat "\n\n" (Outbox.developer_context tiny_snapshot))));
   retain_vendor_receipts base_path (List.init 4 (fun index ->
     vendor_receipt ~call_id:(Printf.sprintf "large-%d" index) ~tool_name:"Read"
       (`String (String.make 2048 'l'))));
@@ -971,8 +972,9 @@ let test_address_text_names_the_reader_only_when_offered () = with_workspace (fu
     (contains without_reader "keeper_artifact_read");
   check bool "a request without a reader is told it cannot read the receipts" true
     (contains without_reader "cannot read");
-  check string "both texts name the same blob" (carried_reference with_reader).Tool_output.sha256
-    (carried_reference without_reader).Tool_output.sha256)
+  check string "both texts name the same blob"
+    (Agent_core_sha256.to_hex (carried_reference with_reader).Tool_output.sha256)
+    (Agent_core_sha256.to_hex (carried_reference without_reader).Tool_output.sha256))
 
 (* A Codex receipt holds its image as a base64 data URL in the file (#49697).
    #49665 keeps it out of the inline text, and the address form carries that
@@ -1057,7 +1059,7 @@ let test_planned_marker_is_as_long_as_the_stored_one () = with_workspace (fun ba
   let stored = carried_reference text in
   let planned =
     match Tool_output.make_artifact_ref
-            ~sha256:(String.make (String.length stored.Tool_output.sha256) '0')
+            ~sha256:(Agent_core_sha256.digest_string "")
             ~bytes:(String.length inline) ~preview:stored.Tool_output.preview
             ~mime:stored.Tool_output.mime with
     | Ok planned -> planned
@@ -1085,7 +1087,7 @@ let test_maintenance_keeps_receipt_blobs_and_the_next_run_rewrites () =
   let snapshot = load base_path in
   let store = blob_store base_path in
   check (option string) "the host receipt names its body by a held blob" (Some body)
-    (held store (sha256_hex body));
+    (held store (Agent_core_sha256.digest_string body));
   let first = Outbox.carrier ~base_path ~artifact_reader_available:true snapshot in
   switch first;
   let carried = carried_reference (carried_text first) in
@@ -1096,17 +1098,18 @@ let test_maintenance_keeps_receipt_blobs_and_the_next_run_rewrites () =
     | Error error -> fail (Tool_blob_maintenance.error_to_string error)
   done;
   check (option string) "maintenance keeps the blob a retained receipt names" (Some body)
-    (held store (sha256_hex body));
+    (held store (Agent_core_sha256.digest_string body));
+  let carried_hex = Agent_core_sha256.to_hex carried.Tool_output.sha256 in
   let path = Filename.concat
       (Filename.concat (Tool_blob_store.root_dir store)
-         (String.sub carried.Tool_output.sha256 0 2))
-      carried.Tool_output.sha256 in
+         (String.sub carried_hex 0 2))
+      carried_hex in
   if Sys.file_exists path then Sys.remove path;
   check (option string) "the carrier blob is gone" None (held store carried.Tool_output.sha256);
   let next = Outbox.carrier ~base_path ~artifact_reader_available:true snapshot in
   switch next;
-  check string "the next run names the same address" carried.Tool_output.sha256
-    (carried_reference (carried_text next)).Tool_output.sha256;
+  check string "the next run names the same address" carried_hex
+    (Agent_core_sha256.to_hex (carried_reference (carried_text next)).Tool_output.sha256);
   check (option string) "and writes its bytes again"
     (Some (String.concat "\n\n" (Outbox.developer_context snapshot)))
     (held store carried.Tool_output.sha256))
@@ -1198,7 +1201,7 @@ let test_a_superseding_run_keeps_a_form_that_is_not_shorter () = with_workspace 
     (Outbox.carrier_form tiny);
   check (list string) "the run carries the inline text" inline (Outbox.carrier_context tiny);
   check (option string) "no blob is written for a form that is not taken" None
-    (held (blob_store base_path) (sha256_hex (String.concat "\n\n" inline))))
+    (held (blob_store base_path) (Agent_core_sha256.digest_string (String.concat "\n\n" inline))))
 
 (* The switch ahead of the first request chooses which request the run sends
    first. When its blob cannot be written the run sends the request it sent

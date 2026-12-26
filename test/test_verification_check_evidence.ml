@@ -213,7 +213,8 @@ let test_a_file_without_bytes_leaves_the_answer_open () =
      asked for: this one is stored nowhere. *)
   let too_large =
     match
-      Tool_output.make_artifact_ref ~sha256:(String.make 64 'd')
+      Tool_output.make_artifact_ref
+        ~sha256:(Agent_core_sha256.digest_string "a file no check packs")
         ~bytes:(Deliverable.max_bytes + 1) ~preview:"" ~mime:"text/plain"
     with
     | Ok blob -> blob

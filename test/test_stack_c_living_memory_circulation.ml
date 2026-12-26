@@ -451,7 +451,8 @@ let test_full_living_memory_circulation () =
   check bool "Internal tool_blobs cache shard NOT indexed into world_index" false
     (List.exists
        (fun (e : WM_types.index_entry) ->
-          String_util.contains_substring e.entry_id (String.sub internal_blob_ref.sha256 0 2)
+          String_util.contains_substring e.entry_id
+            (String.sub (Agent_core_sha256.to_hex internal_blob_ref.sha256) 0 2)
           && e.kind = Artifact)
        world_index);
   check bool "MCP resources indexed in world_index" true

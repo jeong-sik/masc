@@ -246,7 +246,7 @@ let test_applied_gate_replay_seeds_terminal_settlement () =
   let output_ref =
     match
       Tool_output.make_artifact_ref
-        ~sha256:(String.make 64 'a')
+        ~sha256:(Agent_core_sha256.digest_string "[]")
         ~bytes:2
         ~preview:""
         ~mime:"application/json"

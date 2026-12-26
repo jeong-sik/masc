@@ -247,13 +247,14 @@ let artifact_of_json json = match Tool_output.normalized_artifact_ref_of_json js
   | _ -> fail "expected a normalized artifact reference"
 let read_as_keeper ~base_path (reference : Tool_output.artifact_ref) =
   let _, page = Keeper_artifact_read.handle_with_page ~base_path
-    ~args:(`Assoc ["sha256", `String reference.sha256]) in
+    ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256)]) in
   match page with
   | None -> fail "Keeper could not read published evidence"
   | Some page ->
       check bool "fixture fits one reader page" true page.eof;
       check bool "fixture preserves UTF-8 bytes" true (page.encoding = Keeper_artifact_read.Utf_8);
-      check string "reader content keeps its SHA-256" reference.sha256 (Agent_core_sha256.hex page.content);
+      check string "reader content keeps its SHA-256"
+        (Agent_core_sha256.to_hex reference.sha256) (Agent_core_sha256.hex page.content);
       page.content
 let retained_json (reference : Types.evidence) = `Assoc [
   "uri", `String reference.uri;
@@ -329,7 +330,8 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
   check string "delivery contains exactly the retention marker"
     (Tool_output.encode_for_agent_core (Tool_output.Stored root_reference)) prompt;
   (match Tool_output.decode_from_agent_core prompt with
-   | Tool_output.Decoded reference -> check string "retention recognizes root" root_reference.sha256 reference.sha256
+   | Tool_output.Decoded reference -> check string "retention recognizes root"
+       (Agent_core_sha256.to_hex root_reference.sha256) (Agent_core_sha256.to_hex reference.sha256)
    | _ -> fail "delivered prompt is not a retention root");
   check string "typed manifest enables child retention" Tool_output.artifact_manifest_mime root_reference.mime;
   Fs_compat.remove_tree (Filename.concat root "evidence");
@@ -345,12 +347,12 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
          (read_as_keeper ~base_path:root original_bundle);
        List.iter (fun original ->
          let reference = List.find (fun (reference : Tool_output.artifact_ref) ->
-           reference.sha256 = Agent_core_sha256.hex original) artifact_refs in
+           Agent_core_sha256.(equal reference.sha256 (digest_string original))) artifact_refs in
          check string "selected raw bytes cross the Keeper boundary unchanged" original
            (read_as_keeper ~base_path:root reference)) [record_bytes; source_bytes]
    | _ -> fail "invalid published artifact manifest");
   check bool "external URI was never imported" false
-    (List.mem (Agent_core_sha256.hex external_bytes) (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))))
+    (List.mem (Agent_core_sha256.digest_string external_bytes) (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))))
 (* RFC "The DOS and MSX viewers play the sound each move made" §6: a Keeper
    is given no sound. A record that names a machine's WAV crosses with its
    other retained sources; the WAV itself stays in the Lane store. *)
@@ -379,11 +381,11 @@ let a_keeper_is_given_no_machine_sound () = with_store (fun root store ->
         |> List.map (fun entry -> entry |> member "lane_uri" |> to_string) in
       check bool "the record that names the sound crosses" true
         (List.exists (fun (reference : Tool_output.artifact_ref) ->
-           reference.sha256 = Agent_core_sha256.hex record_bytes) artifact_refs);
+           Agent_core_sha256.(equal reference.sha256 (digest_string record_bytes))) artifact_refs);
       check bool "its other source crosses" true (List.mem screen.uri lane_uris);
       check bool "the WAV does not" false (List.mem sound.uri lane_uris);
       check bool "nor do its bytes reach the Keeper store" false
-        (List.mem (Agent_core_sha256.hex wav) (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
+        (List.mem (Agent_core_sha256.digest_string wav) (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
   | _ -> fail "invalid published artifact manifest")
 let corrupted_source_is_not_delivered () = with_store (fun root store ->
   let source = unwrap (Store.write_blob store "original source bytes") in

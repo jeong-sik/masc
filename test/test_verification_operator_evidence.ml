@@ -26,8 +26,6 @@ let png_signature = "\x89PNG\r\n\x1a\n"
    right. *)
 let png_of_length length = png_signature ^ String.make (length - String.length png_signature) 'p'
 
-let sha256_of data = Agent_core_sha256.hex data
-
 (* A binary item as the capture path files it, so the body is read back from
    disk rather than assumed. *)
 let filed_binary ~base_path ~request_id ~index ~format data =
@@ -36,7 +34,7 @@ let filed_binary ~base_path ~request_id ~index ~format data =
     { reference = Printf.sprintf "artifact:shot-%d.%s" index
       (Store.binary_format_to_string format)
     ; bytes = String.length data
-    ; sha256 = sha256_of data
+    ; sha256 = Agent_core_sha256.digest_string data
     ; format
     ; body
     }
@@ -92,12 +90,12 @@ let test_a_missing_or_unfiled_body_is_named () =
     let data = png_of_length 100 in
     let unfiled =
       Store.Evidence_artifact_binary
-        { reference = "artifact:a.png"; bytes = 100; sha256 = sha256_of data
+        { reference = "artifact:a.png"; bytes = 100; sha256 = Agent_core_sha256.digest_string data
         ; format = Option.get (Store.binary_format_of_string "png"); body = None }
     in
     let vanished =
       Store.Evidence_artifact_binary
-        { reference = "artifact:b.png"; bytes = 100; sha256 = sha256_of data
+        { reference = "artifact:b.png"; bytes = 100; sha256 = Agent_core_sha256.digest_string data
         ; format = Option.get (Store.binary_format_of_string "png"); body = Some "evidence/vr-c/9.bin" }
     in
     Alcotest.(check (list preview_testable))
@@ -120,7 +118,7 @@ let test_a_body_path_outside_the_evidence_directory_is_not_read () =
     Fs_compat.save_file outside data;
     let with_body body =
       Store.Evidence_artifact_binary
-        { reference = "artifact:p.png"; bytes = 100; sha256 = sha256_of data
+        { reference = "artifact:p.png"; bytes = 100; sha256 = Agent_core_sha256.digest_string data
         ; format = Option.get (Store.binary_format_of_string "png"); body = Some body }
     in
     let refused =
@@ -138,11 +136,11 @@ let test_formats_that_never_show_are_not_read () =
        before any read, so it is [Not_image_format] and not a missing body. *)
     let pdf =
       Store.Evidence_artifact_binary
-        { reference = "artifact:r.pdf"; bytes = 5; sha256 = "x"; format = Option.get (Store.binary_format_of_string "pdf"); body = None }
+        { reference = "artifact:r.pdf"; bytes = 5; sha256 = Agent_core_sha256.digest_string "x"; format = Option.get (Store.binary_format_of_string "pdf"); body = None }
     in
     let bare =
       Store.Evidence_artifact_binary
-        { reference = "artifact:r"; bytes = 5; sha256 = "x"; format = Store.binary_format_of_word "unknown"; body = None }
+        { reference = "artifact:r"; bytes = 5; sha256 = Agent_core_sha256.digest_string "x"; format = Store.binary_format_of_word "unknown"; body = None }
     in
     Alcotest.(check (list preview_testable))
       "only the four image formats are candidates"
@@ -197,7 +195,7 @@ let test_other_kinds_have_no_preview_and_json_is_the_persisted_json () =
       ; Store.Evidence_artifact_unreadable
           { reference = "artifact:gone"; reason = Store.Evidence_missing }
       ; Store.Evidence_collaboration
-          { reference = "board:p1"; content = "{}"; sha256 = sha256_of "{}" }
+          { reference = "board:p1"; content = "{}"; sha256 = Agent_core_sha256.digest_string "{}" }
       ; Store.Evidence_check
           { reference = "check:run-1"
           ; run = [ "run_id", `String "run-1" ]
@@ -265,7 +263,8 @@ let test_changed_bytes_are_withheld_and_the_tui_retains_the_identity_mismatch ()
     Fs_compat.save_file path replacement;
     let mismatch : Store.binary_body_identity_mismatch =
       { expected_bytes = 100; actual_bytes = 100
-      ; expected_sha256 = sha256_of original; actual_sha256 = sha256_of replacement } in
+      ; expected_sha256 = Agent_core_sha256.digest_string original
+      ; actual_sha256 = Agent_core_sha256.digest_string replacement } in
     Alcotest.(check (list preview_testable)) "the server withholds the changed body"
       [ Operator.Withheld (Operator.Body_identity_mismatch mismatch) ]
       (previews_of ~base_path [ item ]);
@@ -282,7 +281,7 @@ let test_changed_bytes_are_withheld_and_the_tui_retains_the_identity_mismatch ()
       Alcotest.(check (pair int int)) "wire retains both sizes" (100, 100)
         (preview |> member "expected_bytes" |> to_int, preview |> member "actual_bytes" |> to_int);
       Alcotest.(check (pair string string)) "wire retains both digests"
-        (mismatch.expected_sha256, mismatch.actual_sha256)
+        Agent_core_sha256.(to_hex mismatch.expected_sha256, to_hex mismatch.actual_sha256)
         (preview |> member "expected_sha256" |> to_string, preview |> member "actual_sha256" |> to_string)
     | _ -> Alcotest.fail "the mismatch must remain withheld on the wire")
 
@@ -293,7 +292,7 @@ let test_the_tui_decodes_what_the_server_writes () =
       [ filed_binary ~base_path ~request_id:"vr-h" ~index:0 ~format:(Option.get (Store.binary_format_of_string "png")) data
       ; filed_binary ~base_path ~request_id:"vr-h" ~index:1 ~format:(Option.get (Store.binary_format_of_string "png")) (png_of_length (ceiling + 1))
       ; Store.Evidence_artifact_binary
-          { reference = "artifact:r.pdf"; bytes = 5; sha256 = "x"; format = Option.get (Store.binary_format_of_string "pdf"); body = None }
+          { reference = "artifact:r.pdf"; bytes = 5; sha256 = Agent_core_sha256.digest_string "x"; format = Option.get (Store.binary_format_of_string "pdf"); body = None }
       ]
     in
     let request : Store.request_header =
@@ -350,7 +349,7 @@ let absent_text = "a body no test stores"
 
 let body_item ~text ?(recorded_bytes = String.length text) reference =
   match
-    Tool_output.make_artifact_ref ~sha256:(sha256_of text)
+    Tool_output.make_artifact_ref ~sha256:(Agent_core_sha256.digest_string text)
       ~bytes:recorded_bytes ~preview:"" ~mime:"text/plain"
   with
   | Ok blob -> Store.Evidence_artifact_body { reference; blob }
@@ -410,16 +409,18 @@ let test_download_serves_a_stored_body_whole () =
        let open Yojson.Safe.Util in
        Alcotest.(check string) "the stored text comes back whole" text
          (Base64.decode_exn (result |> member "body_base64" |> to_string));
-       Alcotest.(check string) "under its recorded digest" blob.Tool_output.sha256
+       Alcotest.(check string) "under its recorded digest"
+         (Agent_core_sha256.to_hex blob.Tool_output.sha256)
          (result |> member "sha256" |> to_string));
     (* Bytes that no longer match their address are refused by the store
        itself, before the record is consulted. *)
+    let blob_hex = Agent_core_sha256.to_hex blob.Tool_output.sha256 in
     let blob_path =
       Filename.concat
         (Filename.concat
            (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path))
-           (String.sub blob.Tool_output.sha256 0 2))
-        blob.Tool_output.sha256
+           (String.sub blob_hex 0 2))
+        blob_hex
     in
     Fs_compat.save_file blob_path "bytes that are not the stored text";
     (match serve blob with

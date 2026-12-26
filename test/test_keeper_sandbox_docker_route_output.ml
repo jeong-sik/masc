@@ -159,7 +159,8 @@ let execute_artifact raw field =
 ;;
 
 let verify_execute_artifact_pages store (artifact : Tool_output.artifact_ref) ~sha ~bytes =
-  Alcotest.(check string) "artifact addresses the full expected output" sha artifact.sha256;
+  Alcotest.(check string) "artifact addresses the full expected output" sha
+    (Output_sha.to_hex artifact.sha256);
   Alcotest.(check int) "artifact includes every output byte" bytes artifact.bytes;
   let rec pages offset digest =
     match Tool_blob_store.fetch_range store ~sha256:artifact.sha256 ~offset ~max_bytes:65536 with

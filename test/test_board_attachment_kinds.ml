@@ -26,7 +26,7 @@ let test_score_artifact_with_name () =
         ; source = Board_tool_attachment.Artifact_sha256 stored
         ; name = Some "a.gp"
         }
-      ] -> Alcotest.(check string) "sha256 carried" sha256 stored
+      ] -> Alcotest.(check string) "sha256 carried" sha256 (Agent_core_sha256.to_hex stored)
   | Ok _ -> Alcotest.fail "score entry parsed to an unexpected shape"
   | Error error ->
     Alcotest.failf "score entry rejected: %s"
@@ -198,10 +198,11 @@ let test_resolve_and_to_json_preserve_name () =
    resolve and to_json. *)
 let test_stored_artifact_keeps_kind_and_name () =
   let base_path = Filename.temp_dir "board-attachment-kinds" "" in
+  let content = "riff bytes" in
   let stored =
     Tool_blob_store.put_durable
       (Tool_blob_store.create ~base_path)
-      ~bytes:"riff bytes"
+      ~bytes:content
       ~mime:"application/octet-stream"
   in
   let kinds =
@@ -217,7 +218,8 @@ let test_stored_artifact_keeps_kind_and_name () =
       (List.map
          (fun (kind, word) ->
            { Board_tool_attachment.kind
-           ; source = Board_tool_attachment.Artifact_sha256 stored.Tool_output.sha256
+           ; source =
+               Board_tool_attachment.Artifact_sha256 (Agent_core_sha256.digest_string content)
            ; name = Some (word ^ ".bin")
            })
          kinds)
@@ -240,7 +242,7 @@ let test_stored_artifact_keeps_kind_and_name () =
       (List.for_all
          (function
            | Board_tool_attachment.Artifact { reference; _ } ->
-             String.equal reference.Tool_output.sha256 stored.Tool_output.sha256
+             Agent_core_sha256.equal reference.Tool_output.sha256 stored.Tool_output.sha256
            | Board_tool_attachment.Url _ -> false)
          resolved)
 ;;

@@ -63,12 +63,14 @@ let test_discovery_bundle () = with_base (fun base_path ->
           | Some tool -> tool | None -> Alcotest.fail "Keeper bundle does not offer the artifact reader" in
         let bytes = Buffer.create reference.bytes in
         let rec collect offset pages =
-          let wire = run_tool_raw reader (`Assoc ["sha256", `String reference.sha256; "offset", `Int offset]) in
+          let wire = run_tool_raw reader (`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256);
+            "offset", `Int offset]) in
           Alcotest.(check bool) "reader page stays inline" true
             (not (Tool_output.is_marker wire) && String.length wire <= Common.max_tool_result_wire_bytes);
           let page = Yojson.Safe.from_string wire in
           Alcotest.(check bool) "reader page succeeded" true (member "ok" page = `Bool true);
-          Alcotest.(check string) "reader kept the exact reference" reference.sha256
+          Alcotest.(check string) "reader kept the exact reference"
+            (Agent_core_sha256.to_hex reference.sha256)
             (member "sha256" page |> Yojson.Safe.Util.to_string);
           Alcotest.(check int) "reader continued at requested offset" offset
             (member "offset" page |> Yojson.Safe.Util.to_int);

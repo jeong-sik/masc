@@ -1603,7 +1603,7 @@ let test_the_file_a_call_publishes () =
     Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:(page secret "abc")
       ~mime:"text/html"
   in
-  let input = arguments stored.Tool_output.sha256 in
+  let input = arguments (Agent_core_sha256.to_hex stored.Tool_output.sha256) in
   let contains = String_util.contains_substring in
   check bool "a raw preview would expose both pieces of the secret" true
     (contains stored.preview first && contains stored.preview last
@@ -1614,7 +1614,8 @@ let test_the_file_a_call_publishes () =
     let shown = Yojson.Safe.from_string args |> Yojson.Safe.Util.member "artifact" in
     match Tool_output.normalized_artifact_ref_of_json shown with
     | Decoded_normalized_artifact_ref file ->
-      check string "the file that the call names" stored.sha256 file.sha256;
+      check string "the file that the call names"
+        (Agent_core_sha256.to_hex stored.sha256) (Agent_core_sha256.to_hex file.sha256);
       check int "size before masking" stored.bytes file.bytes;
       check string "the document without either secret"
         (page "[REDACTED]" "[REDACTED]") file.preview

@@ -188,7 +188,8 @@ let test_owned_stream_and_pages () = with_record Direct (fun config record ->
         request reading.body.content with
       | Ok page -> page | Error detail -> Alcotest.fail detail in
     let json=Page.to_json ~keeper ~execution_id (Page.Page (identity,page)) in
-    Alcotest.(check string) "every page names its source" reading.source_id
+    Alcotest.(check string) "every page names its source"
+      (Agent_core_sha256.to_hex reading.source_id)
       Yojson.Safe.Util.(json |> member "source_id" |> to_string);
     let bytes=page_bytes json in
     Alcotest.(check int) "a page carries exactly the bytes it counts"
@@ -207,7 +208,7 @@ let test_changed_owned_source () = with_record Direct (fun config record ->
   save_atomic path;
   let second=original () in
   Alcotest.(check bool) "replacement changes source identity even for identical body" true
-    (not (String.equal first.source_id second.source_id));
+    (not (Agent_core_sha256.equal first.source_id second.source_id));
   List.iter (fun mutate ->
     Fs_compat.save_file path content;
     let changed=ref false in
@@ -228,7 +229,7 @@ let test_changed_owned_source () = with_record Direct (fun config record ->
   Alcotest.(check bool) "symlink is never a source handle" true
     (Result.is_error (Keeper_tool_result_file.read ~config ~keeper (target record))))
 let test_page_failures () =
-  let sha=Agent_core_sha256.hex "🙂x" in
+  let sha=Agent_core_sha256.digest_string "🙂x" in
   let request : Keeper_artifact_read.request={sha256=sha;offset=0;max_bytes=1} in
   let first=match Keeper_artifact_read.page request "🙂x" with
     | Ok page -> page | Error detail -> Alcotest.fail detail in
@@ -240,8 +241,11 @@ let test_page_failures () =
   let envelope value=`Assoc ["padding",`String (String.make Common.max_tool_result_wire_bytes 'x');"page",value] in
   Alcotest.(check bool) "oversized envelope cannot stall at empty non-EOF page" true
     (Result.is_error (Keeper_artifact_read.page ~envelope request "🙂x"))
+
+let digest_of_digit digit = Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digit))
+
 let raster ?(mime = "image/png") ?(preview = "") ?(bytes = 68) digit =
-  Tool_output.make_artifact_ref ~sha256:(String.make 64 digit) ~bytes ~mime ~preview
+  Tool_output.make_artifact_ref ~sha256:(digest_of_digit digit) ~bytes ~mime ~preview
   |> Result.get_ok |> Tool_output.normalized_artifact_ref_to_json
 
 let preview_row images =
@@ -340,7 +344,7 @@ let test_server_exact_body () = with_record Direct (fun config record ->
   let hashes = Tool_blob_maintenance.live_sha256s_in_tree ~base_path:config.base_path
       ~root:(Dated_jsonl.Store.dir location) |> Result.get_ok in
   Alcotest.(check (list string)) "gallery is a retention root without a model artifact"
-    [String.make 64 'a'] hashes;
+    [String.make 64 'a'] (List.map Agent_core_sha256.to_hex hashes);
   ignore (write_raw record (records (retained_output ())));
   let preconditions=Uri.encoded_of_query ["expected_base_path",[config.base_path];
     "expected_masc_root",[Filename.concat config.base_path Common.masc_dirname]] in
@@ -408,7 +412,8 @@ let test_server_stored_original () = with_record Direct (fun config record ->
     let json = answer query in
     let joined = joined ^ recorded_text "a stored original is a page" json in
     let source_id = json |> member "source_id" |> to_string in
-    Alcotest.(check string) "source is the stored artifact" artifact.sha256 source_id;
+    Alcotest.(check string) "source is the stored artifact"
+      (Agent_core_sha256.to_hex artifact.sha256) source_id;
     let page = json |> member "page" in
     if page |> member "eof" |> to_bool then joined
     else read (Printf.sprintf "&offset=%d&source_id=%s"
@@ -417,7 +422,7 @@ let test_server_stored_original () = with_record Direct (fun config record ->
   let status,_ = Server_keeper_tool_result.artifact_response ~config ~keeper
       (request ("&offset=1&source_id="^String.make 64 'f')) in
   Alcotest.(check bool) "another source is a conflict" true (status=`Conflict);
-  let absent = match Tool_output.make_artifact_ref ~sha256:(String.make 64 'b') ~bytes:10
+  let absent = match Tool_output.make_artifact_ref ~sha256:(digest_of_digit 'b') ~bytes:10
       ~preview:"" ~mime:"text/plain" with
     | Ok artifact -> artifact | Error detail -> Alcotest.fail (Tool_output.make_error_to_string detail) in
   record_original (Tool_output.encode_for_agent_core (Tool_output.Stored absent));

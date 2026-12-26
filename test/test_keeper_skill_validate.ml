@@ -165,8 +165,9 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
             ~mime:"application/octet-stream" in
         (* A damaged export keeps its address but holds other bytes. *)
         if damage_exports then begin
+          let hex = Agent_core_sha256.to_hex blob.sha256 in
           let file = Filename.concat (Filename.concat (Tool_blob_store.root_dir store)
-              (String.sub blob.sha256 0 2)) blob.sha256 in
+              (String.sub hex 0 2)) hex in
           Unix.unlink file;
           Out_channel.with_open_bin file (fun channel -> Out_channel.output_string channel "damaged")
         end;

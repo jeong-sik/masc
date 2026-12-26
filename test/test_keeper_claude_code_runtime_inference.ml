@@ -484,7 +484,7 @@ let test_retained_receipts_go_by_address_after_an_overflow () =
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     R.retain base_path;
     let inline = R.inline base_path in
-    let sha256 = Agent_core_sha256.hex inline in
+    let sha256 = Agent_core_sha256.digest_string inline in
     let first_prompt_marker = Filename.concat base_path "carrier-first-input"
     and second_prompt_marker = Filename.concat base_path "carrier-second-input" in
     with_fixture_sequence ~first_prompt_marker ~second_prompt_marker
@@ -501,7 +501,7 @@ let test_retained_receipts_go_by_address_after_an_overflow () =
     check bool "the retry's prompt is strictly smaller" true
       (String.length second < String.length first);
     check bool "the retry names the blob of the inline text" true
-      (String_util.contains_substring second sha256);
+      (String_util.contains_substring second (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline) (R.held base_path sha256);
     check bool "a run offered no reader says it cannot read the receipts" true
       (String_util.contains_substring second "cannot read the receipts");
@@ -533,7 +533,7 @@ let test_resume_overflow_restarts_with_the_address_form () =
         turn "Resume with the retained receipts");
     check bool "the refused Resume carried every receipt inline" true
       (R.carries_each (R.read resumed_prompt));
-    let sha256 = Agent_core_sha256.hex !inline in
+    let sha256 = Agent_core_sha256.digest_string !inline in
     check (option string) "the fresh Start switched to the blob of the inline text" (Some !inline)
       (R.held base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0
@@ -607,7 +607,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
       | Error detail -> fail detail);
     R.retain base_path;
     let inline = R.inline base_path in
-    let sha256 = Agent_core_sha256.hex inline in
+    let sha256 = Agent_core_sha256.digest_string inline in
     let prompt_marker = Filename.concat base_path "carrier-superseding-input" in
     with_fixture ~prompt_marker
       [Emit (assistant ~turn_id:"carrier-superseded" "SUPERSEDED");
@@ -619,7 +619,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
     let started = R.read prompt_marker in
     check bool "the superseding Start carries no receipt inline" true (R.carries_none started);
     check bool "the superseding Start names the blob of the inline text" true
-      (String_util.contains_substring started sha256);
+      (String_util.contains_substring started (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline) (R.held base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0
       (List.length (Keeper_client_tool_outbox.receipt_ids (R.pending base_path))))

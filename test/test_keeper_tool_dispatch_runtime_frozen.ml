@@ -895,7 +895,9 @@ let test_direct_execute_artifact_manifest_survives_maintenance () =
           |> Tool_output.normalized_artifact_ref_of_json
         with
         | Tool_output.Decoded_normalized_artifact_ref stdout_ref ->
-          check string "stdout has the output's address" output_ref.sha256 stdout_ref.sha256;
+          check string "stdout has the output's address"
+            (Agent_core_sha256.to_hex output_ref.sha256)
+            (Agent_core_sha256.to_hex stdout_ref.sha256);
           check string "and does not repeat its preview" "" stdout_ref.preview
         | Tool_output.Not_normalized_artifact_ref ->
           fail "direct Execute result has no stdout reference"

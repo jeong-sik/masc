@@ -407,14 +407,16 @@ let test_large_selection_projection_keeps_answer_identity () =
   let comparison, _ = project (receipt "selection-fourth" claim "comparison") in
   List.iter (fun content -> check bool "claim and use remain semantic differences" false
       (expected=identity ~base_path:path content)) [changed;comparison];
-  let forged = match O.with_answer_fingerprint changed_ref first_ref.answer_fingerprint with
-    | Ok reference -> O.encode_for_agent_core (O.Stored reference)
-    | Error _ -> fail "valid fingerprint required" in
+  let forged =
+    O.encode_for_agent_core
+      (O.Stored (O.with_answer_fingerprint changed_ref first_ref.answer_fingerprint)) in
   check fingerprint "different blob cannot assert another answer" (identity forged) (identity ~base_path:path forged);
   check fingerprint "Whole_output tool ignores declared answer" (identity ~tool_name:"keeper_artifact_read" first)
     (identity ~base_path:path ~tool_name:"keeper_artifact_read" first);
-  let blob_path reference = Filename.concat (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:path))
-      (Filename.concat (String.sub reference.O.sha256 0 2) reference.sha256) in
+  let blob_path reference =
+    let hex = Agent_core_sha256.to_hex reference.O.sha256 in
+    Filename.concat (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:path))
+      (Filename.concat (String.sub hex 0 2) hex) in
   Unix.unlink (blob_path first_ref);
   check fingerprint "missing blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
   Fs_compat.save_file (blob_path first_ref) "corrupt replacement";
@@ -547,7 +549,7 @@ let test_an_inline_execute_envelope_keeps_identity () =
   let second, second_manifest = envelope (receipt ~elapsed_ms:1180 ~text:"collected output") in
   let changed, _ = envelope (receipt ~elapsed_ms:1170 ~text:"collected output, changed") in
   check bool "the two runs have different manifests" false
-    (String.equal first_manifest.O.sha256 second_manifest.O.sha256);
+    (Agent_core_sha256.equal first_manifest.O.sha256 second_manifest.O.sha256);
   check fingerprint "a repeated inline execute keeps one identity" (identity first) (identity second);
   check bool "a changed answer changes identity" false
     (Agent_core_sha256.equal (identity first) (identity changed));
@@ -590,8 +592,9 @@ let test_execute_manifest_identity_does_not_read_child_artifacts () =
   List.iter (fun changed -> check bool "output address and exit status change the answer" false
       (expected=answer changed)) [project (data changed_stdout 0);project (data stdout 1)];
   List.iter (fun (reference : O.artifact_ref) ->
+    let hex = Agent_core_sha256.to_hex reference.sha256 in
     Unix.unlink (Filename.concat (Tool_blob_store.root_dir store)
-      (Filename.concat (String.sub reference.sha256 0 2) reference.sha256)))
+      (Filename.concat (String.sub hex 0 2) hex)))
     [stdout;stderr;changed_stdout];
   check fingerprint "child availability does not change original command answer" expected (answer original);
   check bool "verification does not restore output child" true

@@ -145,7 +145,7 @@ let test_runtime_retains_inline_scene_and_log_roots () = with_base (fun base ->
         | Ok report -> report | Error error -> fail (Tool_blob_maintenance.error_to_string error) in
       let distinct_roots = [result; bound_scene; generic_regions]
         |> List.map (fun result -> (retained_reference result).Tool_output.sha256)
-        |> List.sort_uniq String.compare in
+        |> List.sort_uniq Agent_core_sha256.compare in
       check int "existing tool-call registry retains every read" (List.length distinct_roots) sweep.live_references;
       check int "referenced scene is not a deletion candidate" 0 sweep.candidates_recorded))))
 

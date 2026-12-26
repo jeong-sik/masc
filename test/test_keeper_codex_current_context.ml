@@ -1440,7 +1440,7 @@ let test_completed_arguments_cross_start_resume_and_reseed ~overflow_resume () =
   let recovered = Buffer.create reference.bytes in
   let rec read offset =
     let output = match Agent_core.Tool.execute reader
-      (`Assoc ["sha256",`String reference.sha256;"offset",`Int offset]) with
+      (`Assoc ["sha256",`String (Agent_core_sha256.to_hex reference.sha256);"offset",`Int offset]) with
       | Ok output -> output | Error error -> fail error.message in
     let page = Yojson.Safe.from_string output.content in
     let contents = page |> member "content" |> text in
@@ -1632,7 +1632,7 @@ let test_retained_receipts_go_by_address_after_a_codex_overflow () =
   let base_path = Filename.dirname capture and keeper_name = "context-fixture" in
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture in
   check int "the refused Start and its retry each start a thread" 2
@@ -1645,7 +1645,7 @@ let test_retained_receipts_go_by_address_after_a_codex_overflow () =
     check bool "the retry's injected items are strictly smaller" true
       (String.length retried < String.length refused);
     check bool "the retry names the blob of the inline text" true
-      (String_util.contains_substring retried sha256);
+      (String_util.contains_substring retried (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline)
       (held_blob ~base_path sha256);
     check bool "a run offered no reader says it cannot read the receipts" true
@@ -1666,7 +1666,7 @@ let test_codex_resume_overflow_restarts_with_the_address_form () =
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   let before = List.length (read_requests capture) in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture |> List.filteri (fun index _ -> index >= before) in
@@ -1682,7 +1682,7 @@ let test_codex_resume_overflow_restarts_with_the_address_form () =
     check bool "the fresh Start carries no receipt inline" true
       (carries_no_receipt restarted);
     check bool "the fresh Start names the blob of the inline text" true
-      (String_util.contains_substring restarted sha256);
+      (String_util.contains_substring restarted (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline)
       (held_blob ~base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0
@@ -1716,7 +1716,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
     |> require in
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture in
   check int "the superseding Start is not refused" 1
@@ -1726,7 +1726,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
     check bool "the superseding Start carries no receipt inline" true
       (carries_no_receipt started);
     check bool "the superseding Start names the blob of the inline text" true
-      (String_util.contains_substring started sha256);
+      (String_util.contains_substring started (Agent_core_sha256.to_hex sha256));
     check (option string) "the blob holds the inline text" (Some inline)
       (held_blob ~base_path sha256);
     check int "the completed Start acknowledges every loaded receipt" 0

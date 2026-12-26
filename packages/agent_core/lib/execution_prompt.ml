@@ -22,9 +22,9 @@ let of_yojson json =
   let* hex = Execution_json.string_field "sha256" fields in
   if index < 0 then Error "negative execution prompt position"
   else
-    match Sha.consistent_of_hex_opt hex with
-    | Some digest when String.equal (Sha.to_hex digest) hex -> Ok {index; digest}
-    | Some _ | None -> Error "invalid execution prompt digest"
+    match Sha.of_hex hex with
+    | Ok digest -> Ok {index; digest}
+    | Error _ -> Error "invalid execution prompt digest"
 ;;
 
 let verify ~run_id ~first_message ~messages ~supplied input =

@@ -20,15 +20,18 @@ let blob_mime media_type =
 let put store ~media_type ~raw =
   match Tool_blob_store.put_durable_reuse store ~bytes:raw ~mime:(blob_mime media_type) with
   | artifact ->
-    (match History.stored ~sha256:artifact.Tool_output.sha256 ~bytes:artifact.bytes with
-     | Ok stored -> Ok stored
-     | Error error ->
-       Error (History.Store_failed { detail = History.stored_error_to_string error }))
+    let refused detail = Error (History.Store_failed { detail }) in
+    (match Agent_core_sha256.of_hex artifact.Tool_output.sha256 with
+     | Error error -> refused (Agent_core_sha256.hex_error_to_string error)
+     | Ok sha256 ->
+       (match History.stored ~sha256 ~bytes:artifact.bytes with
+        | Ok stored -> Ok stored
+        | Error error -> refused (History.stored_error_to_string error)))
   | exception Sys_error detail -> Error (History.Store_failed { detail })
 ;;
 
 let get store (expected : History.stored) =
-  match Tool_blob_store.fetch store ~sha256:expected.sha256 with
+  match Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.to_hex expected.sha256) with
   | Ok None -> Error (History.Missing_bytes expected)
   | Ok (Some raw) ->
     if String.length raw = expected.bytes

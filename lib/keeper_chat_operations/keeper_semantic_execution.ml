@@ -6,19 +6,13 @@ type source_member =
   { post_id : string
   ; admitted_revision : int64
   ; checkpoint_retentions : int
-  ; source_sha256 : string
+  ; source_sha256 : Agent_core_sha256.t
   }
-
-let canonical_sha value =
-  match Agent_core_sha256.consistent_of_hex_opt value with
-  | Some digest -> String.equal value (Agent_core_sha256.to_hex digest)
-  | None -> false
 
 let source_member ~post_id ~admitted_revision ~checkpoint_retentions ~source_sha256 =
   if String.trim post_id = "" then Error "source post_id must not be blank"
   else if admitted_revision < 0L || checkpoint_retentions < 0 then
     Error "source revision and retention count must not be negative"
-  else if not (canonical_sha source_sha256) then Error "source hash must be canonical SHA-256"
   else Ok { post_id; admitted_revision; checkpoint_retentions; source_sha256 }
 
 let valid_time value = Float.is_finite value && value >= 0.
@@ -68,10 +62,9 @@ let input_restart ~attempt ~earliest_start =
 let equal_input_restart left right = left.attempt = right.attempt
 
 type gate_obligation =
-  { approval_id : string; tool_name : string; input_hash : string }
+  { approval_id : string; tool_name : string; input_hash : Agent_core_sha256.t }
 let gate_obligation ~approval_id ~tool_name ~input_hash =
   if String.trim approval_id = "" || String.trim tool_name = "" then Error "Gate identity is blank"
-  else if not (canonical_sha input_hash) then Error "Gate input hash is invalid"
   else Ok {approval_id; tool_name; input_hash}
 type receipt_resolution = Receipt_in_outbox | Source_lost
 type receipt_state = Pending | Arrived of receipt_resolution
@@ -92,7 +85,7 @@ let official_client_kind_of_string = function
   | _ -> None
 type official_client_checkpoint =
   { client_kind : official_client_kind; runtime_id : string; session_id : string;
-    turn_id : string; tool_surface_sha256 : string; frame : Keeper_repetition_snapshot.t }
+    turn_id : string; tool_surface_sha256 : Agent_core_sha256.t; frame : Keeper_repetition_snapshot.t }
 type gate_checkpoint = Agent_core of Keeper_checkpoint_ref.t | Official_client of official_client_checkpoint
 type gate_wait =
   { checkpoint : gate_checkpoint; obligations : gate_obligation list; runtime_retry : runtime_retry option }
@@ -104,7 +97,6 @@ let gate_wait ~checkpoint ~obligations =
 let validate_official_client_checkpoint (checkpoint : official_client_checkpoint) =
   if List.exists (fun value -> String.trim value = "")
       [checkpoint.runtime_id; checkpoint.session_id; checkpoint.turn_id]
-     || not (canonical_sha checkpoint.tool_surface_sha256)
   then Error "invalid official-client Gate session identity"
   else match Snapshot.active checkpoint.frame with
     | None -> Error "official-client Gate has no original execution scope"
@@ -123,7 +115,8 @@ let equal_gate_checkpoint left right = match left, right with
   | Official_client left, Official_client right ->
     left.client_kind = right.client_kind && left.runtime_id = right.runtime_id
     && left.session_id = right.session_id && left.turn_id = right.turn_id
-    && left.tool_surface_sha256 = right.tool_surface_sha256 && Snapshot.equal left.frame right.frame
+    && Agent_core_sha256.equal left.tool_surface_sha256 right.tool_surface_sha256
+    && Snapshot.equal left.frame right.frame
   | Agent_core _, Official_client _ | Official_client _, Agent_core _ -> false
 let gate_wait_with_runtime_retry ~checkpoint ~obligations ~(runtime_retry : runtime_retry) =
   match gate_wait ~checkpoint ~obligations with
@@ -146,8 +139,8 @@ let gate_binding ~(preparation : gate_preparation) ~approval_ids ~obligations ~r
          and its header's session and turn must be the reference's. *)
       let* head = Agent_core.Checkpoint_objects.head_of_string canonical_checkpoint_bytes
         |> Result.map_error (fun _ -> "invalid canonical Gate preparation checkpoint") in
-      let content = (Agent_core.Checkpoint_objects.head_content_digest head :> string) in
-      let* () = if String.equal content reference.sha256 then Ok () else Error "Gate preparation bytes changed" in
+      let content = Agent_core.Checkpoint_objects.head_content_digest head in
+      let* () = if Agent_core_sha256.equal content reference.sha256 then Ok () else Error "Gate preparation bytes changed" in
       let header = head.header in
       if header.session_id = Keeper_id.Trace_id.to_string reference.trace_id
          && header.turn_count = reference.turn_count then Ok ()
@@ -284,7 +277,7 @@ type t =
   { id : Keeper_execution_scope_id.t
   ; revision : int64
   ; input : Yojson.Safe.t option
-  ; input_sha256 : string
+  ; input_sha256 : Agent_core_sha256.t
   ; gate_obligations : gate_obligation list
   ; receipt_obligations : receipt_obligation list
   ; sources : source_member list
@@ -461,7 +454,7 @@ let create ~id ~input ~sources ~now =
 
 let same_admission left right =
   Scope_id.equal left.id right.id && left.sources = right.sources
-  && String.equal left.input_sha256 right.input_sha256
+  && Agent_core_sha256.equal left.input_sha256 right.input_sha256
 
 let recovery_origin = function
   | Preparing -> Some Unconfirmed_sources
@@ -477,7 +470,8 @@ let validate_native_call ~id ~input_sha256 ~phase native_call =
   | No_native_call -> Ok ()
   | Active call | Terminal_unacknowledged (call, _) ->
     if Option.is_none (Scope_id.direct_operation_id id) then Error "native call requires a direct operation"
-    else if call.operation_digest <> input_sha256 then Error "native call operation digest changed"
+    else if call.operation_digest <> Agent_core_sha256.to_hex input_sha256 then
+      Error "native call operation digest changed"
     else match phase, native_call with
       | (Preparing | Ready | Preparing_checkpoint _ | Preparation_wait _ | Suspended _), _ -> Error "native call has no running or terminal execution"
       | (Recovering _ | Settled _), Active _ -> Error "inactive execution retains an active native call"
@@ -561,6 +555,7 @@ let append_native_history history call =
 
 let validate_native_history ~id ~input_sha256 ~native_call history =
   let module Ids = Set.Make (String) in
+  let operation_digest = Agent_core_sha256.to_hex input_sha256 in
   let rec validate call_ids locators = function
     | [] -> Ok ()
     | (reference : Keeper_native_call.history_ref) :: rest ->
@@ -568,7 +563,7 @@ let validate_native_history ~id ~input_sha256 ~native_call history =
           (Agent_core.Agent.execution_locator_to_yojson reference.locator) in
       if Option.is_none (Scope_id.direct_operation_id id) then
         Error "native history requires a direct operation"
-      else if reference.operation_digest <> input_sha256 then
+      else if reference.operation_digest <> operation_digest then
         Error "historical native operation digest changed"
       else if Ids.mem reference.call_id call_ids || Ids.mem locator locators then
         Error "native history repeats a call identity or locator"
@@ -1054,7 +1049,7 @@ let source_to_json source =
   `Assoc [ "post_id", `String source.post_id
          ; "admitted_revision", `Intlit (Int64.to_string source.admitted_revision)
          ; "checkpoint_retentions", `Int source.checkpoint_retentions
-         ; "source_sha256", `String source.source_sha256 ]
+         ; "source_sha256", `String (Agent_core_sha256.to_hex source.source_sha256) ]
 let terminal_json = function
   | Completed -> `Assoc ["kind", `String "completed"]
   | Handed_over -> `Assoc ["kind", `String "handed_over"]
@@ -1063,7 +1058,7 @@ let terminal_json = function
 let checkpoint_json checkpoint =
   `Assoc [ "trace_id", `String (Keeper_id.Trace_id.to_string checkpoint.Keeper_checkpoint_ref.trace_id)
          ; "turn_count", `Int checkpoint.turn_count
-         ; "sha256", `String checkpoint.sha256 ]
+         ; "sha256", `String (Agent_core_sha256.to_hex checkpoint.sha256) ]
 let runtime_retry_json (retry : runtime_retry) =
   `Assoc [ "kind", `String "runtime_retry"
              ; "checkpoint", checkpoint_json retry.checkpoint
@@ -1073,7 +1068,8 @@ let runtime_retry_json (retry : runtime_retry) =
              ; "later_runtime_ids", `List (List.map (fun id -> `String id) retry.later_runtime_ids)
              ; "not_before", (match retry.not_before with None -> `Null | Some value -> `Float value) ]
 let gate_obligation_json value = `Assoc ["approval_id", `String value.approval_id;
-  "tool_name", `String value.tool_name; "input_hash", `String value.input_hash]
+  "tool_name", `String value.tool_name;
+  "input_hash", `String (Agent_core_sha256.to_hex value.input_hash)]
 let runtime_suffix_json (suffix : runtime_suffix) = `Assoc [
   "assignment_id", `String suffix.assignment_id; "failed_runtime_id", `String suffix.failed_runtime_id;
   "next_runtime_id", `String suffix.next_runtime_id;
@@ -1081,7 +1077,8 @@ let runtime_suffix_json (suffix : runtime_suffix) = `Assoc [
 let official_client_checkpoint_json value = `Assoc [
   "client_kind", `String (official_client_kind_to_string value.client_kind);
   "runtime_id", `String value.runtime_id; "session_id", `String value.session_id;
-  "turn_id", `String value.turn_id; "tool_surface_sha256", `String value.tool_surface_sha256;
+  "turn_id", `String value.turn_id;
+  "tool_surface_sha256", `String (Agent_core_sha256.to_hex value.tool_surface_sha256);
   "frame", Snapshot.to_json value.frame]
 let gate_wait_json (value : gate_wait) = `Assoc ([(match value.checkpoint with
   | Agent_core checkpoint -> "checkpoint", checkpoint_json checkpoint
@@ -1165,7 +1162,7 @@ let to_json execution =
          ; "id", Scope_id.to_json execution.id
          ; "revision", `Intlit (Int64.to_string execution.revision)
          ; "input", (match execution.input with None -> `Null | Some payload -> `Assoc ["payload", payload])
-         ; "input_sha256", `String execution.input_sha256
+         ; "input_sha256", `String (Agent_core_sha256.to_hex execution.input_sha256)
          ; "gate_obligations", `List (List.map gate_obligation_json execution.gate_obligations)
          ; "receipt_obligations", `List (List.map receipt_obligation_json execution.receipt_obligations)
          ; "sources", `List (List.map source_to_json execution.sources)
@@ -1186,6 +1183,9 @@ let exact ?optional required json =
   Json_decode_fields.object_fields ~context:"semantic execution" ~required ?optional json
 let field name fields = List.assoc name fields
 let string name fields = match field name fields with `String value -> Ok value | _ -> Error (name ^ " must be a string")
+let sha256 ~invalid name fields =
+  let* text = string name fields in
+  Agent_core_sha256.of_hex text |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> invalid)
 let int64 name fields = match field name fields with
   | `Int n -> Ok (Int64.of_int n)
   | `Intlit value -> (match Int64.of_string_opt value with Some n -> Ok n | None -> Error (name ^ " exceeds int64"))
@@ -1204,7 +1204,7 @@ let source_of_json json =
   let* post_id = string "post_id" fields in
   let* admitted_revision = int64 "admitted_revision" fields in
   let* checkpoint_retentions = int "checkpoint_retentions" fields in
-  let* source_sha256 = string "source_sha256" fields in
+  let* source_sha256 = sha256 ~invalid:"source hash must be canonical SHA-256" "source_sha256" fields in
   source_member ~post_id ~admitted_revision ~checkpoint_retentions ~source_sha256
 let terminal_of_json json =
   let* fields = exact ["kind"] ~optional:["detail"] json in
@@ -1222,9 +1222,10 @@ let checkpoint_of_json json =
   let* trace_id = string "trace_id" checkpoint in
   let* trace_id = Keeper_id.Trace_id.of_string trace_id in
   let* turn_count = int "turn_count" checkpoint in
-  let* sha256 = string "sha256" checkpoint in
+  let invalid = "invalid checkpoint identity" in
+  let* sha256 = sha256 ~invalid "sha256" checkpoint in
   Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256
-  |> Result.map_error (fun _ -> "invalid checkpoint identity")
+  |> Result.map_error (fun (Keeper_checkpoint_ref.Negative_turn_count _) -> invalid)
 let kind_of_json json =
   match json with
   | `Assoc fields -> (match List.assoc_opt "kind" fields with
@@ -1234,7 +1235,7 @@ let gate_obligation_of_json json =
   let* fields = exact ["approval_id";"tool_name";"input_hash"] json in
   let* approval_id = string "approval_id" fields in
   let* tool_name = string "tool_name" fields in
-  let* input_hash = string "input_hash" fields in
+  let* input_hash = sha256 ~invalid:"Gate input hash is invalid" "input_hash" fields in
   gate_obligation ~approval_id ~tool_name ~input_hash
 let receipt_state_of_json json =
   let* fields = exact ["kind"] ~optional:["resolution"] json in
@@ -1301,7 +1302,8 @@ let official_client_checkpoint_of_json json =
     let* runtime_id = string "runtime_id" native in
     let* session_id = string "session_id" native in
     let* turn_id = string "turn_id" native in
-    let* tool_surface_sha256 = string "tool_surface_sha256" native in
+    let* tool_surface_sha256 =
+      sha256 ~invalid:"invalid official-client Gate session identity" "tool_surface_sha256" native in
     let* frame = Snapshot.of_json (field "frame" native) |> Result.map_error Snapshot.error_to_string in
     let checkpoint = {client_kind; runtime_id; session_id; turn_id; tool_surface_sha256; frame} in
     let* () = validate_official_client_checkpoint checkpoint in
@@ -1598,8 +1600,7 @@ let of_json json =
                | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}),
              (Keeper_native_call.No_native_call | Active _ | Terminal_unacknowledged _) ->
            Error "response intent lost its original direct input wait") in
-    let* input_sha256 = string "input_sha256" fields in
-    let* () = if canonical_sha input_sha256 then Ok () else Error "invalid admitted input digest" in
+    let* input_sha256 = sha256 ~invalid:"invalid admitted input digest" "input_sha256" fields in
     let* () = validate_native_call ~id ~input_sha256 ~phase native_call in
     let* () = validate_native_history ~id ~input_sha256 ~native_call native_calls in
     let* () = validate_input_branch ~id ~revision ~phase ~native_call ~intent:input_response_intent input_branch in
@@ -1608,7 +1609,7 @@ let of_json json =
       | value ->
           let* wrapper = exact ["payload"] value in
           let* payload, digest = canonical_input (field "payload" wrapper) in
-          if String.equal digest input_sha256 then Ok (Some payload)
+          if Agent_core_sha256.equal digest input_sha256 then Ok (Some payload)
           else Error "admitted input digest does not match payload" in
     let* () = match phase, input with
       | Settled _, None -> Ok ()

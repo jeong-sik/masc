@@ -208,7 +208,7 @@ type t =
   ; runtime_id : string
   ; phase : phase
   ; turn_count : int
-  ; tool_surface_sha256 : string
+  ; tool_surface_sha256 : Agent_core_sha256.t
   ; context_frontier : context_frontier option
   ; last_recovery_resolution : recovery_resolution_record option
   ; last_transient_release : transient_release_record option
@@ -220,7 +220,7 @@ type context_admission_error = Context_frontier_missing | Canonical_context_chan
 type claim_plan =
   { previous_settlement : settlement option
   ; turn_count : int
-  ; required_tool_surface_sha256 : string option
+  ; required_tool_surface_sha256 : Agent_core_sha256.t option
   }
 
 type claim_error =
@@ -237,7 +237,8 @@ val process_epoch : unit -> string
 val path : base_path:string -> keeper_name:string -> (string, string) result
 
 val tool_surface_sha256 :
-  ?account_home:string -> ?account_revision:string -> ?native_cwd:string -> native_posture:Runtime_native_tools.posture -> Agent_core.Tool.t list -> string
+  ?account_home:string -> ?account_revision:string -> ?native_cwd:string -> native_posture:Runtime_native_tools.posture -> Agent_core.Tool.t list ->
+  Agent_core_sha256.t
 (** Stable digest of what a client's conversation is bound to: the tools given
     here, the keeper's native-tool posture, and the official-client
     context-message schema. A client whose conversation may keep the tool list
@@ -402,7 +403,7 @@ val plan_claim :
     whether the prepared tool surface must match a settled session. After any
     recovery the plan is a fresh session. *)
 
-val reconcile_tool_surface : claim_plan -> tool_surface_sha256:string -> claim_plan
+val reconcile_tool_surface : claim_plan -> tool_surface_sha256:Agent_core_sha256.t -> claim_plan
 (** Fold a moved tool surface into the plan. A settled session whose stored
     digest differs from the prepared one is not resumable. Rather than
     refusing the turn, the plan becomes
@@ -413,7 +414,8 @@ val reconcile_tool_surface : claim_plan -> tool_surface_sha256:string -> claim_p
 
 val resume_place : rule:Keeper_receipt_wait_state_laws.Place.rule ->
   checkpoint:Keeper_semantic_execution.official_client_checkpoint ->
-  expected:t option -> client_kind:client_kind -> runtime_id:string -> tool_surface_sha256:string ->
+  expected:t option -> client_kind:client_kind -> runtime_id:string ->
+  tool_surface_sha256:Agent_core_sha256.t ->
   (string, string) result
 (** The turn at which a request that stopped at [checkpoint] goes on in the
     stored session [expected], as {!load_reconciled_for_runtime} reads it:
@@ -423,7 +425,8 @@ val resume_place : rule:Keeper_receipt_wait_state_laws.Place.rule ->
     what the request waited for, so the caller adds it. *)
 
 val validate_continuation : checkpoint:Keeper_semantic_execution.official_client_checkpoint ->
-  expected:t option -> client_kind:client_kind -> runtime_id:string -> tool_surface_sha256:string ->
+  expected:t option -> client_kind:client_kind -> runtime_id:string ->
+  tool_surface_sha256:Agent_core_sha256.t ->
   (unit, string) result
 (** Before model dispatch, bind a resume to the turn of [checkpoint] in its own
     native session: {!resume_place} under [At_its_own_turn]. *)
@@ -490,7 +493,7 @@ val claim_with_context_frontier :
   client_kind:client_kind ->
   owner_epoch:string ->
   runtime_id:string ->
-  tool_surface_sha256:string ->
+  tool_surface_sha256:Agent_core_sha256.t ->
   updated_at:float ->
   (t, string) result
 
@@ -501,7 +504,7 @@ val claim :
   client_kind:client_kind ->
   owner_epoch:string ->
   runtime_id:string ->
-  tool_surface_sha256:string ->
+  tool_surface_sha256:Agent_core_sha256.t ->
   updated_at:float ->
   (t, string) result
 (** Claim the next exact turn. A terminal binding may start fresh when its

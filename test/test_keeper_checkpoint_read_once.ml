@@ -79,7 +79,7 @@ let write_file path bytes = Out_channel.with_open_bin path (fun ch -> output_str
 (* A reference names the head's content digest. *)
 let content_digest_of_head bytes =
   match Agent_core.Checkpoint_objects.head_of_string bytes with
-  | Ok head -> (Agent_core.Checkpoint_objects.head_content_digest head :> string)
+  | Ok head -> Agent_core_sha256.to_hex (Agent_core.Checkpoint_objects.head_content_digest head)
   | Error error -> fail (Agent_core.Checkpoint_objects.load_error_to_string error)
 
 let save_plain ~session_dir checkpoint =
@@ -108,11 +108,11 @@ let test_the_reference_is_the_content_digest_of_the_head () = with_session (fun 
   let on_disk = read_file (canonical_path session_dir) in
   let snapshot = load_snapshot ~session_dir "the canonical did not load" in
   check string "the reference is the head's content digest" (content_digest_of_head on_disk)
-    (Store.exact_snapshot_reference snapshot).sha256;
+    (Agent_core_sha256.to_hex (Store.exact_snapshot_reference snapshot).sha256);
   (match Agent_core.Checkpoint_objects.content_digest (Agent_core.Checkpoint_objects.create_memo ()) checkpoint with
    | Ok digest ->
-     check string "the saved value has the same content digest" (digest :> string)
-       (Store.exact_snapshot_reference snapshot).sha256
+     check string "the saved value has the same content digest" (Agent_core_sha256.to_hex digest)
+       (Agent_core_sha256.to_hex (Store.exact_snapshot_reference snapshot).sha256)
    | Error error -> fail (Agent_core.Error.to_string error));
   check int "the reference carries the file's turn" 4 (Store.exact_snapshot_reference snapshot).turn_count)
 

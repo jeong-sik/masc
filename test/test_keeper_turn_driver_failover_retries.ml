@@ -499,7 +499,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       let operation_id = Operation.Operation_id.of_string "direct-wait-owned-operation" |> string_ok in
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "direct-wait-trace" |> string_ok)
-        ~turn_count:3 ~sha256:(Agent_core_sha256.hex "original input and completed effects")
+        ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string "original input and completed effects")
         |> Result.get_ok in
       let runner : Keeper_operation_runner.operation_runner =
         { ready=(fun ~keeper_name:_ -> !ready)
@@ -700,7 +700,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
       let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "inflight-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned effects") |> Result.get_ok in
       let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
         ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"shared_a.test_model"
         ~later_runtime_ids:["other.test_model"] ~failure:(Agent_core.Error.Internal "refused") in
@@ -727,7 +727,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
   with_runtime_config (config ["shared_a.test_model"; "other.test_model"]) (fun () ->
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "restart-retry-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned effects") |> Result.get_ok in
     let retry = Semantic.runtime_retry ~not_before:(Some 100.) ~checkpoint
       ~assignment_id:"quota_lane" ~failed_runtime_id:"shared_a.test_model"
       ~next_runtime_id:"other.test_model" ~later_runtime_ids:["shared_a.test_model"] |> Result.get_ok in

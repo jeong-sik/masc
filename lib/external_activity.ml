@@ -320,15 +320,6 @@ let prune ~base_path ~retention_days =
             run_post_prune_maintenance db;
             Ok deleted)
 
-let is_webhook_receipt_id value =
-  let prefix = "webhook:" in
-  if not (String.starts_with ~prefix value) then false
-  else
-    let hex = String.sub value (String.length prefix) (String.length value - String.length prefix) in
-    match Agent_core_sha256.consistent_of_hex_opt hex with
-    | Some d -> String.equal (Agent_core_sha256.to_hex d) hex
-    | None -> false
-
 (* A fork's reply has no turn. Its text gets its own conversation row, as a
    post's does, so it names that row. *)
 let source_fits source interaction = match source, interaction with
@@ -359,7 +350,7 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?(uploads =
     | Keeper { name; principal }, (Chat _ | Webhook _) -> name <> "" && principal <> "" in
   let receipt_id =
     match kind, receipt_id with
-    | "webhook_in", Some id when is_webhook_receipt_id id -> Some id
+    | "webhook_in", Some id when Patchbay_signal.is_webhook_event_id id -> Some id
     | _, _ -> None
   in
   let detail_str = Option.map detail_code_to_string detail in

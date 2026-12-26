@@ -130,7 +130,7 @@ type t =
   ; runtime_id : string
   ; phase : phase
   ; turn_count : int
-  ; tool_surface_sha256 : string
+  ; tool_surface_sha256 : Agent_core_sha256.t
   ; context_frontier : context_frontier option
   ; last_recovery_resolution : recovery_resolution_record option
   ; last_transient_release : transient_release_record option
@@ -142,7 +142,7 @@ type context_admission_error = Context_frontier_missing | Canonical_context_chan
 type claim_plan =
   { previous_settlement : settlement option
   ; turn_count : int
-  ; required_tool_surface_sha256 : string option
+  ; required_tool_surface_sha256 : Agent_core_sha256.t option
   }
 
 type claim_error =
@@ -255,7 +255,6 @@ let tool_surface_sha256 ?account_home ?account_revision ?native_cwd ~native_post
   |> Yojson.Safe.sort
   |> Yojson.Safe.to_string
   |> Agent_core_sha256.digest_string
-  |> Agent_core_sha256.to_hex
 ;;
 
 ;;
@@ -445,8 +444,6 @@ let validate binding =
   then Error "official-client session turn_count must be non-negative"
   else if binding.turn_count = 0 && binding.phase <> Ready
   then Error "only a ready official-client session may have zero completed turns"
-  else if not (String_util.is_lowercase_sha256_hex binding.tool_surface_sha256)
-  then Error "official-client session tool_surface_sha256 must be lowercase SHA-256"
   else if not (Float.is_finite binding.updated_at)
   then Error "official-client session updated_at must be finite"
   else Ok ()
@@ -828,7 +825,7 @@ let to_yojson binding =
     ; "runtime_id", `String binding.runtime_id
     ; "phase", phase_to_yojson binding.phase
     ; "schema", `String schema
-    ; "tool_surface_sha256", `String binding.tool_surface_sha256
+    ; "tool_surface_sha256", `String (Agent_core_sha256.to_hex binding.tool_surface_sha256)
     ; "turn_count", `Int binding.turn_count
     ; "updated_at", `Float binding.updated_at
     ]
@@ -869,6 +866,11 @@ let of_yojson = function
          let* last_transient_release =
            transient_release_record_opt_of_yojson last_transient_release_json
          in
+         let* tool_surface_sha256 =
+           Agent_core_sha256.of_hex tool_surface_sha256
+           |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+             "official-client session tool_surface_sha256 must be lowercase SHA-256")
+         in
          let binding =
            { client_kind
            ; runtime_id
@@ -892,7 +894,7 @@ let equal left right =
   && String.equal left.runtime_id right.runtime_id
   && left.phase = right.phase
   && Int.equal left.turn_count right.turn_count
-  && String.equal left.tool_surface_sha256 right.tool_surface_sha256
+  && Agent_core_sha256.equal left.tool_surface_sha256 right.tool_surface_sha256
   && left.context_frontier = right.context_frontier
   && left.last_recovery_resolution = right.last_recovery_resolution
   && left.last_transient_release = right.last_transient_release
@@ -1650,7 +1652,7 @@ let plan_claim ~expected ~client_kind ~runtime_id =
 let reconcile_tool_surface plan ~tool_surface_sha256 =
   match plan.required_tool_surface_sha256 with
   | None -> plan
-  | Some stored when String.equal stored tool_surface_sha256 -> plan
+  | Some stored when Agent_core_sha256.equal stored tool_surface_sha256 -> plan
   | Some _ ->
     { previous_settlement = None; turn_count = 1; required_tool_surface_sha256 = None }
 ;;
@@ -1677,8 +1679,8 @@ let conversation ~(checkpoint : Keeper_semantic_execution.official_client_checkp
        && String.equal session_id checkpoint.session_id
     then
       Place.Its_conversation
-        ( String.equal tool_surface_sha256 checkpoint.tool_surface_sha256
-          && String.equal stored_surface checkpoint.tool_surface_sha256
+        ( Agent_core_sha256.equal tool_surface_sha256 checkpoint.tool_surface_sha256
+          && Agent_core_sha256.equal stored_surface checkpoint.tool_surface_sha256
         , turn_id )
     else Place.Another_conversation
 ;;
@@ -1725,7 +1727,7 @@ let validate_completed_continuation
       && runtime_id = checkpoint.runtime_id
       && settled.session_id = checkpoint.session_id
       && settled.turn_id <> checkpoint.turn_id
-      && tool_surface_sha256 = checkpoint.tool_surface_sha256 -> Ok ()
+      && Agent_core_sha256.equal tool_surface_sha256 checkpoint.tool_surface_sha256 -> Ok ()
   | Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ | Settled _; _ } | None -> Error "official-client Gate input has not settled in a later turn of its original session"
 
 let validate_unchanged_context ~expected ~snapshot_sha256 =

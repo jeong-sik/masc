@@ -225,7 +225,8 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
           ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared))) previous;
     let key : Keeper_acp_pool.key =
       { keeper_name = "surface"; runtime_id = "muse.fixture"; tool_surface_sha256 = digest;
-        process_config_sha256 = "fixed"; cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
+        process_config_sha256 = Agent_core_sha256.digest_string "fixed";
+        cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
     let cached = Keeper_acp_pool.find_opt pool key in
     check bool "reuses the child with the same pinned catalog" reuse (Option.is_some cached);
     let bridge = match cached with
@@ -275,7 +276,8 @@ let test_previous_acp_tool_surface () =
     let reconcile ?continuation () = Keeper_acp_runtime.For_testing.reconcile_prepared_tools
         ?continuation ~driver:Runtime_acp_driver.Muse_code ~native_posture ~claim_plan:plan prepared in
     let ordinary, digest = reconcile () |> Result.map_error Agent_core.Error.to_string |> require in
-    check bool "the old digest proves this effective catalog" resumable (String.equal old_digest digest);
+    check bool "the old digest proves this effective catalog" resumable
+      (Agent_core_sha256.equal old_digest digest);
     check bool "ordinary cold resume uses a proven catalog" resumable (Option.is_some ordinary.previous_settlement);
     check int "ordinary turn resets only for the ambiguous surface" (if resumable then 2 else 1) ordinary.turn_count;
     let checkpoint : Keeper_semantic_execution.official_client_checkpoint =

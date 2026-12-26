@@ -282,8 +282,10 @@ let test_opaque_reply_gc () =
   check int "both unrelated blobs actually deleted" 2 swept.deleted;
   let fetch sha256 = get Blob.fetch_error_to_string (Blob.fetch fixture.blob ~sha256) in
   check (option string) "untrusted nested artifact does not pin another blob" None (fetch dead.sha256);
-  check (option string) "untrusted Stored-shaped JSON does not pin other media" None (fetch dead_media.sha256);
-  check bool "original official source remains live" true (Option.is_some (fetch fixture.input.sha256));
+  check (option string) "untrusted Stored-shaped JSON does not pin other media" None
+    (fetch (Agent_core_sha256.to_hex dead_media.sha256));
+  check bool "original official source remains live" true
+    (Option.is_some (fetch (Agent_core_sha256.to_hex fixture.input.sha256)));
   check string "real GC leaves complete opaque response readable" (Reply.reply_bytes value)
     (Reply.reply_bytes (retained_reply fixture stored));
   check bool "real GC retains complete transport evidence without traversing its text" true

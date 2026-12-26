@@ -94,7 +94,7 @@ type external_failure =
 
 type failure =
   | Resolution_failed of resolution_failure
-  | Invalid_source_reference of Agent_core.History.stored_error
+  | Invalid_source_reference
   | Source_unavailable of Agent_core.History.media_error
   | Reader_failed of { reader : reader_identity; reason : reader_failure }
   | External_failed of external_failure
@@ -379,7 +379,7 @@ let failure_to_string = function
   | Resolution_failed (Stt_unavailable error) -> stt_unavailable_reason error
   | Resolution_failed (Document_renderer_unavailable error) ->
     document_unavailable_reason error
-  | Invalid_source_reference _ -> "invalid_source_reference"
+  | Invalid_source_reference -> "invalid_source_reference"
   | Source_unavailable error -> media_error_reason error
   | Reader_failed { reason; _ } ->
     (match reason with
@@ -475,7 +475,7 @@ let record_path ~base_path ~keeper_name ~kind ~media_type ~source ~reader =
        (Filename.concat (Common.masc_dir_from_base_path ~base_path) store_dirname)
        (safe_segment keeper_name))
     (Printf.sprintf "%s-%s-%s.json" (kind_to_string kind)
-       source.Agent_core.History.sha256 key_digest)
+       (Agent_core_sha256.to_hex source.Agent_core.History.sha256) key_digest)
 ;;
 
 let same_identity_json (identity : reader_identity) = function
@@ -517,7 +517,8 @@ let load_reading ~base_path ~keeper_name ~kind ~media_type ~source ~reader =
             [ "schema_version", `Int 2
             ; "kind", `String (kind_to_string kind)
             ; "media_type", `String media_type
-            ; "source_sha256", `String source.Agent_core.History.sha256
+            ; ( "source_sha256"
+              , `String (Agent_core_sha256.to_hex source.Agent_core.History.sha256) )
             ; "source_bytes", `Int source.bytes
             ; "status", `String "read" ] in
           (match List.assoc_opt "reader" fields, List.assoc_opt "text" fields with
@@ -541,7 +542,7 @@ let store_reading ~base_path ~keeper_name ~kind ~media_type ~source (reading : r
         [ "schema_version", `Int 2
         ; "kind", `String (kind_to_string kind)
         ; "media_type", `String media_type
-        ; "source_sha256", `String source.Agent_core.History.sha256
+        ; "source_sha256", `String (Agent_core_sha256.to_hex source.Agent_core.History.sha256)
         ; "source_bytes", `Int source.bytes
         ; "reader", identity_json reading.reader
         ; "status", `String "read"
@@ -619,7 +620,9 @@ type projector =
   ; resolve : resolver
   ; source_reader : source_reader
   ; selections : (kind * string, (reader, resolution_failure) result) Hashtbl.t
-  ; memo : (kind * string * string * int * reader_identity, (reading, failure) result) Hashtbl.t
+  ; memo :
+      ( kind * string * Agent_core_sha256.t * int * reader_identity
+      , (reading, failure) result ) Hashtbl.t
   }
 
 let projector ?base_path ?(source_reader = fun ~kind:_ ~media_type:_ _ -> Use_builtin)
@@ -718,7 +721,7 @@ let project_with ~read_stored ~needs_projection blocks =
         Ok (Agent_core.Types.text_block (reference_text ~kind ~media_type ~source:"file_id"))
       | Agent_core.Types.Stored stored ->
         let+ outcome = read_stored ~kind ~media_type stored in
-        let sha = stored.Agent_core.History.sha256 in
+        let sha = Agent_core_sha256.to_hex stored.Agent_core.History.sha256 in
         let text =
           match outcome with
           | Read reading -> read_text ~kind ~media_type ~sha reading
@@ -769,7 +772,7 @@ let project projector ~needs_projection blocks =
 ;;
 
 module Prepared_sources = Map.Make (struct
-  type t = kind * string * string * int
+  type t = kind * string * Agent_core_sha256.t * int
   let compare = Stdlib.compare
 end)
 

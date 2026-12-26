@@ -570,10 +570,12 @@ type prefix_drop_cause =
   | Prefix_reasoning_mismatch
 [@@deriving show]
 
+let pp_digest fmt digest = Format.fprintf fmt "%S" (Agent_core_sha256.to_hex digest)
+
 type prefix_drop =
   { message_index : int
   ; cause : prefix_drop_cause
-  ; stored_message_digest : string option
+  ; stored_message_digest : (Agent_core_sha256.t [@printer pp_digest]) option
   }
 [@@deriving show]
 
@@ -582,7 +584,7 @@ type prefix_verdict =
   ; prefix_drops : prefix_drop list
   ; removed_empty_assistant_indices : int list
   ; reasoning_message_count : int
-  ; final_digest : string
+  ; final_digest : Agent_core_sha256.t [@printer pp_digest]
   }
 [@@deriving show]
 
@@ -602,12 +604,13 @@ let drop_can_change_later_digests = function
   | Prefix_reasoning_mismatch -> true
 ;;
 
-(* One chain step over a running hex digest and one tagged piece. Chained
+(* One chain step over the hex of a running digest and one tagged piece. Chained
    single-shot hashes cost O(total bytes); the fold compares at every
    message start, so a per-message snapshot of one running context would
    either re-feed the whole prefix or rely on context persistence. *)
-let chain_extend previous_hex tag payload =
-  Agent_core_sha256.hex (previous_hex ^ "\000" ^ tag ^ "\000" ^ payload)
+let chain_extend previous tag payload =
+  Agent_core_sha256.digest_string
+    (Agent_core_sha256.to_hex previous ^ "\000" ^ tag ^ "\000" ^ payload)
 ;;
 
 let block_bytes ~encode_block block = Yojson.Safe.to_string (encode_block block)
@@ -615,7 +618,7 @@ let block_bytes ~encode_block block = Yojson.Safe.to_string (encode_block block)
 let frame_block bytes = "blk\000" ^ bytes
 
 let hash_framed_content framed =
-  Agent_core_sha256.hex ("msg\000" ^ String.concat "\000" framed)
+  Agent_core_sha256.digest_string ("msg\000" ^ String.concat "\000" framed)
 ;;
 
 let content_wire_digest ~encode_block content =
@@ -629,7 +632,7 @@ let encoded_content_wire_digest encoded =
 
 let verify_prefix_binding ~head ~encode_block ~message_header messages =
   let head_bytes = Yojson.Safe.to_string (`Assoc head) in
-  let chain = ref (Agent_core_sha256.hex ("head\000" ^ head_bytes)) in
+  let chain = ref (Agent_core_sha256.digest_string ("head\000" ^ head_bytes)) in
   let rec loop message_index projected drops removed reasoning_messages = function
     | [] ->
       { messages = List.rev projected
@@ -659,7 +662,7 @@ let verify_prefix_binding ~head ~encode_block ~message_header messages =
               let stored_message_digest = prefix.Reasoning_prefix.message_digest in
               if
                 not
-                  (String.equal prefix.Reasoning_prefix.request_digest !chain)
+                  (Agent_core_sha256.equal prefix.Reasoning_prefix.request_digest !chain)
               then (
                 let cause =
                   if
@@ -673,7 +676,7 @@ let verify_prefix_binding ~head ~encode_block ~message_header messages =
               else (
                 let encoded = List.map (block_bytes ~encode_block) message.content in
                 let current = encoded_content_wire_digest encoded in
-                if not (String.equal stored_message_digest current)
+                if not (Agent_core_sha256.equal stored_message_digest current)
                 then dropped ~stored_message_digest Prefix_reasoning_mismatch
                 else
                   (message.content, List.mapi (fun index _ -> index) message.content),
@@ -744,9 +747,7 @@ let block_id_hex_length = 12
 let dropped_block_id_sample_limit = 8
 
 let block_id_of_digest digest =
-  if String.length digest <= block_id_hex_length
-  then digest
-  else String.sub digest 0 block_id_hex_length
+  String.sub (Agent_core_sha256.to_hex digest) 0 block_id_hex_length
 ;;
 
 let prefix_snapshot_json ~component ~stream verdict =

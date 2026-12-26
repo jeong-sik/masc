@@ -758,6 +758,7 @@
  (libraries
   agent_core
   agent_core_base
+  masc.agent_core.digest
   llm_provider
   masc.json_field
   alcotest

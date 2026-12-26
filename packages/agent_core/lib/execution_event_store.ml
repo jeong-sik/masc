@@ -262,7 +262,7 @@ let event_payloads codec events =
 
 let events_digest payloads =
   let rec loop context = function
-    | [] -> Frame.finish_payload_digest context
+    | [] -> Sha256.get context
     | payload :: rest ->
       let context = Frame.feed_payload_digest context payload in
       Eio.Fiber.yield ();
@@ -862,12 +862,6 @@ let metadata_of_string ~offset payload =
   else Error (Corrupt_store { offset; detail = "metadata bytes are not canonical" })
 ;;
 
-let validate_sha256 ~offset value =
-  match Sha256.consistent_of_hex_opt value with
-  | Some _ -> Ok value
-  | None -> Error (Corrupt_store { offset; detail = "invalid SHA-256 digest" })
-;;
-
 type commit_authority =
   { scope_id : Scope_id.t
   ; correlation_id : Event.Correlation_id.t
@@ -917,11 +911,14 @@ let authority_of_string payload =
     | Ok value -> Ok value
     | Error detail -> corrupt detail
   in
-  let* authority_sha256 = validate_sha256 ~offset:0L authority_sha256 in
+  let* authority_sha256 =
+    match Sha256.of_hex authority_sha256 with
+    | Ok digest -> Ok digest
+    | Error _ -> corrupt "invalid SHA-256 digest"
+  in
   let authority_bytes = Yojson.Safe.to_string authority_json in
-  let actual_sha256 = Sha256.(to_hex (digest_string authority_bytes)) in
   let* () =
-    if String.equal authority_sha256 actual_sha256
+    if Sha256.equal authority_sha256 (Sha256.digest_string authority_bytes)
     then Ok ()
     else corrupt "commit authority checksum mismatch"
   in

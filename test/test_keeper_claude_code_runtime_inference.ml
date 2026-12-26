@@ -596,7 +596,7 @@ let superseding_start_carries_the_address_form ~failure ~detail =
           (Store.claim ~base_path ~keeper_name:R.keeper_name ~expected:None
              ~client_kind:Store.Claude_code ~owner_epoch:(Store.process_epoch ())
              ~runtime_id:"claude.claude-fixture"
-             ~tool_surface_sha256:(Agent_core_sha256.hex "refused-surface")
+             ~tool_surface_sha256:(Agent_core_sha256.digest_string "refused-surface")
              ~updated_at:now)
       in
       match

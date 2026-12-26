@@ -360,7 +360,7 @@ let test_receipt_wait_ends_the_turn_on_a_checkpoint () =
     fail "a posted update stopped completing the turn"
   | Error error -> fail (Agent_core.Error.to_string error)
 
-let tool_call ?(input = Some "input") ?(output = Some "output") ?typed_outcome tool_name
+let tool_call ?typed_outcome tool_name
     : Masc.Keeper_agent_result.tool_call_detail =
   { tool_name
   ; provider = "test"
@@ -369,8 +369,8 @@ let tool_call ?(input = Some "input") ?(output = Some "output") ?typed_outcome t
   ; latency_ms = 1.
   ; task_id = None
   ; route_evidence = None
-  ; input_fingerprint = input
-  ; output_fingerprint = output
+  ; input_fingerprint = Some (Agent_core_sha256.digest_string "input")
+  ; output_fingerprint = Some (Agent_core_sha256.digest_string "output")
   }
 
 let digest tool_name input output_text =
@@ -378,7 +378,7 @@ let digest tool_name input output_text =
     Masc.Keeper_tool_progress_identity.digest_tool_io ~tool_name ~input ~output_text ()
   with
   | Some { Masc.Keeper_tool_progress_identity.input_fingerprint; output_fingerprint } ->
-    input_fingerprint, output_fingerprint
+    Agent_core_sha256.(to_hex input_fingerprint, to_hex output_fingerprint)
   | None -> fail "digest_tool_io refused the fixture"
 ;;
 

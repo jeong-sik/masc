@@ -33,7 +33,9 @@ and field_words (key, value) = block_words 2 + string_words key + json_words val
 
 let source_words : Types.media_source -> int = function
   | Types.Stored stored ->
-    block_words 1 + block_words 2 + string_words stored.Agent_core.History.sha256
+    block_words 1
+    + block_words 2
+    + string_words (Agent_core_sha256.to_raw_string stored.Agent_core.History.sha256)
   | Types.Url value | Types.File_id value -> block_words 1 + string_words value
 ;;
 

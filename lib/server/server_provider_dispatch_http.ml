@@ -11,9 +11,7 @@ let id_field name fields = Result.bind (Json.string_field name fields) Store.id_
 let account_field fields = Result.bind (Json.string_field "account" fields) Account.of_string
 let digest_field name fields =
   let* raw = Json.string_field name fields in
-  match Digest.consistent_of_hex_opt raw with
-  | Some value when String.equal raw (Digest.to_hex value) -> Ok value
-  | Some _ | None -> Error "Invalid SHA-256"
+  Digest.of_hex raw |> Result.map_error (fun (_ : Digest.hex_error) -> "Invalid SHA-256")
 
 type action =
   | Provision

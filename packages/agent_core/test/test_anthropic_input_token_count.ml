@@ -1090,7 +1090,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
             bool
             "catalog mutation changes what a fresh serialization would send"
             false
-            (String.equal
+            (Agent_core_sha256.equal
                fresh.Complete_common.body_sha256
                admitted_evidence.Complete_common.body_sha256));
        (match result with
@@ -1107,7 +1107,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
          check
            string
            "frozen admission digest"
-           admitted_evidence.body_sha256
+           (Agent_core_sha256.to_hex admitted_evidence.body_sha256)
            (Agent_core_sha256.hex body);
          check_pre_dispatch_serialization
            ~label:"frozen admitted body"
@@ -2863,7 +2863,7 @@ let test_the_one_provider_attempt_records_the_request_sent () =
   function
   | Completion_outcome.Serialized request ->
     check string "the attempt records the request it sent"
-      (Agent_core_sha256.hex body) request.body_sha256
+      (Agent_core_sha256.hex body) (Agent_core_sha256.to_hex request.body_sha256)
   | (Completion_outcome.Not_serialized | External_unobserved
     | Interrupted_unobserved) as provenance ->
     failf "unexpected request evidence %a" Completion_outcome.pp_request_provenance provenance

@@ -117,7 +117,7 @@ let tools turn_ref execution_ids ~base_dir =
     [ unwrap
         (D.approval_input_binding
            ~approval_id:"approval-a"
-           ~input_fingerprint:(String.make 64 'a'))
+           ~input_fingerprint:(Agent_core_sha256.digest_string "approval input"))
     ]
   in
   let call id : K.tool_call =

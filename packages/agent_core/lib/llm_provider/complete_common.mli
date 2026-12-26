@@ -147,8 +147,8 @@ val generation_before_send :
 type serialized_http_request = private
   { http_codec : Provider_http_codec.t
   ; body : string
-  ; body_sha256 : string
-    (** Hex SHA-256 of [body], taken once when the record is built. *)
+  ; body_sha256 : Agent_core_sha256.t
+    (** SHA-256 of [body], taken once when the record is built. *)
   ; output_token_receipt : Types.output_token_receipt
   ; message_rows : Request_wire_observer.message_rows option
   }

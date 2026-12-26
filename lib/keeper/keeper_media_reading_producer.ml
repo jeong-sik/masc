@@ -452,7 +452,8 @@ let inventory t ~kind ~media_type source =
 let source_key ~kind ~media_type (source : Agent_core.History.stored) =
   Yojson.Safe.to_string (`List
     [`String (match kind with Media.Audio -> "audio" | Document -> "document");
-     `String media_type; `String source.sha256; `Int source.bytes])
+     `String media_type; `String (Agent_core_sha256.to_hex source.sha256);
+     `Int source.bytes])
 
 let create_original t ~key subject declaration =
   let* original, prepared = match Hashtbl.find_opt t.staged key with

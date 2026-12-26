@@ -123,10 +123,10 @@ module Key = Keeper_chat_delivery_identity
 (* A versioned chat disposition carries a journal receipt. Connector
    attention ids are independent of the journal and keep their own rules. *)
 let fork_delivery_key ~receipt =
-  match Agent_core_sha256.consistent_of_hex_opt receipt with
-  | Some digest when String.equal (Agent_core_sha256.to_hex digest) receipt ->
+  match Agent_core_sha256.of_hex receipt with
+  | Ok (_ : Agent_core_sha256.t) ->
     Result.map (fun id -> Key.Connector_message id) (Key.Request_id.of_string ("fork-" ^ receipt))
-  | Some _ | None -> Error "invalid channel settlement receipt"
+  | Error _ -> Error "invalid channel settlement receipt"
 ;;
 
 let is_fork_provenance (p:Key.delivery_provenance) =

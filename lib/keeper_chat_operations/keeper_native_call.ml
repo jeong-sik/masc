@@ -82,7 +82,7 @@ let checkpoint_references = function
 
 let checkpoint_json (value : Ref.t) = `Assoc [
   "trace_id", `String (Keeper_id.Trace_id.to_string value.trace_id);
-  "turn_count", `Int value.turn_count; "sha256", `String value.sha256]
+  "turn_count", `Int value.turn_count; "sha256", `String (Agent_core_sha256.to_hex value.sha256)]
 
 let call_json call = `Assoc [
   "call_id", `String call.call_id; "runtime_id", `String call.runtime_id;
@@ -116,7 +116,9 @@ let checkpoint_of_json json =
   let* trace_id = Keeper_id.Trace_id.of_string trace in
   let* turn_count = int "turn_count" fields in
   let* sha256 = string "sha256" fields in
-  Ref.of_persisted ~trace_id ~turn_count ~sha256 |> Result.map_error (fun _ -> "invalid native checkpoint reference")
+  let invalid _ = "invalid native checkpoint reference" in
+  let* sha256 = Agent_core_sha256.of_hex sha256 |> Result.map_error invalid in
+  Ref.of_persisted ~trace_id ~turn_count ~sha256 |> Result.map_error invalid
 let api_of_json json = match json with
   | `Assoc [("kind", `String "continue_from_checkpoint")] -> Ok Continue_from_checkpoint
   | _ ->

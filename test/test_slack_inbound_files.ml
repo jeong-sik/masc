@@ -335,7 +335,7 @@ let test_positive_sizes_bind_the_original_download () =
     [ file ~size:(size + 1) "F1"; file "F2"; file ~size:(size + 1) "F3" ] in
   check (list pair) "direct, described and event-only size mismatches"
     [ "F1", "Size_mismatch"; "F2", "Size_mismatch"; "F3", "Size_mismatch" ] (failures loaded);
-  let sha256 = (Agent_core.History.stored_of_raw body).sha256 in
+  let sha256 = Agent_core_sha256.(to_hex (digest_string body)) in
   check bool "mismatches leave no stored bytes" true
     (Attachment_store.get_bytes_by_sha256 store ~sha256 = Ok None);
   let unknown = resolve ~describe ~download store [ file ~size:0 "F4" ] in

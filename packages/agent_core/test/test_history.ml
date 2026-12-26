@@ -71,27 +71,22 @@ let abc_sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015
 
 let test_stored_of_raw () =
   let reference = H.stored_of_raw "abc" in
-  Alcotest.(check string) "sha256 of the raw bytes" abc_sha256 reference.H.sha256;
+  Alcotest.(check string) "sha256 of the raw bytes" abc_sha256
+    (Agent_core_sha256.to_hex reference.H.sha256);
   Alcotest.(check int) "raw length" 3 reference.H.bytes;
   Alcotest.check
     stored
     "stored accepts what stored_of_raw builds"
     reference
-    (ok_stored "stored" (H.stored ~sha256:abc_sha256 ~bytes:3))
+    (ok_stored "stored" (H.stored ~sha256:reference.H.sha256 ~bytes:3))
 ;;
 
-let test_stored_rejects () =
+let test_stored_rejects_a_negative_length () =
   let rejected = Alcotest.testable H.pp_stored_error ( = ) in
-  let check name expected ~sha256 ~bytes =
-    Alcotest.(check (result stored rejected)) name (Error expected) (H.stored ~sha256 ~bytes)
-  in
-  let upper = String.uppercase_ascii abc_sha256 in
-  check "uppercase hex" (H.Sha256_not_lowercase_hex upper) ~sha256:upper ~bytes:3;
-  let short = String.sub abc_sha256 0 63 in
-  check "63 characters" (H.Sha256_not_lowercase_hex short) ~sha256:short ~bytes:3;
-  let non_hex = "g" ^ String.sub abc_sha256 1 63 in
-  check "non-hex character" (H.Sha256_not_lowercase_hex non_hex) ~sha256:non_hex ~bytes:3;
-  check "negative length" (H.Negative_byte_count (-1)) ~sha256:abc_sha256 ~bytes:(-1)
+  Alcotest.(check (result stored rejected))
+    "negative length"
+    (Error (H.Negative_byte_count (-1)))
+    (H.stored ~sha256:(H.stored_of_raw "abc").H.sha256 ~bytes:(-1))
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -445,14 +440,14 @@ let test_stored_json_shape () =
     "stored source"
     (Printf.sprintf
        {|{"type":"image","source":{"type":"stored","media_type":"image/png","sha256":"%s","bytes":5}}|}
-       reference.H.sha256)
+       (Agent_core_sha256.to_hex reference.H.sha256))
     (Yojson.Safe.to_string
        (H.content_block_to_json
           (P.Image { media_type = "image/png"; source = H.Stored reference })))
 ;;
 
 let test_decode_rejects () =
-  let hello = (H.stored_of_raw "hello").H.sha256 in
+  let hello = Agent_core_sha256.to_hex (H.stored_of_raw "hello").H.sha256 in
   let check name expected text =
     Alcotest.check
       (decode_result block)
@@ -474,10 +469,7 @@ let test_decode_rejects () =
     {|{"type":"image","source":{"type":"s3","media_type":"image/png","data":"x"}}|};
   check
     "uppercase digest"
-    (H.Invalid_stored
-       { at = "$.source"
-       ; error = H.Sha256_not_lowercase_hex (String.uppercase_ascii hello)
-       })
+    (H.Invalid_sha256 { at = "$.source"; value = String.uppercase_ascii hello })
     (Printf.sprintf
        {|{"type":"image","source":{"type":"stored","media_type":"image/png","sha256":"%s","bytes":5}}|}
        (String.uppercase_ascii hello));
@@ -575,7 +567,7 @@ let () =
     "history"
     [ ( "stored"
       , [ Alcotest.test_case "stored_of_raw" `Quick test_stored_of_raw
-        ; Alcotest.test_case "constructor rejects" `Quick test_stored_rejects
+        ; Alcotest.test_case "constructor rejects" `Quick test_stored_rejects_a_negative_length
         ] )
     ; ( "conversion"
       , [ Alcotest.test_case "base64 round trip" `Quick test_base64_round_trip

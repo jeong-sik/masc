@@ -98,6 +98,7 @@ let submit ?priority store ~now ~operation_id ~source ~input =
   in
   let* execution_digest =
     Operation.execution_digest input
+    |> Result.map Agent_core_sha256.to_hex
     |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail)
   in
   let* source_json = Keeper_chat_operation_store.canonical_json "source" source in
@@ -279,7 +280,9 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
         | _ -> Error (Keeper_chat_operation_store.Invalid_input "batch must contain its head and contiguous fresh members in queue order") in
       let* input_json = Keeper_chat_operation_store.canonical_json "batch input" plan.input in
       let* input = Rows.json_of_stored "batch input" input_json in
-      let* execution_digest = Operation.execution_digest input |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail) in
+      let* execution_digest = Operation.execution_digest input
+        |> Result.map Agent_core_sha256.to_hex
+        |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail) in
       let* () = List.fold_left (fun result (position, (operation : Operation.t)) ->
         let* () = result in
         with_statement db ~operation:"freeze batch member"
@@ -417,6 +420,7 @@ let edit_queued store ~operation_id ~input =
   let* () = Keeper_chat_operation_store.ensure_open store in
   let* execution_digest =
     Operation.execution_digest input
+    |> Result.map Agent_core_sha256.to_hex
     |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail)
   in
   let* input_json = Keeper_chat_operation_store.canonical_json "input" input in

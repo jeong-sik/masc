@@ -310,7 +310,7 @@ let test_refused_tools_close_the_trace () =
 ;;
 
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
-  let hash text = Agent_core_sha256.hex text in
+  let hash text = Agent_core_sha256.digest_string text in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
   ; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
   ; input_fingerprint = Some (hash "same-input")
@@ -405,7 +405,7 @@ let test_scoped_boundary_error_stops_immediately () =
             ~repetition_execution:(Some execution) ~tool_name)
         (fun _ ->
           Scope.Execution.observe execution ~target
-            { scoped_observation with input_fingerprint = Some "invalid-hash" };
+            { scoped_observation with tool_name = " " };
           Ok { Agent_core.Types.content = "effect returned"; content_blocks = None; _meta = None })
       in
       let result = tool.call ~call_id:"invalid-scope-observation" (`Assoc []) in

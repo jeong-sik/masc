@@ -420,7 +420,7 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
        ~turn_outcome:reply.turn_outcome None);
   let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
     { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
-      turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
+      turn_id = "yielded-turn"; tool_surface_sha256 = Agent_core_sha256.digest_string "original tools";
       frame = Keeper_repetition_snapshot.empty } in
   let execution = Server_keeper_chat_operation_runner.operation_execution_of_outcome
       ~operation_state:(fun () -> Ok Keeper_chat_operation.Queued)
@@ -439,7 +439,7 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
 let test_a_handed_over_turn_ends_its_running_operation () =
   let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
     { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
-      turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
+      turn_id = "yielded-turn"; tool_surface_sha256 = Agent_core_sha256.digest_string "original tools";
       frame = Keeper_repetition_snapshot.empty } in
   let settled delivery =
     Server_keeper_chat_operation_runner.operation_execution_of_outcome

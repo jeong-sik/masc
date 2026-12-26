@@ -1,7 +1,7 @@
 type serialized_request =
   { output_token_receipt : Types.output_token_receipt
   ; body_bytes : int
-  ; body_sha256 : string
+  ; body_sha256 : Agent_core_sha256.t
   }
 
 type request_provenance =
@@ -52,7 +52,7 @@ let request_provenance_to_yojson provenance =
     | Some request ->
       `Assoc [ "output_token_receipt", Types.output_token_receipt_to_yojson request.output_token_receipt
              ; "body_bytes", `Int request.body_bytes
-             ; "body_sha256", `String request.body_sha256 ]
+             ; "body_sha256", `String (Agent_core_sha256.to_hex request.body_sha256) ]
   in
   `Assoc [ "state", `String state; "request", request ]
 ;;
@@ -75,10 +75,9 @@ let request_provenance_of_yojson json =
       then Ok () else Error "request provenance: non-canonical output-token receipt" in
     match List.assoc "body_bytes" fs, List.assoc "body_sha256" fs with
     | `Int body_bytes, `String body_sha256 when body_bytes > 0 ->
-      (match Agent_core_sha256.consistent_of_hex_opt body_sha256 with
-       | Some digest when String.equal body_sha256 (Agent_core_sha256.to_hex digest) ->
-         Ok {output_token_receipt; body_bytes; body_sha256}
-       | Some _ | None -> Error "request provenance: invalid canonical SHA256")
+      (match Agent_core_sha256.of_hex body_sha256 with
+       | Ok body_sha256 -> Ok {output_token_receipt; body_bytes; body_sha256}
+       | Error _ -> Error "request provenance: invalid canonical SHA256")
     | _ -> Error "request provenance: expected positive body bytes and SHA256"
   in
   let* fs = fields ~keys:["state"; "request"] json in

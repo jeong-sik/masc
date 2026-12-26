@@ -109,7 +109,8 @@ let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
   let input=`Assoc ["message",`String "unanswered request"] in
   {operation_id; batch_membership=None;
    admission_digest=Keeper_chat_operation.admission_digest ~source ~input |> Result.get_ok;
-   execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok;
+   execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok
+     |> Agent_core_sha256.to_hex;
    sequence=0L; source; input=None; created_at=1.; state}
 
 let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) ?(completed_at = 42.)
@@ -1139,7 +1140,7 @@ let open_native_call () =
   let seed_checkpoint =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "reopened-call" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "seed")
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "seed")
     |> Result.get_ok in
   let locator =
     Agent_core.Agent.execution_locator_of_yojson

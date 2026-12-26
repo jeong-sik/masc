@@ -17,10 +17,14 @@ module Scopes = Map.Make (Id)
 type admission = Fresh of Id.t
 type observation =
   { tool_name : string
-  ; input_fingerprint : string option
-  ; output_fingerprint : string option
+  ; input_fingerprint : Agent_core_sha256.t option
+  ; output_fingerprint : Agent_core_sha256.t option
   }
-type t = { active : Id.t option; scopes : observation list Scopes.t }
+(* A direct operation saves the whole state after each of its tool calls, and
+   the state keeps the calls of every earlier operation. So a call becomes JSON
+   once, when it enters the state, and [to_json] links that value. *)
+type recorded = { observation : observation; json : Yojson.Safe.t }
+type t = { active : Id.t option; scopes : recorded list Scopes.t }
 type error =
   | Invalid_snapshot of string
   | Invalid_observation of string
@@ -44,22 +48,27 @@ let admit state (Fresh id) =
   in
   Ok { active = Some id; scopes }
 
+let observation_to_json observation =
+  let optional = function None -> `Null | Some digest -> `String (Agent_core_sha256.to_hex digest) in
+  `Assoc [ "tool_name", `String observation.tool_name
+         ; "input_fingerprint", optional observation.input_fingerprint
+         ; "output_fingerprint", optional observation.output_fingerprint ]
+
+let recorded observation = { observation; json = observation_to_json observation }
+
 let record state ~scope observation =
   match Scopes.find_opt scope state.scopes with
   | None -> Error (Unknown_scope scope)
   | Some previous ->
-      Ok { state with scopes = Scopes.add scope (observation :: previous) state.scopes }
+      Ok { state with scopes = Scopes.add scope (recorded observation :: previous) state.scopes }
 
 let observations state ~scope =
   match Scopes.find_opt scope state.scopes with
   | None -> Error (Unknown_scope scope)
-  | Some calls -> Ok calls
+  | Some calls -> Ok (List.map (fun call -> call.observation) calls)
 
-let observation_to_json observation =
-  let optional = function None -> `Null | Some value -> `String value in
-  `Assoc [ "tool_name", `String observation.tool_name
-         ; "input_fingerprint", optional observation.input_fingerprint
-         ; "output_fingerprint", optional observation.output_fingerprint ]
+let check_tool_name tool_name =
+  if String.trim tool_name = "" then Error "tool_name must not be blank" else Ok ()
 
 let observation_of_json json =
   let* _ =
@@ -67,14 +76,14 @@ let observation_of_json json =
       ~required:[ "tool_name"; "input_fingerprint"; "output_fingerprint" ] json
   in
   let* tool_name = require_string json "tool_name" in
-  let* () = if String.trim tool_name = "" then Error "tool_name must not be blank" else Ok () in
+  let* () = check_tool_name tool_name in
   let fingerprint name =
     match Yojson.Safe.Util.member name json with
     | `Null -> Ok None
     | `String value ->
-        (match Agent_core_sha256.consistent_of_hex_opt value with
-         | Some digest -> Ok (Some (Agent_core_sha256.to_hex digest))
-         | None -> Error (name ^ " must be null or a SHA-256 digest"))
+        (match Agent_core_sha256.of_hex value with
+         | Ok digest -> Ok (Some digest)
+         | Error _ -> Error (name ^ " must be null or a SHA-256 digest"))
     | _ -> Error (name ^ " must be null or a SHA-256 digest")
   in
   let* input_fingerprint = fingerprint "input_fingerprint" in
@@ -82,9 +91,9 @@ let observation_of_json json =
   Ok { tool_name; input_fingerprint; output_fingerprint }
 
 let observation ~tool_name ~input_fingerprint ~output_fingerprint =
-  observation_to_json { tool_name; input_fingerprint; output_fingerprint }
-  |> observation_of_json
-  |> Result.map_error (fun detail -> Invalid_observation detail)
+  match check_tool_name tool_name with
+  | Ok () -> Ok { tool_name; input_fingerprint; output_fingerprint }
+  | Error detail -> Error (Invalid_observation detail)
 
 let to_json state =
   `Assoc
@@ -92,7 +101,7 @@ let to_json state =
     ; "active", Option.fold ~none:`Null ~some:Id.to_json state.active
     ; "scopes", `List (Scopes.bindings state.scopes |> List.map (fun (id, calls) ->
         `Assoc [ "id", Id.to_json id
-               ; "observations", `List (List.map observation_to_json calls) ])) ]
+               ; "observations", `List (List.map (fun call -> call.json) calls) ])) ]
 
 let of_json json =
   let decode () =
@@ -115,8 +124,8 @@ let of_json json =
         let* calls = require_list row "observations" in
         let* reversed = List.fold_left (fun acc call ->
           let* acc = acc in
-          let* call = observation_of_json call in
-          Ok (call :: acc)) (Ok []) calls in
+          let* observation = observation_of_json call in
+          Ok (recorded observation :: acc)) (Ok []) calls in
         Ok (Scopes.add id (List.rev reversed) scopes)) (Ok Scopes.empty) rows in
     let* active = match Yojson.Safe.Util.member "active" json with
       | `Null -> Ok None
@@ -127,18 +136,20 @@ let of_json json =
   in
   decode () |> Result.map_error (fun detail -> Invalid_snapshot detail)
 
+let same_call { observation = a; _ } { observation = b; _ } =
+  String.equal a.tool_name b.tool_name
+  && Option.equal Agent_core_sha256.equal a.input_fingerprint b.input_fingerprint
+  && Option.equal Agent_core_sha256.equal a.output_fingerprint b.output_fingerprint
+
 let equal a b =
   Option.equal Id.equal a.active b.active
-  && Scopes.equal (List.equal (fun a b ->
-       String.equal a.tool_name b.tool_name
-       && Option.equal String.equal a.input_fingerprint b.input_fingerprint
-       && Option.equal String.equal a.output_fingerprint b.output_fingerprint))
-       a.scopes b.scopes
+  && Scopes.equal (List.equal same_call) a.scopes b.scopes
 
 let restore_scope ~scope ~source ~target =
   match Scopes.find_opt scope source.scopes with
   | None -> Error (Unknown_scope scope)
   | Some observations ->
     match Scopes.find_opt scope target.scopes with
-    | Some current when current <> observations -> Error Restore_target_conflict
+    | Some current when not (List.equal same_call current observations) ->
+        Error Restore_target_conflict
     | Some _ | None -> Ok {active=Some scope; scopes=Scopes.add scope observations target.scopes}

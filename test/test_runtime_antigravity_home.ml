@@ -164,7 +164,7 @@ let test_keeper_account_switch_preserves_each_refreshed_home () =
     (Fs_compat.load_file (Runtime_antigravity_home.oauth_path second));
   let surface home = Masc.Keeper_official_client_session_store.tool_surface_sha256
       ~account_home:(Runtime_antigravity_home.home_dir home)
-      ~native_posture:Runtime_native_tools.Native_read [] in
+      ~native_posture:Runtime_native_tools.Native_read [] |> Agent_core_sha256.to_hex in
   check bool "old vendor session cannot retain its account surface" false
     (String.equal (surface first) (surface second));
   let returned = prepare source_a in

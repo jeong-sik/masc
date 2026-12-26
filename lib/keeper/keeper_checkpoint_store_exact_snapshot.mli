@@ -30,7 +30,7 @@ val exact_snapshot_messages :
   exact_checkpoint_snapshot -> Agent_core_base.Types.message list
 
 val checkpoint_ref_of_content :
-  Agent_core.Checkpoint_objects.digest ->
+  Agent_core_sha256.t ->
   Agent_core.Checkpoint.t ->
   (Keeper_checkpoint_ref.t,
    checkpoint_identity_error)
@@ -104,7 +104,7 @@ val load_agent_core_content_digest :
   session_dir:string ->
   session_id:string ->
   saved_head_digest:Agent_core.Checkpoint_objects.digest ->
-  (Agent_core.Checkpoint_objects.digest, checkpoint_ref_load_error) result
+  (Agent_core_sha256.t, checkpoint_ref_load_error) result
 
 val load_agent_core_exact_snapshot_with_boundary :
   session_dir:string ->

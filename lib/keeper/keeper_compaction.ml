@@ -1058,7 +1058,7 @@ let rec extract_blob_refs_from_json ~history_media ~seen ~acc_rev (json : Yojson
        in
        (match media_decoded with
         | Agent_core_base.History.Decoded_stored_source { stored; media_type = _ } ->
-          let key = "m:" ^ stored.sha256 in
+          let key = "m:" ^ Agent_core_sha256.to_hex stored.sha256 in
           if not (Hashtbl.mem seen key)
           then (
             Hashtbl.add seen key ();

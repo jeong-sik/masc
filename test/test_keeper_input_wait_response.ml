@@ -344,7 +344,7 @@ let test_superseded_retained_input_checkpoint_recovers_on_next_turn () =
       |> Yojson.Safe.to_string
     | _ -> fail "expected checkpoint JSON object"
   in
-  let v13_sha = Agent_core_sha256.hex v13_bytes in
+  let v13_sha = Agent_core_sha256.digest_string v13_bytes in
   let v13_ref =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:meta.runtime.trace_id
@@ -352,7 +352,8 @@ let test_superseded_retained_input_checkpoint_recovers_on_next_turn () =
       ~sha256:v13_sha
     |> prepared
   in
-  Fs_compat.save_file_atomic (Filename.concat accepted_dir (v13_sha ^ ".json")) v13_bytes
+  Fs_compat.save_file_atomic
+    (Filename.concat accepted_dir (Agent_core_sha256.to_hex v13_sha ^ ".json")) v13_bytes
   |> prepared;
   (match Store.load_retained_snapshot ~session_dir ~reference:v13_ref with
    | Ok (Store.Retained_superseded { expected_version; got_version; pending_input = None; _ }) ->
@@ -474,7 +475,8 @@ let test_install_refuses_stale_nonhistory () =
   (match Response.prepare_installation ~net:env#net ~authority:fresh ~response:conflicting with
    | Error (Response.Invalid_response _) -> ()
    | Error _ | Ok _ -> fail "a different serialized answer reused the previous candidate");
-  let candidate_path=Filename.concat (Filename.concat session_dir Store.retained_dirname) (intent.candidate.sha256 ^ ".json") in
+  let candidate_path=Filename.concat (Filename.concat session_dir Store.retained_dirname)
+    (Agent_core_sha256.to_hex intent.candidate.sha256 ^ ".json") in
   let candidate_bytes=Fs_compat.load_file candidate_path in
   Fs_compat.save_file candidate_path "corrupt retained candidate";
   Fun.protect ~finally:(fun () -> Fs_compat.save_file candidate_path candidate_bytes) (fun () ->

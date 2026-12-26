@@ -32,7 +32,7 @@ end
 
 type approval_input_binding =
   { approval_id : Request_id.t
-  ; input_fingerprint : string
+  ; input_fingerprint : Agent_core_sha256.t
   }
 
 type delivery_key =
@@ -69,11 +69,8 @@ type delivery_provenance =
 open Result.Syntax
 
 let approval_input_binding ~approval_id ~input_fingerprint =
-  let* approval_id = Request_id.of_string approval_id in
-  match Agent_core_sha256.consistent_of_hex_opt input_fingerprint with
-  | Some digest when String.equal input_fingerprint (Agent_core_sha256.to_hex digest) ->
-    Ok { approval_id; input_fingerprint }
-  | Some _ | None -> Error "approval input fingerprint must be canonical SHA-256"
+  let+ approval_id = Request_id.of_string approval_id in
+  { approval_id; input_fingerprint }
 ;;
 
 let validate_approval_input_bindings inputs =
@@ -91,7 +88,7 @@ let validate_approval_input_bindings inputs =
 
 let approval_input_bindings_equal = List.equal (fun left right ->
   Request_id.equal left.approval_id right.approval_id
-  && String.equal left.input_fingerprint right.input_fingerprint)
+  && Agent_core_sha256.equal left.input_fingerprint right.input_fingerprint)
 ;;
 
 let assoc_field name fields =
@@ -133,7 +130,8 @@ let delivery_key_to_yojson = function
     `Assoc ["kind", `String "operation_checkpoint";
       "operation_id", `String (Request_id.to_string operation_id);
       "trace_id", `String (Keeper_id.Trace_id.to_string checkpoint.trace_id);
-      "turn_count", `Int checkpoint.turn_count; "sha256", `String checkpoint.sha256]
+      "turn_count", `Int checkpoint.turn_count;
+      "sha256", `String (Agent_core_sha256.to_hex checkpoint.sha256)]
   | Operation_native {operation_id; continuation_id} ->
     `Assoc ["kind", `String "operation_native";
       "operation_id", `String (Request_id.to_string operation_id);
@@ -188,8 +186,10 @@ let delivery_key_of_yojson = function
        let* turn_count = match List.assoc_opt "turn_count" fields with
          | Some (`Int value) -> Ok value | _ -> Error "checkpoint turn count must be an integer" in
        let* sha256 = string_field "sha256" fields in
+       let invalid _ = "invalid checkpoint delivery identity" in
+       let* sha256 = Agent_core_sha256.of_hex sha256 |> Result.map_error invalid in
        let* checkpoint = Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256
-         |> Result.map_error (fun _ -> "invalid checkpoint delivery identity") in
+         |> Result.map_error invalid in
        Ok (Operation_checkpoint {operation_id; checkpoint})
      | "operation_native" ->
        let* () = validate_fields ~context:"native operation delivery identity"
@@ -267,7 +267,7 @@ let delivery_key_equal left right =
 let delivery_key_compare left right =
   let request id = Request_id.to_string id in
   let checkpoint (value : Keeper_checkpoint_ref.t) =
-    Keeper_id.Trace_id.to_string value.trace_id, value.turn_count, value.sha256
+    Keeper_id.Trace_id.to_string value.trace_id, value.turn_count
   in
   let rank = function
     | Operation _ -> 0 | Operation_checkpoint _ -> 1 | Operation_native _ -> 2
@@ -282,9 +282,14 @@ let delivery_key_compare left right =
   | Operator_reply left, Operator_reply right ->
     String.compare (request left) (request right)
   | Operation_checkpoint left, Operation_checkpoint right ->
-    Stdlib.compare
-      (request left.operation_id, checkpoint left.checkpoint)
-      (request right.operation_id, checkpoint right.checkpoint)
+    let order =
+      Stdlib.compare
+        (request left.operation_id, checkpoint left.checkpoint)
+        (request right.operation_id, checkpoint right.checkpoint)
+    in
+    if order <> 0
+    then order
+    else Agent_core_sha256.compare left.checkpoint.sha256 right.checkpoint.sha256
   | Operation_native left, Operation_native right ->
     Stdlib.compare
       (request left.operation_id, request left.continuation_id)
@@ -316,7 +321,8 @@ let transcript_slot_to_yojson = function
     `Assoc [ "kind", `String "autonomous_input_binding"
            ; "inputs", `List (List.map (fun input ->
                `Assoc [ "approval_id", `String (Request_id.to_string input.approval_id)
-                      ; "input_fingerprint", `String input.input_fingerprint ]) inputs) ]
+                      ; "input_fingerprint",
+                        `String (Agent_core_sha256.to_hex input.input_fingerprint) ]) inputs) ]
   | Tool_call { execution_id; ordinal } ->
     `Assoc
       [ "kind", `String "tool_call"
@@ -409,6 +415,9 @@ let transcript_slot_of_yojson = function
              ~expected:[ "approval_id"; "input_fingerprint" ] fields in
            let* approval_id = string_field "approval_id" fields in
            let* input_fingerprint = string_field "input_fingerprint" fields in
+           let* input_fingerprint = Agent_core_sha256.of_hex input_fingerprint
+             |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+               "approval input fingerprint must be canonical SHA-256") in
            let* input = approval_input_binding ~approval_id ~input_fingerprint in
            decode (input :: reversed) rest
          | _ :: _ -> Error "approval input binding must be an object" in

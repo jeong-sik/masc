@@ -16,11 +16,8 @@ type checkpoint_ref_load_error =
       }
   | Ref_lock_failed of string
 
-let checkpoint_ref_create_error_to_string = function
-  | Keeper_checkpoint_ref.Negative_turn_count value ->
-    Printf.sprintf "negative turn count %d" value
-  | Keeper_checkpoint_ref.Invalid_sha256 value ->
-    Printf.sprintf "invalid checkpoint sha256 %S" value
+let checkpoint_ref_create_error_to_string (Keeper_checkpoint_ref.Negative_turn_count value) =
+  Printf.sprintf "negative turn count %d" value
 
 let checkpoint_identity_error_to_string = function
   | Session_id_invalid detail -> "invalid session id: " ^ detail

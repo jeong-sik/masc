@@ -186,9 +186,11 @@ let check_names_the_stored_content ~session_dir label outcome =
         with
         | Ok fresh ->
           check string (label ^ ": a fresh digest of the whole history")
-            (Store.exact_snapshot_reference fresh).sha256 (content_digest :> string)
+            (Agent_core_sha256.to_hex (Store.exact_snapshot_reference fresh).sha256)
+            (Agent_core_sha256.to_hex content_digest)
         | Error error -> failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error));
-       check string (label ^ ": the stored head's") (head :> string) (content_digest :> string)
+       check string (label ^ ": the stored head's") (Agent_core_sha256.to_hex head)
+         (Agent_core_sha256.to_hex content_digest)
      | Error error, _ | _, Error error ->
        failf "%s: %s" label (Store.checkpoint_ref_load_error_to_string error))
   | Ok (Store.Stale_noop _) | Error _ -> failf "%s: the save did not save" label
@@ -422,7 +424,7 @@ let expected_session_id () = Keeper_id.Trace_id.of_string session_id |> Result.g
 (* The stored history's reference, from the whole load. *)
 let whole_reference ~session_dir =
   match Store.load_agent_core_exact_snapshot ~session_dir ~session_id with
-  | Ok whole -> (Store.exact_snapshot_reference whole).sha256
+  | Ok whole -> Agent_core_sha256.to_hex (Store.exact_snapshot_reference whole).sha256
   | Error error -> failf "the whole load: %s" (Store.checkpoint_ref_load_error_to_string error)
 
 let tail_snapshot tail =
@@ -430,7 +432,8 @@ let tail_snapshot tail =
   | Ok snapshot -> snapshot
   | Error error -> failf "the tail's snapshot: %s" (Store.tail_reference_error_to_string error)
 
-let tail_reference tail = (Store.exact_tail_snapshot_reference (tail_snapshot tail)).sha256
+let tail_reference tail =
+  Agent_core_sha256.to_hex (Store.exact_tail_snapshot_reference (tail_snapshot tail)).sha256
 
 (* The tail's save stores a recovery copy whose messages are new values,
    which the tail's read proof does not hold. The tail as saved, proven by
@@ -495,7 +498,8 @@ let test_a_tail_retained_or_persisted_holds_the_whole_history () =
     let snapshot = tail_snapshot (with_turn (load_tail ~session_dir ~from:6) "turn 5") in
     let reference = Store.exact_tail_snapshot_reference snapshot in
     (match Store.require_confirmed_installation (Store.retain_exact_tail_snapshot ~session_dir snapshot) with
-     | Ok retained -> check string "the retained reference" reference.sha256 retained.sha256
+     | Ok retained ->
+       check bool "the retained reference" true (Keeper_checkpoint_ref.equal reference retained)
      | Error (_ : Store.checkpoint_installation) -> fail "the tail's retain was not confirmed");
     (match Store.load_retained_exact_snapshot ~session_dir ~reference with
      | Ok retained ->
@@ -507,8 +511,8 @@ let test_a_tail_retained_or_persisted_holds_the_whole_history () =
      | Ok bytes ->
        (match Store.exact_snapshot_of_head_bytes ~session_dir ~expected_session_id:(expected_session_id ()) bytes with
         | Ok persisted ->
-          check string "the persisted reference" reference.sha256
-            (Store.exact_snapshot_reference persisted).sha256;
+          check bool "the persisted reference" true
+            (Keeper_checkpoint_ref.equal reference (Store.exact_snapshot_reference persisted));
           check (list string) "the persisted head holds every turn" (bodies (turns 6))
             (bodies (Store.exact_snapshot_messages persisted))
         | Error error -> failf "the persisted load: %s" (Store.checkpoint_ref_load_error_to_string error)));
@@ -703,8 +707,8 @@ let test_model_retry_checks_canonical_tool_boundary () =
           write changed;
           let _, head = read_head session_dir in
           check string "the unchecked content digest still matches"
-            (Objects.head_content_digest open_head :> string)
-            (Objects.head_content_digest head :> string);
+            (Agent_core_sha256.to_hex (Objects.head_content_digest open_head))
+            (Agent_core_sha256.to_hex (Objects.head_content_digest head));
           check bool "a substituted bundle refuses retry" false (allowed ~turn:1));
         save_other ~session_dir ~turn_count:2 (round @ turn_messages "another writer");
         check bool "head advanced" false (allowed ~turn:1)))

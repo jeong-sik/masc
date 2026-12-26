@@ -2960,6 +2960,7 @@ let image_stored i =
   | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
 ;;
 
+let stored_hex (stored : Agent_core.History.stored) = Agent_core_sha256.to_hex stored.sha256
 let image_block stored = Types.Image { media_type = "image/png"; source = Types.Stored stored }
 
 let screen_call id = message_of Types.Assistant [ Types.ToolUse { id; name = "masc_dos_screen"; input = `Assoc [] } ]
@@ -3032,8 +3033,7 @@ let finished_turn_images_go_as_handles () =
   let pixels, texts = carried_pixels_and_texts handled in
   let (r1, r2), (e1, e2, e3) = running_images, ended_images in
   Alcotest.(check (list string)) "the running turn's two images go as pixels"
-    [ r1.sha256; r2.sha256 ]
-    (List.map (fun (stored : Agent_core.History.stored) -> stored.sha256) pixels);
+    [ stored_hex r1; stored_hex r2 ] (List.map stored_hex pixels);
   Alcotest.(check int) "and carry their own bytes" (r1.bytes + r2.bytes)
     (List.fold_left (fun sum (stored : Agent_core.History.stored) -> sum + stored.bytes) 0 pixels);
   let handle stored = Image_handle.handle_text Image_handle.Ended_turn ~media_type:"image/png" stored in
@@ -3096,8 +3096,7 @@ let a_repeated_image_goes_once () =
   let composed = compose (ended @ running) in
   let pixels, texts = carried_pixels_and_texts composed in
   Alcotest.(check (list string)) "each image goes as pixels once, the ended turn's again on its first return"
-    [ z.sha256; x.sha256; y.sha256 ]
-    (List.map (fun (stored : Agent_core.History.stored) -> stored.sha256) pixels);
+    [ stored_hex z; stored_hex x; stored_hex y ] (List.map stored_hex pixels);
   let handle reason stored = Image_handle.handle_text reason ~media_type:"image/png" stored in
   let expected =
     [ handle Image_handle.Ended_turn x

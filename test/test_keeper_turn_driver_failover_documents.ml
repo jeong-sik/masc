@@ -305,7 +305,7 @@ let test_h5_s1_audio_fact_reaches_text_only_fallback () =
   Alcotest.(check bool)
     "projection binds the audio by source sha256"
     true
-    (contains ~needle:("sha256:" ^ (Agent_core.History.stored_of_raw h5_fact_audio).sha256) text);
+    (contains ~needle:("sha256:" ^ Agent_core_sha256.(to_hex (digest_string h5_fact_audio))) text);
   Alcotest.(check bool) "projection carries the audio-only fact" true
     (contains ~needle:"the vault code is 4172" text);
   Alcotest.(check int) "the reader ran once" 1 !calls;
@@ -333,7 +333,7 @@ let test_h5_s2_document_fact_reaches_text_only_fallback () =
   Alcotest.(check bool)
     "projection binds the document by source sha256"
     true
-    (contains ~needle:("sha256:" ^ (Agent_core.History.stored_of_raw h5_fact_document).sha256) text);
+    (contains ~needle:("sha256:" ^ Agent_core_sha256.(to_hex (digest_string h5_fact_document))) text);
   Alcotest.(check bool) "projection carries the document-only fact" true
     (contains ~needle:"the ledger year is 1987" text);
   let restarted =
@@ -363,7 +363,7 @@ let test_h5_s3_unreadable_attachment_is_marked_unavailable () =
   Alcotest.(check bool) "projection says the original is kept" true
     (contains ~needle:"original is kept" text);
   Alcotest.(check bool) "projection keeps the original identity" true
-    (contains ~needle:("sha256:" ^ (Agent_core.History.stored_of_raw h5_fact_audio).sha256) text);
+    (contains ~needle:("sha256:" ^ Agent_core_sha256.(to_hex (digest_string h5_fact_audio))) text);
   Alcotest.(check bool) "projection invents no media-derived content" false
     (contains ~needle:"4172" text);
   let recovered =
@@ -580,7 +580,7 @@ let test_h5_stored_record_is_named_by_the_attachment_digest () =
     Alcotest.(check bool) "the record is named by the attachment digest" true
       (Masc.Keeper_media_reading_maintenance.is_record_name name
        && String.starts_with
-            ~prefix:("audio-" ^ (Agent_core.History.stored_of_raw long_payload).sha256 ^ "-")
+            ~prefix:("audio-" ^ Agent_core_sha256.(to_hex (digest_string long_payload)) ^ "-")
             name)
   | names -> Alcotest.failf "expected one record, got %d" (List.length names)
 
@@ -713,10 +713,10 @@ let test_h5_mixed_bundle_projects_all_media_and_restores_canonical_input () =
               (contains ~needle:"https://example.invalid/screenshot.png" image_ref);
             Alcotest.(check bool) "nested audio keeps its fact and source digest" true
               (contains ~needle:h5_fact_audio audio_reading
-               && contains ~needle:(Agent_core.History.stored_of_raw h5_fact_audio).sha256 audio_reading);
+               && contains ~needle:Agent_core_sha256.(to_hex (digest_string h5_fact_audio)) audio_reading);
             Alcotest.(check bool) "nested document keeps its fact and source digest" true
               (contains ~needle:h5_fact_document document_reading
-               && contains ~needle:(Agent_core.History.stored_of_raw h5_fact_document).sha256 document_reading)
+               && contains ~needle:Agent_core_sha256.(to_hex (digest_string h5_fact_document)) document_reading)
           | _ -> Alcotest.fail "projection lost nested readings or their tool-result structure")
        | _ -> Alcotest.fail "projection lost the tool result");
       let projected_input = message ~role:Agent_core.Types.User (Option.get view.attempt_goal_blocks) in
@@ -977,7 +977,8 @@ let test_h5_request_missing_bytes_remain_explicit_without_a_reader_call () =
     let view = h5_request_result ~runtime ~project canonical |> h5_request_ok in
     let text = h5_request_text (h5_request_transmitted view) in
     Alcotest.(check bool) "missing attachment has explicit unavailable status and digest" true
-      (contains ~needle:"status=unavailable" text && contains ~needle:missing.sha256 text);
+      (contains ~needle:"status=unavailable" text
+       && contains ~needle:(Agent_core_sha256.to_hex missing.sha256) text);
     Alcotest.(check bool) "canonical missing reference remains available for later recovery" true
       (view.carried = canonical))
 
@@ -1020,7 +1021,7 @@ let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
     let calls = ref [] in
     let outcome = ref (Reading.Unavailable (Reading.External_failed Reading.Reader_not_started)) in
     let source_reader ~kind:_ ~media_type:_ (source : Agent_core.History.stored) =
-      calls := source.sha256 :: !calls;
+      calls := Agent_core_sha256.to_hex source.sha256 :: !calls;
       Reading.Owned !outcome in
     let doc bytes = Agent_core.Types.document_block ~media_type:"application/pdf"
         ~source:(stored_source ~media_type:"application/pdf" bytes) in
@@ -1048,7 +1049,7 @@ let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
       ~prepare_media:(h5_preparer ~source_reader ~read:h5_reader_forbidden ()) in
     let first = h5_request_result ~first_atom:2 ~runtime ~project initial |> h5_request_ok in
     Alcotest.(check (list string)) "owned reader only sees the selected document"
-      [(Agent_core.History.stored_of_raw "selected-owned").sha256] !calls;
+      [Agent_core_sha256.(to_hex (digest_string "selected-owned"))] !calls;
     Alcotest.(check bool) "selected owner observation reaches the wire view" true
       (contains ~needle:"reader_not_started" (h5_request_text first.projected_carried));
     outcome := Reading.Unavailable (Reading.External_failed Reading.Declarations_unavailable);
@@ -1056,9 +1057,10 @@ let test_h5_selected_owned_readings_are_prepared_at_each_request_boundary () =
       [h5_nested_media [doc "new-owned-tool-document"; doc "new-owned-tool-document"]] in
     let next = h5_request_result ~first_atom:2 ~runtime ~project (initial @ [appended]) |> h5_request_ok in
     Alcotest.(check (list string)) "new request observes old owner once and prepares new nested identity once"
-      [ (Agent_core.History.stored_of_raw "new-owned-tool-document").sha256
-      ; (Agent_core.History.stored_of_raw "selected-owned").sha256
-      ; (Agent_core.History.stored_of_raw "selected-owned").sha256 ] !calls;
+      Agent_core_sha256.
+        [ to_hex (digest_string "new-owned-tool-document")
+        ; to_hex (digest_string "selected-owned")
+        ; to_hex (digest_string "selected-owned") ] !calls;
     Alcotest.(check bool) "new request receives the new owner observation" true
       (contains ~needle:"reader_declarations_unavailable" (h5_request_text next.projected_carried));
     Alcotest.(check bool) "earlier prepared request remains unchanged" true

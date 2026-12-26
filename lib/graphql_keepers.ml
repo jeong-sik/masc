@@ -12,7 +12,9 @@ type authorized =
   ; authz_state : Authz_state.t
   ; observer_instance_id : string
   ; read_turn_census :
-      Workspace.config -> (Waiting.turns_waiting, string) result
+      caller:Keeper_access.caller ->
+      Workspace.config ->
+      (Waiting.turns_waiting, string) result
   }
 
 let keeper_list_max_limit = 200
@@ -805,7 +807,7 @@ let open_tool_view_of (t : Preview.open_tool) : open_tool_view =
   }
 
 let read_turn_census ~(auth : authorized) =
-  auth.read_turn_census auth.config
+  auth.read_turn_census ~caller:(Keeper_access.Caller auth.caller) auth.config
   |> Result.map_error (Printf.sprintf "keeper name census failed: %s")
 
 let census_names = function

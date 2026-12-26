@@ -25,12 +25,13 @@ val health_placeholder : status:Health_status.t -> Yojson.Safe.t
     supplies the background snapshot's grade, including warming/error. *)
 
 val dashboard_json_for_keeper :
-  Workspace.config -> keeper_name:string -> Yojson.Safe.t
+  caller:Keeper_access.caller -> Workspace.config -> keeper_name:string -> Yojson.Safe.t
 (** The same typed projection narrowed to one keeper for latency-sensitive
-    detail surfaces, for a reader who may read that keeper. A schedule that
-    wakes that keeper is quoted, and so is one from an Operator Keeper to
-    another, because the two have the same readers. Any other schedule shows
-    its id. It does not overwrite fleet-wide waiting metrics. *)
+    detail surfaces, holding only the schedules
+    {!Tool_schedule.schedule_readable_by} admits for [caller] and operator
+    confirmations when {!Keeper_access.holds_admin} does. Every count,
+    timestamp and row comes from those rows alone. It does not overwrite
+    fleet-wide waiting metrics. *)
 
 type waiting_source =
   | Event_queue_pending
@@ -159,14 +160,16 @@ type turns_waiting =
           recovery mirror. Errors of one Keeper stay in that Keeper's rows. *)
 
 val keeper_turns_by_name :
-  Workspace.config -> (turns_waiting, string) result
-(** Every Keeper's waiting from one name census, in [String.compare] order.
-    A Keeper's rows are for a reader who may read that Keeper, and show a
-    schedule as {!dashboard_json_for_keeper} does.
-    [Error] means the census itself could not be read. The scan runs on the
-    domain pool, and calls that overlap share it: a call that arrives before
-    the scan starts takes its answer, and one that arrives later waits for the
-    next scan. Call it from the request's fiber, not from a pool worker. *)
+  caller:Keeper_access.caller -> Workspace.config -> (turns_waiting, string) result
+(** Every Keeper's waiting from one name census, in [String.compare] order,
+    holding only the schedules {!Tool_schedule.schedule_readable_by} admits for
+    [caller] and operator confirmations when {!Keeper_access.holds_admin} does.
+    Every count, timestamp and head comes from those rows alone.
+    [Error] means the census itself could not be read. The underlying store scan
+    runs on the domain pool, and calls that overlap share it before projecting
+    for each [caller]: a call that arrives before the scan starts takes its
+    answer, and one that arrives later waits for the next scan. Call it from the
+    request's fiber, not from a pool worker. *)
 
 type keeper_summary =
   { keeper_count : int
@@ -183,7 +186,7 @@ type keeper_summary =
     age, from the same snapshot, without the per-row detail. *)
 
 val keeper_summary_for_keeper :
-  Workspace.config -> keeper_name:string -> keeper_summary
+  caller:Keeper_access.caller -> Workspace.config -> keeper_name:string -> keeper_summary
 (** The typed counterpart of {!dashboard_json_for_keeper}. *)
 
 module For_testing : sig

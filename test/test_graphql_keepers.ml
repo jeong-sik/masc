@@ -1359,9 +1359,9 @@ let test_holder_edges_answer_keepers () =
       (fun label -> if String.equal label "keeper_reader" then incr readers)
       (fun () ->
         exec_ok ~config ~reads_keeper:(fun _ -> true)
-          ~keeper_turn_census:(fun config ->
+          ~keeper_turn_census:(fun ~caller config ->
             incr censuses;
-            Server_keeper_waiting_inventory.keeper_turns_by_name config)
+            Server_keeper_waiting_inventory.keeper_turns_by_name ~caller config)
           (held_tasks_query ~keeper_fields:"id name activeTurn { __typename }"))
   in
   Alcotest.(check (list string)) "no errors" [] (error_messages json);

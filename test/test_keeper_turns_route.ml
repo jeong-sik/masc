@@ -127,7 +127,11 @@ let test_overlapping_reads_share_one_fresh_waiting_scan () =
         Error "first observation failed")
       else Ok []
     in
-    let read () = Server_keeper_waiting_inventory.keeper_turns_by_name config in
+    let read () =
+      Server_keeper_waiting_inventory.keeper_turns_by_name
+        ~caller:Keeper_access.Operator_keeper_turn
+        config
+    in
     with_pending_confirm_reader read_pending (fun () ->
       let first = Eio.Fiber.fork_promise ~sw read in
       Eio.Promise.await started;

@@ -180,12 +180,13 @@ let handle_keeper_get_subroutes state req request reqd =
            [ ("error", `String (Printf.sprintf "invalid keeper name: %s" name)) ])
         reqd
     else
+      let caller = Server_auth_context.keeper_caller () in
       let expected_instances = Httpun.Headers.get_multi req.headers Sse_wire.instance_header in
       let result = Server_observer_scope.read_if_current ~state ~expected_instances
         ~read:(fun config ->
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             Server_keeper_waiting_inventory.dashboard_json_for_keeper
-              config ~keeper_name:name)) in
+              ~caller config ~keeper_name:name)) in
       (match result with
        | Ok (instance, json) ->
          Http.Response.json_value ~compress:true ~request:req

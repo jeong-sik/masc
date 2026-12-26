@@ -502,7 +502,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Carries_keepers` | 선물은 막지 않는다. 받는 Keeper 를 못 읽으면 답에서 그 잔액(`to_balance_milli`)을 뺀다(`Private_read`) | `keeper_candle_gift` |
 
 - `masc_keeper_waiting_inventory` 의 운영자 확인 행은 `CanAdmin` 을 가진 자격만 싣는다. 확인 도구가 `CanAdmin` 이라서다.
-- 같은 대기 목록을 Keeper 마다 읽는 길(`/api/v1/keepers/{keeper}/waiting-inventory`, `Query.keeperWaitingInventory`, `Query.keeperTurns`)은 그 Keeper 를 읽는 사람 모두에게 같은 행을 보낸다. 예약을 만든 Keeper 와 깨어날 Keeper 가 다르면 읽는 사람도 다를 수 있다. 그래서 만든 Keeper 의 행에는 예약의 글 대신 예약 id 를 적는다. 둘 다 운영자 Keeper 면 읽는 사람이 같아서 글을 적는다. Keeper 를 깨우지 않는 lane 동작 예약은 언제나 id 를 적는다.
+- 같은 대기 목록을 Keeper 마다 읽는 길(`/api/v1/keepers/{keeper}/waiting-inventory`, `Query.keeperWaitingInventory`, `Query.keeperTurns`, `Keeper.activeTurn`)도 부른 쪽으로 예약을 거른다(`Tool_schedule.schedule_readable_by`). 예약을 만든 Keeper 와 깨어날 Keeper 가 다를 때도 깨어날 Keeper 를 읽을 권한이 없으면 글만 빼지 않고 행과 개수·시각 같은 부수 메타데이터까지 모두 뺀다. 운영자 확인 행도 `CanAdmin` 을 가진 자격만 싣는다.
 - `masc_keeper_status`·`masc_keeper_audit` 의 `name`(·`names`)은 고르는 인자가 아니라 거르는 인자다. executor 는 이 이름으로 부름 전체를 거절하지 않는다.
 - `masc_keeper_delegate_*` 는 지금도 맡긴 사람만 자기 일을 본다. D7 의 판정은 그 위에 더한다.
 

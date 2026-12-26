@@ -31,6 +31,7 @@ describe('routes/paths', () => {
       addon: entityPath(ROUTE.lanesAddons, 'radio/1'),
       inbox: ROUTE.workInbox,
       inbox_question: inboxItemPath('keeper_ask', 'ask-1'),
+      inbox_addon: inboxItemPath('addon_ask', JSON.stringify(['course/1', 'ask:2'])),
       inbox_tool_approval: inboxItemPath('tool_approval', 'ap 1'),
       inbox_channel_gate: inboxItemPath('channel_gate', 'gate-1'),
       inbox_goal_confirmation: inboxItemPath('goal_confirmation', 'goal-1'),

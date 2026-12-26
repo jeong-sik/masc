@@ -13,7 +13,7 @@
 import { ROUTE } from '../../routes/paths'
 
 /** The lists whose rows wait for a person, by the dashboard's names. */
-const WAIT_SOURCES = ['approvals', 'asks', 'gate', 'planning'] as const
+const WAIT_SOURCES = ['approvals', 'asks', 'addon_asks', 'gate', 'planning'] as const
 export type WaitSource = (typeof WAIT_SOURCES)[number]
 
 /** The dashboard's service worker: the server serves its script at this exact

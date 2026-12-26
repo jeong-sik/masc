@@ -27,6 +27,7 @@
 }
 
 .pulse-header h1 {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   font-size: var(--fs-28);
   font-weight: 650;
@@ -274,6 +275,8 @@
   border-radius: var(--radius-xl);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease);
 }

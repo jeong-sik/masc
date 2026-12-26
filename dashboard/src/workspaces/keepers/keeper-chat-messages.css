@@ -158,6 +158,7 @@
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 

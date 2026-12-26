@@ -301,9 +301,6 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
     in
     let* attachments = Keeper_multimodal_input.parse_attachments json in
     let* user_blocks = Keeper_multimodal_input.parse_user_blocks json in
-    let user_blocks =
-      Keeper_multimodal_input.normalize_user_blocks ~attachments user_blocks
-    in
     let* attachments =
       match stored_files with
       | Some { base_path; readers } ->
@@ -313,6 +310,11 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
           ~attachments
           user_blocks
       | None -> Ok attachments
+    in
+    (* After the stored files are looked up: their kind is the store's, not
+       the one the sender gave with the id. *)
+    let user_blocks =
+      Keeper_multimodal_input.normalize_user_blocks ~attachments user_blocks
     in
     let message =
       if String.equal (String.trim raw_message) ""

@@ -55,4 +55,8 @@ val select_lane :
 
 val incoming : folder -> max_bytes:int -> (listing, error) result
 val receive : folder -> name:string -> max_bytes:int -> (string, error) result
+
+(** Creates one new file. [Invalid_name] also answers a name that would steer
+    git ([.git], [HEAD]) and a folder where git keeps a repository, or one
+    below it: git started there would take its settings from the new file. *)
 val send : folder -> name:string -> content:string -> (entry, error) result

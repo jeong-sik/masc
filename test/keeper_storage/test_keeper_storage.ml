@@ -415,6 +415,46 @@ let test_no_escape ~base_path ~root ~path =
   refused "swap after authorization (write)" (Exchange.send folder ~name:"new" ~content:"no")
 ;;
 
+(* Git started in a folder runs the programs that the settings of its
+   repository name. A Keeper's file must not decide which settings those are. *)
+let test_git_settings_stay_the_hosts ~base_path ~root:_ ~path =
+  let writer = grant "writer" Read_write in
+  ok (Storage.set ~base_path ~name:"team" ~path ~grants:[writer]);
+  let team directory = share ~base_path ~directory writer in
+  let own = Exchange.select ~base_path ~keeper:"writer" ~uid:(Some writer.uid)
+      ~access:Read_write Private |> transferred in
+  let send folder name = Exchange.send folder ~name ~content:"text" in
+  let refused folder name =
+    Alcotest.(check bool) ("refuse " ^ String.escaped name) true
+      (send folder name = Error Exchange.Invalid_name)
+  in
+  let sent folder name = ignore (transferred (send folder name)) in
+  List.iter (fun folder ->
+    List.iter (refused folder) [".git"; ".GIT"; ".g\u{200c}it"; "HEAD"; "Head"; "\u{feff}HEAD"];
+    List.iter (sent folder) [".gitignore"; "git"; "HEAD.txt"; "요약.git"; "HEAD한글"]) [team []; own];
+  let make_folder components =
+    ignore (List.fold_left (fun parent name ->
+      let dir = Filename.concat parent name in
+      if not (Sys.file_exists dir) then Unix.mkdir dir 0o700;
+      dir) path components)
+  in
+  List.iter make_folder
+    [["project"; ".git"; "hooks"]; ["mirror"]; ["character"; "Head"]];
+  List.iter (fun git ->
+    Fs_compat.save_file (Filename.concat path (git ^ "/HEAD")) "ref: refs/heads/main\n")
+    ["project/.git"; "mirror"];
+  List.iter (fun directory -> refused (team directory) "commondir")
+    [["project"; ".git"]; ["project"; ".git"; "hooks"]; ["mirror"]];
+  List.iter (fun directory -> sent (team directory) "take") [["project"]; ["character"]];
+  let own_directory =
+    Exchange.host_directory (transferred (Exchange.prepare ~base_path ~keeper:"writer"))
+  in
+  Fs_compat.save_file (Filename.concat own_directory "from-keeper/HEAD") "ref: refs/heads/main\n";
+  refused own "commondir";
+  Alcotest.(check string) "the repository can still be read" "ref: refs/heads/main\n"
+    (transferred (Exchange.receive (team ["mirror"]) ~name:"HEAD" ~max_bytes:32))
+;;
+
 let test_preset_order_while_waiting ~base_path ~root ~path:_ =
   let home_dir = Filename.concat base_path "accounts" in
   let add_drive account =
@@ -967,6 +1007,8 @@ let () =
       ; Alcotest.test_case "a synced directory moves during publication" `Quick (with_workspace fs test_moving_parent)
       ; Alcotest.test_case "failure after creation" `Quick (with_workspace fs test_failed_sync)
       ; Alcotest.test_case "confine names and pin the selected directory" `Quick (with_workspace fs test_no_escape)
+      ; Alcotest.test_case "leave the settings of git to the host" `Quick
+          (with_workspace fs test_git_settings_stay_the_hosts)
       ]
     ]
 ;;

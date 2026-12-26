@@ -38,7 +38,7 @@ figure.kp-shopkeeper-wall { padding-block-end: var(--sp-4); }
 button.kp-shopkeeper-wall { cursor: pointer; }
 button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--brass-1); outline-offset: 2px; }
 
-:root[data-dashboard-look] .kp-shopkeeper-wall {
+:root:is([data-dashboard-look], [data-local-palette]) .kp-shopkeeper-wall {
   --frame-cord: var(--fg-3);
   --frame-pin: var(--brass-1);
   background: var(--look-paper, none), var(--bg-1);
@@ -113,15 +113,15 @@ button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--brass-1); out
 
 button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 
-:root[data-dashboard-look] .kp-shopkeeper-wall .kp-shopkeeper-drawer {
+:root:is([data-dashboard-look], [data-local-palette]) .kp-shopkeeper-wall .kp-shopkeeper-drawer {
   background: var(--look-panel, none), var(--bg-2);
   border-color: var(--line-2);
   color: var(--fg-1);
 }
 
-:root[data-dashboard-look] .kp-shopkeeper-drawer::before { border-color: var(--brass-1); }
+:root:is([data-dashboard-look], [data-local-palette]) .kp-shopkeeper-drawer::before { border-color: var(--brass-1); }
 
-:root[data-dashboard-look] .kp-shopkeeper-wall:is(:hover, [aria-expanded="true"]) .kp-shopkeeper-drawer {
+:root:is([data-dashboard-look], [data-local-palette]) .kp-shopkeeper-wall:is(:hover, [aria-expanded="true"]) .kp-shopkeeper-drawer {
   background-image: var(--look-active, none);
 }
 
@@ -178,7 +178,7 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 
 /* The printed artwork uses multiply. In dark themes use the light text colour
    for the sheet and the dark panel colour for ink, so its lines stay visible. */
-:root[data-dashboard-look] .kp-shop-receipt-paper {
+:root:is([data-dashboard-look], [data-local-palette]) .kp-shop-receipt-paper {
   --receipt-ink: light-dark(var(--fg-1), var(--bg-1));
   --receipt-stock: light-dark(var(--bg-1), var(--fg-1));
   --receipt-rule: color-mix(in oklch, var(--receipt-ink) 53%, var(--receipt-stock));

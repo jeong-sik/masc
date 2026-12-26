@@ -62,11 +62,11 @@
 }
 .radio-voices .rv-toggle + .rv-toggle { border-block-start: 1px solid var(--line-1); }
 .radio-voices .rv-toggle[aria-expanded=true] { background: var(--brass-soft); }
-:root[data-dashboard-look] .radio-voices .rv-toggle[aria-expanded="true"] {
+:root:is([data-dashboard-look], [data-local-palette]) .radio-voices .rv-toggle[aria-expanded="true"] {
   background-image: var(--look-active, none);
   color: var(--fg-1);
 }
-:root[data-dashboard-look] .rv-toggle[aria-expanded="true"] span { color: inherit; }
+:root:is([data-dashboard-look], [data-local-palette]) .rv-toggle[aria-expanded="true"] span { color: inherit; }
 .rv-toggle strong { font-family: var(--look-heading, inherit); font-size: var(--fs-14); }
 .rv-toggle span { color: var(--fg-2); font-size: var(--fs-12); }
 .rv-toggle svg:last-child { margin-inline-start: auto; }

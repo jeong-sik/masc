@@ -22,13 +22,13 @@
   word-break: keep-all;
 }
 .la-views .btn-ghost[aria-pressed="true"] { font-weight: 650; }
-:root[data-dashboard-look] .la-views .btn-ghost[aria-pressed="true"] {
+:root:is([data-dashboard-look], [data-local-palette]) .la-views .btn-ghost[aria-pressed="true"] {
   position: relative;
   background-image: var(--look-active, none);
 }
 
 /* Animate only the rule beneath the selected view. Keep its label still. */
-:root[data-dashboard-look] .la-views .btn-ghost[aria-pressed="true"]::after {
+:root:is([data-dashboard-look], [data-local-palette]) .la-views .btn-ghost[aria-pressed="true"]::after {
   content: "";
   position: absolute;
   inset: auto var(--sp-2) 0;

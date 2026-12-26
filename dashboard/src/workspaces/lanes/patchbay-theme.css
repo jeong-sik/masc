@@ -78,7 +78,7 @@
 
 /* The cable legend, jack rings and SVG labels share the same four channels.
    A change of accent must never turn a warning into a live connection. */
-:root[data-dashboard-look] .pb-root {
+:root:is([data-dashboard-look], [data-local-palette]) .pb-root {
   --pb-orange: var(--err-fg);
   --pb-blue: var(--info-fg);
   --pb-ochre: var(--warn-fg);

@@ -2988,6 +2988,34 @@ let test_post_get_refuses_page_arguments_that_are_not_integers () =
       , "comment_limit must be an integer (got float)" )
     ]
 
+(* Enter through the registered MCP dispatcher. The handler receives the
+   integer arguments prepared by the host validation hook. *)
+let test_post_get_pages_whole_numbers_over_mcp () =
+  with_eio @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let post_id = create_post_with_comments ~count:5 in
+  let state = Mcp_server_eio.For_testing.create_state ~base_path:_test_base_path () in
+  let result =
+    Mcp_server_eio.execute_tool_eio ~sw ~clock:(Eio.Stdenv.clock env)
+      ~workspace_scope:(Mcp_server.workspace_scope state)
+      ~bearer:Masc_test_deps.operator_principal state ~name:"masc_board_post_get"
+      ~arguments:(post_get_args post_id
+                    [ "comment_offset", `Float 1.0; "comment_limit", `Float 2.0 ])
+  in
+  if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+  let page =
+    page_view_of ~body:(Tool_result.message result) ~metadata:(Tool_result.metadata result)
+  in
+  check_page ~label:"whole-number MCP arguments" page
+    ~offset:1 ~returned:2 ~total:5 ~next_offset:(Some 3);
+  List.iteri
+    (fun index id ->
+      Alcotest.(check bool) (Printf.sprintf "comment at offset %d" index)
+        (index = 1 || index = 2) (contains page.body id))
+    (thread_comment_ids post_id)
+
 (* What the model reads is the thread. A page whose data was a JSON object
    reached the model as that object on one line, thread text and all, which is
    the escaped wrapper this tool exists to avoid. The bridge is the path a
@@ -4486,6 +4514,10 @@ let () =
             "get refuses page arguments that are not integers"
             `Quick
             test_post_get_refuses_page_arguments_that_are_not_integers;
+          Alcotest.test_case
+            "get pages the requested comments for whole-number floats over MCP"
+            `Quick
+            test_post_get_pages_whole_numbers_over_mcp;
           Alcotest.test_case
             "get reaches the model as text"
             `Quick

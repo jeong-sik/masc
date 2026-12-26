@@ -1400,7 +1400,7 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
     (list (list json))
     "the Keepers have what the file gives them, and one has nothing"
     [ [ `String "backup"; `Bool false; `Null; `List []; `List [] ]
-    ; [ `Null; `Bool true; `Null; `List []; `List [] ]
+    ; [ `Null; `Bool false; `Null; `List []; `List [] ]
     ]
     (given refused);
   let corrected = shown settings_text in

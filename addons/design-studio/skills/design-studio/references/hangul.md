@@ -2,6 +2,9 @@
 
 The ground under every page already ends lines between words, balances headings and draws no false bold or
 slant. `lang` is `ko` unless you say otherwise; give `ja` or `zh` for those, whose lines may end inside a word.
+The rules are `word-break: keep-all` and `overflow-wrap: break-word`: a word is cut only where it would run out of its
+box, and `width: min-content` is as wide as the longest word. A long address or a line of code can push its neighbours
+out of a grid; give its column `minmax(0, 1fr)`.
 
 ## Setting
 
@@ -43,6 +46,20 @@ other family there works as well.
 - The first family that has a letter draws it. `"Fraunces", "Noto Serif KR", serif` gives Latin letters and digits to the
   first and Hangul to the second. Start with the Latin letters that the Korean face brings along.
 - Pretendard and SUIT are not in Google Fonts, so the next family in the list draws instead.
+
+How wide letters come out at weight 400, in em of the size that you write. Seven syllables in Noto Sans KR at 48px
+take 7 x 0.91 x 48 = 306px, so they stand on one line of a phone.
+
+| | Syllable | Digit | | Syllable | Digit |
+|---|---|---|---|---|---|
+| Noto Sans KR | 0.91 | 0.55 | Gowun Batang | 0.92 | 0.53 |
+| IBM Plex Sans KR | 0.90 | 0.60 | Song Myung | 0.93 | 0.52 |
+| Gothic A1 | 0.97 | 0.56 | Diphylleia | 0.95 | 0.55 |
+| Asta Sans | 0.89 | 0.60 | Hahmlet | 0.92 | 0.60 |
+| Nanum Gothic | 0.91 | 0.59 | Do Hyeon | 0.87 | 0.58 |
+| Gowun Dodum | 0.94 | 0.54 | Jua | 0.90 | 0.62 |
+| Noto Serif KR | 0.92 | 0.52 | Yeon Sung | 0.75 | 0.47 |
+| Nanum Myeongjo | 0.91 | 0.51 | | | |
 
 ## Words
 

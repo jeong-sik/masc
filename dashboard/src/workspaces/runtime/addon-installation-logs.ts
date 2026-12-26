@@ -14,9 +14,9 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { currentSessionEpoch, isEpochCurrent } from '../../core'
 import { INSTALLATION_LOGS_LIMIT } from '../infra/logs-installation'
-import { readLogsSnapshot } from '../infra/logs-read'
+import { readLogsSnapshot, type LogsSnapshot } from '../infra/logs-read'
 import { formatUnixTs, type TimelineEntry } from '../infra/types'
-import { levelColor } from '../infra/logs-tab'
+import { InstallationLogNotice, levelColor } from '../infra/logs-tab'
 import './addon-installation-logs.css'
 
 const filters = [
@@ -80,7 +80,7 @@ function LogRows({ entries }: { readonly entries: readonly TimelineEntry[] }) {
 type LoadState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'loaded'; readonly entries: readonly TimelineEntry[] }
+  | ({ readonly kind: 'loaded' } & LogsSnapshot)
   | { readonly kind: 'failed'; readonly message: string }
 
 export interface AddonInstallationLogsProps {
@@ -121,7 +121,7 @@ export function AddonInstallationLogs({ installationId, manual }: AddonInstallat
       setState({ kind: 'failed', message: res.error.message })
       return
     }
-    setState({ kind: 'loaded', entries: res.value })
+    setState({ kind: 'loaded', ...res.value })
   }
 
   const handleToggle = (event: SyntheticEvent) => {
@@ -152,13 +152,15 @@ export function AddonInstallationLogs({ installationId, manual }: AddonInstallat
           ${state.kind === 'failed' && html`
             <div className="ap-error" role="alert" data-testid="addon-installation-logs-error">로그 조회 실패: ${state.message}</div>
           `}
-          ${state.kind === 'loaded' && (state.entries.length === 0
-            ? html`
+          ${state.kind === 'loaded' && html`
+            <${InstallationLogNotice} unreadableRows=${state.unreadableRows} />
+            ${state.entries.length === 0 && state.unreadableRows === 0 && html`
               <div data-testid="addon-installation-logs-empty" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>
                 어제와 오늘 이 ID로 기록한 로그가 없습니다.
               </div>
-            `
-            : html`<${LogRows} entries=${state.entries} />`)}
+            `}
+            ${state.entries.length > 0 && html`<${LogRows} entries=${state.entries} />`}
+          `}
         </div>
       `}
     </details>

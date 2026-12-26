@@ -33,15 +33,28 @@ describe('readLogsSnapshot', () => {
   })
 
   it('names the installation in the variables, so the server reads the daily files', async () => {
-    const { fetchImpl, urls } = graphqlAnswer({ data: logsReadData([]) })
-    await readLogsSnapshot({ limit: 200, installation: 'browser-ego' }, { fetchImpl })
+    const { fetchImpl, urls } = graphqlAnswer({ data: logsReadData([], { installation: 'browser-ego', unreadableRows: 3 }) })
+    const result = await readLogsSnapshot({ limit: 200, installation: 'browser-ego' }, { fetchImpl })
+    expect(result).toEqual({ ok: true, value: { entries: [], unreadableRows: 3 } })
     expect(logsReadVariables(urls[0]!)).toEqual({ limit: 200, installation: 'browser-ego' })
+  })
+
+  it.each([
+    { source: 'MASC_LOG_RING' },
+    { query: { installation: 'other', unreadableRows: 0 } },
+    { query: { installation: 'one', unreadableRows: null } },
+    { query: { installation: 'one', unreadableRows: -1 } },
+  ])('refuses an empty answer with the wrong scope or count %o', async change => {
+    const data = logsReadData([], { installation: 'one', unreadableRows: 0 })
+    const { fetchImpl } = graphqlAnswer({ data: { dashboardLogs: { ...data.dashboardLogs, ...change } } })
+    const result = await readLogsSnapshot({ limit: 200, installation: 'one' }, { fetchImpl })
+    expect(result).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
 
   it.each(['{}', '{"installation_id":"two"}', 'null'])('rejects a mixed installation response with %s', async detailsJson => {
     const { fetchImpl } = graphqlAnswer({ data: logsReadData([
       { detailsJson: '{"installation_id":"one"}' }, { detailsJson },
-    ]) })
+    ], { installation: 'one', unreadableRows: 0 }) })
     const res = await readLogsSnapshot({ limit: 200, installation: 'one' }, { fetchImpl })
     expect(res).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
@@ -64,7 +77,8 @@ describe('readLogsSnapshot', () => {
     })
     const res = await readLogsSnapshot({ limit: 200 }, { fetchImpl })
     if (!res.ok) throw new Error(res.error.message)
-    expect(res.value).toEqual([
+    expect(res.value.unreadableRows).toBeNull()
+    expect(res.value.entries).toEqual([
       {
         id: 'log:41',
         kind: 'LOG',
@@ -87,7 +101,7 @@ describe('readLogsSnapshot', () => {
     })
     const res = await readLogsSnapshot({ limit: 200 }, { fetchImpl })
     if (!res.ok) throw new Error(res.error.message)
-    expect(res.value.map((row) => row.seq)).toEqual([9, 8])
+    expect(res.value.entries.map((row) => row.seq)).toEqual([9, 8])
   })
 
   it.each([
@@ -99,7 +113,7 @@ describe('readLogsSnapshot', () => {
     const { fetchImpl } = graphqlAnswer({ data: logsReadData([{ detailsJson }]) })
     const res = await readLogsSnapshot({ limit: 200 }, { fetchImpl })
     if (!res.ok) throw new Error(res.error.message)
-    expect(res.value[0]?.details).toEqual(expected)
+    expect(res.value.entries[0]?.details).toEqual(expected)
   })
 
   it('fails the read, naming the row, when a level is one the screen does not know', async () => {

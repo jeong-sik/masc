@@ -45,6 +45,21 @@ export async function checkFlowFrames(browser, base) {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
       await page.waitForFunction(() => window.frameProbe().opened !== null)
       assert.deepEqual(await page.evaluate(() => window.frameProbe().opened), target)
+      if (view === 'machine') {
+        const tag = await page.locator('#stage .tag').first().boundingBox()
+        assert.ok(tag, 'no delivery tag')
+        const openAt = async x => {
+          const before = await page.evaluate(() => window.frameProbe().opens)
+          await page.mouse.click(x, tag.y + tag.height / 2)
+          await page.waitForFunction(n => window.frameProbe().opens > n, before)
+          return page.evaluate(() => window.frameProbe().opened)
+        }
+        const centre = await openAt(tag.x + tag.width / 2)
+        const edge = await openAt(tag.x + tag.width - 1)
+        console.log({ view, tag, centre, edge })
+        assert.equal(centre.kind, 'flow')
+        assert.deepEqual(edge, centre)
+      }
       assert.deepEqual(await page.evaluate(() => window.closeView()), { mounted: 0, fonts: 0, sheets: 0 })
       assert.deepEqual(failures, [])
     } finally { await context.close() }

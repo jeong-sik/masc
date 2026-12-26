@@ -5,12 +5,12 @@
  * channel over the keys, and gets thinner after each key that has taken its share.
  */
 
-import { amount } from '../kit/words'
+import { amount, type Measure } from '../kit/words'
 import { branchKey, directKeeper, type FlowScene, type SceneFlow } from '../scene'
 import type { Board, Cell, Channel, Stud } from './board'
 import { GAP } from './board'
 import type { Rack } from './rack'
-import { clamp, type Rect } from './type'
+import { clamp, FIGURES, type Rect } from './type'
 
 export type Point = readonly [x: number, y: number]
 
@@ -20,8 +20,8 @@ export interface Lead {
   readonly keeper: string
   /** Null when it is not known, or when it went to a group and not to this member. */
   readonly n: number | null
-  /** What stands on its tag. Empty when there is no room, or nothing to say. */
-  readonly tag: string
+  /** Absent when there is no room, or nothing to say. */
+  readonly tag: Tag | null
   readonly x: number
   readonly y: number
   readonly r: number
@@ -170,29 +170,43 @@ export const plugRow = (h: number) => h < LOW_KEY ? clamp(0, h - FIGURE_ROW, 14)
 const smallPlugs = (h: number) => h < 14 + FIGURE_ROW + 4
 const plugY = (h: number) => h < LOW_KEY ? 4 : 10
 const LEAST_GAP = 0.8
-/** Width of a tag: figures are narrow, and the letters of a word are not. */
-export const tagRoom = (tag: string): number => tag === '' ? 0 : [...tag].reduce((all, letter) => all + (letter > '~' ? 11.6 : 6.8), 6)
-export const TORN = '못 받음'
+export const TAG_FONT = `700 13px ${FIGURES}`
+const TAG_HEIGHT = 17
+const TAG_PADDING = 5
+const UNDER_PLUG = 3
+const TORN = '못 받음'
 
-/** Plugs side by side on the upper edge of a key. Tags go first when it gets narrow. */
-function plugsOn(at: Rect, cell: Cell | null, tags: readonly string[], sizes: readonly number[]): readonly { readonly x: number; readonly y: number; readonly tag: string }[] {
-  if (cell === null) return tags.map(() => ({ x: at.x + at.w / 2, y: at.y + 1, tag: '' }))
-  const room = at.w - 5, widths = tags.map((tag, i) => (sizes[i] ?? PLUG) + tagRoom(tag) + 2)
-  const bare = sizes.reduce((all, s) => all + s, 0) + 2 * tags.length
-  let left = smallPlugs(at.h) ? 0 : room - bare
-  const fits = new Set<number>()
-  for (const { tag, i } of tags.map((tag, i) => ({ tag, i })).sort((a, b) => b.tag.length - a.tag.length)) if (tag !== '' && tagRoom(tag) <= left) { left -= tagRoom(tag); fits.add(i) }
-  const shown = tags.map((tag, i) => fits.has(i) ? tag : '')
+interface Tag extends Rect { readonly text: string }
+interface PlugPosition { readonly x: number; readonly y: number; readonly tag: Tag | null }
+
+/** Use the same measured rectangle for the label, its click target and the room left for the name. */
+function plugsOn(at: Rect, cell: Cell | null, plugs: readonly { size: number; text: string | null }[], measure: Measure): PlugPosition[] {
+  if (cell === null) return plugs.map(() => ({ x: at.x + at.w / 2, y: at.y + 1, tag: null }))
+  const room = at.w - 5, bare = plugs.reduce((sum, p) => sum + p.size + 2, 0)
   const squeeze = Math.min(1, room / Math.max(1, bare))
-  let x = at.x + 4
-  return shown.map((tag, i) => {
-    const size = sizes[i] ?? PLUG, place = { x: x + size / 2, y: at.y + plugY(at.h), tag }
-    x += tag === '' ? (size + 2) * squeeze : widths[i] ?? 0
-    return place
+  let left = smallPlugs(at.h) ? 0 : room - bare
+  const labels = new Map<number, { text: string; w: number }>()
+  if (left > 0) {
+    const measured = plugs.flatMap(({ text }, i) => text === null ? [] : [{
+      i, text, w: Math.ceil(measure(text, TAG_FONT)) + TAG_PADDING * 2,
+    }])
+    for (const { i, text, w } of measured.sort((a, b) => b.w - a.w)) {
+      if (w - UNDER_PLUG > left) continue
+      labels.set(i, { text, w })
+      left -= w - UNDER_PLUG
+    }
+  }
+  let start = at.x + 4
+  const y = at.y + plugY(at.h)
+  return plugs.map(({ size }, i) => {
+    const label = labels.get(i), x = start + size / 2
+    const tag = label ? { ...label, x: start + size - UNDER_PLUG, y: y - TAG_HEIGHT / 2, h: TAG_HEIGHT } : null
+    start = tag === null ? start + (size + 2) * squeeze : tag.x + tag.w + 2
+    return { x, y, tag }
   })
 }
 
-export function cablesOf(scene: FlowScene, rack: Rack, board: Board, boardLeft: number, floor: number, clockFoot: number, fresh: ReadonlySet<string>, wished: Thickness): Cables {
+export function cablesOf(scene: FlowScene, rack: Rack, board: Board, boardLeft: number, floor: number, clockFoot: number, fresh: ReadonlySet<string>, wished: Thickness, measure: Measure): Cables {
   const cells = new Map(board.cells.flatMap((c) => c.keeper === null ? [] : [[c.keeper, c] as const])), studs = new Map(board.studs.map((s) => [s.keeper, s]))
   const runs = rack.modules.flatMap((module) => [...needsOf(scene, module.flow, cells, studs)].map(([band, needs]) => ({ module, band, needs, amount: throughAll(module.flow, needs), idle: needs.every((n) => n.idle) })))
   // More cables than an eye can follow: the busiest hang there, and the others show themselves when a hand asks for them.
@@ -231,7 +245,9 @@ export function cablesOf(scene: FlowScene, rack: Rack, board: Board, boardLeft: 
     const leads = lanes.map((): Lead[] => [])
     for (const all of byKeeper.values()) {
       const list = [...all].sort((a, b) => Number(a.quiet || a.need.idle) - Number(b.quiet || b.need.idle)), at = list[0]?.need.at ?? channel, cell = list[0]?.need.cell ?? null
-      const places = plugsOn(at, cell, list.map(({ need, quiet }) => need.torn ? TORN : quiet || need.n === null || need.n === 0 ? '' : amount(need.n)), list.map((p) => p.size))
+      const places = plugsOn(at, cell, list.map(({ need, quiet, size }) => ({
+        size, text: need.torn ? TORN : quiet || need.n === null || need.n === 0 ? null : amount(need.n),
+      })), measure)
       list.forEach(({ need, run, size, w, quiet }, k) => {
         const place = places[k], lane = lanes[run]?.lane ?? channel.y
         if (place === undefined) return

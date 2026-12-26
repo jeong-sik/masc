@@ -18,11 +18,11 @@
     const before = { fonts: document.fonts.size, sheets: document.adoptedStyleSheets.length }
     const controller = new AbortController()
     window.addEventListener('pagehide', () => controller.abort(), { once: true })
-    const snapshot = { opened: null }
+    const snapshot = { opened: null, opens: 0 }
     const drawing = await openStage(root, await LOOKS[id].load(), {
       signal: controller.signal, scene: signal(scene), clock: signal(NOW), still: signal(true), lit: signal(null),
       faces: { loaded: signal(new Map()), want: () => {} }, candles: signal(new Map()),
-      hand: { point: () => {}, open: thing => { snapshot.opened = thing } },
+      hand: { point: () => {}, open: thing => { snapshot.opens++; snapshot.opened = thing } },
       onFail: error => { throw error },
     })
     const host = root.firstElementChild

@@ -297,17 +297,15 @@ let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
-let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
+let open_addon_attach_modal source (m : Model.t) =
   let kind = Nav.Addon_attach_form in
   let modal0 = Modal_form.inline_modal_for kind in
-  let manifest_path =
-    match manifest_path with
-    | Some _ -> manifest_path
-    | None when m.runtime.addon_view = Catalog -> (
-        match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
-        | Some (Wire_lane_addon_packages.Catalog_package { manifest_path; _ }) -> Some manifest_path
-        | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> None)
-    | None -> None
+  let manifest_path, run_id, addon_preview_at_open =
+    match source with
+    | `Manual -> None, None, None
+    | `Path (path, run) -> Some path, Some run, None
+    | `Package (p : Wire_lane_addon_packages.addon_package_preview) ->
+        Some p.manifest_path, None, Some p
   in
   let fields =
     List.map
@@ -318,7 +316,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
         | _ -> field)
       modal0.fields
   in
-  let modal = { modal0 with fields } in
+  let modal = { modal0 with fields; addon_preview_at_open } in
   let nav =
     {
       m.nav with

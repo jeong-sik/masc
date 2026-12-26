@@ -3,14 +3,23 @@ open Masc_tui_protocol
 open Result.Syntax
 module Form = Update_submit_form
 
-let attach form =
+let attach (form : Form.t) =
+  let manifest_path = Form.text form "addon_manifest_path" in
+  let* expected_execution_revision =
+    match form.modal.addon_preview_at_open with
+    | None -> Ok None
+    | Some preview when String.equal preview.manifest_path manifest_path ->
+        Ok (Some preview.execution_revision)
+    | Some _ -> Error "The manifest path changed. Preview the other package before attaching."
+  in
   let* binding =
     Form.json_object form "addon_binding_json" ~called:"binding"
   in
   Form.post form
     (Cmd.Post_lane_addon_attach
        {
-         manifest_path = Form.text form "addon_manifest_path";
+         manifest_path;
+         expected_execution_revision;
          run_id = Form.text form "addon_run_id";
          binding = `Assoc binding;
          from_modal = true;

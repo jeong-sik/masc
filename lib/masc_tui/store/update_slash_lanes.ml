@@ -7,7 +7,7 @@ open Update_action_modals
 let addon ~now (m : Model.t) (act : Slash.addon_action) =
   match act with
   | Slash.Addon_attach { manifest_path; run_id; binding_json = None } ->
-      open_addon_attach_modal ~manifest_path ~run_id m
+      open_addon_attach_modal (`Path (manifest_path, run_id)) m
   | Slash.Addon_attach
       { manifest_path; run_id; binding_json = Some raw_binding } -> (
       match Yojson.Safe.from_string raw_binding with

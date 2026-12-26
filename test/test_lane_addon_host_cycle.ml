@@ -2311,10 +2311,17 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
     (fun clock config _worker _ _ ->
       await clock (fun () -> cycles config >= 1);
       let groups access = Lane_addon_host_cycle.installation_questions ~config ~access |> unwrap in
+      let lookup ?(access = Lane_addon_sources.Operator_configuration) ask_id =
+        Lane_addon_host_cycle.installation_study ~config ~access ~declaration_id:"quiz" ~ask_id |> unwrap in
       let check_private () =
         check bool "a Keeper cannot read the question or response" true
           (groups (Lane_addon_sources.Keeper "helper") = []);
-        check bool "the log is not shared" true (groups Lane_addon_sources.Unauthenticated = []) in
+        check bool "the log is not shared" true (groups Lane_addon_sources.Unauthenticated = []);
+        List.iter (fun access ->
+          check bool "the address and answer state are private" true
+            (lookup ~access None = Lane_addon_host_cycle.Missing_question
+             && lookup ~access (Some "first") = Lane_addon_host_cycle.Missing_question))
+          [Lane_addon_sources.Keeper "helper"; Lane_addon_sources.Unauthenticated] in
       check_private ();
       let live = List.hd (Lane_addon_inventory.live_instances ~config) in
       (match groups Lane_addon_sources.Operator_configuration with
@@ -2322,7 +2329,23 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
            check string "answers target the live worker" live.instance_id instance_id;
            check string "the package chooses the answer lane" "answers" study.questions_lane
        | _ -> fail "missing study address on the open question");
+      let check_address instance_id =
+        match lookup None with
+        | Lane_addon_host_cycle.Installation (Some (actual, study)) ->
+          check string "the active configured worker" instance_id actual;
+          check string "the configured score lane" "all" study.measures_lane
+        | _ -> fail "expected a study worker" in
+      check_address live.instance_id;
+      check bool "an open question cannot resolve to answers" true
+        (lookup (Some "first") = Lane_addon_host_cycle.Open_question);
+      check bool "an unknown question cannot resolve to answers" true
+        (lookup (Some "missing") = Lane_addon_host_cycle.Missing_question);
       check bool "the operator can still submit" true (Result.is_ok (answer config "first"));
+      let answered_address () =
+        match lookup (Some "first") with
+        | Lane_addon_host_cycle.Answered_question (Some (id, _)) -> id
+        | _ -> fail "expected the answer's current worker" in
+      check string "the original worker has the answer" live.instance_id (answered_address ());
       check_private ();
       let directory = Lane_addon_declaration_files.configuration_directory config in
       write (Filename.concat directory "quiz.toml") ("enabled=false\n" ^ declaration);
@@ -2332,9 +2355,20 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
         (Lane_addon_binding_visibility.reads_declaration (Lane_addon_instance.manager config)
            ~access:helper "quiz");
       check_private ();
-      match groups Lane_addon_sources.Operator_configuration with
-      | [{rows = ["first", (_, Keeper_ask.Answered_by _)]; _}] -> ()
-      | _ -> fail "lost operator answer")
+      (match groups Lane_addon_sources.Operator_configuration with
+       | [{rows = ["first", (_, Keeper_ask.Answered_by _)]; _}] -> ()
+       | _ -> fail "lost operator answer");
+      check bool "retirement withholds the worker without losing the answer" true
+        (lookup None = Lane_addon_host_cycle.Installation None
+         && lookup (Some "first") = Lane_addon_host_cycle.Answered_question None);
+      await clock (fun () -> Lane_addon_inventory.live_instances ~config = []);
+      write (Filename.concat directory "quiz.toml") wiki_granted;
+      ignore (reconcile config directory);
+      await clock (fun () -> cycles config >= 1);
+      let replacement = answered_address () in
+      check bool "the answer follows the replacement" true (not (String.equal live.instance_id replacement));
+      check_address replacement;
+      check_private ())
 
 let test_an_answer_clears_an_open_ask_during_another_request () =
   let grading, start_grading = Eio.Promise.create () in

@@ -69,7 +69,7 @@ let questions =
                                  ; `Assoc [ "choice_id", `String "b"; "label", `String "Plans"; "description", `Null ] ]
               ; "mode", `String "single"; "free_text", `Assoc [ "kind", `String "choices_only" ] ] ]))
 
-let ask ?asked_for id = require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title:"Operator quiz" ~questions
+let ask ?(declaration_id = "quiz") ?asked_for id = require (Asks.ask ~ask_id:id ~declaration_id ~title:"Operator quiz" ~questions
                                    ~context:"From the ledger" ?asked_for ~asked_at:1.0 ())
 
 let keeper ~called name = { Asks.keeper = require (Keeper_id.Keeper_name.of_string name); called }
@@ -163,7 +163,73 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
         (encode (base ^ other)) (encode root) in
     check int "bound to this workspace" 200 (fst (call (bound "")));
     check int "bound to another workspace" 409 (fst (call (bound "-other")));
-    check int "an unknown parameter" 400 (fst (call "/api/v1/lane-addons/asks?declaration_id=quiz")))
+    check int "an unknown parameter" 400 (fst (call "/api/v1/lane-addons/asks?unexpected=quiz")))
+
+let test_scoped_status_is_private_and_closed () =
+  with_routes ["first"] (fun ~config ~store:_ ~fx ~call ~worker ->
+    let path query = "/api/v1/lane-addons/asks?" ^ query in
+    let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+    let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+    List.iter (fun query ->
+      let route = path query in
+      check int "anonymous" 401 (fst (call ~headers:[] route));
+      List.iter (fun headers ->
+        check int "only an operator session" 403 (fst (call ~headers route)))
+        [worker; admin_pat; player]) ["declaration_id=quiz"; "declaration_id=quiz&ask_id=first"];
+    List.iter (fun query -> check int query 400 (fst (call (path query))))
+      ["declaration_id="; "declaration_id=%20"; "ask_id=first"; "declaration_id=quiz&ask_id=%20";
+       "declaration_id=quiz&ask_id"; "declaration_id=quiz&declaration_id=other";
+       "declaration_id=quiz&ask_id=first&ask_id=second"; "include_resolved=false&declaration_id=quiz";
+       "declaration_id=quiz&ask_id=first&include_resolved=true"; "declaration_id=quiz&extra=x"];
+    let encode = Uri.pct_encode ~component:`Query_value in
+    let root = Unix.realpath (Masc.Workspace.masc_dir config) in
+    let bound other = path (Printf.sprintf
+      "declaration_id=quiz&ask_id=first&expected_base_path=%s&expected_masc_root=%s"
+      (encode (config.base_path ^ other)) (encode root)) in
+    check int "workspace matches" 200 (fst (call (bound "")));
+    check int "workspace changed" 409 (fst (call (bound "-other"))))
+
+let test_scoped_status_never_returns_the_question_or_answer () =
+  with_routes ["same"; "retired"] (fun ~config:_ ~store ~fx:_ ~call ~worker:_ ->
+    check bool "a second installation reuses the question id" true
+      (Asks.record store (ask ~declaration_id:"second" "same") = Ok Asks.Recorded);
+    let expect declaration_id ask_id resolution query =
+      let status, body = call ("/api/v1/lane-addons/asks?" ^ query) in
+      check int query 200 status;
+      let expected = `Assoc [
+        "declaration_id", `String declaration_id; "ask_id", ask_id;
+        "study", `Null; "resolution", resolution ] in
+      check bool "only the requested keys and status" true (Yojson.Safe.equal expected body) in
+    let state name = `Assoc ["state", `String name] in
+    expect "quiz" `Null `Null "declaration_id=quiz";
+    expect "quiz" (`String "unknown") `Null "declaration_id=quiz&ask_id=unknown";
+    expect "quiz" (`String "same") (state "open") "ask_id=same&declaration_id=quiz";
+    check int "answer recorded" 200
+      (fst (call ~body:(answer_body ~ask_id:"same" "a") "/api/v1/lane-addons/ask-answer"));
+    expect "quiz" (`String "same") (state "answered") "declaration_id=quiz&ask_id=same";
+    expect "second" (`String "same") (state "open") "declaration_id=second&ask_id=same";
+    check bool "another question was withdrawn" true
+      (Asks.withdraw store ~declaration_id:"quiz" ~ask_id:"retired" ~reason:"private reason" ~now:2.0
+       = Ok Asks.Withdrawn);
+    expect "quiz" (`String "retired") (state "withdrawn") "declaration_id=quiz&ask_id=retired")
+
+let test_a_scoped_lookup_reads_only_its_own_log () =
+  with_routes ["one"] (fun ~config:_ ~store ~fx:_ ~call ~worker:_ ->
+    let folder = Filename.concat (Masc.Lane_addon_store.root store) Asks.dirname in
+    let path = match Array.to_list (Sys.readdir folder)
+        |> List.filter (fun name -> Filename.check_suffix name ".jsonl") with
+      | [name] -> Filename.concat folder name
+      | _ -> fail "expected one question log" in
+    Fs_compat.save_file path "invalid event\n{}\n";
+    check bool "different log" true
+      (Asks.record store (ask ~declaration_id:"healthy" "one") = Ok Asks.Recorded);
+    let get query = call ("/api/v1/lane-addons/asks?" ^ query) in
+    check int "listing observes the corruption" 500 (fst (get "include_resolved=true"));
+    check int "target corruption remains an error" 500 (fst (get "declaration_id=quiz&ask_id=one"));
+    check int "a worker address needs no log" 200 (fst (get "declaration_id=quiz"));
+    let status, body = get "declaration_id=healthy&ask_id=one" in
+    check int "only the chosen log was read" 200 status;
+    check string "the other question is open" "open" (text "state" (member "resolution" body)))
 
 let test_the_operator_answers_once () =
   with_routes [ "quiz-1" ] (fun ~config:_ ~store:_ ~fx ~call ~worker ->
@@ -377,8 +443,8 @@ max_reply_bytes = 4096
     let directory = Masc.Lane_addon_declaration_files.configuration_directory config in
     make_directory directory;
     let snap_path = Filename.concat base "private-snap.json" in
-    write_file (Filename.concat directory "shared.toml")
-      (Printf.sprintf
+    let source = Filename.concat directory "shared.toml" in
+    let declaration = Printf.sprintf
          {|id = "shared-http"
 enabled = false
 run_id = "http-world"
@@ -389,12 +455,8 @@ secret_token = "http-secret"
 source_id = "snap"
 kind = "snapshot_file"
 path = %S
-[[binding.records]]
-source_id = "repo"
-kind = "repository"
-repository_id = "private-repo"
-paths = ["lib/private/"]
-|} manifest_path snap_path);
+|} manifest_path snap_path in
+    write_file source declaration;
     ignore (require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
     let decl_of body =
       match member "configuration" body |> member "declarations" |> Yojson.Safe.Util.to_list with
@@ -416,18 +478,34 @@ paths = ["lib/private/"]
     check bool "worker sees shared visibility" true
       (Yojson.Safe.equal (`Assoc [ "kind", `String "shared" ]) (member "visibility" worker_decl));
     let expected_binding =
-      `Assoc
-        [ "sources", `List [ `Assoc [ "source_id", `String "snap"; "kind", `String "snapshot_file" ] ]
-        ; "records", `List [ `Assoc [ "source_id", `String "repo"; "kind", `String "repository" ] ] ] in
+      `Assoc [ "sources", `List [ `Assoc [ "source_id", `String "snap"; "kind", `String "snapshot_file" ] ] ] in
     check string "worker receives projected wiring-only binding"
       (Yojson.Safe.to_string (Yojson.Safe.sort expected_binding))
-      (Yojson.Safe.to_string (Yojson.Safe.sort (member "binding" worker_decl))))
+      (Yojson.Safe.to_string (Yojson.Safe.sort (member "binding" worker_decl)));
+    write_file source ("operator_authority = true\n" ^ declaration ^ {|[[binding.records]]
+source_id = "repo"
+kind = "repository"
+repository_id = "private-repo"
+paths = ["lib/private/"]
+|});
+    ignore (require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+    let status, private_body = call "/api/v1/lane-addons" in
+    check int "operator can still inspect the installation" 200 status;
+    check string "a record grant makes the whole installation private" "operator"
+      (text "kind" (member "visibility" (decl_of private_body)));
+    let status, hidden = call ~headers:worker "/api/v1/lane-addons" in
+    check int "worker can inspect its other installations" 200 status;
+    check bool "no record-granted declaration is listed" true
+      (member "declarations" (member "configuration" hidden) = `List []))
 
 let () =
   run "Lane_addon_ask_routes"
     [ "routes",
       [ test_case "the list shows open questions in the Keeper form" `Quick
           test_the_list_shows_open_questions_in_the_keeper_form
+      ; test_case "scoped reads check the operator, query and workspace" `Quick test_scoped_status_is_private_and_closed
+      ; test_case "a scoped status omits the private bodies" `Quick test_scoped_status_never_returns_the_question_or_answer
+      ; test_case "a scoped read skips other logs" `Quick test_a_scoped_lookup_reads_only_its_own_log
       ; test_case "the operator answers once" `Quick test_the_operator_answers_once
       ; test_case "a withdrawn question refuses its answer" `Quick test_a_withdrawn_question_refuses_its_answer
       ; test_case "the answer reaches the Keeper as the person's message" `Quick

@@ -46,4 +46,9 @@ val loses : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list
 (** What the step says now and will not say with this model: how hard to reason, request
     options and accounts. *)
 
+val warnings :
+  Wire_models.t -> Models_choice.t -> Models_items.line ->
+  room:int -> height:(Say.t -> int) -> Say.t list * Say.t list
+(** Complete warnings that fit, and those still to be reported, in order. *)
+
 val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

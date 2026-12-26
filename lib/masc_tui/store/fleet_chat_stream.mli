@@ -1,14 +1,8 @@
-(** Applies a Keeper's chat stream to its buffer: text, thinking, tool calls, and the end of a turn. *)
+(** Which chat stream buffer a Keeper has, and which chunks reach it. What a
+    chunk changes in the buffer is {!Chat_stream_step}. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
-
-val max_seen_positions : int
-(** Maximum number of frame positions retained in [seen_positions] per
-    {!Fleet_state.chat_stream_buffer}. Older entries are pruned when this bound is exceeded. *)
-
-val current_model_content : Fleet_state.chat_stream_buffer -> Wire_chat_stream.model_content_channel option
-val current_tool : Fleet_state.chat_stream_buffer -> Fleet_state.active_tool_call option
 
 val apply_chat_history :
   observed_at:Clock.Mono.t ->

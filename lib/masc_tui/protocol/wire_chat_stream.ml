@@ -190,6 +190,8 @@ let decode_run_started_acceptance json =
   in
   Ok (Chunk_accepted { operation_id; queued_count; state; interactive_outcome; control_token })
 
+let awaiting_approval_label = "awaiting approval"
+
 let scoped_tool_use_id scope block = Printf.sprintf "scope-%d-block-%d" scope block
 
 (* [provider_id] is the provider's tool call id and [direct_id] a chunk's
@@ -598,7 +600,7 @@ let decode_custom_chat_chunk json =
                  operation_id = outer_op_id;
                  tool_use_id;
                  tool_name;
-                 status_label = "awaiting approval";
+                 status_label = awaiting_approval_label;
                  refresh_approvals = true;
                }))
   | "masc.KEEPER_TOOL_APPROVAL_SETTLED" -> (

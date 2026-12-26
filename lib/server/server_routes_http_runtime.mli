@@ -97,7 +97,6 @@ val make_health_json :
     [keeper_reaction_ledger] / [keeper_terminal_effect_policy] /
     [keeper_observability_artifacts] / [paused_keepers] /
     [keeper_config_error_count] / [keeper_config_errors] /
-    [keeper_config_unknown_key_count] / [keeper_config_unknown_keys] /
     [keeper_config_schema_status] / [keeper_config_schema_blocking] /
     [keeper_config_schema_terminal_reason] /
     [keeper_config_operator_action_required] / [auxiliary_startup] /

@@ -161,6 +161,37 @@ let test_a_role_edit_does_not_break_boot () =
     check_role_at_boot ~config name replacement)
 ;;
 
+(* The settings editor and boot answer alike about a file someone wrote by
+   hand: a declaration may leave [name] to its file, and one whose name is not
+   the file's is no Keeper. *)
+let test_a_hand_written_file_is_judged_as_boot_judges_it () =
+  with_fixture (fun ~config fx ->
+    let caller = Some (admin_caller fx) in
+    let edit ~written name =
+      let path = definition_path ~config name in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc written);
+      Patch.config_patch_json ~config ~actor:"dashboard-test" ~caller
+        ~body_str:
+          (Yojson.Safe.to_string
+             (`Assoc
+                 [ "target", `String ("keeper:" ^ name)
+                 ; "expected_sha256", `String (Server_dashboard_http_v2_envelope.sha256_hex written)
+                 ; "dry_run", `Bool false
+                 ; "changes", `List [ set_keeper "instructions" "Check the release." ]
+                 ]))
+        ()
+      |> status_of
+    in
+    let nameless = "[keeper]\ninstructions = \"Read the change.\"\n" in
+    Alcotest.(check int) "a file that leaves its name out is edited" 200
+      (edit ~written:nameless "nameless");
+    check_role_at_boot ~config "nameless" "Check the release.";
+    let padded = "[keeper]\nname = \" padded \"\ninstructions = \"Read the change.\"\n" in
+    Alcotest.(check int) "a name that is not the file's is refused" 422
+      (edit ~written:padded "padded"))
+;;
+
 let test_a_person_keepers_name_is_refused () =
   with_fixture (fun ~config fx ->
     let name = "kp-dashboard-person" in
@@ -534,6 +565,10 @@ let () =
             "only a usable role can replace the saved instructions"
             `Quick
             test_a_role_edit_does_not_break_boot
+        ; Alcotest.test_case
+            "a hand-written file is judged as boot judges it"
+            `Quick
+            test_a_hand_written_file_is_judged_as_boot_judges_it
         ; Alcotest.test_case
             "a person's Keeper name is refused"
             `Quick

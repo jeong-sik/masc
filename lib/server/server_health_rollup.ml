@@ -40,8 +40,6 @@ let rolled_up_section_names =
     "keeper_config_error_count";
     "keeper_config_errors";
     "keeper_config_probe_error";
-    "keeper_config_unknown_key_count";
-    "keeper_config_unknown_keys";
     "keeper_config_schema_status";
     "keeper_config_schema_blocking";
     "keeper_config_schema_terminal_reason";

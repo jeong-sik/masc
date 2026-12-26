@@ -32,6 +32,17 @@ export function observerFramePosition(seq: unknown, frameIndex: unknown): Observ
   return { ok: true, position: { seq, index: frameIndex } }
 }
 
+const STREAM_FRAME_ID = /^(0|[1-9][0-9]*):(0|[1-9][0-9]*)$/
+
+/** Reads the SSE id of a chat stream's frame. `null` for a frame without a position. */
+export function streamFramePosition(id: string | null): ChatFramePosition | null {
+  const parts = id === null ? null : STREAM_FRAME_ID.exec(id)
+  if (parts === null) return null
+  const seq = Number(parts[1])
+  const index = Number(parts[2])
+  return isCount(seq) && isCount(index) ? { seq, index } : null
+}
+
 /** Orders by seq, then index. */
 export function compareChatFramePosition(a: ChatFramePosition, b: ChatFramePosition): number {
   return a.seq - b.seq || a.index - b.index

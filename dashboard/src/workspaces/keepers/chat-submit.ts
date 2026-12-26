@@ -39,12 +39,15 @@ export function buildChatStreamRequestBody(params: {
   readonly operationId: string
   readonly mode: ChatSubmitMode
   readonly attachments?: readonly AttachmentRef[]
+  /** The journal event that a repeated request goes on from. */
+  readonly sinceSeq?: number
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
     request_id: params.operationId,
     name: params.keeper,
     message: params.message,
   }
+  if (params.sinceSeq !== undefined) body.since_seq = params.sinceSeq
   if (params.mode.kind === 'steer') {
     body.admission_intent = {
       kind: 'interactive',

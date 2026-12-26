@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { effect, signal } from '@preact/signals-react'
+import { setDocumentHidden } from '../test-support/document-hidden'
 import { resetAuthStateForTests } from './auth'
 import {
   acquireViewStream,
@@ -7,15 +8,6 @@ import {
   releaseAllViewStreams,
   viewStreamPaused,
 } from './view-stream-slot'
-
-function setDocumentHidden(hidden: boolean): void {
-  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
-  Object.defineProperty(document, 'visibilityState', {
-    configurable: true,
-    value: hidden ? 'hidden' : 'visible',
-  })
-  document.dispatchEvent(new Event('visibilitychange'))
-}
 
 describe('core/view-stream-slot signal batching', () => {
   beforeEach(() => {

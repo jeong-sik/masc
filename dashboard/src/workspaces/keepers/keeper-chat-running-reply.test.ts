@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { markStreamGap, observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { html } from '../../lib/html'
+import type { KeeperRunAcceptance } from '../../lib/keeper-chat-stream-contract'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { setDocumentHidden } from '../../test-support/document-hidden'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
-import { runFinished, turnStarted } from '../../test-support/keeper-run-frames'
+import { chatFrame, chatResponse, runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -39,6 +41,12 @@ const attempt = (attempt_index: number) => ({ type: 'agent_core_runtime_attempt_
 const toolEvent = { type: 'tool_event' }
 const unreadable = () => Response.json({ error: 'busy' }, { status: 503 })
 
+/** What the server answers each time that the message with this id is sent. */
+type Answer = (operationId: string, signal: AbortSignal) => Response
+/** The request is taken in this state, and `frames` follow. The response stays open. */
+const streams = (state: KeeperRunAcceptance['state'], ...frames: readonly ReturnType<typeof chatFrame>[]): Answer =>
+  (operationId, signal) => chatResponse([chatFrame(runStarted({ operationId, state, queuedCount: 0 })), ...frames], signal)
+
 let observer: ReadableStreamDefaultController<Uint8Array>
 let watching: Promise<unknown>
 
@@ -47,15 +55,21 @@ function serve(server: {
   state?: string
   readonly executionId?: string
   journal: () => Response | Promise<Response>
+  readonly answers?: readonly Answer[]
 }) {
   const journalReads: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  let sent = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(String(input), window.location.origin)
     if (pathname === '/api/v1/auth/events') {
       return new Response(new ReadableStream({ start: (controller) => { observer = controller } }), { headers: observerHeaders })
     }
     if (pathname.endsWith('/chat/history/page')) {
       return Response.json({ messages: server.history, has_more: false, next_cursor: null })
+    }
+    if (pathname === '/api/v1/keepers/chat/stream') {
+      const { request_id } = JSON.parse(String(init?.body)) as { readonly request_id: string }
+      return server.answers![sent++]!(request_id, init!.signal!)
     }
     if (pathname.endsWith('/chat/events')) {
       journalReads.push(searchParams.get('operation_id')!)
@@ -102,6 +116,11 @@ const replies = () => Array.from(
   document.querySelectorAll('article[data-role=assistant] .kp-msg-body'),
   (body) => body.textContent!.trim(),
 )
+const send = (message: string) => {
+  const box = screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
+  fireEvent.input(box, { target: { value: message } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+}
 const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
 
 beforeEach(() => {
@@ -112,6 +131,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup()
+  setDocumentHidden(false)
   stopObserverStream()
   await watching
   resetAuthStateForTests()
@@ -197,6 +217,42 @@ describe('a reply that is still being written', () => {
     act(() => markStreamGap('test'))
     await waitFor(() => expect(failed()).not.toBeNull())
     expect(replies()).toEqual(['The plan'])
+  })
+
+  it('goes on after its tab was hidden', async () => {
+    const { journalReads } = serve({
+      history: [],
+      journal: unreadable,
+      answers: [
+        streams('Running', chatFrame(said('The plan '), '1:0')),
+        streams('Running', chatFrame(said('The plan '), '1:0'), chatFrame(said('has three steps'), '2:0')),
+      ],
+    })
+    await open()
+    send('Plan it')
+    await waitFor(() => expect(replies()).toEqual(['The plan']))
+    act(() => setDocumentHidden(true))
+    await settled()
+    expect(replies()).toEqual(['The plan'])
+    act(() => setDocumentHidden(false))
+    await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
+    expect(journalReads).toEqual([])
+  })
+
+  it('says that it was cancelled while its tab was hidden', async () => {
+    const earlier = row('earlier', 'assistant', 'Hello', 'terminal_result', 'op-0')
+    serve({
+      history: [earlier],
+      state: 'Queued',
+      journal: () => journalOf(),
+      answers: [streams('Queued'), streams('Cancelled', chatFrame(runFinished('cancelled')))],
+    })
+    await open()
+    send('Plan it')
+    await waitFor(() => expect(document.querySelector('[data-role=user][data-delivery-state=Queued]')).not.toBeNull())
+    act(() => setDocumentHidden(true))
+    act(() => setDocumentHidden(false))
+    await waitFor(() => expect(failed()).not.toBeNull())
   })
 
   it.each(['cannot be read', 'may not be read'])('is shown from where its events begin when the journal %s', async (why) => {

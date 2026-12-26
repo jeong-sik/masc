@@ -14,7 +14,7 @@ const passage = (over: Partial<ScenePassage> = {}): ScenePassage => ({
   waiting: { count: 0, oldestAt: null, takenBy: [] }, lost: null, ...over,
 })
 const line = (sender: string, keeper: string, over: Partial<ScenePassage> = {}): SceneLine => ({
-  id: `${sender}>${keeper}`, carries: ['새 글'], silent: [], ...passage(over),
+  id: `${sender}>${keeper}`, events: [{ key: 'post', title: '새 글', produced: true }], ...passage(over),
   from: { key: sender, kind: 'other', title: sender, keepers: [] },
   to: { key: `keeper:${keeper}`, kind: 'keeper', title: keeper, keepers: [keeper] },
 })

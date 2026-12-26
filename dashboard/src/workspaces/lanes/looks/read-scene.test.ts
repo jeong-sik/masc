@@ -4,6 +4,7 @@ import { keeperRosterRows } from '../../../test-support/keeper-rows'
 import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
 import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import { undeliveredText } from '../../../lib/patchbay-delivery'
+import { silentText } from './look-card-words'
 import { readScene, type SceneInput } from './read-scene'
 import { reachOf } from '../../../flow-views/btop/reach'
 import { reachesOf } from '../../../flow-views/cult/people'
@@ -149,6 +150,31 @@ describe('a Keeper', () => {
 })
 
 describe('a flow', () => {
+  it('keeps similar ports separate on the same line and follows each emission report', () => {
+    const a = 'addon:desk/atlas.out.night_shift', b = 'addon:desk/atlas.out.night-shift'
+    const target = 'keeper:ember.in.inbox'
+    const before = onlyFlow({ patches: patches([patch('f', [
+      cable(a, target, { fromJackProduced: false }),
+      cable(b, target, { fromJackProduced: true }),
+    ])]) }).lines[0]
+    if (!before) throw new Error('no line for the two output ports')
+    expect(before.events).toEqual([
+      { key: a, title: 'night_shift', produced: false },
+      { key: b, title: 'night-shift', produced: true },
+    ])
+    expect(silentText(before)).toContain('night_shift')
+    expect(silentText(before)).not.toContain('night-shift')
+    const unreported = onlyFlow({ patches: patches([patch('f', [cable(a, target)])]) })
+    expect(unreported.lines[0]?.events[0]?.produced).toBeNull()
+    const again = onlyFlow({ patches: patches([patch('f', [
+      cable(a, target, { fromJackProduced: true }), cable(a, target), cable(b, target),
+    ])], { outJacks: [{ jack: a, produced: false }, { jack: b, produced: true }] }) }).lines[0]
+    if (!again) throw new Error('line disappeared on refresh')
+    expect(again.id).toBe(before.id)
+    expect(again.events.map(event => event.produced)).toEqual([true, true])
+    expect(silentText(again)).toBeNull()
+  })
+
   it('joins the cables between the same two modules into one line', () => {
     const flow = onlyFlow({
       patches: patches([patch('f', [
@@ -164,7 +190,7 @@ describe('a flow', () => {
     })
     expect(flow.lines).toHaveLength(2)
     const [tasks] = flow.lines
-    expect(tasks?.carries).toHaveLength(2)
+    expect(tasks?.events).toHaveLength(2)
     expect(tasks).toMatchObject({ delivered: 8, lastAt: 70, waiting: { count: 3, oldestAt: 30 } })
     expect(tasks?.day?.slice(-2)).toEqual([4, 4])
     expect(flow.receivers).toHaveLength(1)

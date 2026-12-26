@@ -5,6 +5,7 @@ import {
   cableDelivery, carriesConnector, humanModuleTitle, isConnectorOutPort, parseInJack, parseOutJack, parseSwitchBranchNames,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
+import { jackRingsFor } from '../patchbay-rack-status'
 import { eventLabel } from './event-name'
 import type { MoveQuestion } from './lane-moves'
 
@@ -50,9 +51,10 @@ function goesOnFrom(flow: PatchbayPatch, cable: PatchbayCable): readonly string[
 }
 
 /** The events a flow brings its Keepers. One that only feeds a gate or a walk counts where it comes out again. */
-export function flowEvents(flow: PatchbayPatch): readonly string[] {
+export function flowEvents(flow: PatchbayPatch, outJacks: PatchbaySnapshot['outJacks']): readonly string[] {
+  const rings = jackRingsFor(outJacks, flow.cables)
   const delivering = flow.cables.filter((cable) => cableDelivery(cable)?.kind === 'keeper' || carriesConnector(cable))
-  const produced = (delivering.length > 0 ? delivering : flow.cables).filter((cable) => cable.fromJackProduced !== false)
+  const produced = (delivering.length > 0 ? delivering : flow.cables).filter(cable => rings.get(cable.fromJack) !== false)
   // A gate stands in the flow without a receiver too, and a line from the event before it would go around it.
   return movable(produced.flatMap((cable) => (delivering.length > 0 ? [cable.fromJack] : goesOnFrom(flow, cable))))
 }
@@ -74,10 +76,11 @@ function readSenders(patches: PatchbaySnapshot): ReadonlyMap<string, Sender> {
     return sender
   }
   for (const flow of patches.patches) {
+    const rings = jackRingsFor(patches.outJacks, flow.cables)
     for (const cable of flow.cables) {
       const sender = senderOf(cable.fromJack)
       sender?.flows.add(flow)
-      if (cable.fromJackProduced !== false) sender?.used.add(cable.fromJack)
+      if (rings.get(cable.fromJack) !== false) sender?.used.add(cable.fromJack)
     }
   }
   for (const { jack, produced } of patches.outJacks) if (produced) senderOf(jack)?.offered.add(jack)

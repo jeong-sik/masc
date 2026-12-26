@@ -19,6 +19,7 @@ import {
   type PatchbayPatch,
   type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
+import { jackRingsFor } from '../patchbay-rack-status'
 import { eventLabel } from './event-name'
 import { tintFlows } from './flow-tints'
 import { receiverOf, senderOf } from './jack-ends'
@@ -123,8 +124,7 @@ interface ReadLine {
   readonly id: string
   readonly from: SceneEnd
   readonly to: SceneEnd
-  /** Each event, and whether anybody sends it. */
-  readonly events: Map<string, boolean>
+  readonly events: Set<string>
   readonly cables: PatchbayCable[]
 }
 
@@ -134,6 +134,7 @@ function readFlow(
   reader: string | null,
   read: PassageDay,
   endOf: (addr: ParsedModuleAddr) => SceneEnd,
+  producedByJack: ReadonlyMap<string, boolean>,
 ): SceneFlow {
   const day: PassageDay = patch.enabled ? read : { ...read, isThere: null }
   const owner = patch.access?.owner
@@ -146,10 +147,9 @@ function readFlow(
     if (sender === null || receiver === null) continue
     const from = endOf(sender)
     const to = endOf(receiver)
-    const id = `${patch.id}|${from.key}>${to.key}`
-    const line: ReadLine = lines.get(id) ?? { id, from, to, events: new Map(), cables: [] }
-    const event = eventLabel(cable.fromJack)
-    line.events.set(event, line.events.get(event) === true || cable.fromJackProduced !== false)
+    const id = JSON.stringify([patch.id, from.key, to.key])
+    const line: ReadLine = lines.get(id) ?? { id, from, to, events: new Set(), cables: [] }
+    line.events.add(cable.fromJack)
     line.cables.push(cable)
     lines.set(id, line)
     const reached = receivers.get(to.key) ?? { end: to, cables: [] }
@@ -168,8 +168,7 @@ function readFlow(
     tint,
     lines: [...lines.values()].map(({ id, from, to, events, cables }) => ({
       id, from, to,
-      carries: [...events.keys()],
-      silent: [...events].flatMap(([event, sent]) => (sent ? [] : [event])),
+      events: [...events].map(key => ({ key, title: eventLabel(key), produced: producedByJack.get(key) ?? null })),
       ...passageOver(cables, day),
     })),
     receivers: [...receivers.values()].map(({ end, cables }) => ({ end, ...passageOver(cables, day) })),
@@ -227,7 +226,7 @@ function readFlows(
       return to?.kind === 'keeper' && listed.has(to.name)
     },
   }
-  return patches.patches.map((patch) => readFlow(patch, tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch)))
+  return patches.patches.map((patch) => readFlow(patch, tints.get(patch.id) ?? 0, input.reader, day, endsOf(patch), jackRingsFor(patches.outJacks, patch.cables)))
 }
 
 function readAsks(asks: readonly OpenKeeperAsk[]): SceneAsk[] {

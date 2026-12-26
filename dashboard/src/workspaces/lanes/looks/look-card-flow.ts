@@ -48,7 +48,7 @@ function LineRow({ line, faces, now, counts, leaving, onUnplug }: {
       </span>
       <span className="lk-line-words">
         <strong>${line.to.title}</strong>
-        <span className="lk-soft">${line.carries.join(' · ')}</span>
+        <span className="lk-soft">${line.events.map(event => event.title).join(' · ')}</span>
         ${silent !== null && html`<span className="lk-still">${silent}</span>`}
         ${line.lost !== null
           ? html`<span className="lk-lost">${lostText(line, line.lost, counts ? now : null)}</span>`

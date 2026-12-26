@@ -17,7 +17,7 @@ export function flow(id: string, tint: number, reached: readonly (readonly [stri
   const sum = reached.reduce((all, [, n]) => all + (n ?? 0), 0)
   return {
     id, name: `flow ${id}`, description: '', on: true, owner: 'shared', canChange: true, holdsRules: false, tint, ...passage(sum),
-    lines: reached.map(([name, n]) => ({ id: `${id}/${name}`, from: end('sender'), to: end(name), carries: [], silent: [], ...passage(n) })),
+    lines: reached.map(([name, n]) => ({ id: `${id}/${name}`, from: end('sender'), to: end(name), events: [], ...passage(n) })),
     receivers: reached.map(([name, n]) => ({ end: end(name), ...passage(n) })),
   }
 }

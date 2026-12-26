@@ -26,7 +26,7 @@ const flow = (id: string): SceneFlow => {
   const to = { key: 'keeper:ada', kind: 'keeper' as const, title: 'ada', keepers: ['ada'] }
   return {
     id, name: `${id} 흐름`, description: '', on: true, owner: 'shared', canChange: true, holdsRules: false, tint: 0, ...passage,
-    lines: [{ id: `${id}|1`, from, to, carries: ['새 글'], silent: [], ...passage }],
+    lines: [{ id: `${id}|1`, from, to, events: [{ key: 'post', title: '새 글', produced: true }], ...passage }],
     receivers: [{ end: to, ...passage }],
   }
 }

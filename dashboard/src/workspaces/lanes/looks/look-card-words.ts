@@ -7,18 +7,19 @@ import type { SceneFlow, SceneLine, SceneLost } from '../../../flow-views/scene'
 export const GONE = '목록에 없는 Keeper'
 
 /** Why the newest event did not arrive. `now` is null where the head of the card already says when that was. */
-export function lostText({ carries }: SceneLine, { what, at, why }: SceneLost, now: number | null): string {
+export function lostText({ events }: SceneLine, { what, at, why }: SceneLost, now: number | null): string {
   return [
-    ...(carries.length > 1 ? [`「${what}」`] : []),
+    ...(events.length > 1 ? [`「${what}」`] : []),
     ...(now === null ? [] : [`${formatRelativeTimeKo(at, now)} 못 받음`]),
     why,
   ].join(' · ')
 }
 
 /** The events of a line that nobody sends any more. It waits for them for ever. */
-export function silentText({ carries, silent }: SceneLine): string | null {
+export function silentText({ events }: SceneLine): string | null {
+  const silent = events.filter(event => event.produced === false)
   if (silent.length === 0) return null
-  return silent.length === carries.length ? SILENT_JACK_WORD : `${silent.map((event) => `「${event}」`).join(', ')} ${SILENT_JACK_WORD}`
+  return silent.length === events.length ? SILENT_JACK_WORD : `${silent.map(event => `「${event.title}」`).join(', ')} ${SILENT_JACK_WORD}`
 }
 
 /** Null for a shared flow the reader may change: there is nothing to know about it. */

@@ -2046,6 +2046,9 @@ export function humanModuleTitle(
 
 /** The event an 내보냄 jack sends, without the module's name. */
 export function outEventLabel(out: ParsedOutJack): string {
+  // Add-ons own these identifiers. An output named "task_done" is not a Tasks event.
+  if (out.port.kind === 'addon_output') return out.port.outputId
+  if (out.port.kind === 'addon_action_completed') return `${out.port.actionId} 완료`
   if (out.port.kind !== 'goal_event') return portLabelOn(out.owner.kind, out.portName)
   const event = out.port.event
   return event === 'criterion_reviewed' ? '성공조건 심사'

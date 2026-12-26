@@ -122,10 +122,7 @@ let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~con
     let revoke_owner () = Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.Lane_addon_instance.store) ~source_path
       |> Result.map_error ownership_error in
     let* () = match receipt.state with
-      | Lane_addon_declaration.Removed ->
-          (* For whoever looks for the file later, as after a Detach. *)
-          Log.Misc.warn "Lane Add-on declaration removed on request: %s" source_path;
-          Lane_addon_instance.offload revoke_owner
+      | Lane_addon_declaration.Removed -> Lane_addon_instance.offload revoke_owner
       | Created | Saved | Unchanged ->
           let* () = Lane_addon_instance.offload (fun () ->
             let* observed = Lane_addon_declaration.read ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory ~source_path in

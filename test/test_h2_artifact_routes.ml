@@ -8,6 +8,7 @@ type transport = H1 | H2
 type gateway =
   { client : H2_eio.Client.t
   ; router : Http.Router.t
+  ; state : Masc.Mcp_server.server_state
   ; authority : Server_request_authority.authority
   ; mutable next_stream : int
   }
@@ -85,7 +86,7 @@ let with_gateway ?resources ?(prepare = fun (_ : Masc_test_rbac_fixture.t) -> ()
                 let closing = ref false in
                 let client = H2_eio.Client.create_connection ~sw
                   ~error_handler:(fun _ -> if not !closing then fail "H2 connection failed") client_flow in
-                let gateway = { client; router; authority; next_stream = 1 } in
+                let gateway = { client; router; state; authority; next_stream = 1 } in
                 Fun.protect ~finally:(fun () -> closing := true; Eio.Flow.shutdown client_flow `All) (fun () ->
                   run ~base_path ~worker ~player ~admin ~admin_actor gateway);
                 Eio.Promise.await_exn server))))))

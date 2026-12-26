@@ -19,9 +19,6 @@ val withdraw : t -> unit
 
 val is_withdrawn : t -> bool
 
-val can_be_withdrawn : t -> bool
-(** [false] once the call is withdrawn or over. *)
-
 val during : t -> (unit -> 'a) -> 'a
 (** Handles the call. A {!wait} in it, and in the fibers it forks, is a wait of
     this call. The call is over when the function ends. A fiber that lives on

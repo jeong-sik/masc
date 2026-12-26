@@ -13,7 +13,6 @@ let create () =
 ;;
 
 let is_withdrawn call = Atomic.get call.withdrawn
-let can_be_withdrawn call = not (Atomic.get call.over || is_withdrawn call)
 
 let withdraw call =
   Atomic.set call.withdrawn true;

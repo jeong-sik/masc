@@ -678,6 +678,49 @@ let test_shared_mcp_bridge_owns_exact_dispatch () =
   in
   check bool "list has response" true (Option.is_some list.response);
   check bool "list did not call a tool" false list.tool_called;
+  let receive id =
+    match
+      Runtime_official_client_mcp.receive_message ~session ~server_name:"masc" ~tool_specs
+        (`Assoc
+           [ "jsonrpc", `String "2.0"
+           ; "id", `Int id
+           ; "method", `String "tools/call"
+           ; "params", `Assoc [ "name", `String "masc_probe"; "arguments", `Assoc [] ]
+           ])
+    with
+    | Ok (Runtime_official_client_mcp.Tool_call call) ->
+      let outcome =
+        Runtime_tool_withdrawal.during call.withdrawal (fun () ->
+          Some { Runtime_official_client_mcp.success = true; content = "ready"; content_blocks = None })
+      in
+      check bool "the response is ready to write" true
+        (Option.is_some (call.answer outcome).response);
+      call
+    | Ok (Runtime_official_client_mcp.Answered _) -> fail "the bridge answered before the tool ran"
+    | Error error -> fail error.detail
+  in
+  let cancel id =
+    let reply =
+      dispatch
+        (`Assoc
+           [ "jsonrpc", `String "2.0"
+           ; "method", `String "notifications/cancelled"
+           ; "params", `Assoc [ "requestId", `Int id ]
+           ])
+    in
+    check bool "cancellation is a notification" true (Option.is_none reply.response)
+  in
+  let first_id = 101 and later_id = 102 in
+  let writing = receive first_id in
+  let finished = receive later_id in
+  finished.release ();
+  cancel later_id;
+  check bool "a late cancellation cannot withdraw a finished response" false
+    (Runtime_tool_withdrawal.is_withdrawn finished.withdrawal);
+  cancel first_id;
+  check bool "finishing a later response leaves the first one cancellable" true
+    (Runtime_tool_withdrawal.is_withdrawn writing.withdrawal);
+  writing.release ();
   let unknown =
     dispatch
       (`Assoc

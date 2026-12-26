@@ -93,6 +93,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `<p>${`<a href="#" aria-label="Go" style="display:inline-block;width:14px;height:14px;background:${DARK}"></a> `.repeat(3)}</p>`],
   ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],
   ['a yellow star among letters, on white', [], `<p style="background:#fff;width:8em">\u2b50</p>`],
+  ['emoji beside a price, in a colour that would be too pale for letters', [], '<p style="color:#ccc">\u{1f35e}\u{1f950}</p>'],
   ['things of which hardly two are as far apart', [], row(0, 24, 10)],
   ['one space of a row that is wider than the others', ['uneven'], row(8, 26, 8)],
   ['things that are no row of equals: dots on a line, a menu with one link at the far side, code among words', [],

@@ -32,6 +32,8 @@ export const isInked = ({ tints }: Pick<Line, 'tints'>): boolean => tints.some(t
 const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
 const alike = (one: string, other: string) => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
 const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
+/** Nothing but emoji, which bring colours of their own. */
+const EMOJI = /^(?:\p{Emoji_Presentation}|\p{Emoji}\ufe0f|\p{Emoji_Modifier}|[\u200d\u20e3\ufe0f\s])+$/u
 
 type Boxed = Facts['boxes'][number]
 const beside = (a: { y: number; h: number }, b: { y: number; h: number }) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.6
@@ -107,7 +109,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
-  const read = seen.filter(l => !isCovered(l) && !l.idle), room = (l: Line) => l.size * l.size * l.chars
+  const read = seen.filter(l => !isCovered(l) && !l.idle && !EMOJI.test(l.text)), room = (l: Line) => l.size * l.size * l.chars
   for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
     const l = most(same, room), have = ratio(l.shows, l.under), check = isLarge(l) ? 'contrast.large' : 'contrast', more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows

@@ -579,6 +579,8 @@ let of_document document =
 
 let most_bytes = 512 * 1024
 
+let credit (station : t) name = Option.value (List.assoc_opt name station.credits) ~default:name
+
 let of_toml text =
   if String.length text > most_bytes then error "station.toml is larger than %d bytes" most_bytes
   else if not (String.is_valid_utf_8 text) then Error "station.toml is not UTF-8 text"

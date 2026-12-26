@@ -16,4 +16,4 @@ Extraction Language OCaml.
 Extraction "radio_panel_laws.ml"
   never_played invites next_turn decides question reply usable overdue reserves
   may_air context_holds stands belongs has_the_floor hands_back quoted
-  said_before ended_by took_part returns_after decided_early called addressed.
+  said_before ended_by took_part returns_after decided_early called addressed duty_of standalone.

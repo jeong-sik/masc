@@ -19,4 +19,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_web_laws.ml" at_the_door to_change trusts_address asks_again subscribe waits
-  part piece_end discover link_order wished is_for_now.
+  part piece_end discover link_order wished is_for_now may_read next_script.

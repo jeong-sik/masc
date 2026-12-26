@@ -20,3 +20,6 @@ Print Assumptions the_selected_video_only_precedes_a_video.
 Print Assumptions a_named_song_is_not_searched_for_by_words.
 Print Assumptions only_an_empty_request_asks_for_nothing.
 Print Assumptions another_programme_gets_no_praise.
+Print Assumptions a_closed_channel_keeps_its_scripts.
+Print Assumptions a_history_page_is_bounded.
+Print Assumptions the_cursor_names_the_last_sent_script.

@@ -82,30 +82,6 @@ let usually_found = 8
 let longest_words = 160
 let longest_link_text = 1024
 
-(* The decimal query field allows one sign and underscores between digits.
-   Larger magnitudes cannot affect the clipped result. Keep reading them
-   to reject any trailing junk, without overflowing an OCaml int. *)
-let count = function
-  | None -> Laws.Unspecified
-  | Some text when not (String.is_valid_utf_8 text) -> Laws.Malformed
-  | Some text ->
-    let negative, digits = match Text.scalars (Json.stripped text) with
-      | sign :: rest when Uchar.equal sign (Uchar.of_char '-') -> true, rest
-      | sign :: rest when Uchar.equal sign (Uchar.of_char '+') -> false, rest
-      | all -> false, all in
-    let rec read amount after_digit = function
-      | [] when not after_digit -> Laws.Malformed
-      | [] -> if negative then Laws.Negative else Laws.Given amount
-      | c :: rest when after_digit && Uchar.equal c (Uchar.of_char '_') -> read amount false rest
-      | c :: rest ->
-        (match Uucp.Num.numeric_type c, Uucp.Num.numeric_value c with
-         | `De, `Nums [ `Num d ] ->
-           let digit = Int64.to_int d in
-           let next = if amount > (max_int - digit) / 10 then max_int else amount * 10 + digit in
-           read next true rest
-         | _ -> Laws.Malformed) in
-    read 0 false digits
-
 (* Strip before either limit. Only a link needs more than the words limit. *)
 let searched text =
   if not (String.is_valid_utf_8 text) then Error "q is not UTF-8 text"
@@ -125,7 +101,8 @@ let discover t (asked : Server.asked) =
   else
     Reply.either
       (let* text = theirs (searched (Option.value (asked.query "q") ~default:"")) in
-       match Laws.discover usually_found most_found (String.equal text "") (count (asked.query "limit")) with
+       let count = Radio_web_query.count (asked.query "limit") in
+       match Laws.discover usually_found most_found (String.equal text "") count with
        | Laws.No_search -> Ok (shown { offers = []; unanswered = [] })
        | Laws.Bad_limit -> Error (Reply.problem 400 "Invalid limit")
        | Laws.Search_for most ->
@@ -335,6 +312,11 @@ let report t limits _ sent =
 
 let page t path : Server.page =
   match path with
+  | [ "playlist" ] ->
+    Shown (fun asked ->
+      Radio_web_history.playlist t.station.records (t.station.config ()) ~now:(t.station.now ()) ~warn:t.station.warn asked)
+  | [ "scripts" ] ->
+    Shown (fun asked -> Radio_web_history.scripts t.station.records (t.station.config ()) ~warn:t.station.warn asked)
   | [ "discover" ] -> Shown (discover t)
   | [ "request" ] -> Changed { allows = allows t t.requests ~most:requests_a_minute; take = ask t }
   | [ "react" ] -> Changed { allows = allows t t.clicks ~most:clicks_a_minute; take = react t }

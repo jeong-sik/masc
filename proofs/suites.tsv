@@ -77,7 +77,7 @@ proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radi
 proofs/radio_schedule	MascRadioSchedule	RadioScheduleLaws.v	radio_schedule_laws	lib/radio_schedule_laws	24
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	17
 proofs/radio_signals	MascRadioSignals	RadioSignalsLaws.v	radio_signals_laws	lib/radio_signals_laws	15
-proofs/radio_panel	MascRadioPanel	RadioPanelLaws.v	radio_panel_laws	lib/radio_panel_laws	13
+proofs/radio_panel	MascRadioPanel	RadioPanelLaws.v	radio_panel_laws	lib/radio_panel_laws	15
 proofs/radio_requests	MascRadioRequests	RadioRequestsLaws.v	radio_requests_laws	lib/radio_requests_laws	16
 proofs/radio_news	MascRadioNews	RadioNewsLaws.v	radio_news_laws	lib/radio_news_laws	14
 proofs/radio_heard	MascRadioHeard	RadioHeardLaws.v	radio_heard_laws	lib/radio_heard_laws	14
@@ -91,7 +91,7 @@ proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radi
 proofs/radio_player	MascRadioPlayer	RadioPlayerLaws.v	radio_player_laws	lib/radio_player_laws	11
 proofs/radio_searches	MascRadioSearches	RadioSearchesLaws.v	radio_searches_laws	lib/radio_searches_laws	14
 proofs/radio_newsroom	MascRadioNewsroom	RadioNewsroomLaws.v	radio_newsroom_laws	lib/radio_newsroom_laws	18
-proofs/radio_web	MascRadioWeb	RadioWebLaws.v	radio_web_laws	lib/radio_web_laws	20
+proofs/radio_web	MascRadioWeb	RadioWebLaws.v	radio_web_laws	lib/radio_web_laws	23
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	22
 proofs/slack_audience	MascSlackAudience	SlackAudienceLaws.v	slack_audience_laws	lib/slack_audience_laws	5
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7

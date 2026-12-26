@@ -20,6 +20,7 @@ let most_tags = 16
 let most_seconds = 4 * 60 * 60
 let first_year = 1900
 let last_year = 2100
+let release year = if first_year <= year && year <= last_year then Some year else None
 
 let named what most value =
   Result.map_error (fun reason -> Printf.sprintf "the %s of a song %s" what reason) (Text.plain ~most value)
@@ -46,12 +47,11 @@ let song (place : Track.place) (about : details) =
   if about.de_seconds < 1 || about.de_seconds > most_seconds then
     Error (Printf.sprintf "a song lasts 1 to %d seconds" most_seconds)
   else
-    let is_year year = first_year <= year && year <= last_year in
     let tags = List.filteri (fun at _ -> at < most_tags) tags in
     Ok { place;
          about = { de_artist = artist; de_title = title; de_seconds = about.de_seconds; de_channel = channel;
                    de_tags = tags; de_isrc = about.de_isrc; de_album = album;
-                   de_year = Option.bind about.de_year (fun year -> if is_year year then Some year else None);
+                   de_year = Option.bind about.de_year release;
                    de_file = file } }
 
 (* -- Rows. A text that nobody gave is an empty one. -- *)
@@ -75,13 +75,12 @@ let isrc_at row column =
 
 let isrc value = Db.text_or_null (Option.map Radio_recording.isrc_to_string value)
 
-let read row =
-  let* written = Db.text_at row 0 in
+let identity written source =
   let* id = Result.map_error (fun reason -> written ^ " " ^ reason) (Track.of_string written) in
-  let* source = Db.text_at row 1 in
-  let* () =
-    if String.equal source (Track.source_to_string (Track.source id)) then Ok ()
-    else Error (Printf.sprintf "%s is not a song of %s" written source) in
+  if String.equal source (Track.source_to_string (Track.source id)) then Ok id
+  else Error (Printf.sprintf "%s is not a song of %s" written source)
+
+let read_details row id ~code =
   let* de_artist = Db.text_at row 2 in
   let* de_title = Db.text_at row 3 in
   let* de_seconds = Db.number_at row 4 in
@@ -91,11 +90,35 @@ let read row =
   let* de_tags = Radio_store_column.texts_at row 8 in
   let* added_by = Db.text_or_null_at row 9 in
   let* added_at = Db.real_at row 10 in
-  let* de_isrc = isrc_at row 11 in
+  let* de_isrc = code row 11 in
   let* de_album = given_at row 12 in
   let* de_year = Db.number_or_null_at row 13 in
   Ok { id; address; added_by; added_at;
        about = { Laws.de_artist; de_title; de_seconds; de_channel; de_tags; de_isrc; de_album; de_year; de_file } }
+
+let read row =
+  let* written = Db.text_at row 0 in
+  let* source = Db.text_at row 1 in
+  let* id = identity written source in
+  read_details row id ~code:isrc_at
+
+(* A historical credit is still a broadcast even if the service no longer
+   has a usable identity. Do not manufacture a playback link for it. *)
+let for_history row =
+  let* written = Db.text_or_null_at row 0 in
+  match written with
+  | None -> Ok None
+  | Some written ->
+    let* source = Db.text_at row 1 in
+    match identity written source with
+    | Error _ -> Ok None
+    | Ok id ->
+      let code row column =
+        let+ value = Db.text_or_null_at row column in
+        Option.bind value Radio_recording.isrc_of_string in
+      let+ kept = read_details row id ~code in
+      let about = { kept.about with de_year = Option.bind kept.about.de_year release } in
+      Some { kept with about }
 
 (* -- Questions. -- *)
 

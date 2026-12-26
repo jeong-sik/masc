@@ -464,7 +464,7 @@ Qed.
 Definition span (low high : nat) : option (nat * nat) :=
   if low <=? high then Some (low, high) else None.
 
-(** The number of the last byte. *)
+(** Index of the last element, in a byte range or a page. *)
 Definition newest (total : nat) : nat := total - 1.
 
 Definition within (total low high : nat) : option (nat * nat) :=
@@ -595,13 +595,19 @@ Inductive discovery :=
 | Bad_limit
 | Search_for (amount : nat).
 
+Definition page_size (usual most : nat) (asked : count) : option nat :=
+  match asked with
+  | Unspecified => Some usual
+  | Malformed => None
+  | Negative => Some 1
+  | Given amount => Some (Nat.max 1 (Nat.min amount most))
+  end.
+
 Definition discover (usual most : nat) (blank : bool) (asked : count) : discovery :=
   if blank then No_search
-  else match asked with
-  | Unspecified => Search_for usual
-  | Malformed => Bad_limit
-  | Negative => Search_for 1
-  | Given amount => Search_for (Nat.max 1 (Nat.min amount most))
+  else match page_size usual most asked with
+  | None => Bad_limit
+  | Some n => Search_for n
   end.
 
 Theorem blank_words_require_no_search :
@@ -713,4 +719,38 @@ Theorem another_programme_gets_no_praise :
   forall shown starts, is_for_now (Some shown) starts = true -> shown = starts.
 Proof.
   intros shown starts. unfold is_for_now. apply Nat.eqb_eq.
+Qed.
+
+(** What a listener can ask about a previous broadcast. A channel must
+    still be open to read its scripts. Its playlist remains public. *)
+Definition may_read (playlist enabled : bool) : bool := playlist || enabled.
+
+Theorem a_closed_channel_keeps_its_scripts :
+  forall playlist, may_read playlist false = true <-> playlist = true.
+Proof. destruct playlist; cbn; tauto. Qed.
+
+Theorem a_history_page_is_bounded :
+  forall usual most asked n, 1 <= usual <= most ->
+    page_size usual most asked = Some n -> 1 <= n <= most.
+Proof.
+  intros usual most asked n H E.
+  apply (offers_stay_in_bounds usual most false asked n H).
+  unfold discover. rewrite E. reflexivity.
+Qed.
+
+(** The ordered range contains one lookahead. The cursor is the position
+    whose timestamp AND id must travel together, never the lookahead. *)
+Definition next_script (size seen : nat) : option nat :=
+  if size <? seen then Some (newest size) else None.
+
+Theorem the_cursor_names_the_last_sent_script :
+  forall size count i, 0 < size ->
+    (next_script size count = Some i <-> S i = size /\ size < count).
+Proof.
+  intros size count i H. unfold next_script, newest.
+  destruct (Nat.ltb_spec size count).
+  - split.
+    + intros E. injection E as E. lia.
+    + intros [E _]. f_equal. lia.
+  - split; [discriminate | intros [_ E]; lia].
 Qed.

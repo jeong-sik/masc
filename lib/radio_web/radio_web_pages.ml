@@ -46,14 +46,14 @@ let create ~clock ~mono station policy live =
 
 let is_open (channel : Config.channel) = channel.air.ch_enabled
 
-let channel (config : Config.t) given =
+let channel ?(playlist = false) (config : Config.t) given =
   match given with
   | None | Some "" -> Option.to_result ~none:"No channel is open" (List.find_opt is_open config.channels)
   | Some id ->
     let* id = Radio_station.Text.slug id in
     (match List.find_opt (fun (channel : Config.channel) -> String.equal channel.id id) config.channels with
      | None -> Error "There is no such channel"
-     | Some channel when not (is_open channel) -> Error "This channel is closed"
+     | Some channel when not (Radio_web_laws.may_read playlist (is_open channel)) -> Error "This channel is closed"
      | Some channel -> Ok channel)
 
 let with_mode t answer = Reply.either (Result.map answer (Reply.own ~warn:t.station.warn (t.station.mode ())))

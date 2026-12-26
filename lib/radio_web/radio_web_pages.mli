@@ -20,5 +20,6 @@ val create :
 
 val page : t -> string list -> Radio_web_server.page
 
-val channel : Radio_station.Config.t -> string option -> (Radio_station.Config.channel, string) result
-(** The open channel that a page names, or the first open one when it names none. *)
+val channel : ?playlist:bool -> Radio_station.Config.t -> string option -> (Radio_station.Config.channel, string) result
+(** The open channel that a page names, or the first open one when it names
+    none. Only a playlist can name a channel that is closed. *)

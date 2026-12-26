@@ -55,10 +55,9 @@ export function BoardPostComposer(props: {
   const send = (event: FormEvent | KeyboardEvent) => {
     event.preventDefault()
     const submittedForm = form.current
-    if (sending || !submittedForm) return
-    const refusal = files.blocked ?? (empty ? '제목과 본문을 입력하세요.' : null)
-    setFailure(refusal)
-    if (refusal !== null) return
+    if (sending || !submittedForm || files.blocked) return
+    setFailure(empty ? '제목과 본문을 입력하세요.' : null)
+    if (empty) return
     const epoch = currentSessionEpoch()
     const submitted = revision.current
     const tell = (what: string) => {
@@ -141,7 +140,7 @@ export function BoardPostComposer(props: {
       <//>
       ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
       <div className="kn-actions">
-        <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked !== null}>게시</button>
+        <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked}>게시</button>
         <button type="button" className="btn-ghost" onClick=${() => {
           files.clear()
           setFailure(null)

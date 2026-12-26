@@ -37,10 +37,9 @@ export function BoardCommentComposer(props: {
   const empty = text.trim() === ''
   const send = async (event: FormEvent | KeyboardEvent) => {
     event.preventDefault()
-    if (sending) return
-    const refusal = files.blocked ?? (empty ? '댓글 본문을 입력하세요.' : null)
-    setFailure(refusal)
-    if (refusal !== null) return
+    if (sending || files.blocked) return
+    setFailure(empty ? '댓글 본문을 입력하세요.' : null)
+    if (empty) return
     const submitted = revision.current
     const epoch = currentSessionEpoch()
     setSending(true)
@@ -91,7 +90,7 @@ export function BoardCommentComposer(props: {
         />
       <//>
       <div className="kn-actions">
-        <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked !== null}>댓글 등록</button>
+        <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked}>댓글 등록</button>
       </div>
     </form>
   `

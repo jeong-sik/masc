@@ -63,14 +63,20 @@ function grown(nodes: readonly Placed[]): Branch[] {
 function arranged(inside: readonly Branch[]): string | undefined {
   const boxes = inside.map(b => b.node).filter(n => n.w > 0 && n.h > 0)
   if (boxes.length < 2) return undefined
-  const rows: Placed[][] = []
+  interface Row { readonly boxes: Placed[]; end: number }
+  const rows: Row[] = []
+  let open: Row[] = []
   for (const n of boxes.toSorted((a, b) => a.y - b.y || a.x - b.x)) {
-    const row = rows.find(r => r.some(o => Math.min(o.y + o.h, n.y + n.h) - Math.max(o.y, n.y) > Math.min(o.h, n.h) / 2 && (o.x + o.w <= n.x + 1 || n.x + n.w <= o.x + 1)))
-    if (row) row.push(n); else rows.push([n])
+    // They come from top to bottom, so one that ends above this box takes no more.
+    open = open.filter(({ end }) => end > n.y)
+    let row = open.find(r => r.boxes.some(o => Math.min(o.y + o.h, n.y + n.h) - Math.max(o.y, n.y) > Math.min(o.h, n.h) / 2 && (o.x + o.w <= n.x + 1 || n.x + n.w <= o.x + 1)))
+    if (!row) { row = { boxes: [], end: -Infinity }; rows.push(row); open.push(row) }
+    row.boxes.push(n)
+    row.end = Math.max(row.end, n.y + n.h)
   }
-  const most = Math.max(...rows.map(r => r.length))
+  const most = rows.reduce((n, { boxes }) => Math.max(n, boxes.length), 0)
   if (most < 2) return undefined
-  return rows.length === 1 ? `${most} side by side` : rows.length > 1 && rows.slice(0, -1).every(r => r.length === most) ? `${most} columns` : undefined
+  return rows.length === 1 ? `${most} side by side` : rows.slice(0, -1).every(r => r.boxes.length === most) ? `${most} columns` : undefined
 }
 
 /** Two elements that differ in nothing but their words and their place. */
@@ -86,7 +92,9 @@ export function outline(seen: Told, values?: Values): string {
     const counted = Map.groupBy(seen.nodes.filter(n => n.words), of)
     return [...counted].map(([key, all]) => [key, all.reduce((sum, n) => sum + n.words.length, 0)] as const).sort((a, b) => b[1] - a[1])[0]?.[0]
   }
-  const named = (hex: Hex) => colourIn(names.colours, hex)
+  // Few colours are told of many elements.
+  const known = new Map<Hex, string>()
+  const named = (hex: Hex): string => { const told = known.get(hex) ?? colourIn(names.colours, hex); known.set(hex, told); return told }
   const ink = ({ ink: fill, outlined }: Placed) => [
     ...(fill === undefined ? [] : [fill === 'gradient' || fill === 'picture' ? `filled with a ${fill}` : named(fill)]),
     ...(outlined === undefined ? [] : [`outlined in ${named(outlined)}`]),

@@ -80,6 +80,19 @@ test('what a thing lies on is told wherever it is not what is around it', () => 
   assert.match(veiled('e2'), /\bveil\b/)
 })
 
+test('things are counted that stand beside each other', () => {
+  /** The number that is told of what holds these boxes. */
+  const holding = (...boxes: readonly (readonly [x: number, y: number])[]) => {
+    const nodes = [PLAIN, ...boxes.map(([x, y], i) => ({ ...PLAIN, mark: `e${i + 2}`, within: 'e1', x, y, w: 90, h: 50 }))].map(n => ({ ...n, words: '' }))
+    return / (\d+) [a-z ]+$/.exec(outline({ frame: PHONE, whole: PHONE, facts: PAPER, nodes }).split('\n').find(line => line.startsWith('e1 '))!)?.[1]
+  }
+  assert.equal(holding([0, 0], [100, 0], [200, 0]), '3')
+  assert.equal(holding([0, 0], [100, 4], [0, 60], [100, 60], [0, 120]), '2')
+  assert.equal(holding([0, 0], [0, 60], [0, 120]), undefined)
+  // Rows of different lengths are no columns.
+  assert.equal(holding([0, 0], [0, 60], [100, 60], [0, 120]), undefined)
+})
+
 /** Styles that a browser writes down in its own way, by the words that are set in them. */
 const STYLES: readonly (readonly [words: string, style: string, is: RegExp])[] = [
   ['Slow', 'color:transparent;background:linear-gradient(90deg,var(--accent),var(--ink));background-clip:text', /gradient/],

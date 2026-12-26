@@ -1,9 +1,11 @@
 module Call = Lane_addon_call_context
 module Command = Radio_store.Command
 module Config = Radio_station.Config
+module Configure = Radio_worker_configure
 module Fields = Json_decode_fields
 module Hours = Radio_store.Listener_hours
 module Laws = Radio_worker_laws
+module Programmes = Radio_store.Programmes
 module Reply = Radio_worker_reply
 module Requests = Radio_store.Requests
 module Rota = Radio_store.Rota
@@ -15,6 +17,7 @@ open Result.Syntax
 type t = {
   db : Radio_store.Database.t;
   station : string;
+  configuration : Configure.t;
   voices : Voices.t;
   audience : unit -> Radio_store.Audience.t;
   now : unit -> float;
@@ -24,15 +27,17 @@ type t = {
   max_reply_bytes : int;
 }
 
-let create env ~sw ~db ~station ~voices ~live ~audience ~now ~mic ~returns ~settings_changed ~max_reply_bytes =
+let create env ~sw ~db ~station ~configuration ~voices ~live ~audience ~now ~mic ~returns
+    ~settings_changed ~max_reply_bytes =
   let on_air base = Radio_store.Database.snapshot db (fun reading -> Radio_store.Channels.on_air reading base) in
   let most_bytes = Reply.voice_room ~max_reply_bytes in
   let voices = Voices.create env ~sw voices ~live ~station ~on_air ~most_bytes in
-  { db; station; voices; audience; now; mic; returns; settings_changed; max_reply_bytes }
+  { db; station; configuration; voices; audience; now; mic; returns; settings_changed; max_reply_bytes }
 
 let desk : string -> Laws.desk option = function
   | "radio_settings" -> Some Settings
   | "radio_voices" -> Some Voices
+  | "radio_configure" -> Some Configure
   | "radio_listeners" -> Some Listeners
   | "radio_shifts" -> Some Shifts
   | "radio_request_reply" -> Some Request_reply
@@ -105,6 +110,16 @@ let edit worker ~desk change run =
   | Package_outcome_unknown, (Ok _ | Error _) | Package_confirmed, Error _ | Package_failed_before_effect, Ok _ ->
     Error (Command.Failed "incomplete radio operation")
 
+(* A rejection must precede the attempt. Do not describe an error
+   returned after that boundary as proof that nothing was changed. *)
+let changing ?(on_commit = ignore) run =
+  let started = ref false in
+  let mark_effect () = started := true in
+  match run ~mark_effect with
+  | Error (Command.Refused _) when !started -> Error (Command.Failed "radio operation already started")
+  | Ok page -> on_commit !started; Ok page
+  | Error (Refused _ | Failed _) as result -> result
+
 let respond worker port ?id ~previous_pending args =
   let* target, by, fields = admitted port ~previous_pending args in
   let send what run =
@@ -122,6 +137,17 @@ let respond worker port ?id ~previous_pending args =
     let* request = invalid (Voices.request fields) in
     send (Voices.edit request) (fun change ~fits ->
       edit worker ~desk:"voices" change (fun writes -> Voices.perform ~fits worker.voices writes request))
+  | Configure ->
+    let* request = Programmes.request fields in
+    (match request with
+     | Status ->
+       send No_edit (fun _ ~fits ->
+         Configure.status worker.configuration worker.db ~load:(load worker) ~now:worker.now ~fits)
+     | Change programme ->
+       send Save (fun change ~fits ->
+         let on_commit attempted = if Laws.refresh change attempted then worker.settings_changed () in
+         changing ~on_commit (fun ~mark_effect ->
+           Programmes.invoke worker.db ~load:(load worker) ~now:worker.now ~fits ~mark_effect programme)))
   | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
   | Shifts ->
     let* request = Rota.request fields in
@@ -129,12 +155,9 @@ let respond worker port ?id ~previous_pending args =
       Rota.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mic:worker.mic ~returns:worker.returns request)
   | Request_reply ->
     let* request = Requests.reply fields in
-    let started = ref false in
-    let mark_effect () = started := true in
     send No_edit (fun _ ~fits:_ ->
-      match Requests.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mark_effect request with
-      | Error (Refused _) when !started -> Error (Command.Failed "listener reply already started")
-      | (Ok _ | Error (Refused _ | Failed _)) as result -> result)
+      changing (fun ~mark_effect ->
+        Requests.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mark_effect request))
 
 let call worker ~previous_pending ?id name arguments =
   let port = if String.equal name Call.operator_tool then Reply.Operator else Reply.Keeper in

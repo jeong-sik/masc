@@ -7,6 +7,7 @@ type caller =
 type desk =
 | Settings
 | Voices
+| Configure
 | Listeners
 | Shifts
 | Request_reply
@@ -24,6 +25,7 @@ type admission =
 let private_desk = function
 | Settings -> true
 | Voices -> true
+| Configure -> true
 | Listeners -> false
 | Shifts -> false
 | Request_reply -> false
@@ -71,6 +73,11 @@ let after_call d what =
   match d with
   | Settings -> after_edit what
   | Voices -> after_edit what
+  | Configure ->
+    (match what with
+     | No_edit -> Observe
+     | Preview -> Observe
+     | Save -> Reload)
   | Listeners -> Reads_only
   | Shifts -> Observe
   | Request_reply -> Observe
@@ -82,3 +89,16 @@ let refresh observe attempted =
   | Reads_only -> false
   | Observe -> false
   | Reload -> attempted
+
+type settings_problem =
+| File_problem
+| Lineup_problem
+| Records_problem
+
+(** val for_status : settings_problem -> 'a1 option -> 'a1 option **)
+
+let for_status issue active =
+  match issue with
+  | File_problem -> active
+  | Lineup_problem -> active
+  | Records_problem -> None

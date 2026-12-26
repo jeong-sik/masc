@@ -8,6 +8,9 @@
 
 val to_json : Radio_station_config.t -> Yojson.Safe.t
 
+val delivery : Radio_station_config.delivery -> string
+(** The value of [script_delivery] in both the revision and the operator reply. *)
+
 val for_a_presenter :
   Radio_station_config.t -> Radio_station_config.programme Radio_schedule_laws.show -> first:int -> past:int ->
   (string * Yojson.Safe.t) list

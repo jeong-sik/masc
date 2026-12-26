@@ -7,6 +7,7 @@ type caller =
 type desk =
 | Settings
 | Voices
+| Configure
 | Listeners
 | Shifts
 | Request_reply
@@ -40,3 +41,10 @@ val after_edit : edit -> observation
 val after_call : desk -> edit -> observation
 
 val refresh : observation -> bool -> bool
+
+type settings_problem =
+| File_problem
+| Lineup_problem
+| Records_problem
+
+val for_status : settings_problem -> 'a1 option -> 'a1 option

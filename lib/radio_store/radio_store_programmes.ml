@@ -9,10 +9,12 @@ module Text = Radio_station.Text
 
 open Result.Syntax
 
-type request =
+type change =
   | Open of Lineup.pop_up
   | Set of string * Lineup.timetable
   | Clear of string
+
+type request = Status | Change of change
 
 let invalid result =
   Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason }) result
@@ -51,10 +53,11 @@ let request args =
     Command.refused "invalid_fields" "Only redispatch_reserve accepts delivery_id"
   else
     match action with
-    | "open_channel" -> let* id = channel_id fields in opening fields id
-    | "set_schedule" -> let* id = channel_id fields in set fields id
-    | "clear_schedule" -> let+ id = channel_id fields in Clear id
-    | _ -> Command.refused "invalid_action" "Expected open_channel, set_schedule or clear_schedule"
+    | "status" -> Ok Status
+    | "open_channel" -> let* id = channel_id fields in let+ edit = opening fields id in Change edit
+    | "set_schedule" -> let* id = channel_id fields in let+ edit = set fields id in Change edit
+    | "clear_schedule" -> let+ id = channel_id fields in Change (Clear id)
+    | _ -> Command.refused "invalid_action" "Expected status, open_channel, set_schedule or clear_schedule"
 
 let text s = `String s
 let names xs = `List (List.map text xs)

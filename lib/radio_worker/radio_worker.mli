@@ -1,11 +1,13 @@
 (** The radio's private MASC control ports. These handlers are for a trusted
     host connection only. The caller cannot select an identity in tool arguments. *)
 
+module Configure = Radio_worker_configure
+
 type t
 
 val create :
   Eio_unix.Stdenv.base -> sw:Eio.Switch.t ->
-  db:Radio_store.Database.t -> station:string ->
+  db:Radio_store.Database.t -> station:string -> configuration:Configure.t ->
   voices:Radio_voices.Reading.voices -> live:Radio_voices_laws.choice option ->
   audience:(unit -> Radio_store.Audience.t) -> now:(unit -> float) ->
   mic:(string -> string) -> returns:(string -> string option) ->
@@ -14,14 +16,16 @@ val create :
     The roster is read again under the lock that protects a change to the
     radio's records. [settings_changed] invalidates the cached settings
     whenever a save reached the write, including an uncertain outcome.
-    A preview and an unchanged file leave the cache alone. *)
+    A channel edit invalidates it after the database commit. A preview
+    and an unchanged file leave the cache alone. *)
 
 val call :
   t -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->
   string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
 (** Handle [lane_operator] and [lane_call] on the host's serialized connection.
-    These desks cover settings, voices, listener counts, shift bookings and
-    replies to listener requests. They cannot consume a webhook grant. A
+    These desks cover settings, voices, configuration status, opening
+    channels, replacing and clearing timetables, listener counts, shift
+    bookings and replies to listener requests. They cannot consume a webhook grant. A
     direct call to an exported name grants no authority.
 
     [previous_pending] is the controller's report about the preceding

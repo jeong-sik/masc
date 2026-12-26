@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { spaces } from '../fixtures/browser-schedules/examples.ts'
+import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
+import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
+import { ROUTE_MANIFEST } from '../src/routes/router.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { missingPortraits } from './theme-fixtures.mjs'
+import { documentId } from './theme-route-fixtures.mjs'
+
+// Wait inside the workspace for its own data, a filter, or an action. The
+// navigation and the address both change before the previous view unmounts.
+const targets = {
+  [ROUTE.lanes]: '[data-testid=lanes-spotlight-card-dawn]',
+  [ROUTE.lanesAddons]: '[data-testid=runtime-addons-tab] .la-views',
+  [ROUTE.workGoals]: '[data-testid=goals-phase-filter]',
+  [ROUTE.workTasks]: 'select[data-testid=tasks-status-filter]',
+  [ROUTE.workSchedules]: '.wk-schedule-row',
+  [ROUTE.workInbox]: 'input[data-testid=inbox-search]',
+  [ROUTE.workCandle]: '[data-testid=candle-diagnostics-disclosure] summary',
+  [ROUTE.keepers]: '.kp-roster-row[data-keeper=dawn]',
+  [ROUTE.knowledgeBoard]: '.kn-board-filter-bar input[type=search]',
+  [ROUTE.knowledgeWiki]: '.kn-wiki-filters summary',
+  [ROUTE.knowledgeArtifacts]: '.kn-filter-bar input[aria-label="아티팩트 검색"]',
+  [ROUTE.knowledgeMemory]: '.wm-reading .wc-controls button[aria-pressed=true]',
+  [ROUTE.pulse]: '.pulse-kpi-value[data-absent=false]',
+  [ROUTE.runtimeQuotas]: '[data-testid=quotas-view-now] [data-testid=quotas-overview]',
+  [ROUTE.runtimeQuotasLimits]: '[data-testid=quotas-view-limits] [data-testid=quotas-overview]',
+  [ROUTE.runtimeUsage]: '[data-testid=runtime-usage-tab] [data-testid=usage-keepers]',
+  [ROUTE.jobRuns]: '[data-testid=job-runs-tab] button[role=radio][aria-checked=true]',
+  [ROUTE.runtimeTools]: '[data-testid=runtime-tools-tab] .ap-viewseg button.on',
+  [ROUTE.infraSandboxes]: '[data-testid=infra-sandboxes-tab] [data-testid=sandboxes-none]',
+  [ROUTE.infraDisk]: '[data-testid=infra-disk-tab] [data-testid=host-storage-status-badge]',
+  [ROUTE.infraLogs]: '[data-testid=infra-logs-tab] .ap-viewseg button.on',
+  [ROUTE.models]: '[data-testid=models-order][data-order=main]',
+  [ROUTE.settings]: '[data-testid=settings-workspace][data-front=true] input.set-search',
+  [ROUTE.settingsConnectors]: '[data-testid=settings-connectors-panel] button[data-connector-tab][aria-selected=true]',
+  [ROUTE.settingsRepositories]: '[data-testid=settings-repositories] .rp-field input[required]',
+  [ROUTE.settingsPrompts]: '[data-testid=settings-prompts] button[data-section][aria-pressed=true]',
+  [ROUTE.sharedStorage]: '[data-testid=storage-places] .storage-places',
+  [ROUTE.accountProfile]: '[data-testid=account-sessions-panel] [data-session-id=example-browser]',
+  [ROUTE.accountPats]: '[data-testid=account-pats-tab] [data-pat-id=example-pat]',
+  [ROUTE.accountProviders]: '[data-testid=personal-provider-accounts-section] .ap-card-head',
+  [ROUTE.accountSlack]: '[data-testid=account-slack-tab] [data-testid=slack-link-empty]',
+  [ROUTE.accountMembers]: '[data-testid=account-members-tab] [data-member-id=example]',
+  [ROUTE.accountCredentials]: '[data-testid=account-credentials-tab] [data-session-id=example-browser]',
+  [ROUTE.accountPermissionSets]: '[data-testid=permission-set-form] input[data-field=permission-set-name]',
+  [ROUTE.accountInvites]: '[data-testid=account-invites-tab] [data-invite-id=example-invite]',
+  [ROUTE.accountAllowlist]: '[data-testid=account-allowlist-tab] [data-allowlist-id=example-registration]',
+  [ROUTE.accountChanges]: '[data-testid=account-changes-head]',
+}
+
+const wait = { timeout: 10_000 }
+
+async function readBrowserTabs(page, main) {
+  // Choose a worker other than the first one the wide rack initially displays.
+  const index = 1
+  const client = 'client-' + index
+  const worker = main.locator('[data-testid=addon-rack] button[data-instance-id="worker-' + client + '"]')
+  await worker.click(wait)
+  const browser = main.locator('article[data-client-id="' + client + '"]')
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/dashboard/browser-lane/read'
+      && reply.request().method() === 'POST', wait),
+    browser.locator('button.btn-primary').click(wait),
+  ])
+  assert.equal(response.status(), 200)
+  assert.equal(response.request().postDataJSON().clientId, client)
+  const { data } = await response.json()
+  assert.equal(data.clientId, client)
+  assert.equal(data.browserSpace.name, spaces[index][0])
+  assert.deepEqual(data.tabs.map(tab => tab.title), spaces[index][1])
+  const rows = browser.locator('ul.addon-browser-tabs > li[title]:visible')
+  await rows.first().waitFor(wait)
+  return async () => {
+    const actual = await rows.evaluateAll(items => items.map(item => ({
+      url: item.title, active: item.querySelector('strong') !== null,
+      title: Array.from(item.childNodes).filter(node => node.nodeType === Node.TEXT_NODE)
+        .map(node => node.textContent).join('').trim(),
+    })))
+    const expected = data.tabs.map(({ url, title, active }) => ({ url, title, active }))
+    assert.deepEqual(actual, expected, 'Preserve the tabs read from the selected worker')
+  }
+}
+
+// Use the real foreground and fill of the mounted content. A root attribute
+// and an inherited custom property alone cannot distinguish an unstyled page.
+async function measure(target) {
+  return target.evaluate(async element => {
+    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    await Promise.all(element.getAnimations().filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished))
+    const rect = element.getBoundingClientRect()
+    const left = Math.max(0, rect.left)
+    const top = Math.max(0, rect.top)
+    const right = Math.min(innerWidth, rect.right)
+    const bottom = Math.min(innerHeight, rect.bottom)
+    const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+    const root = document.documentElement
+    const theme = getComputedStyle(root)
+    const style = getComputedStyle(element)
+    const token = name => style.getPropertyValue(name).trim()
+    const foreground = token('--fg-1')
+    const parent = getComputedStyle(element.parentElement)
+    return {
+      selected: root.dataset.dashboardLook,
+      visible: left < right && top < bottom && element.contains(hit),
+      hit: hit && [hit.tagName, ...hit.classList].join('.'),
+      inherits: foreground !== '' && foreground === theme.getPropertyValue('--fg-1').trim(),
+      colours: { text: style.color, fill: style.backgroundColor, parentText: parent.color, parentFill: parent.backgroundColor },
+      texture: style.backgroundImage !== 'none',
+      shadow: style.boxShadow !== 'none',
+      chassis: token('--pb-chassis-bg') === token('--bg-0'),
+    }
+  }, undefined, wait)
+}
+
+async function readDocument(page, main) {
+  const iframe = main.locator('.kn-artifact-frame')
+  await iframe.waitFor(wait)
+  assert.equal(await iframe.getAttribute('sandbox'), '')
+  const action = iframe.contentFrame().locator('.masc-action')
+  await action.waitFor(wait)
+  const frame = await (await iframe.elementHandle()).contentFrame()
+  return async () => {
+    const fill = await page.locator('html').evaluate(root => getComputedStyle(root).getPropertyValue('--cta-bg').trim())
+    await frame.waitForFunction(expected => {
+      const link = document.querySelector('.masc-action')
+      return link && getComputedStyle(link).getPropertyValue('--cta-bg').trim() === expected
+    }, fill, wait)
+    const actual = await action.evaluate(link => {
+      const card = getComputedStyle(link.closest('.masc-card'))
+      const style = getComputedStyle(link)
+      return {
+        action: style.backgroundColor, text: style.color,
+        shadow: card.boxShadow, texture: card.backgroundImage,
+      }
+    })
+    assert.notEqual(actual.action, 'rgba(0, 0, 0, 0)')
+    assert.notEqual(actual.text, actual.action)
+    assert.notEqual(actual.texture, 'none')
+    assert.notEqual(actual.shadow, 'none')
+    return actual
+  }
+}
+
+const additionalViews = [
+  {
+    id: 'addon-browser', workspace: 'lanes', path: ROUTE.lanesAddons,
+    selector: '.la-overview[data-testid=addon-overview]', open: readBrowserTabs,
+  },
+  {
+    id: 'patchbay', workspace: 'lanes', path: patchbayPath(),
+    selector: '[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]',
+  },
+  {
+    id: 'document', workspace: 'knowledge', path: entityPath(ROUTE.knowledgeArtifacts, documentId),
+    selector: '.kn-artifact-frame', open: readDocument,
+  },
+]
+
+async function checkView(page, choose, view, result, captureTheme, screenshot) {
+  const { workspace, path, selector } = view
+  assert(selector, 'A manifest entry needs a content selector for ' + path)
+  await page.evaluate(address => { location.hash = address }, path)
+  const main = page.locator('.ap-shell[data-workspace="' + workspace + '"] .ap-main:not([aria-busy])')
+  const checkState = await view.open?.(page, main)
+  const target = main.locator(selector + ':visible').first()
+  await target.waitFor(wait)
+  const search = [ROUTE.workInbox, ROUTE.knowledgeBoard, ROUTE.knowledgeArtifacts].includes(path)
+  const draft = search ? '오늘' : 'preview'
+  const edit = search || path === ROUTE.accountPermissionSets || path === ROUTE.settingsRepositories
+  if (edit) await target.fill(draft, wait)
+  if (path === ROUTE.workTasks) await target.selectOption('todo', wait)
+  const colours = new Set()
+  for (const id of PICTURE_THEMES) {
+    result.current = id
+    await choose(id)
+    const sample = await measure(target)
+    assert.equal(sample.selected, id)
+    assert(sample.visible, selector + ' is off-screen or covered by ' + sample.hit)
+    assert(sample.inherits, selector + ' lost the dashboard foreground')
+    if (edit) assert.equal(await target.inputValue(wait), draft)
+    if (path === ROUTE.workTasks) assert.equal(await target.inputValue(wait), 'todo')
+    if (view.id === 'addon-browser') assert(sample.shadow, 'Missing Add-on card shadow')
+    else if (path === ROUTE.lanesAddons) assert(sample.texture, 'Missing Add-on view texture')
+    if (view.id === 'patchbay') assert(sample.chassis && sample.texture && sample.shadow, 'Missing patchbay surfaces')
+    const embedded = await checkState?.()
+    if (embedded) sample.embedded = embedded
+    colours.add(JSON.stringify(embedded ?? sample.colours))
+    result.themes[id] = sample
+    if (id === captureTheme) {
+      await screenshot()
+      result.capture = id
+    }
+  }
+  delete result.current
+  assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  const failures = await main.locator(
+    '.ap-error[role=alert]:visible, .ap-inline-alert--err:visible, .kn-notice--err:visible, .wk-notice--err:visible, ' +
+    '[data-testid=addon-subscriptions-unread]:visible, [data-testid=connector-load-error-panel]:visible',
+  ).allTextContents()
+  assert.deepEqual(failures, [], 'Workspace reported a read failure: ' + failures.join(' / '))
+}
+
+// A background read can fail while the primary control still works. Record
+// both outcomes and omit the fixture's intentionally absent portrait images.
+function recordFailedReads(page, result) {
+  const missed = new Set()
+  const inspect = reply => {
+    if (reply.status() < 400) return
+    const url = new URL(reply.url())
+    if (reply.status() === 404 && missingPortraits.has(url.pathname)) return
+    const request = reply.request()
+    const operation = graphqlOperation(url, { body: request.postData() }) ?? url.pathname
+    missed.add(reply.status() + ' ' + operation)
+  }
+  page.on('response', inspect)
+  return () => {
+    page.off('response', inspect)
+    result.failedReads = [...missed]
+  }
+}
+
+export async function checkRoutes({ page, choose, size, directory, capture, errors }) {
+  const folder = join('routes', size)
+  await mkdir(join(directory, folder), { recursive: true })
+  const manifest = ROUTE_MANIFEST.map(route => ({ ...route, selector: targets[route.path] }))
+  const results = []
+  for (const [index, view] of [...manifest, ...additionalViews].entries()) {
+    const { id, path, selector } = view
+    const result = { id, path, selector, themes: {} }
+    results.push(result)
+    const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
+    const finish = recordFailedReads(page, result)
+    try {
+      await checkView(page, choose, view, result, captureTheme, () => capture(page, join(folder, id)))
+    } catch (error) {
+      result.error = String(error)
+      const failure = [size, path, id, result.current, result.error].join(' ')
+      errors.push(failure)
+      console.error(failure)
+      await capture(page, join(folder, id + '-failure'))
+    } finally {
+      finish()
+    }
+    result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()
+    console.info(size, id, path, Object.keys(result.themes), { alerts: result.alerts, failedReads: result.failedReads })
+  }
+  const routes = results.slice(0, manifest.length)
+  const extras = results.slice(manifest.length)
+  const passed = routes.filter(result => !result.error).length
+  const report = { viewport: page.viewportSize(), routes, extras }
+  await writeFile(join(directory, folder, 'coverage.json'), JSON.stringify(report, null, 2))
+  console.info(size, 'manifest routes checked under every picture theme', passed, '/', routes.length)
+  await choose('dark')
+  await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
+  await page.locator(targets[ROUTE.lanes]).waitFor(wait)
+}

@@ -1,0 +1,162 @@
+// Read examples for the gallery's route tour. Keep the same Relay envelopes and
+// decoders as each screen's tests. Unrecognised operations stay unserved.
+import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
+import { gqlDashboardGateData } from '../src/test-support/gate-graphql.ts'
+import { logsReadData } from '../src/test-support/logs-read-graphql.ts'
+import {
+  makePublishedArtifactDocumentGqlEnvelope, makePublishedArtifactsListingGqlEnvelope,
+} from '../src/test-support/published-artifacts-graphql.ts'
+import { providerUsageHistoryReadyGqlBody } from '../src/test-support/runtime-accounts-graphql.ts'
+import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
+import { modelWindow, toolSeriesGqlBody } from '../src/test-support/tool-series-graphql.ts'
+import { normalizeWikiGraphqlFixture } from '../src/test-support/wiki-graphql.ts'
+import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+import { scheduleFailuresPath } from '../src/workspaces/work/schedule-observation.ts'
+
+export const documentId = 'artifact-' + 'b'.repeat(32)
+const page = '<html data-masc-foundation="theme" lang="ko"><body><article class="masc-doc">' +
+  '<p class="masc-eyebrow">현장 기록 · 04</p><h1>오늘의 관측</h1>' +
+  '<section class="masc-card"><h2>해가 뜨기 전</h2><p>동쪽 하늘의 구름이 먼저 밝아졌습니다.</p>' +
+  '<a class="masc-action" href="#notes">관측 일지</a></section></article></body></html>'
+const documentRow = {
+  id: documentId, revision: 1, title: '오늘의 관측', summary: '새벽에 본 하늘', format: 'html',
+  author: 'dawn', created_at: '2026-12-20T21:00:00Z',
+  body: { _blob: { sha256: 'a'.repeat(64), bytes: Buffer.byteLength(page) } },
+}
+
+export function routeQuery(request) {
+  if (!request) return null
+  const { op, vars } = request
+  const iso = new Date().toISOString()
+  const data = fields => Response.json({ data: fields })
+  switch (op) {
+    case 'GoalsTabGoalsQuery':
+      return data({ goals: { __typename: 'GoalsSnapshot', goals: [] } })
+    case 'GoalsTabReadsVerificationRequestsQuery':
+      return data({ verificationRequests: {
+        truncated: false, backlogError: null, backlogRecovery: null, awaitingUnresolvedTotal: 0,
+        unreadableTotal: 0, requests: [],
+      } })
+    case 'DashboardShellPathsQuery':
+      return data({ dashboardShell: { paths: { effectiveBasePath: '/preview', effectiveMascRoot: '/preview/.masc' } } })
+    case 'DashboardGateQuery': return data(gqlDashboardGateData())
+    case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady())
+    case 'MemoryTabWorldMemoryQuery':
+      return Response.json(worldMemoryGraphqlBody({
+        claims: [{ claim_id: 'c-1', claim: '오늘 일정', stage: 'canonical', supporting_keepers: ['dawn'], support_count: 1 }],
+        world_mvcc: { index_count: 1 },
+      }))
+    case 'WikiTabIndexQuery':
+    case 'WikiTabLintQuery':
+      return Response.json(normalizeWikiGraphqlFixture({ data: { wikiIndex: {
+        pages: [], pagesTotal: 0, pagesReadable: 0, pagesUnreadable: 0,
+        lint: { counts: [], totalFindings: 0, duplicateTitleCandidates: [], findings: [] },
+      } } }))
+    case 'PublishedArtifactsListQuery':
+      return Response.json(makePublishedArtifactsListingGqlEnvelope({ artifacts: [documentRow] }))
+    case 'PublishedArtifactDetailQuery':
+      if (vars.artifactId !== documentId) return null
+      return Response.json(makePublishedArtifactDocumentGqlEnvelope({ artifact: documentRow, content: page }))
+    case 'PublishedArtifactChecksQuery':
+      return data({ publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } })
+    case 'DashboardExactLaneRunsPageQuery':
+      return data({ laneRunsPage: { count: 0, generatedAt: iso, hasMore: false, nextCursor: null, runs: [], total: 0 } })
+    case 'QuotasTabKeeperGatewaySpendQuery':
+      return data({ keeperGatewaySpend: { daysWithRows: 0, firstDay: iso.slice(0, 10), lastDay: iso.slice(0, 10), rows: [] } })
+    case 'ProviderUsageHistoryReadQuery':
+      return Response.json(providerUsageHistoryReadyGqlBody({ days: vars.days }))
+    case 'UsageTabModelsMetricsQuery':
+      return data({ modelsMetrics: { ...modelWindow(vars), models: [], totalEntries: 0, totalErrorEntries: 0 } })
+    case 'RuntimeToolSeriesQuery': return Response.json(toolSeriesGqlBody(vars))
+    case 'UsageKeepersCostsQuery': return data({ keeperCosts: { keepers: [] } })
+    case 'ToolsTabDashboardToolsQuery': return data({ dashboardTools: { tools: [] } })
+    case 'ToolsTabMcpClientsQuery': return data({ mcpClients: { clients: [], generatedAt: iso, readFailures: [] } })
+    case 'ToolsTabSkillsQuery':
+      return data({ skills: { __typename: 'SkillCatalogReady', rejections: [], snapshotRevision: 'preview', surfaces: [] } })
+    case 'ToolQualityQuery':
+      return data({ toolQuality: {
+        byKeeper: [], byRuntime: [], byTool: [], deferred: 0, failure: 0, failureCategories: [],
+        generatedAt: iso, malformed: 0, sampling: 'WINDOW_HOURS', success: 0, successRate: 0, total: 0, unsettled: 0,
+      } })
+    case 'SandboxesRelayFleetQuery':
+      return Response.json(sandboxesFleetFromLegacy({ probe_state: { kind: 'fresh', measured_at_unix: Date.now() / 1000 } }))
+    case 'HostStorageCardRuntimeObservablesQuery': return data({ runtimeObservables: { stores: [] } })
+    case 'LogsReadQuery': return data(logsReadData([{ module: 'example', message: '일정 읽기', ts: iso }]))
+    case 'ReposReadsRepositoriesQuery': return data({ repositories: [] })
+    case 'ReposReadsRepositoryPullsQuery':
+      return data({ repositoryPulls: {
+        reader: { __typename: 'PullsReaderReady', ready: true },
+        keepers: { __typename: 'PullsKeepersListed', listed: true },
+        repositoriesError: null, repositories: [],
+      } })
+    case 'PromptsTabCatalogQuery': return data({ prompts: { heldBack: [], prompts: [] } })
+    case 'PresetsPanelListingQuery': return data({ presets: { presets: [], unreadable: [] } })
+    case 'SharedStorageQuery': return data({ sharedStorage: [], sharedStoragePresets: [], sharedStorageAddons: [] })
+    case 'StorageGrantsCandidatesQuery': return data({ sharedStorageCandidates: [] })
+    case 'GateConnectorsReadQuery': return data({ gateConnectors: [] })
+    case 'IntegrationsReadQuery': return data({ personIntegrations: [] })
+    case 'ProviderAccountsReadQuery': return data({ providerAccounts: { accounts: [], runtimes: [] } })
+    default: return null
+  }
+}
+
+export function routeResponse(url, init, instance) {
+  if (init.method === 'POST' && url.pathname === '/api/v1/lane-addons/subscriptions' &&
+      init.body && JSON.parse(init.body).operation === 'inspect') {
+    return Response.json({ source_path: '/preview/lane-subscriptions.toml', source_revision: null, subscriptions: [], reader_states: [] })
+  }
+  if (init.method !== 'GET') return null
+  const now = Date.now()
+  const hourMs = 60 * 60 * 1000
+  const person = { user_id: 'example', identity: { provider: 'local_operator' }, role: 'admin' }
+  const session = {
+    session_id: 'example-browser', current: true, status: 'open', client: 'Chromium',
+    issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
+  }
+  switch (url.pathname) {
+    case scheduleFailuresPath:
+      return Response.json({ schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true, requests: [] })
+    case '/api/v1/auth/sessions':
+      return Response.json({ recorded_since_ms: now - hourMs, sessions: [session] })
+    case '/api/v1/auth/members':
+      return Response.json({ members: [{ ...person, held: [], status: 'active' }] })
+    case '/api/v1/auth/pats':
+      return Response.json({ recorded_since_ms: now - hourMs, pats: [{
+        pat_id: 'example-pat', name: 'preview', scope: { runtimes: 'all', channels: ['direct'], allowed_effects: ['read_state'] },
+        issued_at_ms: now - hourMs, expires_at_ms: null, status: 'open', last_used_at_ms: null, client: null,
+      }] })
+    case '/api/v1/auth/credentials':
+      return Response.json({
+        recorded_since_ms: now - hourMs, people: [person], sessions: [{ ...session, user_id: person.user_id }],
+        pats: [], service_credentials: [], player_credentials: [],
+      })
+    case '/api/v1/auth/invites':
+      return Response.json({ invites: [{
+        invite_id: 'example-invite', role: 'member', issuer: { kind: 'local_operator' }, expires_at_ms: now + hourMs, status: 'open',
+      }] })
+    case '/api/v1/auth/allowlist':
+      return Response.json({ registrations: [{
+        registration_id: 'example-registration', identity: { provider: 'github', user_id: 42 }, registrar: person.user_id, status: 'open',
+      }] })
+    case '/api/v1/auth/slack-links': return Response.json({ slack_links: [], connect: true })
+    case '/api/v1/auth/changes':
+      return Response.json({ head: { seq: 0, hash: 'example' }, changes: [], more: false, older: false })
+    case '/api/v1/auth/permission-sets':
+      return Response.json({ permission_sets: [], member_permissions: [], effects: [] })
+    case '/api/v1/gate/connector/status': return Response.json({ recent_audit: [] })
+    case '/api/v1/memory/diff':
+      return Response.json({
+        schema_version: 1, instance_id: instance, generated_at_unix: now / 1000,
+        data: {
+          scope: { kind: 'world' },
+          range: { window: url.searchParams.get('window'), from_rev: 0, to_rev: 1, from_unix: null, to_unix: null },
+          counts: { total_claims_now: 1, added: 1, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
+          retrieval_heat: {
+            status: 'complete', hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0,
+          },
+          revisions: [], added: [{ fact_id: 'c-1' }], updated: [], retracted: [], unparseable_timestamps: 0,
+        },
+      })
+    default: return null
+  }
+}

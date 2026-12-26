@@ -17,7 +17,9 @@ import {
   makeSignedOutSession,
 } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
+import { answer, answering } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
+import { wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import {
   decodeAllowlist,
   decodeInvitesList,
@@ -75,24 +77,10 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(pats).toHaveLength(1)
     expect(pats[0]?.id).toBe('pat-1')
 
-    const members = decodeMembersList({
-      members: [
-        {
-          user_id: 'u-1',
-          identity: { provider: 'github', user_id: 42 },
-          role: 'admin',
-          status: 'active',
-          held: [],
-        },
-        {
-          user_id: 'local-operator',
-          identity: { provider: 'local_operator' },
-          role: 'admin',
-          status: 'active',
-          held: [],
-        },
-      ],
-    })
+    const { members } = decodeMembersList(wireMembers(
+      wireMember('u-1', { identity: { provider: 'github', user_id: 42 }, role: 'admin' }),
+      wireMember('local-operator', { identity: { provider: 'local_operator' }, role: 'admin' }),
+    ))
     expect(members[0]?.identity).toEqual({ provider: 'github', userId: 42 })
     expect(members[1]?.identity).toEqual({ provider: 'local_operator' })
     expect(formatIdentity({ provider: 'local_operator' })).toBe('Local Operator')
@@ -106,6 +94,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       invites: [{
         invite_id: 'inv-1',
         role: 'member',
+        permission_set: null,
         issuer: { kind: 'local_operator' },
         expires_at_ms: 1_800_000_000_000,
         status: 'open',
@@ -118,6 +107,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         {
           registration_id: 'reg-1',
           identity: { provider: 'google', sub: '10987654321' },
+          permission_set: null,
           registrar: 'u-1',
           status: 'open',
         },
@@ -125,7 +115,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
     expect(allowlist).toHaveLength(1)
     expect(allowlist[0]?.identity).toEqual({ provider: 'google', sub: '10987654321' })
-    expect(() => registerAllowlist({ provider: 'local_operator' } as never)).toThrow(/Unsupported allowlist provider/)
+    expect(() => registerAllowlist({ provider: 'local_operator' } as never, null)).toThrow(/Unsupported allowlist provider/)
 
     // Strict closed-sum cause validation on revokeAdminMember
     expect(() => revokeAdminMember('u-1', 'arbitrary' as never)).toThrow(/Invalid revoke-admin cause/)
@@ -323,31 +313,11 @@ describe('Unified /account wire parsers & workspace surface', () => {
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
       if (url === '/api/v1/auth/members' && method === 'GET') {
-        return jsonResp({
-          members: [
-            {
-              user_id: 'u-admin-1',
-              identity: { provider: 'google', sub: 'sub-admin-1' },
-              role: 'admin',
-              status: 'active',
-              held: [],
-            },
-            {
-              user_id: 'u-admin-2',
-              identity: { provider: 'github', user_id: 777 },
-              role: 'admin',
-              status: 'active',
-              held: [],
-            },
-            {
-              user_id: 'u-unknown-status',
-              identity: { provider: 'github', user_id: 888 },
-              role: 'member',
-              status: 'quarantined_future_state',
-              held: [],
-            },
-          ],
-        })
+        return jsonResp(wireMembers(
+          wireMember('u-admin-1', { role: 'admin' }),
+          wireMember('u-admin-2', { role: 'admin' }),
+          wireMember('u-unknown-status', { status: 'quarantined_future_state' }),
+        ))
       }
       if (url.endsWith('/revoke-admin')) {
         return jsonResp({ user_id: 'u-admin-2', role: 'member', cause: 'operational' })
@@ -417,24 +387,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       const method = init?.method ?? 'GET'
       calls.push({ url, method })
       if (url === '/api/v1/auth/members' && method === 'GET') {
-        return jsonResp({
-          members: [
-            {
-              user_id: 'u-admin-1',
-              identity: { provider: 'google', sub: 'sub-admin-1' },
-              role: 'admin',
-              status: 'active',
-              held: [],
-            },
-            {
-              user_id: 'u-member-3',
-              identity: { provider: 'github', user_id: 999 },
-              role: 'member',
-              status: 'active',
-              held: [],
-            },
-          ],
-        })
+        return jsonResp(wireMembers(wireMember('u-admin-1', { role: 'admin' }), wireMember('u-member-3')))
       }
       if (url.endsWith('/grant-admin')) {
         return jsonResp({ user_id: 'u-member-3', role: 'admin' })
@@ -488,16 +441,20 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(grantCalls()).toEqual([{ url: '/api/v1/auth/members/u-member-3/grant-admin', method: 'POST' }])
   })
 
+  /** Answers what the 초대 tab reads. */
+  const serveInvites = (...invites: readonly unknown[]) =>
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      jsonResp(String(input).endsWith('/permission-sets') ? wirePermissionSets() : { invites }))
+
   it('allows revoking expired invites in InvitesTab', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResp({
-      invites: [{
-        invite_id: 'inv-expired-1',
-        role: 'member',
-        issuer: { kind: 'local_operator' },
-        expires_at_ms: 1_700_000_000_000,
-        status: 'expired',
-      }],
-    }))
+    serveInvites({
+      invite_id: 'inv-expired-1',
+      role: 'member',
+      permission_set: null,
+      issuer: { kind: 'local_operator' },
+      expires_at_ms: 1_700_000_000_000,
+      status: 'expired',
+    })
 
     authSession.value = makeSignedInSession({
       accountId: 'u-admin-1',
@@ -523,24 +480,24 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   it("lists a Player's invite, and lets an Admin revoke one whose issuer is no longer an Admin", async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResp({
-      invites: [
-        {
-          invite_id: 'inv-player-1',
-          role: 'player',
-          issuer: { kind: 'admin', user_id: 'u-admin-1' },
-          expires_at_ms: 1_700_000_000_000,
-          status: 'open',
-        },
-        {
-          invite_id: 'inv-left-behind-1',
-          role: 'admin',
-          issuer: { kind: 'admin', user_id: 'u-former-admin' },
-          expires_at_ms: 1_700_000_000_000,
-          status: 'issuer_ended',
-        },
-      ],
-    }))
+    serveInvites(
+      {
+        invite_id: 'inv-player-1',
+        role: 'player',
+        permission_set: null,
+        issuer: { kind: 'admin', user_id: 'u-admin-1' },
+        expires_at_ms: 1_700_000_000_000,
+        status: 'open',
+      },
+      {
+        invite_id: 'inv-left-behind-1',
+        role: 'admin',
+        permission_set: null,
+        issuer: { kind: 'admin', user_id: 'u-former-admin' },
+        expires_at_ms: 1_700_000_000_000,
+        status: 'issuer_ended',
+      },
+    )
     authSession.value = makeSignedInSession({
       accountId: 'u-admin-1',
       displayName: 'Admin One',
@@ -562,16 +519,15 @@ describe('Unified /account wire parsers & workspace surface', () => {
   it('keeps the whole ID of who issued an invite and who used it reachable, not only its short form', async () => {
     const issuer = '8bde65590d1f3ac2ea13b73cc9346265ae90d2711f3fe5206ffcd1ff13231de9'
     const joined = 'e800c7177c88f00d2a8cf1b7e63e6d53aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResp({
-      invites: [{
-        invite_id: 'inv-used-1',
-        role: 'member',
-        issuer: { kind: 'admin', user_id: issuer },
-        expires_at_ms: 1_700_000_000_000,
-        status: 'consumed',
-        user_id: joined,
-      }],
-    }))
+    serveInvites({
+      invite_id: 'inv-used-1',
+      role: 'member',
+      permission_set: null,
+      issuer: { kind: 'admin', user_id: issuer },
+      expires_at_ms: 1_700_000_000_000,
+      status: 'consumed',
+      user_id: joined,
+    })
     authSession.value = makeSignedInSession({
       accountId: 'u-admin-1',
       displayName: 'Admin One',
@@ -597,6 +553,111 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect([...row.querySelectorAll('.ap-copy')].map((b) => b.getAttribute('aria-label'))).toEqual(
       expect.arrayContaining([`발급자 ID 복사: ${issuer}`, `사용한 계정 ID 복사: ${joined}`]),
     )
+  })
+
+  it.each([
+    ['invites', '[data-invite-id="inv-1"]'],
+    ['allowlist', '[data-allowlist-id="reg-1"]'],
+  ])('offers no form in %s while the server has no way to sign in, and keeps the list', async (subroute, row) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResp({
+      invites: [{
+        invite_id: 'inv-1',
+        role: 'member',
+        permission_set: null,
+        issuer: { kind: 'local_operator' },
+        expires_at_ms: 1_800_000_000_000,
+        status: 'open',
+      }],
+      registrations: [{
+        registration_id: 'reg-1',
+        identity: { provider: 'google', sub: '10987654321' },
+        permission_set: null,
+        registrar: 'u-admin-1',
+        status: 'open',
+      }],
+    }))
+    const show = (authMethods: { readonly google: boolean; readonly github: boolean }) => act(async () => {
+      authSession.value = makeSignedInSession({ role: 'admin', authMethods: { ...authMethods, local_operator: true } })
+      render(routed(AccountWorkspace, { subroute, onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+
+    await show({ google: false, github: false })
+    await waitFor(() => expect(container.querySelector(row)).not.toBeNull())
+    expect(container.querySelector('form')).toBeNull()
+    expect(container.querySelector('[data-testid="no-sign-in-yet"]')).not.toBeNull()
+
+    await show({ google: false, github: true })
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(container.querySelector('[data-testid="no-sign-in-yet"]')).toBeNull()
+  })
+
+  describe('letting somebody in with a permission set', () => {
+    const SET = { permission_set_id: 'ps-1', name: '읽기만' }
+    const INVITE = {
+      invite_id: 'inv-1',
+      role: 'member',
+      permission_set: SET,
+      issuer: { kind: 'admin', user_id: 'u-admin-1' },
+      expires_at_ms: 1_800_000_000_000,
+      status: 'open',
+    }
+    const ENTRY = {
+      registration_id: 'reg-1',
+      identity: { provider: 'google', sub: '10987654321' },
+      permission_set: SET,
+      registrar: 'u-admin-1',
+      status: 'open',
+    }
+
+    const open = async (subroute: string) => {
+      const sent = answering({
+        'GET /api/v1/auth/permission-sets': () => answer(wirePermissionSets(wirePermissionSet('ps-1'))),
+        'GET /api/v1/auth/invites': () => answer({ invites: [INVITE] }),
+        'POST /api/v1/auth/invites': () =>
+          answer({ invite_id: 'inv-1', role: 'member', expires_at_ms: 1_800_000_000_000, link: '/accounts/invite#token-of-inv-1' }),
+        'GET /api/v1/auth/allowlist': () => answer({ registrations: [ENTRY] }),
+        'POST /api/v1/auth/allowlist': () => answer({ registration_id: 'reg-1', previously_deleted: false }),
+      })
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      await act(async () => {
+        render(routed(AccountWorkspace, { subroute, onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+      })
+      await waitFor(() => expect(container.querySelector('option[value="ps-1"]')).not.toBeNull())
+      return () => sent.filter(({ route }) => route.startsWith('POST ')).map(({ body }) => body)
+    }
+    const choose = (name: string, value: string) => act(async () => {
+      fireEvent.change(container.querySelector(`select[name="${name}"]`)!, { target: { value } })
+    })
+    const submit = () => act(async () => { fireEvent.submit(container.querySelector('form')!) })
+
+    it('sends the set with an invitation, and shows it on the row', async () => {
+      const posted = await open('invites')
+      await choose('permission_set_id', 'ps-1')
+      await submit()
+      await waitFor(() => expect(posted()).toEqual(['{"role":"member","permission_set_id":"ps-1"}']))
+      expect(container.querySelector('[data-invite-id="inv-1"] [data-entry-permission-set="ps-1"]')).not.toBeNull()
+    })
+
+    // The server refuses an Admin invitation that names a set.
+    it('sends no set with an Admin invitation, also when one was chosen before', async () => {
+      const posted = await open('invites')
+      await choose('permission_set_id', 'ps-1')
+      await choose('role', 'admin')
+      await submit()
+      await waitFor(() => expect(posted()).toEqual(['{"role":"admin"}']))
+    })
+
+    it('sends the set with an allowlist entry, and shows it on the row', async () => {
+      const posted = await open('allowlist')
+      await choose('permission_set_id', 'ps-1')
+      await act(async () => {
+        fireEvent.input(container.querySelector('form input')!, { target: { value: '10987654321' } })
+      })
+      await submit()
+      await waitFor(() =>
+        expect(posted()).toEqual(['{"provider":"google","sub":"10987654321","permission_set_id":"ps-1"}']))
+      expect(container.querySelector('[data-allowlist-id="reg-1"] [data-entry-permission-set="ps-1"]')).not.toBeNull()
+    })
   })
 
   it('renders cross-tab account_changed banner cleanly', async () => {

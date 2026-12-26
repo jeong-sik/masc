@@ -89,7 +89,7 @@ const ACT_WORDS: Readonly<Record<SlackGuestAct, string>> = Object.freeze({
 })
 
 const SIGNED_OUT = '로그인이 끝났습니다. 다시 로그인한 뒤에 해 보세요.'
-const FORBIDDEN = '현재 이 Keeper에 등록된 Slack 주인만 손님을 관리할 수 있습니다.'
+const FORBIDDEN = '현재 이 Keeper에 등록된 Slack 주인만 여기서 손님을 관리할 수 있습니다.'
 const NOT_FOUND_WORDS: Readonly<Record<SlackGuestAct, string>> = Object.freeze({
   read: '이 Keeper를 찾지 못했습니다.',
   register: '이 Keeper의 Slack 주인 인증 설정을 확인해 주세요.',
@@ -109,7 +109,7 @@ const PATCHES_REFUSED =
 
 /** The server's code for a removal that ended the named grant and not the
  *  account's older ones. Naming the same grant again finds nothing. */
-const OLDER_GRANTS_LEFT_CODE = 'slack_guest_older_grants_left'
+export const OLDER_GRANTS_LEFT_CODE = 'slack_guest_older_grants_left'
 
 /** The owner's next read depends on the receipt, never on the wording.
  * A fresh list can show the resulting state but cannot identify which

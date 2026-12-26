@@ -6,14 +6,19 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
-import { answer, answering, writes } from './credentials.test-fixture'
+import { answer, answering, NO_CONTENT, RECORDED_SINCE_MS, writes } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
-import { THIS_BROWSER_ENDS_WORDS, endedWords } from './words'
+import { wireAccess, wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
+import { endedWords, formatUtcTime, HELD_WORDS, THIS_BROWSER_ENDS_WORDS } from './words'
 
 const ME = 'u-admin'
 const MEMBER = 'u-member'
 const END_ALL = (id: string) => `POST /api/v1/auth/members/${id}/end-credentials`
 const DISABLE = (id: string) => `POST /api/v1/auth/members/${id}/disable`
+const DELETE = (id: string) => `DELETE /api/v1/auth/members/${id}`
+const ACCESS = (id: string) => `GET /api/v1/auth/members/${id}/access`
+const ATTACH = (id: string) => `POST /api/v1/auth/members/${id}/permission-set`
+const DETACH = (id: string) => `DELETE /api/v1/auth/members/${id}/permission-set`
 const HEALTH = () => answer({ account_mode: 'Multi_account', auth_methods: { google: true, github: true, local_operator: false } })
 /** What the server answers a browser whose session goes on. */
 const SIGNED_IN = {
@@ -28,10 +33,7 @@ const SIGNED_OUT = {
   'GET /api/v1/auth/whoami': () => answer({ error: 'no session' }, 401),
 }
 
-const person = (id: string, role: string, status = 'active') =>
-  ({ user_id: id, identity: { provider: 'github', user_id: 1 }, role, status, held: [] })
-
-describe('Account → 구성원: what ends the sign-ins and tokens of a person', () => {
+describe('Account → 구성원', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
@@ -55,9 +57,14 @@ describe('Account → 구성원: what ends the sign-ins and tokens of a person',
 
   async function openWith(answers: Parameters<typeof answering>[0] = {}) {
     const sent = answering({
-      'GET /api/v1/auth/members': () =>
-        answer({ members: [person(ME, 'admin'), person(MEMBER, 'member'), person('u-stopped', 'member', 'disabled')] }),
-      'GET /api/v1/auth/permission-sets': () => answer({ permission_sets: [], member_permissions: [], effects: [] }),
+      'GET /api/v1/auth/members': () => answer(wireMembers(
+        wireMember(ME, { role: 'admin' }),
+        wireMember(MEMBER),
+        wireMember('u-stopped', { status: 'disabled' }),
+      )),
+      'GET /api/v1/auth/permission-sets': () => answer(wirePermissionSets()),
+      [ACCESS(ME)]: () => answer(wireAccess()),
+      [ACCESS(MEMBER)]: () => answer(wireAccess()),
       ...answers,
     })
     await act(async () => {
@@ -151,25 +158,187 @@ describe('Account → 구성원: what ends the sign-ins and tokens of a person',
     await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('the log takes no records'))
   })
 
-  it('says that this browser is signed out too only before an Admin stops their own account', async () => {
-    await openWith()
-    for (const question of ['open-disable', 'open-end-credentials', 'open-delete']) {
-      for (const [id, own] of [[ME, true], [MEMBER, false]] as const) {
-        await press(id, question)
-        const row = container.querySelector(`[data-member-id="${id}"]`)
-        expect(row?.textContent?.includes(THIS_BROWSER_ENDS_WORDS), `${question} ${id}`).toBe(own)
-      }
-    }
+  const pickCause = (cause: string) => act(async () => {
+    fireEvent.change(container.querySelector('[data-testid="revoke-admin-form"] select')!, { target: { value: cause } })
   })
 
   it('warns that taking an Admin down ends their sign-ins only when the cause does that', async () => {
     await openWith()
     await press(ME, 'open-revoke-admin')
-    const cause = container.querySelector<HTMLSelectElement>('[data-testid="revoke-admin-form"] select')!
     const warning = () => container.querySelector('[data-testid="revoke-admin-ends-credentials"]')
-    await act(async () => { fireEvent.change(cause, { target: { value: 'operational' } }) })
+    await pickCause('operational')
     expect(warning()).toBeNull()
-    await act(async () => { fireEvent.change(cause, { target: { value: 'security_incident' } }) })
+    await pickCause('security_incident')
     expect(warning()).not.toBeNull()
+  })
+
+  /** What the server answers when `rows` are its people and `sets` its permission sets. */
+  const having = (rows: readonly ReturnType<typeof wireMember>[], ...sets: readonly ReturnType<typeof wirePermissionSet>[]) => ({
+    'GET /api/v1/auth/members': () => answer(wireMembers(wireMember(ME, { role: 'admin' }), ...rows)),
+    'GET /api/v1/auth/permission-sets': () => answer(wirePermissionSets(...sets)),
+  })
+  const row = (id: string) => container.querySelector(`[data-member-id="${id}"]`)!
+
+  it('says that this browser is signed out too only before an Admin stops their own account', async () => {
+    await openWith()
+    for (const question of ['open-disable', 'open-end-credentials', 'open-delete']) {
+      for (const [id, own] of [[ME, true], [MEMBER, false]] as const) {
+        await press(id, question)
+        expect(row(id).textContent?.includes(THIS_BROWSER_ENDS_WORDS), `${question} ${id}`).toBe(own)
+      }
+    }
+  })
+
+  it('says who let a person in, and when they were last there', async () => {
+    const used = RECORDED_SINCE_MS + 60_000
+    await openWith(having([
+      wireMember(MEMBER, { let_in_by: 'u-inviter', last_used_at_ms: used }),
+      wireMember('u-founder', { let_in_by: null, last_used_at_ms: null }),
+    ]))
+    const joined = (id: string) => row(id).querySelector('[data-testid="member-joined"]')!
+    const lastUse = (id: string) => row(id).querySelector('[data-testid="member-last-use"]')?.textContent
+    expect(joined(MEMBER).querySelector('.ap-short-id code')?.getAttribute('title')).toBe('u-inviter')
+    expect(joined('u-founder').querySelector('.ap-short-id')).toBeNull()
+    expect(lastUse(MEMBER)).toContain(formatUtcTime(used))
+    expect(lastUse('u-founder')).toContain(formatUtcTime(RECORDED_SINCE_MS))
+  })
+
+  it('replaces the set of a person in one request', async () => {
+    const sent = await openWith({
+      ...having([wireMember(MEMBER)], wirePermissionSet('ps-held', { holders: [MEMBER] }), wirePermissionSet('ps-other')),
+      [ATTACH(MEMBER)]: () => new Response(null, { status: NO_CONTENT }),
+    })
+    const picker = row(MEMBER).querySelector<HTMLSelectElement>('[data-action="select-permission-set"]')!
+    expect(picker.value).toBe('ps-held')
+    expect(action(MEMBER, 'attach-permission-set')?.disabled).toBe(true)
+    await act(async () => { fireEvent.change(picker, { target: { value: 'ps-other' } }) })
+    await press(MEMBER, 'attach-permission-set')
+    await waitFor(() => expect(writes(sent)).toEqual([ATTACH(MEMBER)]))
+    expect(sent.find(({ route }) => route === ATTACH(MEMBER))?.body).toBe('{"permission_set_id":"ps-other"}')
+  })
+
+  // Without their set a person has every permission of the role again.
+  it('takes a set off only after the confirmation', async () => {
+    const sent = await openWith({
+      ...having([wireMember(MEMBER)], wirePermissionSet('ps-held', { holders: [MEMBER] })),
+      [DETACH(MEMBER)]: () => new Response(null, { status: NO_CONTENT }),
+    })
+    await press(MEMBER, 'open-detach-permission-set')
+    expect(writes(sent)).toEqual([])
+    await press(MEMBER, 'confirm-detach-permission-set')
+    await waitFor(() => expect(writes(sent)).toEqual([DETACH(MEMBER)]))
+  })
+
+  // The two blocks below end only when the server takes the same change again. Nothing else offers it.
+  it('writes a set again that did not reach the record, also for somebody who holds it', async () => {
+    const sent = await openWith({
+      ...having([wireMember(MEMBER, { held: ['policy_revoke'] })], wirePermissionSet('ps-held', { holders: [MEMBER] })),
+      [ATTACH(MEMBER)]: () => new Response(null, { status: NO_CONTENT }),
+    })
+    expect(row(MEMBER).querySelector('[data-held="policy_revoke"]')?.textContent).toContain(HELD_WORDS.policy_revoke)
+    await press(MEMBER, 'attach-permission-set')
+    await waitFor(() => expect(writes(sent)).toEqual([ATTACH(MEMBER)]))
+    expect(sent.find(({ route }) => route === ATTACH(MEMBER))?.body).toBe('{"permission_set_id":"ps-held"}')
+  })
+
+  it('takes somebody down again who is held by a revocation and is no Admin', async () => {
+    const revoke = `POST /api/v1/auth/members/${MEMBER}/revoke-admin`
+    const sent = await openWith({
+      ...having([wireMember(MEMBER, { held: ['revoke'] }), wireMember('u-plain')]),
+      [revoke]: () => answer({ user_id: MEMBER, role: 'member', cause: 'operational' }),
+    })
+    expect(action('u-plain', 'open-revoke-admin')).toBeNull()
+    await press(MEMBER, 'open-revoke-admin')
+    await pickCause('operational')
+    await act(async () => { fireEvent.submit(container.querySelector('[data-testid="revoke-admin-form"]')!) })
+    await waitFor(() => expect(writes(sent)).toEqual([revoke]))
+  })
+
+  describe('what an end takes along and what it leaves', () => {
+    const shown = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)?.textContent
+    /** Opens the confirmation and gives back what it lists. */
+    const lists = async (open: 'open-disable' | 'open-delete', id = MEMBER) => {
+      await press(id, open)
+      await waitFor(() => expect(shown('member-leaving-ends')).toBeDefined())
+      return { ends: shown('member-leaving-ends')!, stays: shown('member-leaving-stays')! }
+    }
+    const numbers = (text: string) => (text.match(/\d+/g) ?? []).map(Number).sort((left, right) => left - right)
+    /** Everything a person can have, each in a number of its own. */
+    const HAS_EVERYTHING = wireAccess({
+      runtimes: [{
+        runtime_id: 'rt-1',
+        provider_account_id: 'pa-0',
+        effects: ['invoke_model'],
+        lent_to: ['g-1', 'g-2'].map((id) => ({ grant_id: id, user_id: 'u-friend', effects: ['invoke_model'], expires_at_ms: null })),
+      }],
+      open_pats: 3,
+      slack_accounts: 4,
+      slack_guests: [{ keeper: 'keeper-of-the-person', guests: 5 }],
+      open_invitations: 6,
+      open_registrations: 7,
+      patches: Array.from({ length: 8 }, (_, i) => `patch-${i}`),
+      // Nine of ten: the last one is on its way out already.
+      provider_accounts: Array.from({ length: 10 }, (_, i) => (
+        { provider_account_id: `pa-${i}`, kind: 'key', integration_id: 'int-1', removal: i === 9 ? 'begun' : null }
+      )),
+      keepers: [{ engine_name: 'keeper-of-the-person', runtime_id: 'rt-1' }],
+    })
+    const ENDS = [2, 3, 4, 5, 6]
+    const STAYS = [1, 7, 8, 9]
+
+    it.each([
+      ['disable', DISABLE(MEMBER), 'open-disable', 'confirm-disable'],
+      ['delete', DELETE(MEMBER), 'open-delete', 'confirm-delete'],
+    ] as const)('is on the screen before a %s', async (_what, request, open, confirm) => {
+      const sent = await openWith({
+        [ACCESS(MEMBER)]: () => answer(HAS_EVERYTHING),
+        [request]: () => answer({ user_id: MEMBER, status: 'disabled' }),
+      })
+      const { ends, stays } = await lists(open)
+      expect(numbers(ends)).toEqual(ENDS)
+      expect(numbers(stays)).toEqual(STAYS)
+      expect(stays).toContain('keeper-of-the-person')
+      expect(writes(sent)).toEqual([])
+      await press(MEMBER, confirm)
+      await waitFor(() => expect(writes(sent)).toEqual([request]))
+    })
+
+    // The guests, the loans and the Slack accounts of a disabled person come back when the person does.
+    it('does not call an end what only waits while a person is disabled', async () => {
+      await openWith({ [ACCESS(MEMBER)]: () => answer(HAS_EVERYTHING) })
+      const { ends: disabled } = await lists('open-disable')
+      const { ends: deleted } = await lists('open-delete')
+      expect(disabled).not.toBe(deleted)
+    })
+
+    // The server counts no Slack account and no guest for a person who does not act, and a deletion ends theirs for good.
+    it('does not say that deleting a disabled person ends nothing', async () => {
+      await openWith({
+        [ACCESS('u-stopped')]: () => answer(wireAccess({ user_id: 'u-stopped', status: 'disabled', acts: false })),
+      })
+      const { ends, stays: nothing } = await lists('open-delete', 'u-stopped')
+      expect(ends).not.toBe(nothing)
+    })
+
+    it('does not stand in the way of the end when it cannot be read, and says so', async () => {
+      const sent = await openWith({
+        [ACCESS(MEMBER)]: () => answer({ error: 'the zone is uncertain' }, 503),
+        [DISABLE(MEMBER)]: () => answer({ user_id: MEMBER, status: 'disabled' }),
+      })
+      await press(MEMBER, 'open-disable')
+      await waitFor(() => expect(shown('member-leaving')).toContain('the zone is uncertain'))
+      expect(shown('member-leaving-stays')).toBeUndefined()
+      await press(MEMBER, 'confirm-disable')
+      await waitFor(() => expect(writes(sent)).toEqual([DISABLE(MEMBER)]))
+    })
+
+    it('does not count patches the server could not read as none', async () => {
+      let patches: readonly string[] | null = null
+      await openWith({ [ACCESS(MEMBER)]: () => answer(wireAccess({ patches })) })
+      const { stays: unread } = await lists('open-disable')
+      patches = []
+      const { stays: none } = await lists('open-delete')
+      expect(unread).not.toBe(none)
+    })
   })
 })

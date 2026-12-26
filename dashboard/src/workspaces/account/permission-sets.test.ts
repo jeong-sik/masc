@@ -9,6 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { ROUTE } from '../../routes/paths'
 import { resolveRoute } from '../../routes/router'
 import { MembersTab } from './members-tab'
+import { wireMember, wireMembers, wirePermissionSet, wirePermissionSets } from './members.test-fixture'
 import { PermissionSetsTab } from './permission-sets-tab'
 import {
   decodeCreatedPermissionSet,
@@ -21,12 +22,6 @@ function jsonResp(body: unknown, status = 200): Response {
     status,
     headers: { 'content-type': 'application/json' },
   })
-}
-
-/** What the server says a set can be made of, beside the sets. */
-const OFFERED = {
-  member_permissions: ['CanReadState', 'CanVote'],
-  effects: ['invoke_model', 'read_state'],
 }
 
 function emptyResp(status = 204): Response {
@@ -117,96 +112,35 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
   })
 
   it('decodes permission sets strictly and rejects channels or duplicates', () => {
-    const decoded = decodePermissionSetsList({
-      ...OFFERED,
-      permission_sets: [
-        {
-          permission_set_id: 'ps-1',
-          name: '읽기만',
-          permissions: ['CanReadState'],
-          scope: { runtimes: 'all', allowed_effects: ['read_state'] },
-          holders: ['member-1'],
-          created_at_ms: 1_700_000_000_000,
-          revised_at_ms: 1_700_000_001_000,
-        },
-      ],
-    })
+    const wire = wirePermissionSets(
+      wirePermissionSet('ps-1', { scope: { runtimes: 'all', allowed_effects: ['read_state'] } }),
+    )
+    const decoded = decodePermissionSetsList(wire)
     expect(decoded.sets).toHaveLength(1)
     expect(decoded.sets[0]?.scope.allowedEffects).toEqual(['read_state'])
-    expect(decoded.memberPermissions).toEqual(OFFERED.member_permissions)
-    expect(decoded.effects).toEqual(OFFERED.effects)
+    expect(decoded.memberPermissions).toEqual(wire.member_permissions)
+    expect(decoded.effects).toEqual(wire.effects)
     expect(() => decodePermissionSetsList({ permission_sets: [] })).toThrow(/member_permissions/)
     expect(decodeCreatedPermissionSet({ permission_set_id: 'ps-2' })).toBe('ps-2')
 
-    expect(() => decodePermissionSetsList({
-      ...OFFERED,
-      permission_sets: [
-        {
-          permission_set_id: 'ps-1',
-          name: 'bad',
-          permissions: [],
-          scope: { runtimes: 'all', channels: 'all', allowed_effects: 'all' },
-          holders: [],
-          created_at_ms: 1,
-          revised_at_ms: 1,
-        },
-      ],
-    })).toThrow(/channels/i)
+    expect(() => decodePermissionSetsList(wirePermissionSets(
+      wirePermissionSet('ps-1', { scope: { runtimes: 'all', channels: 'all', allowed_effects: 'all' } }),
+    ))).toThrow(/channels/i)
 
-    expect(() => decodePermissionSetsList({
-      ...OFFERED,
-      permission_sets: [
-        {
-          permission_set_id: 'dup',
-          name: 'a',
-          permissions: [],
-          scope: { runtimes: 'all', allowed_effects: 'all' },
-          holders: [],
-          created_at_ms: 1,
-          revised_at_ms: 1,
-        },
-        {
-          permission_set_id: 'dup',
-          name: 'b',
-          permissions: [],
-          scope: { runtimes: 'all', allowed_effects: 'all' },
-          holders: [],
-          created_at_ms: 1,
-          revised_at_ms: 1,
-        },
-      ],
-    })).toThrow(/Duplicate/)
+    expect(() => decodePermissionSetsList(wirePermissionSets(
+      wirePermissionSet('dup', { name: 'a' }),
+      wirePermissionSet('dup', { name: 'b' }),
+    ))).toThrow(/Duplicate/)
+
+    for (const member of ['open_invitations', 'open_registrations', 'revocation_pending']) {
+      expect(() => decodePermissionSetsList(wirePermissionSets(wirePermissionSet('ps-1', { [member]: undefined })))).toThrow()
+    }
   })
 
   it('renders sets, disables delete when held, and supports create/revise/delete', async () => {
-    interface WireSet {
-      permission_set_id: string
-      name: string
-      permissions: string[]
-      scope: { runtimes: 'all' | string[]; allowed_effects: 'all' | string[] }
-      holders: string[]
-      created_at_ms: number
-      revised_at_ms: number
-    }
-    let sets: WireSet[] = [
-      {
-        permission_set_id: 'ps-held',
-        name: '읽기만',
-        permissions: ['CanReadState'],
-        scope: { runtimes: 'all', allowed_effects: ['read_state'] },
-        holders: ['alice'],
-        created_at_ms: 1_700_000_000_000,
-        revised_at_ms: 1_700_000_000_000,
-      },
-      {
-        permission_set_id: 'ps-free',
-        name: '임시 묶음',
-        permissions: ['CanReadState', 'CanVote'],
-        scope: { runtimes: ['rt-1'], allowed_effects: ['read_state'] },
-        holders: [],
-        created_at_ms: 1_700_000_000_000,
-        revised_at_ms: 1_700_000_000_000,
-      },
+    let sets = [
+      wirePermissionSet('ps-held', { holders: ['alice'] }),
+      wirePermissionSet('ps-free', { name: '임시 묶음' }),
     ]
     const sent: Array<{ method: string; url: string; body: string | null }> = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -215,37 +149,15 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       const body = typeof init?.body === 'string' ? init.body : null
       sent.push({ method, url, body })
       if (method === 'GET' && url === '/api/v1/auth/permission-sets') {
-        return jsonResp({ ...OFFERED, permission_sets: sets })
+        return jsonResp(wirePermissionSets(...sets))
       }
       if (method === 'POST' && url === '/api/v1/auth/permission-sets') {
-        const parsed = JSON.parse(body ?? '{}') as {
-          name: string
-          permissions: string[]
-          scope: { runtimes: 'all' | string[]; allowed_effects: 'all' | string[] }
-        }
-        sets = [
-          ...sets,
-          {
-            permission_set_id: 'ps-new',
-            name: parsed.name,
-            permissions: parsed.permissions,
-            scope: parsed.scope,
-            holders: [],
-            created_at_ms: 1_700_000_002_000,
-            revised_at_ms: 1_700_000_002_000,
-          },
-        ]
+        sets = [...sets, wirePermissionSet('ps-new', JSON.parse(body!) as Record<string, unknown>)]
         return jsonResp({ permission_set_id: 'ps-new' })
       }
       if (method === 'PUT' && url === '/api/v1/auth/permission-sets/ps-free') {
-        const parsed = JSON.parse(body ?? '{}') as {
-          name: string
-          permissions: string[]
-          scope: { runtimes: 'all' | string[]; allowed_effects: 'all' | string[] }
-        }
-        sets = sets.map((s) => (s.permission_set_id === 'ps-free'
-          ? { ...s, name: parsed.name, permissions: parsed.permissions, scope: parsed.scope }
-          : s))
+        const saved = JSON.parse(body!) as Record<string, unknown>
+        sets = sets.map((s) => (s.permission_set_id === 'ps-free' ? { ...s, ...saved } : s))
         return emptyResp(204)
       }
       if (method === 'DELETE' && url === '/api/v1/auth/permission-sets/ps-free') {
@@ -332,6 +244,37 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     })
   })
 
+  it('says who still comes in with a set, and does not offer to delete it until then', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(wirePermissionSets(
+      wirePermissionSet('ps-invited', { open_invitations: 2 }),
+      wirePermissionSet('ps-listed', { open_registrations: 1 }),
+      wirePermissionSet('ps-free'),
+    ))))
+    act(() => { render(h(PermissionSetsTab, {}), { container }) })
+    const row = (id: string) => container.querySelector(`[data-permission-set-id="${id}"]`)
+    await waitFor(() => expect(row('ps-free')).not.toBeNull())
+    const deletable = (id: string) => !row(id)!.querySelector<HTMLButtonElement>('[data-action="open-delete-permission-set"]')!.disabled
+    const block = (id: string) => row(id)!.querySelector('[data-testid="permission-set-deletion-block"]')
+    for (const id of ['ps-invited', 'ps-listed']) {
+      expect(deletable(id)).toBe(false)
+      expect(block(id)).not.toBeNull()
+    }
+    expect(deletable('ps-free')).toBe(true)
+    expect(block('ps-free')).toBeNull()
+  })
+
+  it('marks only the set whose last change did not reach the record', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResp(wirePermissionSets(
+      wirePermissionSet('ps-pending', { revocation_pending: true }),
+      wirePermissionSet('ps-fine'),
+    ))))
+    act(() => { render(h(PermissionSetsTab, {}), { container }) })
+    await waitFor(() => expect(container.querySelector('[data-permission-set-id="ps-pending"]')).not.toBeNull())
+    const marked = [...container.querySelectorAll('[data-testid="permission-set-pending"]')]
+      .map((mark) => mark.closest('[data-permission-set-id]')?.getAttribute('data-permission-set-id'))
+    expect(marked).toEqual(['ps-pending'])
+  })
+
   it('draws no form to fill in while it could not read what a set can be made of', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResp({ error: 'the log is unreadable' }, 503)))
     act(() => { render(h(PermissionSetsTab, {}), { container }) })
@@ -348,30 +291,15 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
       const body = typeof init?.body === 'string' ? init.body : null
       sent.push({ method, url, body })
       if (method === 'GET' && url === '/api/v1/auth/members') {
-        return jsonResp({
-          members: [
-            { user_id: 'admin-dormant', identity: { provider: 'github', user_id: 1 }, role: 'admin', status: 'active', held: [] },
-            { user_id: 'member-attached', identity: { provider: 'github', user_id: 2 }, role: 'member', status: 'active', held: [] },
-            { user_id: 'member-free', identity: { provider: 'github', user_id: 3 }, role: 'member', status: 'active', held: [] },
-            { user_id: 'guest-player', identity: { provider: 'google', sub: 'g-4' }, role: 'player', status: 'active', held: [] },
-          ],
-        })
+        return jsonResp(wireMembers(
+          wireMember('admin-dormant', { role: 'admin' }),
+          wireMember('member-attached'),
+          wireMember('member-free'),
+          wireMember('guest-player', { role: 'player' }),
+        ))
       }
       if (method === 'GET' && url === '/api/v1/auth/permission-sets') {
-        return jsonResp({
-          ...OFFERED,
-          permission_sets: [
-            {
-              permission_set_id: 'ps-ro',
-              name: '읽기만',
-              permissions: ['CanReadState'],
-              scope: { runtimes: 'all', allowed_effects: ['read_state'] },
-              holders: holdersReadOnly,
-              created_at_ms: 1_700_000_000_000,
-              revised_at_ms: 1_700_000_000_000,
-            },
-          ],
-        })
+        return jsonResp(wirePermissionSets(wirePermissionSet('ps-ro', { name: '읽기만', holders: holdersReadOnly })))
       }
       if (method === 'POST' && url === '/api/v1/auth/members/member-free/permission-set') {
         holdersReadOnly = [...holdersReadOnly, 'member-free']
@@ -398,7 +326,7 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     const playerRow = container.querySelector('[data-member-id="guest-player"]')!
     expect(playerRow.querySelector('[data-member-permission-set]')).toBeNull()
     expect(playerRow.querySelector('[data-action="attach-permission-set"]')).toBeNull()
-    expect(playerRow.querySelector('[data-action="detach-permission-set"]')).toBeNull()
+    expect(playerRow.querySelector('[data-action="open-detach-permission-set"]')).toBeNull()
 
     // Attach to unattached member
     fireEvent.click(container.querySelector('[data-member-id="member-free"] [data-action="attach-permission-set"]')!)
@@ -407,8 +335,10 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
     })
     expect(sent.find((c) => c.url === '/api/v1/auth/members/member-free/permission-set')?.body).toBe('{"permission_set_id":"ps-ro"}')
 
-    // Detach dormant set from Admin
-    fireEvent.click(container.querySelector('[data-member-id="admin-dormant"] [data-action="detach-permission-set"]')!)
+    // Detach dormant set from Admin, which waits for a second click.
+    fireEvent.click(container.querySelector('[data-member-id="admin-dormant"] [data-action="open-detach-permission-set"]')!)
+    expect(sent.some((c) => c.method === 'DELETE')).toBe(false)
+    fireEvent.click(container.querySelector('[data-member-id="admin-dormant"] [data-action="confirm-detach-permission-set"]')!)
     await waitFor(() => {
       expect(container.querySelector('[data-member-id="admin-dormant"] [data-member-permission-set="ps-ro"]')).toBeNull()
     })

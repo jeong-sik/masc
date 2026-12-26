@@ -23,7 +23,13 @@ export const SYSTEM_MAINTENANCE_AUTHOR = { kind: 'system_maintenance' } as const
 /** One change of each kind, in the order of `Authz_change_view.change`. */
 export const CHANGE_WIRE_BY_KIND: readonly Readonly<Record<string, unknown>>[] = [
   { kind: 'mode_changed', mode: 'fresh_bootstrap' },
-  { kind: 'invite_issued', invite_id: 'inv-0001', role: 'member', expires_at_ms: BASE_AT_MS + WEEK_MS },
+  {
+    kind: 'invite_issued',
+    invite_id: 'inv-0001',
+    role: 'member',
+    expires_at_ms: BASE_AT_MS + WEEK_MS,
+    permission_set_id: 'ps-0001',
+  },
   { kind: 'invite_revoked', invite_id: 'inv-0001' },
   {
     kind: 'person_joined',

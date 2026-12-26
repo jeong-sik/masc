@@ -107,9 +107,12 @@ and is revoked as any other.
 ## From the page of an Admin
 
 Account → Invites of the dashboard (`/dashboard#/account/invites`) makes,
-lists and revokes invitations. A script, or the
-browser's developer console on that page, calls the routes from an Admin's
-session as follows:
+lists and revokes invitations, with a permission set for a Member when one is
+chosen. Account → Allowlist (`/dashboard#/account/allowlist`) has the same
+choice. While the server has neither GitHub nor Google sign-in nobody can join,
+so both pages say that in place of their form. A script, or the browser's
+developer console on that page, calls the routes from an Admin's session as
+follows:
 
 ```js
 const { csrf_token } = await (await fetch("/auth/session")).json();

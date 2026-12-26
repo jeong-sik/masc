@@ -14,11 +14,12 @@ import {
 } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
-import { consumedBy, inviteRoleWords, inviteStatusWords } from './words'
+import { EntrySetBadge, NoSignInYet, PermissionSetField, nobodyCanComeIn } from './way-in'
+import { LOCAL_OPERATOR_WORDS, consumedBy, inviteRoleWords, inviteStatusWords } from './words'
 import {
   issueInvite,
   listInvites,
@@ -34,6 +35,7 @@ export function InvitesTab(): ReactElement {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [role, setRole] = useState<InviteRole>('member')
+  const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
   const [issuing, setIssuing] = useState(false)
   const [issued, setIssued] = useState<IssuedInvite | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
@@ -85,7 +87,7 @@ export function InvitesTab(): ReactElement {
     setIssuing(true)
     setError(null)
     try {
-      const res = await issueInvite(role)
+      const res = await issueInvite(role === 'admin' ? { role } : { role, permissionSetId })
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
         setError(res.error.message)
@@ -132,22 +134,26 @@ export function InvitesTab(): ReactElement {
           </div>
         </header>
 
-        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
-          <label className="ap-field">
-            <span>역할</span>
-            <select
-              className="ap-input"
-              value=${role}
-              onChange=${(e: SyntheticEvent) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
-            >
-              <option value="member">구성원</option>
-              <option value="admin">관리자</option>
-            </select>
-          </label>
-          <button type="submit" className="btn-primary" disabled=${issuing}>
-            ${issuing ? '만드는 중…' : '초대 링크 만들기'}
-          </button>
-        </form>
+        ${nobodyCanComeIn(authSession.value) ? html`<${NoSignInYet} />` : html`
+          <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
+            <label className="ap-field">
+              <span>역할</span>
+              <select
+                className="ap-input"
+                name="role"
+                value=${role}
+                onChange=${(e: SyntheticEvent) => setRole((e.currentTarget as HTMLSelectElement).value as InviteRole)}
+              >
+                <option value="member">구성원</option>
+                <option value="admin">관리자</option>
+              </select>
+            </label>
+            ${role === 'member' && html`<${PermissionSetField} value=${permissionSetId} onChange=${setPermissionSetId} />`}
+            <button type="submit" className="btn-primary" disabled=${issuing}>
+              ${issuing ? '만드는 중…' : '초대 링크 만들기'}
+            </button>
+          </form>
+        `}
 
         ${issued && html`
           <div className="ap-secret-box" role="status" data-testid="issued-invite-link">
@@ -205,13 +211,14 @@ export function InvitesTab(): ReactElement {
                             <span className=${`ap-badge ap-badge--${inv.role === 'admin' ? 'brass' : 'muted'}`}>
                               ${inviteRoleWords(inv.role)}
                             </span>
+                            <${EntrySetBadge} set=${inv.permissionSet} />
                             <span className=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' || inv.status.kind === 'issuer_ended' ? 'warn' : 'muted'}`}>
                               ${inviteStatusWords(inv.status)}
                             </span>
                             ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}
                           </div>
                           <div className="ap-muted mono">
-                            발급: ${inv.issuer.kind === 'local_operator' ? '로컬 운영자' : html`<${ShortId} value=${inv.issuer.userId} what="발급자 ID" />`} ·
+                            발급: ${inv.issuer.kind === 'local_operator' ? LOCAL_OPERATOR_WORDS : html`<${ShortId} value=${inv.issuer.userId} what="발급자 ID" />`} ·
                             만료 ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
                           </div>
                         </div>

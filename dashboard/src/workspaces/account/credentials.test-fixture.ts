@@ -70,6 +70,23 @@ export function wirePerson(id: string, fields: Fields = {}): Fields {
   return { user_id: id, identity: { provider: 'google', sub: `sub-of-${id}` }, role: 'member', ...fields }
 }
 
+/** One Slack guest of an Operator Keeper. */
+export function wireSlackGuest(grantId: string, fields: Fields = {}): Fields {
+  return {
+    grant_id: grantId,
+    keeper: `keeper of ${grantId}`,
+    let_in_by: 'u-admin',
+    let_in_at_ms: ISSUED_AT_MS,
+    status: 'open',
+    ...fields,
+  }
+}
+
+/** How many Slack guests the Keeper of a person has. */
+export function wireSlackGuestCount(keeper: string, owner: string, guests: number): Fields {
+  return { keeper, owner, guests }
+}
+
 export function wireCredentials(fields: Fields = {}): Fields {
   return {
     recorded_since_ms: RECORDED_SINCE_MS,
@@ -78,6 +95,7 @@ export function wireCredentials(fields: Fields = {}): Fields {
     pats: [],
     service_credentials: [],
     player_credentials: [],
+    slack_guests: [],
     ...fields,
   }
 }

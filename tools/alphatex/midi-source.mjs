@@ -499,12 +499,29 @@ export function midiSourceInfo(source) {
       name: trackName.decode(Uint8Array.from(events.find(event => event.kind === 'meta' && event.type === 3)?.data ?? [])) || `Track ${index + 1}` })) }
 }
 export function editMidiSourceNote(source, edit = {}) { return editMidiSourceNotes(source, [edit], { pattern: edit.pattern }) }
+
+// A deletion of a file note leaves both original events addressable.
+// Reusing their slots keeps their order relative to simultaneous controls.
+// An insertion, or a note whose release now belongs to a tie, has no such pair.
+export function removedSourceNotes(source, pattern) {
+  const removed = new Set(source.changes.filter(edit => edit.removed).map(edit => edit.id))
+  const pairs = new Map()
+  if (removed.size < 2) return pairs
+  const raw = midiSourcePattern({ ...source, changes: [], insertions: [], orders: undefined }, { pattern })
+  const events = new Map(raw.events.map(e => [e.id, e]))
+  for (const note of raw.notes) if (removed.has(note.id) && removed.has(note.off)) {
+    pairs.set(note.id, { note, on: events.get(note.id), off: events.get(note.off) })
+  }
+  return pairs
+}
+
 export function editMidiSourceNotes(source, edits, { pattern } = {}) {
   const performance = midiSourcePattern(source, { pattern }), info = midiSourceInfo(source)
   const notes = new Map(performance.notes.map(note => [note.id, note]))
   const { next, insert, place, finish } = sourcePatch(source)
   const events = new Map(performance.events.map(event => [event.id, event])), ports = performance.events.filter(isPort)
   const targets = new Map()
+  let removed
   for (const edit of edits) {
     const { id, kind = 'change', pitch, velocity, start, duration } = edit
     if (kind === 'insert') {
@@ -526,9 +543,11 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
       const port = ports.findLast(event => event.track === track && event.tick <= at)?.data[0] ?? 0
       targets.set(on, { off, port }); continue
     }
-    const note = notes.get(id)
+    if (kind === 'restore') removed ??= removedSourceNotes(source, pattern)
+    const pair = kind === 'restore' ? removed.get(id) : undefined
+    const note = kind === 'restore' ? pair?.note : notes.get(id)
     if (!note || targets.has(id)) throw new Error('No unique paired MIDI note selected')
-    const on = events.get(note.id), off = events.get(note.off)
+    const on = pair?.on ?? events.get(note.id), off = pair?.off ?? events.get(note.off)
     if (kind === 'tie') {
       const second = notes.get(edit.nextId)
       if (!second || targets.has(second.id) || note.track !== second.track || note.port !== second.port
@@ -544,7 +563,7 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
       place(off, { removed: true }); place(events.get(second.id), { removed: true })
       targets.set(id, { off: second.off, port: note.port }); targets.set(second.id, null)
     } else if (kind === 'remove') { place(on, { removed: true }); place(off, { removed: true }); targets.set(id, null) }
-    else if (kind === 'change') {
+    else if (kind === 'change' || kind === 'restore') {
       const key = integer(pitch ?? note.pitch, 'MIDI note pitch', 0, 127), vel = integer(velocity ?? note.velocity, 'MIDI note velocity', 1, 127)
       const at = integer(start ?? note.start, 'MIDI note start'), length = integer(duration ?? note.duration, 'MIDI note duration', 0)
       const end = integer(at + length, 'MIDI note end')
@@ -593,7 +612,7 @@ function sourcePatch(source) {
   const insert = (track, tick, bytes, id) => add(track, tick, { bytes }, id)
   const insertMeta = (track, tick, type, data) => add(track, tick, { kind: 'meta', type, data })
   const place = (event, value) => {
-    if (value.removed || value.tick !== event.tick) {
+    if (value.removed || value.tick !== event.tick || changes.get(event.id)?.removed) {
       detach(event.id)
       if (!value.removed) append(event.id, event.track, value.tick)
     }

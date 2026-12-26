@@ -7,6 +7,7 @@
 import { lacksChannel, neutralSound, partLane } from '../studio-performance.mjs'
 import { clashes, meets, someMeet } from './note-edits.mjs'
 import { keepStaves, sameScoreValue, sameSheet, storedSheet } from '../studio-sheet.mjs'
+import { removedSourceNotes } from '../midi-source.mjs'
 
 const placeFields = ['tick', 'duration', 'pitch'], noteFields = [...placeFields, 'velocity']
 const soundFields = ['program', 'level', 'pan']
@@ -136,7 +137,8 @@ function notesGoTogether(was, now, saved) {
 // Joining edits to a saved change of time would put them on the wrong
 // beat. Undoing that save is also a change of time for incoming notes.
 function conflictingTime(base, mine, theirs) {
-  const changed = state => !sameScoreValue(state.sheet?.clock ?? null, base.sheet?.clock ?? null)
+  const changed = state => !sameScoreValue(state.sheet?.clock ?? null, base.sheet?.clock ?? null) ||
+    (state.sheet?.clock && state.sheet.endTick !== base.sheet?.endTick)
   return (changed(mine) || changed(theirs)) &&
     !isSameState(mine, base) && !isSameState(theirs, base) && !isSameState(mine, theirs)
 }
@@ -314,6 +316,19 @@ function recognizing(file, saved) {
   }
 }
 
+// Tying two MIDI notes retains the second release, including its track
+// and order. Keep the operation when an unrelated save arrives. If a
+// participant itself changed, only the musician can reconcile the edits.
+function withLocalTies(here, file, saved, merged) {
+  const checkpoint = here.sourceTie
+  if (!checkpoint || merged === saved) return merged
+  const touched = new Set(checkpoint.edits.flatMap(e => e.nextId ? [e.id, e.nextId] : [e.id]))
+  const selected = state => state.tracks.flatMap(t => t.notes.filter(n => touched.has(n.id)))
+  if (!sameNotes(selected(file), selected(saved))) return undefined
+  const tracks = mergedItems(file.tracks, checkpoint.tracks, saved.tracks, mergedTrack)
+  return { ...merged, sourceTie: { edits: checkpoint.edits, tracks } }
+}
+
 // What a state of the song becomes when another editor turns `file` into `saved`: the save,
 // without what is undone in the state, and with the edits of the state on top. Undefined
 // where the edits do not go together with the save. If the save has begun to wait in the state
@@ -331,7 +346,10 @@ export function takenIn(song, file, state, saved, waited) {
     // explicit choice even when neither editor changed the same note.
     if (!sameSheet(next.sheet, chosenSheet(from, here, base))) return undefined
     const left = roomFor(song, file, isEdited, undone, base, saved, next)
-    if (left === undone) return settled({ ...next, base, lacking: lacking && joined(file, lacking, saved, nothing) }, saved)
+    if (left === undone) {
+      const merged = settled({ ...next, base, lacking: lacking && joined(file, lacking, saved, nothing) }, saved)
+      return withLocalTies(here, file, saved, merged)
+    }
     // What has no room is an edit.
     if (!left || isSameState(left, undone)) return undefined
     undone = left
@@ -347,13 +365,17 @@ export const stepTo = state => () => state
 const changedSteps = (steps, change) => steps.map(step => () => change(step()))
 
 // Makes a state from before a save turned `file` into `saved` one to go to. A note that
-// the file no longer holds is one to put in, with a new ID: another can have its own by now.
-function restoring(kind, file, saved) {
+// the file no longer holds needs a fresh ID unless its original MIDI pair
+// is still available in the backing file.
+function restoring({ kind, midi }, file, saved) {
   if (kind === 'audio') return state => settled(state, saved)
   const recognize = recognizing(file, saved), there = itemsOf(saved)
+  const restorable = midi && (kind === 'midi' || kind === 'dawproject') ? removedSourceNotes(midi) : new Map()
+  const source = byId(file.tracks)
   const lost = new Map([...itemsOf(file).values()].map(({ id, notes }) => {
     const kept = byId(there.get(id)?.notes ?? [])
-    return [id, new Map(notes.filter(note => !kept.has(note.id)).map(note => [note.id, 'new:' + crypto.randomUUID()]))]
+    const missing = notes.filter(note => !kept.has(note.id) && !(source.has(id) && restorable.has(note.id)))
+    return [id, new Map(missing.map(note => [note.id, 'new:' + crypto.randomUUID()]))]
   }))
   // Most states share most of their tracks.
   const done = new WeakMap()
@@ -371,8 +393,9 @@ function restoring(kind, file, saved) {
 // The history after a save from elsewhere turned `file` into `saved`. A state that was undone
 // is put on top of it, as `takenIn` does. Where the two do not go together it stays in place
 // of the save, which it lacks then.
-export function stepsOnTop({ past, future }, { id, kind }, file, saved) {
-  const restored = restoring(kind, file, saved), recognize = recognizing(file, saved)
+export function stepsOnTop({ past, future }, song, file, saved) {
+  const { id, kind } = song
+  const restored = restoring(song, file, saved), recognize = recognizing(file, saved)
   const leaving = state => {
     const { base = file, lacking = base, ...here } = recognize(state)
     return restored({ ...here, base, lacking: joined(file, lacking, saved, nothing) })
@@ -384,8 +407,8 @@ export function stepsOnTop({ past, future }, { id, kind }, file, saved) {
 // The history after a save made here turned `file` into `saved`, which is what `mine` holds.
 // The edits in it are edits no more: an earlier state has no others, and a later one has them
 // in its `base`. What `mine` lacked is not in the file any more, and no state lacks it.
-export function stepsAfterSave({ past, future }, { kind }, file, saved, mine) {
-  const restored = restoring(kind, file, saved), from = mine.base ?? file, whole = mine.lacking ?? from
+export function stepsAfterSave({ past, future }, song, file, saved, mine) {
+  const restored = restoring(song, file, saved), from = mine.base ?? file, whole = mine.lacking ?? from
   return { past: changedSteps(past, ({ base, lacking, ...state }) => restored({ ...state, base: state,
     lacking: lacking && joined(whole, from, joined(base, state, lacking)) })),
   future: changedSteps(future, ({ base = file, lacking, ...state }) => restored({ ...state, base: joined(from, mine, base),

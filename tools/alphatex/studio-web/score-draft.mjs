@@ -6,8 +6,9 @@ export const fields = ['tick', 'duration', 'pitch', 'velocity']
 function noteValues(note) {
   return Object.fromEntries(fields.map((k) => [k, note[k]]))
 }
-function editList(original, edited) {
+function editList(original, edited, source) {
   const removed = [], result = []
+  const deleted = new Set(source?.changes.filter(event => event.removed).map(event => event.id))
   const [saved, here] = [original, edited].map((tracks) => new Map(tracks.map((t) => [t.id, t])))
   for (const id of new Set([...saved.keys(), ...here.keys()])) {
     const before = saved.get(id), after = here.get(id), track = after ?? before
@@ -18,6 +19,8 @@ function editList(original, edited) {
       if (prev) {
         old.delete(n.id)
         if (fields.some((f) => n[f] !== prev[f])) result.push({ kind: 'change', id: n.id, ...noteValues(n) })
+      } else if (deleted.has(n.id)) {
+        result.push({ kind: 'restore', id: n.id, ...noteValues(n) })
       } else
         result.push({
           kind: 'insert',
@@ -38,7 +41,7 @@ export function sourceEditsFor(song, draft) {
   // A tie must observe its two attacks as they stood at that edit,
   // including the notes inserted in this draft.
   const checkpoint = draft.sourceTie
-  const changes = editList(checkpoint?.tracks ?? song.tracks, draft.tracks)
+  const changes = editList(checkpoint?.tracks ?? song.tracks, draft.tracks, song.midi)
   return checkpoint ? checkpoint.edits.concat(changes) : changes
 }
 

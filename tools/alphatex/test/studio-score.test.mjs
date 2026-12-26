@@ -183,6 +183,56 @@ test('a bar splice preserves program, controller and attack order, and a copied 
   }
 })
 
+test('undo restores a deleted source pair in place before a same-tick instrument change', async t => {
+  const run = await workspace(t)
+  const raw = smf([[midi(0, 0x90, 60, 90), midi(0, 0xc0, 27), midi(120, 0x80, 60, 42), meta(960, 0x2f)]])
+  const song = await run({ op: 'import', name: 'restore.mid', data: dataOf(raw) })
+  const file = draftOf(song), id = file.tracks[0].notes[0].id
+  await assert.rejects(run({ op: 'save', id: song.id, revision: song.revision, edits: [{ kind: 'restore', id }] }))
+  const removed = editBars(song, file, measure(0, 480), { kind: 'delete' }).draft
+  const saved = await save(run, song, removed)
+  assert.deepEqual(played(await read(run, saved.id)), [])
+  const undo = stepsAfterSave({ past: [stepTo(file)], future: [] }, saved, file, draftOf(saved), removed).past[0]()
+  await save(run, saved, undo)
+  const events = await read(run, song.id)
+  assert.deepEqual(events.events.filter(e => e.kind === 'channel').map(e => [e.tick, ...e.bytes]), [
+    [0, 0x90, 60, 90], [0, 0xc0, 27], [120, 0x80, 60, 42],
+  ])
+})
+
+test('identical conductor events cannot hide a deleted measure from another editor', async t => {
+  const run = await workspace(t)
+  const first = await run({ op: 'new', title: 'Shared time' })
+  const original = { tracks: [], parts: [{ ...first.parts[0], notes: [note('b', 3840, 60, 480)] }] }
+  const whole = editBars(first, original, measure(0, 7680), { kind: 'tempo', bpm: 100 }).draft
+  const saved = await save(run, first, whole), file = draftOf(saved)
+  const shorter = editBars(saved, file, measure(0, 3840), { kind: 'delete' }).draft
+  const chord = { ...file, parts: [{ ...file.parts[0], notes: [...file.parts[0].notes, note('c', 3840, 67, 480)] }] }
+  assert.deepEqual(shorter.sheet.clock, file.sheet.clock)
+  assert.equal(takenIn(saved, file, shorter, chord), undefined)
+  assert.equal(takenIn(saved, file, chord, shorter), undefined)
+})
+
+test('a remote mixer edit preserves an unsaved tie and its outer release on another MIDI track', async t => {
+  const run = await workspace(t)
+  const raw = smf([
+    [midi(0, 0x90, 64, 83), midi(120, 0x80, 64, 10), midi(120, 0x90, 64, 80), meta(480, 0x2f)],
+    [midi(240, 0x80, 64, 79), meta(480, 0x2f)],
+  ])
+  const song = await run({ op: 'import', name: 'tie.mid', data: dataOf(raw) })
+  const file = draftOf(song), track = file.tracks[0], [first, next] = track.notes
+  const tracks = [{ ...track, notes: [{ ...first, duration: 240, release: next.release }] }, ...file.tracks.slice(1)]
+  const local = { tracks, parts: [], sourceTie: { tracks, edits: [{ kind: 'tie', id: first.id, nextId: next.id }] } }
+  const saved = await run({ op: 'save', id: song.id, revision: song.revision, sounds: { [track.id]: { level: 75 } } })
+  const merged = takenIn(saved, file, local, draftOf(saved))
+  const result = await save(run, saved, merged)
+  assert.equal(result.tracks[0].sound.level, 75)
+  const events = midiSourcePattern(result.midi)
+  assert.deepEqual(played(events), [[64, 0, 240]])
+  const end = events.events.find(e => e.id === events.notes[0].off)
+  assert.deepEqual([end.track, end.bytes], [1, [0x80, 64, 79]])
+})
+
 test('duplicate bars, change their meter, and set a tempo only over the selection', async t => {
   const run = await workspace(t)
   const song = await run({ op: 'new', title: 'Time' })

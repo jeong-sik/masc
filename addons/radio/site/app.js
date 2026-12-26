@@ -79,8 +79,8 @@
     pill.classList.toggle("is-polling", mode === "polling");
     pill.classList.toggle("is-reconnecting", mode === "reconnecting");
     label.textContent = mode === "connected"
-      ? "LIVE PUSH"
-      : (mode === "reconnecting" ? "RECONNECT" : "POLLING");
+      ? requestText("LIVE PUSH", "바로 반영")
+      : (mode === "reconnecting" ? requestText("RECONNECT", "다시 연결 중") : requestText("POLLING", "3초마다 확인"));
   }
 
   function closeEvents() {
@@ -285,7 +285,7 @@
     const btn = $("mute");
     if (!btn) return;
     btn.classList.toggle("is-muted", Boolean(isMuted));
-    btn.textContent = isMuted ? "MUTE" : "VOL";
+    btn.textContent = isMuted ? requestText("MUTE", "소리 꺼짐") : requestText("VOL", "소리");
   }
 
   async function fetchJson(path, signal) {
@@ -299,15 +299,15 @@
   }
 
   function extLinkLabel(urlStr) {
-    if (typeof urlStr !== "string") return "Open link";
+    if (typeof urlStr !== "string") return requestText("Open link", "원곡 보기");
     try {
       const host = new URL(urlStr).hostname.toLowerCase();
-      if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "Open on YouTube";
-      if (host === "music.apple.com") return "Open in Apple Music";
-      if (host === "open.spotify.com") return "Open in Spotify";
-      if (host === "soundcloud.com" || host === "www.soundcloud.com") return "Open on SoundCloud";
+      if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return requestText("Open on YouTube", "유튜브에서 보기");
+      if (host === "music.apple.com") return requestText("Open in Apple Music", "Apple Music에서 보기");
+      if (host === "open.spotify.com") return requestText("Open in Spotify", "Spotify에서 보기");
+      if (host === "soundcloud.com" || host === "www.soundcloud.com") return requestText("Open on SoundCloud", "SoundCloud에서 보기");
     } catch (_) {}
-    return "Open link";
+    return requestText("Open link", "원곡 보기");
   }
 
   function clearNowPlaying(keepStationCredit = false) {
@@ -325,13 +325,15 @@
 
   function clearChannelDisplay() {
     $("live-pill").classList.remove("is-live", "is-waiting", "is-off-schedule");
-    $("live-state").textContent = "CONNECTING";
-    $("show-title").textContent = "Tuning...";
+    $("live-state").textContent = requestText("CONNECTING", "연결 중");
+    $("show-title").textContent = requestText("Tuning...", "주파수를 맞추는 중");
     for (const id of ["channel-freq", "show-meta", "playlist", "shows", "schedule-heading"]) {
       const el = $(id);
       if (el) el.textContent = "";
     }
     $("more").hidden = true;
+    schedule = null;
+    cabinet?.show({ shows: [], now: -1, live: false, spoken: new Set() });
     clearNowPlaying();
     renderReactions({});
     syncSseUi("polling");
@@ -391,15 +393,98 @@
     refreshAll();
   }
 
+  // The cabinet draws what these same answers say. A page without it still plays.
+  const cabinet = $("cabinet") && window.RadioNacre?.create({
+    hero: $("hero"), scene: $("nacre-scene"), tide: $("nacre-tide"), box: $("cabinet"), note: $("cabinet-note"),
+    words: {
+      get onAir() { return requestText("ON AIR", "방송 중"); },
+      get away() { return requestText("Has not spoken yet", "아직 말하지 않았습니다"); },
+      get empty() { return requestText("Empty drawer", "빈 서랍"); },
+      at: (show) => Number.isInteger(show.start_hour) ? requestText(`${show.start_hour}:00`, `${show.start_hour}시`) : "",
+      hours: (show) => formatSlotHours(show),
+    },
+  });
+  const STANDBY_SUFFIX = " (Standby)";
+  const SPEAKER_PAGE_SIZE = 60;
+  let stationName = "";
+  // Null until /station answers for this channel. An unread schedule is not an empty one.
+  let schedule = null;
+  // Who has spoken on the programme on air, kept until the next one starts.
+  let voices = { key: null, names: new Set() };
+
+  // A stand-in keeps their own name and face.
+  function personOf(line) {
+    return line.is_standby && line.speaker.endsWith(STANDBY_SUFFIX)
+      ? line.speaker.slice(0, -STANDBY_SUFFIX.length) : line.speaker;
+  }
+
+  function hear(line) {
+    // A newsroom bulletin interrupts a programme. Its reader is not a guest.
+    if (line.kind !== "voice" || line.is_newsroom || typeof line.speaker !== "string") return;
+    const name = personOf(line);
+    // Between hosts the station speaks in its own name. It is not a guest.
+    if (name && name !== stationName) voices.names.add(name);
+  }
+
+  // The newest page of scripts can miss a guest who spoke an hour ago, so read
+  // back once to the start of the programme.
+  async function recallVoices(start) {
+    const mine = voices;
+    let before = null;
+    let last = null;
+    try {
+      do {
+        const q = new URLSearchParams({ kind: "voice", limit: String(SPEAKER_PAGE_SIZE) });
+        if (activeChannel) q.set("ch", activeChannel);
+        if (before) {
+          q.set("before", String(before));
+          if (last) q.set("before_id", last);
+        }
+        const page = await fetchJson(`/scripts?${q}`, activeAbort?.signal);
+        if (mine !== voices || !Array.isArray(page.items)) return;
+        for (const line of page.items) if (line.started_at >= start) hear(line);
+        before = page.items.length && page.items[page.items.length - 1].started_at >= start ? page.next_before : null;
+        last = page.next_before_id;
+      } while (Number.isFinite(before));
+    } catch (_) {
+      // The next programme change or page load reads again. Until then a guest
+      // appears as soon as they speak.
+    }
+    if (mine === voices) updateCabinet();
+  }
+
+  function updateCabinet() {
+    if (!cabinet || !schedule) return;
+    // In a station break the receiver answers instead, and while reconnecting nobody
+    // does. Neither says which programme is on air.
+    const air = lastOnAir && !lastOnAir.continuity ? lastOnAir : null;
+    const { show, playing } = air || {};
+    if (air) {
+      const key = `${air.channel.id}@${show?.start ?? ""}`;
+      if (voices.key !== key) {
+        voices = { key, names: new Set() };
+        if (Number.isFinite(show?.start)) recallVoices(show.start);
+      }
+      if (air.state === "live" && playing) hear(playing);
+    }
+    // A channel without a schedule is one programme that never closes.
+    const channel = lastOnAir?.channel;
+    const shows = schedule.length || !channel ? schedule
+      : [{ title: channel.name, credit: show?.credit || playing?.speaker || "", concept: channel.description }];
+    const now = !air ? -1 : !schedule.length ? 0
+      : shows.findIndex((s) => Number.isFinite(show?.start) && s.start === show.start);
+    cabinet.show({ shows, now, live: air?.state === "live", spoken: voices.names });
+  }
+
   function formatSlotHours(show) {
     if (!show || typeof show.start_hour !== "number" || typeof show.end_hour !== "number") return "";
     return `${String(show.start_hour).padStart(2, "0")}:00-${String(show.end_hour).padStart(2, "0")}:00`;
   }
 
   function channelScheduleLabel(mode, onSchedule) {
-    if (mode === "scheduled") return onSchedule === false ? "Scheduled · Off Hours" : "Scheduled";
-    if (mode === "on_demand") return "On-Demand";
-    return "Continuous";
+    if (mode === "scheduled") return onSchedule === false ? requestText("Scheduled · Off Hours", "정규 편성 · 쉬는 시간") : requestText("Scheduled", "정규 편성");
+    if (mode === "on_demand") return requestText("On-Demand", "수시 방송");
+    return requestText("Continuous", "종일 방송");
   }
 
   function renderChannels(channels, selectedId) {
@@ -441,19 +526,20 @@
           sub.textContent = ch.show_hours ? `${ch.show_hours} · ${ch.show_title}` : ch.show_title;
         } else if (state === "off_schedule" && ch.next_show) {
           const nextHh = formatSlotHours(ch.next_show);
-          sub.textContent = `Next ${nextHh} · ${ch.next_show.title}`;
+          sub.textContent = `${requestText("Next", "다음")} ${nextHh} · ${ch.next_show.title}`;
         } else if (state === "off_schedule") {
-          sub.textContent = "Off schedule";
+          sub.textContent = requestText("Off schedule", "편성 없음");
         } else if (ch.schedule_mode === "on_demand") {
-          sub.textContent = state === "waiting" ? "On-demand · Standby" : "On-demand";
+          sub.textContent = state === "waiting" ? requestText("On-demand · Standby", "수시 방송 · 준비 중") : requestText("On-demand", "수시 방송");
         } else {
-          sub.textContent = ch.credit || "Continuous";
+          sub.textContent = ch.credit || requestText("Continuous", "종일 방송");
         }
         const badgeClass = state === "live" ? " live" : (state === "waiting" ? " waiting" : "");
         badge.className = "ch-state-pill" + badgeClass;
         badge.textContent = {
-          live: "ON AIR", waiting: "STANDBY", off_schedule: "OFF HRS", reconnecting: "RECONNECTING",
-        }[state] || "OFF";
+          live: requestText("ON AIR", "방송 중"), waiting: requestText("STANDBY", "준비 중"),
+          off_schedule: requestText("OFF HRS", "쉬는 시간"), reconnecting: requestText("RECONNECTING", "다시 연결 중"),
+        }[state] || requestText("OFF", "꺼짐");
       }
       if (selected) activeDial = { id: ch.id, showState };
       if (selected && onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) showState("reconnecting");
@@ -464,6 +550,45 @@
       bar.appendChild(btn);
     }
   }
+
+  // A list row is a picture, what it is, and when. The picture is drawn by the
+  // cabinet's code, so a page without it shows the words alone.
+  function fillRow(row, { title, sub, end, kind, subject }) {
+    row.className = row.className ? `${row.className} row` : "row";
+    title.className = `${title.className || ""} row-title`.trim();
+    row.appendChild(title);
+    for (const [text, className] of [[sub, "row-sub"], [end, "row-end"]]) {
+      if (!text) continue;
+      const el = document.createElement("span");
+      el.className = className;
+      el.textContent = text;
+      row.appendChild(el);
+    }
+    const mark = kind && subject && window.RadioNacre?.stamp(kind, subject);
+    if (mark) row.appendChild(mark);
+    return row;
+  }
+
+  const clockText = (at) => (Number.isFinite(at)
+    ? new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "");
+
+  function songLink(track, title) {
+    const url = track?.video && VIDEO_RE.test(track.video)
+      ? `https://www.youtube.com/watch?v=${track.video}` : safeHttpsUrl(track?.url);
+    const el = document.createElement(url ? "a" : "span");
+    el.textContent = title || (track ? `${track.artist} - ${track.title}` : requestText("Track", "노래"));
+    if (url) {
+      el.className = "ext-link";
+      el.href = url;
+      el.target = "_blank";
+      el.rel = "noopener noreferrer";
+    }
+    return el;
+  }
+
+  let stationZone;
+  const airedAt = (at, options) => new Intl.DateTimeFormat(koreanRequests ? "ko" : "en", { timeZone: stationZone, ...options })
+    .format(new Date(at * 1000));
 
   function renderSchedule(schedule, scheduleMode) {
     const box = $("shows");
@@ -478,47 +603,51 @@
       const empty = document.createElement("p");
       empty.className = "muted";
       empty.textContent = scheduleMode === "on_demand"
-        ? "On-demand channel (no fixed schedule)"
-        : "Continuous broadcast";
+        ? requestText("On-demand channel (no fixed schedule)", "정해진 편성 없이 수시로 방송합니다")
+        : requestText("Continuous broadcast", "종일 이어지는 방송입니다");
       box.appendChild(empty);
       return;
     }
+    const dayOf = (s) => (Number.isFinite(s.start) ? airedAt(s.start, { month: "long", day: "numeric", weekday: "short" }) : "");
+    let day = dayOf(schedule[0]);
     for (const s of schedule) {
+      if (dayOf(s) !== day) {
+        day = dayOf(s);
+        const heading = document.createElement("h4");
+        heading.className = "show-day";
+        heading.textContent = day;
+        box.appendChild(heading);
+      }
       const det = document.createElement("details");
       if (s.is_current) {
         det.className = "is-current";
         det.open = true;
       }
       const sum = document.createElement("summary");
-      const hh = `${String(s.start_hour).padStart(2, "0")}:00-${String(s.end_hour).padStart(2, "0")}:00`;
-      const panels = Array.isArray(s.panelist_credits) && s.panelist_credits.length
-        ? ` · Panel: ${s.panelist_credits.join(", ")}`
-        : "";
-      if (s.is_current) {
-        const nowTag = document.createElement("span");
-        nowTag.className = "show-now-tag";
-        nowTag.textContent = "NOW";
-        sum.appendChild(nowTag);
-      }
-      const sumText = document.createElement("span");
-      sumText.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "") + panels;
-      sum.appendChild(sumText);
+      const title = document.createElement("span");
+      title.textContent = s.title;
+      const guests = Array.isArray(s.panelist_credits) && s.panelist_credits.length
+        ? `${requestText("Panel", "손님")}: ${s.panelist_credits.join(", ")}` : "";
+      fillRow(sum, { title, sub: [s.credit, guests].filter(Boolean).join(" · "), kind: "programme", subject: s });
+      const [from, to] = formatSlotHours(s).split("-");
+      const hours = document.createElement("span");
+      hours.className = "show-hours";
+      hours.textContent = from;
+      const until = document.createElement("small");
+      until.className = s.is_current ? "show-now-tag" : "";
+      until.textContent = s.is_current ? requestText("NOW", "지금") : to ? `~ ${to}` : "";
+      hours.appendChild(until);
+      sum.appendChild(hours);
       det.appendChild(sum);
-      if (Array.isArray(s.panelist_credits) && s.panelist_credits.length) {
-        const pWrap = document.createElement("div");
-        pWrap.className = "show-panels";
-        for (const pName of s.panelist_credits) {
-          const chip = document.createElement("span");
-          chip.className = "panel-chip";
-          chip.textContent = pName;
-          pWrap.appendChild(chip);
-        }
-        det.appendChild(pWrap);
-      }
       if (s.concept || s.topic || s.sound) {
         const desc = document.createElement("p");
         desc.className = "show-desc";
-        desc.textContent = [s.concept, s.topic, s.sound].filter(Boolean).join(" / ");
+        const topic = document.createElement("span");
+        topic.textContent = s.topic || "";
+        const manner = document.createElement("small");
+        manner.textContent = [s.concept, s.sound].filter(Boolean).join(" · ");
+        desc.appendChild(topic);
+        desc.appendChild(manner);
         det.appendChild(desc);
       }
       box.appendChild(det);
@@ -546,39 +675,16 @@
     if (!playlistItems.length) {
       const li = document.createElement("li");
       li.className = "muted";
-      li.textContent = "No tracks played on this channel yet";
+      li.textContent = requestText("No tracks played on this channel yet", "아직 나온 노래가 없습니다");
       ul.appendChild(li);
     } else {
       for (const item of playlistItems) {
         const li = document.createElement("li");
-        const left = document.createElement("span");
         const tr = item.track;
-        if (tr && tr.video && VIDEO_RE.test(tr.video)) {
-          const a = document.createElement("a");
-          a.className = "ext-link";
-          a.href = `https://www.youtube.com/watch?v=${tr.video}`;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
-          left.appendChild(a);
-        } else if (tr && safeHttpsUrl(tr.url)) {
-          const a = document.createElement("a");
-          a.className = "ext-link";
-          a.href = safeHttpsUrl(tr.url);
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
-          left.appendChild(a);
-        } else {
-          left.textContent = item.title || "Track";
-        }
-        const right = document.createElement("span");
-        right.className = "muted";
-        right.textContent = item.started_at
-          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "";
-        li.appendChild(left);
-        li.appendChild(right);
+        fillRow(li, {
+          title: songLink(tr, tr?.title || item.title), sub: tr?.title ? tr.artist : "", end: clockText(item.started_at),
+          kind: "song", subject: item.title || tr?.title,
+        });
         ul.appendChild(li);
       }
     }
@@ -605,13 +711,13 @@
   }
 
   function speechLabel(seg, hostLabel, spotLabel) {
-    if (seg.programme_music?.kind === "opening") return "OPENING";
-    if (seg.programme_music?.kind === "signal") return "SIGNAL";
-    if (seg.programme_music?.kind === "gap") return "MUSIC";
-    if (seg.kind === "spot") return seg.is_newsroom ? "NEWSROOM SPOT" : spotLabel;
-    if (seg.is_standby) return "STANDBY RELIEF";
-    if (seg.is_newsroom) return "NEWSROOM";
-    return seg.is_panel ? "PANEL" : hostLabel;
+    if (seg.programme_music?.kind === "opening") return requestText("OPENING", "여는 음악");
+    if (seg.programme_music?.kind === "signal") return requestText("SIGNAL", "시그널");
+    if (seg.programme_music?.kind === "gap") return requestText("MUSIC", "음악");
+    if (seg.kind === "spot") return seg.is_newsroom ? requestText("NEWSROOM SPOT", "뉴스룸 안내") : spotLabel;
+    if (seg.is_standby) return requestText("STANDBY RELIEF", "대신 진행");
+    if (seg.is_newsroom) return requestText("NEWSROOM", "뉴스룸");
+    return seg.is_panel ? requestText("PANEL", "손님") : hostLabel;
   }
 
   function renderScripts() {
@@ -627,10 +733,10 @@
       const li = document.createElement("li");
       li.className = "muted script-empty";
       li.textContent = scriptFilter === "spot"
-        ? "No CM or station spots aired on this channel yet"
+        ? requestText("No CM or station spots aired on this channel yet", "아직 나온 광고나 안내가 없습니다")
         : (scriptFilter === "voice"
-          ? "No DJ or panel scripts on this channel yet"
-          : "No broadcast scripts recorded on this channel yet");
+          ? requestText("No DJ or panel scripts on this channel yet", "아직 나눈 이야기가 없습니다")
+          : requestText("No broadcast scripts recorded on this channel yet", "아직 남은 이야기가 없습니다"));
       list.appendChild(li);
     } else {
       for (const item of scriptItems) {
@@ -645,15 +751,19 @@
         const meta = document.createElement("div");
         meta.className = "script-meta";
 
-        const badge = document.createElement("span");
-        badge.className = "script-badge";
-        badge.textContent = item.source ? "NEWS" : speechLabel(item, "DJ", "CM / SPOT");
-        meta.appendChild(badge);
-
         const speaker = document.createElement("span");
         speaker.className = "script-speaker";
-        speaker.textContent = item.speaker || (isSpot ? "Station" : "Host");
+        speaker.textContent = item.speaker || (isSpot ? requestText("Station", "방송국") : requestText("Host", "진행자"));
         meta.appendChild(speaker);
+
+        // A host's own line needs no label. The name says it.
+        const label = item.source ? requestText("NEWS", "뉴스") : speechLabel(item, "", requestText("CM / SPOT", "광고 · 안내"));
+        if (label) {
+          const badge = document.createElement("span");
+          badge.className = "script-badge";
+          badge.textContent = label;
+          meta.appendChild(badge);
+        }
 
         if (isSpot && item.title && item.title !== item.speaker) {
           const titleEl = document.createElement("span");
@@ -665,15 +775,13 @@
         if (isLive) {
           const liveTag = document.createElement("span");
           liveTag.className = "script-live-tag";
-          liveTag.textContent = "ON AIR";
+          liveTag.textContent = requestText("ON AIR", "지금 나오는 말");
           meta.appendChild(liveTag);
         }
 
         const timeEl = document.createElement("time");
         timeEl.className = "script-time";
-        timeEl.textContent = Number.isFinite(item.started_at)
-          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "";
+        timeEl.textContent = clockText(item.started_at);
         meta.appendChild(timeEl);
 
         const body = document.createElement("p");
@@ -704,6 +812,8 @@
           source.textContent = item.source.publisher + " · " + published;
           li.appendChild(source);
         }
+        const mark = item.speaker && window.RadioNacre?.stamp("face", personOf(item));
+        if (mark) li.appendChild(mark);
         list.appendChild(li);
       }
     }
@@ -716,6 +826,7 @@
     window.RadioPlayer?.refreshStalledMeter?.();
     if (!lastOnAir || lastOnAir.state !== "live" || (!lastOnAir.playing && !lastOnAir.stage)) {
       $("progress-fill").style.width = "0%";
+      cabinet?.progress(0);
       $("time-elapsed").textContent = "0:00";
       $("time-total").textContent = "0:00";
       return;
@@ -737,6 +848,7 @@
     }
     const elapsed = Math.min(dur, Math.max(0, baseElapsed + drift));
     $("progress-fill").style.width = `${Math.min(100, (elapsed / dur) * 100).toFixed(1)}%`;
+    cabinet?.progress(elapsed / dur);
     $("time-elapsed").textContent = formatTime(elapsed);
     $("time-total").textContent = formatTime(dur);
   }
@@ -766,7 +878,7 @@
         if (stageImg.getAttribute("src") !== stage.visual_url) {
           stageImg.src = stage.visual_url;
         }
-        stageImg.alt = stage.title || "Broadcast visual";
+        stageImg.alt = stage.title || requestText("Broadcast visual", "방송 화면");
         stageImg.hidden = false;
         visible = true;
       } else {
@@ -879,10 +991,10 @@
     pill.classList.toggle("is-waiting", data.state === "waiting");
     pill.classList.toggle("is-off-schedule", data.state === "off_schedule");
     stateEl.textContent = data.state === "live"
-      ? "ON AIR"
+      ? requestText("ON AIR", "방송 중")
       : (data.state === "off_schedule"
-        ? "OFF SCHEDULE"
-        : (data.state === "waiting" ? "STANDBY" : "OFF AIR"));
+        ? requestText("OFF SCHEDULE", "쉬는 시간")
+        : (data.state === "waiting" ? requestText("STANDBY", "준비 중") : requestText("OFF AIR", "방송 멈춤")));
 
     const modeLabel = channelScheduleLabel(data.channel.schedule_mode, data.channel.on_schedule);
     $("channel-freq").textContent = `${data.channel.frequency} · ${data.channel.name} · ${modeLabel}`;
@@ -891,7 +1003,7 @@
     } else if (data.stage && data.stage.title) {
       $("show-title").textContent = data.stage.title;
     } else if (data.state === "off_schedule") {
-      $("show-title").textContent = `${data.channel.name} (Off Schedule)`;
+      $("show-title").textContent = `${data.channel.name} (${requestText("Off Schedule", "쉬는 시간")})`;
     } else {
       $("show-title").textContent = data.channel.name;
     }
@@ -902,7 +1014,7 @@
     if (data.show && data.show.concept) metaParts.push(data.show.concept);
     if (!metaParts.length && data.state === "off_schedule" && data.next_show) {
       const nextHh = formatSlotHours(data.next_show);
-      metaParts.push(`Next broadcast: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`);
+      metaParts.push(`${requestText("Next broadcast", "다음 방송")}: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`);
     } else if (!metaParts.length && data.channel.description) {
       metaParts.push(data.channel.description);
     }
@@ -918,27 +1030,27 @@
     if (data.state === "live" && data.playing) {
       const seg = data.playing;
       const srcLabelMap = {
-        youtube: "MUSIC · YOUTUBE",
-        spotify: "MUSIC · SPOTIFY",
-        apple_music: "MUSIC · APPLE",
-        soundcloud: "MUSIC · SOUNDCLOUD",
-        local: "MUSIC · LOCAL",
-        vault: "MUSIC · VAULT",
+        youtube: requestText("MUSIC · YOUTUBE", "노래 · 유튜브"),
+        spotify: requestText("MUSIC · SPOTIFY", "노래 · Spotify"),
+        apple_music: requestText("MUSIC · APPLE", "노래 · Apple Music"),
+        soundcloud: requestText("MUSIC · SOUNDCLOUD", "노래 · SoundCloud"),
+        local: requestText("MUSIC · LOCAL", "노래 · 보관함"),
+        vault: requestText("MUSIC · VAULT", "노래 · 보관함"),
       };
-      const speech = speechLabel(seg, "HOST", "SPOT");
+      const speech = speechLabel(seg, requestText("HOST", "진행자"), requestText("SPOT", "광고 · 안내"));
       const kindMap = {
         voice: speech,
-        track: (seg.track && srcLabelMap[seg.track.source]) || "MUSIC",
+        track: (seg.track && srcLabelMap[seg.track.source]) || requestText("MUSIC", "노래"),
         spot: speech,
       };
-      npKindEl.textContent = kindMap[seg.kind] || "LIVE";
+      npKindEl.textContent = kindMap[seg.kind] || requestText("LIVE", "방송 중");
       if (npKindEl && npKindEl.classList) {
         npKindEl.classList.toggle("is-panel", Boolean(seg.is_panel));
         npKindEl.classList.toggle("is-standby", Boolean(seg.is_standby));
         npKindEl.classList.toggle("is-newsroom", Boolean(seg.is_newsroom));
       }
       $("np-speaker").textContent = seg.speaker || "";
-      $("np-title").textContent = seg.title || (seg.track ? `${seg.track.artist} - ${seg.track.title}` : "On Air");
+      $("np-title").textContent = seg.title || (seg.track ? `${seg.track.artist} - ${seg.track.title}` : requestText("On Air", "방송 중"));
 
       if (seg.text) {
         npText.textContent = seg.text;
@@ -949,7 +1061,7 @@
 
       if (seg.track && seg.track.video && VIDEO_RE.test(seg.track.video)) {
         extLink.href = `https://www.youtube.com/watch?v=${seg.track.video}`;
-        extLink.textContent = "Open on YouTube";
+        extLink.textContent = requestText("Open on YouTube", "유튜브에서 보기");
         extLink.dataset.video = seg.track.video;
         extLink.hidden = false;
       } else {
@@ -966,9 +1078,9 @@
       }
     } else if (data.state === "live" && data.stage) {
       const stage = data.stage;
-      $("np-kind").textContent = (stage.mode || "STAGE").toUpperCase();
+      $("np-kind").textContent = (stage.mode || requestText("STAGE", "무대")).toUpperCase();
       $("np-speaker").textContent = (stage.chyron && stage.chyron.credit) || "";
-      $("np-title").textContent = stage.title || "Live Stage";
+      $("np-title").textContent = stage.title || requestText("Live Stage", "지금 무대");
       if (stage.subtitle) {
         npText.textContent = stage.subtitle;
         npText.hidden = false;
@@ -977,17 +1089,17 @@
       }
       if (stage.video && VIDEO_RE.test(stage.video)) {
         extLink.href = `https://www.youtube.com/watch?v=${stage.video}`;
-        extLink.textContent = "Open on YouTube";
+        extLink.textContent = requestText("Open on YouTube", "유튜브에서 보기");
         extLink.dataset.video = stage.video;
         extLink.hidden = false;
       } else if (stage.apple_music) {
         extLink.href = `https://music.apple.com/${stationCountry}/song/${stage.apple_music}`;
-        extLink.textContent = "Open in Apple Music";
+        extLink.textContent = requestText("Open in Apple Music", "Apple Music에서 보기");
         delete extLink.dataset.video;
         extLink.hidden = false;
       } else if (stage.spotify_uri && stage.spotify_uri.startsWith("spotify:track:")) {
         extLink.href = `https://open.spotify.com/track/${stage.spotify_uri.split(":").pop()}`;
-        extLink.textContent = "Open in Spotify";
+        extLink.textContent = requestText("Open in Spotify", "Spotify에서 보기");
         delete extLink.dataset.video;
         extLink.hidden = false;
       } else {
@@ -996,16 +1108,16 @@
       }
     } else {
       $("np-kind").textContent = data.state === "off"
-        ? "OFF AIR"
-        : (data.state === "off_schedule" ? "OFF SCHEDULE" : "STANDBY");
+        ? requestText("OFF AIR", "방송 멈춤")
+        : (data.state === "off_schedule" ? requestText("OFF SCHEDULE", "쉬는 시간") : requestText("STANDBY", "준비 중"));
       $("np-speaker").textContent = "";
       if (data.state === "off") {
-        $("np-title").textContent = "Broadcast paused";
+        $("np-title").textContent = requestText("Broadcast paused", "방송을 잠시 멈췄습니다");
       } else if (data.state === "off_schedule") {
         const nextHh = formatSlotHours(data.next_show);
         $("np-title").textContent = data.next_show
-          ? `Off schedule — Next: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`
-          : "No broadcast scheduled at this hour";
+          ? `${requestText("Off schedule — Next", "쉬는 시간 · 다음")}: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`
+          : requestText("No broadcast scheduled at this hour", "이 시간에는 방송이 없습니다");
       } else {
         $("np-title").textContent = requestText("Preparing the next segment", "다음 방송을 준비하고 있습니다");
       }
@@ -1021,13 +1133,12 @@
     if (data.up_next && data.up_next.length) {
       for (const item of data.up_next) {
         const li = document.createElement("li");
-        const left = document.createElement("span");
-        left.textContent = item.title || item.speaker || item.kind;
-        const right = document.createElement("span");
-        right.className = "muted";
-        right.textContent = formatTime(item.duration);
-        li.appendChild(left);
-        li.appendChild(right);
+        const title = document.createElement("span");
+        const said = item.kind !== "track" && item.speaker;
+        title.textContent = said || item.title || item.kind;
+        fillRow(li, {
+          title, end: formatTime(item.duration), kind: said ? "face" : "song", subject: said || item.title,
+        });
         upList.appendChild(li);
       }
       upWrap.hidden = false;
@@ -1036,6 +1147,7 @@
     }
 
     renderStage(data);
+    updateCabinet();
     window.RadioListening?.render(window.RadioListening.slot(data));
     updateProgress();
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
@@ -1103,9 +1215,14 @@
       const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
       const schedHead = $("schedule-heading");
       if (schedHead) {
-        schedHead.textContent = selectedObj ? `Schedule · ${selectedObj.name}` : "Channel Schedule";
+        schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");
       }
+      stationName = data.station?.name || stationName;
+      stationZone = data.station?.timezone || stationZone;
       renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
+      // A receiver that has kept no schedule cannot say the station has none.
+      if (!data.continuity || data.schedule?.length) schedule = Array.isArray(data.schedule) ? data.schedule : [];
+      updateCabinet();
     } catch (err) {
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
       if (err && err.name === "AbortError") return;
@@ -1242,6 +1359,7 @@
         // fired is still owed one fresh read after these requests settle.
         if (handoverTimer?.fired) sseAirPending = true;
         forgetPlayback();
+        updateCabinet();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();
         if (!finishing) window.RadioPlayer?.stop({ interrupted });
@@ -1251,7 +1369,7 @@
         if (pill) {
           pill.classList.remove("is-live", "is-waiting", "is-off-schedule");
         }
-        if (stateEl) stateEl.textContent = "RECONNECTING";
+        if (stateEl) stateEl.textContent = requestText("RECONNECTING", "다시 연결 중");
       }
     } finally {
       window.clearTimeout(read.timer);
@@ -1348,7 +1466,7 @@
     } catch (err) {
       if (request !== scriptRequest || (err && err.name === "AbortError")) return;
       const list = $("script-log");
-      if (list && !scriptItems.length) list.textContent = "Could not load scripts. Retrying shortly.";
+      if (list && !scriptItems.length) list.textContent = requestText("Could not load scripts. Retrying shortly.", "이야기를 불러오지 못했습니다. 곧 다시 시도합니다.");
     } finally {
       if (request === scriptRequest) {
         scriptRequest = null;
@@ -1526,6 +1644,7 @@
     const lang = koreanRequests ? "ko" : "en";
     if (form.lang === lang) return;
     form.lang = lang;
+    document.documentElement?.setAttribute?.("lang", lang);
     const labels = {
       "req-heading": requestText("Request a song", "신청곡과 사연"),
       "req-name-label": requestText("Your name", "이름"),
@@ -1533,6 +1652,18 @@
       "req-search": requestText("Search", "검색"),
       "req-note-label": requestText("Message for the host (optional)", "DJ에게 남길 사연 (선택)"),
       "request-submit": requestText("Send request", "신청하기"),
+      "react-enjoy": requestText("Nice", "좋아요"),
+      "react-music": requestText("Track", "노래 좋다"),
+      "react-talk": requestText("Talk", "이야기 좋다"),
+      "scripts-heading": requestText("Script History", "방송에서 한 이야기"),
+      "filter-all": requestText("All", "모두"),
+      "filter-voice": requestText("DJ & Panel", "이야기"),
+      "filter-spot": requestText("CM & Spots", "광고 · 안내"),
+      "scripts-latest": requestText("Back to Latest Scripts", "지금 이야기로 돌아가기"),
+      "scripts-more": requestText("Load Older Scripts", "지난 이야기 더 보기"),
+      "up-next-heading": requestText("Up Next", "다음 순서"),
+      "played-heading": requestText("Recently Played", "앞서 나온 노래"),
+      "more": requestText("Load Older Tracks", "지난 노래 더 보기"),
     };
     for (const [id, text] of Object.entries(labels)) {
       const el = $(id);

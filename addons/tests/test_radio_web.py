@@ -1003,6 +1003,7 @@ async function runAppTest() {
   let resolvePoll1 = null;
   let unavailable = false;
   let song = null;
+  let cabinet = null;
 
   const makeOnAir = (segId, title) => ({
     channel: { id: "main", name: "Main", frequency: "FM 91.9" },
@@ -1039,6 +1040,7 @@ async function runAppTest() {
     setTimeout,
     clearTimeout,
     setInterval: (fn, ms) => { if (ms === 3000) onAirIntervalFn = fn; return 1; },
+    RadioNacre: { create: () => ({ show(seen) { cabinet = seen; }, progress() {} }), stamp: () => null },
     RadioPlayer: {
       setOnTrackEnded(fn) { this.ended = fn; },
       setOnProviderRetry(fn) { this.retry = fn; },
@@ -1237,10 +1239,18 @@ async function runAppTest() {
   await onAirIntervalFn();
   assert.strictEqual(stopCalls, stopsBefore + 1, "consecutive /on-air failures must stop playback");
   assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a lost station is not on air in the cabinet");
 
   // Recovery forces live resync
   await onAirIntervalFn();
   assert.strictEqual(syncCalls[syncCalls.length - 1].opts && syncCalls[syncCalls.length - 1].opts.force, true);
+  assert.deepStrictEqual([cabinet.live, cabinet.now], [true, 0]);
+
+  // In a station break the receiver answers "live" for its own music.
+  song = { ...makeOnAir("bridge", "Interval"), continuity: true };
+  await onAirIntervalFn();
+  assert.strictEqual(els.get("live-state").textContent, "ON AIR");
+  assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a break names no programme on air");
 
   // A single stale snapshot leaves the deck running. Reopening it would interrupt the same song.
   song = makeOnAir("song-C", "On air");
@@ -1302,6 +1312,12 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
             [node, "--test", str(TESTS_DIR / "radio_player.test.cjs"), str(TESTS_DIR / "radio_report.test.cjs")],
             check=True, timeout=15,
         )
+
+    def test_cabinet_draws_the_schedule(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        subprocess.run([node, "--test", str(TESTS_DIR / "radio_nacre.test.cjs")], check=True, timeout=15)
 
     def test_voice_onset_catchup_track_ended_and_off_schedule_ui(self):
         node = shutil.which("node")

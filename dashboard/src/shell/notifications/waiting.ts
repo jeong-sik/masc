@@ -31,7 +31,7 @@ import {
 } from '../shell-state'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
 import { closeEndedWaitNotifications, showWaitNotification } from './push'
-import { addShellNotifications, markShellNotificationRead } from './store'
+import { addShellNotifications, clearWaitNotifications, markShellNotificationRead } from './store'
 
 /** The lists whose rows the Inbox asks a person to answer. Passing one as a
  *  `WaitSource` checks that the server's pushes use the same names. */
@@ -169,7 +169,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
       now.set(key, id)
       pathOf.set(id, path)
       pushedOf.set(id, pushed)
-      if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
+      if (before !== undefined && known === undefined) arrived.push({ ...seed, id, waitSource: source })
     }
     seen.set(source, now)
     const waitedBefore = waitingPaths.get(source)
@@ -200,11 +200,10 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
   }
 
-  const stop = effect(() => {
+  const stopInbox = effect(() => {
     const status = hitlSourceStatus.value
     const approvals = pendingApprovals.value
     const asks = pendingAsks.value
-    const installations = addonAsks.value
     const gates = pendingGateApprovals.value
     const goals = pendingGoalConfirmations.value
     const observedAt = Date.now()
@@ -215,9 +214,6 @@ export function watchWaitingNotifications(): WaitingNotifications {
     if (status.asks.kind === 'ok') {
       compare('asks', asks.map((item) => askWaiting(item, observedAt)))
     }
-    if (canManageWorkspaceContent(authSession.peek()) && installations.kind === 'value' && !installations.stale) {
-      compare('addon_asks', installations.data.asks.map(installationWaiting))
-    }
     if (status.gate.kind === 'ok') {
       compare('gate', gates.map((item) => gateWaiting(item, observedAt)).filter((item) => item !== null))
     }
@@ -226,13 +222,40 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
   })
 
+  // Only an installation response should advance this list. A permission
+  // change can arrive while the Inbox still holds the previous account's rows.
+  const stopInstallations = effect(() => {
+    const installations = addonAsks.value
+    if (canManageWorkspaceContent(authSession.peek()) && installations.kind === 'value' && !installations.stale) {
+      compare('addon_asks', installations.data.asks.map(installationWaiting))
+    }
+  })
+  const forgetInstallations = () => {
+    const paths = waitingPaths.get('addon_asks')
+    seen.delete('addon_asks')
+    waitingPaths.delete('addon_asks')
+    clearWaitNotifications('addon_asks')
+    if (paths && paths.size > 0) {
+      void closeEndedWaitNotifications('addon_asks', path =>
+        paths.has(path) && !waitingPaths.get('addon_asks')?.has(path))
+    }
+  }
+  const stopAccess = authSession.subscribe(session => {
+    if (!canManageWorkspaceContent(session)) forgetInstallations()
+  })
+
   return {
     reset: () => {
       generation += 1
+      forgetInstallations()
       seen.clear()
       waits.clear()
       waitingPaths.clear()
     },
-    stop,
+    stop: () => {
+      stopAccess()
+      stopInstallations()
+      stopInbox()
+    },
   }
 }

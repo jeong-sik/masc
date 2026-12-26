@@ -183,9 +183,34 @@ describe('what began to wait for a person', () => {
       expect(notices[1]?.close).not.toHaveBeenCalled()
       expect(shellNotifications.value.filter(item => !item.read).map(item => item.href)).toEqual([destination('two')])
       authSession.value = makeSignedInSession({ role: 'worker' })
+      expect(shellNotifications.value).toEqual([])
       await read('two', 'shared')
+      expect(notices[1]?.close).toHaveBeenCalledOnce()
       expect(worker.shown).toHaveLength(2)
-      expect(shellNotifications.value.some(item => item.href === destination('shared'))).toBe(false)
+      expect(shellNotifications.value).toEqual([])
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      await read('three')
+      expect(worker.shown).toHaveLength(2)
+      await read('three', 'four')
+      expect(shellNotifications.value.map(item => item.href)).toEqual([destination('four')])
+    } finally {
+      resourceCache.clearKey(ADDON_ASKS_KEY)
+    }
+  })
+
+  it('does not count a change of permissions or an installation read as a Keeper read', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    readAsks(ask('before'))
+    waiting.reset()
+    authSession.value = makeSignedInSession({ accountId: 'other', role: 'admin' })
+    vi.stubGlobal('fetch', async () => Response.json({ asks: [] }))
+    try {
+      expect((await loadAddonAsks('manual')).kind).toBe('value')
+      readAsks(ask('already-here'))
+      expect(shellNotifications.value).toEqual([])
+      readAsks(ask('already-here'), ask('new'))
+      authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
+      expect(ids()).toEqual(['ask:waiting:new'])
     } finally {
       resourceCache.clearKey(ADDON_ASKS_KEY)
     }

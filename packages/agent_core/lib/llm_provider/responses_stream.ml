@@ -183,14 +183,18 @@ let item_added t =
   let item = Yojson.Safe.Util.member "item" t.json in
   let output_index = Frame.index "output_index" t.json in
   let* () = Output.claim t.state { output_index; item_id = Frame.string "id" item } in
-  match Frame.string "type" item with
-  | Some ("function_call" | "custom_tool_call") ->
+  let open_tool kind =
     Output.open_tool
       t.state
       t.emit
       output_index
+      ~kind
       ~call_id:(Frame.string "call_id" item)
       ~name:(Frame.string "name" item)
+  in
+  match Frame.string "type" item with
+  | Some "function_call" -> open_tool `Function
+  | Some "custom_tool_call" -> open_tool `Custom
   | Some _ | None -> Ok ()
 ;;
 

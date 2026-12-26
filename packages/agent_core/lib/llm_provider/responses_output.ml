@@ -223,13 +223,29 @@ let reasoning state emit place ~channel ~part received =
       (item state output_index).thinking_block
 ;;
 
-let open_tool state emit output_index ~call_id ~name =
+(* A call may be absent from the terminal array. Even complete argument
+   bytes are provisional until the provider finishes the item. *)
+let opening_call state output_index =
+  let+ (_ : Response_replay.kind) = claim_kind state output_index Response_replay.Function_call in
+  let held = item state output_index in
+  match held.disposition with
+  | Pending -> set state output_index { held with disposition = Open_call }
+  | Open_call | Replay _ | Unfinished_call -> ()
+;;
+
+let open_tool state emit output_index ~kind ~call_id ~name =
+  let* () =
+    match kind with
+    | `Function -> opening_call state output_index
+    | `Custom -> Ok ()
+  in
   let+ (_ : int) = tool_block state emit output_index ~call_id ~name in
   ()
 ;;
 
 let tool_arguments state emit place ~call_id piece =
   let* () = claim state place in
+  let* () = opening_call state place.output_index in
   let+ index = tool_block state emit place.output_index ~call_id ~name:None in
   emit (ContentBlockDelta { index; delta = InputJsonDelta piece })
 ;;
@@ -438,11 +454,11 @@ let forget_replayed (state : state) =
   state.responses_items
   <- Index_map.map
        (fun (item : Responses_item.t) ->
-          (* The final array supplies the replay, but may omit the call an
-             earlier output_item.done already marked incomplete. *)
+          (* The final array supplies the replay, but may omit an open call
+             or one an earlier output_item.done already marked incomplete. *)
           match item.disposition with
           | Replay _ -> { item with disposition = Pending }
-          | Pending | Unfinished_call -> item)
+          | Pending | Open_call | Unfinished_call -> item)
        state.responses_items
 ;;
 
@@ -460,7 +476,7 @@ let terminal_item (state : state) emit ~response_cut_off (output_index, (item : 
   match item.disposition with
   | Pending -> None
   | Replay (kind, indices) -> Some (Replay_item (kind, indices))
-  | Unfinished_call ->
+  | Open_call | Unfinished_call ->
     (match Hashtbl.find_opt state.tool_block_indices output_index with
      | None -> None
      | Some (Tool_index_single index) when response_cut_off ->
@@ -485,7 +501,7 @@ let response_done (state : state) emit ~response_cut_off response =
     List.exists
       (fun (_, (item : Responses_item.t)) ->
          match item.disposition with
-         | Unfinished_call -> true
+         | Open_call | Unfinished_call -> true
          | Pending | Replay _ -> Option.is_some output && Option.is_some item.thinking_block)
       items
   in

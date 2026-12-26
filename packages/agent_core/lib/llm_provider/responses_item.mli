@@ -4,6 +4,8 @@ open Types
 
 type disposition =
   | Pending
+  | Open_call
+      (** A function call started but no finished item has arrived. *)
   | Replay of Response_replay.kind * int list
   | Unfinished_call
       (** The provider withdrew this call, whether or not it opened a block. *)

@@ -45,6 +45,7 @@ val open_tool
   :  state
   -> emit
   -> int
+  -> kind:[ `Function | `Custom ]
   -> call_id:string option
   -> name:string option
   -> outcome

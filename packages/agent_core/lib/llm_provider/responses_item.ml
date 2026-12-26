@@ -3,6 +3,7 @@ module Index_map = Map.Make (Int)
 
 type disposition =
   | Pending
+  | Open_call
   | Replay of Response_replay.kind * int list
   | Unfinished_call
 

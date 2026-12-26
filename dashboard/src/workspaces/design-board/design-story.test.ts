@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designQuestionLink, designStoryLink } from '../../routes/paths'
+import { designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
@@ -103,4 +103,15 @@ it('says of a question that the answer was handed in, until the studio has it', 
   const story = await openStory()
   expect(story.textContent).toContain('답을 맡겼습니다.')
   expect(screen.queryByRole('link', { name: '고르러 가기' })).toBeNull()
+})
+
+it('has what was said of a draft at the same place of the one that was made from it', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  bread.pins = [{ id: 1, draft: 1, frame: '390', x: 120, y: 340, say: '더 크게', at: START + 30 }]
+  openAt(designDraftLink(board, 'slow-bread', 2))
+
+  const word = await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
+  expect(word.closest('figure')?.getAttribute('aria-label')).toBe('시안 2')
+  expect([word.style.left, word.style.top]).toEqual(['120px', '340px'])
 })

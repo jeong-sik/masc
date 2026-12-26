@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { Board } from './design-board'
 import { frameLike, framesOf, picturesIn, shotOf, type Frame, type Lot } from './design-frames'
-import { usePinning, type Pinning } from './design-pinning'
+import { usePinning, wordsOn, type Pinning } from './design-pinning'
 import type { Sheet } from './design-stage'
 import { useStand, type Stand } from './design-stand'
 
@@ -27,15 +27,27 @@ export function useSheets(
   const [picked, setFrame] = useState(() => frameLike(frames, window.innerWidth)?.name)
   const shown = frames.find(({ name }) => name === picked) ?? frameLike(frames, window.innerWidth)
   const frame = shown?.name ?? ''
-  const sheets = lot.order.map((draft, index) => ({ draft, ...named(draft, index), shot: shotOf(lot, draft, frame) }))
+  const known = board.store.design(lot.design).value
+  const drafts = known.kind === 'known' ? known.value.drafts : []
+  const beforeOf = (draft: number): Sheet['before'] => {
+    const from = drafts.find(({ n }) => n === draft)?.from
+    const shot = drafts.find(({ n }) => n === from)?.shots.find(one => one.frame === frame)
+    return typeof from === 'number' && shot !== undefined ? { draft: from, shot } : undefined
+  }
+  const sheets = lot.order.map((draft, index) => ({
+    draft, ...named(draft, index), shot: shotOf(lot, draft, frame), before: beforeOf(draft),
+  }))
   const shots = sheets.flatMap(({ shot }) => shot ?? [])
 
   const tall = Math.max(1, ...shots.map(shot => shot.height))
   const stand = useStand({ count: sheets.length, chosen, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
   const pinning = usePinning(board, lot.design)
 
-  // The pictures of the frame on display come first. The rest are there before anybody turns to them.
-  const pictures = picturesIn(lot, [shown, ...frames.filter(one => one !== shown)])
+  // The pictures of the frame on display come first. The rest are there before anybody turns to them, and so is a draft
+  // before, when a word was left on it.
+  const earlier = sheets.flatMap(({ before }) =>
+    (before !== undefined && wordsOn(pinning.words, before.draft, frame).length > 0 ? before.shot.picture : []))
+  const pictures = [...picturesIn(lot, [shown, ...frames.filter(one => one !== shown)]), ...earlier]
   useEffect(() => board.shelf.want(pictures), [board.shelf, pictures.join()])
   return { sheets, frames, frame, setFrame, tall, stand, pinning }
 }

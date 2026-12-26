@@ -187,8 +187,7 @@ let load_path store path =
   | Ok None -> Ok []
   | Ok (Some { content; _ }) -> decode content
 
-let events store ~declaration_id =
-  let* events = load_path store (log_path store ~declaration_id) in
+let checked_rows ~declaration_id events =
   (* A log holds one declaration's questions; another's would be misfiled. *)
   match
     List.find_opt
@@ -198,26 +197,27 @@ let events store ~declaration_id =
       events
   with
   | Some _ -> Error "an installation question log holds another declaration's question"
-  | None -> Ok events
+  | None -> Ok (Keeper_ask.fold_lifecycle ~ask_id:(fun (a : ask) -> a.ask_id) events)
 
 let rows store ~declaration_id =
-  let* events = events store ~declaration_id in
-  Ok (Keeper_ask.fold_lifecycle ~ask_id:(fun (a : ask) -> a.ask_id) events)
+  let* events = load_path store (log_path store ~declaration_id) in
+  checked_rows ~declaration_id events
 
-let declarations store =
+let all_rows store =
   let dir = directory store in
   let* entries =
     try Ok (Array.to_list (Sys.readdir dir)) with
     | Sys_error _ when not (Sys.file_exists dir) -> Ok []
     | Sys_error detail -> Error detail
   in
-  let* ids =
+  let* groups =
     entries
     |> List.filter (fun name -> Filename.check_suffix name ".jsonl")
     |> List.fold_left
          (fun acc name ->
             let* acc = acc in
-            let* events = load_path store (Filename.concat dir name) in
+            let path = Filename.concat dir name in
+            let* events = load_path store path in
             match
               List.find_map
                 (function
@@ -225,11 +225,15 @@ let declarations store =
                   | Keeper_ask.Answered _ | Keeper_ask.Withdrawn _ -> None)
                 events
             with
-            | Some id -> Ok (id :: acc)
+            | Some declaration_id ->
+              if String.equal path (log_path store ~declaration_id) then
+                let* rows = checked_rows ~declaration_id events in
+                Ok ((declaration_id, rows) :: acc)
+              else Error "installation question log is filed under a different declaration id"
             | None -> Ok acc)
          (Ok [])
   in
-  Ok (List.sort_uniq String.compare ids)
+  Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) groups)
 
 let append_durable store ~declaration_id event =
   let path = log_path store ~declaration_id in

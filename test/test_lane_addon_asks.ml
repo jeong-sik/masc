@@ -48,7 +48,10 @@ let test_a_question_is_recorded_once_per_request () =
                                                       ; "free_text", `Assoc [ "kind", `String "allowed"; "hint", `Null ] ])) in
     check bool "the same id with other questions" true (Asks.record store (asked ~qs:[ other ] ()) = Ok Asks.Id_reused);
     check int "one row" 1 (List.length (require (Asks.rows store ~declaration_id:"quiz")));
-    check (list string) "the declaration has a log" [ "quiz" ] (require (Asks.declarations store)))
+    match require (Asks.all_rows store) with
+    | ["quiz", rows] -> check bool "the same question and resolution"
+        true (rows = require (Asks.rows store ~declaration_id:"quiz"))
+    | _ -> fail "expected one installation log")
 
 let stored store id =
   match List.assoc_opt id (require (Asks.rows store ~declaration_id:"quiz")) with

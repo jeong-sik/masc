@@ -51,8 +51,9 @@ val rows : Lane_addon_store.t -> declaration_id:string -> (row list, string) res
     question. A log with a damaged line before its last is an error: a reader
     that skipped it would report a shortened history as complete. *)
 
-val declarations : Lane_addon_store.t -> (string list, string) result
-(** Every declaration id that has a log, in id order. *)
+val all_rows : Lane_addon_store.t -> ((string * row list) list, string) result
+(** Each log is opened once. Groups are ordered by declaration id and rows
+    within one log are in the order asked. *)
 
 type record_outcome = Recorded | Already_recorded | Id_reused
 

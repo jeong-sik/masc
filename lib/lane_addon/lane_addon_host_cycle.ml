@@ -476,25 +476,17 @@ let installation_questions ~config ~access =
   | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok []
   | Operator_configuration ->
     Eio_context.run_on_owner_domain (fun () ->
-    let m = Lane_addon_instance.manager config in
-    let store = m.Lane_addon_instance.store in
-    let* ids = Lane_addon_instance.offload (fun () -> Lane_addon_asks.declarations store) in
-    let* groups = Lane_addon_instance.offload (fun () ->
-      let rec loop acc = function
-        | [] -> Ok (List.rev acc)
-        | declaration_id :: rest ->
-          let* rows = Lane_addon_asks.rows store ~declaration_id in
-          loop ((declaration_id, rows) :: acc) rest
-      in
-      loop [] ids) in
-    let live = Lane_addon_instance.entries m in
-    let study_for id =
-      match List.filter (fun (entry : Lane_addon_instance.entry) ->
-          match entry.configuration with
-          | Some owner -> String.equal owner.id id && not entry.stopping
-              && Lane_addon_visibility.can_read access entry.visibility
-          | None -> false) live with
-      | [entry] -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
-      | [] | _ :: _ :: _ -> None in
-    Ok (List.map (fun (declaration_id, rows) ->
-        {declaration_id; rows; study = study_for declaration_id}) groups))
+      let m = Lane_addon_instance.manager config in
+      let store = m.Lane_addon_instance.store in
+      let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows store) in
+      let live = Lane_addon_instance.entries m in
+      let study_for id =
+        match List.filter (fun (entry : Lane_addon_instance.entry) ->
+            match entry.configuration with
+            | Some owner -> String.equal owner.id id && not entry.stopping
+                && Lane_addon_visibility.can_read access entry.visibility
+            | None -> false) live with
+        | [entry] -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
+        | [] | _ :: _ :: _ -> None in
+      Ok (List.map (fun (declaration_id, rows) ->
+          {declaration_id; rows; study = study_for declaration_id}) groups))

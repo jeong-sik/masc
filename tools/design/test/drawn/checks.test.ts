@@ -11,17 +11,20 @@ import { browser as program } from '../program.ts'
 
 const TEXT = 'The lines of this text are long enough to run over the width of the box that holds them, more than once.'
 const DARK = '#26150d', PALE = '#fffaf0'
-const card = (left: number) => `<b style="position:absolute;left:${left}px;width:80px;height:60px;background:${DARK}"></b>`
 
 /** Words that a box lies over, all of them or some. */
 const under = (box: string) => `<p style="position:relative;width:20em">${TEXT}${box}</p>`
-const row = (...lefts: readonly number[]) => `<div style="position:relative;height:80px">${lefts.map(card).join('')}</div>`
+/** Things of one kind beside each other, each so far from the one before it. */
+const row = (...gaps: readonly number[]) => `<div style="display:flex">${[0, ...gaps].map(gap => `<b style="width:50px;height:50px;margin-left:${gap}px;background:${DARK}"></b>`).join('')}</div>`
+const dots = [4, 12, 40, 47, 90].map(at => `<i style="position:absolute;left:${at}%;width:8px;height:8px;background:${DARK}"></i>`).join('')
+const menu = ['Bread', 'Shop', 'News', 'Way', 'Sign in'].map((word, i) => `<a style="${i === 4 ? 'margin-left:auto' : ''}">${word}</a>`).join('')
+const codes = 'First set <code>oven</code> and mix <code>flour</code> with water, then <code>rest</code>, <code>bake</code> and, in the end, <code>cool</code>.'
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
-const menu = (size: number, stroke: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
-const icons = [14, 16, 20, 24].flatMap(size => [menu(size, 1), `<img alt="menu" src="data:image/svg+xml,${encodeURIComponent(menu(size, 1.5))}">`]).join(' ')
+const envelope = (size: number, stroke: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
+const icons = [14, 16, 20, 24].flatMap(size => [envelope(size, 1), `<img alt="mail" src="data:image/svg+xml,${encodeURIComponent(envelope(size, 1.5))}">`]).join(' ')
 const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" height="90"><path fill="#b5532a" d="M0 0h200v90H0z"/><path fill="#fff" d="M20 80L90 20l70 60z"/></svg></div>`
 
 const PAGES: readonly (readonly [what: string, told: readonly string[], html: string])[] = [
@@ -55,8 +58,10 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a picture in the colours of the page that shows something in itself', [], photo],
   ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],
   ['a yellow star among letters, on white', [], `<p style="background:#fff;width:8em">\u2b50</p>`],
-  ['things that were placed one by one', [], row(0, 80, 184, 270)],
-  ['one space of a row that is wider than the others', ['uneven'], row(0, 88, 194, 282)],
+  ['things of which hardly two are as far apart', [], row(0, 24, 10)],
+  ['one space of a row that is wider than the others', ['uneven'], row(8, 26, 8)],
+  ['things that are no row of equals: dots on a line, a menu with one link at the far side, code among words', [],
+    `<div style="position:relative;height:30px">${dots}</div><nav style="display:flex;gap:16px">${menu}</nav><p>${codes}</p>`],
   ['a table that can be scrolled in a page that cannot', ['sideways'],
     `<div style="overflow-x:clip"><div style="overflow-x:auto"><p style="width:700px;margin:0">${TEXT}</p></div></div>`],
   ['a word that fell off the end of a heading', ['lone'], heading('width:min-content', 'Seven&nbsp;years&nbsp;of&nbsp;burning less')],

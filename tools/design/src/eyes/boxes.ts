@@ -65,6 +65,18 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     const seen = (c: Paint) => hex(over(c, on ?? ground))
     return { line: drawn.length >= sides ? seen(paint(s[`border${drawn[0]!}Color`])) : null, fill: fill[3] > FAINT ? seen(fill) : null, on: on && hex(on) }
   }
+  /** Whether a thing stands where the page puts it, and nobody moved it from there. A finished entrance leaves a move of nothing. */
+  const UNMOVED = /^(none|matrix\(1, 0, 0, 1, 0, 0\)|0px( 0px)*|0deg|1)$/
+  const flows = (e: Element) => {
+    const { display, position, cssFloat, transform, translate, rotate, scale } = style(e)
+    return display !== 'inline' && !/absolute|fixed/.test(position) && cssFloat === 'none' && [transform, translate, rotate, scale].every(v => UNMOVED.test(v))
+  }
+  /** Whether nothing stands between two that follow each other but the space that all of their kind have: no words, and no margin that takes what is left. */
+  const isNext = (a: Element, b: Element, down: boolean) => {
+    for (let n = a.nextSibling; n && n !== b; n = n.nextSibling) if (n instanceof Text && n.data.trim()) return false
+    const takesAll = (e: Element, side: string) => e.computedStyleMap().get(`margin-${side}`)?.toString() === 'auto'
+    return !takesAll(a, down ? 'bottom' : 'right') && !takesAll(b, down ? 'top' : 'left')
+  }
   const NOT_TYPED = /^(checkbox|radio|range|color|file|image|submit|button|reset|hidden)$/
 
   for (const e of document.body.querySelectorAll('*')) {
@@ -105,12 +117,12 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
 
     // The spaces between siblings.
-    const kids = [...inOrder(e)].filter(k => shown(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
+    const kids = [...inOrder(e)].filter(k => shown(k) && flows(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
     interface Step { down: boolean; gap: number }
     const steps = kids.slice(1).map((next, i): Step | undefined => {
-      const a = kids[i]!.r, b = next.r, down = b.top - a.bottom, along = b.left - a.right
-      if (down >= -0.5 && b.left < a.right && a.left < b.right) return { down: true, gap: tenth(down) }
-      return along >= -0.5 && b.top < a.bottom && a.top < b.bottom ? { down: false, gap: tenth(along) } : undefined
+      const { k, r: a } = kids[i]!, b = next.r, down = b.top - a.bottom, along = b.left - a.right
+      if (down >= -0.5 && b.left < a.right && a.left < b.right) return isNext(k, next.k, true) ? { down: true, gap: tenth(down) } : undefined
+      return along >= -0.5 && b.top < a.bottom && a.top < b.bottom && isNext(k, next.k, false) ? { down: false, gap: tenth(along) } : undefined
     })
     const alike = (a: Element, b: Element) => tag !== 'svg' && a.localName === b.localName && (a.classList[0] === b.classList[0] || /^(ul|ol|dl)$/.test(tag))
     for (let i = 0; i < steps.length;) {

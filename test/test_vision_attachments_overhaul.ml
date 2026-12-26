@@ -516,29 +516,9 @@ supports-image-output = true
       ; ignored_options = []
       }
   in
-  let codex_refusal ~error_info ~partial =
+  let codex_client script =
     let path = Filename.temp_file ~temp_dir:base_dir "codex-image-" ".sh" in
-    let image_seen =
-      if partial then
-        {|printf '%s\n' '{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"message-1","text":"Generation started","phase":"commentary"}}}'
-|}
-      else ""
-    in
-    Fs_compat.save_file path (Printf.sprintf {|#!/bin/sh
-set -e
-case "$1" in --masc-warmup) exit 0 ;; esac
-IFS= read -r request
-printf '%%s\n' '{"id":1,"result":{"userAgent":"fixture/0.147.0","codexHome":"/tmp/codex","platformFamily":"unix","platformOs":"linux"}}'
-IFS= read -r request
-IFS= read -r request
-printf '%%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.test","planType":"pro"},"requiresOpenaiAuth":true}}'
-IFS= read -r request
-printf '%%s\n' '{"id":3,"result":{"thread":{"id":"thread-1"},"model":"codex-fixture"}}'
-IFS= read -r request
-printf '%%s\n' '{"id":4,"result":{"turn":{"id":"turn-1"}}}'
-%sprintf '%%s\n' '{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"fixture refusal","codexErrorInfo":%s}}}'
-while IFS= read -r request; do :; done
-|} image_seen error_info);
+    Fs_compat.save_file path script;
     Unix.chmod path 0o700;
     let _, configured = parse_and_materialize_all
         (toml ^ Printf.sprintf {|
@@ -557,21 +537,43 @@ max-context = 128000
       { runtime = find_runtime configured "codex.codex-fixture"
       ; contract = Llm_provider.Capabilities.In_turn_codex_item }
   in
-  let check_official_fallback ~error_info ~partial ~expected_calls =
+  let codex_refusal ~error_info ~partial =
+    let image_seen =
+      if partial then
+        {|printf '%s\n' '{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"message-1","text":"Generation started","phase":"commentary"}}}'
+|}
+      else ""
+    in
+    codex_client (Printf.sprintf {|#!/bin/sh
+set -e
+case "$1" in --masc-warmup) exit 0 ;; esac
+IFS= read -r request
+printf '%%s\n' '{"id":1,"result":{"userAgent":"fixture/0.147.0","codexHome":"/tmp/codex","platformFamily":"unix","platformOs":"linux"}}'
+IFS= read -r request
+IFS= read -r request
+printf '%%s\n' '{"id":2,"result":{"account":{"type":"chatgpt","email":"fixture@example.test","planType":"pro"},"requiresOpenaiAuth":true}}'
+IFS= read -r request
+printf '%%s\n' '{"id":3,"result":{"thread":{"id":"thread-1"},"model":"codex-fixture"}}'
+IFS= read -r request
+printf '%%s\n' '{"id":4,"result":{"turn":{"id":"turn-1"}}}'
+%sprintf '%%s\n' '{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"fixture refusal","codexErrorInfo":%s}}}'
+while IFS= read -r request; do :; done
+|} image_seen error_info)
+  in
+  let check_official_fallback label ~expected_calls target =
     with_temp_dir "gen-image-fallback-" @@ fun base_dir ->
     let calls = ref 0 in
     let generate_endpoint ~sw ~net ~clock ~config ~dialect req =
       incr calls;
       generate_endpoint ~sw ~net ~clock ~config ~dialect req
     in
-    let target = codex_refusal ~error_info ~partial in
     let outcome =
       Keeper_generate_image.handle_with_outcome ~base_path:base_dir
         ~candidates:[target; endpoint_target] ~generate_endpoint ~sw
         ~clock:env#clock ~net:env#net ~meta
         ~args:(`Assoc ["prompt", `String "draw a lighthouse"]) ()
     in
-    check int ("fallback calls after " ^ error_info) expected_calls !calls;
+    check int ("fallback calls after " ^ label) expected_calls !calls;
     match outcome.disposition with
     | Tool_result.Completed _ when expected_calls = 1 ->
       let body = Yojson.Safe.from_string outcome.raw_output in
@@ -586,9 +588,20 @@ max-context = 128000
   in
   Eio_context.set_env env;
   Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock (fun () ->
-    check_official_fallback ~error_info:{|"usageLimitExceeded"|} ~partial:false ~expected_calls:1;
-    check_official_fallback ~error_info:{|"usageLimitExceeded"|} ~partial:true ~expected_calls:0;
-    check_official_fallback ~error_info:{|{"responseStreamDisconnected":{"httpStatusCode":502}}|} ~partial:false ~expected_calls:0);
+    let spent = {|"usageLimitExceeded"|} in
+    check_official_fallback "a spent account" ~expected_calls:1
+      (codex_refusal ~error_info:spent ~partial:false);
+    check_official_fallback "an account spent after its answer began" ~expected_calls:0
+      (codex_refusal ~error_info:spent ~partial:true);
+    check_official_fallback "a stream cut during the turn" ~expected_calls:0
+      (codex_refusal ~error_info:{|{"responseStreamDisconnected":{"httpStatusCode":502}}|}
+         ~partial:false);
+    check_official_fallback "a client that ended before its turn" ~expected_calls:1
+      (codex_client {|#!/bin/sh
+case "$1" in --masc-warmup) exit 0 ;; esac
+IFS= read -r request
+exit 9
+|}));
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
   let read_claim () = Ok postcard_claim in
   let reserve_dispatch () = Ok () in

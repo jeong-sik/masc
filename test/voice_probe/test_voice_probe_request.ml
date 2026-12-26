@@ -15,7 +15,7 @@ let error_of = function
 
 let test_the_extension_follows_the_declared_media_type () =
   Alcotest.(check string) "wav" ".wav" (suffix (Some "audio/wav"));
-  Alcotest.(check string) "mp4" ".mp4" (suffix (Some "audio/mp4"));
+  Alcotest.(check string) "mp4" ".m4a" (suffix (Some "audio/mp4"));
   Alcotest.(check string) "ogg" ".ogg" (suffix (Some "audio/ogg"));
   (* A browser sends the codec beside the type, and the header may be spelled
      in any case. *)

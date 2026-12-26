@@ -159,23 +159,13 @@ let kind_to_string = function
 ;;
 
 
-let audio_extension media_type =
-  match String.lowercase_ascii media_type with
-  | "audio/wav" | "audio/x-wav" | "audio/wave" -> ".wav"
-  | "audio/mpeg" | "audio/mp3" -> ".mp3"
-  | "audio/ogg" -> ".ogg"
-  | "audio/flac" -> ".flac"
-  | "audio/mp4" | "audio/m4a" | "audio/x-m4a" -> ".m4a"
-  | "audio/webm" -> ".webm"
-  | _ -> ".bin"
-;;
-
 (* The configured STT chain reads a file, so the decoded bytes take a short
    trip through a temporary file that is removed whether the call answers or
    not. Cancellation is not caught: [Fun.protect] removes the file and the
    exception continues. *)
 let transcribe_bytes prepared ~account_request ~media_type ~bytes =
-  match Filename.temp_file "keeper-media-" (audio_extension media_type) with
+  let extension = Option.value (Mime_alias.audio_extension media_type) ~default:".bin" in
+  match Filename.temp_file "keeper-media-" extension with
   | exception Sys_error detail ->
     Log.Keeper.warn "media reading: temp file failed: %s" detail;
     Error Temporary_file_failed

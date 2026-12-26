@@ -15,7 +15,6 @@ module Stop = Llm_provider.Types
 module Oneshot = Masc.Keeper_lane_cli_oneshot
 module Client = Masc.Fusion_official_client
 module Info = Runtime_codex_error.Codex_error_info
-module Acp = Runtime_acp_client
 module Retry = Llm_provider.Retry
 module Visit = Masc.Librarian_slot_visit
 
@@ -194,11 +193,11 @@ let acp =
 (* The error of a turn the host ran: JSON-RPC's internal error. *)
 let acp_refused =
   below acp "Rpc_error" ~case:"refusal = Some signal" ~file:"retry.mli" ~type_:"signal_refusal" (fun signal ->
-    Runtime_acp_error.Rpc_error { method_name = ""; code = -32603; message = ""; data = None; refusal = Some signal })
+    Runtime_acp_error.Rpc_error { method_name = ""; code = -32603; message = ""; data = None; refusal = Some signal; answer_or_tool_began = false })
 
 let acp_turn_refused =
   below acp "Host_turn_failed" ~case:"refusal = Some signal" ~file:"retry.mli" ~type_:"signal_refusal"
-    (fun signal -> Runtime_acp_error.Host_turn_failed { code = ""; message = ""; refusal = Some signal })
+    (fun signal -> Runtime_acp_error.Host_turn_failed { code = ""; message = ""; refusal = Some signal; answer_or_tool_began = false })
 
 (* The two ways Muse Code 1.5.1 refused a question for its size on 2026-12-23,
    as its answer to [session/prompt] arrives: over its frame limit, typed in
@@ -453,7 +452,7 @@ let samples =
   ; at acp "Timeout" (Runtime_acp_error.Timeout (Runtime_timeout_payload.of_acp ~stage:"" ~timeout_s:0.))
   ; at acp "Process_exited" (Runtime_acp_error.Process_exited { detail = ""; stderr_tail = ""; last_activity = None })
   ; at acp "Host_turn_failed" ~case:"refusal = None"
-      (Runtime_acp_error.Host_turn_failed { code = ""; message = ""; refusal = None })
+      (Runtime_acp_error.Host_turn_failed { code = ""; message = ""; refusal = None; answer_or_tool_began = false })
   ; at acp "Client_closed" Runtime_acp_error.Client_closed
   ; at acp "Message_over_client_limit" (Runtime_acp_error.Message_over_client_limit { message_bytes = 1; max_bytes = 0 })
   ; at acp_refused "Signal_context_overflow" ~case:"a turn failed"

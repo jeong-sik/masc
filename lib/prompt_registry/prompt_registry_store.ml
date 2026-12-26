@@ -6,7 +6,7 @@ type t = {
     (string, Prompt_registry_types.prompt_meta) Hashtbl.t;
   prompts_dir : string option ref;
   markdown_dir : string option ref;
-  mutex : Eio.Mutex.t;
+  mutex : Stdlib.Mutex.t;
   override_mutation_mutex : Eio.Mutex.t;
 }
 
@@ -17,7 +17,7 @@ let create () =
     meta_tbl = Hashtbl.create 32;
     prompts_dir = ref None;
     markdown_dir = ref None;
-    mutex = Eio.Mutex.create ();
+    mutex = Stdlib.Mutex.create ();
     override_mutation_mutex = Eio.Mutex.create ();
   }
 
@@ -26,12 +26,12 @@ let default_state : t = create ()
 let default () = default_state
 
 let with_lock state f =
-  Eio_guard.with_mutex state.mutex f
+  Stdlib.Mutex.protect state.mutex f
 
 let with_override_mutation_lock state f =
   (* This mutex coordinates transactions; it does not own their mutable state.
-     Release it normally even when the callback raises. Keep the state mutex's
-     separate poison policy and the guard's cancellation protection intact. *)
+     Release it normally even when the callback raises, and keep the guard's
+     cancellation protection intact. *)
   let outcome =
     Eio_guard.with_mutex state.override_mutation_mutex (fun () ->
         match f () with

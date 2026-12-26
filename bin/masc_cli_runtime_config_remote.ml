@@ -337,12 +337,14 @@ let save ~clock server ~edit =
 
 (* What voice-local-setup decides its changes against: the revision of the
    configuration, the path of voice_config.json when that file is the active
-   voice source, and the speaking endpoints by id and kind. A kind this binary
-   does not name is [None]: it is still an endpoint the placement has to count. *)
+   voice source, and the speaking and listening endpoints by id and kind. A kind
+   this binary does not name is [None]: it is still an endpoint the placement has
+   to count, and one to write nothing over. *)
 type voice_ground =
   { revision : string
   ; standalone : string option
   ; speaking : (string * Voice_config.endpoint_kind option) list
+  ; hearing : (string * Voice_config.endpoint_kind option) list
   }
 
 let answer_field name = function
@@ -365,31 +367,31 @@ let voice_source json =
      | None | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
        voice_answer_unread "source")
 
-let speaking_endpoint entry =
+let voice_endpoint ~what entry =
   match answer_field "id" entry with
   | Some (`String id) ->
     (match answer_field "kind" entry with
      | Some (`String kind) -> Ok (id, Voice_config.endpoint_kind_of_name kind)
      | None | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
-       voice_answer_unread "speaking endpoint kind")
+       voice_answer_unread (what ^ " endpoint kind"))
   | None | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
-    voice_answer_unread "speaking endpoint id"
+    voice_answer_unread (what ^ " endpoint id")
 
-let voice_speaking json =
-  match answer_field "tts" json with
+let voice_endpoints ~section ~what json =
+  match answer_field section json with
   | None | Some `Null -> Ok []
-  | Some tts ->
-    (match answer_field "endpoints" tts with
+  | Some answer ->
+    (match answer_field "endpoints" answer with
      | Some (`List entries) ->
        List.fold_right
          (fun entry acc ->
             let open Result.Syntax in
             let* rest = acc in
-            let* endpoint = speaking_endpoint entry in
+            let* endpoint = voice_endpoint ~what entry in
             Ok (endpoint :: rest))
          entries (Ok [])
      | None | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) ->
-       voice_answer_unread "speaking endpoints")
+       voice_answer_unread (what ^ " endpoints"))
 
 (* The ground as the running server holds it, read from its voice route: the
    changes are applied to the server's. *)
@@ -412,8 +414,9 @@ let fetch_voice_ground ~clock server =
       voice_answer_unread "revision"
   in
   let* standalone = voice_source json in
-  let* speaking = voice_speaking json in
-  Ok { revision; standalone; speaking }
+  let* speaking = voice_endpoints ~section:"tts" ~what:"speaking" json in
+  let* hearing = voice_endpoints ~section:"stt" ~what:"listening" json in
+  Ok { revision; standalone; speaking; hearing }
 
 (* Voice setup goes to the server's voice route, not the text route: voice
    also reads voice_config.json, which the text route does not hold. The server

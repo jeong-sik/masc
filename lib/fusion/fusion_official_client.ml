@@ -290,7 +290,130 @@ let panel_failure ~runtime_id = function
        | Runtime_acp_error.Client_closed
        | Runtime_acp_error.Message_over_client_limit _ ) as error) ->
     provider_error ~runtime_id (Runtime_acp_error.error_to_string error)
+;;
 
+let failure_effect : failure -> Tool_result.failure_effect_disposition = function
+  | Setup_failure _
+  | Claude_admission_failure _
+  | Codex_failure
+      ( Invalid_config _
+      | Subscription_required _
+      | Spawn_refused _
+      | Reasoning_effort_admission_failed _
+      | Thread_not_isolated
+      | Account_read_failed _
+      | Process_exited { turn_accepted = false; _ }
+      | Timeout { turn_accepted = Some false; _ }
+      | Context_window_exceeded { tool_effect_attempted = false; _ }
+      | Turn_failed
+          { codex_error_info =
+              Some
+                ( Usage_limit_exceeded
+                | Session_budget_exceeded
+                | Rate_limit_exceeded
+                | Unauthorized )
+          ; tool_effect_attempted = false
+          ; response_emitted = false
+          ; _
+          } )
+  | Claude_failure
+      ( Invalid_config _
+      | Subscription_required _
+      | Spawn_refused _
+      | Startup_refused _
+      | Process_exited { turn_admitted = false; _ }
+      | Quota_blocked { tool_effect_attempted = false; response_emitted = false; _ }
+      | Context_window_exceeded { tool_effect_attempted = false; response_emitted = false; _ }
+      | Turn_failed_with_observation
+          { tool_effect_attempted = false; response_emitted = false; _ } )
+  | Acp_failure
+      ( Invalid_config _
+      | Login_missing
+      | Spawn_refused _
+      | Message_over_client_limit _
+      | Rpc_error
+          { refusal =
+              Some
+                ( Signal_hard_quota _
+                | Signal_rate_limited _
+                | Signal_auth_error _
+                | Signal_authorization_error _
+                | Signal_context_overflow _
+                | Signal_request_body_too_large _ )
+          ; answer_or_tool_began = false
+          ; _
+          }
+      | Host_turn_failed
+          { refusal =
+              Some
+                ( Signal_hard_quota _
+                | Signal_rate_limited _
+                | Signal_auth_error _
+                | Signal_authorization_error _
+                | Signal_context_overflow _
+                | Signal_request_body_too_large _ )
+          ; answer_or_tool_began = false
+          ; _
+          } ) -> Proven_pre_effect
+  | Missing_reply
+  | Codex_failure
+      ( Turn_input_write_failed _
+      | Protocol_error _
+      | Rpc_error _
+      | Unsupported_server_request _
+      | Stopped_by_host _
+      | Turn_interrupted
+      | Runtime_shutting_down
+      | Process_exited { turn_accepted = true; _ }
+      | Timeout { turn_accepted = Some true | None; _ }
+      | Context_window_exceeded { tool_effect_attempted = true; _ }
+      | Turn_failed
+          { codex_error_info =
+              ( None
+              | Some
+                  ( Server_overloaded
+                  | Cyber_policy
+                  | Misalignment_policy_violation
+                  | Internal_server_error
+                  | Bad_request
+                  | Thread_rollback_failed
+                  | Sandbox_error
+                  | Other
+                  | Http_connection_failed _
+                  | Response_stream_connection_failed _
+                  | Response_stream_disconnected _
+                  | Response_too_many_failed_attempts _
+                  | Active_turn_not_steerable _
+                  | Unrecognized _ ) )
+          ; _
+          }
+      | Turn_failed { tool_effect_attempted = true; _ }
+      | Turn_failed { response_emitted = true; _ } )
+  | Claude_failure
+      ( Protocol_error _
+      | Unsupported_control_request _
+      | Turn_transport_interrupted _
+      | Turn_failed _
+      | Stopped_by_host _
+      | Unhandled_exception _
+      | Timeout _
+      | Process_exited { turn_admitted = true; _ }
+      | Quota_blocked { tool_effect_attempted = true; _ }
+      | Quota_blocked { response_emitted = true; _ }
+      | Context_window_exceeded { tool_effect_attempted = true; _ }
+      | Context_window_exceeded { response_emitted = true; _ }
+      | Turn_failed_with_observation { tool_effect_attempted = true; _ }
+      | Turn_failed_with_observation { response_emitted = true; _ } )
+  | Acp_failure
+      ( Protocol_error _
+      | Timeout _
+      | Process_exited _
+      | Client_closed
+      | Rpc_error { refusal = None | Some (Signal_provider_unavailable _); _ }
+      | Host_turn_failed { refusal = None | Some (Signal_provider_unavailable _); _ }
+      | Rpc_error { answer_or_tool_began = true; _ }
+      | Host_turn_failed { answer_or_tool_began = true; _ } ) -> Effect_outcome_unknown
+;;
 
 type caller =
   | Unnamed

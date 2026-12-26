@@ -281,11 +281,17 @@ let decode_content content : (catalog, string) result =
 
 let load_all ~base_path : (catalog, string) result =
   let path = repos_toml_path base_path in
-  if not (Sys.file_exists path) then Ok empty
-  else
-    match In_channel.with_open_bin path In_channel.input_all with
-    | exception Sys_error message -> Error message
-    | content -> decode_content content
+  let read () =
+    if not (Sys.file_exists path) then Ok None
+    else
+      match In_channel.with_open_bin path In_channel.input_all with
+      | exception Sys_error message -> Error message
+      | content -> Ok (Some content)
+  in
+  match Fs_compat.Systhread_host.run ~label:"repository-catalog-read" read with
+  | Error message -> Error message
+  | Ok None -> Ok empty
+  | Ok (Some content) -> decode_content content
 
 let written_observer : (base_path:string -> unit) Atomic.t =
   Atomic.make (fun ~base_path:_ -> ())

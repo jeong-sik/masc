@@ -144,7 +144,7 @@ let ndjson_line_too_long_detail ~max_bytes =
 ;;
 
 let read_ndjson_line ~max_bytes reader =
-  match Eio.Buf_read.line reader with
+  match Wire_line.line reader with
   | line -> Ndjson_line line
   | exception End_of_file -> Ndjson_eof
   | exception Eio.Buf_read.Buffer_limit_exceeded ->

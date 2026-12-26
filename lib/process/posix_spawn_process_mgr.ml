@@ -401,6 +401,36 @@ module Impl = struct
   end
 
   include Eio_unix.Process.Make_mgr (T)
+
+  (* The program [Eio_unix.Process] would start for [name], and its answer when
+     there is none. *)
+  let find_program name =
+    let existing path = if Sys.file_exists path then Some path else None in
+    let found =
+      if Filename.is_implicit name
+      then
+        Sys.getenv_opt "PATH"
+        |> Option.value ~default:"/bin:/usr/bin"
+        |> String.split_on_char ':'
+        |> List.find_map (fun dir -> existing (Filename.concat dir name))
+      else existing name
+    in
+    match found with
+    | Some path -> path
+    | None -> raise (Eio.Process.err (Eio.Process.Executable_not_found name))
+  ;;
+
+  (* [Eio_unix.Process] looks for the program on the caller's thread: one
+     [stat] for each directory of PATH up to the one that has it. *)
+  let spawn t ~sw ?cwd ?stdin ?stdout ?stderr ?env ?executable args =
+    let executable =
+      match executable, args with
+      | None, name :: _ ->
+        Some (Systhread_host.run ~label:"process-find-program" (fun () -> find_program name))
+      | Some _, _ | None, [] -> executable
+    in
+    spawn t ~sw ?cwd ?stdin ?stdout ?stderr ?env ?executable args
+  ;;
 end
 
 let mgr : Eio_unix.Process.mgr_ty Eio.Resource.t =

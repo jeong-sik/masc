@@ -54,8 +54,13 @@ let read_schedule ~base_path ~keeper_name ~path ~matches =
       Error ("schedule occurrence receipt identity mismatch at " ^ path)
 
 (* A point lookup checks the actual ID as well as using its hash to
-   select the file. The inventory has only the path to compare. *)
+   select the file. The inventory has only the path to compare.
+
+   The queue asks for it under its owner lock, for every scheduled wake it
+   checks. Looking in the three roots and decoding the receipt are one job on a
+   system thread. *)
 let schedule ~base_path ~keeper_name ~occurrence_id =
+  Eio_guard.run_in_systhread ~label:"schedule-occurrence-receipt" @@ fun () ->
   let* base_path, aliases = owner_roots ~base_path in
   let read root =
     let path = schedule_path ~base_path:root ~keeper_name ~occurrence_id in

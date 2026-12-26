@@ -717,9 +717,14 @@ let snapshot_of_recent_entry = function
 ;;
 
 (* The artifacts of the last snapshot. Its row names one artifact for every
-   message and tool schema of that request, and each is decoded and checked. *)
+   message and tool schema of that request, and each is decoded and checked.
+   Finding the row lists the store's directories and reads a file, so it is a
+   job of the other kind. *)
 let latest_reusable_artifacts store =
-  match Dated_jsonl.find_latest_entry_result store Option.some with
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Dated_jsonl.find_latest_entry_result store Option.some)
+  with
   | Error error -> Error (Store_read_failed error)
   | Ok None -> Ok (reusable [])
   | Ok (Some entry) ->

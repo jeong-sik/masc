@@ -6,13 +6,15 @@ let get = function Ok value -> value | Error detail -> fail detail
 let keeper_name = "original-host-result-owner"
 let marker = "original-host-result-after-completed-effect"
 
-let with_workspace f =
+let with_workspace_in f =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
   let base_path = Filename.temp_dir "keeper-host-result-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
-  f base_path
+  f ~env ~sw base_path
+
+let with_workspace f = with_workspace_in (fun ~env:_ ~sw:_ base_path -> f base_path)
 
 let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     ?(effect_state = Keeper_tools_agent_core.Terminal_effect_open)
@@ -156,6 +158,35 @@ let test_host_response_names_each_payload () = with_workspace (fun base_path ->
    | _ -> fail "one text block is expected");
   check string "a marker already in the result stays as it is" content
     (respond ~min_result_bytes:0 content None |> member "content" |> to_string))
+
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* A result under the preview's size never goes as a marker, and a longer one
+   does. A worker decides either, once for a body [content] and a block share,
+   and the response is the one a caller without a pool writes. *)
+let test_text_bodies_are_weighed_on_the_pool () = with_workspace_in (fun ~env ~sw base_path ->
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+      ~base_path ~keeper_name ~runtime_label:"host-result-fixture" ~turn_count:7) in
+  let respond body = get (Outbox.host_response producer ~min_result_bytes:0 ~success:true
+      ~content:body ~content_blocks:(Some [Llm_provider.Types.Text body])) in
+  let kept = String.make (Tool_blob_store.preview_max / 2) 'k' in
+  let named = String.make (4 * Tool_blob_store.preview_max) 'n' in
+  let without_pool = List.map respond [kept; named] in
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+    let weighed () = pool_jobs_named "Keeper_client_tool_outbox.text_or_marker" in
+    let before = weighed () in
+    let with_pool = List.map respond [kept; named] in
+    check (list string) "the same responses"
+      (List.map Yojson.Safe.to_string without_pool) (List.map Yojson.Safe.to_string with_pool);
+    check int "one job for each body" 2 (weighed () - before)))
 
 let test_stop_retains_before_transport_return () = with_workspace (fun base_path ->
   let terminal_error = ref None and effects = ref 0 in
@@ -1606,6 +1637,7 @@ let () = run "Original official-client host result retention"
     test_case "original that reads back different creates no receipt" `Quick test_original_that_reads_back_different_creates_no_receipt;
     test_case "screenshot receipt names its bytes by blob address" `Quick test_screenshot_receipt_names_bytes_by_address;
     test_case "host response names each payload by address" `Quick test_host_response_names_each_payload;
+    test_case "text bodies are weighed on the pool" `Quick test_text_bodies_are_weighed_on_the_pool;
     test_case "source identity deduplicates exact originals across mixed producers" `Quick test_producer_identity_and_vendor_coexistence;
     test_case "shared context preserves retained originals in order" `Quick test_shared_context_preserves_each_retained_result;
     test_case "carrier names retained media by identity" `Quick test_carrier_names_media_by_identity;

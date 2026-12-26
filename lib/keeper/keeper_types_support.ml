@@ -323,14 +323,16 @@ let jsonl_row (json : Yojson.Safe.t) = utf8_repair_string (Yojson.Safe.to_string
    the second moved the file the first had just begun over the backup the
    first had just made, and the rows of that backup were gone.
 
-   A turn is one job on a system thread. A caller cancelled during it waits
-   for its end, so no rotation is left half done. *)
+   The two callers give this to a system thread, in one job with the making of
+   the row: a caller cancelled during it waits for its end, so no rotation is
+   left half done and no row is made and then not written. *)
 let append_row path row =
-  Eio_guard.run_in_systhread ~label:"keeper-jsonl-append" (fun () ->
-    File_lock_eio.with_mutex path (fun () ->
-      let rotation = rotate_file_when_full path in
-      Fs_compat.append_jsonl_rows path (row ^ "\n");
-      rotation))
+  File_lock_eio.with_mutex path (fun () ->
+    let rotation = rotate_file_when_full path in
+    Fs_compat.append_jsonl_rows path (row ^ "\n");
+    rotation)
+
+let in_append_job work = Eio_guard.run_in_systhread ~label:"keeper-jsonl-append" work
 
 (* The writer of the JSONL files a Keeper keeps beside its dated stores,
    other than the decision record: runtime manifests.
@@ -338,7 +340,7 @@ let append_row path row =
    write. That write makes the file's directory, so no caller makes it first:
    a caller that did paid an Eio [stat] on its fiber for every row. *)
 let append_jsonl_line path (json : Yojson.Safe.t) =
-  match append_row path (jsonl_row json) with
+  match in_append_job (fun () -> append_row path (jsonl_row json)) with
   | Rotated | Not_rotated -> ()
 
 (* The newest row of a Keeper's decision record is kept in memory
@@ -347,9 +349,11 @@ let append_jsonl_line path (json : Yojson.Safe.t) =
    decision log too, so a row written moves it. *)
 let append_decision_record config name json =
   let path = keeper_decision_log_path config name in
-  let row = jsonl_row json in
-  Keeper_row_facts.appending_decision ~path ~row (fun () ->
-    match append_row path row with
-    | Rotated -> Keeper_row_facts.After_a_rotation
-    | Not_rotated -> Keeper_row_facts.To_the_file_there);
+  Keeper_row_facts.appending_decision ~path (fun () ->
+    in_append_job (fun () ->
+      let text = jsonl_row json in
+      let row = Keeper_row_facts.decision_row text in
+      match append_row path text with
+      | Rotated -> row, Keeper_row_facts.After_a_rotation
+      | Not_rotated -> row, Keeper_row_facts.To_the_file_there));
   Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics

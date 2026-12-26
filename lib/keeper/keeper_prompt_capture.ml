@@ -465,12 +465,15 @@ let artifacts_of_row row =
   @ Option.to_list row.row_system_prompt
 ;;
 
+(* Every Keeper turn asks this before its request goes out. Finding the row
+   lists the store's month and day directories first, so a worker does the
+   whole search, not the decoding alone. *)
 let latest_reusable_artifacts store =
-  match Dated_jsonl.find_latest_entry_result store Option.some with
-  | Error error -> Error (Store_read_failed error)
-  | Ok None -> Ok (reusable [])
-  | Ok (Some entry) ->
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Dated_jsonl.find_latest_entry_result store Option.some with
+    | Error error -> Error (Store_read_failed error)
+    | Ok None -> Ok (reusable [])
+    | Ok (Some entry) ->
       let+ latest = row_of_recent_entry entry in
       reusable (artifacts_of_row latest))
 ;;

@@ -86,6 +86,44 @@ let test_another_workspace_never_answers () =
     (Result.is_error (Lane.resolve_config_path ~base_path:base ~keeper_name:"pinned"))
 ;;
 
+let config_reads_on_a_worker () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with
+      ~suffix:"Keeper_sandbox_runtime_toml.read"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* The file is parsed away from the fiber that asks, and it is still the file
+   as it stands at that request. *)
+let test_an_edit_reaches_the_next_read_from_a_fiber () =
+  let base = temp_base () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
+  let config_path = Resolver.runtime_toml_path_for_base_path ~base_path:base in
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let read () =
+    match Lane.read_allowlist ~config_path ~keeper_name:"pinned" with
+    | Error detail -> failf "the allowlist did not read: %s" detail
+    | Ok rules -> List.map Egress_host.rule_to_string rules
+  in
+  let before = config_reads_on_a_worker () in
+  write config_path allowlist_toml;
+  check (list string) "the file as written" [ "github.com" ] (read ());
+  write config_path "[egress.keepers.pinned]\nallow = [\"example.com\"]\n";
+  check (list string) "the edit" [ "example.com" ] (read ());
+  check int "each read is a worker's" 2 (config_reads_on_a_worker () - before)
+;;
+
 let () =
   run "egress_lane_config_pinning"
     [ ( "pinning"
@@ -95,6 +133,8 @@ let () =
             test_a_vanished_file_fails_rather_than_finding_another
         ; test_case "another workspace never answers" `Quick
             test_another_workspace_never_answers
+        ; test_case "an edit reaches the next read from a fiber" `Quick
+            test_an_edit_reaches_the_next_read_from_a_fiber
         ] )
     ]
 ;;

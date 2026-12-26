@@ -8,9 +8,11 @@
   agent_core_base
   llm_provider
   yojson
+  cstruct
   eio
   eio.unix
   unix
+  masc.wire_line
   mcp_protocol_bundle)
  (flags
   (:standard -open Agent_core_base))

@@ -65,7 +65,7 @@ let raw_exchange t ~settlement ~on_cancel_after_dispatch command =
           Eio.Flow.copy_string (text ^ "\n") flow;
           let reader = Eio.Buf_read.of_flow flow ~initial_size:(min 4096 (t.max_message_bytes+1))
             ~max_size:(t.max_message_bytes+1) in
-          let raw = Eio.Buf_read.line reader in
+          let raw = Wire_line.line reader in
           if String.length raw>t.max_message_bytes then Error (Outcome_unknown "browser reply exceeds installation transport bound")
           else match W.reply_of_json (Yojson.Safe.from_string raw) with
           | Ok reply when expected command reply -> Ok reply

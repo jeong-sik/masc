@@ -160,6 +160,18 @@ let newest_decision ~path ~read =
     | Ok row -> Fact_cell.Read_not_kept row
     | Error error -> Fact_cell.Read_failed error)
 
+(* What a read finds in the row when it is the file's last. *)
+type decision_row = observation option
+
+let decision_row text =
+  Jsonl_row.require_single text;
+  if not (fits_tail text)
+  then None
+  else (
+    match decision_line text with
+    | Decision_row json -> Some (of_turn json)
+    | Tool_call _ | Other_event | Not_json _ | Not_an_object -> None)
+
 type appended =
   | To_the_file_there
   | After_a_rotation
@@ -168,20 +180,15 @@ type appended =
    either tail boundary. Re-read in that case. With no prior activity,
    or on a fresh file, the turn is sufficient to answer both questions. *)
 let decision_after appended row previous =
-  if not (fits_tail row)
-  then None
-  else (
-    match decision_line row with
-    | Decision_row json ->
-      let current = of_turn json in
-      (match appended, current.activity, previous.activity with
-       | To_the_file_there, None, Some _ -> None
-       | To_the_file_there, Some _, _ | To_the_file_there, None, None
-       | After_a_rotation, _, _ -> Some current)
-    | Tool_call _ | Other_event | Not_json _ | Not_an_object -> None)
+  match row with
+  | None -> None
+  | Some current ->
+    (match appended, current.activity, previous.activity with
+     | To_the_file_there, None, Some _ -> None
+     | To_the_file_there, Some _, _ | To_the_file_there, None, None
+     | After_a_rotation, _, _ -> Some current)
 
-let appending_decision ~path ~row append =
-  Jsonl_row.require_single row;
+let appending_decision ~path append =
   let spelling = absolute path in
   let resolved = File_system_named.resolve cells spelling in
   let cell = resolved.File_system_named.entry in
@@ -198,7 +205,7 @@ let appending_decision ~path ~row append =
     Fact_cell.forget cell;
     Option.iter Fact_cell.forget (cell_the_file_has_now ());
     Printexc.raise_with_backtrace exn backtrace
-  | appended ->
+  | row, appended ->
     (match appended with
      | After_a_rotation -> File_system_named.removed cells
      | To_the_file_there -> ());

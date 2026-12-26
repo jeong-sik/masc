@@ -70,6 +70,13 @@ val newest_decision
     kept: the answer is {!Fact_cell.Read_not_kept} or
     {!Fact_cell.Read_failed}. *)
 
+type decision_row
+(** A row of the record, checked and read. *)
+
+val decision_row : string -> decision_row
+(** Of the text that goes to disk, without its newline. Blank rows and literal
+    line breaks raise [Invalid_argument]. *)
+
 (** What an append did to the record's file besides adding the row. *)
 type appended =
   | To_the_file_there
@@ -77,18 +84,18 @@ type appended =
       (** The file that was there was renamed away or removed first, and the
           row went to a new file. *)
 
-val appending_decision : path:string -> row:string -> (unit -> appended) -> unit
-(** [appending_decision ~path ~row append] runs [append], which adds [row]
-    and a newline to the record at [path], and keeps the record's cell right
-    around it. [row] is the text that goes to disk.
+val appending_decision : path:string -> (unit -> decision_row * appended) -> unit
+(** [appending_decision ~path append] runs [append], which adds one row and a
+    newline to the record at [path] and gives that row back, and keeps the
+    record's cell right around it. [append] makes the {!decision_row} before it
+    changes the file: a text that is refused then rotates and changes nothing.
 
     The cell is seen before [append] runs and settled after it. A filled
     cell takes the row when the row is a turn decision that, with its newline,
     is at least one byte shorter than the reader's window: that is the
     newest row a read then finds. If the turn lacks a clock and could evict
     an earlier activity, or the row is not a turn, the next read fills
-    both observations from the file. Blank rows and literal line breaks raise [Invalid_argument]
-    before [append] can rotate or change the file.
+    both observations from the file.
     The cell is also forgotten when another append of the record
     settled first, when the file came to exist under another name than the
     cell was chosen by, and when [append] raises: the file may or may not

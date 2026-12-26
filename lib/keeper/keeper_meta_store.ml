@@ -178,8 +178,8 @@ type decoded_snapshot =
   | Not_json of string
   | Not_current_schema of string
 
-let decode_snapshot_content ~context content =
-  match Safe_ops.parse_json_off_fiber ~context content with
+let decode_snapshot_in_place ~context content =
+  match Safe_ops.parse_json_safe ~context content with
   | Error detail -> Not_json detail
   | Ok json ->
     (match meta_of_json json with
@@ -187,11 +187,20 @@ let decode_snapshot_content ~context content =
      | Error detail -> Not_current_schema detail)
 ;;
 
+(* A long-lived Keeper's snapshot is tens of kilobytes. Checking its fields and
+   building the meta is work of the same size as parsing it, so one pool job
+   does both. *)
+let decode_snapshot_content ~context content =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    decode_snapshot_in_place ~context content)
+;;
+
 let snapshot_read_back (written : Keeper_meta_contract.keeper_meta) =
   match
-    decode_snapshot_content
-      ~context:("snapshot of keeper " ^ written.name)
-      (snapshot_payload written)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      decode_snapshot_in_place
+        ~context:("snapshot of keeper " ^ written.name)
+        (snapshot_payload written))
   with
   | Decoded meta -> Ok meta
   | Not_json detail | Not_current_schema detail -> Error detail

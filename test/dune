@@ -3862,7 +3862,9 @@
   masc.config_dir_resolver
   masc.egress_host
   masc.fs_compat
-  unix))
+  masc_test_deps
+  unix
+  yojson))
 
 (test
  (name test_egress_allowlist_toml)
@@ -4595,6 +4597,7 @@
 (include stanzas/test_h2_request_fibers.inc)
 (include stanzas/test_dashboard_asset_worker.inc)
 
+(include stanzas/test_wire_line.inc)
 (include stanzas/test_h2_response_window.inc)
 (include stanzas/test_h2_response_resources.inc)
 (include stanzas/test_h2_listener_response_resources.inc)

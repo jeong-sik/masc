@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+;; Lines from a program that is spoken with a line at a time.
+
+(library
+ (name wire_line)
+ (public_name masc.wire_line)
+ (libraries eio cstruct bigstringaf))

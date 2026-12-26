@@ -723,7 +723,7 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
       let window = current_window () in
       try
         with_optional_idle_timeout clock window (fun () ->
-          Eio.Buf_read.line reader)
+          Wire_line.line reader)
         |> Runtime_official_client_json.decode_line ~name:__FUNCTION__ Runtime_claude_frame.parse_wire_line
       with
       | End_of_file ->

@@ -127,22 +127,33 @@ let cleanup_notice ~lang keepers =
 
 let left_volumes_notice ~lang left =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  match left with
-  | Inspection.Not_read reason ->
-    say ~ko:"옛 볼륨을 읽지 못함" ~en:"Old volumes not read" ^ " · " ^ reason, true
-  | Inspection.Counted { count; size_bytes; size_unknown; records_not_read } ->
-    let some n text = if n = 0 then [] else [ Printf.sprintf "%s %d" text n ] in
+  let figures label ({ count; size_bytes; size_unknown } : Inspection.observed_volumes) =
     let size =
       if count > size_unknown
       then [ Format_val.format_value Format_val.Bytes (Float.of_int size_bytes) ]
       else []
     in
-    (* What was not read comes first: a narrow card cuts the end of the line. *)
-    ( String.concat " · "
-        (some records_not_read (say ~ko:"기록 못 읽음" ~en:"Records not read")
-         @ (Printf.sprintf "%s %d" (say ~ko:"안 쓰는 옛 볼륨" ~en:"Unused old volumes") count :: size)
-         @ some size_unknown (say ~ko:"크기 모름" ~en:"size unknown"))
-    , records_not_read > 0 )
+    let unknown =
+      if size_unknown = 0 then []
+      else [ Printf.sprintf "%s %d" (say ~ko:"크기 모름" ~en:"size unknown") size_unknown ]
+    in
+    Printf.sprintf "%s %d" label count :: (size @ unknown)
+  in
+  match left with
+  | Inspection.Not_read reason ->
+    say ~ko:"옛 볼륨을 읽지 못함" ~en:"Old volumes not read" ^ " · " ^ reason, true
+  | Inspection.Counted observed ->
+    String.concat " · " (figures (say ~ko:"안 쓰는 옛 볼륨" ~en:"Unused old volumes") observed), false
+  | Inspection.Partially_read { records_not_read; observed } ->
+    (* Keep uncertainty visible even if the card clips the subtotal. *)
+    let gap = Printf.sprintf "%s %d"
+        (say ~ko:"옛 볼륨 전체 수 모름 · 기록 못 읽음" ~en:"Old volume total unknown · Records not read")
+        records_not_read
+    in
+    let known =
+      Option.fold ~none:[] ~some:(figures (say ~ko:"확인한 옛 볼륨" ~en:"Observed old volumes")) observed
+    in
+    String.concat " · " (gap :: known), true
 
 let left_volumes_line ~theme ~lang left =
   let text, not_all_read = left_volumes_notice ~lang left in

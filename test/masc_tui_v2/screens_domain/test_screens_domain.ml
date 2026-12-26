@@ -3322,23 +3322,37 @@ let test_sandbox_d5_progressive_disclosure () =
     (cleanup_rows ~snapshot:before_the_first_pass "delta"
      = Sandbox_inspection.[ Not_run_yet ]);
   (* What was not read is said, and is not the same as no old volumes. *)
-  let left_volumes fields =
+  let with_left_volumes fields =
     { empty_snap with volume_gc_report = Some (`Assoc [ "left_volumes", `Assoc fields ]) }
+  in
+  let left_volumes fields =
+    with_left_volumes fields
     |> Sandbox_inspection.left_volumes
-    |> Option.map (Infra_sandboxes_view.left_volumes_notice ~lang:Say.Lang_en)
+    |> Option.map (fun state ->
+      let _, warning = Infra_sandboxes_view.left_volumes_notice ~lang:Say.Lang_en state in
+      state, warning)
+  in
+  let counts count size_bytes size_unknown records_not_read =
+    [ "count", `Int count; "size_bytes", `Int size_bytes; "size_unknown", `Int size_unknown;
+      "records_not_read", `Int records_not_read ]
   in
   let counted count size_bytes size_unknown records_not_read =
-    left_volumes
-      [ "count", `Int count; "size_bytes", `Int size_bytes; "size_unknown", `Int size_unknown;
-        "records_not_read", `Int records_not_read ]
+    left_volumes (counts count size_bytes size_unknown records_not_read)
   in
-  Alcotest.(check (list (option (pair string bool)))) "old volumes, and what was not read"
-    [ None;
-      Some ("Unused old volumes 3 · 2.0 GiB · size unknown 1", false);
-      Some ("Records not read 1 · Unused old volumes 0", true);
-      Some ("Old volumes not read · no answer", true) ]
-    [ counted 0 0 0 0; counted 3 (2 * 1024 * 1024 * 1024) 1 0; counted 0 0 0 1;
-      left_volumes [ "error", `String "no answer" ] ];
+  let measured : Sandbox_inspection.observed_volumes =
+    { count = 3; size_bytes = 2 * 1024 * 1024 * 1024; size_unknown = 1 }
+  in
+  Alcotest.(check bool) "all records read and nothing left" true (counted 0 0 0 0 = None);
+  Alcotest.(check bool) "every record read, some sizes unknown" true
+    (counted 3 measured.size_bytes 1 0 = Some (Sandbox_inspection.Counted measured, false));
+  Alcotest.(check bool) "an unreadable record precludes a zero total" true
+    (counted 0 0 0 1 =
+       Some (Sandbox_inspection.Partially_read { records_not_read = 1; observed = None }, true));
+  Alcotest.(check bool) "warn and retain the observed subtotal" true
+    (counted 3 measured.size_bytes 1 2 =
+       Some (Sandbox_inspection.Partially_read { records_not_read = 2; observed = Some measured }, true));
+  Alcotest.(check bool) "no reading at all" true
+    (left_volumes [ "error", `String "no answer" ] = Some (Sandbox_inspection.Not_read "no answer", true));
   let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
     {
       empty_snap with
@@ -3397,6 +3411,8 @@ let test_sandbox_d5_progressive_disclosure () =
         [ (140, 40); (90, 28) ])
     [
       ("Sandboxes/empty", empty_snap);
+      ("Sandboxes/records-unread", with_left_volumes (counts 0 0 0 1));
+      ("Sandboxes/partial", with_left_volumes (counts 3 measured.size_bytes 1 2));
       ( "Sandboxes/vm-alert"
       , {
           empty_snap with

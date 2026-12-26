@@ -10,8 +10,11 @@ type cleanup =
   | Still_running
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
+type observed_volumes = { count : int; size_bytes : int; size_unknown : int }
+
 type left_volumes =
-  | Counted of { count : int; size_bytes : int; size_unknown : int; records_not_read : int }
+  | Counted of observed_volumes
+  | Partially_read of { records_not_read : int; observed : observed_volumes option }
   | Not_read of string
 
 type row =
@@ -175,9 +178,12 @@ let left_volumes (snap : Wire_infra.sandboxes_snapshot) =
     let* size_bytes = int "size_bytes" in
     let* size_unknown = int "size_unknown" in
     let* records_not_read = int "records_not_read" in
-    if count = 0 && records_not_read = 0
-    then None
-    else Some (Counted { count; size_bytes; size_unknown; records_not_read })
+    let observed =
+      if count = 0 then None else Some { count; size_bytes; size_unknown }
+    in
+    if records_not_read > 0
+    then Some (Partially_read { records_not_read; observed })
+    else Option.map (fun volumes -> Counted volumes) observed
 
 (* Storage is always attached by the server. Keep fleet observation
    problems independent of whether any disk or GC details are present. *)

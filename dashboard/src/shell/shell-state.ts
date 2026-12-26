@@ -389,7 +389,8 @@ export function toggleShortcutHelp(): void {
 export function installViewportListener(): () => void {
   if (typeof window === 'undefined') return () => {}
   let pending: number | null = null
-  const display = window.screen
+  const display: Screen & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener'>> =
+    window.screen
   const readDisplay = () => {
     screenShortSide.value = readScreenShortSide()
   }

@@ -12,59 +12,71 @@ let locate text ~cursor =
       in
       (line, cursor - newline - 1)
 
+type slice = {
+  text : string;
+  start : int;  (* the columns of the line that [text] takes *)
+  stop : int;
+}
+
 (* The clusters from column [from] on, up to the first that does not fit
-   [width], and the column they start at: a wide cluster that straddles [from]
-   is left out. *)
+   [width]. A wide cluster that straddles [from] is left out. *)
 let slice line ~from ~width =
   let taken = Buffer.create width in
   let column = ref 0 in
-  let start = ref None in
-  let room = ref (Some width) in
+  let span = ref None in
+  let full = ref false in
   Grapheme.iter_clusters line
     (fun ~text ~start_offset ~end_offset ~cell_width ->
-      (match !room with
-       | Some left when !column >= from ->
-           if Option.is_none !start then start := Some !column;
-           if cell_width <= left then begin
-             Buffer.add_substring taken text start_offset (end_offset - start_offset);
-             room := Some (left - cell_width)
-           end
-           else room := None
-       | Some _ | None -> ());
-      column := !column + cell_width);
-  (Buffer.contents taken, Option.value !start ~default:from)
+      let here = !column in
+      column := here + cell_width;
+      if here >= from && not !full then begin
+        let start = Option.fold !span ~none:here ~some:fst in
+        if !column - start <= width then begin
+          Buffer.add_substring taken text start_offset (end_offset - start_offset);
+          span := Some (start, !column)
+        end
+        else full := true
+      end);
+  let start, stop = Option.value !span ~default:(from, from) in
+  { text = Buffer.contents taken; start; stop }
+
+(* The columns of the cluster the cursor stands before. At the end of the line
+   the cursor takes a column of its own. *)
+let width_at_cursor line ~cursor_byte =
+  let width = ref None in
+  Grapheme.iter_clusters
+    (String.sub line cursor_byte (String.length line - cursor_byte))
+    (fun ~text:_ ~start_offset:_ ~end_offset:_ ~cell_width ->
+      if Option.is_none !width then width := Some cell_width);
+  Option.value !width ~default:1
 
 (* Below this width an arrow would cost more than it tells. *)
 let least_width_with_arrows = 8
 
 let pan ~max_width ~cursor_byte line =
+  let cursor_byte = Int.max 0 (Int.min (String.length line) cursor_byte) in
+  let cursor = Grapheme.display_width (String.sub line 0 cursor_byte) in
+  let line_width = Grapheme.display_width line in
   if max_width <= 0 then ("", 0)
+  else if line_width <= max_width then (line, cursor)
   else
-    let cursor_byte = Int.max 0 (Int.min (String.length line) cursor_byte) in
-    let cursor = Grapheme.display_width (String.sub line 0 cursor_byte) in
-    let line_width = Grapheme.display_width line in
-    let start_of_line ~width =
-      Grapheme.truncate_to_width ~max_width:width ~ellipsis:"" line
+    let past_cursor = cursor + width_at_cursor line ~cursor_byte in
+    (* From the start of the line, or from as far on as shows the cluster at
+       the cursor in the last columns. *)
+    let up_to_cursor ~width =
+      slice line ~from:(Int.max 0 (Int.min cursor (past_cursor - width))) ~width
     in
-    (* The cursor stands in the last of [width] columns. *)
-    let up_to_cursor ~least ~width =
-      let text, start =
-        slice line ~from:(Int.max least (cursor - (width - 1))) ~width
-      in
-      (text, Int.max 0 (Int.min (width - 1) (cursor - start)))
-    in
-    if line_width <= max_width then (line, cursor)
-    else if max_width < least_width_with_arrows then
-      if cursor < max_width then (start_of_line ~width:max_width, cursor)
-      else up_to_cursor ~least:0 ~width:max_width
-    else if cursor < max_width - 1 then
-      (start_of_line ~width:(max_width - 1) ^ "›", cursor)
+    let cursor_in shown = Int.max 0 (cursor - shown.start) in
+    if max_width < least_width_with_arrows then
+      let shown = up_to_cursor ~width:max_width in
+      (shown.text, cursor_in shown)
     else
-      let more_right =
-        Int.max 1 (cursor - (max_width - 2)) + (max_width - 1) < line_width
-      in
-      let text, at =
-        up_to_cursor ~least:1
-          ~width:(if more_right then max_width - 2 else max_width - 1)
-      in
-      ("‹" ^ text ^ (if more_right then "›" else ""), at + 1)
+      let shown = up_to_cursor ~width:(max_width - 1) in
+      if shown.start = 0 then (shown.text ^ "›", cursor)
+      else
+        let shown =
+          if shown.stop = line_width then shown
+          else up_to_cursor ~width:(max_width - 2)
+        in
+        let more = if shown.stop = line_width then "" else "›" in
+        ("‹" ^ shown.text ^ more, cursor_in shown + 1)

@@ -8,5 +8,6 @@ val locate : string -> cursor:int -> int * int
 
 val pan : max_width:int -> cursor_byte:int -> string -> string * int
 (** The part of one line that fits [max_width] columns with the cursor in it,
-    and the column the cursor is at there. From 8 columns up, ["‹"] and ["›"]
-    say that the line goes on. Cuts between grapheme clusters. *)
+    and the column the cursor is at there. The letter after the cursor is in
+    it too. From 8 columns up, ["‹"] and ["›"] stand where the line goes on,
+    and only there. Cuts between grapheme clusters. *)

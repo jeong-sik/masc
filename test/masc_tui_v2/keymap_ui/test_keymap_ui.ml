@@ -25,6 +25,7 @@ module Markdown = Masc_tui_ui.Markdown
 module Markdown_source = Masc_tui_ui.Markdown_source
 module Form = Masc_tui_ui.Form
 module Composer = Masc_tui_ui.Composer
+module Composer_line = Masc_tui_ui.Composer_line
 
 let key_ev ?(ctrl = false) ?(alt = false) ?(shift = false) key : Input.key_event =
   { key; mods = { ctrl; alt; shift } }
@@ -1256,10 +1257,10 @@ let test_composer_voice_h2_narrow_and_panning () =
     (contains_sub ~needle:"xyz" ~haystack:col_row);
   Alcotest.(check bool) "collapsed cursor stays in bounds" true
     (cur_col.visible && cur_col.x >= 0 && cur_col.x < 24);
-  (* 4. Mixed Hangul+ASCII horizontal panning must NEVER splice chars after a skipped wide glyph *)
+  (* 4. The wide letter at the cursor is shown whole, and nothing is shown past
+     a letter that was left out *)
   let mixed_draft = "12345abc가def" in
-  (* Cursor sits right before '가' (byte 8, col 8); rect w=6 -> content_w=4 -> target_start = 8 - 3 = 5 ('a').
-     Visible slice should be "abc" (3 cols), stopping when 2-cell '가' overflows 4 cols — NEVER "abcd"! *)
+  (* The cursor is right before '가' (column 8), and the four columns end with it. *)
   let st_mixed =
     {
       (Composer.empty ~target_keeper:"k") with
@@ -1273,10 +1274,10 @@ let test_composer_voice_h2_narrow_and_panning () =
     (Composer.draw g_mix ~rect:(Rect.make ~x:0 ~y:0 ~w:6 ~h:3) ~theme:Theme.default
        ~lang:Say.Lang_en ~breakpoint:Layout.Wide st_mixed);
   let mix_row = grid_row_text g_mix ~y:1 in
-  Alcotest.(check bool) "mixed Hangul+ASCII pan shows abc" true
-    (contains_sub ~needle:"abc" ~haystack:mix_row);
-  Alcotest.(check bool) "mixed Hangul+ASCII pan does not splice trailing 'd' across skipped '가'" false
-    (contains_sub ~needle:"abcd" ~haystack:mix_row)
+  Alcotest.(check bool) "the letter at the cursor is in view" true
+    (contains_sub ~needle:"bc가" ~haystack:mix_row);
+  Alcotest.(check bool) "nothing is spliced across a letter left out" false
+    (contains_sub ~needle:"cd" ~haystack:mix_row)
 
 (* --- 12. v2.5 Visual Design System & Core UI Foundation --- *)
 
@@ -2046,6 +2047,75 @@ let test_slash_addon_status () =
   Alcotest.(check bool) "/addon st completes to /addon status" true
     (List.mem "/addon status" (Slash.complete ~prefix:"/addon st"))
 
+let test_composer_line_locates_the_cursor () =
+  let locates cursor expected =
+    Alcotest.(check (pair int int)) (Printf.sprintf "offset %d" cursor) expected
+      (Composer_line.locate "ab\n다라\n" ~cursor)
+  in
+  locates 0 (0, 0);
+  locates 2 (0, 2);
+  locates 3 (1, 0);
+  locates 9 (1, 6);
+  locates 10 (2, 0)
+
+(* What the composer shows on the two sides of the cursor, without the arrows,
+   and which arrows stand there. *)
+let composer_sides ~max_width ~cursor_byte line =
+  let shown, column = Composer_line.pan ~max_width ~cursor_byte line in
+  if Grapheme.display_width shown > max_width then
+    Alcotest.failf "%S is wider than %d" shown max_width;
+  let rec split before at = function
+    | (text, width) :: rest when at < column -> split (before ^ text) (at + width) rest
+    | rest ->
+        if not (Int.equal at column) then
+          Alcotest.failf "the cursor cuts a letter of %S at column %d" shown column;
+        (before, String.concat "" (List.map fst rest))
+  in
+  let before, after = split "" 0 (Grapheme.split_clusters shown) in
+  let left = String.starts_with ~prefix:"‹" before in
+  let right = String.ends_with ~suffix:"›" after in
+  let without arrow text at = String.sub text at (String.length text - String.length arrow) in
+  ( (if left then without "‹" before (String.length "‹") else before),
+    (if right then without "›" after 0 else after),
+    (left, right) )
+
+let test_composer_line_keeps_the_cursor_in_view () =
+  let check_at line cursor_byte max_width =
+    let hold what condition =
+      if not condition then
+        Alcotest.failf "%s: %S, offset %d, width %d" what line cursor_byte max_width
+    in
+    let before = String.sub line 0 cursor_byte in
+    let after = String.sub line cursor_byte (String.length line - cursor_byte) in
+    let shown_before, shown_after, (left, right) =
+      composer_sides ~max_width ~cursor_byte line
+    in
+    hold "the text before the cursor" (String.ends_with ~suffix:shown_before before);
+    hold "the text after the cursor" (String.starts_with ~prefix:shown_after after);
+    hold "the letter at the cursor"
+      (max_width < 2 || String.equal after "" || not (String.equal shown_after ""));
+    let arrows = max_width >= 8 in
+    hold "an arrow where the start is hidden"
+      (Bool.equal left (arrows && not (String.equal shown_before before)));
+    hold "an arrow where the end is hidden"
+      (Bool.equal right (arrows && not (String.equal shown_after after)))
+  in
+  List.iter
+    (fun line ->
+      let clusters = Grapheme.split_clusters line in
+      let boundaries =
+        List.fold_left
+          (fun ends (text, _) -> (List.hd ends + String.length text) :: ends)
+          [ 0 ] clusters
+      in
+      List.iter
+        (fun cursor_byte ->
+          for max_width = 1 to Grapheme.display_width line + 1 do
+            check_at line cursor_byte max_width
+          done)
+        boundaries)
+    [ "a line of plain words"; "두칸글자만있는긴줄입니다"; "a 섞인 줄 with 한글 b" ]
+
 let () =
   Alcotest.run "masc_tui_keymap_ui"
     [
@@ -2129,6 +2199,10 @@ let () =
             `Quick test_composer_modes_and_voice;
           Alcotest.test_case "Composer h=2 voice safety, narrow bar & horizontal panning"
             `Quick test_composer_voice_h2_narrow_and_panning;
+          Alcotest.test_case "the composer finds the line of the cursor" `Quick
+            test_composer_line_locates_the_cursor;
+          Alcotest.test_case "a narrow composer keeps the letter at the cursor in view" `Quick
+            test_composer_line_keeps_the_cursor_in_view;
         ] );
       ( "v25_design_system",
         [

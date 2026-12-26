@@ -25,9 +25,9 @@ export interface Placed {
   readonly ink: Hex | Pattern | undefined
   /** The colour of a line around each of its letters. */
   readonly outlined: Hex | undefined
+  /** The colour that it lays behind its words, and what lies over that colour. */
   readonly fill: Hex | undefined
-  /** It lies on a picture or gradient of its own. */
-  readonly pictured: boolean
+  readonly behind: Pattern | undefined
   /** What a picture says it shows. */
   readonly shows: string | undefined
   readonly goes: string | undefined
@@ -83,7 +83,7 @@ export function readNodes(MARK: string): Placed[] {
       x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
       words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: parseFloat(s.fontSize), weight: Number(s.fontWeight),
       family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: inkOf(e), outlined: parseFloat(s.webkitTextStrokeWidth) > 0 ? hex(s.webkitTextStrokeColor) : undefined,
-      fill: isCut(s) ? undefined : hex(s.backgroundColor), pictured: s.backgroundImage !== 'none' && !isCut(s), shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
+      fill: isCut(s) ? undefined : hex(s.backgroundColor), behind: isCut(s) ? undefined : patternOf(s.backgroundImage), shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
     }
     // A part whose markup begins with several elements is one thing on the page.
     const first = placed.get(mark)

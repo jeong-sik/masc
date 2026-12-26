@@ -73,10 +73,10 @@ function arranged(inside: readonly Branch[]): string | undefined {
 }
 
 /** Two elements that differ in nothing but their words and their place. */
-const shapeOf = ({ node, inside }: Branch): string => [node.tag, node.size, node.weight, node.ink, node.outlined, node.fill, Math.round(node.w / 4), ...inside.map(shapeOf)].join('|')
+const shapeOf = ({ node, inside }: Branch): string => [node.tag, node.size, node.weight, node.ink, node.outlined, node.fill, node.behind, Math.round(node.w / 4), ...inside.map(shapeOf)].join('|')
 
 /** What of a drawing its outline is made of. */
-export interface Told extends Pick<Seen, 'frame' | 'nodes'> { readonly whole: Pick<Seen['whole'], 'height'>; readonly facts: Pick<Seen['facts'], 'page'> }
+export interface Told extends Pick<Seen, 'frame' | 'nodes'> { readonly whole: Pick<Seen['whole'], 'height'>; readonly facts: Pick<Seen['facts'], 'page' | 'behind'> }
 
 export function outline(seen: Told, values?: Values): string {
   const { width } = seen.frame, names = values ? namesAt(values, width, seen.frame.dark) : nothing
@@ -92,18 +92,20 @@ export function outline(seen: Told, values?: Values): string {
   ].join(' ') || 'transparent'
   const size = (n: Placed) => names.size(n.size) ?? `${n.size}px`, face = (n: Placed) => names.face(n.family) ?? n.family
   const usual = { size: most(size), ink: most(ink), face: most(face) }
+  const ground = (fill: Hex | undefined, behind: Placed['behind']) => `on ${[...(behind ? [`a ${behind}`] : []), ...(fill ? [named(fill)] : [])].join(' over ')}`
   const share = (px: number) => Math.round((px / width) * 100)
   const lines: string[] = []
-  const tell = ({ node: n, inside }: Branch, depth: number) => {
-    const look: string[] = []
+  /** `around` is the colour that it lies on, where that is one colour. */
+  const tell = ({ node: n, inside }: Branch, depth: number, around: Hex | undefined) => {
+    const look: string[] = [], under = n.behind || (n.fill && fromHex(n.fill)!.a < 1) ? undefined : n.fill ?? around
     if (n.words) {
       if (size(n) !== usual.size) look.push(size(n))
       if (face(n) !== usual.face) look.push(face(n))
       if (n.weight !== 400) look.push(String(n.weight))
       if (ink(n) !== usual.ink) look.push(ink(n))
     }
-    if (n.fill && n.fill !== seen.facts.page) look.push(`on ${named(n.fill)}`)
-    if (n.pictured) look.push('on a picture')
+    // A fill in the colour that is around it cannot be seen.
+    if ((n.fill || n.behind) && (!under || under !== around)) look.push(ground(n.fill, n.behind))
     const how = arranged(inside)
     lines.push([
       `${'  '.repeat(depth)}${n.mark} ${n.tag}`,
@@ -118,17 +120,18 @@ export function outline(seen: Told, values?: Values): string {
       const first = inside[i]!, shape = shapeOf(first)
       let end = i + 1
       while (end < inside.length && shapeOf(inside[end]!) === shape) end++
-      tell(first, depth + 1)
+      tell(first, depth + 1, under)
       const alike = inside.slice(i + 1, end), FEW = 1
       if (alike.length > FEW) lines.push(`${'  '.repeat(depth + 1)}and ${alike.length} alike: ${alike.map(b => `${b.node.mark}${firstWords(b) ? ` ${said(firstWords(b))}` : ''}`).join(', ')}`)
-      else for (const b of alike) tell(b, depth + 1)
+      else for (const b of alike) tell(b, depth + 1, under)
       i = end
     }
   }
-  for (const branch of grown(seen.nodes)) tell(branch, 0)
+  const { page, behind } = seen.facts
+  for (const branch of grown(seen.nodes)) tell(branch, 0, behind ? undefined : page)
   return [
     `${width}px wide, ${seen.whole.height}px high; x in % of the width, y in px`,
-    `on ${named(seen.facts.page)}; words are ${[usual.size, usual.face, usual.ink].filter(Boolean).join(' ')} unless told`,
+    `${ground(page, behind)}; words are ${[usual.size, usual.face, usual.ink].filter(Boolean).join(' ')} unless told`,
     ...lines,
   ].join('\n')
 }

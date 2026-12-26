@@ -74,6 +74,8 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
   readonly updateExistingAssistant: (update: EntryUpdate) => void
   readonly onBatchBound?: (memberId: string, executionId: string) => void
   readonly onServerAccepted?: () => void
+  /** The run stopped for an approval. The server has stored what it said and which tools it ran. */
+  readonly onWaiting: () => void
 }): AssistantStream {
   const { assistantId, userId, updateAssistant, updateExistingAssistant } = opts
   const { expansion, toolResults } = host
@@ -386,6 +388,7 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
         content: discardsProse ? m.content : (reply || m.content),
         turnRef,
       }), 'Streaming')
+      if (turnOutcome === 'external_effect_pending') opts.onWaiting()
     },
     onError: (msg) => {
       const toolCallsOf = settle(settleToolAtRunError)

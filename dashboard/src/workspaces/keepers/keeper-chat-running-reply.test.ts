@@ -11,11 +11,12 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { setDocumentHidden } from '../../test-support/document-hidden'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { chatFrame, chatResponse, runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
+import { isKeepersTurnsGqlUrl } from '../../test-support/keepers-graphql'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
 const OPERATION = 'op-1'
-const [keeper] = keeperRosterRows([{ name: KEEPER, ownership: { kind: 'operator' } }])
+const keeper = keeperRosterRows([{ name: KEEPER, ownership: { kind: 'operator' } }])[0]!
 
 const row = (id: string, role: string, content: string, slot: string, operation_id = OPERATION, kind = 'operation') => ({
   id,
@@ -27,6 +28,10 @@ const row = (id: string, role: string, content: string, slot: string, operation_
 })
 const asked = (operationId = OPERATION) => row(`asked-${operationId}`, 'user', `Plan for ${operationId}?`, 'accepted_user', operationId)
 const answered = (content: string) => row('answer', 'assistant', content, 'terminal_result')
+/** What a turn asked before its request stopped for an approval, as the server stores it. */
+const QUESTION = 'May I delete it?'
+const TURN = 'trace-1#3'
+const waiting = { ...row('words', 'assistant', QUESTION, 'terminal_result', OPERATION, 'operation_native'), turn_ref: TURN }
 
 /** The journal of a turn so far: the turn's start is event 0, and each word it said is an event of its own. */
 const journalOf = (...events: readonly (string | object)[]) => Response.json({
@@ -56,6 +61,7 @@ function serve(server: {
   readonly executionId?: string
   journal: () => Response | Promise<Response>
   readonly answers?: readonly Answer[]
+  readonly turns?: () => Promise<Response>
 }) {
   const journalReads: string[] = []
   let sent = 0
@@ -64,6 +70,7 @@ function serve(server: {
     if (pathname === '/api/v1/auth/events') {
       return new Response(new ReadableStream({ start: (controller) => { observer = controller } }), { headers: observerHeaders })
     }
+    if (server.turns && isKeepersTurnsGqlUrl(String(input), init)) return server.turns()
     if (pathname.endsWith('/chat/history/page')) {
       return Response.json({ messages: server.history, has_more: false, next_cursor: null })
     }
@@ -89,18 +96,20 @@ function serve(server: {
   return { journalReads }
 }
 
-async function open() {
+async function open(shown = keeper) {
   watching = startObserverStream({ autoReconnect: false })
   await waitFor(() => expect(observerConnected.value).toBe(true))
-  render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+  render(html`<${KeeperChatTab} keeper=${shown} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
 }
 
+const observe = (event: object) => act(async () => observer.enqueue(chatFrame(event)))
 /** The observer's copy of an event at `seq` of a request's journal, or of one that is not in the journal. */
-async function hear(seq: number | null, ag_ui_event: object, operation_id = OPERATION) {
-  const position = seq === null ? {} : { seq, frame_index: 0 }
-  const event = { type: 'keeper_chat_operation_event', name: KEEPER, operation_id, ...position, ag_ui_event, ts_unix: 1 }
-  await act(async () => observer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)))
-}
+const hear = (seq: number | null, ag_ui_event: object, operation_id = OPERATION) => observe({
+  type: 'keeper_chat_operation_event', name: KEEPER, operation_id, ag_ui_event, ts_unix: 1,
+  ...(seq === null ? {} : { seq, frame_index: 0 }),
+})
+/** Somebody wrote to the recorded conversation. */
+const appended = () => observe({ type: 'keeper_chat_appended', name: KEEPER })
 const said = (delta: string) => ({ type: 'TEXT_MESSAGE_CONTENT', delta })
 const attemptStarted = (attempt_index: number) => ({
   ...turnStarted(), name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt_index },
@@ -109,6 +118,12 @@ const attemptStarted = (attempt_index: number) => ({
 const called = (toolCallName: string, toolCallBlockIndex = 0) => ({
   type: 'TOOL_CALL_START', toolCallName, metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex } },
 })
+/** The end of a run that waits for an approval. The server has stored its words before it says so. */
+const stoppedForApproval = {
+  ...turnStarted(),
+  name: 'masc.KEEPER_REPLY_DETAILS',
+  value: { reply: QUESTION, turn_ref: TURN, turn_outcome: 'external_effect_pending' },
+}
 
 const tools = () => screen.queryAllByTestId('chat-tool-card').map((card) => card.querySelector('summary')!.textContent)
 const failed = () => document.querySelector('article[data-role=assistant][data-delivery-state=Failed]')
@@ -116,10 +131,12 @@ const replies = () => Array.from(
   document.querySelectorAll('article[data-role=assistant] .kp-msg-body'),
   (body) => body.textContent!.trim(),
 )
-const send = (message: string) => {
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
-  fireEvent.input(box, { target: { value: message } })
-  fireEvent.keyDown(box, { key: 'Enter' })
+/** What the chat shows of the question, whole or in part. */
+const questions = () => replies().filter((reply) => QUESTION.startsWith(reply))
+const box = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
+const send = (message: string, key: { readonly metaKey?: boolean } = {}) => {
+  fireEvent.input(box(), { target: { value: message } })
+  fireEvent.keyDown(box(), { key: 'Enter', ...key })
 }
 const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
 
@@ -199,13 +216,37 @@ describe('a reply that is still being written', () => {
     await hear(1, attemptStarted(1))
     await hear(2, said('A first try'))
     await hear(3, called('Read'))
-    await waitFor(() => expect(replies()).toEqual(['A first try']))
-    expect(tools()).toEqual([expect.stringContaining('Read')])
+    await waitFor(() => {
+      expect(replies()).toEqual(['A first try'])
+      expect(tools()).toEqual([expect.stringContaining('Read')])
+    })
     act(() => markStreamGap('test'))
     await waitFor(() => expect(replies()).not.toContain('A first try'))
     expect(tools()).toEqual([])
     await hear(5, said('The plan'))
     await waitFor(() => expect(replies()).toEqual(['The plan']))
+  })
+
+  it('starts over with the next read when the journal could not be read at once', async () => {
+    const server = { history: [], journal: unreadable }
+    serve(server)
+    await open()
+    await hear(0, turnStarted())
+    await hear(1, attemptStarted(1))
+    await hear(2, said('A first try'))
+    await hear(3, called('Read'))
+    act(() => markStreamGap('test'))
+    await hear(5, said(' The plan'))
+    await waitFor(() => {
+      expect(replies()).toEqual(['A first try The plan'])
+      expect(tools()).toEqual([expect.stringContaining('Read')])
+    })
+    server.journal = () => journalOf(attempt(1), 'A first try', toolEvent, attempt(2), 'The plan')
+    act(() => markStreamGap('test'))
+    await waitFor(() => {
+      expect(replies()).toEqual(['The plan'])
+      expect(tools()).toEqual([])
+    })
   })
 
   it('says that it was cancelled while the connection was down', async () => {
@@ -237,6 +278,30 @@ describe('a reply that is still being written', () => {
     act(() => setDocumentHidden(false))
     await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
     expect(journalReads).toEqual([])
+  })
+
+  it('goes on when a steer could not leave its tab before that was hidden', async () => {
+    let answerTurns!: () => void
+    const isAnswered = new Promise<void>((resolve) => { answerTurns = resolve })
+    serve({
+      history: [],
+      journal: unreadable,
+      turns: () => isAnswered.then(unreadable),
+      answers: [
+        streams('Running', chatFrame(said('The plan '), '1:0')),
+        streams('Running', chatFrame(said('has three steps'), '2:0')),
+      ],
+    })
+    await open({ ...keeper, chat_control_token: 'token' })
+    send('Plan it')
+    await waitFor(() => expect(replies()).toEqual(['The plan']))
+    send('Make it shorter', { metaKey: true })
+    act(() => setDocumentHidden(true))
+    await act(async () => answerTurns())
+    await screen.findByText('보내기 전에 채팅 화면이 비활성화되었습니다.')
+    act(() => setDocumentHidden(false))
+    await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
+    expect(box().value).toBe('Make it shorter')
   })
 
   it('says that it was cancelled while its tab was hidden', async () => {
@@ -279,23 +344,74 @@ describe('a reply that is still being written', () => {
   })
 
   it('does not repeat the words that were stored when the request stopped for an approval', async () => {
-    const waiting = row('words', 'assistant', 'May I delete it?', 'terminal_result', OPERATION, 'operation_native')
-    const server = { history: [asked(), waiting], state: 'Queued', journal: () => journalOf('May I delete it?') }
+    const server = { history: [asked(), waiting], state: 'Queued', journal: () => journalOf(QUESTION) }
     const { journalReads } = serve(server)
     await open()
-    await screen.findByText('May I delete it?')
+    await screen.findByText(QUESTION)
     await settled()
-    expect(replies()).toEqual(['May I delete it?'])
+    expect(replies()).toEqual([QUESTION])
     expect(journalReads).toEqual([])
     await hear(3, turnStarted())
     await hear(4, said('Deleted.'))
-    await waitFor(() => expect(replies()).toEqual(['May I delete it?', 'Deleted.']))
+    await waitFor(() => expect(replies()).toEqual([QUESTION, 'Deleted.']))
     server.state = 'Running'
-    server.journal = () => journalOf('May I delete it?', { type: 'run_finished' }, { type: 'run_started' }, 'Deleted.')
+    server.journal = () => journalOf(QUESTION, { type: 'run_finished' }, { type: 'run_started' }, 'Deleted.')
     act(() => markStreamGap('test'))
     await waitFor(() => expect(journalReads).toHaveLength(1))
     await settled()
-    expect(replies()).toEqual(['May I delete it?', 'Deleted.'])
+    expect(replies()).toEqual([QUESTION, 'Deleted.'])
+  })
+
+  it('does not repeat them when the request stopped while the connection was down', async () => {
+    const server = { history: [asked()], state: 'Running', journal: () => journalOf('May I ') }
+    serve(server)
+    await open()
+    await waitFor(() => expect(questions()).toEqual(['May I']))
+    server.state = 'Queued'
+    server.history = [asked(), waiting]
+    act(() => markStreamGap('test'))
+    await waitFor(() => expect(questions()).toEqual([QUESTION]))
+  })
+
+  it('does not repeat them when the request stopped while its journal was read', async () => {
+    let answer!: (response: Response) => void
+    const server = {
+      history: [asked()],
+      journal: () => new Promise<Response>((resolve) => { answer = resolve }),
+    }
+    serve(server)
+    await open()
+    await waitFor(() => expect(answer).toBeDefined())
+    server.history = [asked(), waiting]
+    await appended()
+    await screen.findByText(QUESTION)
+    await hear(2, called('Read'))
+    await hear(3, stoppedForApproval)
+    await settled()
+    await act(async () => answer(journalOf('May I ')))
+    await waitFor(() => expect(tools()).toEqual([expect.stringContaining('Read')]))
+    await waitFor(() => expect(questions()).toEqual([QUESTION]))
+  })
+
+  it('does not repeat them when the request stopped while its tab was hidden', async () => {
+    const server = {
+      history: [] as readonly object[],
+      journal: unreadable,
+      answers: [
+        streams('Running', chatFrame(said('May I '), '1:0')),
+        streams('Queued', chatFrame(said('May I '), '1:0'), chatFrame(said('delete it?'), '2:0'), chatFrame(stoppedForApproval, '3:0')),
+      ],
+    }
+    serve(server)
+    await open()
+    send('Tidy up')
+    await waitFor(() => expect(questions()).toEqual(['May I']))
+    act(() => setDocumentHidden(true))
+    server.history = [waiting]
+    await appended()
+    await screen.findByText(QUESTION)
+    act(() => setDocumentHidden(false))
+    await waitFor(() => expect(questions()).toEqual([QUESTION]))
   })
 
   it('is one reply when it answers two questions at once', async () => {

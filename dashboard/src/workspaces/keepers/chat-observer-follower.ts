@@ -119,11 +119,18 @@ export function createObserverFollower(chat: {
       onBatchBound: (memberId, executionId) => {
         if (memberId === operationId) bindExecution(followed, executionId)
       },
+      onWaiting: () => refresh('history'),
     })
     followed.dispatcher = createChatStreamFrameDispatcher({
       operationId,
       startEpoch: epoch,
-      callbacks: stream.callbacks,
+      callbacks: {
+        ...stream.callbacks,
+        onAttemptStarted: (attempt) => {
+          followed.drawnFrom = null
+          stream.callbacks.onAttemptStarted?.(attempt)
+        },
+      },
     })
     followed.stream = stream
     return followed
@@ -137,7 +144,10 @@ export function createObserverFollower(chat: {
 
   const draw = (followed: FollowedOperation, { position, agUiEvent }: FollowedEvent) => {
     const outcome = followed.dispatcher?.dispatch(agUiEvent)
-    if (position !== null) followed.drawnTo = Math.max(followed.drawnTo, position.seq)
+    if (position !== null) {
+      followed.drawnFrom ??= position.seq
+      followed.drawnTo = Math.max(followed.drawnTo, position.seq)
+    }
     // The words of this event were read with the ones before it. What a tool did, only the event tells.
     const { journal } = followed
     if (journal !== null && followed.drawnTo <= journal.seq) followed.stream?.showWords(journal.text)
@@ -157,9 +167,11 @@ export function createObserverFollower(chat: {
   const drawSoFar = (followed: FollowedOperation, { text, lastSeq, attempt }: RecoveredReply): number => {
     // The words were not read, or an event that is drawn could not be written to the journal.
     if (lastSeq === null || lastSeq < followed.drawnTo) return 0
-    if (attempt !== null && attempt.seq > followed.drawnTo) {
+    // What was drawn before this attempt began is of one that was given up.
+    if (attempt !== null && (followed.drawnFrom === null || followed.drawnFrom < attempt.seq)) {
       followed.stream?.callbacks.onAttemptStarted?.(attempt)
-      followed.drawnTo = attempt.seq
+      followed.drawnFrom = attempt.seq
+      followed.drawnTo = Math.max(followed.drawnTo, attempt.seq)
     }
     followed.journal = { seq: lastSeq, text }
     followed.stream?.showWords(text)
@@ -188,8 +200,13 @@ export function createObserverFollower(chat: {
         end(followed, read.value)
         return
       }
-      // The words of a turn that has finished are stored, and the next turn has said nothing yet.
-      if (!finished) attemptSeq = drawSoFar(followed, read.value)
+      if (state === 'Queued') {
+        // Its last turn stopped, for an approval as a rule, and what that turn said is stored whole.
+        followed.stream?.showWords('')
+      } else if (!finished) {
+        // The words of a turn that has finished are stored, and the next turn has said nothing yet.
+        attemptSeq = drawSoFar(followed, read.value)
+      }
     }
     for (const event of held) {
       if (followed.terminal) return

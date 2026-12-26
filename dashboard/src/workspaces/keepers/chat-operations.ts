@@ -37,6 +37,8 @@ export interface FollowedOperation {
   stream: AssistantStream | null
   /** The events that wait for the journal, or null when it is not being read. Each read has a list of its own. */
   held: FollowedEvent[] | null
+  /** The first event that was drawn since the last attempt began, or null. */
+  drawnFrom: number | null
   /** The position of the last event that was drawn, or -1 before the first. */
   drawnTo: number
   /** What the journal had of the reply up to the event at `seq`. */
@@ -68,6 +70,7 @@ export function followedOperation(
     dispatcher: null,
     stream: null,
     held: null,
+    drawnFrom: null,
     drawnTo: -1,
     journal: null,
     seenPositions: new Map(),

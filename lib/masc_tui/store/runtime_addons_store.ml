@@ -176,8 +176,9 @@ let filtered_addon_catalog_entries t =
             | Wire_lane_addon_packages.Catalog_issue { path; message } ->
                 Text_util.contains_ci ~needle:q path || Text_util.contains_ci ~needle:q message
             | Wire_lane_addon_packages.Catalog_package
-                { manifest_path; title; description; ui_category; _ } ->
-                Text_util.contains_ci ~needle:q manifest_path
+                { manifest_path; id; title; description; ui_category; _ } ->
+                Text_util.contains_ci ~needle:q id
+                || Text_util.contains_ci ~needle:q manifest_path
                 || Text_util.contains_ci ~needle:q title
                 || Option.fold ~none:false ~some:(Text_util.contains_ci ~needle:q)
                      description
@@ -189,10 +190,17 @@ let selected_addon_catalog_entry t =
   let xs = filtered_addon_catalog_entries t in
   List.nth_opt xs (Text_util.clamp_index (List.length xs) t.Runtime_state.addon_catalog_selected_index)
 
-let addon_preview_for ~manifest_path t =
-  match Observed.to_option t.Runtime_state.addon_package_preview with
-  | Some (p, prev) when String.equal p manifest_path -> Some prev
-  | Some _ | None -> None
+let selected_catalog_preview (t : Runtime_state.t) =
+  match t.addon_view, t.addon_package_catalog, t.addon_package_preview with
+  | Catalog, Observed.Value { freshness = Fresh; _ },
+    Observed.Value { data = (path, preview); freshness = Fresh; _ } -> (
+      match selected_addon_catalog_entry t with
+      | Some (Catalog_package { manifest_path; id; revision; carried; _ })
+        when String.equal path manifest_path && String.equal preview.manifest_path manifest_path
+             && String.equal preview.id id && String.equal preview.revision revision ->
+          Some (preview, carried)
+      | Some (Catalog_package _ | Catalog_issue _) | None -> None)
+  | Catalog, _, _ | (Installations | Browser | Logs _ | History), _, _ -> None
 
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =
   {

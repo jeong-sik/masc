@@ -164,14 +164,15 @@ let lines ~width (m : Model.t) =
       | None -> []
       | Some (Catalog_issue { path; message }) ->
           line ~width ~tone:Line_error path @ line ~width message
-      | Some (Catalog_package { manifest_path; id; revision; _ }) ->
-          match Runtime_addons_store.addon_preview_for ~manifest_path rt with
-          | Some p when String.equal p.id id && String.equal p.revision revision ->
-              preview_lines ~width ~lang p
-          | Some _ -> line ~width ~tone:Line_warn (word lang "패키지 변경됨 · [r] 다시 읽기" "Package changed · [r] Reload")
+      | Some (Catalog_package { manifest_path; _ }) ->
+          match Runtime_addons_store.selected_catalog_preview rt with
+          | Some (p, _) -> preview_lines ~width ~lang p
           | None ->
               match rt.addon_package_preview with
-              | Observed.Failed error -> line ~width ~tone:Line_error error.reason
+              | Observed.Failed error | Observed.Value { reading = Observed.Read_failed error; _ } ->
+                  line ~width ~tone:Line_error error.reason
+              | Observed.Value { data = (path, _); _ } when String.equal path manifest_path ->
+                  line ~width ~tone:Line_warn (word lang "패키지 변경됨 · [r] 다시 읽기" "Package changed · [r] Reload")
               | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Value _ ->
                   line ~width (word lang "[Enter] 미리보기" "[Enter] Preview"))
   | Logs _ -> journal_lines ~width m

@@ -4,6 +4,7 @@ open Masc_tui_protocol
 let on_runtime f (m : Model.t) = { m with runtime = f m.runtime }
 
 let addon_preview_matches_active (m : Model.t) manifest_path =
+  m.runtime.addon_view = Catalog &&
   match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_lane_addon_packages.Catalog_package { manifest_path = cur; _ }) ->
       String.equal cur manifest_path
@@ -328,10 +329,15 @@ let addon_package_catalog ~now
 
 let addon_package_preview ~now ~manifest_path
     (result : (Wire_lane_addon_packages.addon_package_preview, Msg.http_error) result) (m : Model.t) =
+  let result =
+    match result with
+    | Ok prev when not (String.equal manifest_path prev.manifest_path) ->
+        Error (Msg.Decode_error "Preview returned a different manifest path")
+    | Ok _ | Error _ -> result
+  in
   match result with
   | Ok prev ->
-      if not (addon_preview_matches_active m manifest_path)
-         || not (String.equal manifest_path prev.manifest_path) then (m, [])
+      if not (addon_preview_matches_active m manifest_path) then (m, [])
       else
         ( {
             m with

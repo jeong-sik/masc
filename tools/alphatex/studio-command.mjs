@@ -437,6 +437,12 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   }
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
+    if (request.format === 'gp') {
+      if (!['phrase', 'midi', 'dawproject'].includes(info.kind)) throw fault('invalid', '편집용 MIDI 사본에서 GP 악보를 만드세요.')
+      const { guitarProBytes } = await import('./studio-gp.mjs')
+      const bytes = guitarProBytes({ ...info, ...projection, midi, parts, sheet })
+      return { name: info.title.replace(/[\\/]/gu, '-') + '.gp', data: Buffer.from(bytes).toString('base64') }
+    }
     if (request.format !== 'midi') throw fault('invalid', 'Choose an available export format')
     const bytes = Buffer.from(await performanceMidi({ ...info, sheet }, midi, parts, request.audibleTracks, sounds))
     const suffix = bytes.subarray(0, 4).toString('latin1') === 'RIFF' ? '.rmi' : '.mid'

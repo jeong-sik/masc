@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
+import { playScore } from '../score-midi.mjs'
+import { studioCommand } from '../studio-command.mjs'
+import { guitarProBytes } from '../studio-gp.mjs'
+import { emptySheet, tunings } from '../studio-sheet.mjs'
+
+async function workspace(t) {
+  const root = await mkdtemp(join(tmpdir(), 'studio-gp-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return request => studioCommand(root, request)
+}
+
+const strike = (id, tick, pitch, duration) => ({ id, tick, pitch, duration, velocity: 88 })
+const heard = midi => midiSourcePattern(midi).notes.map(n => [n.track, n.start, n.pitch, n.duration])
+  .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
+const gp = async (run, song, draft) => {
+  const file = await run({ op: 'export', id: song.id, revision: song.revision, format: 'gp', ...draft })
+  return playScore(Buffer.from(file.data, 'base64'))
+}
+
+test('Studio GP carries chord fingering, a capo, triplets, held strings, meter changes and a silent tail', async t => {
+  const run = await workspace(t)
+  const start = await run({ op: 'new', title: '작업실 1', instrument: 'guitar' })
+  const guitar = { ...start.parts[0], notes: [
+    strike('low', 0, 40, 720), strike('upper', 0, 66, 720),
+    strike('a', 960, 61, 320), strike('b', 1280, 62, 320), strike('c', 1600, 64, 320),
+    strike('held', 3360, 60, 960), strike('last', 3840, 64, 240),
+  ] }
+  const bass = { id: 'bass', name: 'Bass', channel: 1, program: 33,
+    notes: [strike('root', 0, 28, 1920), strike('later', 3840, 35, 240)] }
+  const sheet = {
+    endTick: 9600, sections: [{ startTick: 0, endTick: 3840, label: '첫 구간', tonic: 'F', scale: 'major', chord: 'F' }],
+    staves: [{ id: guitar.id, instrument: { tuning: tunings['Drop D'], capo: 2, frets: 24, clef: 'treble8' },
+      positions: [{ id: 'upper', string: 2 }] }],
+    clock: { tempos: [{ tick: 0, bpm: 100 }, { tick: 3840, bpm: 80 }], moves: [],
+      meters: [{ tick: 0, numerator: 4, denominator: 4 }, { tick: 3840, numerator: 3, denominator: 4 }] },
+  }
+  const saved = await run({ op: 'save', id: start.id, revision: start.revision, parts: [guitar, bass], sheet })
+  const { score, bars, midi } = await gp(run, saved)
+  assert.equal(score.title, start.title)
+  assert.ok(score.masterBars[0].section.text.includes(sheet.sections[0].label))
+  assert.deepEqual(score.tracks.map(track => track.name), [guitar.name, bass.name])
+  const [lead, low] = score.tracks.map(track => track.staves[0])
+  assert.deepEqual(lead.tuning, tunings['Drop D'])
+  assert.equal(lead.capo, 2)
+  assert.deepEqual(low.tuning, tunings.Bass)
+  const beats = lead.bars[0].voices[0].beats
+  assert.equal(beats[0].dots, 1)
+  assert.ok(beats[0].notes.some(n => n.string === 5 && n.fret === 5))
+  assert.ok(beats[0].notes.some(n => n.string === 1 && n.fret === 0))
+  assert.equal(beats.find(b => b.playbackStart === 960).tupletNumerator, 3)
+  assert.deepEqual(bars.map(b => [b.tick, b.end]), [[0, 3840], [3840, 6720], [6720, 9600]])
+  assert.deepEqual(midiSourcePattern(midi).events.map(tempoEvent).filter(Boolean).map(t => [t.tick, t.value]),
+    [[0, 100], [3840, 80]])
+  assert.deepEqual(heard(midi), [
+    [0, 0, 40, 720], [0, 0, 66, 720], [0, 960, 61, 320], [0, 1280, 62, 320],
+    [0, 1600, 64, 320], [0, 3360, 60, 960], [0, 3840, 64, 240],
+    [1, 0, 28, 1920], [1, 3840, 35, 240],
+  ])
+  assert.equal((await run({ op: 'revision', id: saved.id })).revision, saved.revision)
+})
+
+test('export uses the unsaved MIDI track at its source PPQ and does not alter the project', async t => {
+  const run = await workspace(t)
+  const channel = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+  const original = midiSourceFromEvents([
+    channel(0, 0xc0, 0), channel(0, 0x90, 60, 90), channel(480, 0x80, 60, 0),
+    { tick: 1920, kind: 'meta', type: 0x2f, data: [] },
+  ], { ppq: 480 })
+  const data = Buffer.from(exportMidiSource(original)).toString('base64')
+  const song = await run({ op: 'import', name: 'keys.mid', data })
+  const id = song.tracks[0].notes[0].id
+  const { score, midi } = await gp(run, song, { edits: [{ kind: 'change', id, tick: 120, duration: 240, pitch: 65 }] })
+  assert.equal(score.tracks[0].staves[0].isStringed, false)
+  assert.deepEqual(heard(midi), [[0, 240, 65, 480]])
+  assert.deepEqual(heard((await run({ op: 'open', id: song.id })).midi), [[0, 0, 60, 480]])
+  assert.equal((await run({ op: 'export', id: song.id, format: 'original' })).data, data)
+})
+
+test('percussion notation plays kit keys, including overlapping hits with independent releases', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Kit' })
+  const drums = { id: 'kit', name: 'Kit', program: 0, channel: 9, notes: [
+    strike('kick', 0, 36, 480), strike('cymbal', 0, 42, 240),
+    strike('snare', 240, 38, 240), strike('pair', 240, 42, 240),
+  ] }
+  const { score, midi } = await gp(run, song, { parts: [drums] })
+  assert.ok(score.tracks[0].staves[0].isPercussion)
+  assert.deepEqual(heard(midi), [[0, 0, 36, 480], [0, 0, 42, 240], [0, 240, 38, 240], [0, 240, 42, 240]])
+})
+
+test('a new part without strikes still opens as a full bar with a playable clock', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: '빈 마디', instrument: 'guitar' })
+  const { bars, midi } = await gp(run, song)
+  assert.deepEqual(bars.map(bar => [bar.tick, bar.end]), [[0, 3840]])
+  assert.deepEqual(heard(midi), [])
+})
+
+test('a silent pickup lasting a whole note before a new meter keeps the next attack in place', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Pickup', instrument: 'guitar' })
+  const sheet = { ...emptySheet, endTick: 6720, clock: { moves: [], tempos: [{ tick: 0, bpm: 120 }],
+    meters: [{ tick: 0, numerator: 5, denominator: 4 }, { tick: 3840, numerator: 3, denominator: 4 }] } }
+  const part = { ...song.parts[0], notes: [strike('after', 3840, 60, 960)] }
+  const { bars, midi } = await gp(run, song, { sheet, parts: [part] })
+  assert.deepEqual(bars.map(bar => [bar.tick, bar.end]), [[0, 3840], [3840, 6720]])
+  assert.deepEqual(heard(midi), [[0, 3840, 60, 960]])
+})
+
+test('an unwriteable duration, a pitch outside the neck and a broken inner bar leave no new revision', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: '실패 확인', instrument: 'guitar' })
+  const part = song.parts[0]
+  await assert.rejects(gp(run, song, { parts: [{ ...part, notes: [strike('duration', 0, 60, 97)] }] }),
+    { cause: { kind: 'duration', ticks: 97, ppq: 960 } })
+  await assert.rejects(gp(run, song, { parts: [{ ...part, notes: [strike('outside', 0, 99, 480)] }] }),
+    { cause: { kind: 'fingering', track: part.id, pitch: 99 } })
+  const sheet = { ...emptySheet, endTick: 7680, clock: { moves: [], tempos: [{ tick: 0, bpm: 120 }],
+    meters: [{ tick: 0, numerator: 4, denominator: 4 }, { tick: 4800, numerator: 3, denominator: 4 }] } }
+  await assert.rejects(gp(run, song, { sheet }), { cause: { kind: 'meter', bar: 2, tick: 4800 } })
+  assert.equal((await run({ op: 'revision', id: song.id })).revision, song.revision)
+})
+
+test('a DAWproject projection can contain independent pitched voices tied across shorter attacks', () => {
+  const song = {
+    title: 'Sustain', kind: 'dawproject', ppq: 960, ticks: 3840, tempos: [{ tick: 0, bpm: 120 }],
+    meters: [{ tick: 0, numerator: 4, denominator: 4 }], parts: [],
+    tracks: [{ id: 'keys', name: 'Keys', channel: 1, program: 0, notes: [
+      strike('a', 0, 48, 1920), strike('b', 480, 72, 240), strike('c', 960, 74, 240),
+    ] }],
+  }
+  const { midi } = playScore(guitarProBytes(song))
+  assert.deepEqual(heard(midi), [[0, 0, 48, 1920], [0, 480, 72, 240], [0, 960, 74, 240]])
+  assert.throws(() => guitarProBytes({ ...song, kind: 'gp' }))
+})

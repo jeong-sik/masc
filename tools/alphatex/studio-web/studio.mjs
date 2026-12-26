@@ -81,7 +81,8 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
-        <button data-el="export">MIDI 내보내기</button><button data-el="original">원본 다운로드</button></div></details>
+        <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
+        <button data-el="original">원본 다운로드</button></div></details>
     </header>
     <p class="ms-message" data-el="message" role="status"></p>
     <div class="ms-start" data-el="start" hidden>
@@ -1132,6 +1133,7 @@ export function mountStudio(host, bridge) {
     write(ui.name, song.title)
     write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
+    ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
@@ -1379,7 +1381,8 @@ export function mountStudio(host, bridge) {
     ui.document.setAttribute('aria-busy', 'true')
     render()
     const id = ++owner
-    const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library, ui.reload, ui.export, ui.addTrack]
+    const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
+      ui.reload, ui.export, ui.exportGp, ui.addTrack]
     for (const el of commands) el.disabled = true
     try {
       message('')
@@ -1573,9 +1576,9 @@ export function mountStudio(host, bridge) {
     }
     void operation(() => open({ op: 'open', id }))
   }
-  function newSong(title, guitar) {
+  async function newSong(title, guitar) {
     ui.libraryMenu.open = false
-    return operation(async () => {
+    const created = await operation(async () => {
       await open({ op: 'new', title: title.trim() || 'Untitled', ...(guitar && { instrument: 'guitar' }) })
       if (guitar && active()) {
         view = 'score'
@@ -1583,10 +1586,11 @@ export function mountStudio(host, bridge) {
         ui.snap.value = '8'
         configureRhythm()
         placeEntry(0, 64, 96, 1)
-        render()
-        ui.paper.focus({ preventScroll: true })
+        return song
       }
     })
+    // The editor is inert until the operation has finished rendering.
+    if (created && active() && song === created) ui.paper.focus({ preventScroll: true })
   }
   ui.newForm.onsubmit = (e) => {
     e.preventDefault()
@@ -1763,6 +1767,13 @@ export function mountStudio(host, bridge) {
       if (active()) download(f, audio ? 'audio/wav' : 'audio/midi')
     }),
   )
+  listen(ui.exportGp, () => operation(async () => {
+    const file = await bridge.command({ op: 'export', format: 'gp', ...body() })
+    if (active()) {
+      download(file, 'application/octet-stream')
+      message('GP 악보를 만들었습니다. 자동화와 악기 효과는 원본 파일에 남습니다.')
+    }
+  }))
   listen(ui.original, () => {
     if (song.kind !== 'audio') return download(song.source, 'application/octet-stream')
     return operation(async () => {

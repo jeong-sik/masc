@@ -162,7 +162,7 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
         let body = match Tool_output.normalized_artifact_ref_of_json reference with
           | Tool_output.Decoded_normalized_artifact_ref artifact ->
             let execution, page = Masc.Keeper_artifact_read.handle_with_page
-                ~base_path ~args:(`Assoc ["sha256", `String artifact.sha256]) in
+                ~base_path ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex artifact.sha256)]) in
             (match page with
              | Some page ->
                Alcotest.(check bool) "reader returns the whole small fixture" true page.eof;

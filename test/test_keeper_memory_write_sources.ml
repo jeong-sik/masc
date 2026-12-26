@@ -105,8 +105,10 @@ let test_search_retains_only_this_lookup_invalidations () =
       (json_field "invalidated_sources_artifact" receipt) with
     | Tool_output.Decoded_normalized_artifact_ref ref -> ref
     | _ -> Alcotest.fail "missing normalized invalidation artifact" in
-  Alcotest.(check (list string)) "execution retains the advertised receipt" [reference.sha256]
-    (List.map (fun (ref : Tool_output.artifact_ref) -> ref.sha256) execution.retained_artifacts);
+  Alcotest.(check (list string)) "execution retains the advertised receipt"
+    [Agent_core_sha256.to_hex reference.sha256]
+    (List.map (fun (ref : Tool_output.artifact_ref) -> Agent_core_sha256.to_hex ref.sha256)
+       execution.retained_artifacts);
   let bytes = match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:reference.sha256 with
     | Ok (Some bytes) -> bytes
     | Ok None -> Alcotest.fail "invalidation receipt could not be retrieved"

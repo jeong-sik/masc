@@ -336,7 +336,7 @@ let process_step root operation =
                "created_at", `String "2026-01-01T00:00:00Z"]]) in
         let item = Workspace_verification_store.Evidence_collaboration
             {reference=source_ref; content=source;
-             sha256=Agent_core_sha256.hex source} in
+             sha256=Agent_core_sha256.digest_string source} in
         let request_header : Workspace_verification_store.request_header =
           {id=verification_id; task_id; worker=keeper; created_at=1.} in
         let evidence_access = Workspace_verification_store.Evidence_available

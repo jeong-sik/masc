@@ -76,6 +76,7 @@
   httpun
   masc
   masc.agent_core
+  masc.agent_core.digest
   masc.auth
   ;; The board case adopts its fixture workspace.
   masc.config

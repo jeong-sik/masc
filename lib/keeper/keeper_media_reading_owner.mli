@@ -7,12 +7,12 @@ type error =
   | Invalid_original of Keeper_media_reading_original.error
   | Store_workspace_mismatch of { expected : string; actual : string }
   | Invalid_reply of string
-  | Reply_blob_missing of string
+  | Reply_blob_missing of Agent_core_sha256.t
   | Reply_blob_unavailable of Tool_blob_store.fetch_error
   | Reply_blob_write_failed of string
   | Reply_update_error of Lane_addon_tool_request_owner.update_error
   | Invalid_transport of string
-  | Transport_blob_missing of string
+  | Transport_blob_missing of Agent_core_sha256.t
   | Transport_blob_unavailable of Tool_blob_store.fetch_error
   | Transport_blob_write_failed of string
   | Transport_update_error of Lane_addon_tool_request_owner.update_error

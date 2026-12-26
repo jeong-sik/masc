@@ -321,14 +321,14 @@ let names ~label message needle =
 let test_requests_without_search_fields_are_page_reads () =
   match operation_exn (`Assoc [ "sha256", `String sha; "offset", `Int 5; "max_bytes", `Int 100 ]) with
   | R.Read_page { sha256; offset = 5; max_bytes = 100 } ->
-    Alcotest.(check string) "sha256" sha sha256
+    Alcotest.(check string) "sha256" sha (Agent_core_sha256.to_hex sha256)
   | R.Read_page _ | R.Search_text _ | R.Filter_whole _ -> Alcotest.fail "expected a page read"
 ;;
 
 let test_contains_makes_a_search_with_defaults () =
   match operation_exn (`Assoc [ "sha256", `String sha; "contains", `String "error:" ]) with
   | R.Search_text { sha256; offset = 0; needle = "error:"; ignore_case = false; max_matches; max_bytes } ->
-    Alcotest.(check string) "sha256" sha sha256;
+    Alcotest.(check string) "sha256" sha (Agent_core_sha256.to_hex sha256);
     Alcotest.(check int) "default answer size" R.default_max_bytes max_bytes;
     Alcotest.(check int) "default match limit" S.default_max_matches max_matches
   | R.Search_text _ | R.Read_page _ | R.Filter_whole _ -> Alcotest.fail "expected a search with defaults"
@@ -388,7 +388,8 @@ let test_filter_requests () =
   let request extra = `Assoc ([ "sha256", `String sha; "filter", `String "length" ] @ extra) in
   (match operation_exn (request []) with
    | R.Filter_whole { sha256; program } ->
-     Alcotest.(check (pair string string)) "the filter is read" (sha, "length") (sha256, program)
+     Alcotest.(check (pair string string)) "the filter is read" (sha, "length")
+       (Agent_core_sha256.to_hex sha256, program)
    | R.Read_page _ | R.Search_text _ -> Alcotest.fail "expected a filter");
   List.iter
     (fun (field, value) ->
@@ -439,7 +440,7 @@ let test_filter_program_replies () =
 (* ---- the response -------------------------------------------------------- *)
 
 let search_request : R.search =
-  { sha256 = sha
+  { sha256 = Result.get_ok (Agent_core_sha256.of_hex sha)
   ; offset = 0
   ; needle = "x"
   ; ignore_case = false

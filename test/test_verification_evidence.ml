@@ -437,7 +437,8 @@ let test_submitted_evidence_refuses_a_text_over_the_ceiling () =
       Alcotest.(check string) "the reference stays with the unreadable item"
         "artifact:huge-artifact.txt" reference;
       Alcotest.(check (list string)) "nothing is stored for it" []
-        (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path)))
+        (List.map Agent_core_sha256.to_hex
+           (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path))))
     | other -> Alcotest.failf "expected an unreadable over-ceiling text, got %d items" (match other with VS.Evidence_available { items; _ } -> List.length items | _ -> -1))
 
 (* Filling the budget in submission order let one large-but-under-cap artifact

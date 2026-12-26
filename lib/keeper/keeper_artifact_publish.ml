@@ -9,7 +9,7 @@ let names_stored_file : Yojson.Safe.t -> bool = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
 
 let stored_text ~base_path (file : Keeper_peer_artifact_ref.t) =
-  let sha256 = (file :> string) in
+  let sha256 = (file :> Agent_core_sha256.t) in
   (* The whole file is read and hashed: a host thread's work. *)
   match Systhread_host.run ~label:"artifact-publish-read" (fun () ->
       Tool_blob_store.fetch_bounded (Tool_blob_store.create ~base_path) ~sha256
@@ -21,13 +21,13 @@ let stored_text ~base_path (file : Keeper_peer_artifact_ref.t) =
   | Ok (Some text) -> Ok text
   | Ok None ->
     Error ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Absent
-          , Printf.sprintf "No stored file has the sha256 %s." sha256 )
+          , Printf.sprintf "No stored file has the sha256 %s." (Agent_core_sha256.to_hex sha256) )
   | Error (Tool_blob_store.Too_large { path = (_ : string); actual; maximum }) ->
     Error ( Tool_result.Policy_rejection
           , Printf.sprintf "The stored file has %d bytes; a document has at most %d." actual maximum )
-  | Error (( Tool_blob_store.Invalid_sha256 _ | Tool_blob_store.Owned_read_failed _
-           | Tool_blob_store.Invalid_max_bytes _ | Tool_blob_store.Integrity_mismatch _ ) as error) ->
-    Error ( Keeper_blob_lookup_failure.failure_class_of_blob_store_error error
+  | Error (( Tool_blob_store.Owned_read_failed _ | Tool_blob_store.Invalid_max_bytes _
+           | Tool_blob_store.Integrity_mismatch _ ) as error) ->
+    Error ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable
           , Tool_blob_store.fetch_error_to_string error )
 
 let rejected message = Tool_result.Policy_rejection, message
@@ -71,7 +71,8 @@ let shown ~base_path ~keeper_name args =
         let local = Keeper_secret_redaction.copy_for_current_domain redaction in
         Keeper_secret_redaction.redact_approval_text local text |> Tool_blob_store.make_preview) in
     let* reference =
-      Tool_output.make_artifact_ref ~sha256:(file :> string) ~bytes:(String.length text)
+      Tool_output.make_artifact_ref ~sha256:(file :> Agent_core_sha256.t)
+        ~bytes:(String.length text)
         ~preview ~mime:stored_mime
       |> Result.map_error (fun error -> rejected (Tool_output.make_error_to_string error)) in
     Ok (stored_file_key, Tool_output.normalized_artifact_ref_to_json reference))

@@ -7,7 +7,7 @@ type kind = Image | Video | Youtube | External_link | File | Audio | Score | Mid
 
 type source =
   | Https_url of string
-  | Artifact_sha256 of string
+  | Artifact_sha256 of Agent_core_sha256.t
 
 val max_name_bytes : int
 (** The longest [name] an entry may carry, in bytes: a file name's length. *)
@@ -36,10 +36,9 @@ type error =
   | Invalid_kind of int
   | Invalid_name of int
   | Invalid_url of int
-  | Invalid_sha256 of int * Tool_output.invalid_sha256
-  | Missing_artifact of int * string
+  | Invalid_sha256 of int * Agent_core_sha256.hex_error
+  | Missing_artifact of int * Agent_core_sha256.t
   | Artifact_read_failed of int * string
-  | Invalid_artifact_reference of int * Tool_output.make_error
   | Youtube_requires_url of int
   | Artifact_too_large of { index : int; bytes : int; maximum : int }
 

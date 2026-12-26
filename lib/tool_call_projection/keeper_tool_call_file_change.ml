@@ -22,7 +22,7 @@ type kind =
       text : string;
     }
   | Received_from_host
-  | Materialized of { sha256 : string }
+  | Materialized of { sha256 : Agent_core_sha256.t }
 
 type t = {
   at : float;
@@ -299,7 +299,7 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
         Ok
           (Some
              ( keeper
-             , Materialized { sha256 = (artifact :> string) } )))
+             , Materialized { sha256 = (artifact :> Agent_core_sha256.t) } )))
   | Keeper_tool_descriptor.Tool_execute
   | Keeper_tool_descriptor.Tool_search_files
   | Keeper_tool_descriptor.Tool_read_file
@@ -628,7 +628,10 @@ let kind_to_json = function
       `Assoc [ ("kind", `String "insert"); ("line", `Int line); ("text", `String text) ]
   | Received_from_host -> `Assoc ["kind", `String "from_host"]
   | Materialized { sha256 } ->
-      `Assoc [ ("kind", `String "materialize"); ("sha256", `String sha256) ]
+      `Assoc
+        [ ("kind", `String "materialize")
+        ; ("sha256", `String (Agent_core_sha256.to_hex sha256))
+        ]
 
 let to_json change =
   `Assoc

@@ -34,7 +34,7 @@ let cut_short = Printf.sprintf {|{"id":"carrier-cut-short","model":"result-consu
 type carrier_run =
   { requests : string list (* every request body the provider saw, in order *)
   ; inline : string (* the text an Inline request carries *)
-  ; sha256 : string (* the address the switch names *)
+  ; sha256 : Agent_core_sha256.t (* the address the switch names *)
   ; loaded_ids : string list (* the receipts in the outbox when the run began *)
   ; pending_ids : string list (* the receipts in the outbox after the run *)
   ; blob : string option (* what the blob store holds at [sha256] *)
@@ -102,7 +102,7 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
   let loaded_ids = Outbox.receipt_ids (pending ()) in
   (* The text an Inline request carries, and the address the switch names. *)
   let inline = String.concat "\n\n" (Outbox.developer_context (pending ())) in
-  let sha256 = Agent_core_sha256.hex inline in
+  let sha256 = Agent_core_sha256.digest_string inline in
   let requests = ref [] and fitting_left = ref fitting in
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun _ body ->
@@ -214,7 +214,8 @@ let carries_every_receipt body = List.for_all (carries_receipt body) overflow_in
 let check_by_address (run : carrier_run) name body =
   check bool (name ^ " carries no receipt inline") false
     (List.exists (carries_receipt body) overflow_indices);
-  check bool (name ^ " names the blob of the inline text") true (contains run.sha256 body);
+  check bool (name ^ " names the blob of the inline text") true
+    (contains (Agent_core_sha256.to_hex run.sha256) body);
   check bool (name ^ " counts the receipts the run loaded") true
     (contains (Printf.sprintf "Receipts carried by address in this request: %d."
        (List.length run.loaded_ids)) body)

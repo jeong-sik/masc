@@ -219,8 +219,9 @@ let test_multi_turn_history_and_read_turn () =
            | Some b -> b.ib_sha256
            | None -> Alcotest.fail "missing expected index block"
          in
-         Alcotest.(check string) "unchanged block reuses identical sha256"
-           (sha_of e1 Block_id.Keeper_instructions) (sha_of e2 Block_id.Keeper_instructions)
+         Alcotest.(check bool) "unchanged block reuses identical sha256" true
+           (Agent_core_sha256.equal
+              (sha_of e1 Block_id.Keeper_instructions) (sha_of e2 Block_id.Keeper_instructions))
        | _ -> Alcotest.fail "expected three index entries");
       let index_json = Capture.index_page_to_json page in
       Alcotest.(check string) "index schema" Capture.index_schema

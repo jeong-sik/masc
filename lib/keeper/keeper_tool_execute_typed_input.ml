@@ -22,7 +22,7 @@ type execute_input = {
   timeout_sec : float option;
   background : bool;
   endpoint : string option;
-  stdin_result : string option;
+  stdin_result : Agent_core_sha256.t option;
 }
 
 let argv_of_process { program; arguments } =
@@ -295,17 +295,17 @@ let requested_cwd json =
    dispatcher's question, as an [endpoint]'s name is. *)
 let stdin_result_of_fields ~path fields =
   let open Result.Syntax in
-  let* sha256 = optional_string ~path fields "stdin_result" in
-  match sha256 with
+  let* text = optional_string ~path fields "stdin_result" in
+  match text with
   | None -> Ok None
-  | Some sha256 ->
-    (match Tool_output.validate_sha256 sha256 with
-     | Ok () -> Ok (Some sha256)
+  | Some text ->
+    (match Agent_core_sha256.of_hex text with
+     | Ok sha256 -> Ok (Some sha256)
      | Error invalid ->
        result_errorf
          "%s.stdin_result must be the sha256 of a stored result: %s"
          path
-         (Tool_output.invalid_sha256_to_string invalid))
+         (Agent_core_sha256.hex_error_to_string invalid))
 ;;
 
 let of_json (json : Yojson.Safe.t) =

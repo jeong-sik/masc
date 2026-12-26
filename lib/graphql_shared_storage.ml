@@ -131,7 +131,8 @@ let make_field ~read =
         [ Schema.field "installationId" ~typ:(Schema.non_null Schema.string) ~args:[]
             ~resolve:(fun _ (g : Storage.lane_grant) -> g.lane.installation_id)
         ; Schema.field "workerRevision" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (g : Storage.lane_grant) -> g.lane.worker_revision)
+            ~resolve:(fun _ (g : Storage.lane_grant) ->
+              Agent_core_sha256.to_hex g.lane.worker_revision)
         ; Schema.field "access" ~typ:(Schema.non_null access) ~args:[]
             ~resolve:(fun _ (g : Storage.lane_grant) -> g.permission)
         ]
@@ -595,7 +596,8 @@ let make_grant_fields ~authorize =
         [ Schema.field "installationId" ~typ:(Schema.non_null Schema.string) ~args:[]
             ~resolve:(fun _ (lane : Storage.lane) -> lane.installation_id)
         ; Schema.field "workerRevision" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (lane : Storage.lane) -> lane.worker_revision)
+            ~resolve:(fun _ (lane : Storage.lane) ->
+              Agent_core_sha256.to_hex lane.worker_revision)
         ]
   in
   let addons =
@@ -911,8 +913,7 @@ let make_grant_fields ~authorize =
               let* worker_revision =
                 revision_argument "workerRevision" worker_revision
                 |> Result.map_error Gql_field_error.failed in
-              let lane =
-                Storage.{installation_id; worker_revision = Agent_core_sha256.to_hex worker_revision} in
+              let lane = Storage.{installation_id; worker_revision} in
               if List.mem lane (Lane_addon_inventory.storage_installations ~config) then
                 let permission = if action = Allow_read then Storage.Read else Storage.Read_write in
                 apply (Allow_lane {lane; permission})

@@ -50,7 +50,10 @@ let typed_input_call_summary input =
   match input.stdin_result with
   | None -> line
   | Some sha256 ->
-    Option.map (fun line -> Printf.sprintf "%s < stored result %s" line sha256) line
+    Option.map
+      (fun line ->
+        Printf.sprintf "%s < stored result %s" line (Agent_core_sha256.to_hex sha256))
+      line
 ;;
 
 (* Execute's callable surface is synchronous: the call holds the Keeper's only

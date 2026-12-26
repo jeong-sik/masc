@@ -148,7 +148,7 @@ let test_an_export_retains_the_blob_it_names () =
   Alcotest.(check string) "the export names the stored bytes"
     (Agent_core_sha256.hex (String.make 8 'x')) named;
   Alcotest.(check (list string)) "the export retains exactly that blob" [ named ]
-    (List.map (fun (blob : Tool_output.artifact_ref) -> blob.sha256)
+    (List.map (fun (blob : Tool_output.artifact_ref) -> Agent_core_sha256.to_hex blob.sha256)
        execution.Keeper_tool_execution.retained_artifacts)
 ;;
 
@@ -304,7 +304,8 @@ let with_materialization f =
       ~fetch:(fun () -> Keeper_peer_artifact.fetch ~config:(Workspace.default_config base) artifact) ~read
       ~write:(fun (written : Tool_output.artifact_ref) ->
         Alcotest.(check string) "the writer receives the named blob"
-          (artifact :> string) written.sha256;
+          (Agent_core_sha256.to_hex (artifact :> Agent_core_sha256.t))
+          (Agent_core_sha256.to_hex written.sha256);
         incr writes; write ()) in
   f ~base_path:base ~expected ~state ~reads ~writes ~invoke
 ;;
@@ -371,7 +372,7 @@ let completed result =
    not count, so each result has to carry the blob for the call's ledger row. *)
 let keeps_blob ~expected (result : Keeper_tool_execution.t) =
   List.exists (fun (root : Tool_output.artifact_ref) ->
-    root.sha256 = Agent_core_sha256.hex expected) result.retained_artifacts
+    Agent_core_sha256.(equal root.sha256 (digest_string expected))) result.retained_artifacts
 ;;
 
 let test_materialize_verifies_recipient_and_repeat_does_not_write () =
@@ -491,8 +492,9 @@ let test_materialize_of_a_corrupt_blob_is_a_runtime_failure () =
   let store = Tool_blob_store.create ~base_path in
   let blob : Tool_output.artifact_ref =
     Tool_blob_store.put_durable store ~bytes:"exported" ~mime:"application/octet-stream" in
+  let hex = Agent_core_sha256.to_hex blob.sha256 in
   let file = Filename.concat (Filename.concat (Tool_blob_store.root_dir store)
-      (String.sub blob.sha256 0 2)) blob.sha256 in
+      (String.sub hex 0 2)) hex in
   Unix.unlink file;
   Out_channel.with_open_bin file (fun channel -> Out_channel.output_string channel "corrupted");
   let result = materialize_without_recipient ~base_path (Masc.Keeper_peer_artifact_ref.of_blob blob) in
@@ -517,11 +519,13 @@ let test_materialize_verification_loss_does_not_repeat_effect () =
 let test_materialize_preserves_original_writer_evidence () =
   List.iter (fun recover ->
     with_materialization @@ fun ~base_path ~expected ~state ~reads:_ ~writes:_ ~invoke ->
-    let root = match Tool_output.make_artifact_ref ~sha256:(String.make 64 'b')
+    let digest_of_digit digit =
+      Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digit)) in
+    let root = match Tool_output.make_artifact_ref ~sha256:(digest_of_digit 'b')
         ~bytes:3 ~preview:"prior" ~mime:"text/plain" with
       | Ok reference -> reference
       | Error error -> Alcotest.fail (Tool_output.make_error_to_string error) in
-    let data_root = match Tool_output.make_artifact_ref ~sha256:(String.make 64 'c')
+    let data_root = match Tool_output.make_artifact_ref ~sha256:(digest_of_digit 'c')
         ~bytes:5 ~preview:"after" ~mime:"text/plain" with
       | Ok reference -> reference
       | Error error -> Alcotest.fail (Tool_output.make_error_to_string error) in

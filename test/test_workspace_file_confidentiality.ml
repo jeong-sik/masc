@@ -1349,13 +1349,15 @@ let test_file_save_revision_and_exact_bytes () = with_save_files (fun ~publicati
   let saved = save_ok (W.For_testing.save_workspace_file ~publication_recovery ~base ~path ~expected_revision:revision ~content:edited) in
   let actual, observed = observed_file ~base path in
   check string "committed bytes, not displayed rows" edited actual;
-  check string "returned revision describes committed bytes" saved observed;
+  check string "returned revision describes committed bytes"
+    (Agent_core_sha256.to_hex saved) (Agent_core_sha256.to_hex observed);
   check int "ordinary executable permissions survive" 0o755 (Unix.stat full).Unix.st_perm;
   (match W.For_testing.save_workspace_file ~publication_recovery ~base ~path ~expected_revision:revision ~content:"stale" with
    | Error W.Save_conflict -> () | Ok _ | Error _ -> fail "stale revision must conflict");
   check string "conflict preserves current file" edited (fst (observed_file ~base path));
-  check string "unchanged source is idempotent" saved
-    (save_ok (W.For_testing.save_workspace_file ~publication_recovery ~base ~path ~expected_revision:saved ~content:edited));
+  check string "unchanged source is idempotent" (Agent_core_sha256.to_hex saved)
+    (Agent_core_sha256.to_hex
+       (save_ok (W.For_testing.save_workspace_file ~publication_recovery ~base ~path ~expected_revision:saved ~content:edited)));
   ignore (save_ok (W.For_testing.save_workspace_file ~publication_recovery ~base ~path ~expected_revision:saved ~content:""));
   check string "an intentionally empty file saves" "" (fst (observed_file ~base path)))
 
@@ -1524,6 +1526,10 @@ let test_file_save_http_authority () =
               "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
             let status, body = send ~headers:admin_post (("expected_workspace", wrong) :: List.remove_assoc "expected_workspace" fields) in
             check_workspace_http_status "another workspace cannot write" 409 status body;
+            let status, body = send ~headers:admin_post
+                (("expected_revision", `String (String.uppercase_ascii revision))
+                 :: List.remove_assoc "expected_revision" fields) in
+            check_workspace_http_status "a revision in capitals is not a revision" 400 status body;
             let status, body = send ~headers:admin_post fields in
             check_workspace_http_status "Admin saves observed revision" 200 status body;
             check string "routed write publishes candidate" "edited" (fst (observed_file ~base:base_path path));

@@ -36,7 +36,11 @@ let filter_stored content =
   let execution =
     R.handle
       ~base_path
-      ~args:(`Assoc [ "sha256", `String stored.sha256; "filter", `String "length" ])
+      ~args:
+        (`Assoc
+          [ "sha256", `String (Agent_core_sha256.to_hex stored.sha256)
+          ; "filter", `String "length"
+          ])
   in
   Yojson.Safe.from_string execution.raw_output
 ;;
@@ -62,13 +66,18 @@ let test_a_text_the_caller_holds_is_filtered () =
   with_runtime (fun () ->
     with_program {|echo "answer text"
 exec /usr/bin/tail -c +5|} (fun () ->
-      let sha256 = String.make 64 'a' in
-      let held asked = if String.equal asked sha256 then Some "kept by the caller" else None in
+      let sha256 = Agent_core_sha256.digest_string "kept by the caller" in
+      let held asked =
+        if Agent_core_sha256.equal asked sha256 then Some "kept by the caller" else None in
       let execution =
         R.handle_held
           ~held
           ~base_path:(Filename.temp_dir "artifact-filter-held" "")
-          ~args:(`Assoc [ "sha256", `String sha256; "filter", `String "length" ])
+          ~args:
+            (`Assoc
+              [ "sha256", `String (Agent_core_sha256.to_hex sha256)
+              ; "filter", `String "length"
+              ])
       in
       check string "the answer" "lengthkept by the caller"
         (field "content" (Yojson.Safe.from_string execution.raw_output))))

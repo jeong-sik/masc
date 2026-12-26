@@ -105,10 +105,11 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
             Tool_blob_store.put_durable store ~bytes:"damaged export"
               ~mime:"application/octet-stream"
           in
+          let damaged_hex = Agent_core_sha256.to_hex damaged.sha256 in
           let file =
             Filename.concat
-              (Filename.concat (Tool_blob_store.root_dir store) (String.sub damaged.sha256 0 2))
-              damaged.sha256
+              (Filename.concat (Tool_blob_store.root_dir store) (String.sub damaged_hex 0 2))
+              damaged_hex
           in
           Unix.unlink file;
           Out_channel.with_open_bin file (fun channel ->
@@ -136,8 +137,11 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        (* The queued message names the artifact by sha256 alone, which the blob
           GC does not count; the delegate's own ledger row has to keep it. *)
        check (list string) "the delegate result retains each named blob for its ledger row"
-         (match artifact with None -> [] | Some (_, artifact) -> [ (artifact :> string) ])
-         (List.map (fun (blob : Tool_output.artifact_ref) -> blob.sha256)
+         (match artifact with
+          | None -> []
+          | Some (_, artifact) ->
+            [ Agent_core_sha256.to_hex (artifact :> Agent_core_sha256.t) ])
+         (List.map (fun (blob : Tool_output.artifact_ref) -> Agent_core_sha256.to_hex blob.sha256)
             (Tool_result.retained_artifacts result));
        let data = Tool_result.data result in
        let operation_id_raw =
@@ -326,7 +330,9 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
           let observed = match Yojson.Safe.from_string encoded with
             | `List [item] -> Keeper_peer_artifact_ref.of_json item |> Result.get_ok
             | _ -> fail "queued operation lost its artifact reference" in
-          check string "queued artifact SHA" (artifact :> string) (observed :> string);
+          check bool "queued artifact SHA" true
+            (Agent_core_sha256.equal
+               (artifact :> Agent_core_sha256.t) (observed :> Agent_core_sha256.t));
           let fetched = Keeper_peer_artifact.fetch ~config observed |> Result.get_ok in
           check int "queued artifact bytes" blob.Tool_output.bytes
             (String.length fetched.Keeper_peer_artifact.content));

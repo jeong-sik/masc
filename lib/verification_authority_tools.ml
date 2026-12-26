@@ -48,7 +48,7 @@ let source_tools submitted_evidence =
    names the same text by its reference or by its sha256. *)
 type submitted_text =
   { reference : string
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   ; held : string option
   }
 
@@ -57,7 +57,7 @@ let submitted_text : Workspace_verification_store.submitted_evidence_item -> sub
   | Evidence_artifact { reference; content; bytes = _ } ->
     Some
       { reference
-      ; sha256 = Agent_core_sha256.hex content
+      ; sha256 = Agent_core_sha256.digest_string content
       ; held = Some content
       }
   | Evidence_artifact_body { reference; blob } ->
@@ -74,7 +74,7 @@ type t =
   ; submitted_texts : submitted_text list
   ; producer_scope : producer_scope
   ; tools : (tool * Keeper_tool_descriptor.t) list
-  ; stored_pages : string list Atomic.t
+  ; stored_pages : Agent_core_sha256.t list Atomic.t
   }
 
 and producer_scope =
@@ -651,7 +651,7 @@ let stored_page_of_result (result : Tool_result.result) =
   match Tool_result.data result with
   | `Assoc fields ->
     (match List.assoc_opt "full_text_sha256" fields with
-     | Some (`String sha256) -> Some sha256
+     | Some (`String sha256) -> Result.to_option (Agent_core_sha256.of_hex sha256)
      | _ -> None)
   | _ -> None
 ;;
@@ -661,7 +661,7 @@ let stored_page_of_result (result : Tool_result.result) =
 let remember_stored_page stored_pages sha256 =
   let rec loop () =
     let current = Atomic.get stored_pages in
-    if not (List.mem sha256 current)
+    if not (List.exists (Agent_core_sha256.equal sha256) current)
        && not (Atomic.compare_and_set stored_pages current (sha256 :: current))
     then loop ()
   in
@@ -671,19 +671,29 @@ let remember_stored_page stored_pages sha256 =
 (* What one call names a text by. *)
 type text_name =
   | Reference of string
-  | Sha256 of string
+  | Sha256 of Agent_core_sha256.t
+
+let no_text_has_that_sha256 =
+  Verification_collaboration_evidence.Access_denied
+    "no text of this review has that sha256. Read a text by the reference the \
+     evidence list gives it, or by the full_text_sha256 a masc_web_fetch of \
+     this review returned. A hash quoted in a note or a post is not enough"
+;;
 
 (* Why this review has no text under the name a call gave. *)
 let no_text_under ~submitted_evidence name =
   let unavailable detail = Some (Verification_collaboration_evidence.Source_unavailable detail) in
+  let binary_has_no_text format =
+    unavailable
+      (Printf.sprintf "this artifact is binary (%s), and this tool reads text"
+         (Workspace_verification_store.binary_format_to_string format))
+  in
   let submitted_without_text (item : Workspace_verification_store.submitted_evidence_item) =
     match item, name with
-    | Evidence_artifact_binary { reference = named; format; _ }, Reference asked
-    | Evidence_artifact_binary { sha256 = named; format; _ }, Sha256 asked
-      when String.equal named asked ->
-      unavailable
-        (Printf.sprintf "this artifact is binary (%s), and this tool reads text"
-           (Workspace_verification_store.binary_format_to_string format))
+    | Evidence_artifact_binary { reference; format; _ }, Reference asked
+      when String.equal reference asked -> binary_has_no_text format
+    | Evidence_artifact_binary { sha256; format; _ }, Sha256 asked
+      when Agent_core_sha256.equal sha256 asked -> binary_has_no_text format
     | Evidence_artifact_unreadable { reference; reason }, Reference asked
       when String.equal reference asked ->
       unavailable
@@ -701,11 +711,7 @@ let no_text_under ~submitted_evidence name =
   | None, Reference _ ->
     Verification_collaboration_evidence.Access_denied
       "no text artifact of this submission has that reference"
-  | None, Sha256 _ ->
-    Verification_collaboration_evidence.Access_denied
-      "no text of this review has that sha256. Read a text by the reference the \
-       evidence list gives it, or by the full_text_sha256 a masc_web_fetch of \
-       this review returned. A hash quoted in a note or a post is not enough"
+  | None, Sha256 _ -> no_text_has_that_sha256
 ;;
 
 (* What a review may read from the workspace's blob store. Two kinds of sha256
@@ -717,8 +723,8 @@ let no_text_under ~submitted_evidence name =
    by the server's submit path only: a producer names references and never
    writes record bytes. *)
 let is_text_of_review t sha256 =
-  List.mem sha256 (Atomic.get t.stored_pages)
-  || List.exists (fun text -> String.equal text.sha256 sha256) t.submitted_texts
+  List.exists (Agent_core_sha256.equal sha256) (Atomic.get t.stored_pages)
+  || List.exists (fun text -> Agent_core_sha256.equal text.sha256 sha256) t.submitted_texts
 ;;
 
 (* The Keeper reader's request for the text one call names. A call gives one
@@ -737,7 +743,10 @@ let request_by_sha256 t args =
          | Some text -> Ok text.sha256
          | None -> no_text (Reference reference))
       | None, Some (`String sha256) ->
-        if is_text_of_review t sha256 then Ok sha256 else no_text (Sha256 sha256)
+        (match Agent_core_sha256.of_hex sha256 with
+         | Ok sha256 -> if is_text_of_review t sha256 then Ok sha256 else no_text (Sha256 sha256)
+         (* What is no digest at all names no text either, and gets that answer. *)
+         | Error (_ : Agent_core_sha256.hex_error) -> Error no_text_has_that_sha256)
       | Some _, Some _ -> invalid "pass reference or sha256, not both"
       | Some _, None -> invalid "reference is a string"
       | None, Some _ -> invalid "sha256 is a string"
@@ -748,7 +757,7 @@ let request_by_sha256 t args =
     in
     Ok
       (`Assoc
-         (("sha256", `String sha256)
+         (("sha256", `String (Agent_core_sha256.to_hex sha256))
           :: List.filter (fun (name, _) -> not (List.mem name [ "reference"; "sha256" ])) fields))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     invalid "the read is an object naming reference or sha256"
@@ -756,7 +765,7 @@ let request_by_sha256 t args =
 
 let held_text t sha256 =
   Option.bind
-    (List.find_opt (fun text -> String.equal text.sha256 sha256) t.submitted_texts)
+    (List.find_opt (fun text -> Agent_core_sha256.equal text.sha256 sha256) t.submitted_texts)
     (fun text -> text.held)
 ;;
 

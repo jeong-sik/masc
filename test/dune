@@ -4972,7 +4972,8 @@
 (test
  (name test_browser_addon_downloads)
  (modules test_browser_addon_downloads)
- (libraries masc masc.browser_lane masc.fs_compat masc.masc_tool_blob_store alcotest yojson unix))
+ (libraries masc masc.agent_core.digest masc.browser_lane masc.fs_compat
+   masc.masc_tool_blob_store alcotest yojson unix))
 
 (test
  (name test_browser_addon_artifacts)

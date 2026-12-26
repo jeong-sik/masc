@@ -97,11 +97,11 @@ type error =
       ; detail : string
       }
   | Artifact_manifest_read_failed of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; reason : string
       }
   | Artifact_manifest_invalid of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; detail : string
       }
   | Candidate_snapshot_invalid of
@@ -315,7 +315,7 @@ val blob_body_consumer_paths : scope -> base_path:string -> string list
     {!Tool_blob_store} body blobs must also be scanned for attachment IDs. *)
 
 val live_sha256s_in_tree :
-  base_path:string -> root:string -> (string list, error) result
+  base_path:string -> root:string -> (Agent_core_sha256.t list, error) result
 (** Collect every {!Tool_blob_store} SHA-256 referenced by regular JSON files
     under [root] (using the same strict ownership-checked directory walk as
     {!live_references}). Absent [root] returns [Ok []]. *)
@@ -338,7 +338,7 @@ type malformed_reference_warning =
       { path : string
       ; line : int
       ; detail : string
-      ; pinned_sha256 : string option
+      ; pinned_sha256 : Agent_core_sha256.t option
       }
       (** A non-canonical or legacy [_blob]/history stored object whose valid
           [sha256] (if any) was defensively pinned live and whose sibling
@@ -380,7 +380,8 @@ val foreign_files : live_references -> string list
 (** The path of every file in a {!Dated_tree} that no store wrote, in the order
     the scan met them. *)
 
-val fold_live_sha256 : live_references -> init:'a -> f:('a -> string -> 'a) -> 'a
+val fold_live_sha256 :
+  live_references -> init:'a -> f:('a -> Agent_core_sha256.t -> 'a) -> 'a
 (** Folds the digest of every live reference. A digest named both by a tool
     artifact reference and by a history source is folded once per reference,
     and once more when a file no store wrote names it.
@@ -391,7 +392,7 @@ val names_a_blob : base_path:string -> path:string -> Yojson.Safe.t -> bool
 (** Whether a scan that reads [json] in the file at [path] finds a live
     reference. One that it would refuse as malformed counts. *)
 
-val holds_history_media : live_references -> sha256:string -> bool
+val holds_history_media : live_references -> sha256:Agent_core_sha256.t -> bool
 (** Whether a durable consumer holds a history [Stored] source with this
     digest. A tool artifact reference to the same bytes does not count; a file
     no store wrote ({!Dated_tree}) that names the digest does. *)

@@ -1150,7 +1150,8 @@ let test_shared_images_are_retained_for_one_call () =
     check str "sniffed raster type" "image/png" meta_image.mime;
     check str "no binary preview text" "" meta_image.preview;
     check str "exact stored image bytes" bytes (fetch_reference ~base_path meta_image);
-    check str "same bytes as the other Keeper's capture" other.sha256 meta_image.sha256;
+    check str "same bytes as the other Keeper's capture" other.sha256
+      (Agent_core_sha256.to_hex meta_image.sha256);
     check Alcotest.(result bool string) "no new attachment pin for matching bytes" (Ok false)
       (Attachment_store.check_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
     check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
@@ -1206,15 +1207,15 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
     check str "media artifact stores decoded bytes" bytes (fetch_reference ~base_path reference);
     check str "binary artifact preview is empty" "" reference.preview;
     check Alcotest.bool "media artifact is model-readable" true
-      (contains ~needle:reference.sha256 visible))
+      (contains ~needle:(Agent_core_sha256.to_hex reference.sha256) visible))
     ["image/png", "image bytes"; "audio/wav", "audio bytes"; "application/pdf", "%PDF-"];
   check Alcotest.bool "parameterized original MIME remains visible" true
     (contains ~needle:"audio/wav; rate=16000" visible);
   check str "private raw reference has no preview" "" raw.preview;
   check Alcotest.bool "private raw reference is absent from model summary" false
-    (contains ~needle:raw.sha256 normal.content);
+    (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) normal.content);
   check Alcotest.bool "private raw reference is absent from model metadata" false
-    (contains ~needle:raw.sha256 (Yojson.Safe.to_string (Option.value normal._meta ~default:`Null)));
+    (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) (Yojson.Safe.to_string (Option.value normal._meta ~default:`Null)));
   let original = Yojson.Safe.from_string (fetch_reference ~base_path raw) in
   check Alcotest.bool "raw owner retains full audience content" true
     (member "content" original = Some content);
@@ -1250,7 +1251,7 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
     let status = Option.get (Masc.Keeper_runtime_trust_timeline.latest_tool_call_json ~keeper_name) in
     let status_refs = Tool_output.normalized_artifact_refs_in_json status in
     check Alcotest.bool "status does not expose the private audit handle" false
-      (contains ~needle:raw.sha256 (Yojson.Safe.to_string status));
+      (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) (Yojson.Safe.to_string status));
     check Alcotest.int "status keeps visible media and manifest references" 4 (List.length status_refs);
     check Alcotest.int "carrier is cleared only after log commit" 0
       (List.length (Log.peek_retained_artifacts ~invocation ())));
@@ -1280,8 +1281,9 @@ let test_native_mcp_result_and_retention_match_approved_replay () =
   check str "normal and approved replay use identical model text" normal.content replayed.raw_output;
   check Alcotest.bool "normal and replay preserve identical native blocks" true
     (normal.content_blocks = replayed.content_blocks);
-  check str "normal and replay retain the same raw content address" raw.sha256
-    (raw_reference replayed.retained_artifacts).sha256;
+  check str "normal and replay retain the same raw content address"
+    (Agent_core_sha256.to_hex raw.sha256)
+    (Agent_core_sha256.to_hex (raw_reference replayed.retained_artifacts).sha256);
   check Alcotest.int "approved request sent once" 1 (List.length (tool_calls replay_sent))
 
 let test_large_mcp_text_keeps_native_media_and_filters_private_text () =
@@ -1329,7 +1331,7 @@ let test_unsupported_image_format_is_a_byte_reference () =
   check str "SVG remains readable by its original content address" "<svg/>"
     (fetch_reference ~base_path reference);
   check Alcotest.bool "SVG reference reaches the model" true
-    (contains ~needle:reference.sha256 (visible_body ~base_path output.content));
+    (contains ~needle:(Agent_core_sha256.to_hex reference.sha256) (visible_body ~base_path output.content));
   check Alcotest.int "format projection sends only once" 1 (List.length (tool_calls sent))
 
 let test_generic_mcp_resources_keep_bytes_and_public_ownership () =
@@ -1478,11 +1480,11 @@ let assert_error_media_references ~base_path ~references ~message =
       | Some reference -> reference | None -> Alcotest.fail ("error result lost media: " ^ mime) in
     check str "error media bytes remain readable" bytes (fetch_reference ~base_path reference);
     check Alcotest.bool "error carries each visible media reference" true
-      (contains ~needle:reference.sha256 message))
+      (contains ~needle:(Agent_core_sha256.to_hex reference.sha256) message))
     ["image/png", "image bytes"; "audio/wav", "audio bytes"; "application/pdf", "%PDF-"];
   check Alcotest.bool "error never exposes raw envelope reference" false
-    (contains ~needle:(raw_reference references).sha256 message);
-  let private_sha = Agent_core_sha256.(to_hex (digest_string "private image")) in
+    (contains ~needle:(Agent_core_sha256.to_hex (raw_reference references).sha256) message);
+  let private_sha = Agent_core_sha256.digest_string "private image" in
   check Alcotest.bool "error does not reference a user-only media body" false
     (List.exists (fun (reference : Tool_output.artifact_ref) -> reference.sha256 = private_sha) references);
   match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:private_sha with
@@ -1619,7 +1621,7 @@ let test_host_replay_retains_mcp_artifacts_across_settlement_and_repair () =
     let model = Replay.append_model_evidence ~approval_id ~user_message:"continue"
       settled.outcome in
     check Alcotest.bool "model replay instruction omits the private raw root" false
-      (contains ~needle:raw.sha256 model.text);
+      (contains ~needle:(Agent_core_sha256.to_hex raw.sha256) model.text);
     let sidecar = Yojson.Safe.from_file
       (Queue.For_testing.replay_results_store_path ~base_path) in
     check Alcotest.bool "private roots are in the actual Gate sidecar" true

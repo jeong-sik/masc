@@ -1436,7 +1436,7 @@ let test_stored_web_page_is_read_only_through_its_own_fetch () =
               ~bytes:"another keeper's stored result" ~mime:"text/markdown"
           in
           refused_on surface
-            (`Assoc [ "sha256", `String unfetched.Tool_output.sha256 ])
+            (`Assoc [ "sha256", `String (Agent_core_sha256.to_hex unfetched.Tool_output.sha256) ])
             "a stored text no fetch of this review returned";
           refused_on surface
             (`Assoc [ "sha256", `String sha256; "reference", `String "artifact:small.txt" ])

@@ -185,8 +185,8 @@ let unread_image_to_yojson
         [ "kind", `String "body_identity_mismatch"
         ; "expected_bytes", `Int expected_bytes
         ; "actual_bytes", `Int actual_bytes
-        ; "expected_sha256", `String expected_sha256
-        ; "actual_sha256", `String actual_sha256
+        ; "expected_sha256", `String (Agent_core_sha256.to_hex expected_sha256)
+        ; "actual_sha256", `String (Agent_core_sha256.to_hex actual_sha256)
         ]
     | Workspace_verification_store.Over_delivery_ceiling { bytes; ceiling } ->
       `Assoc
@@ -380,7 +380,7 @@ let evidence_images_of_snapshot ~base_path
                 | Ok body_base64 ->
                   ( Task.Anti_rationalization.
                       { image_reference = reference
-                      ; image_sha256 = sha256
+                      ; image_sha256 = Agent_core_sha256.to_hex sha256
                       ; image_bytes = bytes
                       ; image_media_type = media_type
                       ; image_body_base64 = body_base64

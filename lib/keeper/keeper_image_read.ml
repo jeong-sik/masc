@@ -120,7 +120,11 @@ let lane_image_hint =
    of an ended turn names one by the SHA-256 of its raw bytes. *)
 let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
   let raw = Store.to_string handle in
-  match Attachment_store.parse_id_or_sha256 raw with
+  match
+    Result.bind (Attachment_store.parse_id_or_sha256 raw) (fun sha256 ->
+      Agent_core_sha256.of_hex sha256
+      |> Result.map_error Agent_core_sha256.hex_error_to_string)
+  with
   | Error reason ->
     Error
       (load_error
@@ -132,7 +136,8 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
             (match Lane_addon_store.png_blob_reference_of_uri raw with
              | Some _ -> ". " ^ lane_image_hint
              | None -> "")))
-  | Ok sha256 ->
+  | Ok digest ->
+    let sha256 = Agent_core_sha256.to_hex digest in
     let base_path = config.Workspace.base_path in
     (match
        Keeper_vision_tool.load_artifact
@@ -151,7 +156,7 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
      | Error (Store.Missing_artifact _ as missing) ->
        (match
           Keeper_vision_tool.load_history_media ~base_path
-            ~max_bytes:(Keeper_vision_tool.max_image_bytes ()) sha256
+            ~max_bytes:(Keeper_vision_tool.max_image_bytes ()) digest
         with
         | Ok (Some bytes) -> Ok bytes
         | Ok None ->
@@ -171,10 +176,6 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
             ( Tool_result.Policy_rejection
             , "image_too_large"
             , Tool_blob_store.fetch_error_to_string error )
-        | Error (Tool_blob_store.Invalid_sha256 _ as error) ->
-          Error
-            (load_error (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
-               (Tool_blob_store.fetch_error_to_string error))
         | Error
             ((Tool_blob_store.Owned_read_failed _ | Tool_blob_store.Invalid_max_bytes _
              | Tool_blob_store.Integrity_mismatch _) as error) ->

@@ -654,7 +654,7 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
         | _ -> fail "missing Keeper-readable artifact" in
       let read sha =
         let _, page = Keeper_artifact_read.handle_with_page ~base_path:root
-          ~args:(`Assoc ["sha256", `String sha]) in
+          ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex sha)]) in
         match page with Some page when page.eof -> page.content
         | _ -> fail "published sequence node is not readable by the Keeper" in
       let artifacts = match Tool_output.artifact_manifest_of_json (Yojson.Safe.from_string (read artifact.sha256)) with

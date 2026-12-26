@@ -1490,7 +1490,9 @@ let test_published_artifact_roundtrip () =
   let sha256 = String.make 64 'a' in
   let body =
     match
-      Tool_output.make_artifact_ref ~sha256 ~bytes:2048 ~preview:"# Weekly"
+      Tool_output.make_artifact_ref
+        ~sha256:(Result.get_ok (Agent_core_sha256.of_hex sha256))
+        ~bytes:2048 ~preview:"# Weekly"
         ~mime:"text/markdown"
     with
     | Ok body -> body
@@ -1537,7 +1539,8 @@ let test_published_artifact_roundtrip () =
                                     ( "body",
                                       `Assoc
                                         [
-                                          ("sha256", `String revision.body.sha256);
+                                          ("sha256",
+                                           `String (Agent_core_sha256.to_hex revision.body.sha256));
                                           ("bytes", `Int revision.body.bytes);
                                           ("mime", `String revision.body.mime);
                                         ] );
@@ -2394,7 +2397,7 @@ let server_change_label (row : Change.t) =
     | Change.Written { content } -> Printf.sprintf "write %S" content
     | Change.Inserted { line; text } -> Printf.sprintf "insert %d %S" line text
     | Change.Received_from_host -> "from host"
-    | Change.Materialized { sha256 } -> "materialize " ^ sha256
+    | Change.Materialized { sha256 } -> "materialize " ^ Agent_core_sha256.to_hex sha256
   in
   let path =
     match row.location with
@@ -2459,7 +2462,7 @@ let test_repository_activity_roundtrip () =
       change_row ~path:"assets/inbound.bin" Change.Received_from_host;
       change_row ~path:"assets/blob.bin"
         ~line_evidence:(Evidence.written "x\ny")
-        (Change.Materialized { sha256 = String.make 64 'a' });
+        (Change.Materialized { sha256 = Agent_core_sha256.digest_string "x\ny" });
       change_row ~path:"lib/failed.ml" ~succeeded:false
         (Change.Written { content = "zzz" });
       change_row ~path:"lib/old.ml"

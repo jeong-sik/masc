@@ -147,7 +147,7 @@ let test_verifier_execution_checkpoint_keeps_history_media_live () =
                                , `Assoc
                                    [ "type", `String "stored"
                                    ; "media_type", `String "image/png"
-                                   ; "sha256", `String live.O.sha256
+                                   ; "sha256", `String (Agent_core_sha256.to_hex live.O.sha256)
                                    ; "bytes", `Int live.O.bytes
                                    ] )
                              ]

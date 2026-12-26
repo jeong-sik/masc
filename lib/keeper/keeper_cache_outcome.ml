@@ -361,7 +361,8 @@ let compare_prefix ~earlier ~earlier_snapshot ~current ~current_snapshot =
   | Error reason, (Ok _ | Error _) | Ok _, Error reason -> Not_compared reason
   | Ok (earlier_system, earlier_digests), Ok (current_system, current_digests) ->
     Compared
-      { system_changed = not (Option.equal String.equal earlier_system current_system)
+      { system_changed =
+          not (Option.equal Agent_core_sha256.equal earlier_system current_system)
       ; tools_changed =
           Keeper_projection_change.tool_schemas_differ
             ~previous:earlier_digests

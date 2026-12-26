@@ -133,7 +133,7 @@ let test_full_flow_externalize_reference_serve () =
       (* Step 2: Verify the file landed in the sharded location. *)
       let sha256 =
         match O.decode_from_agent_core marker with
-        | O.Decoded { sha256; _ } -> sha256
+        | O.Decoded { sha256; _ } -> Agent_core_sha256.to_hex sha256
         | O.Not_marker -> Alcotest.fail "bridge did not externalize payload"
         | O.Invalid_marker { detail } ->
           Alcotest.failf "bridge returned invalid marker: %s" detail
@@ -151,7 +151,8 @@ let test_full_flow_externalize_reference_serve () =
       (* Step 4: Marker round-trips through Tool_output.decode. *)
       (match O.decode_from_agent_core marker with
        | O.Decoded { sha256 = decoded_sha; bytes; preview = _; mime } ->
-           Alcotest.(check string) "decoded sha matches" sha256 decoded_sha;
+           Alcotest.(check string) "decoded sha matches" sha256
+             (Agent_core_sha256.to_hex decoded_sha);
            Alcotest.(check int) "decoded bytes" (String.length payload) bytes;
            Alcotest.(check string) "decoded mime" "text/plain" mime
        | O.Not_marker -> Alcotest.fail "decode lost the marker"
@@ -282,7 +283,7 @@ let test_full_flow_externalize_reference_serve () =
       in
       let second_sha =
         match O.decode_from_agent_core second_marker with
-        | O.Decoded { sha256; _ } -> sha256
+        | O.Decoded { sha256; _ } -> Agent_core_sha256.to_hex sha256
         | O.Not_marker | O.Invalid_marker _ ->
           Alcotest.fail "second artifact setup failed"
       in
@@ -298,24 +299,12 @@ let test_full_flow_externalize_reference_serve () =
 
       (* Step 7: The HTTP download receives the same explicit Workspace base
          path as the producer and returns the same bytes. *)
-      match A.artifact_bytes ~base_path:dir ~sha256 with
+      match
+        A.artifact_bytes ~base_path:dir ~sha256:(Agent_core_sha256.digest_string payload)
+      with
       | Ok (Some bytes) -> Alcotest.(check string) "download matches" payload bytes
       | Ok None -> Alcotest.fail "the HTTP download did not find the artifact"
       | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error))
-
-(* --- Endpoint validation rejects bad shas --- *)
-
-let test_endpoint_rejects_invalid_sha () =
-  Alcotest.(check bool) "exact 64 hex" true
-    (Result.is_ok (Tool_blob_store.validate_sha256 (String.make 64 'a')));
-  Alcotest.(check bool) "63 chars" false
-    (Result.is_ok (Tool_blob_store.validate_sha256 (String.make 63 'a')));
-  Alcotest.(check bool) "non-hex" false
-    (Result.is_ok
-       (Tool_blob_store.validate_sha256
-          ("g" ^ String.make 63 'a')));
-  Alcotest.(check bool) "path-traversal attempt" false
-    (Result.is_ok (Tool_blob_store.validate_sha256 "../../etc/passwd"))
 
 let () =
   Alcotest.run "tool_output_washing_e2e"
@@ -324,11 +313,6 @@ let () =
         [
           Alcotest.test_case "externalize -> reference -> serve" `Quick
             test_full_flow_externalize_reference_serve;
-        ] );
-      ( "endpoint hardening",
-        [
-          Alcotest.test_case "rejects invalid sha shapes" `Quick
-            test_endpoint_rejects_invalid_sha;
         ] );
       ( "range contract",
         [

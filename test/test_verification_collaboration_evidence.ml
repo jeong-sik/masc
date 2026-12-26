@@ -600,7 +600,9 @@ let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config
      content. *)
   let stored =
     match
-      Tool_output.make_artifact_ref ~sha256:(String.make 64 '0') ~bytes:(cap + 1) ~preview:""
+      Tool_output.make_artifact_ref
+        ~sha256:(Result.get_ok (Agent_core_sha256.of_hex (String.make 64 '0')))
+        ~bytes:(cap + 1) ~preview:""
         ~mime:"text/plain"
     with
     | Ok blob -> Store.Evidence_artifact_body { reference = "artifact:oversize.txt"; blob }
@@ -610,7 +612,8 @@ let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config
     ; artifact reference body
     ; stored
     ; Store.Evidence_artifact_binary
-        { reference = "artifact:shot.png"; bytes = 8; sha256 = String.make 64 '2'
+        { reference = "artifact:shot.png"; bytes = 8
+        ; sha256 = Result.get_ok (Agent_core_sha256.of_hex (String.make 64 '2'))
         ; format = Option.get (Store.binary_format_of_string "png"); body = None }
     ; Store.Evidence_artifact_unreadable
         { reference = "artifact:gone.txt"; reason = Store.Evidence_missing }
@@ -670,7 +673,7 @@ let test_withheld_artifact_is_read_from_the_record () = with_fixture (fun config
     (Tool_blob_store.put_durable
        (Tool_blob_store.create ~base_path:config.Workspace.base_path)
        ~bytes:body ~mime:"text/plain").Tool_output.sha256 in
-  check string "the digest is the content's own" stored_sha256 digest;
+  check string "the digest is the content's own" (Agent_core_sha256.to_hex stored_sha256) digest;
   List.iter (fun extra ->
     let by_sha256 = `Assoc (("sha256", `String digest) :: extra) in
     let keeper =

@@ -76,7 +76,7 @@ type execute_input = private {
   timeout_sec : float option;
   background : bool;
   endpoint : string option;
-  stdin_result : string option;
+  stdin_result : Agent_core_sha256.t option;
 }
 (** [timeout_sec] is the caller's explicit
     execution boundary. Absence is not unbounded: this module leaves the

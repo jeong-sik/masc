@@ -4,7 +4,7 @@ module Page = Keeper_tool_result_page
 open Result.Syntax
 let error status detail = status, `Assoc ["error",`String detail]
 
-type request = {execution_id:string;offset:int;max_bytes:int;source_id:string option}
+type request = {execution_id:string;offset:int;max_bytes:int;source_id:Agent_core_sha256.t option}
 let request req =
   let fields=Uri.query (Uri.of_string req.Httpun.Request.target) in
   let value name = match List.filter (fun (key,_) -> String.equal key name) fields with
@@ -28,11 +28,11 @@ let request req =
   let* offset=integer "offset" 0 in
   let* max_bytes=integer "max_bytes" Keeper_artifact_read.default_max_bytes in
   let* source_id=value "source_id" in
-  let* ()=match source_id with
-    | None when offset=0 -> Ok ()
+  let* source_id=match source_id with
+    | None when offset=0 -> Ok None
     | None -> Error "Continuation requires source_id"
-    | Some digest -> Result.map_error (fun _ -> "Invalid original source_id")
-        (Tool_output.validate_sha256 digest) in
+    | Some text -> Agent_core_sha256.of_hex text |> Result.map Option.some
+        |> Result.map_error (fun _ -> "Invalid original source_id") in
   if max_bytes < Keeper_artifact_read.minimum_max_bytes
      || max_bytes > Keeper_artifact_read.maximum_max_bytes
   then Error "max_bytes exceeds the declared page bounds"
@@ -93,7 +93,7 @@ let respond ~original ~config ~keeper req =
             | Some artifact -> {source_id=artifact.sha256;sha256=artifact.sha256;
                 recorded_bytes=artifact.bytes;is_error=reading.body.is_error} in
           let* ()=match request.source_id with
-            | Some expected when not (String.equal expected identity.source_id) ->
+            | Some expected when not (Agent_core_sha256.equal expected identity.source_id) ->
                 Error (error `Conflict "Original result source changed; retry this execution")
             | None | Some _ -> Ok () in
           let page_request : Keeper_artifact_read.request = {
@@ -108,7 +108,8 @@ let respond ~original ~config ~keeper req =
                  | Error Keeper_artifact_read.Absent -> Ok None
                  | Error (Keeper_artifact_read.Unreadable detail) ->
                      Log.Server.error "tool result blob read failed keeper=%s sha256=%s cause=%s"
-                       keeper identity.sha256 (Tool_blob_store.fetch_error_to_string detail);
+                       keeper (Agent_core_sha256.to_hex identity.sha256)
+                       (Tool_blob_store.fetch_error_to_string detail);
                      Error (error `Service_unavailable "The stored result could not be read")
                  | Error (Keeper_artifact_read.Page_not_representable detail) ->
                      Error (error `Bad_request detail)) in
@@ -140,7 +141,8 @@ let respond ~original ~config ~keeper req =
                   (* Never allow a budget fallback to promote a line of untyped
                      prose as a second, fabricated structured result. *)
                   let mcp_view = if reading.body.mcp_recorded
-                    then Some (Keeper_mcp_view.summary ~sha256:reading.sha256 reading.body.mcp_view)
+                    then Some (Keeper_mcp_view.summary
+                      ~sha256:(Agent_core_sha256.to_hex reading.sha256) reading.body.mcp_view)
                     else None in
                   with_images ?mcp_view () in
                 (match reading.body.mcp_view with

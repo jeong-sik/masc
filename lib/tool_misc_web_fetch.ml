@@ -566,7 +566,7 @@ let web_artifact_index_append ~dir ~sha256 ~source_url ~title ~bytes
     `Assoc
       (List.concat
          [ [ ("schema", `String web_artifact_index_schema)
-           ; ("sha256", `String sha256)
+           ; ("sha256", `String (Agent_core_sha256.to_hex sha256))
            ; ("source_url", `String source_url)
            ]
          ; (match title with
@@ -642,7 +642,7 @@ type stored_text =
   ; total_chars : int
   ; total_bytes : int
   ; outline : string option
-  ; offloaded : (string * (unit, string) result, string) result
+  ; offloaded : (Agent_core_sha256.t * (unit, string) result, string) result
   }
 
 (* The first [chars] characters of [text], back to a line end. *)
@@ -769,7 +769,8 @@ let window_text { head; tail; total_chars; total_bytes; outline; offloaded } =
     match offloaded with
     | Ok (sha256, index) -> (
         let base =
-          Printf.sprintf "[TRUNCATED %s full_text_sha256=%s]" counts sha256
+          Printf.sprintf "[TRUNCATED %s full_text_sha256=%s]" counts
+            (Agent_core_sha256.to_hex sha256)
         in
         (* A failed index append never demotes a successful
            offload — the artifact is the truth and the index only a
@@ -806,7 +807,7 @@ type fetched =
   ; source_url : string
   ; before_text : (string * Yojson.Safe.t) list
   ; after_text : (string * Yojson.Safe.t) list
-  ; offload : string -> (string * (unit, string) result, string) result
+  ; offload : string -> (Agent_core_sha256.t * (unit, string) result, string) result
   }
 
 (* Fetching determines the source. Publication can write a blob, expose
@@ -848,7 +849,8 @@ let answer_of fetched ~max_chars =
          ; "truncated", `Bool truncated
          ]
        ; (match full_text_sha256 with
-          | Some sha256 -> [ "full_text_sha256", `String sha256 ]
+          | Some sha256 ->
+            [ "full_text_sha256", `String (Agent_core_sha256.to_hex sha256) ]
           | None -> [])
        ; fetched.after_text
        ])

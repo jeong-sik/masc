@@ -480,12 +480,11 @@ let stored_stdin ~base_path = function
              actual
              maximum )
      | Error
-         (( Tool_blob_store.Invalid_sha256 _
-          | Tool_blob_store.Owned_read_failed _
+         (( Tool_blob_store.Owned_read_failed _
           | Tool_blob_store.Invalid_max_bytes _
           | Tool_blob_store.Integrity_mismatch _ ) as error) ->
        Error
-         ( Keeper_blob_lookup_failure.failure_class_of_blob_store_error error
+         ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable
          , "stored_result_unreadable"
          , Tool_blob_store.fetch_error_to_string error ))
 ;;

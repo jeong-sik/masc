@@ -216,6 +216,7 @@ let test_stdin_result_is_a_sha256_or_absent () =
   let sha256 = String.make 64 'a' in
   let stdin_result fields =
     (parse_json_exn (`Assoc (("argv", argv) :: fields))).Execute_input.stdin_result
+    |> Option.map Agent_core_sha256.to_hex
   in
   Alcotest.(check (option string)) "omitted is an empty input" None (stdin_result []);
   Alcotest.(check (option string))

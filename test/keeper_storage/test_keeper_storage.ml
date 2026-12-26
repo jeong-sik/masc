@@ -177,12 +177,13 @@ let share ~base_path ~directory (g : Storage.grant) =
     ~access:g.access (Shared {storage = "team"; directory}) |> transferred
 ;;
 
-let test_lane_grants ~base_path ~root:_ ~path =
+let test_lane_grants ~base_path ~root ~path =
   let check = Alcotest.(check bool) and name = "team" in
   let keeper = grant "publisher" Read in
-  let lane = Storage.{installation_id="publisher"; worker_revision=String.make 64 'a'} in
+  let lane = Storage.{installation_id="publisher";
+    worker_revision=Agent_core_sha256.digest_string "first worker"} in
   let other = {lane with installation_id="listener"} in
-  let changed = {lane with worker_revision=String.make 64 'b'} in
+  let changed = {lane with worker_revision=Agent_core_sha256.digest_string "second worker"} in
   let set () = ok (Storage.set ~base_path ~name ~path ~grants:[keeper]) in
   let snapshot () =
     match ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)) with
@@ -197,8 +198,15 @@ let test_lane_grants ~base_path ~root:_ ~path =
   let initial = snapshot () in
   check "a matching Keeper name grants nothing to a Lane" true (visible lane = []);
   expect_error "incomplete installation" Invalid_grants
-    (edit (allow {lane with worker_revision="bad"} Read));
+    (edit (allow {lane with installation_id=" "} Read));
   ok (edit (allow lane Read_write));
+  let declaration = Filename.concat (Filename.concat root "storage") (name ^ ".toml") in
+  let saved = Fs_compat.load_file declaration in
+  Fs_compat.save_file declaration
+    (saved ^ "\n[[lane]]\naccess = \"read\"\ninstallation = \"listener\"\nrevision = \"bad\"\n");
+  expect_error "a stored worker named by no digest" Invalid_grants
+    (Storage.visible_to_lane ~base_path ~lane);
+  Fs_compat.save_file declaration saved;
   expect_error "stale operator edit" Registration_changed
     (Storage.change_lane ~base_path ~name ~expected_revision:initial.revision (allow other Read));
   ok (edit (allow other Read));
@@ -851,7 +859,7 @@ let test_s3_bucket_lifecycle_and_exchange ~base_path ~root ~path:_ =
   (* Assign a Lane Add-on Read_write grant and run full Keeper_host_exchange transfer cycle. *)
   let lane : Storage.lane =
     { installation_id = "inst-r2"
-    ; worker_revision = String.make 64 'a'
+    ; worker_revision = Agent_core_sha256.digest_string "worker"
     }
   in
   ok (Storage.change_lane ~base_path ~name:"r2-studio" ~expected_revision:r2_info.revision

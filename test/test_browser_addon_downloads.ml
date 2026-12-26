@@ -67,7 +67,10 @@ let durable_roundtrip () = with_download (fun root source contents broker ->
   ok (Broker.cleanup broker);ok (Broker.cleanup broker);
   check bool "published original is removed after backend teardown" false (Sys.file_exists source);
   check bool "private snapshot is removed after settlement" false (Sys.file_exists path);
-  let reference=Yojson.Safe.Util.(member "arguments" receipt |> member "sha256" |> to_string) in
+  let reference=match Yojson.Safe.Util.(member "arguments" receipt |> member "sha256" |> to_string)
+    |> Agent_core_sha256.of_hex with
+    | Ok digest -> digest
+    | Error error -> fail (Agent_core_sha256.hex_error_to_string error) in
   match Tool_blob_store.fetch (Tool_blob_store.create ~base_path:root) ~sha256:reference with
   | Ok (Some saved) -> check string "durable artifact outlives worker snapshots" contents saved
   | Ok None|Error _ -> fail "durable artifact disappeared")

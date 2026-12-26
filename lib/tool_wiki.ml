@@ -653,7 +653,7 @@ let raw_optional_string args name =
 type body_source =
   | Inline_body of string
   | Artifact_body of
-      { sha256 : string
+      { sha256 : Agent_core_sha256.t
       ; bytes : string
       }
 
@@ -678,27 +678,23 @@ let resolve_body_source ~can_read_artifact_blob ctx args
   | Ok (Some body), Ok None -> Ok (Inline_body body)
   | Ok None, Ok (Some _) when not can_read_artifact_blob ->
     Error (`Workflow "body_artifact requires an Admin or Keeper credential")
-  | Ok None, Ok (Some sha256) ->
-    (match Tool_blob_store.validate_sha256 sha256 with
+  | Ok None, Ok (Some text) ->
+    (match Agent_core_sha256.of_hex text with
      | Error problem ->
        Error
          (`Workflow
             (sprintf "invalid body_artifact digest: %s"
-               (Tool_blob_store.invalid_sha256_to_string problem)))
-     | Ok () ->
+               (Agent_core_sha256.hex_error_to_string problem)))
+     | Ok digest ->
+       let sha256 = Agent_core_sha256.to_hex digest in
        let store = Tool_blob_store.create ~base_path:ctx.base_path in
-       (match Tool_blob_store.fetch_bounded store ~sha256 ~max_bytes:max_page_bytes with
+       (match Tool_blob_store.fetch_bounded store ~sha256:digest ~max_bytes:max_page_bytes with
         | Ok None -> Error (`Workflow (sprintf "body_artifact %s was not found" sha256))
         | Ok (Some "") -> Error (`Workflow "body_artifact is empty")
         | Ok (Some bytes) ->
           if not (String.is_valid_utf_8 bytes)
           then Error (`Workflow "body_artifact is not valid UTF-8")
-          else Ok (Artifact_body { sha256; bytes })
-        | Error (Tool_blob_store.Invalid_sha256 problem) ->
-          Error
-            (`Workflow
-               (sprintf "invalid body_artifact digest: %s"
-                  (Tool_blob_store.invalid_sha256_to_string problem)))
+          else Ok (Artifact_body { sha256 = digest; bytes })
         | Error (Tool_blob_store.Too_large { actual; maximum; path = _ } as err) ->
           Log.Misc.error
             "wiki body_artifact too large sha256=%s cause=%s"
@@ -723,7 +719,7 @@ let resolve_body_source ~can_read_artifact_blob ctx args
 let log_note_for_body (note : Line.t) = function
   | Inline_body _ -> Ok note
   | Artifact_body { sha256; _ } ->
-    let prefix = String.sub sha256 0 8 in
+    let prefix = String.sub (Agent_core_sha256.to_hex sha256) 0 8 in
     let raw = sprintf "%s [body_artifact:%s]" (note :> string) prefix in
     Line.of_string raw
     |> Result.map_error (function

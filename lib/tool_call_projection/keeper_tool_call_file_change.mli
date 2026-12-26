@@ -67,7 +67,7 @@ type kind =
           the call's memo text, its kind and the keeper's name in the file's
           own comment syntax. *)
   | Received_from_host
-  | Materialized of { sha256 : string }
+  | Materialized of { sha256 : Agent_core_sha256.t }
       (** A blob's bytes written into a file by [keeper_artifact_transfer]'s
           [materialize] action. The content is not in the call's input — the
           call names the blob by its [sha256] — so the projection carries that

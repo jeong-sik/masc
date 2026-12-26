@@ -438,7 +438,8 @@ let test_a_blob_document_is_kept_as_a_byte_artifact () =
   in
   (* The marker's hash is the address of the bytes in the workspace blob
      store: the model reads them by it, and so does this case. *)
-  check Alcotest.string "the bytes are kept under that address" "binary" (fetch ~base_path sha256)
+  check Alcotest.string "the bytes are kept under that address" "binary"
+    (fetch ~base_path (Result.get_ok (Agent_core_sha256.of_hex sha256)))
 ;;
 
 let long_document =

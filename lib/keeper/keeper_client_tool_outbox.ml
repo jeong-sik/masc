@@ -194,9 +194,9 @@ let host_text_mime = "text/plain"
    block keeps the tool's [media_type]. *)
 let host_media_mime = "application/octet-stream"
 
-(* Every SHA-256 digest has this many hex digits, so a marker planned with this
-   placeholder is exactly as long as the real one. *)
-let planned_sha256 = String.make (2 * Agent_core_sha256.digest_size) '0'
+(* Every SHA-256 digest prints with the same number of hex digits, so a marker
+   planned with this placeholder is exactly as long as the real one. *)
+let planned_sha256 = Agent_core_sha256.digest_string ""
 
 let host_marker reference = Tool_output.encode_for_agent_core (Tool_output.Stored reference)
 

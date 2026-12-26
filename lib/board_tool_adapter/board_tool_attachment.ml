@@ -2,7 +2,7 @@ type kind = Image | Video | Youtube | External_link | File | Audio | Score | Mid
 
 type source =
   | Https_url of string
-  | Artifact_sha256 of string
+  | Artifact_sha256 of Agent_core_sha256.t
 
 type unresolved = { kind : kind; source : source; name : string option }
 
@@ -25,10 +25,9 @@ type error =
   | Invalid_kind of int
   | Invalid_name of int
   | Invalid_url of int
-  | Invalid_sha256 of int * Tool_output.invalid_sha256
-  | Missing_artifact of int * string
+  | Invalid_sha256 of int * Agent_core_sha256.hex_error
+  | Missing_artifact of int * Agent_core_sha256.t
   | Artifact_read_failed of int * string
-  | Invalid_artifact_reference of int * Tool_output.make_error
   | Youtube_requires_url of int
   | Artifact_too_large of { index : int; bytes : int; maximum : int }
 
@@ -60,16 +59,14 @@ let error_to_string = function
     Printf.sprintf
       "attachments[%d].sha256: %s"
       index
-      (Tool_output.invalid_sha256_to_string invalid)
+      (Agent_core_sha256.hex_error_to_string invalid)
   | Missing_artifact (index, sha256) ->
-    Printf.sprintf "attachments[%d].sha256 artifact not found: %s" index sha256
+    Printf.sprintf
+      "attachments[%d].sha256 artifact not found: %s"
+      index
+      (Agent_core_sha256.to_hex sha256)
   | Artifact_read_failed (index, reason) ->
     Printf.sprintf "attachments[%d].sha256 artifact read failed: %s" index reason
-  | Invalid_artifact_reference (index, invalid) ->
-    Printf.sprintf
-      "attachments[%d].sha256 artifact reference invalid: %s"
-      index
-      (Tool_output.make_error_to_string invalid)
   | Youtube_requires_url index ->
     Printf.sprintf
       "attachments[%d]: kind youtube needs url; attach an artifact as image, video, external_link, file, audio, score, or midi"
@@ -145,12 +142,12 @@ let parse_source index fields name =
     | Some (`String url), None when valid_https_url url ->
       Ok { kind; source = Https_url url; name }
     | Some _, None -> Error (Invalid_url index)
-    | None, Some (`String sha256) ->
+    | None, Some (`String text) ->
       (match kind with
        | Youtube -> Error (Youtube_requires_url index)
        | Image | Video | External_link | File | Audio | Score | Midi ->
-         (match Tool_blob_store.validate_sha256 sha256 with
-          | Ok () -> Ok { kind; source = Artifact_sha256 sha256; name }
+         (match Agent_core_sha256.of_hex text with
+          | Ok sha256 -> Ok { kind; source = Artifact_sha256 sha256; name }
           | Error invalid -> Error (Invalid_sha256 (index, invalid))))
     | None, Some _ | None, None | Some _, Some _ ->
       Error (Invalid_entry_fields index)
@@ -228,8 +225,7 @@ let resolve ~base_path ~max_artifact_bytes entries =
        | Error (Tool_blob_store.Too_large { actual; maximum; path = _ }) ->
          Error (Artifact_too_large { index; bytes = actual; maximum })
        | Error
-           (( Tool_blob_store.Invalid_sha256 _
-            | Tool_blob_store.Owned_read_failed _
+           (( Tool_blob_store.Owned_read_failed _
             | Tool_blob_store.Invalid_max_bytes _
             | Tool_blob_store.Integrity_mismatch _ ) as error) ->
          Error
@@ -244,7 +240,8 @@ let resolve ~base_path ~max_artifact_bytes entries =
               ~preview:""
               ~mime:(artifact_mime bytes)
           with
-          | Error error -> Error (Invalid_artifact_reference (index, error))
+          | Error error ->
+            Error (Artifact_read_failed (index, Tool_output.make_error_to_string error))
           | Ok reference ->
             loop (index + 1) (Artifact { kind; reference; name } :: acc) rest))
   in
@@ -308,7 +305,7 @@ let post_attachment_lines meta =
                      "- %s%s · sha256=%s (%d bytes)"
                      (kind_to_string kind)
                      name
-                     reference.sha256
+                     (Agent_core_sha256.to_hex reference.sha256)
                      reference.bytes)
               | Tool_output.Not_normalized_artifact_ref
               | Tool_output.Invalid_normalized_artifact_ref _ -> None)

@@ -73,7 +73,7 @@ val artifact_manifest_reference :
 val maybe_externalize :
   ?base_path:string ->
   ?stored_preview:string ->
-  ?answer_fingerprint:string ->
+  ?answer_fingerprint:Agent_core_sha256.t ->
   ?mime:string ->
   ?threshold_bytes:int ->
   string ->

@@ -537,7 +537,7 @@ let test_failed_payloads_remain_retrievable () =
   let read_exact (reference : Tool_output.artifact_ref) =
     let rec loop offset parts =
       let execution = Masc.Keeper_artifact_read.handle ~base_path
-        ~args:(`Assoc ["sha256", `String reference.sha256; "offset", `Int offset;
+        ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex reference.sha256); "offset", `Int offset;
           "max_bytes", `Int Masc.Keeper_artifact_read.maximum_max_bytes]) in
       match execution.disposition, execution.data with
       | Tool_result.Completed (), Some json ->
@@ -558,7 +558,7 @@ let test_failed_payloads_remain_retrievable () =
   check bool "digest and ordinary row both retain the complete argument reference" true
     (count_occurrences ~needle:projected_input body >= 3);
   check int "one complete detail reference per rejection" 2
-    (count_occurrences ~needle:detail_ref.sha256 body);
+    (count_occurrences ~needle:(Agent_core_sha256.to_hex detail_ref.sha256) body);
   check string "original source remains unchanged" original (render source);
   let blocked = Filename.concat base_path "blocked-store" in
   Out_channel.with_open_bin blocked (fun channel -> output_string channel "not a directory");
@@ -590,7 +590,8 @@ let test_refused_artifact_reference_input_is_not_replayed () =
   let sha256 = String.make 64 'a' in
   let reference_fields =
     match
-      Tool_output.make_artifact_ref ~sha256 ~bytes:1024
+      Tool_output.make_artifact_ref
+        ~sha256:(Result.get_ok (Agent_core_sha256.of_hex sha256)) ~bytes:1024
         ~preview:{|{"post_id":"p-1","body":"status"}|} ~mime:"application/json"
     with
     | Ok reference ->
@@ -1433,7 +1434,7 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
         (match Tool_output.decode_from_agent_core text with
          | Tool_output.Decoded reference ->
            let result = Masc.Keeper_artifact_read.handle ~base_path
-             ~args:(`Assoc ["sha256",`String reference.sha256; "offset",`Int 0;
+             ~args:(`Assoc ["sha256",`String (Agent_core_sha256.to_hex reference.sha256); "offset",`Int 0;
                            "max_bytes",`Int Masc.Keeper_artifact_read.maximum_max_bytes]) in
            (match result.disposition,result.data with
             | Tool_result.Completed (),Some json -> Yojson.Safe.Util.(json |> member "content" |> to_string)

@@ -1940,9 +1940,13 @@ export function mountStudio(host, bridge) {
     notePlayer.stop()
     ui.inputTools.open = false
     const source = song.kind === 'gp'
-    const at = lead()?.tick ?? entry?.tick ?? range?.startTick ?? tick
+    const choice = lead() ?? entry
+    const at = choice?.tick ?? range?.startTick ?? tick
     const trackIndex = source ? track()?.index : all().indexOf(track())
-    const bar = source ? song.bars?.findLast(b => b.tick <= at)?.index : meterAt(timing, at).bar - 1
+    const timingBar = meterAt(timing, at)
+    const written = source ? song.bars?.findLast(b => b.tick <= at) : null
+    const bar = written?.index ?? timingBar.bar - 1
+    const quarters = (at - (written?.tick ?? timingBar.barStart)) / song.ppq
     const [zip, file] = await Promise.all([
       bridge.loadScoreArchive(),
       source ? song.source : bridge.command({ op: 'export', format: 'gp', ...body() }),
@@ -1950,7 +1954,7 @@ export function mountStudio(host, bridge) {
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
       bridge, zip, bytes: decode(file.data), title: song.title, profile: ui.profile.value,
-      position: { track: trackIndex, bar }, sourceOnly: source,
+      position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
       saved() { void library() },
       closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },
     })

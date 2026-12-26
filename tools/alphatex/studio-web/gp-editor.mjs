@@ -1,6 +1,6 @@
 import { openGpArchive } from './gp-archive.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
-import { previewSurface } from './gp-preview.mjs'
+import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { plainly } from './note-midi.mjs'
 
@@ -257,7 +257,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   try {
     dialog.showModal()
-    select(position, true)
+    select(writtenPosition(archive.current.score, position), true)
     ui.caution.textContent = [archive.converted && '기존 형식을 GP로 옮겼습니다. 원본의 세부 표기를 확인하세요.',
       sourceOnly && '원본 기보만 편집합니다. Studio에서 추가한 파트와 믹스는 기존 프로젝트에 남습니다.'].filter(Boolean).join(' ')
     report('악보에서 마디나 음표를 골라 편집하세요.')

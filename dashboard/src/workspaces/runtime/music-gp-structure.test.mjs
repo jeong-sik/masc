@@ -7,6 +7,7 @@ import { setAutomation, setBeatText, setCredits, setMeasure } from '../../../../
 import { editMeasure, editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
+import { writtenPosition } from '../../../../tools/alphatex/studio-web/gp-preview.mjs'
 import { importMidiSource, midiSourcePattern, tempoEvent } from '../../../../tools/alphatex/midi-source.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
@@ -17,6 +18,17 @@ const start = () => {
   return openGpArchive(new engine.exporter.Gp7Exporter().export(input.readScore()), { engine, zip })
 }
 const played = editor => midiSourcePattern(importMidiSource(editor.performance().bytes))
+
+it('opens the selected beat and follows the matching pitch into a second voice', () => {
+  const editor = start()
+  editor.edit(editBeat(at, 'voice', { duration: 'Half' }))
+  const bass = { ...at, voice: 1 }
+  editor.edit(editPitch(bass, 'add', { string: 6, fret: 0 }))
+  const { score } = editor.current
+  expect(writtenPosition(score, { track: 0, bar: 0, quarters: 0, pitch: 40 })).toEqual(bass)
+  expect(writtenPosition(score, { track: 0, bar: 0, quarters: 1, pitch: 64 })).toEqual({ ...at, beat: 1 })
+  expect(writtenPosition(score, { track: 0, bar: 0, quarters: 2.5 })).toEqual({ ...at, beat: 2 })
+})
 
 it('keeps written measures distinct from two played endings and reopens the selected text and key', () => {
   const editor = start()

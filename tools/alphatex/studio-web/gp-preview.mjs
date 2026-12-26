@@ -1,3 +1,5 @@
+import { ticksPerQuarter } from '../score-performance.mjs'
+
 // The renderer reports coordinates in score space, independent of scrolling.
 // Use its actual note heads first. Chords in two voices can share a beat box.
 const sameBeat = (a, b) => a.bar === b.bar && a.staff === b.staff && a.voice === b.voice && a.beat === b.beat
@@ -6,6 +8,32 @@ const at = bounds => {
   const beat = bounds.beat
   return { staff: beat.voice.bar.staff.index, bar: beat.voice.bar.index, voice: beat.voice.index, beat: beat.index }
 }
+
+// A repeated measure has several performance starts but only one written
+// location. Use the offset within the occurrence that the player selected.
+export function writtenPosition(score, { track = 0, bar = 0, quarters = 0, pitch }) {
+  const part = score.tracks[track]
+  const where = { track, bar }
+  if (!part) return where
+  const offset = Math.round(quarters * ticksPerQuarter)
+  let closest, start = -Infinity
+  for (const staff of part.staves) {
+    for (const line of staff.bars[bar]?.voices ?? []) {
+      for (const beat of line.beats) {
+        if (beat.playbackStart > offset) continue
+        const note = beat.notes.find(n => n.realValue === pitch)
+        const position = { ...where, staff: staff.index, voice: line.index, beat: beat.index, note: note?.index ?? 0 }
+        if (beat.playbackStart === offset && note) return position
+        if (beat.playbackStart > start) {
+          closest = position
+          start = beat.playbackStart
+        }
+      }
+    }
+  }
+  return closest ?? where
+}
+
 export function findSymbol(beats, bars, x, y) {
   for (const item of beats) {
     const note = item.notes?.find(n => contains(n.noteHeadBounds, x, y))

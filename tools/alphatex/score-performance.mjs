@@ -6,7 +6,7 @@
 // score that needs more channels goes on to the next port.
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
 
-const ticksPerQuarter = 960
+export const ticksPerQuarter = 960
 // A brush longer than its beat gives notes that end before they start, and
 // some players drop a note that ends as it starts. This is about 5 ms.
 const shortestNote = 10

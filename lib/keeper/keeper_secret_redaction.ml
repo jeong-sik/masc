@@ -591,6 +591,14 @@ let snapshot ~base_path ~keeper_name =
     ~keeper_name
 ;;
 
+let snapshot_waiting ~base_path ~keeper_name =
+  snapshot_with_additional_secret_files_waiting
+    ~redact_identity_scalars:true
+    ~additional_secret_files:[]
+    ~base_path
+    ~keeper_name
+;;
+
 (* A text contains one of the exact values when [any_exact_value] matches it,
    and a replacement pass that finds nothing returns its input, so a text
    [any_exact_value] does not match leaves the passes with nothing to do. The

@@ -43,7 +43,12 @@ let install ~sw =
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       Eio.Stream.take wake;
-      List.iter announce (take_pending ());
+      (* A turn of its own for each Keeper: a burst can change them all. *)
+      List.iter
+        (fun changed ->
+           announce changed;
+           Eio.Fiber.yield ())
+        (take_pending ());
       loop ()
     in
     loop ());

@@ -136,7 +136,22 @@ let test_server_binding_listed_as_a_server_surface () =
       check (list string) "bound servers" [ "55500001" ] targets.servers;
       check (list string) "a blank name binds nothing" []
         (Channel_gate_discord_state.bound_targets ~keeper_name:" "
-         |> Result.get_ok).servers)
+         |> Result.get_ok).servers;
+      let one_reading =
+        Channel_gate_discord_state.bound_targets_of_keepers_result
+          ~keeper_names:[ "other-keeper"; "unbound-keeper"; "surface-keeper" ]
+        |> Result.get_ok
+        |> List.map (fun (name, (targets : Channel_gate_discord_state.bound_targets)) ->
+             name, (targets.channels, targets.servers))
+      in
+      check
+        (list (pair string (pair (list string) (list string))))
+        "one reading gives each Keeper its own rows"
+        [ "other-keeper", ([], [ "55500002" ])
+        ; "unbound-keeper", ([], [])
+        ; "surface-keeper", ([ "98791450001" ], [ "55500001" ])
+        ]
+        one_reading)
 
 let test_binding_failure_is_not_empty_presence () =
   register_discord ();

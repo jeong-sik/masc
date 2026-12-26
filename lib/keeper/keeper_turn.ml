@@ -457,7 +457,8 @@ let handle_keeper_msg_admitted
            ~execution_scope:(Some (Keeper_repetition_scope.Execution.scope repetition))
            ~turn_ref:(Some turn_ref) ~now:(Time_compat.now ())
            ~redaction:
-             (Keeper_secret_redaction.snapshot ~base_path:config.base_path ~keeper_name:meta.name)
+             (Keeper_secret_redaction.snapshot_waiting ~base_path:config.base_path
+                ~keeper_name:meta.name)
        in
        Keeper_turn_preview.note_work_context ~writer:preview
          { task_id = Keeper_runtime_contract.current_task_id_opt meta; start_reasons = [] };

@@ -41,7 +41,7 @@ let publish_to events event = Option.iter (fun events -> Events.publish events e
 
 let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
   let journal = Journal.open_turn_journal ~base_dir:base_path ~keeper_name ~turn_ref () in
-  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+  let redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
   let grew = Eio.Condition.create () in
   let events = match Journal.next_sequence journal with
     | Error failure ->

@@ -92,10 +92,9 @@ type snapshot = { exports : t list; conflicts : conflict list }
 module Names = Map.Make (String)
 module Name_set = Set.Make (String)
 
-(* Asked for every tool list and every Add-on call, on the domain that owns
-   the installations. The exports are grouped by name once and the host's
-   names, several hundred of them, are gone over once, instead of both lists
-   for each name. *)
+(* Asked for every tool list. The exports are grouped by name once and the
+   host's names, several hundred of them, are gone over once, instead of both
+   lists for each name. *)
 let isolate ~reserved exports =
   let by_name = List.fold_right (fun (export : t) by_name ->
     Names.update export.tool.name (fun same ->
@@ -111,6 +110,10 @@ let isolate ~reserved exports =
       | _ :: _ :: _ -> conflict Multiple_installations) by_name in
   {exports=List.filter (fun (export : t) -> not (Names.mem export.tool.name conflicts)) exports;
    conflicts=List.map snd (Names.bindings conflicts)}
+let isolate_name ~reserved ~name exports =
+  match List.filter (fun (export : t) -> String.equal export.tool.name name) exports with
+  | [ _ ] as only when not (List.exists (String.equal name) reserved) -> only
+  | [] | [ _ ] | _ :: _ :: _ -> []
 type webhook_route =
   { webhook_run : string
   ; webhook_installation : string

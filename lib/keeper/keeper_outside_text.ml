@@ -504,7 +504,7 @@ let as_asked review origin =
 let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
   let turn = review.turn in
   let base_path = turn.config.base_path and keeper_name = turn.meta.name in
-  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+  let redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
   (* A person or the judge decides on this text, so a mask may not hide what
      runs behind a secret. *)
   let redact_text = Keeper_secret_redaction.redact_approval_text redaction in

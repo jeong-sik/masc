@@ -16,6 +16,18 @@ type export_snapshot = {
     serve now. A caller that finds no export for a name reports its conflict
     or its declaring [unready] installations instead of absence. *)
 
+type serving
+(** What the visible public installations serve at one moment, and which of them
+    cannot serve. Nothing in it changes afterwards. *)
+
+val serving_now : config:Workspace.config -> access:Lane_addon_sources.access -> serving
+(** Reads the live workers on the domain that owns them. Its cost there is one
+    step per installation and not per exported tool. *)
+
+val exports_of_serving : reserved:string list -> serving -> export_snapshot
+(** {!tool_export_snapshot} of that moment. It goes over every exported tool and
+    every reserved name, and any domain can work it out. *)
+
 val tool_export_snapshot : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export_snapshot
 (** Reads initialized live workers only; does not start or recover installations.
@@ -25,7 +37,8 @@ val tool_export_snapshot : config:Workspace.config -> access:Lane_addon_sources.
     Visibility follows verified caller authority; an installation the caller
     cannot read is in no list. Public tools only: the exports and unready
     installations of MCP tool packages. Browser services are read with
-    {!Lane_addon_browser_service.browser_service_reading}. *)
+    {!Lane_addon_browser_service.browser_service_reading}. The owning domain
+    only takes {!serving_now}; the caller's domain does the rest. *)
 
 val webhook_exports : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> route:Lane_addon_tool_export.webhook_route ->

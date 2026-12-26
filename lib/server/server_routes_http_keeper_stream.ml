@@ -345,7 +345,8 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
       Eio.Switch.on_release stream_sw (fun () -> Server_sse_response.close response);
       let base_path = (Mcp_server.workspace_config state).base_path in
       let interrupt_redaction =
-        Keeper_secret_redaction.snapshot ~base_path ~keeper_name:payload.Server_keeper_chat_request.name
+        Keeper_secret_redaction.snapshot_waiting ~base_path
+          ~keeper_name:payload.Server_keeper_chat_request.name
       in
       (* The sink is registered before the submit, so every event published
          for this operation from here on reaches this stream; what came before

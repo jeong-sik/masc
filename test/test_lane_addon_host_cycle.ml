@@ -297,6 +297,46 @@ let test_submit_in_the_replacement_gap_is_not_sent_and_reaches_the_next_worker (
          fail "the reattached worker must receive the next submit");
       check int "the next pass delivers exactly one submit" 1 !calls)
 
+(* The main domain waits in [Domain.join], so an answer that needed it would
+   never come. *)
+let test_a_taken_moment_answers_on_a_domain_that_owns_nothing () =
+  let name="queue_question" in
+  let tool=Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String name;
+    "inputSchema",`Assoc ["type",`String "object"]]) |> unwrap in
+  with_installation ~manifest:(manifest ^ "[world.tools]\nexport=[\"queue_question\"]\n")
+    ~exported_tool:(tool,(fun _ -> Ok (Mcp_protocol.Mcp_types.tool_result_of_text "admitted")))
+    (fun clock config _worker _state root ->
+      let access=Lane_addon_sources.Operator_configuration in
+      let directory=Filename.concat root ".masc/config/lane-addons" in
+      let exports_now ()=(Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
+      await clock (fun () -> not (List.is_empty (exports_now ())));
+      let serving=Lane_addon_exports.serving_now ~config ~access in
+      let elsewhere ~reserved=Domain.join (Domain.spawn (fun () ->
+        Lane_addon_exports.exports_of_serving ~reserved serving)) in
+      let call ~reserved export=Lane_addon_tool_call.call_exported_tool_with_principal
+        ~principal:(Some Lane_addon_call_context.Operator) ~config ~access ~reserved ~export ~arguments:(`Assoc []) in
+      let refused label=function
+        | Error (Lane_addon_exports.Unavailable _) -> ()
+        | Error (Lane_addon_exports.Host_refusal _ | Lane_addon_exports.Outcome_unknown _) | Ok _ -> fail label in
+      let export=match (elsewhere ~reserved:[]).exports with
+        | [ export ] -> export
+        | [] | _ :: _ :: _ -> fail "the installation serves one tool" in
+      check bool "both domains make the very same export" true
+        (List.equal ( == ) (exports_now ()) [ export ]);
+      check (list string) "a name the host keeps is a conflict there as well" [ name ]
+        (List.map (fun (conflict : Lane_addon_tool_export.conflict) -> conflict.name)
+           (elsewhere ~reserved:[ name ]).conflicts);
+      (match call ~reserved:[] export with
+       | Ok _ -> ()
+       | Error _ -> fail "an export made elsewhere is called like any other");
+      refused "a name the host keeps is not called" (call ~reserved:[ name ] export);
+      write (Filename.concat directory "quiz.toml") ("enabled=false\n" ^ declaration);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
+      await clock (fun () -> List.is_empty (exports_now ()));
+      check bool "the moment keeps what served then" true
+        (List.equal ( == ) (elsewhere ~reserved:[]).exports [ export ]);
+      refused "the call asks what serves now" (call ~reserved:[] export))
+
 let test_scoped_owner_wakes_preserve_mcp_and_metadata_publication () =
   let events=ref [] and ready=ref false and other_scope=ref 0 and other_package=ref 0 and peer=ref 0 in
   let stop=ref (fun () -> ()) and mcp=ref 0 in
@@ -2736,6 +2776,8 @@ let () =
     [ ( "cycle"
       , [ test_case "a submit in the replacement gap is not sent and reaches the next worker" `Quick
             test_submit_in_the_replacement_gap_is_not_sent_and_reaches_the_next_worker
+        ; test_case "a taken moment answers on a domain that owns nothing" `Quick
+            test_a_taken_moment_answers_on_a_domain_that_owns_nothing
         ; test_case "a started worker gets its final result once" `Quick test_a_started_worker_gets_its_final_result_once
         ; test_case "an undeclared output ends and the cycle goes on" `Quick
             test_an_undeclared_output_ends_and_the_cycle_goes_on

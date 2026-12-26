@@ -13,6 +13,9 @@ val facets : facet list
 
 val facet_text : facet -> string
 
+val facet : facet Argument_shape.t
+(** One of their words. *)
+
 val by_facet : 'a Argument_shape.t -> (facet * 'a) list Argument_shape.t
 (** An object that may have such a value for each facet. *)
 

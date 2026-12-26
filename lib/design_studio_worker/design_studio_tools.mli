@@ -82,4 +82,13 @@ val to_look : ?frame:string -> string list -> string
 
 val observe : string
 val observation : unit Argument_shape.t
+
+val host_requests : string
+val further : string option Argument_shape.t
+(** The name after which the list goes on. *)
+
+val host_result : string
+val delivery : (string * Yojson.Safe.t) Argument_shape.t
+(** The name of a request, and what came of it. *)
+
 val all : S.tool list

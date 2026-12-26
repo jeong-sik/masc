@@ -849,7 +849,7 @@ let test_verification_runs_query () =
   in
   let open Yojson.Safe.Util in
   let snap =
-    exec_ok ~config ~allow_mutations:false query
+    exec_ok ~config ~reads_keeper:(Fun.const true) ~allow_mutations:false query
     |> member "data" |> member "verificationRuns"
   in
   Alcotest.(check bool) "generatedAt non-empty" true
@@ -1036,6 +1036,124 @@ let test_goal_verification_runs_query () =
   Alcotest.(check (option int)) "unavailable mirror goalCount" (Some 2)
     (skipped |> member "unavailable" |> member "mirror" |> member "goalCount"
      |> to_int_option)
+
+(* 16. What the verifier asked a tool and what the tool answered quote the
+       files it read: for a Task the producer's, for a Goal any Keeper's. *)
+let test_verifier_tool_words_go_to_their_readers () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let module Vrr = Masc.Verification_run_registry in
+  let module Gvrr = Masc.Goal_verification_run_registry in
+  let asked page = "notes/" ^ page ^ ".md" in
+  let answered page = "the page says " ^ page in
+  let read page : Vrr.tool_observation =
+    {
+      tool_name = "tool_read_file";
+      input = `Assoc [ ("path", `String (asked page)) ];
+      disposition = Tool_result.Completed ();
+      output_excerpt = answered page;
+      output_truncated = false;
+      duration_ms = 12.5;
+      finished_at = 1700000010.0;
+    }
+  in
+  let task_page = "heron-at-four" in
+  let goal_page = "osprey-at-nine" in
+  let producer = "keeper-heron" in
+  Vrr.register_running (Vrr.global ()) ~verification_id:"gql-vr-words"
+    ~task_id:"task-words" ~producer ~authority_kind:Vrr.System_llm_agent_kind
+    ~authority_actor:"verifier-1" ~started_at:1700000001.0;
+  Vrr.mark_completed (Vrr.global ()) ~verification_id:"gql-vr-words"
+    ~outcome:(Vrr.Approved { reason = "" }) ~tools:[ read task_page ]
+    ~elapsed_s:1.0 ();
+  Gvrr.register_running (Gvrr.global ()) ~run_id:"gql-gvr-words"
+    ~goal_id:"goal-words" ~request_id:"req-words"
+    ~criterion:
+      (Goal_store.Criterion
+         {
+           revision = "rev-words";
+           title = "Read the page";
+           measure =
+             Goal_measure.done_when
+               ~condition:(ok_or_fail "cond" (Goal_measure.make_label "It reads"));
+           procedure = "Open the page";
+         })
+    ~review_kind:Gvrr.Proof ~authority_actor:"goal-verifier"
+    ~started_at:1700000100.0;
+  Gvrr.mark_completed (Gvrr.global ()) ~run_id:"gql-gvr-words"
+    ~outcome:Gvrr.Committed
+    ~evaluated_verdict:(Some (Gvrr.Approved { reason = "" }))
+    ~tools:[ read goal_page ] ~elapsed_s:1.0 ();
+  let query =
+    {|{
+        verificationRuns {
+          ... on VerificationRunsSnapshot {
+            runs {
+              verificationId
+              state {
+                ... on VerificationRunCompleted {
+                  tools { toolName inputJson disposition outputExcerpt }
+                }
+              }
+            }
+          }
+        }
+        goalVerificationRuns {
+          rows {
+            ... on GoalVerificationReviewRun {
+              runId
+              state {
+                ... on GoalVerificationRunCompleted {
+                  tools { toolName inputJson disposition outputExcerpt }
+                }
+              }
+            }
+          }
+        }
+      }|}
+  in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let read_as caller reads_keeper =
+    exec_ok ~config ~caller ~reads_keeper ~allow_mutations:false query
+  in
+  List.iter
+    (fun (reader, caller, reads_keeper, of_task, of_goal) ->
+      let answer = Yojson.Safe.to_string (read_as caller reads_keeper) in
+      let shown page =
+        List.map
+          (String_util.contains_substring answer)
+          [ asked page; answered page ]
+      in
+      Alcotest.(check (list bool)) (reader ^ ", the Task's run")
+        [ of_task; of_task ] (shown task_page);
+      Alcotest.(check (list bool)) (reader ^ ", the Goal's run")
+        [ of_goal; of_goal ] (shown goal_page))
+    [ ("a Member who may not read the producer", worker, Fun.const false, false, false)
+    ; ("a Member who may read the producer", worker, String.equal producer, true, false)
+    ; ("a Member who may read every Keeper", worker, Fun.const true, true, false)
+    ; ("an Admin who may not read the producer", admin, Fun.const false, false, true)
+    ];
+  let open Yojson.Safe.Util in
+  let data = read_as worker (Fun.const false) |> member "data" in
+  let row_named key id rows =
+    List.find (fun row -> row |> member key |> to_string_option = Some id) rows
+  in
+  List.iter
+    (fun (run, state) ->
+      let call = state |> member "tools" |> to_list |> List.hd in
+      Alcotest.(check (list (option string)))
+        (run ^ " still shows that the verifier made the call")
+        [ Some "tool_read_file"; Some "COMPLETED"; None; None ]
+        (List.map
+           (fun field -> call |> member field |> to_string_option)
+           [ "toolName"; "disposition"; "inputJson"; "outputExcerpt" ]))
+    [ ( "the Task's run"
+      , data |> member "verificationRuns" |> member "runs" |> to_list
+        |> row_named "verificationId" "gql-vr-words" |> member "state" )
+    ; ( "the Goal's run"
+      , data |> member "goalVerificationRuns" |> member "rows" |> to_list
+        |> row_named "runId" "gql-gvr-words" |> member "state" )
+    ]
 
 let test_verification_summary_query () =
   let open Yojson.Safe.Util in
@@ -1376,6 +1494,8 @@ let suites =
             `Quick test_verification_runs_query
       ; test_case "goal review runs, evaluated verdict enums, and scan_skipped"
             `Quick test_goal_verification_runs_query
+      ; test_case "a verifier's tool calls quote a Keeper only to who may read it"
+            `Quick test_verifier_tool_words_go_to_their_readers
       ] )
   ; ( "verificationSummary"
     , [ test_case "counts the request store, refuses a Player"

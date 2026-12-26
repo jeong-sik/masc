@@ -378,20 +378,31 @@ let entity_graph : entity_graph_types =
             ; Schema.field "state"
                 ~typ:(Schema.non_null Graphql_verification_runs.goal_verification_run_state_typ)
                 ~args:Arg.[]
-                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
+                ~resolve:(fun info (r : Goal_verification_run_registry.run) ->
                   match r.status with
                   | Goal_verification_run_registry.Running ->
                       Graphql_verification_runs.gvr_state_as_running ()
                   | Goal_verification_run_registry.Completed
                       { outcome; evaluated_verdict; evaluator_runtime;
                         elapsed_s; tools } ->
+                      let live = Graphql_request_context.require_live info.ctx in
+                      (* The verifier of a Goal may read the folder of every
+                         Keeper, so its calls belong to no one Keeper.
+                         [laneRun] asks [CanAdmin] for the same calls. *)
+                      let words_readable =
+                        Result.is_ok
+                          (Auth_gate.holds live.Graphql_request_context.caller
+                             Masc_domain.CanAdmin)
+                      in
                       Graphql_verification_runs.gvr_state_as_completed
                         {
                           Graphql_verification_runs.gvr_outcome = outcome;
                           gvr_evaluated_verdict = evaluated_verdict;
                           gvr_evaluator_runtime = evaluator_runtime;
                           gvr_elapsed_seconds = elapsed_s;
-                          gvr_tools = tools;
+                          gvr_tools =
+                            Graphql_verification_runs.tool_calls ~words_readable
+                              tools;
                         })
             ; Schema.io_field "goal"
                 ~typ:self.eg_goal.Graphql_nodes.typ
@@ -979,17 +990,25 @@ let entity_graph : entity_graph_types =
             ; Schema.field "state"
                 ~typ:(Schema.non_null Graphql_verification_runs.verification_run_state_typ)
                 ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                ~resolve:(fun info (r : Verification_run_registry.run) ->
                   match r.status with
                   | Verification_run_registry.Running -> Graphql_verification_runs.vr_state_as_running ()
                   | Verification_run_registry.Completed
                       { outcome; evaluator_runtime; elapsed_s; tools } ->
+                      let live = Graphql_request_context.require_live info.ctx in
+                      (* The verifier of a Task reads the files of the Keeper
+                         that did the work. *)
+                      let words_readable =
+                        live.Graphql_request_context.sources.reads_keeper r.producer
+                      in
                       Graphql_verification_runs.vr_state_as_completed
                         {
                           Graphql_verification_runs.vr_outcome = outcome;
                           vr_evaluator_runtime = evaluator_runtime;
                           vr_elapsed_seconds = elapsed_s;
-                          vr_tools = tools;
+                          vr_tools =
+                            Graphql_verification_runs.tool_calls ~words_readable
+                              tools;
                         })
             ; Schema.io_field "task"
                 ~typ:self.eg_task.Graphql_nodes.typ

@@ -485,7 +485,7 @@ let test_wire_work () =
       ; mk_candle_ev ~seq:3 ~at_unix:3.0 ~kind:"GRANTED" ~keeper:{|"k1"|}
           ~amount_milli:{|"500"|} ~reason:{|"bonus"|} ()
       ; mk_candle_ev ~seq:4 ~at_unix:4.0 ~kind:"GIFTED" ~from_keeper:{|"k1"|}
-          ~to_keeper:{|"k2"|} ~amount_milli:{|"50"|} ~reason:{|"thanks"|} ()
+          ~to_keeper:{|"k2"|} ~amount_milli:{|"50"|} ()
       ; mk_candle_ev ~seq:5 ~at_unix:5.0 ~kind:"GIFTED_ITEM"
           ~from_keeper:{|"k1"|} ~to_keeper:{|"k2"|} ~item:{|"hat"|} ()
       ; mk_candle_ev ~seq:6 ~at_unix:6.0 ~kind:"EQUIPPED" ~keeper:{|"k2"|}

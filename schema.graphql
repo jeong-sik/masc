@@ -5882,7 +5882,7 @@ type PatchbayCheckRun {
   keeper: String!
   task: String!
   runner: String!
-  artifacts: [String!]!
+  artifacts: [String!]
   startedAt: Float!
   timeoutSec: Int!
   status: PatchbayCheckRunStatus!
@@ -5898,7 +5898,7 @@ type PatchbayCheckRunEnded {
   ending: PatchbayCheckRunEnding!
   failedSteps: [String!]!
   progress: PatchbayCheckRunProgress
-  sentence: String!
+  sentence: String
 }
 
 enum PatchbayCheckRunEnding {
@@ -9615,9 +9615,9 @@ enum VerificationToolDisposition {
 
 type VerificationToolObservation {
   toolName: String!
-  inputJson: String!
+  inputJson: String
   disposition: VerificationToolDisposition!
-  outputExcerpt: String!
+  outputExcerpt: String
   outputTruncated: Boolean!
   durationMs: Float!
   finishedAt: Float!

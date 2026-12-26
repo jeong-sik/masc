@@ -33,7 +33,6 @@ type candle_event_kind =
       from_keeper : string;
       to_keeper : string;
       amount_milli : int;
-      reason : string;
     }
   | Candle_gifted_item of {
       from_keeper : string;
@@ -291,10 +290,7 @@ let decode_candle_event_graphql (ev : Candle_ledger_graphql_t.candle_event) =
           candle_require_opt_nonneg_decimal_int ~field:"recentEvents[].amountMilli"
             ev.ev_amount_milli
         in
-        let* reason =
-          candle_require_opt_string ~field:"recentEvents[].reason" ev.ev_reason
-        in
-        Ok (Candle_gifted { from_keeper; to_keeper; amount_milli; reason })
+        Ok (Candle_gifted { from_keeper; to_keeper; amount_milli })
     | Candle_ledger_graphql_t.Ev_gifted_item ->
         let* from_keeper =
           candle_require_opt_nonblank ~field:"recentEvents[].fromKeeper"

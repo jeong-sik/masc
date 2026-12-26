@@ -149,6 +149,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
           ( live.Graphql_request_context.workspace_config,
             (lane_reader_of_live live).Lane_addon_visibility.access ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayCablePassages"))
+    ~reads_keeper:(fun ctx ->
+      (Graphql_request_context.require_live ctx).Graphql_request_context.sources.reads_keeper)
 
 (* Each asked name is judged by the caller's per-Keeper read right, as
    [visible_keeper_tool_approval_modes] judges its rows. *)
@@ -420,7 +422,11 @@ let candle_query_fields =
   Graphql_candle.make_fields ~authorize:(fun ctx ~parent ~field ->
     match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
-    | Ok live -> Ok live.Graphql_request_context.candle_request)
+    | Ok live ->
+        Ok
+          { Graphql_candle.request = live.Graphql_request_context.candle_request
+          ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+          })
 
 let runtime_tools_usage_query_fields =
   Graphql_runtime_tools_usage.make_fields

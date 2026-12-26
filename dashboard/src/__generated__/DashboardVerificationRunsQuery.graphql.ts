@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<254fb86adcd6cb4255fb0a1cae0b862f>>
+ * @generated SignedSource<<c78805a49ce5b050b7a63e55f78a09bd>>
  * @relayHash 6ef217a958b8fc651646a60bc44e8293
  * @lightSyntaxTransform
  */
@@ -70,8 +70,8 @@ export type DashboardVerificationRunsQuery$data = {
           readonly disposition: VerificationToolDisposition;
           readonly durationMs: number;
           readonly finishedAt: number;
-          readonly inputJson: string;
-          readonly outputExcerpt: string;
+          readonly inputJson: string | null | undefined;
+          readonly outputExcerpt: string | null | undefined;
           readonly outputTruncated: boolean;
           readonly toolName: string;
         }>;

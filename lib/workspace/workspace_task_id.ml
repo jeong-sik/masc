@@ -254,46 +254,6 @@ let drop_archive_tasks config ~ids =
         |> Result.map_error (fun detail ->
              Printf.sprintf "tasks-archive.json could not be written: %s" detail))
 
-type cached_event_max_id = {
-  st_dev : int;
-  st_ino : int;
-  st_size : int;
-  st_mtime : float;
-  st_ctime : float;
-  ended_with_newline : bool;
-  prefix_digest : Digest.t;
-  max_task_id : int;
-  mutable last_access_tick : int;
-}
-
-let max_cached_event_id_files = 256
-let event_max_id_cache : (string, cached_event_max_id) Hashtbl.t =
-  Hashtbl.create 64
-let event_max_id_cache_mutex = Mutex.create ()
-let event_max_id_cache_tick = ref 0
-
-let with_event_max_id_cache_lock f =
-  Mutex.lock event_max_id_cache_mutex;
-  Fun.protect ~finally:(fun () -> Mutex.unlock event_max_id_cache_mutex) f
-
-let touch_event_max_id_tick () =
-  incr event_max_id_cache_tick;
-  !event_max_id_cache_tick
-
-let evict_oldest_event_max_id_locked () =
-  let oldest_key = ref None in
-  let oldest_tick = ref max_int in
-  Hashtbl.iter
-    (fun key (entry : cached_event_max_id) ->
-       if entry.last_access_tick < !oldest_tick then begin
-         oldest_tick := entry.last_access_tick;
-         oldest_key := Some key
-       end)
-    event_max_id_cache;
-  match !oldest_key with
-  | Some key -> Hashtbl.remove event_max_id_cache key
-  | None -> ()
-
 exception Task_number_out_of_range
 
 let observe_id acc id =
@@ -302,167 +262,42 @@ let observe_id acc id =
   | Unnumbered -> acc
   | Out_of_range -> raise Task_number_out_of_range
 
-let max_task_id_of_event_json acc (json : Yojson.Safe.t) =
-  match json with
+let highest_in_event acc (row : Yojson.Safe.t) =
+  match row with
   | `Assoc fields ->
     List.fold_left (fun acc -> function
       | ("task" | "task_id"), `String id -> observe_id acc id
       | _ -> acc) acc fields
   | _ -> acc
 
-let scan_max_task_id_range content ~start_pos ~end_pos ~init =
-  let rec loop line_start acc =
-    if line_start >= end_pos then acc
-    else
-      let line_end =
-        match String.index_from_opt content line_start '\n' with
-        | Some idx when idx < end_pos -> idx
-        | _ -> end_pos
-      in
-      let line_len = line_end - line_start in
-      let acc =
-        if line_len <= 0 then acc
-        else
-          let line = String.sub content line_start line_len in
-          match Yojson.Safe.from_string line with
-          | json -> max_task_id_of_event_json acc json
-          | exception Yojson.Json_error _ -> acc
-      in
-      loop (line_end + 1) acc
+let highest_by_day_file : int File_version_cache.Strict.t =
+  File_version_cache.Strict.create ()
+
+let highest_in_day_file path =
+  File_version_cache.Strict.load_regular highest_by_day_file path ~decode:(fun () ->
+    let highest = ref 0 in
+    Dated_jsonl.find_latest_entry_in_file_result path (function
+      | Dated_jsonl.Parsed row -> highest := highest_in_event !highest row; None
+      | Dated_jsonl.Malformed_json _ -> None)
+    |> Result.map (fun (_ : unit option) -> !highest))
+
+let highest_in_ledger config =
+  let open Result.Syntax in
+  let rec over highest_in acc = function
+    | [] -> Ok acc
+    | path :: rest ->
+      let* highest = highest_in path in
+      over highest_in (max acc highest) rest
   in
-  loop start_pos init
-
-let same_event_file_stat (entry : cached_event_max_id) (st : Unix.stats) =
-  entry.st_dev = st.st_dev
-  && entry.st_ino = st.st_ino
-  && entry.st_size = st.st_size
-  && Float.equal entry.st_mtime st.st_mtime
-  && Float.equal entry.st_ctime st.st_ctime
-
-let load_event_file_max_task_id ~verify_content (st : Unix.stats) path =
-  if st.st_kind = Unix.S_REG && st.st_perm land 0o444 = 0 then
-    raise (Unix.Unix_error (Unix.EACCES, "open", path));
-  Unix.access path [ Unix.R_OK ];
-  if st.st_kind <> Unix.S_REG then
-    let content = Fs_compat.load_file path in
-    scan_max_task_id_range content ~start_pos:0 ~end_pos:(String.length content) ~init:0
-  else
-    let check_cached () =
-      with_event_max_id_cache_lock (fun () ->
-        match Hashtbl.find_opt event_max_id_cache path with
-        | Some entry ->
-          entry.last_access_tick <- touch_event_max_id_tick ();
-          Some entry
-        | None -> None)
-    in
-    let should_verify = verify_content && st.st_size <= 262_144 in
-    match check_cached () with
-    | Some entry when not should_verify && same_event_file_stat entry st ->
-      entry.max_task_id
-    | _ ->
-      let content = Fs_compat.load_file path in
-      let cached_opt = check_cached () in
-      let len = String.length content in
-      let full_digest = Digest.string content in
-      let max_task_id, was_exact_digest_hit =
-        match cached_opt with
-        | Some entry
-          when entry.st_dev = st.st_dev
-               && entry.st_ino = st.st_ino
-               && entry.st_size = len
-               && Digest.equal full_digest entry.prefix_digest ->
-          entry.max_task_id, true
-        | Some entry
-          when entry.st_dev = st.st_dev
-               && entry.st_ino = st.st_ino
-               && len > entry.st_size
-               && entry.ended_with_newline
-               && Digest.equal
-                    (Digest.substring content 0 entry.st_size)
-                    entry.prefix_digest ->
-          scan_max_task_id_range content ~start_pos:entry.st_size ~end_pos:len
-            ~init:entry.max_task_id,
-          false
-        | _ ->
-          scan_max_task_id_range content ~start_pos:0 ~end_pos:len ~init:0,
-          false
-      in
-      let stat_unchanged =
-        match cached_opt with
-        | Some entry -> same_event_file_stat entry st
-        | None -> false
-      in
-      if not (was_exact_digest_hit && stat_unchanged) then
-        (match Unix.stat path with
-         | st_after
-           when st_after.st_kind = Unix.S_REG
-                && st_after.st_dev = st.st_dev
-                && st_after.st_ino = st.st_ino
-                && st_after.st_size = len
-                && Float.equal st_after.st_mtime st.st_mtime
-                && Float.equal st_after.st_ctime st.st_ctime ->
-           let ended_with_newline =
-             len > 0 && Char.equal content.[len - 1] '\n'
-           in
-           with_event_max_id_cache_lock (fun () ->
-             while Hashtbl.length event_max_id_cache >= max_cached_event_id_files
-                   && not (Hashtbl.mem event_max_id_cache path)
-             do
-               evict_oldest_event_max_id_locked ()
-             done;
-             let tick = touch_event_max_id_tick () in
-             Hashtbl.replace event_max_id_cache path
-               {
-                 st_dev = st.st_dev;
-                 st_ino = st.st_ino;
-                 st_size = len;
-                 st_mtime = st.st_mtime;
-                 st_ctime = st.st_ctime;
-                 ended_with_newline;
-                 prefix_digest = full_digest;
-                 max_task_id;
-                 last_access_tick = tick;
-               })
-         | _ | exception Unix.Unix_error _ -> ());
-      max_task_id
-
-let event_history_max_task_id config =
-  let events_dir = Filename.concat (masc_dir config) "events" in
-  match Unix.stat events_dir with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> 0
-  | _ ->
-    let month_dirs =
-      Sys.readdir events_dir
-      |> Array.to_list
-      |> List.sort (fun a b -> Dated_jsonl.Layout.compare_month_entries b a)
-    in
-    let is_first_file = ref true in
-    let max_id = ref 0 in
-    let visit_file path =
-      let st = Unix.stat path in
-      if st.st_kind <> Unix.S_DIR then begin
-        let is_day_file =
-          Option.is_some
-            (Dated_jsonl.Layout.day_file_parts (Filename.basename path))
-        in
-        let verify_content = !is_first_file in
-        if is_day_file then is_first_file := false;
-        let file_max = load_event_file_max_task_id ~verify_content st path in
-        if file_max > !max_id then max_id := file_max
-      end
-    in
-    List.iter
-      (fun month ->
-         let month_path = Filename.concat events_dir month in
-         let st = Unix.stat month_path in
-         if st.st_kind = Unix.S_DIR then
-           Sys.readdir month_path
-           |> Array.to_list
-           |> List.sort (fun a b -> Dated_jsonl.Layout.compare_day_files b a)
-           |> List.iter (fun file -> visit_file (Filename.concat month_path file))
-         else visit_file month_path)
-      month_dirs;
-    !max_id
+  let highest_in_month month =
+    Result.bind (Dated_jsonl.day_file_paths_newest_first_result month)
+      (over highest_in_day_file 0)
+  in
+  let* months =
+    Dated_jsonl.month_dir_paths_newest_first_result
+      (Dated_jsonl.open_store (task_ledger config))
+  in
+  over highest_in_month 0 months
 
 let allocate_reserved config (backlog : backlog) ~count highest_link =
   let open Result.Syntax in
@@ -496,7 +331,9 @@ let allocate_reserved config (backlog : backlog) ~count highest_link =
     let highest = List.fold_left observe_rejection highest backlog.delivered_completion_rejections in
     (* History outlives a restored backlog. Check the last number before
        adding even one, so a batch cannot cross the signed integer limit. *)
-    let highest = max highest (event_history_max_task_id config) in
+    let* highest_recorded =
+      highest_in_ledger config |> Result.map_error Dated_jsonl.read_error_to_string in
+    let highest = max highest highest_recorded in
     match Laws.allocation_start max_int highest count with
     | None -> Error "Task number range exhausted"
     | Some first -> Ok first

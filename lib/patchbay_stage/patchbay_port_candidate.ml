@@ -10,14 +10,11 @@ type cable_place =
       (** A cable is drawn between the card and this module, the one at the
           cable's other end. *)
 
-(* A Keeper's connector path: its connector messages to its own connector turn, and the
-   turn's answers to its own guests (RFC
-   connector-requests-and-human-approval §3.1, §3.2). So a guest
-   jack is offered only on a cable from a Keeper card back to the same card.
-   Both inputs are operator ports here ([is_operator_port]), so a patch the
-   caller cannot give operator authority is offered none of the four jacks.
-   A connector path opens no turn that a splice could pass on. Which of the four
-   a cable pairs is judged when the patch is saved. *)
+(* A Keeper's request and reply cables both return to the same Keeper.
+   Offer connector jacks only between a Keeper card and itself.
+   The dock uses [Patchbay_drop_board.can_use_operator_ports] because
+   it does not know who owns each card. Saving checks the actual pair
+   of ports and the patch's authority for that Keeper. *)
 let offers_connector_path ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
     (keeper_card : FC.module_addr) =
   match place with

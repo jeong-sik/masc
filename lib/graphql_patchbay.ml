@@ -938,8 +938,7 @@ let make_fields (type ctx)
               List.map Outside_text_vocabulary.effect_name r.rule_ask)
         ]
   in
-  (* A walk the patch declares. What its runs did is not read here yet (RFC
-     a-patch-cable-runs-a-named-keeper-walk §6 layer 4). *)
+  (* The walk declaration. The walk store holds the results of its runs. *)
   let walk_typ =
     Schema.obj "PatchbayWalk"
       ~fields:

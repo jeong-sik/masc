@@ -143,9 +143,9 @@ let group_members_now ~(config : Workspace_utils.config) ~config_root =
     | Some ((_ : Patchbay_first_class.slug), names) -> names
     | None -> []
 
-(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10). The authorization records decide it, as for a running turn of that
-   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
+(* A walk borrows an operator Keeper. The authorization records decide
+   eligibility as for a running turn. A missing record, a person's Keeper
+   or an unreadable zone cannot establish operator authority. *)
 let is_operator_keeper keeper_name =
   match Keeper_access.caller_of_keeper_turn keeper_name with
   | Keeper_access.Operator_keeper_turn -> true

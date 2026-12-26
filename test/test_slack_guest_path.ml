@@ -1,6 +1,5 @@
-(* The way in for a Slack guest's message and the way out for the answer (RFC
-   connector-requests-and-human-approval §3.3, §3.5). The messages
-   go through a Keeper's real chat queue and the server's own turn runner, on
+(* The way in for a Slack guest's message and the way out for the answer.
+   Messages go through a Keeper's real chat queue and the server's turn runner, on
    a real zone with a verified app, a registered owner and a guest invited by
    code. A turn opens only where an enabled patch carries the message. A
    stand-in drives the reviewer's model. Transport callbacks catch the host's

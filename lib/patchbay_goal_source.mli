@@ -1,5 +1,4 @@
-(** The Goal ledger as the patchbay reads it
-    ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.3).
+(** The Goal ledger as the patchbay reads it.
 
     {!read} takes one step through [goal_events.jsonl] from a cursor: the
     next complete row, or the end. A step reads the line before its cursor
@@ -10,8 +9,7 @@
 
 (** {1 The cursor} *)
 
-(** How far the Goal ledger producer has read [goal_events.jsonl]
-    ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.3).
+(** How far the Goal ledger producer has read [goal_events.jsonl].
 
     A cursor stands after a complete line and holds that line's sha256, so
     the next read can tell the file it left from a file that was cut,

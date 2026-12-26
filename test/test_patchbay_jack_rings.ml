@@ -1,6 +1,4 @@
-(** Whether an out jack can ring ([Patchbay_jack_rings.can_ring]), port by
-    port ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md]
-    §7.2).
+(** Checks [Patchbay_jack_rings.can_ring] for each output port.
 
     Every port has rows, and the match that lists them has no wildcard: a new
     port does not compile until it says what its jacks answer. The rows are

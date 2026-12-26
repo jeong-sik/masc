@@ -337,8 +337,8 @@ let fall_through ?(setup = fun (_ : F.t) -> ()) ?held ~account ~absent ~present 
   check string (label ^ ", granted") present (run ~granted:true)
 ;;
 
-(* RFC connector-requests-and-human-approval §3.2. Only an account no link names
-   and a linked person the Keeper refuses become guests. A held unlink, a
+(* Only an unlinked account and a linked person whom the Keeper
+   refuses can fall through to guest access. A held unlink, a
    disabled person, a held revocation of the person and a person without the
    turn permission stay refused though a grant names them; a person the
    Keeper answers stays theirs. *)
@@ -612,8 +612,8 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
 ;;
 
 (* A person Keeper's guest opens a turn of that Keeper, which asks for its
-   accounts as the owner's guest; a grant revoked while the message waits
-   opens none (RFC connector-requests-and-human-approval §3.4). *)
+   accounts as the owner's guest. Revoking the grant while the message
+   waits stops the turn. *)
 let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
@@ -632,9 +632,8 @@ let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
       (turn_owner ~route:initial person_keeper))
 ;;
 
-(* An Operator Keeper reads its writer too (RFC
-   connector-requests-and-human-approval §3.4): a writer it allows
-   and its guest run its turn, and a writer it refuses starts none. A turn
+(* An operator Keeper admits both an allowed writer and a guest.
+   A refused writer cannot start a turn. A turn
    with no chat route runs as before. *)
 let an_operator_keeper_s_turn_reads_its_writer () =
   with_installation (fun t ->
@@ -661,9 +660,8 @@ let an_operator_keeper_s_turn_reads_its_writer () =
    and route agree ({!Keeper_chat_operation_batch}). A guest's two replies
    in one thread are one turn, each judged a guest's at the turn start; the
    owner's reply between them and the guest's after it are turns of their
-   own (RFC connector-requests-and-human-approval §3.4). A guest's
-   message shows its turn as the owner's does: ⏳ while it runs, then ✅,
-   or ❌ when its answer could not be posted (§6 tests 1 and 8). *)
+   own. Both see the same progress on their message. The ⏳ while a turn
+   runs becomes ✅ on success or ❌ if the answer could not be posted. *)
 let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
@@ -2118,11 +2116,9 @@ let an_approved_question_names_who_asked_it () =
       (asked_for ~principal:running ~route:console_route (Error "closed")))
 ;;
 
-(* An official-client resume works for the principal of the turn it
-   continues, judged again. A link removed in between refuses the turn on
-   an Operator Keeper (RFC connector-requests-and-human-approval
-   §3.4); a writer who is now its guest resumes it for nobody. Without that
-   turn's speaker it works for nobody. *)
+(* An official-client resume rechecks the original speaker on an operator
+   Keeper. Without that speaker the principal is Nobody. Unlinking the
+   speaker before the resume prevents the turn from starting. *)
 let a_resume_works_for_the_turn_it_continues () =
   with_installation (fun t ->
     let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in

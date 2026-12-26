@@ -1,6 +1,5 @@
 (** How one patch walk's model run ended, as {!Patch_walk_laws.walk_end}
-    reads it, and a review's as {!Patch_walk_laws.review_end} does (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.4, §3.7). *)
+    reads it, and a review's as {!Patch_walk_laws.review_end} does. *)
 
 val answer : Keeper_turn_driver.named_run_result -> string option
 (** The run's answer: [Some text] when the run finished its request, the

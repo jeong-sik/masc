@@ -344,8 +344,7 @@ let only_a_person_the_keeper_answers_opens_a_turn () =
   check (option string) "no name on disk" None (rig.remembered "U0STRANGER")
 ;;
 
-(* A guest calls the Keeper by writing to it; an emoji opens no guest turn
-   (RFC connector-requests-and-human-approval §3.1). *)
+(* A guest can open a turn with a message. A reaction cannot open one. *)
 let a_guest_s_reaction_is_not_taken () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject in

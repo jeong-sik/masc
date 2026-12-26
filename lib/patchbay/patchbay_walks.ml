@@ -10,8 +10,7 @@ type walk = {
   instructions : string;
 }
 
-(* The walk store writes the same names, so both read them through one
-   codec (RFC a-patch-cable-runs-a-named-keeper-walk §3.2). *)
+(* The walk store and the patch reader share the codec in [Patch_walk_names]. *)
 let walk_tool_name = Patch_walk_names.walk_tool_name
 let walk_tool_of_name = Patch_walk_names.walk_tool_of_name
 

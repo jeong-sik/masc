@@ -185,6 +185,24 @@ type carrier =
 
 val carrier : t -> carrier
 
+val create_ssh_connections :
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  cwd:Eio.Fs.dir_ty Eio.Path.t ->
+  on_change:(Keeper_ssh_connection.change -> unit) ->
+  openssh ->
+  Keeper_ssh_connection.t
+(** The connections to an OpenSSH endpoint that several commands share, with
+    the options and the login of {!carrier}. An endpoint gets the time to
+    answer that its preflight gives it. *)
+
+val sessions_on_one_connection : Exec_ssh_endpoint.t -> int
+(** How many SSH sessions an endpoint has to take at once on a connection that
+    carries everything sent to it: [max_concurrent_sessions] requests, the
+    [--probe] of a preflight, which takes no slot and of which one runs at a
+    time, and the connection's own. sshd refuses the ones above its
+    [MaxSessions]. *)
+
 val ready_line : string
 (** The line an {!Ssh_client} request prints on stdout before the shim reads. *)
 

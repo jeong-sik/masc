@@ -9,6 +9,8 @@ val route_access_of_stream_id : Subscriptions.stream_id -> Rbac.route_access
 
 val route_access_of_ask_modal : Model.ask_modal -> Rbac.route_access
 
+val route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
+
 val fast_approval_target : Model.t -> Attention.entry option * Rbac.route_access
 (** The selected approval and the permission its fast action requires. *)
 

@@ -971,6 +971,31 @@ let test_personal_keeper_create_retry () =
   let other_session = Update_session.purge_disallowed_state ~session:Rbac.service_worker retry in
   Alcotest.(check bool) "a service cannot inherit a person's draft" true
     (Option.is_none other_session.inline_modal);
+  let rechecked, _ =
+    Update_session.apply_auth_session_transition ~now:t1 ~next_session:Rbac.worker_session retry
+  in
+  Alcotest.(check bool) "checking the same session preserves the request" true
+    (rechecked.inline_modal = retry.inline_modal);
+  let other_worker =
+    Rbac.Signed_in
+      { principal = { kind = Rbac.Human; id = "another-worker" };
+        role = Rbac.Worker; binding = { kind = Rbac.Session; id = "other-session" };
+        auth_methods = Rbac.default_auth_methods }
+  in
+  let changed, _ =
+    Update_session.apply_auth_session_transition ~now:t1 ~next_session:other_worker retry
+  in
+  Alcotest.(check bool) "a different worker cannot inherit the draft" true
+    (Option.is_none changed.inline_modal && Option.is_none changed.nav.overlay);
+  let provider, _ =
+    Nav_forms.open_inline_modal (Model.initial ~auth_session:Rbac.worker_session ())
+      Nav.Ma_provider_key_add_form
+  in
+  let changed_provider, _ =
+    Update_session.apply_auth_session_transition ~now:t1 ~next_session:other_worker provider
+  in
+  Alcotest.(check bool) "the same boundary applies to personal provider credentials" true
+    (Option.is_some provider.inline_modal && Option.is_none changed_provider.inline_modal);
   let mismatch =
     Msg.Workspace_mismatch
       { expected_instance = Some "first"; observed_instance = Some "second";

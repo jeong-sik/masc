@@ -310,6 +310,28 @@ let clear_auth_gate_overlay = function
   | None -> None
 
 let purge_session_scoped_state (m : Model.t) : Model.t =
+  (* The next person can have the same permissions. Clearing the account
+     lists alone would leave the previous person's draft ready to send. *)
+  let m =
+    match m.inline_modal with
+    | None -> m
+    | Some modal ->
+        let access = Rbac_policy.route_access_of_inline_action modal.kind in
+        if Rbac.equal_route_access access Rbac.Manage_own_keeper
+           || Rbac.equal_route_access access Rbac.Manage_own_provider
+        then
+          let pending = Some (Nav.Inline_action modal.kind) in
+          let matches = Option.equal Nav.equal_overlay pending in
+          let nav =
+            if matches m.nav.overlay then
+              { m.nav with overlay = None; return_overlay = None; modal_edit_cursor = 0 }
+            else if matches m.nav.return_overlay then
+              { m.nav with return_overlay = None; modal_edit_cursor = 0 }
+            else m.nav
+          in
+          { m with nav; inline_modal = None }
+        else m
+  in
   let fleet =
     {
       Fleet_state.empty with

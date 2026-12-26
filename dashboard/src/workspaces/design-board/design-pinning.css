@@ -1,7 +1,7 @@
 /* Words at places of the drafts: a glass-headed pin for each, with its paper tag. */
 
 /* Words of the person's own have a pin of milk glass. */
-:is(.db-pin, .db-tag) {
+:is(.db-pin, .db-ready-word) {
   --db-glass: #e9e4dc;
 }
 
@@ -51,7 +51,7 @@
   filter: drop-shadow(1px 1px 1px rgb(0 0 0 / 0.5));
 }
 
-:is(.db-pin, .db-tag) > i {
+:is(.db-pin, .db-ready-word) > i {
   flex: none;
   width: 16px;
   height: 16px;
@@ -165,7 +165,7 @@
   gap: var(--sp-2);
 }
 
-.db-tag {
+.db-ready-word {
   display: inline-flex;
   flex: 1 1 auto;
   gap: 8px;
@@ -185,12 +185,12 @@
   transition: transform var(--t-fast) var(--ease-out);
 }
 
-.db-tag:active {
+.db-ready-word:active {
   transform: translateY(2px);
 }
 
 @media (hover: hover) {
-  .db-tag:hover {
+  .db-ready-word:hover {
     background: #ffffff;
     transform: translateY(-2px);
   }
@@ -221,7 +221,7 @@
 }
 
 @container db-room (width >= 720px) {
-  .db-tag {
+  .db-ready-word {
     flex: 0 1 auto;
     padding-inline: var(--sp-4);
   }

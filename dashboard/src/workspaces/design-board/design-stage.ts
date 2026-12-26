@@ -66,7 +66,7 @@ function Pane({ shelf, sheet: { draft, name, shot }, place, stand, pinning, chil
               shelf=${shelf} shot=${shot} name=${name}
               onTouch=${({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
                 const at = placeOn(shot, currentTarget.getBoundingClientRect(), clientX, clientY)
-                pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
+                if (at !== null) pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
               }}
             />
             <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
@@ -106,7 +106,8 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: Sheet; pinnin
     const box = stand.stage.current?.querySelector(`[data-draft="${draft}"] .db-page`)?.getBoundingClientRect()
     if (view === undefined || box === undefined) return
     const top = (Math.max(view.top, box.top) + Math.min(view.bottom, box.bottom)) / 2
-    pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...placeOn(shot, box, (box.left + box.right) / 2, top) } })
+    const at = placeOn(shot, box, (box.left + box.right) / 2, top)
+    if (at !== null) pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
   }
   return html`
     <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>

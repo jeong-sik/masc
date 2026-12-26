@@ -1,5 +1,6 @@
 /** The words that people leave at places of the drafts. Each goes to the studio as soon as it is left. Until the studio is
- *  known to have it, this browser keeps it. */
+ *  known to have it, this browser keeps it for that person alone (`Board.marksScope`): it is sent once more by itself, and
+ *  must not go out as the word of whoever signs in next. */
 
 import { signal, type Signal } from '@preact/signals-react'
 import { readPersistedValue } from '../../lib/persisted-ui-signal'
@@ -30,7 +31,6 @@ const WordShape: WireSchema<Word> = Schema.Struct({
   draft: Schema.Int, frame: Schema.String, x: Schema.Int, y: Schema.Int, say: Schema.String,
 })
 const readWord = Schema.decodeUnknownSync(WordShape)
-const readWords = Schema.decodeUnknownSync(Schema.Array(WordShape))
 
 export interface Pins {
   /** Every word of a design. */
@@ -44,11 +44,10 @@ export interface Pins {
   sendAll(): void
 }
 
-export function openPins(installationId: string, line: Line, store: DesignStore): Pins {
+export function openPins(scope: string, line: Line, store: DesignStore): Pins {
   const going = new Map<string, Signal<readonly Going[]>>()
-  const storageKey = (design: string) => `dashboard:design-pins:${JSON.stringify([installationId, design])}`
-
-  const wordPrefix = (design: string) => `${storageKey(design)}:`
+  /** Every word has an entry of its own: two tabs with one list between them would wipe out each other's words. */
+  const wordPrefix = (design: string) => `dashboard:design-pins:${JSON.stringify([scope, design])}:`
   const wordKey = (design: string, key: string) => `${wordPrefix(design)}${key}`
 
   function goingOf(design: string): Signal<readonly Going[]> {
@@ -57,20 +56,10 @@ export function openPins(installationId: string, line: Line, store: DesignStore)
     let kept: readonly Word[] = []
     try {
       const storage = window.localStorage
-      const legacyKey = storageKey(design)
-      const words = new Map<string, Word>()
-      for (const key of Object.keys(storage)) {
-        if (!key.startsWith(wordPrefix(design))) continue
+      kept = Object.keys(storage).filter(key => key.startsWith(wordPrefix(design))).flatMap((key) => {
         const word = readPersistedValue<Word | null>(storage.getItem(key), null, raw => readWord(JSON.parse(raw)))
-        if (word !== null) words.set(keyOf(word), word)
-      }
-      const legacy = readPersistedValue(storage.getItem(legacyKey), [], raw => readWords(JSON.parse(raw)))
-      for (const word of legacy) words.set(keyOf(word), word)
-      kept = [...words.values()]
-      if (legacy.length > 0) {
-        for (const word of legacy) storage.setItem(wordKey(design, keyOf(word)), JSON.stringify(word))
-        storage.removeItem(legacyKey)
-      }
+        return word === null ? [] : [word]
+      })
     } catch {
       // A browser that lets nothing be stored has kept nothing.
     }

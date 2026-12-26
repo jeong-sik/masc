@@ -69,11 +69,15 @@ export function usePinning({ pins }: Board, design: string): Pinning {
 
 const within = (at: number, size: number) => Math.round(Math.max(0, Math.min(size - 1, at)))
 
-/** A point of the window as a place of the page that is drawn in this box, in the page's own pixels. */
-export const placeOn = ({ width, height }: Shot, box: DOMRect, left: number, top: number) => ({
-  x: within(((left - box.left) / box.width) * width, width),
-  y: within(((top - box.top) / box.height) * height, height),
-})
+/** A point of the window as a place of the page that is drawn in this box, in the page's own pixels. A page that has no
+ *  size on the screen yet has no places. */
+export function placeOn({ width, height }: Shot, box: DOMRect, left: number, top: number) {
+  if (box.width === 0 || box.height === 0) return null
+  return {
+    x: within(((left - box.left) / box.width) * width, width),
+    y: within(((top - box.top) / box.height) * height, height),
+  }
+}
 
 /** From here to the right edge a tag has no room, so it hangs to the left. */
 const TAG_ROOM = 168
@@ -107,7 +111,8 @@ function PinInHand({ shot, scale, at, onMove }: {
       }}
       onPointerMove=${(event: PointerEvent<HTMLButtonElement>) => {
         if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
-        onMove(placeOn(shot, page(), event.clientX - grip.current.left, event.clientY - grip.current.top))
+        const to = placeOn(shot, page(), event.clientX - grip.current.left, event.clientY - grip.current.top)
+        if (to !== null) onMove(to)
       }}
       onKeyDown=${(event: KeyboardEvent<HTMLButtonElement>) => {
         const move = MOVES[event.key]
@@ -155,7 +160,7 @@ function NewWord({ onSay, onClose }: { onSay: (say: string) => void; onClose: ()
     <div className="db-hand" role="group" aria-label="이 자리에 남길 말">
       <div className="db-ready">
         ${READY.map(({ say, glass }) => html`
-          <button key=${say} type="button" className="db-tag" data-glass=${glass} onClick=${() => onSay(say)}>
+          <button key=${say} type="button" className="db-ready-word" data-glass=${glass} onClick=${() => onSay(say)}>
             <i aria-hidden="true" />${say}
           </button>`)}
       </div>

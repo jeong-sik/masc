@@ -281,7 +281,8 @@ let check_a_request_that_awaits_results_is_closed ~boundary ~open_messages =
   check int "one result appended" 1 report.Recovery.tool_results_appended;
   check int "no recovery failure" 0 report.Recovery.failed;
   (match only_outcome report with
-   | Recovery.Closed { tool_use_ids } ->
+   | Recovery.Closed { tool_use_ids; result_errors } ->
+     check (list string) "an unlinked call needs no journal" [] result_errors;
      check (list string) "the request without a result" [ "call-open" ] tool_use_ids
    | Recovery.Nothing_to_close -> fail "the open request was left as it was"
    | Recovery.Unparseable _ | Recovery.Meta_unavailable _ | Recovery.Checkpoint_unavailable _

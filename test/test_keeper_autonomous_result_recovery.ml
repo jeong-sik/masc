@@ -134,7 +134,8 @@ let begin_run ~crash root =
       let config = runtime root server.base_url in
       let config = { config with checkpoint_sink = Some (Checkpoints.sink checkpoints)
         ; hooks = Some (Checkpoints.observe_stop_reason checkpoints Agent_core.Hooks.empty) } in
-      let journal, config = Journal.prepare ~first_message:0 ~base_path:root ~keeper_name ~config () |> get in
+      let journal, config = Journal.prepare ~history_trace_id:session_id ~first_message:0
+          ~base_path:root ~keeper_name ~config () |> get in
       Out_channel.with_open_bin (Filename.concat root "call") (fun ch ->
         output_string ch (Journal.call_id journal));
       Checkpoints.with_dispatch checkpoints (fun () -> ask ~sw ~net:env#net config)

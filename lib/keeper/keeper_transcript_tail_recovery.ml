@@ -1,10 +1,14 @@
 module Store = Keeper_checkpoint_store
 module History = Keeper_checkpoint_store.Saved_history
 module Unit_ = Keeper_transcript_unit
+module Link = Keeper_native_result_link
+module Projection = Agent_core.Agent.Execution_projection
+module Invocation = Agent_core.Tool_contract.Invocation
+module Types = Agent_core.Types
 
 type keeper_outcome =
   | Nothing_to_close
-  | Closed of { tool_use_ids : string list }
+  | Closed of { tool_use_ids : string list; result_errors : string list }
   | Unparseable of Unit_.structural_error
   | Meta_unavailable of string
   | Checkpoint_unavailable of History.ref_error
@@ -73,27 +77,94 @@ let tail_end ~session_dir ~session_id =
       Unit_.Every_request_answered)
 ;;
 
-(* The whole history decides what is appended: [close_open_tail] refuses one
-   that does not parse, whatever its end looks like. *)
-let close_tail_of_whole_history ~session_dir ~session_id =
+(* A root journal can span many rounds with the same provider tool-use
+   ID. Even within this round, check the physical position and input. *)
+let read_round ~base_path ~keeper_name (link : Link.t) =
+  let open Result.Syntax in
+  let module Journal = Keeper_request_execution in
+  let* journal = Journal.reopen ~base_path ~keeper_name ~call_id:link.call_id in
+  let* projection = Journal.projection journal in
+  let+ results = Projection.settled_tool_invocations projection
+    |> Result.map_error Projection.error_to_string in
+  List.filter (fun (result : Projection.settled_tool_invocation) ->
+    Invocation.turn result.invocation = link.turn) results
+;;
+
+let requests = function
+  | [] -> []
+  | (assistant : Types.message) :: _ ->
+    List.filter_map
+      (function
+        | Types.ToolUse { id; name; input } -> Some (id, name, input)
+        | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolReference _
+        | ToolResult _ | Image _ | Document _ | Audio _ -> None)
+      assistant.content
+    |> List.mapi (fun index (id, name, input) -> id, (index, name, input))
+;;
+
+let result_for ~media_store ~calls ~settled id =
+  match List.assoc_opt id calls with
+  | None -> Error "no request for the missing result"
+  | Some (index, name, input) ->
+    match List.filter (fun (result : Projection.settled_tool_invocation) ->
+      Invocation.planned_index result.invocation = index) settled with
+    | [] -> Ok (Unit_.interrupted_closer id)
+    | [result] when String.equal (Invocation.tool_use_id result.invocation) id
+                    && String.equal result.tool_name name && Yojson.Safe.equal result.input input ->
+      (* The projection validates the result ID against the invocation.
+         Convert any wire media to the same stored references as a live run. *)
+      Agent_core.History.of_wire_block media_store result.result
+      |> Result.map (fun block -> Types.make_message ~role:Types.Tool [block])
+      |> Result.map_error (fun error -> Agent_core.Error.to_string (Agent_core.Error.Media error))
+    | _ :: _ -> Error "the settled invocation does not uniquely match the request"
+;;
+
+let answers ~base_path ~keeper_name checkpoint suffix ids =
+  let unknown errors = List.map Unit_.interrupted_closer ids, errors in
+  match Link.read checkpoint with
+  | Ok None -> unknown []
+  | Error detail -> unknown [detail]
+  | Ok (Some link) ->
+    match read_round ~base_path ~keeper_name link with
+    | Error detail -> unknown [detail]
+    | Ok settled ->
+      let media_store = Tool_blob_media_store.of_base_path ~base_path in
+      let calls = requests suffix in
+      List.fold_right
+        (fun id (messages, errors) ->
+           match result_for ~media_store ~calls ~settled id with
+           | Ok message -> message :: messages, errors
+           | Error detail -> Unit_.interrupted_closer id :: messages, detail :: errors)
+        ids ([], [])
+;;
+
+(* Read a journal only after validating the whole history and only when
+   its last round needs answers. No writer or continuation is opened. *)
+let close_tail_of_whole_history ~base_path ~keeper_name ~session_dir ~session_id =
   match
     history_or_outcome
       (Store.saved_history_of_ref (Store.load_agent_core_with_ref ~session_dir ~session_id))
   with
   | Error outcome -> outcome
   | Ok (checkpoint, expected_source_ref) ->
-    (match Unit_.close_open_tail checkpoint.Agent_core.Checkpoint.messages with
+    (match Unit_.partition checkpoint.Agent_core.Checkpoint.messages with
      | Error structural -> Unparseable structural
-     | Ok { Unit_.closed_tool_use_ids = []; _ } -> Nothing_to_close
-     | Ok { Unit_.messages; closed_tool_use_ids } ->
-       let candidate = { checkpoint with Agent_core.Checkpoint.messages } in
+     | Ok { Unit_.protected_suffix = []; _ } -> Nothing_to_close
+     | Ok { Unit_.protected_suffix; _ } ->
+       let tool_use_ids = Unit_.unresolved_tool_use_ids protected_suffix in
+       let results, result_errors =
+         answers ~base_path ~keeper_name checkpoint protected_suffix tool_use_ids
+       in
+       let candidate =
+         { (Link.clear checkpoint) with messages = checkpoint.messages @ results }
+       in
        (* The closers end the interrupted turn, so its messages become one
           bundle and the next turn starts with no open message. *)
        (match
           Store.save_agent_core_if_source ~session_dir ~expected_source_ref
             ~boundary:Agent_core.Checkpoint_objects.Turn_closes candidate
         with
-        | Store.Installed _ -> Closed { tool_use_ids = closed_tool_use_ids }
+        | Store.Installed _ -> Closed { tool_use_ids; result_errors }
         | Store.Not_installed { cause; _ } -> Commit_rejected cause))
 ;;
 
@@ -115,7 +186,9 @@ let recover_keeper config name =
      with
      | Error outcome -> outcome
      | Ok Unit_.Every_request_answered -> Nothing_to_close
-     | Ok Unit_.Request_awaits_results -> close_tail_of_whole_history ~session_dir ~session_id)
+     | Ok Unit_.Request_awaits_results ->
+       close_tail_of_whole_history ~base_path:config.base_path ~keeper_name:name
+         ~session_dir ~session_id)
 ;;
 
 let accumulate report (name, outcome) =
@@ -123,9 +196,10 @@ let accumulate report (name, outcome) =
   let report =
     match outcome with
     | Nothing_to_close -> report
-    | Closed { tool_use_ids } ->
+    | Closed { tool_use_ids; result_errors } ->
       { report with
         closed = report.closed + 1
+      ; failed = (match result_errors with [] -> report.failed | _ :: _ -> report.failed + 1)
       ; tool_results_appended =
           report.tool_results_appended + List.length tool_use_ids
       }
@@ -139,7 +213,11 @@ let accumulate report (name, outcome) =
 let log_outcome name outcome =
   match outcome with
   | Nothing_to_close -> ()
-  | Closed { tool_use_ids } ->
+  | Closed { tool_use_ids; result_errors } ->
+    List.iter
+      (fun detail -> Log.Keeper.error
+        "transcript_tail_recovery: keeper=%s could not confirm native result: %s" name detail)
+      result_errors;
     (* This is the line that says a lane was saved from
        latching, so it is not silent even on the happy path. *)
     Log.Keeper.warn

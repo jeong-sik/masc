@@ -1,6 +1,5 @@
 open Masc_tui_core
 open Masc_tui_keymap
-open Masc_tui_protocol
 
 let adjust_grouped_scroll = Store_scroll.adjust_grouped_scroll
 
@@ -224,29 +223,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
           in
           { t with Runtime_state.detail_scroll_offset }
         else
-          let entries =
-            match Observed.to_option t.Runtime_state.addon_package_catalog with
-            | None -> []
-            | Some cat ->
-                let q = String.trim t.Runtime_state.filter_query in
-                if String.equal q "" then cat.entries
-                else
-                  List.filter
-                    (function
-                      | Wire_lane_addon_packages.Catalog_issue { path; message } ->
-                          Text_util.contains_ci ~needle:q path
-                          || Text_util.contains_ci ~needle:q message
-                      | Wire_lane_addon_packages.Catalog_package
-                          { manifest_path; title; description; ui_category; _ }
-                        ->
-                          Text_util.contains_ci ~needle:q manifest_path
-                          || Text_util.contains_ci ~needle:q title
-                          || Option.fold ~none:false
-                               ~some:(Text_util.contains_ci ~needle:q) description
-                          || Option.fold ~none:false
-                               ~some:(Text_util.contains_ci ~needle:q) ui_category)
-                    cat.entries
-          in
+          let entries = Runtime_addons_store.filtered_addon_catalog_entries t in
           let len = List.length entries in
           let addon_catalog_selected_index =
             Text_util.clamp_index len (t.Runtime_state.addon_catalog_selected_index + delta)

@@ -9,9 +9,14 @@ open Masc_tui_protocol
 val addons : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Pane_split.t
 (** The Add-ons beside the browser, or the package catalog beside a preview. *)
 
+val addon_instances : Rect.t -> Runtime_state.t -> Rect.t * Rect.t
+(** Inside the card of the Add-ons: the list, and what is known of the selected
+    one below it. That is empty without a selection or room for it. *)
+
 type browser = {
   clients : Rect.t;
   issues : Rect.t;
+  heading : Rect.t;  (** Names the client whose tabs are below it. *)
   tabs : Rect.t;
 }
 

@@ -3,8 +3,7 @@ open Masc_tui_protocol
 
 (* What a table without a selected row hides below its last visible one. *)
 let rows_past_table ~bp ~inner ~columns count =
-  let col_gap = Masc_tui_ui.Layout.table_col_gap bp in
-  Int.max 0 (count - Masc_tui_ui.Table.data_rows ~col_gap ~rect:inner columns)
+  Int.max 0 (count - Surface_frame.table_rows ~bp inner columns)
 
 let goal_max_scroll ~bp ~theme rect (m : Model.t) =
   match Work_store.selected_goal m.work with

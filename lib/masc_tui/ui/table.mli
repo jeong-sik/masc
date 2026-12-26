@@ -38,6 +38,18 @@ type column = {
   align : align;
 }
 
+val column :
+  ?max_width:int ->
+  ?align:align ->
+  header:Say.t ->
+  priority:int ->
+  min_width:int ->
+  weight:int ->
+  string ->
+  column
+(** The column of this id. It has no widest width unless given one, and is
+    aligned to the left. *)
+
 type cell_content =
   | Text of { text : string; fg : Color.t option; attrs : Attr.t }
   | Badge of { glyph : Glyph.t option; text : string; tone : Theme.status_token }

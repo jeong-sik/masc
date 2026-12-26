@@ -78,46 +78,6 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       let verdicts = Work_store.filtered_harness_verdicts model.work in
       match hh_opt, verdicts with
       | Some _, _ :: _ ->
-          let columns : Table.column list =
-            [
-              {
-                id = "verdict";
-                header = Say.make ~ko:"판정" ~en:"Verdict";
-                priority = 0;
-                min_width = 7;
-                max_width = Some 10;
-                weight = 1;
-                align = Table.Left;
-              };
-              {
-                id = "task";
-                header = Say.make ~ko:"작업" ~en:"Task";
-                priority = 0;
-                min_width = 14;
-                max_width = None;
-                weight = 3;
-                align = Table.Left;
-              };
-              {
-                id = "agent";
-                header = Say.make ~ko:"Keeper" ~en:"Keeper";
-                priority = 1;
-                min_width = 10;
-                max_width = Some 16;
-                weight = 2;
-                align = Table.Left;
-              };
-              {
-                id = "eval";
-                header = Say.make ~ko:"평가기" ~en:"Eval";
-                priority = 2;
-                min_width = 8;
-                max_width = Some 14;
-                weight = 1;
-                align = Table.Left;
-              };
-            ]
-          in
           let rows =
             List.mapi
               (fun i (v : Wire_verification.harness_verdict_row) ->
@@ -151,7 +111,8 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                ~lang:model.lang ~col_gap:(Layout.table_col_gap bp)
                ~scroll:model.work.harness_scroll_offset
                ?selected:model.work.harness_selected_index
-               ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
+               ~focused:(Pane_focus.pane_focused model 0)
+               ~columns:Work_table_columns.harness rows)
       | Some hh, [] ->
           let empty_msg =
             match hh.recent_verdicts, hh.unreadable_verdicts_count with

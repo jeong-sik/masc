@@ -581,46 +581,6 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           goals_read
           ~empty_msg:(Say.make ~ko:"조건에 맞는 목표가 없습니다" ~en:"No matching goals")
       else
-        let cols : Table.column list =
-          [
-            {
-              id = "phase";
-              header = Say.make ~ko:"단계" ~en:"Phase";
-              priority = 0;
-              min_width = 10;
-              max_width = Some 15;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "goal";
-              header = Say.make ~ko:"목표" ~en:"Goal";
-              priority = 0;
-              min_width = 14;
-              max_width = None;
-              weight = 5;
-              align = Table.Left;
-            };
-            {
-              id = "prog";
-              header = Say.make ~ko:"완료/표시" ~en:"Done/Shown";
-              priority = 1;
-              min_width = 11;
-              max_width = Some 16;
-              weight = 2;
-              align = Table.Right;
-            };
-            {
-              id = "links";
-              header = Say.make ~ko:"표시" ~en:"Shown";
-              priority = 2;
-              min_width = 5;
-              max_width = Some 8;
-              weight = 1;
-              align = Table.Right;
-            };
-          ]
-        in
         let sec_fg = Color.of_rgb theme.text_secondary in
         let dash_cell = Table.text_cell "—" in
         let row_at idx =
@@ -668,7 +628,8 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
              ~caps:Ops_common.default_caps ~lang:model.lang
              ~scroll:model.work.scroll_offset ?selected:sel_goal_idx
              ~focused:(Pane_focus.pane_focused model 0)
-             ~col_gap:(Layout.table_col_gap bp) ~columns:cols
+             ~col_gap:(Layout.table_col_gap bp)
+             ~columns:Work_table_columns.goals
              ~total_rows:n_goals row_at)
     end;
     (* Bottom-left peer card: Linked Tasks & Verifications for selected goal *)

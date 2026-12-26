@@ -133,6 +133,7 @@ let test_infra () =
   check "Activity & Logs" Nav.Infra_activity_logs;
   check "Activity & Logs beside who acts" ~acting_rail_open:true Nav.Infra_activity_logs
 
+let rows_in_list = 90
 let skill_name = Printf.sprintf "skill-%02d"
 
 let skills ~rejections ~shadows : Wire_skills.skills_snapshot =
@@ -148,12 +149,13 @@ let skills ~rejections ~shadows : Wire_skills.skills_snapshot =
   {
     state = "ready";
     snapshot_revision = None;
-    surfaces = List.init 90 surface;
+    surfaces = List.init rows_in_list surface;
     shadows;
     rejections;
   }
 
-let skills_drawn (m : Model.t) =
+(* The rows of a list the Runtime screen shows, by the number in their names. *)
+let listed ~name (m : Model.t) =
   let rect = Pane_layout.body_rect m in
   let grid = Cell_grid.create ~cols:(Rect.right rect) ~rows:(Rect.bottom rect) in
   Screen_runtime.render ~model:m ~cache:(Card.Cache.create ()) ~rect grid;
@@ -167,8 +169,32 @@ let skills_drawn (m : Model.t) =
   in
   let lines = List.init rect.h line in
   List.filter
-    (fun i -> List.exists (Text_util.contains_ci ~needle:(skill_name i)) lines)
-    (List.init 90 Fun.id)
+    (fun i -> List.exists (Text_util.contains_ci ~needle:(name i)) lines)
+    (List.init rows_in_list Fun.id)
+
+(* Down to the last row that is drawn, and from the end back up to the first,
+   the list stays where it is. *)
+let check_list ~label ~name m =
+  let press key m = fst (Update_nav_move.apply_move m key) in
+  let times n key m = List.fold_left (fun m _ -> press key m) m (List.init n Fun.id) in
+  let first = listed ~name m in
+  let shown = List.length first in
+  Alcotest.(check bool) (label "some rows are drawn, not all") true
+    (shown > 0 && shown < rows_in_list);
+  let on_last = times (shown - 1) Keymap.Down m in
+  Alcotest.(check (list int))
+    (label "the last row that is drawn does not slide the list")
+    first (listed ~name on_last);
+  Alcotest.(check (list int))
+    (label "the row after it slides the list by one")
+    (List.map succ first)
+    (listed ~name (press Keymap.Down on_last));
+  let at_end = press Keymap.End m in
+  Alcotest.(check (list int))
+    (label "up to its first row from the end, the list stays")
+    (listed ~name at_end)
+    (listed ~name (times (shown - 1) Keymap.Up at_end));
+  on_last
 
 let test_skills_slide_at_the_last_row () =
   List.iter
@@ -190,27 +216,13 @@ let test_skills_slide_at_the_last_row () =
             };
         }
       in
-      let down times =
-        List.fold_left
-          (fun m _ -> fst (Update_nav_move.apply_move m Keymap.Down))
-          m (List.init times Fun.id)
-      in
       let label what = Printf.sprintf "%dx%d zoomed %b: %s" cols rows zoomed what in
-      let first = skills_drawn m in
-      let shown = List.length first in
-      Alcotest.(check (list int))
-        (label "the last row that is drawn does not slide the list")
-        first
-        (skills_drawn (down (shown - 1)));
+      let on_last = check_list ~label ~name:skill_name m in
       let card = List.nth (Pane_layout.pane_rects m) (if zoomed then 0 else 1) in
       Alcotest.(check (list int))
-        (label "nor does a click on its card")
-        first
-        (skills_drawn (click (down (shown - 1)) ~x:(card.x + 1) ~y:(card.y + 1)));
-      Alcotest.(check (list int))
-        (label "the row after it slides the list by one")
-        (List.map succ first)
-        (skills_drawn (down shown)))
+        (label "nor does a click on its card slide it")
+        (listed ~name:skill_name m)
+        (listed ~name:skill_name (click on_last ~x:(card.x + 1) ~y:(card.y + 1))))
     (List.concat_map
        (fun size ->
          List.concat_map
@@ -221,6 +233,138 @@ let test_skills_slide_at_the_last_row () =
              ])
            [ false; true ])
        sizes)
+
+let addon_name = Printf.sprintf "addon-%02d"
+let client_name = Printf.sprintf "client-%02d"
+let tab_name = Printf.sprintf "page-%02d"
+let package_name = Printf.sprintf "package-%02d"
+
+(* The lists of the Add-ons tab, each as long as [rows_in_list]. *)
+let addons_and_browser (runtime : Runtime_state.t) =
+  let known v = Observed.known ~observed_at:Clock.Mono.zero v in
+  let addon i : Wire_lane_addons.addon_instance =
+    {
+      runtime_presence = Wire_lane_addons.Addon_live;
+      instance_id = addon_name i;
+      addon_id = addon_name i;
+      title = addon_name i;
+      revision = "r1";
+      phase = Wire_lane_addons.Addon_observing;
+      execution_kind = None;
+      resolved_image = None;
+      observation_seq = 0;
+      rows_count = 0;
+      observation_pending = false;
+      visibility_kind = None;
+      visibility_keeper = None;
+      host_cycles = None;
+      host_waiting_count = 0;
+      host_issue_kind = None;
+      action_names = [];
+      config_declaration_id = None;
+    }
+  in
+  let client i : Wire_browser_lane.browser_client_row =
+    {
+      client_id = client_name i;
+      browser = "Ego";
+      version = "1";
+      engine_version = "1";
+      transport = "ego";
+      space = None;
+      ownership = None;
+      presence_state = None;
+      presence_reason = None;
+      interactions = [];
+      last_activities = [];
+    }
+  in
+  let tab i : Wire_browser_lane.browser_tab_row =
+    {
+      id = i;
+      title = tab_name i;
+      url = "about:blank";
+      active = false;
+      window_id = None;
+      opened_by = None;
+      label = None;
+      dialog_present = false;
+      dialog_kind = None;
+    }
+  in
+  let addons : Wire_lane_addons.lane_addons_snapshot =
+    {
+      configuration_complete = true;
+      declarations = [];
+      instances = List.init rows_in_list addon;
+      issues = [];
+    }
+  in
+  let browser : Wire_browser_lane.browser_lane_status =
+    {
+      ok = true;
+      available = true;
+      inventory_complete = true;
+      client_count = rows_in_list;
+      issue_count = 0;
+      automatic_browse_ok = true;
+      detail = None;
+      clients = List.init rows_in_list client;
+      issues = [];
+    }
+  in
+  let tabs : Wire_browser_lane.browser_tabs_response =
+    {
+      client_id = Some (client_name 0);
+      tabs = List.init rows_in_list tab;
+      complete = true;
+      unavailable_count = 0;
+      error = None;
+    }
+  in
+  let packages : Wire_lane_addon_packages.addon_package_catalog =
+    {
+      root = "/";
+      entries =
+        List.init rows_in_list (fun i ->
+            Wire_lane_addon_packages.Catalog_issue
+              { path = package_name i; message = "unreadable" });
+    }
+  in
+  {
+    runtime with
+    active_tab = Nav.Runtime_addons_browser;
+    lane_addons = known addons;
+    browser_lane = known browser;
+    browser_tabs = Runtime_state.String_map.singleton (client_name 0) (known tabs);
+    addon_package_catalog = known packages;
+  }
+
+let test_addons_slide_at_the_last_row () =
+  let check what ~pane_index ~name set =
+    List.iter
+      (fun (cols, rows) ->
+        let m =
+          Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
+            ~lang:Say.Lang_en ()
+        in
+        let label text = Printf.sprintf "%s at %dx%d: %s" what cols rows text in
+        ignore
+          (check_list ~label ~name
+             {
+               m with
+               nav = { m.nav with workspace = Nav.Runtime; pane_index };
+               runtime = set (addons_and_browser m.runtime);
+             }))
+      sizes
+  in
+  check "Add-ons" ~pane_index:0 ~name:addon_name Fun.id;
+  check "Packages" ~pane_index:0 ~name:package_name (fun runtime ->
+      { runtime with addon_catalog_mode = true });
+  check "Browser clients" ~pane_index:1 ~name:client_name (fun runtime ->
+      { runtime with browser_right_focus = `Clients });
+  check "Browser tabs" ~pane_index:1 ~name:tab_name (fun runtime ->
+      { runtime with browser_right_focus = `Tabs })
 
 let world_graph ~scroll : Knowledge_state.memory_diagram_state =
   {
@@ -279,7 +423,11 @@ let () =
           Alcotest.test_case "Infra" `Quick test_infra;
         ] );
       ( "a list slides at its last row"
-      , [ Alcotest.test_case "Skills" `Quick test_skills_slide_at_the_last_row ] );
+      , [
+          Alcotest.test_case "Skills" `Quick test_skills_slide_at_the_last_row;
+          Alcotest.test_case "Add-ons and browser" `Quick
+            test_addons_slide_at_the_last_row;
+        ] );
       ( "a click leaves the text where it was"
       , [
           Alcotest.test_case "Memory diagram" `Quick

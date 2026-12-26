@@ -2,24 +2,26 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-let move_selection ?has_linked_card ~pane_index ~viewport_rows ~delta (m : Model.t) =
-  Work_store.move_selection ?has_linked_card ~pane_index ~viewport_rows
+let move_selection ?has_linked_card ~pane_index ~delta (m : Model.t) =
+  Work_store.move_selection ?has_linked_card ~pane_index
+    ~viewport_rows:(Work_list_rows.shown ~pane_index m)
     ~max_detail_scroll:(lazy (Work_scroll_limits.work_detail_max_scroll m))
     ~delta m.work
 
-let move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t) =
+let move_inbox ~delta ~pane_index ~zoomed_work (m : Model.t) =
   if pane_index = 1 || zoomed_work then
-    ({ m with work = move_selection ~pane_index:1 ~viewport_rows ~delta m }, [])
+    ({ m with work = move_selection ~pane_index:1 ~delta m }, [])
   else if
     not (Work_store.equal_inbox_subview m.work.inbox_subview Work_store.Inbox_queue)
   then
-    ({ m with work = move_selection ~pane_index:0 ~viewport_rows ~delta m }, [])
+    ({ m with work = move_selection ~pane_index:0 ~delta m }, [])
   else if
     Attention.filtered_items ~query:m.work.filter_query m.attention
     <> []
   then
     let attention =
-      Attention.move_triage ~query:m.work.filter_query ~viewport_rows ~delta m.attention
+      Attention.move_triage ~query:m.work.filter_query
+        ~viewport_rows:(Work_list_rows.shown ~pane_index m) ~delta m.attention
     in
     let work0 = Work_store.reset_detail_scroll m.work in
     let work =
@@ -56,9 +58,9 @@ let move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t) =
            | Some gs -> gs.recent_resolved <> []
            | None -> false)
   then
-    ({ m with work = move_selection ~pane_index:1 ~viewport_rows ~delta m }, [])
+    ({ m with work = move_selection ~pane_index:1 ~delta m }, [])
   else
-    ({ m with work = move_selection ~pane_index:0 ~viewport_rows ~delta m }, [])
+    ({ m with work = move_selection ~pane_index:0 ~delta m }, [])
 
 (* The raw JSON takes the place of the detail beside a list. *)
 let scroll_detail_json ~delta ~detail_rect (m : Model.t) subject =
@@ -103,7 +105,7 @@ let move_focused_dive ~delta m =
   Option.fold (Pane_layout.focused_dive_pane m) ~none:(m, [])
     ~some:(move_dive ~delta m)
 
-let move_tasks ~delta ~pane_index ~viewport_rows (m : Model.t) =
+let move_tasks ~delta ~pane_index (m : Model.t) =
   if Pane_layout.is_work_task_zoomed m then move_focused_dive ~delta m
   else if m.infra.show_raw_json && pane_index = 1 then
     scroll_detail_json ~delta m
@@ -112,7 +114,7 @@ let move_tasks ~delta ~pane_index ~viewport_rows (m : Model.t) =
          (fun task -> Work_dive_panes.Task task)
          (Work_store.selected_task m.work))
   else
-    let work = move_selection ~pane_index ~viewport_rows ~delta m in
+    let work = move_selection ~pane_index ~delta m in
     let nav =
       if pane_index = 0 && not (Int.equal work.selected_index m.work.selected_index)
       then { m.nav with json_scroll_offset = 0 }
@@ -120,7 +122,7 @@ let move_tasks ~delta ~pane_index ~viewport_rows (m : Model.t) =
     in
     ({ m with work; nav }, [])
 
-let move_schedules ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t)
+let move_schedules ~delta ~pane_index ~zoomed_work (m : Model.t)
     (dir : Keymap.move_dir) =
   let eff_pane = if zoomed_work then 1 else pane_index in
   let page =
@@ -141,9 +143,9 @@ let move_schedules ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t)
       let next = { m with work } in
       (next, View_fetches.fetches_for_current_view next)
   | None ->
-      ({ m with work = move_selection ~pane_index:eff_pane ~viewport_rows ~delta m }, [])
+      ({ m with work = move_selection ~pane_index:eff_pane ~delta m }, [])
 
-let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
+let move_pipeline ~delta ~pane_index (m : Model.t) =
   if Pane_layout.is_work_goal_zoomed m then move_focused_dive ~delta m
   else
     let has_linked_card = Pane_layout.work_pipeline_has_linked_card m in
@@ -158,7 +160,7 @@ let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
            (fun goal -> Work_dive_panes.Goal goal)
            (Work_store.selected_goal m.work))
     else
-      let work = move_selection ~has_linked_card ~pane_index ~viewport_rows ~delta m in
+      let work = move_selection ~has_linked_card ~pane_index ~delta m in
       let nav =
         if pane_index = 0 && not (Int.equal work.selected_index m.work.selected_index)
         then { m.nav with json_scroll_offset = 0 }
@@ -166,29 +168,29 @@ let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
       in
       ({ m with work; nav }, [])
 
-let settle ~viewport_rows (m : Model.t) =
+let settle (m : Model.t) =
   let pane_index = m.nav.pane_index in
   match m.work.active_tab with
-  | Nav.Work_tasks -> fst (move_tasks ~delta:0 ~pane_index ~viewport_rows m)
-  | Nav.Work_pipeline -> fst (move_pipeline ~delta:0 ~pane_index ~viewport_rows m)
+  | Nav.Work_tasks -> fst (move_tasks ~delta:0 ~pane_index m)
+  | Nav.Work_pipeline -> fst (move_pipeline ~delta:0 ~pane_index m)
   | Nav.Work_schedules | Nav.Work_inbox | Nav.Work_candle_scorecard | Nav.Work_harness ->
       let pane_index = if Model.is_zoomed_active m then 1 else pane_index in
-      { m with work = move_selection ~pane_index ~viewport_rows ~delta:0 m }
+      { m with work = move_selection ~pane_index ~delta:0 m }
 
-let apply_move ~delta ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
+let apply_move ~delta (m : Model.t) (dir : Keymap.move_dir) =
   let pane_index = m.nav.pane_index in
   let zoomed_work = Model.is_zoomed_active m in
   match m.work.active_tab with
   | Nav.Work_inbox ->
-      move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work m
+      move_inbox ~delta ~pane_index ~zoomed_work m
   | Nav.Work_tasks ->
-      move_tasks ~delta ~pane_index ~viewport_rows m
+      move_tasks ~delta ~pane_index m
   | Nav.Work_schedules ->
-      move_schedules ~delta ~pane_index ~viewport_rows ~zoomed_work m dir
+      move_schedules ~delta ~pane_index ~zoomed_work m dir
   | Nav.Work_pipeline ->
-      move_pipeline ~delta ~pane_index ~viewport_rows m
+      move_pipeline ~delta ~pane_index m
   | Nav.Work_candle_scorecard ->
-      ({ m with work = move_selection ~pane_index ~viewport_rows ~delta m }, [])
+      ({ m with work = move_selection ~pane_index ~delta m }, [])
   | Nav.Work_harness ->
       let eff_pane = if zoomed_work then 1 else pane_index in
-      ({ m with work = move_selection ~pane_index:eff_pane ~viewport_rows ~delta m }, [])
+      ({ m with work = move_selection ~pane_index:eff_pane ~delta m }, [])

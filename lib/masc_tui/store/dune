@@ -7,6 +7,7 @@
   rocq_inspector
   nav_scroll
   runtime_table_rows
+  work_list_rows
   keeper_context_scroll_limits
   update_nav_move_overlay
   update_nav_move_keepers

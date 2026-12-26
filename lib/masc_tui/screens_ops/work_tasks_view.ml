@@ -4,10 +4,6 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-(* Cells of the longest value [Format_val.format_age_short] prints for a wait
-   under a thousand days: "100d23h". *)
-let age_col_width = 7
-
 (* --- Sub-Tab 2: Tasks --- *)
 
 (* The label, the text and the ink of one row above the description. *)
@@ -286,70 +282,9 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
         else
           (* The time since the instant the Task's status carries
              ([Work_store.task_state_since_unix]), under the chips that order
-             their rows by it. The column is as wide as the longest value the
-             formatter prints below a thousand days ("100d23h"), so a value is
-             whole or the column is not drawn. Under the other chips the table
-             keeps the columns it had. *)
+             their rows by it. *)
           let by_time_in_state =
             Work_store.tasks_ordered_by_time_in_state model.work
-          in
-          let age_cols : Table.column list =
-            if by_time_in_state then
-              [
-                {
-                  id = "age";
-                  header = Say.make ~ko:"경과" ~en:"Age";
-                  priority = 1;
-                  min_width = age_col_width;
-                  max_width = Some age_col_width;
-                  weight = 1;
-                  align = Table.Right;
-                };
-              ]
-            else []
-          in
-          let cols : Table.column list =
-            [
-              {
-                Table.id = "st";
-                header = Say.make ~ko:"상태" ~en:"Status";
-                priority = 0;
-                min_width = 10;
-                max_width = Some 15;
-                weight = 2;
-                align = Table.Left;
-              };
-            ]
-            @ age_cols
-            @ [
-              {
-                Table.id = "title";
-                header = Say.make ~ko:"작업" ~en:"Task";
-                priority = 0;
-                min_width = 16;
-                max_width = None;
-                weight = 5;
-                align = Table.Left;
-              };
-              {
-                Table.id = "who";
-                header = Say.make ~ko:"담당" ~en:"Assignee";
-                priority = 1;
-                min_width = 10;
-                max_width = Some 18;
-                weight = 2;
-                align = Table.Left;
-              };
-              {
-                Table.id = "goal";
-                header = Say.make ~ko:"목표" ~en:"Goal";
-                priority = 2;
-                min_width = 8;
-                max_width = Some 14;
-                weight = 1;
-                align = Table.Left;
-              };
-            ]
           in
           let sec_fg = Color.of_rgb theme.text_secondary in
           let ok_fg = Color.of_rgb theme.status_ok in
@@ -420,7 +355,8 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                ~caps:Ops_common.default_caps ~lang:model.lang
                ~scroll:model.work.scroll_offset ?selected:task_sel_opt
                ~focused:(Pane_focus.pane_focused model 0)
-               ~col_gap:(Layout.table_col_gap bp) ~columns:cols
+               ~col_gap:(Layout.table_col_gap bp)
+               ~columns:(Work_table_columns.tasks ~by_time_in_state)
                ~total_rows:n_tasks row_at in
           if table.selected_visible then report_selection sel_task
       end;

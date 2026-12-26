@@ -16,17 +16,18 @@ const OPTIONS: ParserOptions<DefaultTreeAdapterMap> = {
 }
 
 /**
- * Two things are read otherwise than a browser reads them, both in the names of
- * parts, which no browser sees: a part can stand for the rows of a table, and
- * one that closes itself, as `<day-row/>`, holds nothing.
+ * Two things are read otherwise than a browser reads them, both of a part and of
+ * a slot in one, which no browser sees: they can stand for the rows of a table,
+ * and one that closes itself, as `<day-row/>`, holds nothing.
  */
 class Reader extends Parser<DefaultTreeAdapterMap> {
   override _startTagOutsideForeignContent(token: Token.TagToken): void {
-    const part = token.tagName.includes('-')
-    if (part && BETWEEN_CELLS.has(this.insertionMode)) this._insertElement(token, NS.HTML)
+    // Only a part is read as a fragment. In a page a slot is an element like any other.
+    const goes = token.tagName.includes('-') || (token.tagName === 'slot' && this.fragmentContext !== null)
+    if (goes && BETWEEN_CELLS.has(this.insertionMode)) this._insertElement(token, NS.HTML)
     else this.#anywhere(OPENS.has(token.tagID), () => super._startTagOutsideForeignContent(token))
     const { current } = this.openElements, at = token.location
-    if (!part || !token.selfClosing || !at || current?.sourceCodeLocation?.startOffset !== at.startOffset) return
+    if (!goes || !token.selfClosing || !at || current?.sourceCodeLocation?.startOffset !== at.startOffset) return
     this.openElements.pop()
     this.treeAdapter.setNodeSourceCodeLocation(current, { ...at, startTag: at })
   }

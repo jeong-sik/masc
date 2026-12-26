@@ -43,6 +43,9 @@ test('a part can be a row of a table, and one that closes itself holds nothing',
   assert.equal(body('<table><tbody><day-row day="목"/><day-row day="금">60개</day-row></tbody></table><p>끝', row),
     '<table><tbody><tr><td>목</td><td>쉽니다</td></tr><tr><td>금</td><td>60개</td></tr></tbody></table><p>끝</p>')
   assert.deepEqual(made('<table><day-row day="목"/></table>', row).misplaced, [])
+  // So it is with a slot, which can stand for the rows of a table that is a part.
+  assert.equal(body('<day-table><b slot="of">영업</b><day-row day="목"/></day-table>', { ...row, 'day-table': '<h2><slot name="of"/>시간</h2><table><tbody><slot/></tbody></table>' }),
+    '<h2><b>영업</b>시간</h2><table><tbody><tr><td>목</td><td>쉽니다</td></tr></tbody></table>')
 })
 
 test('a part that does not close takes nothing of what follows it', () => {

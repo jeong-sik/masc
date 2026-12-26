@@ -5,6 +5,7 @@ import { startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
 import { findBrowser } from '../src/find-browser.ts'
+import { ground } from '../src/ground.ts'
 
 const program = await findBrowser(undefined)
 
@@ -32,4 +33,15 @@ test('every font that a page writes with is asked for, also where no text stands
   const asked = new Set(used.flatMap(u => u.stack))
   assert.deepEqual(FONTS.filter(f => !asked.has(f)), [])
   assert.ok(used.some(u => u.stack.includes('Point') && u.letters.includes('가')))
+})
+
+test('the ground cuts a word that would run out of its box, and none to make a box narrower', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {
+  const browser = await startBrowser(program!)
+  t.after(() => browser.close())
+  const page = await browser.open(), { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
+  await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style><p style="width: min-content">땅콩 알레르기</p><p style="width: 60px">incomprehensibilities</p>` })
+  const { lines } = await page.run(readPage), [nuts, allergy, ...long] = lines
+  assert.deepEqual([nuts?.text.trim(), allergy?.text.trim()], ['땅콩', '알레르기'])
+  assert.equal(long.map(line => line.text.trim()).join(''), 'incomprehensibilities')
+  assert.ok(long.every(line => line.w <= 60))
 })

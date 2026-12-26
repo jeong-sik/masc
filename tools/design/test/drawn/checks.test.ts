@@ -101,7 +101,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['one space of a row that is wider than the others', ['uneven'], row(8, 26, 8)],
   ['things that are no row of equals: dots on a line, a menu with one link at the far side, code among words', [],
     `<div style="position:relative;height:30px">${dots}</div><nav style="display:flex;gap:16px">${menu}</nav><p>${codes}</p>`],
-  ['a table that can be scrolled in a page that cannot', ['sideways'],
+  ['two cards in a box that shows one of them and nothing of the other', ['sideways'],
+    `<div style="display:flex;overflow-x:auto">${['One', 'Two'].map(word => `<p style="flex:0 0 100%;box-sizing:border-box;padding:12px;background:#eadfce">${word}</p>`).join('')}</div>`],
+  ['a text that is cut off at the side of a box that can be scrolled, in a page that cannot', [],
     `<div style="overflow-x:clip"><div style="overflow-x:auto"><p style="width:700px;margin:0">${TEXT}</p></div></div>`],
   ['a title on the border of its box, with a ground of its own', [], `<div style="margin-top:30px;padding:0 20px 20px;border:1px solid ${DARK}">
     <h3 style="display:table;margin:-14px 0 12px;padding:0 8px;background:${PALE};font-size:18px;line-height:1.5">On the line</h3>${TEXT}</div>`],

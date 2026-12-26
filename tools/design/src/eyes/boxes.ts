@@ -2,6 +2,7 @@
 // words. Runs inside the page.
 import type { Inside, Rect } from './inside.ts'
 import { setting, type Tint } from './setting.ts'
+import type { Words } from './words.ts'
 
 export interface Box {
   readonly at: string
@@ -46,22 +47,21 @@ export interface Boxes {
   readonly controls: readonly Control[]
   readonly figures: readonly Figure[]
   readonly pictures: readonly { readonly at: string; readonly broken: boolean; readonly named: boolean }[]
-  /** Boxes with more to the side than they show. */
-  readonly sideways: readonly { readonly at: string; readonly by: number }[]
+  /** Boxes with more to the side than they show, and whether something is cut off there, so that a reader goes on to it. */
+  readonly sideways: readonly { readonly at: string; readonly by: number; readonly tells: boolean }[]
   readonly moves: readonly number[]
-  /** Where the lowest thing ends that shows, words not counted. */
+  /** Where the lowest thing ends that shows. */
   readonly low: number
   /** What reaches past the edge of the screen, the farthest first. */
   readonly spilling: readonly string[]
 }
 
-export function readBoxes(tools: Inside): Boxes {
+export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
   const { width, back, tenth, paint, over, hex, style, shown, hidden, isKept, ground, under, onPage, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
-  const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number }[] = []
+  const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number; box: Rect }[] = [], painted: Rect[] = []
   const FAINT = 0.05
-  let low = 0
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
   const sideOf = (s: CSSStyleDeclaration, k: (typeof SIDES)[number]) => (s[`border${k}Style`] === 'none' || paint(s[`border${k}Color`])[3] < FAINT ? 0 : parseFloat(s[`border${k}Width`]))
@@ -112,6 +112,8 @@ export function readBoxes(tools: Inside): Boxes {
     const { fill, stroke } = style(e)
     return !isKept(e) && (e.matches('use, image, foreignObject') || [fill, stroke].some(c => c !== 'none' && paint(c)[3] > FAINT))
   })
+  const words = lines.map(({ x, y, w, h }): Rect => ({ left: x, top: y, right: x + w, bottom: y + h }))
+  let low = Math.max(0, ...lines.filter(l => l.within).map(l => l.view.y + l.view.h))
   const NOT_TYPED = /^(checkbox|radio|range|color|file|image|submit|button|reset|hidden)$/
 
   for (const e of document.body.querySelectorAll('*')) {
@@ -136,9 +138,12 @@ export function readBoxes(tools: Inside): Boxes {
         radius: cornerOf(s, r), shadow, depth: above,
       })
     }
-    const part = both(onPage(r), viewOf(e).open)
-    if ((fill[3] > FAINT || s.backgroundImage !== 'none' || border.some(Boolean) || /^(img|svg|video|canvas)$/.test(tag)) && extent(part)) low = Math.max(low, part.bottom)
-    if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth })
+    const whole = onPage(r), part = both(whole, viewOf(e).open)
+    if (fill[3] > FAINT || s.backgroundImage !== 'none' || border.some(Boolean) || /^(img|svg|video|canvas)$/.test(tag)) {
+      painted.push(whole)
+      if (extent(part)) low = Math.max(low, part.bottom)
+    }
+    if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth, box: whole })
     const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
     if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
     if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
@@ -168,5 +173,9 @@ export function readBoxes(tools: Inside): Boxes {
       i = Math.max(end, i + 1)
     }
   }
-  return { boxes, runs, controls, figures, pictures, sideways, moves: [...moves], low, spilling: [...new Set(spilling.sort((a, b) => b.by - a.by).map(s => s.at))] }
+  const PEEK = 8          // Less of a thing looks like the end of it.
+  /** Whether a line, or something that is narrower than the box, goes on beyond one of its sides. */
+  const tells = ({ left, top, right, bottom }: Rect) => [...words, ...painted.filter(t => t.right - t.left < right - left)]
+    .some(t => t.top < bottom && t.bottom > top && [left, right].some(side => t.left < side - PEEK && t.right > side + PEEK))
+  return { boxes, runs, controls, figures, pictures, sideways: sideways.map(({ at, by, box }) => ({ at, by, tells: tells(box) })), moves: [...moves], low, spilling: [...new Set(spilling.sort((a, b) => b.by - a.by).map(s => s.at))] }
 }

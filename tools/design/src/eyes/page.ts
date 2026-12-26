@@ -15,8 +15,6 @@ export type { Meeting } from './meetings.ts'
 export type { Block, Line, Point } from './words.ts'
 
 export interface Facts extends Boxes {
-  /** Where the lowest thing ends that shows. */
-  readonly low: number
   readonly width: number
   readonly height: number
   /** How far the page runs past the edge of the screen: the right one, or the left where it is written from the right. */
@@ -41,14 +39,14 @@ export interface Facts extends Boxes {
 
 /** `mark` is the attribute that holds the mark of an element. */
 export function readPage(mark: string): Facts {
-  const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), boxes = readBoxes(tools), { root, width } = tools
+  const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
   return {
     width, height: Math.ceil(root.scrollHeight), end: tools.end, page: tools.hex(tools.under(document.body) ?? tools.ground),
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), meetings, blocks: words.blocks, families: words.families,
-    ...boxes, low: Math.max(boxes.low, ...words.lines.filter(l => l.within).map(l => l.view.y + l.view.h)),
+    ...readBoxes(tools, words.lines),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }

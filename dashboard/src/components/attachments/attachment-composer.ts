@@ -94,8 +94,12 @@ export function hasUploadingAttachments(items: readonly ComposerAttachmentItem[]
   return items.some((item) => item.status === 'uploading')
 }
 
+function uploadFailed(item: ComposerAttachmentItem): boolean {
+  return item.status === 'error'
+}
+
 export function hasFailedAttachments(items: readonly ComposerAttachmentItem[]): boolean {
-  return items.some((item) => item.status === 'error')
+  return items.some(uploadFailed)
 }
 
 export function revokeComposerPreviews(items: readonly ComposerAttachmentItem[]): void {
@@ -114,6 +118,8 @@ export interface AttachmentComposerProps {
   readonly triggerLabel?: string
   readonly pickerRef?: { current: (() => void) | null }
   readonly className?: string
+  /** A rejected file with no chip. Failures with a chip are owned by that item
+   * so retrying or removing it cannot leave a stale error in the parent. */
   readonly onError?: (message: string) => void
   readonly uploadImpl?: typeof uploadAttachment
   readonly children?: ReactNode
@@ -142,6 +148,7 @@ export function AttachmentComposer({
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
   const controllersRef = useRef<Map<string, AbortController>>(new Map())
+  const failures = items.filter(uploadFailed)
 
   useEffect(() => {
     mountedRef.current = true
@@ -217,6 +224,7 @@ export function AttachmentComposer({
         // A file over the server's limit never goes through, so it does not stay to hold the message back.
         if (res.error.code === 'payload_too_large') {
           handleRemove(item.localId)
+          onError?.(`${item.filename} 업로드 실패: ${res.error.message}`)
         } else {
           onChange((prev) =>
             prev.map((cur) =>
@@ -226,7 +234,6 @@ export function AttachmentComposer({
             ),
           )
         }
-        onError?.(`${item.filename} 업로드 실패: ${res.error.message}`)
         return
       }
       const ref = res.value
@@ -437,12 +444,12 @@ export function AttachmentComposer({
                   <div className="att-chip-meta mono">
                     ${item.status === 'uploading'
                       ? `업로드 중… ${item.progress}%`
-                      : item.status === 'error'
-                        ? (item.error ?? '업로드 실패')
+                      : uploadFailed(item)
+                        ? '업로드 실패'
                         : metaLine || item.mimeType}
                   </div>
                 </div>
-                ${item.status === 'error' && isPicked(item) && html`
+                ${uploadFailed(item) && isPicked(item) && html`
                   <button
                     type="button"
                     className="btn-ghost btn-compact"
@@ -466,8 +473,11 @@ export function AttachmentComposer({
         </div>
       `}
 
-      ${hasFailedAttachments(items) && html`
-        <div className="ap-error" role="alert" data-testid="attachment-error-blocker">
+      ${failures.length > 0 && html`
+        <div className="ap-error" role="alert" data-testid="attachment-error-blocker" style=${{ overflowWrap: 'anywhere' }}>
+          ${failures.map(item => html`
+            <div key=${item.localId}>${item.filename} · ${item.error ?? '업로드 실패'}</div>
+          `)}
           업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 전송하세요.
         </div>
       `}

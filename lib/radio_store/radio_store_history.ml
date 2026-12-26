@@ -49,10 +49,7 @@ let playlist db ~channel ~now ~before ~most =
     let* piece, aired = heard row in
     let* music = Column.real_or_null_at row Piece.width in
     let first = Piece.width + 1 in
-    let* id = Db.text_or_null_at row first in
-    let* recording = match id with
-      | None -> Ok None
-      | Some _ -> Result.map Option.some (Tracks.read (Array.sub row first (Array.length row - first))) in
+    let* recording = Tracks.for_history (Array.sub row first (Array.length row - first)) in
     match music, piece.ends_at with
     | None, _ -> Ok { piece; recording; original = false; started = aired; duration = piece.duration }
     | Some started, Some ends -> Ok { piece; recording; original = true; started; duration = ends -. started }

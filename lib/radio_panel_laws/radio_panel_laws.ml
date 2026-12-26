@@ -636,8 +636,9 @@ type duty =
 
 (** val duty_of : bool -> bool -> duty **)
 
-let duty_of news stood_in =
-  if stood_in then Relief else if news then Newsroom else Regular
+let duty_of news = function
+| true -> Relief
+| false -> if news then Newsroom else Regular
 
 (** val standalone : piece -> duty -> bool -> bool -> bool -> bool **)
 

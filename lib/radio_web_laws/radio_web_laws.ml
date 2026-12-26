@@ -228,8 +228,8 @@ let is_for_now asked starts =
 
 (** val may_read : bool -> bool -> bool **)
 
-let may_read playlist enabled =
-  (||) playlist enabled
+let may_read =
+  (||)
 
 (** val next_script : int -> int -> int option **)
 

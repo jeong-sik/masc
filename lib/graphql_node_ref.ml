@@ -223,6 +223,17 @@ let decode id =
   in
   if String.equal (encode node_ref) id then Some node_ref else None
 
+let decode_board id =
+  match decode id with
+  | Some (Board board) -> Some board
+  | Some
+      ( Goal _ | Mcp_client _ | Task _ | Verification_run _ | Keeper_group _
+      | Goal_verification_review_run _ | Keeper_tool_approval _ | Wiki_page _
+      | Keeper_ask _ | Lane_addon _ | Attachment _ | Repository _
+      | Published_artifact _ | Keeper _ | Keeper_turn _ )
+  | None ->
+      None
+
 type 'a loaded =
   | Found of 'a
   | Hidden

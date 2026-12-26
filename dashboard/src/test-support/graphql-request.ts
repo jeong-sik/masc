@@ -9,20 +9,23 @@ function request(input: RequestInfo | URL, init?: RequestInit) {
   try {
     let name: unknown
     let variables: unknown
+    let text: unknown
     if (init?.body != null) {
       if (typeof init.body !== 'string') return null
       const body: unknown = JSON.parse(init.body)
       if (!isRecord(body)) return null
       name = body.operationName
       variables = body.variables
+      text = body.query
     } else {
       name = url.searchParams.get('operationName')
+      text = url.searchParams.get('query')
       const encoded = url.searchParams.get('variables')
       variables = encoded === null ? null : JSON.parse(encoded)
     }
     if (name != null && typeof name !== 'string') return null
     if (variables != null && !isRecord(variables)) return null
-    return { op: name ?? '', vars: variables ?? null }
+    return { op: name ?? '', vars: variables ?? null, text: typeof text === 'string' ? text : null }
   } catch (error) {
     if (error instanceof SyntaxError) return null
     throw error
@@ -40,4 +43,9 @@ export function graphqlOperation(input: RequestInfo | URL, init?: RequestInit): 
 
 export function graphqlVariables(input: RequestInfo | URL, init?: RequestInit) {
   return request(input, init)?.vars ?? null
+}
+
+/** What the request asks, for a test that executes it. A request that names a stored document has no text. */
+export function graphqlText(input: RequestInfo | URL, init?: RequestInit): string | null {
+  return request(input, init)?.text ?? null
 }

@@ -7,6 +7,7 @@ import {
   isKeepersRosterGqlUrl,
   makeKeepersRosterGqlEnvelope,
 } from '../../test-support/keepers-graphql'
+import { unreadBoardNote } from '../../lib/board-sources'
 import { html } from '../../lib/html'
 import { render, act, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import {
@@ -427,41 +428,42 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(failed.turns.secondary).toBe('토큰 조회 실패')
   })
 
-  it('extracts multi-keeper team handoff & succession entries without Cytoscape', () => {
+  it('names whom the Board says a post is for, and nobody for a name that is only quoted', () => {
     const handoffs = buildTeamHandoffPulse(
       [
         {
-          id: 'p1',
+          postId: 'p1',
           title: 'PR #123 handoff',
-          body: 'Passing review to @code-reviewer-uncle',
           author: 'code-reviewer-sister',
-          hearth: 'pr-review',
-          created_at: '2026-11-24T00:00:00Z',
-          reply_count: 2,
-          mentions: [],
-          succession_parent_id: null,
+          audience: { __typename: 'BoardAudienceTargets', targets: ['code-reviewer-sister', 'code-reviewer-uncle'] },
+          replyCount: 2,
+          predecessorCount: 0,
         },
         {
-          id: 'p2',
+          postId: 'p2',
           title: 'Leader succession',
-          body: 'Continuing sprint',
           author: 'e-masc-the-leader',
-          hearth: 'ops',
-          created_at: '2026-11-24T00:01:00Z',
-          reply_count: 0,
-          mentions: [],
-          succession_parent_id: 'p0',
+          audience: null,
+          replyCount: 0,
+          predecessorCount: 1,
+        },
+        {
+          postId: 'p3',
+          title: 'How `@code-reviewer-uncle` is written',
+          author: 'code-reviewer-sister',
+          audience: null,
+          replyCount: 1,
+          predecessorCount: 0,
         },
       ],
       [makeKeeper({ name: 'code-reviewer-sister' }), makeKeeper({ name: 'code-reviewer-uncle' }), makeKeeper({ name: 'e-masc-the-leader' })],
     )
 
-    expect(handoffs).toHaveLength(2)
-    expect(handoffs[0]!.kind).toBe('handoff')
-    expect(handoffs[0]!.toKeepers).toEqual(['code-reviewer-uncle'])
-    expect(handoffs[0]!.route).toBe('/knowledge/board/p1')
-    expect(handoffs[1]!.kind).toBe('succession')
-    expect(handoffs[1]!.route).toBe('/knowledge/board/p2')
+    expect(handoffs).toMatchObject([
+      { kind: 'handoff', toKeepers: ['code-reviewer-uncle'], route: '/knowledge/board/p1' },
+      { kind: 'succession', toKeepers: [], route: '/knowledge/board/p2' },
+      { kind: 'collab', toKeepers: [], route: '/knowledge/board/p3' },
+    ])
   })
 
   it('asks once for the model settings when the server has loaded none, however many Keepers wait for them', () => {
@@ -807,17 +809,16 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({
           data: {
             boardPosts: {
-              posts: [{
+              edges: [{ node: {
                 id: btoa('BoardPost:b1'),
                 postId: 'b1',
                 title: 'Review handoff',
-                body: 'Over to @e-masc-the-leader',
                 author: 'code-reviewer-sister',
-                hearth: null,
-                createdAtIso: '2026-12-07T00:00:00Z',
+                audience: { __typename: 'BoardAudienceTargets', targets: ['e-masc-the-leader'] },
                 replyCount: 2,
-                metaJson: null,
-              }],
+                predecessorCount: 0,
+              } }],
+              unreadableSources: [],
             },
           },
         })
@@ -934,17 +935,16 @@ describe('PulseWorkspace DOM Integration', () => {
         return unavailable === 'all' ? fail() : json({
           data: {
             boardPosts: {
-              posts: [{
+              edges: [{ node: {
                 id: btoa('BoardPost:b1'),
                 postId: 'b1',
                 title: `Handoff ${revision}`,
-                body: 'Over to @code-reviewer-uncle',
                 author: 'code-reviewer-sister',
-                hearth: null,
-                createdAtIso: '2026-12-07T00:00:00Z',
+                audience: { __typename: 'BoardAudienceTargets', targets: ['code-reviewer-uncle'] },
                 replyCount: 2,
-                metaJson: null,
-              }],
+                predecessorCount: 0,
+              } }],
+              unreadableSources: [],
             },
           },
         })
@@ -2097,7 +2097,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(refreshButton.textContent?.trim()).toBe('새로고침'))
   })
 
-  it('loads shell and board posts (with metaJson succession) via GraphQL without calling legacy REST routes', async () => {
+  it('loads the shell and the Board posts via GraphQL without calling legacy REST routes', async () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-pulse-b2', role: 'admin' })
     const requestedUrls: string[] = []
     let boardDown = false
@@ -2134,17 +2134,16 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({
           data: {
             boardPosts: {
-              posts: [{
+              edges: [{ node: {
                 id: btoa('BoardPost:post-succ-1'),
                 postId: 'post-succ-1',
                 title: 'Succession handoff',
-                body: 'Handing off to @beta',
                 author: 'alpha',
-                hearth: 'ops',
-                createdAtIso: '2026-12-07T00:30:00Z',
+                audience: { __typename: 'BoardAudienceTargets', targets: ['beta'] },
                 replyCount: 4,
-                metaJson: JSON.stringify({ succession_parent_id: 'post-root-0' }),
-              }],
+                predecessorCount: 1,
+              } }],
+              unreadableSources: ['COMMENTS'],
             },
           },
         })
@@ -2170,14 +2169,16 @@ describe('PulseWorkspace DOM Integration', () => {
     })
     expect(bundle.board).toMatchObject({
       kind: 'value',
-      data: [{
-        id: 'post-succ-1',
-        author: 'alpha',
-        hearth: 'ops',
-        created_at: '2026-12-07T00:30:00Z',
-        reply_count: 4,
-        succession_parent_id: 'post-root-0',
-      }],
+      data: {
+        posts: [{
+          postId: 'post-succ-1',
+          author: 'alpha',
+          audience: { __typename: 'BoardAudienceTargets', targets: ['beta'] },
+          replyCount: 4,
+          predecessorCount: 1,
+        }],
+        unread: unreadBoardNote(['COMMENTS']),
+      },
     })
 
     // Retryable 503 on board retains last posts.

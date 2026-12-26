@@ -33,6 +33,14 @@ Repeated record selections can declare their GraphQL object type with
 that reaches the record emits one named fragment and spreads it at all uses.
 The ATD record name identifies the fragment within the document.
 
+A record that selects a fragment and more of the same object holds the fragment
+in a field named "...": [post <json name="..."> : board_post]. The field is a
+spread in the document, and the record takes
+[<json adapter.ocaml="Graphql_spread">] to read it back.
+
+A field passes fixed arguments with [comments <graphql args="last: 100"> : ...].
+On the field of [query_root] they come before the query variables.
+
 An enum variable is an ATD sum type of plain constructors declared with
 <ocaml repr="classic">. Its GraphQL type is the ATD type name in PascalCase
 (gate_connector_name_scope is GateConnectorNameScope), its labelled argument
@@ -228,6 +236,8 @@ DEFAULT_ML = DEFAULT_TARGETS[0].ml
 OPERATION_NAME = DEFAULT_TARGETS[0].operation_name
 
 SCALARS = frozenset({"string", "int", "float", "bool", "unit"})
+# JSON name of the field that holds the fragment a record spreads.
+SPREAD = "..."
 
 
 @dataclasses.dataclass(frozen=True)
@@ -239,6 +249,8 @@ class Field:
     optional: bool = False
     # [list] in the ATD type.
     is_list: bool = False
+    # Fixed arguments, from [<graphql args="...">].
+    args: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -312,6 +324,7 @@ def strip_atd_comments(source: str) -> str:
 
 
 JSON_NAME_RE = re.compile(r'<json\s+name="([^"]+)"\s*>')
+GRAPHQL_ARGS_RE = re.compile(r'<graphql\s+args="([^"]+)"\s*>')
 ANNOT_RE = re.compile(r"<[^>]*>")
 TYPE_HEAD_RE = re.compile(
     r'\btype\s+([a-z_][a-zA-Z0-9_]*)\s*'
@@ -347,6 +360,9 @@ def parse_record_body(
             raise ValueError(
                 f"ATD record '{name}': 'inherit' is not supported by gen_tui_graphql_query.py"
             )
+        # Arguments have a colon of their own, so they go before the field splits.
+        args = GRAPHQL_ARGS_RE.search(entry)
+        entry = GRAPHQL_ARGS_RE.sub(" ", entry)
         if ":" not in entry:
             raise ValueError(f"ATD record '{name}': malformed field {entry!r}")
         lhs, rhs = entry.split(":", 1)
@@ -364,6 +380,7 @@ def parse_record_body(
                 base_type=scalar_wraps.get(base_type, base_type),
                 optional=optional,
                 is_list=is_list,
+                args=args.group(1) if args else "",
             )
         )
     if not fields:
@@ -455,7 +472,7 @@ def render_selection(
     indent: int,
     stack: tuple[str, ...],
     fragments: dict[str, list[str]],
-    root_args: str = "",
+    variable_args: str = "",
 ) -> list[str]:
     if type_name in stack:
         raise ValueError(f"Cyclic ATD type reference: {' -> '.join(stack + (type_name,))}")
@@ -466,7 +483,7 @@ def render_selection(
     lines: list[str] = []
     next_stack = stack + (type_name,)
     if isinstance(tdef, RecordDef):
-        spread = f"{pad}...fields_{type_name}"
+        spread = f"{pad}{SPREAD}fields_{type_name}"
         if tdef.fragment:
             if not stack:
                 raise ValueError(f"Cannot spread a fragment on query root '{type_name}'")
@@ -475,8 +492,21 @@ def render_selection(
             indent = 1
             pad = "  "
         for field in tdef.fields:
+            if field.wire_name == SPREAD:
+                spread_def = defs.get(field.base_type)
+                if not isinstance(spread_def, RecordDef) or not spread_def.fragment:
+                    raise ValueError(
+                        f"'{type_name}.{field.ocaml_name}' spreads '{field.base_type}', "
+                        "which declares no fragment"
+                    )
+                lines.extend(render_selection(
+                    defs, field.base_type, indent, next_stack, fragments
+                ))
+                continue
+            given = [a for a in (field.args, "" if stack else variable_args) if a]
+            name = field.wire_name + (f"({', '.join(given)})" if given else "")
             if field.base_type in SCALARS:
-                lines.append(f"{pad}{field.wire_name}")
+                lines.append(f"{pad}{name}")
             else:
                 child = defs.get(field.base_type)
                 if child is None:
@@ -484,10 +514,9 @@ def render_selection(
                         f"Unknown ATD type '{field.base_type}' on field '{type_name}.{field.ocaml_name}'"
                     )
                 if isinstance(child, SumDef) and not child.is_union:
-                    lines.append(f"{pad}{field.wire_name}")
+                    lines.append(f"{pad}{name}")
                 else:
-                    args = root_args if not stack else ""
-                    lines.append(f"{pad}{field.wire_name}{args} {{")
+                    lines.append(f"{pad}{name} {{")
                     lines.extend(render_selection(
                         defs, field.base_type, indent + 1, next_stack, fragments
                     ))
@@ -732,11 +761,7 @@ def generate_modules(
     if not isinstance(defs.get(root_type), RecordDef):
         raise ValueError(f"Expected record type '{root_type}' in {atd_path}")
     variables = parse_variables(defs, atd_path, prefix)
-    root_args = (
-        "(" + ", ".join(f"{v.wire_name}: ${v.wire_name}" for v in variables) + ")"
-        if variables
-        else ""
-    )
+    variable_args = ", ".join(f"{v.wire_name}: ${v.wire_name}" for v in variables)
     var_decls = (
         "("
         + ", ".join(
@@ -749,15 +774,16 @@ def generate_modules(
     )
     fragments: dict[str, list[str]] = {}
     body_lines = render_selection(
-        defs, root_type, indent=1, stack=(), fragments=fragments, root_args=root_args
+        defs,
+        root_type,
+        indent=1,
+        stack=(),
+        fragments=fragments,
+        variable_args=variable_args,
     )
     query = f"query {operation_name}{var_decls} {{\n" + "\n".join(body_lines) + "\n}\n"
     for fragment in fragments.values():
         query += "\n" + "\n".join(fragment) + "\n"
-    if root_args and root_args not in query:
-        raise ValueError(
-            f"{atd_path}: the '{root_type}' field must be an object or union to take arguments"
-        )
     compact = compact_graphql(query)
     get_prefix = "/graphql?query=" + urllib.parse.quote(compact, safe="")
     # atdgen names the module after the file: connector_names_graphql_t.ml is

@@ -117,6 +117,9 @@ val decode : string -> node_ref option
     refused, such as one with unused Base64 padding bits set, or one that
     escapes a character a column holds as it is. *)
 
+val decode_board : string -> board option
+(** {!decode} for an input that names a Board object and nothing else. *)
+
 (** What a Node type's [load] answers for one domain id, after the type's
     [authorize] admitted the caller. [node(id:)] answers [Found] with the
     object, [Hidden] with [null], and [Forbidden] and [Failed] with a field

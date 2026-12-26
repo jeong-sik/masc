@@ -112,9 +112,7 @@ let test_work_tab_reads_the_board () =
   let asks_for_the_board (m : Model.t) =
     sent_get
       (Cmd.Get_board_feed
-         { filter = Knowledge_board_store.board_filter m.knowledge;
-           limit = Some 50;
-           offset = None })
+         { filter = Knowledge_board_store.board_filter m.knowledge })
       (View_fetches.fetches_for_current_view ~force:false m)
   in
   Alcotest.(check bool) "an unread Board is asked for" true
@@ -123,7 +121,7 @@ let test_work_tab_reads_the_board () =
     { work_tab with
       knowledge =
         Knowledge_board_store.apply_board ~observed_at:t0
-          { posts = []; count = 0; sort_by = "hot"; signal_only = false }
+          { posts = []; has_more = false; unreadable_sources = [] }
           work_tab.knowledge }
   in
   Alcotest.(check bool) "a Board in hand is not asked for again" false

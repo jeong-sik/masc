@@ -7,6 +7,7 @@
 
 import { useEffect, type ReactNode } from 'react'
 import { sessionEpoch } from '../../core/auth'
+import { useUnnamedReads } from '../../core/followed-reads'
 import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
@@ -294,5 +295,6 @@ export function GraphqlHiveStatusCard({ read }: { readonly read: Observed<Graphq
 export function GraphqlHivePanel() {
   const epoch = sessionEpoch.value
   useEffect(() => { void loadGraphqlHiveStatus('mount') }, [epoch])
+  useUnnamedReads(() => { void loadGraphqlHiveStatus('mount') })
   return html`<${GraphqlHiveStatusCard} read=${readGraphqlHiveStatus()} />`
 }

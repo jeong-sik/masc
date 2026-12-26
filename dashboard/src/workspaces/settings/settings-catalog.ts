@@ -19,13 +19,37 @@ export interface SettingsPageSpec {
   readonly title: BilingualCopy
   /** What a person changes here, in one sentence. */
   readonly about: BilingualCopy
+  /** The part of the menu it stands in. The settings file has none: it holds the settings of every page. */
+  readonly group?: keyof typeof SETTINGS_GROUPS
   readonly sections: readonly SettingsSectionSpec[]
+}
+
+/** What the pages of one part of the menu are about. */
+const SETTINGS_GROUPS = {
+  connections: { ko: '연결', en: 'Connections' },
+  keepers: { ko: 'Keeper', en: 'Keepers' },
+  server: { ko: '서버', en: 'Server' },
+} as const satisfies Record<string, BilingualCopy>
+
+export const settingsGroupTitle = (group: SettingsPageSpec['group']): BilingualCopy | null =>
+  group === undefined ? null : SETTINGS_GROUPS[group]
+
+/** The parts of a menu, in the order of its entries. */
+export function inGroups<T extends { readonly group: string | null }>(items: readonly T[]): readonly { readonly title: string | null; readonly items: readonly T[] }[] {
+  const parts: { readonly title: string | null; readonly items: T[] }[] = []
+  for (const item of items) {
+    const last = parts.at(-1)
+    if (last !== undefined && last.title === item.group) last.items.push(item)
+    else parts.push({ title: item.group, items: [item] })
+  }
+  return parts
 }
 
 /** The pages of the workspace settings in menu order. */
 export const SETTINGS_PAGES = [
   {
     id: 'connectors',
+    group: 'connections',
     title: { ko: '메신저 · 웹훅', en: 'Messengers & webhooks' },
     about: {
       ko: 'Slack, Discord 같은 메신저와 웹훅을 Keeper에게 잇습니다.',
@@ -38,12 +62,14 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'storage',
+    group: 'connections',
     title: { ko: '공유 폴더', en: 'Shared folders' },
     about: { ko: 'Keeper들이 함께 쓸 폴더와 읽고 쓸 수 있는 Keeper를 정합니다.', en: 'Choose the folders Keepers share, and who may read or write each one.' },
     sections: [],
   },
   {
     id: 'repositories',
+    group: 'connections',
     title: { ko: 'Git 저장소', en: 'Git repositories' },
     about: { ko: 'Keeper가 일할 Git 저장소를 등록합니다.', en: 'Register the Git repositories Keepers work on.' },
     sections: [
@@ -52,6 +78,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'web-search',
+    group: 'connections',
     title: { ko: '웹 검색', en: 'Web search' },
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
@@ -65,6 +92,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'keepers',
+    group: 'keepers',
     title: { ko: 'Keeper가 일하는 때 · 한 턴', en: 'When Keepers work & turns' },
     about: { ko: '모든 Keeper가 스스로 일을 시작하는 때와 한 턴에 담는 것을 정합니다.', en: 'Choose when Keepers start work by themselves and what a turn carries.' },
     sections: [
@@ -81,6 +109,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'answers',
+    group: 'keepers',
     title: { ko: '모델 답 · Fusion', en: 'Model answers & Fusion' },
     about: { ko: 'Keeper가 받는 답의 성격과 답을 기다리는 시간, Fusion을 정합니다.', en: 'Set how models answer Keepers, how long to wait for them, and Fusion.' },
     sections: [
@@ -95,6 +124,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'access',
+    group: 'keepers',
     title: { ko: '승인 · 시크릿 · 공개 범위', en: 'Approvals, secrets & who sees what' },
     about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, Keeper 기록을 읽는 사람을 정합니다.', en: 'Set how approvals wait, where secrets are read from, and who reads Keeper records.' },
     sections: [
@@ -109,6 +139,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'memory',
+    group: 'keepers',
     title: { ko: 'Keeper 기억 · Skill · Wiki', en: 'Keeper memory, Skills & Wiki' },
     about: { ko: 'Keeper가 턴마다 받는 기억의 크기와 Skill을 찾는 곳, Wiki 목차를 정합니다.', en: 'Choose how much memory a Keeper gets each turn, where Skills are found, and the Wiki contents.' },
     sections: [
@@ -120,12 +151,14 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'prompts',
+    group: 'keepers',
     title: { ko: '공유 프롬프트', en: 'Shared prompts' },
     about: { ko: '모든 Keeper와 내부 작업이 함께 받는 글입니다.', en: 'The text every Keeper and internal job receives.' },
     sections: [],
   },
   {
     id: 'typesafeai',
+    group: 'keepers',
     title: { ko: '판단 맡기기 (TypeSafe AI)', en: 'Outside decisions (TypeSafe AI)' },
     about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 외부 서비스 TypeSafe AI에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to TypeSafe AI, an outside service.' },
     sections: [
@@ -136,6 +169,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'media',
+    group: 'keepers',
     title: { ko: '파일 · 이미지 · 음성', en: 'Files, Images & Voice' },
     about: { ko: '주고받는 파일, 이미지, 음성의 크기와 시간을 정합니다.', en: 'Set the size and time limits of files, images and voice.' },
     sections: [
@@ -149,6 +183,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'sandbox',
+    group: 'keepers',
     title: { ko: '샌드박스', en: 'Sandbox' },
     about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in.' },
     sections: [
@@ -166,6 +201,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'server',
+    group: 'server',
     title: { ko: '서버 · 네트워크', en: 'Server & Network' },
     about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양을 정합니다.', en: 'Set the server address, its certificate and how many requests it takes.' },
     sections: [
@@ -184,6 +220,7 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'records',
+    group: 'server',
     title: { ko: '기록 보관 · 로그 · 지표', en: 'Records, logs & metrics' },
     about: { ko: '기록을 며칠 동안 두고 무엇을 로그에 남길지, 지표를 어디로 보낼지 정합니다.', en: 'Choose how long records are kept, what is logged, and where metrics are sent.' },
     sections: [

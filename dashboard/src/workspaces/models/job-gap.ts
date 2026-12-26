@@ -4,7 +4,7 @@ import { html } from '../../lib/html'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { orderNamed, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
-import { clockWords, jobWords, say } from './words'
+import { accountName, clockWords, jobWords, say } from './words'
 
 interface Gap {
   readonly says: string
@@ -85,8 +85,16 @@ export function stuckWords(stored: ModelSettings, name: string, now: number): st
   const order = typeof stored.defaultOrder === 'string' ? orderNamed(stored, stored.defaultOrder) : undefined
   if (saved.followsDefault && !order?.answersNow) return null
   const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
-  const none = say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')
-  return back ? `${none} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}` : none
+  // The order answers and the job does not: a job leaves out the accounts that cannot do it, for their model or for what they do not say.
+  const calls = saved.followsDefault ? order?.answersNow : null
+  const model = calls ? order?.steps[calls.step]?.model : undefined
+  if (!calls || model === undefined) {
+    const none = say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')
+    return back ? `${none} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}` : none
+  }
+  const account = accountName(stored, calls.account)
+  const unable = say(`이 순서가 지금 부르는 계정(${account.ko}, ${model})은 이 일을 맡을 수 없습니다.`, `The ${account.en} (${model}) that this order calls now cannot do this job.`)
+  return back ? `${unable} ${say(`맡을 수 있는 계정은 ${back.ko}에 돌아옵니다.`, `One that can is back ${back.en}.`)}` : unable
 }
 
 /** What a job without steps of its own goes by, or what it lacks. `null` until the server has said it. */

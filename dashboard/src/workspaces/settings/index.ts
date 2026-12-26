@@ -42,7 +42,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/common/fe
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
 import { SettingsCategoryNav, type CategoryChoice } from './settings-category-nav'
-import { RefreshButton } from '../../components/primitives/refresh-button'
+import { ReadAgain } from '../../components/common/read-state'
 import {
   filterSlashCommands,
   slashOptionId,
@@ -83,7 +83,7 @@ import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-genera
 import { wordsFound, wordsOf } from '../../lib/match-words'
 import { ReposTab } from '../infra/repos-tab'
 import { GraphqlHivePanel } from '../runtime/graphql-hive-status-card'
-import { loadGraphqlHiveStatus } from '../runtime/graphql-hive-status-read'
+import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from '../runtime/graphql-hive-status-read'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import { reloadScopeNotice } from './types'
@@ -159,10 +159,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
   const pageHeading = useRef<HTMLHeadingElement>(null)
-  const fromCommand = useRef(false)
+  const toHeading = useRef(false)
   useLayoutEffect(() => {
-    if (!fromCommand.current) return
-    fromCommand.current = false
+    if (!toHeading.current) return
+    toHeading.current = false
     pageHeading.current?.focus()
   }, [pageId])
 
@@ -176,12 +176,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }, [onNavigate])
   // The setting a link named. It is drawn even while its switch is off.
   const [linked, setLinked] = useState<string | null>(null)
-  // A command leaves the search box for the heading of the page it opens.
-  const openByCommand = useCallback((id: string, address: string) => {
+  // What was pressed goes away with the page it stood on: a command with the search box, the front page's list, the menu
+  // on the way to the front page. The heading of the page it opens takes the focus.
+  const openAtHeading = useCallback((id: string) => {
+    pendingFocus.current = null
     setSearch({ page: null, text: '' })
     if (id === (pageId ?? HOME_ID)) pageHeading.current?.focus()
-    else fromCommand.current = true
-    onNavigate(address)
+    else toHeading.current = true
+    onNavigate(addressOfPage(id))
   }, [onNavigate, pageId])
 
   // Kept outside this component, so another screen and back finds the edits.
@@ -322,7 +324,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       isNear: most > 0 && most < words.length,
     }
   }, [pages, effectiveSearchQuery])
-  const foundPages = pages.filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, fields: [] }))
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
     if (effectiveSearchQuery === '') {
       return (activePage?.sections ?? []).map((section) => ({
@@ -341,7 +342,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       }
     })).filter((section) => section.fields.length > 0)
   }, [pages, activePage, effectiveSearchQuery, found, sleeping])
-  const shownCount = foundPages.length + shownSections.reduce((count, section) => count + section.fields.length, 0)
+  const shownCount = pages.filter((page) => found.ids.has(page.id)).length + shownSections.reduce((count, section) => count + section.fields.length, 0)
   // The section the address names.
   const linkedSection = shownSections.find((section) => section.id === routeQuery.open)?.key
   // A closed section opens by itself while a link names it or it holds a changed value or an edit.
@@ -581,7 +582,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       description: page.title,
       category: 'Pages',
       keywords: [page.title, ...(page.id === 'file' ? ['toml', 'runtime.toml', '원문'] : memberPage(page.id)?.keywords ?? [])],
-      onSelect: () => openByCommand(page.id, addressOfPage(page.id)),
+      onSelect: () => openAtHeading(page.id),
     }))
     const actionItems: SlashCommandItem[] = [
       {
@@ -634,7 +635,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       })
     }
     return [...navItems, ...actionItems]
-  }, [pages, stagedCount, hasInvalidNumber, busy, schemaData, openByCommand, adminLocked, showKeyPaths])
+  }, [pages, stagedCount, hasInvalidNumber, busy, schemaData, openAtHeading, adminLocked, showKeyPaths])
 
   const slashOpen = isSlashMode && !slashDismissed
   const slashMatches = useMemo(
@@ -643,16 +644,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   )
 
   const activeSlashIndex = Math.min(slashIndex, slashMatches.length - 1)
-  const pageChoices = useMemo<readonly CategoryChoice[]>(() => {
-    const choices = pages.map((page) => ({
-      id: page.id,
-      label: page.title,
-      href: `#${addressOfPage(page.id)}`,
-      edited: page.fields.filter((field) => field.full_key in staged).length,
-      dividerBefore: page.id === 'file',
-    }))
-    return [{ id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}` }, ...choices]
-  }, [pages, staged])
+  const listedPages = useMemo(() => pages.map((page) => ({
+    ...page,
+    href: `#${addressOfPage(page.id)}`,
+    edited: page.fields.filter((field) => field.full_key in staged).length,
+  })), [pages, staged])
+  const pageChoices = useMemo<readonly CategoryChoice[]>(() => [
+    { id: HOME_ID, label: HOME_TITLE, href: `#${ROUTE.settings}`, group: null },
+    ...listedPages.map(({ id, title, href, edited, group }) => ({ id, label: title, href, edited, group })),
+  ], [listedPages])
+  const foundPages = listedPages.filter((page) => found.ids.has(page.id)).map((page) => ({ ...page, group: null, fields: [] }))
 
   const renderField = (field: ConfigField, reloadOnHeading: boolean): ReactNode => html`
     <${SettingsFieldRow}
@@ -773,6 +774,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const showsHive = pageId === 'records' && !searching && !adminLocked
   // A file carries the settings of every page, so it stands only where all of them are looked at.
   const wholeSettings = pageId === null || pageId === 'file'
+  // The front page lists every page itself, with what each one holds.
+  const isFront = pageId === null
+  // The reads this page draws. One that fails is offered again beside the heading.
+  const reads = [...(readsFields || searching ? [schemaObs] : []), ...(showsHive ? [readGraphqlHiveStatus()] : [])]
+  const showsKeys = searching || openFields.length > 0 || (isFront && allFields.some(isChanged))
   const panel = pageId === 'repositories' ? html`
       <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
         onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
@@ -795,7 +801,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       className="set-shell"
       data-fill=${!searching && pageId === 'prompts' ? 'true' : undefined}
       data-testid="settings-workspace"
-      data-resizable="true"
+      data-resizable=${isFront ? undefined : 'true'}
+      data-front=${isFront ? 'true' : undefined}
       style=${{ '--set-nav-w': `${navWidth}px` }}
     >
       <header className="ov-head set-full">
@@ -859,35 +866,36 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </div>
       `}
 
-      <${SettingsCategoryNav}
-        items=${pageChoices}
-        current=${effectiveSearchQuery ? '' : pageId ?? HOME_ID}
-        onSelect=${selectPage}
-      />
-
-      <${SplitHandle}
-        id="settings-nav"
-        orientation="vertical"
-        value=${navWidth}
-        defaultSize=${220}
-        min=${180}
-        max=${360}
-        cssVar="--set-nav-w"
-        targetRef=${shellRef}
-        onChange=${setNavWidth}
-        label="설정 메뉴 너비 조절"
-        className="set-split-handle"
-        testId="settings-split-handle"
-      />
+      ${!isFront && html`
+        <${SettingsCategoryNav}
+          items=${pageChoices}
+          current=${effectiveSearchQuery ? '' : pageId}
+          onSelect=${(id: string) => id === HOME_ID ? openAtHeading(id) : selectPage(id)}
+        />
+        <${SplitHandle}
+          id="settings-nav"
+          orientation="vertical"
+          value=${navWidth}
+          defaultSize=${220}
+          min=${180}
+          max=${360}
+          cssVar="--set-nav-w"
+          targetRef=${shellRef}
+          onChange=${setNavWidth}
+          label="설정 메뉴 너비 조절"
+          className="set-split-handle"
+          testId="settings-split-handle"
+        />
+      `}
 
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
         ${(searching || !ownsHead) && html`<div className="set-page-head">
           ${searching ? heading(`「${effectiveSearchQuery}」${schemaData === null ? ' 찾기' : `${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`}`, true) : pageTitle}
-          ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
+          ${!adminLocked && html`
             <div className="set-page-actions">
-              ${keyPathToggle}
-              <${RefreshButton} targetLabel="설정"
-                onRefresh=${() => Promise.all([loadSchema('manual'), showsHive ? loadGraphqlHiveStatus('manual') : null])} />
+              <${ReadAgain} reads=${reads}
+                onReread=${() => Promise.all([loadSchema('manual'), showsHive ? loadGraphqlHiveStatus('manual') : null])} />
+              ${showsKeys && keyPathToggle}
             </div>
           `}
         </div>`}
@@ -905,11 +913,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
 
         ${!effectiveSearchQuery && pageId === null && html`
-          <${SettingsHome} pages=${pages} onOpenPage=${selectPage} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
+          <${SettingsHome} pages=${listedPages} onOpenPage=${openAtHeading} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
         `}
 
         ${schemaData !== null && foundPages.length > 0 && html`
-          <${SettingsHome} pages=${foundPages} onOpenPage=${selectPage} onOpenField=${openField} />
+          <${SettingsHome} pages=${foundPages} onOpenPage=${openAtHeading} onOpenField=${openField} />
         `}
 
         ${effectiveSearchQuery && schemaObs.kind === 'value' && shownCount === 0 && html`

@@ -7,6 +7,8 @@ import { Check, ChevronRight, Copy } from 'lucide-react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { html } from '../../lib/html'
 import { changeValueText } from './settings-change-preview'
+import { inGroups } from './settings-catalog'
+import { EditedCount, openHere } from './settings-category-nav'
 import { isChanged } from './settings-field-state'
 import { useCopyConfigKey } from './use-copy-config-key'
 import './settings-summary.css'
@@ -15,6 +17,12 @@ export interface HomePage {
   readonly id: string
   readonly title: string
   readonly about: string
+  /** The heading it stands under. */
+  readonly group: string | null
+  /** The hash address of the page. */
+  readonly href: string
+  /** Fields with an edit not saved yet. */
+  readonly edited?: number
   readonly fields: readonly ConfigField[]
 }
 
@@ -145,18 +153,25 @@ function ChangedValues({ page, onOpenField, showKeyPath, copiedKey, onCopyKey }:
 export function SettingsHome({ pages, onOpenPage, onOpenField, showKeyPath = false }: SettingsHomeProps) {
   const { copiedKey, copyConfigKey } = useCopyConfigKey()
   return html`
-    <ul className="set-home" data-testid="settings-home">
-      ${pages.map((page) => html`
-        <li key=${page.id} className="set-home-page" data-page=${page.id}>
-          <button type="button" className="set-home-open" onClick=${() => onOpenPage(page.id)}>
-            <strong>${page.title}</strong>
-            <span>${page.about}</span>
-            <${ChevronRight} size=${14} aria-hidden="true" />
-          </button>
-          <${ChangedValues} page=${page} onOpenField=${onOpenField} showKeyPath=${showKeyPath}
-            copiedKey=${copiedKey} onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)} />
-        </li>
+    <div className="set-home" data-testid="settings-home">
+      ${inGroups(pages).map(({ title, items }) => html`
+        <section key=${title ?? items[0]!.id} className="set-home-part">
+          ${title !== null && html`<h3>${title}</h3>`}
+          <ul>
+            ${items.map((page) => html`
+              <li key=${page.id} className="set-home-page" data-page=${page.id}>
+                <a className="set-home-open" href=${page.href} onClick=${openHere(() => onOpenPage(page.id))}>
+                  <strong>${page.title}<${EditedCount} edited=${page.edited} /></strong>
+                  <span>${page.about}</span>
+                  <${ChevronRight} size=${14} aria-hidden="true" />
+                </a>
+                <${ChangedValues} page=${page} onOpenField=${onOpenField} showKeyPath=${showKeyPath}
+                  copiedKey=${copiedKey} onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)} />
+              </li>
+            `)}
+          </ul>
+        </section>
       `)}
-    </ul>
+    </div>
   `
 }

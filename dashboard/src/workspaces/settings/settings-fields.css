@@ -542,6 +542,18 @@
   font-size: var(--fs-12);
 }
 
+.set-nav-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.set-nav-part-title {
+  padding: var(--sp-3) var(--sp-3) 0;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
 /* Sets the page that edits the file itself apart in the menu. */
 .set-nav-divider {
   height: 1px;

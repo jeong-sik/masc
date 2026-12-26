@@ -99,7 +99,7 @@ describe('a changed value on one line', () => {
     const openBtn = hidden.container.querySelector<HTMLButtonElement>('.set-summary-open')!
     expect(openBtn.getAttribute('title')).toBe('server.log_level')
     expect(hidden.container.querySelector('.set-copy-key-btn')).toBeNull()
-    fireEvent.click(hidden.getByRole('button', { name: /서버 · 네트워크.*서버 주소를 정합니다/ }))
+    fireEvent.click(hidden.container.querySelector('.set-home-open')!)
     expect(onOpenPage).toHaveBeenCalledWith('server')
     fireEvent.click(openBtn)
     expect(onOpen).toHaveBeenCalledWith('server', 'server.log_level')

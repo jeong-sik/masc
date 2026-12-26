@@ -12,6 +12,7 @@
   keeper_check_ending
   keeper_group_check
   keeper_group_config
+  patchbay_panel
   patchbay_signal
   patchbay_producer
   patchbay_jack_rings

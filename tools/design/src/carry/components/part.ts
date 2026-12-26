@@ -1,12 +1,14 @@
 // What a part is, read off its markup: what the attributes of its element fill,
-// where its content goes, and which other parts it is built from.
+// where its content goes, and which other parts it is built from. The page is
+// one more of them, for React.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { HOLE, holesIn, slotOf } from '../../built.ts'
+import { bodyOf } from '../../compose.ts'
 import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { ended } from '../../syntax.ts'
-import { attributeOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'
+import { attributeOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
@@ -42,14 +44,16 @@ export const asksIn = (components: Components) => (element: Tree.Element, attrib
 export const hasHole = (text: string): boolean => text.search(HOLE) >= 0
 /** A picture whose name an attribute fills. */
 export const ANY_PICTURE = /asset:[\w./-]*\{[\w-]+(=[^}]*)?\}/
-/** A text or an attribute, taken apart at its holes. */
-export function piecesOf(text: string): readonly (string | Hole)[] {
+/** A text or an attribute of a component, taken apart at its holes. */
+export function piecesOf(text: string, { holes }: Pick<Component, 'holes'>): readonly (string | Hole)[] {
   const pieces: (string | Hole)[] = []
   let from = 0
   for (const hole of text.matchAll(HOLE)) {
-    if (hole.index > from) pieces.push(text.slice(from, hole.index))
     // A page asks for an attribute in small letters.
-    pieces.push({ name: hole[1]!.toLowerCase(), otherwise: hole[2] })
+    const name = hole[1]!.toLowerCase()
+    if (!holes.has(name)) continue
+    if (hole.index > from) pieces.push(text.slice(from, hole.index))
+    pieces.push({ name, otherwise: hole[2] })
     from = hole.index + hole[0].length
   }
   return from < text.length || !pieces.length ? [...pieces, text.slice(from)] : pieces
@@ -61,7 +65,7 @@ export const textIn = (element: Tree.Element): string => element.childNodes.map(
 export const isWords = (node: Tree.Node): node is Tree.TextNode => isText(node) && !isStyles(node)
 
 /** Takes elements out of a tree. */
-function taken(tree: Tree.DocumentFragment, goes: (element: Tree.Element) => boolean): readonly Tree.Element[] {
+function taken(tree: Tree.ParentNode, goes: (element: Tree.Element) => boolean): readonly Tree.Element[] {
   const out: Tree.Element[] = []
   for (const node of nodesOf(tree)) if ('childNodes' in node) node.childNodes = node.childNodes.filter(child => {
     if (!isElement(child) || !goes(child)) return true
@@ -71,6 +75,8 @@ function taken(tree: Tree.DocumentFragment, goes: (element: Tree.Element) => boo
   return out
 }
 const stylesOf = (style: Tree.Element) => { const media = attributeOf(style, 'media'), css = textIn(style).trim(); return media ? `@media ${media} {\n${css}\n}` : css }
+/** Takes the style sheets out of a tree, as one. */
+const styled = (tree: Tree.ParentNode) => taken(tree, e => isPlain(e) && e.tagName === 'style').map(style => ended(stylesOf(style))).join('\n')
 
 // The names with a hyphen that a page has already, https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name.
 const ITS_OWN = new Set(['annotation-xml', 'color-profile', 'font-face', 'font-face-src', 'font-face-uri', 'font-face-format', 'font-face-name', 'missing-glyph'])
@@ -88,7 +94,11 @@ export function lossesOf({ runs, fetched }: Stilled, file: string): readonly Los
 /** Stands for whatever a site gives a part, to see what of it would be fetched. */
 const FROM_A_SITE = 'https://site.invalid/'
 
-export function componentsOf(parts: readonly Part[]): { readonly components: Components; readonly lost: readonly Loss[] } {
+/** What the page of a design is called among its components. No part has a capital in its name. */
+export const PAGE = 'Page'
+
+/** The components of a design by their names, those of the parts first and the page last. */
+export function componentsOf(parts: readonly Part[], sheet: string): { readonly components: Components; readonly lost: readonly Loss[] } {
   const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => [name, partOf(html)]))
   const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
   const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
@@ -106,7 +116,7 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
       lost.push({ in: `components/${name}`, what: 'srcdoc', outcome: 'dropped', say: 'The words that fill it would be read as a page, and could run in the site, so it is left out.' })
     }
     // Which attributes a part asks for is known when nothing is left in it that runs.
-    const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(style => ended(stylesOf(style))).join('\n')
+    const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = styled(tree)
     const about = tree.childNodes.filter(isComment).map(c => c.data.trim()).filter(Boolean)
     tree.childNodes = tree.childNodes.filter(n => !isComment(n))
     return [name, { name, about, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
@@ -144,13 +154,29 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
     return why
   }
 
-  const components = new Map([...read].map(([name, { stilled, ...part }]) => {
+  const components = new Map([...read].map(([name, { stilled, ...part }]): [string, Component] => {
     const why = whyNot(name), addresses = addressesOf(name)
     if (why) lost.push({ in: 'components/', what: name, outcome: 'dropped', say: `${why} sheet.html has its markup written out, and React has it as a component.` })
     for (const all of [stilled, still(part.tree, asks)]) lost.push(...lossesOf(all, `components/${name}`))
     return [name, { ...part, holes: holesIn(part.tree), addresses, element: why === undefined }]
   }))
+
+  // Nothing is given to the page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
+  const page = pageOf(sheet), tree = partOf('')
+  still(page, asksIn(components))
+  const css = styled(page), body = bodyOf(page)
+  tree.childNodes = body.childNodes
+  for (const one of [body, body.parentNode]) for (const { name } of one && isElement(one) ? one.attrs : []) lost.push({ in: `components/${PAGE}`, what: `${name} of ${one?.nodeName}`, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
+  components.set(PAGE, { name: PAGE, about: [], tree, css, holes: new Map(), addresses: new Set(), slots: new Set(), needs: partsIn(tree), element: false })
   return { components, lost }
+}
+
+/** Components with all that they are built from, in the order in which sheet.html loads them. */
+export function withNeeds(names: Iterable<string>, components: Components): readonly Component[] {
+  const all = new Set(names)
+  // What is added to a set while it is walked is walked as well.
+  for (const name of all) for (const needed of components.get(name)?.needs ?? []) all.add(needed)
+  return [...components.values()].filter(c => all.has(c.name))
 }
 
 /** Its element as a page writes it, with every attribute that it takes and the words of each that is not given. */

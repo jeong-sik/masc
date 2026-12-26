@@ -8,7 +8,7 @@ import type { Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { screenOf } from '../values.ts'
-import { type Component, elementOf } from './components/part.ts'
+import { type Component, type Components, elementOf, PAGE, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
@@ -51,7 +51,7 @@ function component(part: Component, react: string): string {
 
 /** A selector without a name in it finds every such element there is. */
 const NAME = /[.#[]/
-/** How far the style sheets of the parts reach: their names, which a site can have too, and what they say of elements by their kind. */
+/** How far the style sheets of the components reach: their names, which a site can have too, and what they say of elements by their kind. */
 function reachOf(components: Iterable<Component>): string | undefined {
   const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
   let isStyled = false
@@ -67,10 +67,20 @@ function reachOf(components: Iterable<Component>): string | undefined {
   }
   const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
   return isStyled ? [
-    'What their style sheets say holds for the whole site, as it did for the whole page in the drawings.',
+    `What the style sheets in ${code('components/')} say holds for the whole site, as it did for the whole page in the drawings.`,
     ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),
     ...listed('They speak of every', kinds).map(say => `${say} as well.`),
   ].join(' ') : undefined
+}
+
+function componentsIn(components: Components, called: ReadonlyMap<string, string>): string[] {
+  const parts = [...components.values()].filter(c => c.name !== PAGE), one = parts.find(c => c.element)?.name, shown = withNeeds([PAGE], components), hidden = parts.filter(p => !shown.includes(p)), reach = reachOf(components.values())
+  const about = [
+    ...(parts.length ? [`${code('sheet.html')} shows them in use${hidden.length ? `, all but ${hidden.map(p => code(p.name)).join(', ')}` : ''}.`] : []),
+    ...(one ? [`In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content. It knows one element by each name, so where two designs have a part of the same name, the one that is loaded first draws both.`] : []),
+    ...(parts.some(p => [...p.slots].some(Boolean)) ? ['In React, what goes to a slot by its name is a prop of that name.'] : []),
+  ].join(' ')
+  return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '')), `- In React, ${code(`<${called.get(PAGE) ?? PAGE}>`)} is the page itself. It takes nothing.`].join('\n')]
 }
 
 /** What is told alike of several things is told once. */
@@ -84,15 +94,15 @@ export interface Told {
   readonly name: string
   readonly version: string
   readonly decided: Decided | undefined
-  readonly components: ReadonlyMap<string, Component>
-  /** What each part is called in React. */
+  readonly components: Components
+  /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
   readonly files: ReadonlySet<string>
   readonly lost: readonly Loss[]
 }
 
 export function guide({ name, version, decided, components, called, files, lost }: Told): string {
-  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, one = [...components.values()].find(c => c.element)?.name, reach = reachOf(components.values())
+  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
     ['sheet.html', 'is the page as it was written, with the files beside it. Begin with it for a site without a framework. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.'],
@@ -101,7 +111,7 @@ export function guide({ name, version, decided, components, called, files, lost 
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
     ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],
-    ['components/', `has the parts as custom elements and as components of React 19, with one style sheet for both. These go in the order in which ${code('sheet.html')} links them. An element gives way to its markup, so it is for a page that no framework draws. For a framework other than React, carry over the markup and styles in ${code('parts/')}, where the parts are as they were written.`],
+    ['components/', `has the page as a component of React 19${components.size > 1 ? ', and the parts as custom elements and as components of React, with one style sheet for both. An element gives way to its markup, so it is for a page that no framework draws' : ''}. The style sheets go in the order in which ${code('sheet.html')} links them, and that of the page comes last.${components.size > 1 ? ` For a framework other than React, carry over the markup and styles in ${code('parts/')}, where the parts are as they were written.` : ''}`],
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
     ['drawings/', 'shows how it has to look.'],
@@ -112,7 +122,7 @@ export function guide({ name, version, decided, components, called, files, lost 
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
     ...(decided ? decisions(decided) : []),
-    ...(components.size ? ['## Components', `${code('sheet.html')} shows them in use.${one ? ` In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content. It knows one element by each name, so where two designs have a part of the same name, the one that is loaded first draws both.` : ''}`, ...(reach ? [reach] : []), [...components.values()].map(c => component(c, called.get(c.name) ?? '')).join('\n')] : []),
+    ...componentsIn(components, called),
     '## Files',
     uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
     ...(lost.length ? ['### What did not come along', losses(lost)] : []),

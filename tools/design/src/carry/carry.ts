@@ -10,7 +10,7 @@ import { still, stillText } from '../still.ts'
 import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
 import { elementFile } from './components/element.ts'
-import { asksIn, componentsOf, lossesOf } from './components/part.ts'
+import { asksIn, componentsOf, lossesOf, PAGE } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
 import { fontsOf } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
@@ -87,12 +87,14 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     files.set('fonts.css', `${worn.rules.join('\n')}\n`)
   }
 
-  const { components, lost: undone } = componentsOf(parts), react = reactFiles(components, design, pictures, sheet)
+  const { components, lost: undone } = componentsOf(parts, sheet), react = reactFiles(components, design, pictures)
   // What is left out of them is told for their components.
   for (const part of parts) files.set(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {
-    if (component.element) files.set(`components/${component.name}.js`, elementFile(component, components, design, pictures))
-    if (component.css) files.set(`components/${component.name}.css`, `${component.css.replace(ASSET, (asked, asset: string) => from('../pictures/')(asset) ?? asked)}\n`)
+    const { name: part, css } = component
+    if (component.element) files.set(`components/${part}.js`, elementFile(component, components, design, pictures))
+    // Beside a part that is called page, the page has another name in React, and its styles go with it.
+    if (css) files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${css.replace(ASSET, (asked, asset: string) => from('../pictures/')(asset) ?? asked)}\n`)
   }
   for (const { file, text } of react.files) files.set(`components/${file}`, text)
 

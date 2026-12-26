@@ -115,7 +115,7 @@ test('a bracket too few or too many in one style of a part takes nothing from th
   const eyes = await startBrowser(browser!), page = await eyes.open()
   t.after(() => eyes.close())
   for (const first of ['.a { color: red', '.a { color: red } }', '@media (min-width: 1px) { .a { color: red }', '.a:is(p { color: red }']) {
-    const { css } = componentsOf([{ name: 'a-b', html: `<style>${first}</style><style>.b { color: blue }</style><p class="a"><b class="b"></b></p>` }]).components.get('a-b')!
+    const { css } = componentsOf([{ name: 'a-b', html: `<style>${first}</style><style>.b { color: blue }</style><p class="a"><b class="b"></b></p>` }], '').components.get('a-b')!
     const rules = await page.run((css: string) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); return [...sheet.cssRules].map(rule => rule.cssText) }, css)
     assert.equal(rules.at(-1), '.b { color: blue; }', css)
   }

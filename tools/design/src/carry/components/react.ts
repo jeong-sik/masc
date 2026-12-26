@@ -1,5 +1,6 @@
-// A component of React 19 for each part. What an attribute of the part fills is
-// a prop, typed by where it goes, and its slots are children and props.
+// A component of React 19 for each part, and one for the page. What an attribute
+// of the part fills is a prop, typed by where it goes, and its slots are children
+// and props.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
@@ -7,7 +8,7 @@ import type { Loss } from '../../loss.ts'
 import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
-import { attributesOf, type Components, hasHole, type Hole, partAt, piecesOf, textIn } from './part.ts'
+import { attributesOf, type Components, hasHole, type Hole, PAGE, partAt, piecesOf, textIn } from './part.ts'
 import { isNumber, nameIn, openProps, type Prop, takenBy } from './props.ts'
 import { spaceIn } from './space.ts'
 
@@ -39,10 +40,11 @@ function merged(nodes: readonly Tree.ChildNode[]): readonly Tree.ChildNode[] {
   return all
 }
 
-export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>, sheet: string): { readonly files: readonly Written[]; /** What each part is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
-  const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components, sheet)
+export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>): { readonly files: readonly Written[]; /** What each of them is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
+  const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
     const { name, about, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken)
+    const apart = (text: string) => piecesOf(text, component), slotIn = (node: Tree.Node) => { const slot = slotOf(node); return slot === undefined ? undefined : slots.get(slot) }
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
     let Pictures: string | undefined
 
@@ -58,7 +60,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       return parts.every(p => typeof p === 'string') ? quoted(parts.join('')) : `\`${parts.map(p => (typeof p === 'string' ? escaped(p.replace(/[\\`]|\$\{/g, '\\$&')) : `\${${p.code}}`)).join('')}\``
     }
     /** Words with props in them. An attribute that is one prop is not there where nobody gives that. */
-    const filled = (text: string, whole = false, asCode = quoted): readonly Said[] => piecesOf(text).map(piece => {
+    const filled = (text: string, whole = false, asCode = quoted): readonly Said[] => apart(text).map(piece => {
       if (typeof piece === 'string') return piece
       const { code, sure } = prop(piece, asCode)
       return { code: sure || whole ? code : `${code} ?? ''` }
@@ -97,7 +99,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     }
     /** An attribute as code for a prop of that kind, or none where the two do not go together. */
     const value = (kind: Kind, text: string): string | undefined => {
-      const pieces = piecesOf(text), [first] = pieces
+      const pieces = apart(text), [first] = pieces
       if (pieces.length === 1 && typeof first === 'object') {
         const { code, is, sure } = prop(first, words)
         // Any words turn it on, also none at all, as in the part itself.
@@ -146,10 +148,10 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       return first.startsWith('{') ? first.slice(1, -1) : quoted(first)
     }
     const element = (node: Tree.Element): string => {
-      const tag = node.tagName, slot = slotOf(node), inner = partAt(components, node)
+      const tag = node.tagName, slot = slotIn(node), inner = partAt(components, node)
       if (slot !== undefined) {
         const otherwise = children(node)
-        return `{${slots.get(slot)}${otherwise.length ? ` ?? ${content(otherwise)}` : ''}}`
+        return `{${slot}${otherwise.length ? ` ?? ${content(otherwise)}` : ''}}`
       }
       if (inner) return part(node)
       if (tag === 'textarea') return open(tag, [...attributes(node), ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
@@ -157,12 +159,12 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       return open(typedTag(tag) ?? other(tag), attributes(node), inside)
     }
     /** Whether it gives something to a part whatever the props are. Space alone gives nothing, and a slot hands on what was given for it or stands in it. */
-    const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotOf(node) === undefined || node.childNodes.some(gives) : isText(node) && piecesOf(node.value).some(p => typeof p === 'string' && !isBlank(p)))
+    const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotIn(node) === undefined || node.childNodes.some(gives) : isText(node) && apart(node.value).some(p => typeof p === 'string' && !isBlank(p)))
     /** The props that it gives something with, as code that is nothing where they are nothing. */
     const handed = (node: Tree.ChildNode): string[] => {
-      const slot = slotOf(node)
-      if (isElement(node)) return slot === undefined ? [] : [slots.get(slot)!, ...node.childNodes.flatMap(handed)]
-      const holes = isText(node) ? piecesOf(node.value).filter(p => typeof p !== 'string') : []
+      const slot = slotIn(node)
+      if (isElement(node)) return slot === undefined ? [] : [slot, ...node.childNodes.flatMap(handed)]
+      const holes = isText(node) ? apart(node.value).filter(p => typeof p !== 'string') : []
       return holes.map(hole => { const { code } = prop(hole); return `${code.includes('??') ? `(${code})` : code} || undefined` })
     }
     /** Another part, whose attributes are its props and whose content goes where its slots are. */
@@ -194,7 +196,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const commented = (words: string) => words.trim().replaceAll('*/', '* /')
     const text = (words: string): string => (words === ' ' ? SPACE : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {
-      const within = isElement(parent) ? parent.tagName : '', edge = space.isBlock(parent) || within === 'button'
+      // What is given to a part can stand in the middle of a line there, and the page stands in a block, its body.
+      const within = isElement(parent) ? parent.tagName : '', edge = parent === tree ? name === PAGE : !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
       const nodes = merged(parent.childNodes)
       return nodes.flatMap((node, i): string[] => {
         if (isElement(node)) return [element(node)]
@@ -202,8 +205,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
         if (!isText(node)) return []
         const before = nodes[i - 1], after = nodes[i + 1], opens = before ? space.isBlock(before) : edge, ends = after ? space.isBlock(after) : edge, exact = space.counts(node)
         if (isBlank(node.value) && (WORDLESS.has(within) || (!exact && (opens || ends)))) return []
-        if (exact) return piecesOf(node.value).map(p => (typeof p !== 'string' ? `{${prop(p).code}}` : /^\s|\s$/.test(p) ? `{${quoted(p)}}` : text(p)))
-        const pieces = piecesOf(node.value.replace(/[ \t\n\r\f]+/g, ' '))
+        if (exact) return apart(node.value).map(p => (typeof p !== 'string' ? `{${prop(p).code}}` : /^\s|\s$/.test(p) ? `{${quoted(p)}}` : text(p)))
+        const pieces = apart(node.value.replace(/[ \t\n\r\f]+/g, ' '))
         return pieces.flatMap((piece, k) => {
           if (typeof piece !== 'string') return [`{${prop(piece).code}}`]
           const left = k === 0 && opens ? piece.replace(/^ /, '') : piece, words = k === pieces.length - 1 && ends ? left.replace(/ $/, '') : left
@@ -219,7 +222,9 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     const start = ({ kind, otherwise }: Prop) => (otherwise === undefined ? '' : ` = ${value(kind, otherwise) ?? quoted(otherwise)}`)
     const taking = [...[...given.values()].map(p => `${p.name}${start(p)}`), ...slotted]
     return { file, text: [
-      `// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a page takes once.` : ''}`,
+      ...(name === PAGE
+        ? [`// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`]
+        : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a page takes once.` : ''}`]),
       ...(inside[0] === SPACE || inside.at(-1) === SPACE ? ['// The space beside it is in the drawings too, as between two words.'] : []),
       ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from 'react'`] : []),
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),

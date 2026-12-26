@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
-import { componentsOf } from '../src/carry/components/part.ts'
+import { componentsOf, PAGE } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
 import { partOf, written } from '../src/tree.ts'
 import { type Drawn, run } from './reacted.ts'
@@ -11,8 +11,8 @@ const HOSTILE = '`${stop()}` */ }} {\' \'} </script><!-- "q" \'s\' \\ \\n \u2028
 const inMarkup = (words: string) => words.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 
 const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' }: { readonly pictures?: ReadonlyMap<string, string>; readonly sheet?: string } = {}) => {
-  const { components, lost } = componentsOf(Object.entries(parts).map(([name, html]) => ({ name, html })))
-  const react = reactFiles(components, 'try 1.0.0', pictures, sheet)
+  const { components, lost } = componentsOf(Object.entries(parts).map(([name, html]) => ({ name, html })), sheet)
+  const react = reactFiles(components, 'try 1.0.0', pictures)
   return {
     lost: [...lost, ...react.lost], react: new Map(react.files.map(f => [f.file, f.text])),
     elements: new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, `x\n${HOSTILE}`, pictures)])),
@@ -51,6 +51,12 @@ test('a part hands on what it was given, and the inner one keeps its own words w
   const { react } = made({ 'out-er': '<in-ner><slot name="top" slot="head"></slot><slot></slot></in-ner>', 'in-ner': '<div><h2><slot name="head">none</slot></h2><slot></slot></div>' })
   const [bare] = run(react, 'OutEr', {}).inside as [Drawn], [head, rest] = run(react, 'OutEr', { top: 'above', children: 'below' }).inside as [Drawn, string]
   assert.deepEqual([bare.inside, head.inside, rest], [['none'], ['above'], 'below'])
+})
+
+test('the page is a component too, in which a brace is a letter and a slot an element', () => {
+  const { react } = made({ 'day-row': '<li title="{day}">{day} <slot>closed</slot></li>' }, { sheet: '<ul>\n <day-row day="Thu">{day}</day-row>\n <day-row day="Fri"></day-row>\n</ul><p title="{a=b}">{day} <slot name="hours">10 to 6</slot></p>' })
+  const [list, line] = run(react, PAGE, {}) as unknown as readonly Drawn[]
+  assert.deepEqual([wordsIn(list), wordsIn(line), line!.props['title']], ['Thu {day}Fri closed', '{day} 10 to 6', '{a=b}'])
 })
 
 test('a part that would never end is left out of itself, and told', () => {

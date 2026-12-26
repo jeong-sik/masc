@@ -62,7 +62,7 @@ const sheetOf = (sheet: string, parts: readonly Part[], components: Components, 
   sheetFile({ sheet, lang: 'en', parts, components, styles: [], scripts: names.map(name => `components/${name}.js`), address: () => undefined }).page
 
 test('an element of a release draws what its part draws', { ...drawing, timeout: 300_000 }, async t => {
-  const { components } = componentsOf(PARTS), { scripts, held } = await disk(t, components), sheet = (names: readonly string[]) => sheetOf(SHEET, PARTS, components, names)
+  const { components } = componentsOf(PARTS, SHEET), { scripts, held } = await disk(t, components), sheet = (names: readonly string[]) => sheetOf(SHEET, PARTS, components, names)
   const drawn = await held(drawnOf(SHEET, PARTS)), names = [...scripts.keys()], one = await held(sheet(names))
   assert.deepEqual(one.found, drawn.found)
   // An element can be there before those that it stands in, or that stand in it.
@@ -93,7 +93,7 @@ test('what is given empty is there, and what is not given, or is space alone, is
     { name: 'tick-box', html: '<label title="{note}"><input type="checkbox" checked="{on}"><slot>Take it</slot></label>' },
     { name: 'two-boxes', html: '<p><tick-box on="{on}" note="{note}">\n<slot></slot>\n</tick-box><tick-box on>{word}</tick-box></p>' },
   ]
-  const { components } = componentsOf(parts), { scripts, held } = await disk(t, components), react = new Map(reactFiles(components, 'try', new Map(), '').files.map(f => [f.file, f.text]))
+  const { components } = componentsOf(parts, ''), { scripts, held } = await disk(t, components), react = new Map(reactFiles(components, 'try', new Map()).files.map(f => [f.file, f.text]))
   const ticked = '<label><input type="checkbox" checked="">Take it</label>'
   for (const [attributes, props, first] of [
     ['', {}, '<label><input type="checkbox">Take it</label>'],

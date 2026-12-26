@@ -95,6 +95,16 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])
 })
 
+test('the page is there for React, also beside a part of the same name, and what a component cannot say is told', async () => {
+  const { files, lost, text } = await carried({ sheet: '<html lang="ko"><style>.b { background: url(asset:day.svg) }</style><body class="night"><page></page></body></html>', parts: [{ name: 'page', html: '<style>.a { color: red }</style><p class="a">inner</p>' }] })
+  // Many disks take Page.css and page.css for one file, and a tar with both is refused.
+  assert.ok(tar(files).length > 0)
+  assert.match(text('components/Page.tsx'), /inner/)
+  assert.match(text('components/Page_.tsx'), /<Page \/>/)
+  assert.match(text('components/Page_.css'), /url\(\.\.\/pictures\/day\.svg\)/)
+  assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['class of body', 'lang of html'])
+})
+
 test('a part and a picture of a release run nothing either, and one that never did goes out as it came', async () => {
   const drawing = (inside: string): Asset => ({ name: inside, type: 'image/svg+xml', data: Buffer.from(`<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inside}<foreignObject><p title='a &lt; b'>1<br/>2</p></foreignObject></svg>`) })
   const { lost, held, text } = await carried({

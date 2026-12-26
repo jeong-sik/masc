@@ -55,7 +55,7 @@ export function openProps(components: Components): (name: string) => Props {
     if (before) return before
     const component = components.get(name)!, uses = new Map<string, (Pick<Prop, 'kind' | 'type'> & Pick<Hole, 'otherwise'>)[]>()
     const use = (text: string, alone: Pick<Prop, 'kind' | 'type'>) => {
-      const pieces = piecesOf(text)
+      const pieces = piecesOf(text, component)
       for (const piece of pieces) if (typeof piece !== 'string') uses.set(piece.name, [...uses.get(piece.name) ?? [], { ...(pieces.length === 1 ? alone : WORDS), otherwise: piece.otherwise }])
     }
     for (const node of nodesOf(component.tree)) {

@@ -609,6 +609,56 @@ let test_h2_settings () =
     16384 config.H2.Config.read_buffer_size
 ;;
 
+(* In the other direction the pool supplies each request buffer to Piaf,
+   which flushes it through eio-ssl before taking the next one. Give the
+   sender little room so progress requires more than one writable event.
+   No network, external service, stored credentials or timing sleeps. *)
+let test_large_request_over_tls () =
+  let module Pool = Masc_http_client.Pool in
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 15. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  with_tmp_dir @@ fun dir ->
+  let material = self_signed ~now:(now ()) dir in
+  let tls = match Material.tls_config material with Ok tls -> tls | Error why -> fail why in
+  let cert, _ = Material.self_signed_paths ~base_path:dir in
+  let receiver, sender = Eio_unix.Net.socketpair_stream ~sw () in
+  Eio_unix.Fd.use_exn "SO_SNDBUF" (Eio_unix.Resource.fd sender) (fun fd ->
+    Unix.setsockopt_int fd Unix.SO_SNDBUF Pool.client_config.body_buffer_size);
+  let connect () =
+    let ctx = Ssl.create_context Ssl.TLSv1_3 Ssl.Client_context in
+    Ssl.load_verify_locations ctx cert "";
+    Ssl.set_verify ctx [ Ssl.Verify_peer ] None;
+    Ssl.set_context_alpn_protos ctx [ Material.alpn_http1 ];
+    let context = Eio_ssl.Context.create ~ctx sender in
+    Ssl.set_host (Eio_ssl.Context.ssl_socket context) "localhost";
+    Eio_ssl.connect context
+  in
+  let server, client =
+    Eio.Fiber.pair (fun () -> Tls_eio.server_of_flow tls receiver) connect
+  in
+  let length = (128 * Tls_stream_socket.record_bytes) + 5 in
+  let payload = String.init length (fun i -> Char.chr (i mod 251)) in
+  let body = Pool.For_testing.request_body payload in
+  check bool "declares the original length" true
+    (Piaf.Body.length body = `Fixed (Int64.of_int length));
+  let received = Cstruct.create length in
+  let sent = ref 0 in
+  let write { Piaf.IOVec.buffer; off; len } =
+    Eio.Flow.write client [ Cstruct.of_bigarray buffer ~off ~len ];
+    sent := !sent + len
+  in
+  Eio.Fiber.both
+    (fun () ->
+      match Piaf.Body.iter ~f:write body with
+      | Ok () -> ()
+      | Error error -> fail (Piaf.Error.to_string error))
+    (fun () -> Eio.Flow.read_exact server received);
+  check int "sends the payload only once" length !sent;
+  check bool "the peer receives every byte in order" true
+    (String.equal payload (Cstruct.to_string received))
+;;
+
 let () =
   run
     "HTTPS listener"
@@ -621,6 +671,8 @@ let () =
         ; test_case "h2 settings: push off, library defaults" `Quick test_h2_settings
         ; test_case "a long write leaves record by record" `Quick
             test_a_long_write_leaves_record_by_record
+        ; test_case "a large client upload reaches a constrained TLS socket" `Quick
+            test_large_request_over_tls
         ; test_case "a handshake that is not completed is given up at the bound" `Quick
             test_handshake_not_completed_is_given_up
         ; test_case "a peer that keeps a closed session open is cut at the bound" `Quick

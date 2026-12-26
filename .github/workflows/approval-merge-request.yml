@@ -49,8 +49,8 @@ permissions: {}
 # An event the job below skips gets a group of its own ("noop"). A run whose
 # only job is skipped still enters its group, and its worker run skips, so in
 # the "live" group it would cancel a pending request and leave nothing to wake
-# the worker: a title edit on one layer would drop another layer's final
-# approval. The middle condition here repeats the job's `if` for events other
+# the worker. A review comment or title edit on one layer would drop another
+# layer's final approval. The middle condition repeats the job's `if` for events other
 # than "closed"; change the two together.
 concurrency:
   group: >-
@@ -60,6 +60,7 @@ concurrency:
     || (github.event.action == 'converted_to_draft'
     || (github.event.pull_request.draft == false
     && github.event.pull_request.state == 'open'
+    && (github.event.action != 'submitted' || github.event.review.state != 'commented')
     && (github.event.action != 'edited'
     || github.event.changes.base != null)))
     && format('{0}-live', github.event.pull_request.stack.number
@@ -71,18 +72,17 @@ concurrency:
 
 jobs:
   request:
-    # Kept: a draft conversion (the worker drops the reservation), and any
-    # event on an open, ready pull request. A closed pull request is kept
-    # only when it merged (the worker wakes the main build, deletes the
-    # branch and closes the linked issues). An edit is kept only when it
-    # changed the base branch; title
-    # and body edits change nothing the worker reads. A draft's reviews are
-    # read again when it is marked ready.
+    # A comment leaves the last formal decision in place (github-reviews.py).
+    # Keep approvals, change requests and dismissals. A draft's reviews are
+    # read again when it is marked ready. Converting to draft drops the reservation.
+    # Only a base edit changes the scope. A merged PR still needs the main
+    # build, branch cleanup and linked issue closure.
     if: >-
       github.event.action == 'converted_to_draft' ||
       (github.event.pull_request.draft == false &&
        (github.event.pull_request.state == 'open' ||
         (github.event.action == 'closed' && github.event.pull_request.merged == true)) &&
+       (github.event.action != 'submitted' || github.event.review.state != 'commented') &&
        (github.event.action != 'edited' || github.event.changes.base != null))
     # macOS, because the Linux queue is the one the pull request checks fill
     # (see `stop-older-heads` in pr-type-check.yml). On 2026-12-26 this

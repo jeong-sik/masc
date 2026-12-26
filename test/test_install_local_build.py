@@ -1149,6 +1149,7 @@ class LocalBuildInstall(unittest.TestCase):
                        MASC_SKIP_DEPS_CHECK="1", MASC_SKIP_OCAML_VERSION_CHECK="1")
             child = root / "launched"
             executable(root / "dune", 'run >> launched\nprintf "%s\\n" "$@" > argv\nexit 17')
+            executable(root / "opam", 'probe >> opam-calls\nexit 12')
             gate = executable(tools / "agent-check", 'request >> requests\nexit 75')
 
             def invoke(*args: str, **settings: str) -> int:
@@ -1158,16 +1159,23 @@ class LocalBuildInstall(unittest.TestCase):
                 ).returncode
 
             self.assertEqual(invoke("build", MASC_DUNE_DRY_RUN="1"), 0)
+            self.assertFalse((root / "requests").exists())
+            self.assertEqual(invoke("build", MASC_OPAM_READ_LEASE_HELD="0",
+                                    MASC_SKIP_OCAML_VERSION_CHECK="0",
+                                    MASC_SKIP_DEPS_CHECK="0"), 75)
+            self.assertFalse((root / "opam-calls").exists())
+            for command in ("build", "test", "runtest", "exec"):
+                self.assertEqual(invoke("--root", ".", command), 75)
+            self.assertTrue((root / "requests").exists())
+            self.assertFalse(child.exists())
+
+            gate.write_text('#!/bin/sh\n[ "$1" = -- ] || exit 64\nshift\nexec "$@"\n')
             with (root / "worktree.lock").open("wb") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 self.assertEqual(invoke("build", MASC_DUNE_LOCK_HELD="0",
                                         DUNE_LOCAL_LOCK=held.name), 75)
-            self.assertFalse((root / "requests").exists())
-            for command in ("build", "test", "runtest", "exec"):
-                self.assertEqual(invoke("--root", ".", command), 75)
             self.assertFalse(child.exists())
 
-            gate.write_text('#!/bin/sh\n[ "$1" = -- ] || exit 64\nshift\nexec "$@"\n')
             args = ["build", "--root", ".", "target with spaces"]
             self.assertEqual(invoke(*args), 17)
             self.assertEqual((root / "argv").read_text().splitlines(), args)

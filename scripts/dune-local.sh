@@ -10,7 +10,7 @@ usage() {
 Usage: scripts/dune-local.sh [dune-subcommand] [args...]
 
 Local Dune wrapper for multi-agent development:
-  - keeps Dune's per-worktree lock and the opam switch lease
+  - keeps Dune's per-worktree lock
   - on a shared host with ~/.local/bin/agent-check, takes one nonblocking
     slot for builds and tests across all worktrees and browser checks
   - shares one read lease across builds while excluding opam switch mutations
@@ -120,8 +120,8 @@ dune_lock_warning_emitted=0
 # Exit 75 (EX_TEMPFAIL) is what lockf and flock -E report when the lock is busy.
 _lock_busy_exit=75
 
-# This is a host installation, never an executable from the project checkout.
-# A VM's own idle time cannot establish headroom on its host.
+# Take the host slot before inspecting opam, locks or stale RPC sockets. The
+# private handoff follows this script through its worktree and switch leases.
 host_check=""
 if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" != 1 ]]; then
   case "$_subcommand" in
@@ -133,7 +133,10 @@ if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" !=
           exit "$_lock_busy_exit"
         fi
         host_check="$candidate"
-        cmd=("$host_check" -- "${cmd[@]}")
+        if [[ "${_MASC_DUNE_HOST_CHILD:-}" != "$script_path" ]]; then
+          export _MASC_DUNE_HOST_CHILD="$script_path"
+          exec "$host_check" -- "$script_path" "$@"
+        fi
       fi
       ;;
   esac
@@ -209,6 +212,7 @@ if _needs_opam_read_lease; then
     read -- "${ENV_CMD:-/usr/bin/env}" MASC_OPAM_READ_LEASE_HELD=1 \
     "${script_path}" "$@"
 fi
+unset _MASC_DUNE_HOST_CHILD
 
 if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   # DUNE_LOCAL_JOBS was retired (masc#25123 Wave 2): DUNE_JOBS is the single

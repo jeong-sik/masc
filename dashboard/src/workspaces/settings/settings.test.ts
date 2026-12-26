@@ -1349,7 +1349,12 @@ describe('workspaces/settings', () => {
     // Found by its name while it is open, it takes the focus from the result that goes away.
     const file = SETTINGS_PAGES.find((page) => page.id === 'file')!
     fireEvent.input(container.querySelector('input[aria-label="설정 찾기"]')!, { target: { value: file.title.ko } })
-    fireEvent.click(container.querySelector('.set-home-page[data-page="file"] a')!)
+    const result = await vi.waitFor(() => {
+      const link = container.querySelector<HTMLAnchorElement>('.set-home-page[data-page="file"] a')
+      expect(link).not.toBeNull()
+      return link!
+    })
+    fireEvent.click(result)
     expect(container.querySelector('.set-home-page')).toBeNull()
     expect(document.activeElement).toBe(container.querySelector('.set-page-head h2'))
   })

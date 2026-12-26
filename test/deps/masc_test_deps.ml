@@ -342,6 +342,21 @@ module Judge_turn = struct
   let returned = "the page of the day"
   let description = "Starts a show."
 
+  let media () =
+    let turn =
+      Evidence.create ~turn_id:(Some 3) ~origin:Keeper_approval_origin.unavailable ~initial
+    in
+    let record input =
+      Evidence.record turn
+        (Evidence.completed_call ~operation:"read" ~input:(`String input) ~returned
+           (Tool_result.Completed ()))
+    in
+    record "before setup";
+    let capture_at_read = Evidence.for_media turn in
+    record "before reading";
+    capture_at_read (), (Evidence.snapshot turn).snapshot ()
+  ;;
+
   let expected ~reads_results =
     let call input =
       `Assoc

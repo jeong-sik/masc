@@ -68,6 +68,11 @@ val selected_catalog_preview :
   (Wire_lane_addon_packages.addon_package_preview * Wire_lane_addon_packages.carried_package option) option
 (** A fresh preview and its server registration settings, matched by path, ID and revision. *)
 
+val catalog_action_preview :
+  Runtime_state.t ->
+  (Wire_lane_addon_packages.addon_package_preview * Wire_lane_addon_packages.carried_package option, Say.t) result
+(** A failed inspection remains visible, but offers neither registration nor attachment. *)
+
 val apply_addon_declaration_doc :
   observed_at:Clock.Mono.t ->
   source_path:string ->

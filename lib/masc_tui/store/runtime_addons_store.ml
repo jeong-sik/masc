@@ -258,6 +258,18 @@ let selected_catalog_preview (t : Runtime_state.t) =
         | Some _ | None -> None)
     | Some (Catalog_issue _) | None -> None
 
+let catalog_action_preview t =
+  match selected_catalog_preview t with
+  | None ->
+      Error (Say.make ~ko:"[Enter]로 패키지를 먼저 확인하세요"
+               ~en:"Press [Enter] to preview this package first")
+  | Some ((preview, _) as selection) ->
+      match preview.execution with
+      | Host_process | Container {state = Available; _} -> Ok selection
+      | Container {state = Unverified _; _} ->
+          Error (Say.make ~ko:"이미지를 확인하지 못했습니다. 미리보기에서 원인을 확인하세요."
+                   ~en:"Image unavailable. Check the preview for details.")
+
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =
   {
     t with

@@ -30,7 +30,8 @@ type addon_package_catalog = {
   entries : addon_catalog_entry list;
 }
 
-type execution = Host_process | Container of { image : string; state : string }
+type image_state = Available | Unverified of string
+type execution = Host_process | Container of { image : string; state : image_state }
 
 type addon_package_preview = {
   impact : Wire_addon_impact.t;
@@ -122,7 +123,14 @@ let decode_addon_package_preview json =
     | "container" ->
         let* image = required_nonblank_string ex "image_name" in
         let* inspection = required_object_field ex "image" in
-        let+ state = required_nonblank_string inspection "state" in
+        let* status = required_nonblank_string inspection "state" in
+        let+ state = match status with
+          | "available" -> Ok Available
+          | "unverified" ->
+              let+ detail = required_nonblank_string inspection "detail" in
+              Unverified detail
+          | other -> Error (Printf.sprintf "Unknown Add-on image state %S" other)
+        in
         Container { image; state }
     | _ -> Error "Unknown Add-on execution kind"
   in

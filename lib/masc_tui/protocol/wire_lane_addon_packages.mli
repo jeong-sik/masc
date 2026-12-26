@@ -25,7 +25,8 @@ type addon_package_catalog = {
   entries : addon_catalog_entry list;
 }
 
-type execution = Host_process | Container of { image : string; state : string }
+type image_state = Available | Unverified of string
+type execution = Host_process | Container of { image : string; state : image_state }
 
 type addon_package_preview = {
   impact : Wire_addon_impact.t;

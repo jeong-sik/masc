@@ -176,7 +176,11 @@ let preview_lines ~width ~lang (p : Wire_lane_addon_packages.addon_package_previ
   @ (match p.execution with
      | Host_process -> line ~width ~tone:Line_warn
          (word lang "서버 운영자 권한으로 실행 · 등록 전 TOML 확인" "Runs as the server operator · review the TOML before registering")
-     | Container { image; state } -> line ~width (image ^ " · " ^ state))
+     | Container { image; state = Available } ->
+         line ~width (image ^ " · " ^ word lang "이미지 확인됨" "Image available")
+     | Container { image; state = Unverified detail } ->
+         line ~width ~tone:Line_error (image ^ " · " ^ word lang "이미지 확인 실패" "Image unverified")
+         @ line ~width detail)
   @ impact_lines ~width ~lang p.impact
   @ line ~width ~tone:Line_accent (word lang "실행 정보" "Runtime")
   @ line ~width p.manifest_path

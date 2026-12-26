@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280">
+<title>네모를 벗어난 글자들</title>
+<style>
+  :root {
+    --paper: #f2ede2;
+    --paper-deep: #e8e0cf;
+    --ink: #1c1a17;
+    --ink-soft: #4a443c;
+    --muted: #7d7467;
+    --rule: #cfc5b0;
+    --vermilion: #c2412a;
+    --head: "Black Han Sans", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    --body: "Noto Serif KR", "Nanum Myeongjo", "Batang", serif;
+    --ui: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  body {
+    width: 1280px;
+    margin: 0 auto;
+    min-height: 100vh;
+    font-family: var(--body);
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(28,26,23,.05) 1px, transparent 0);
+    background-size: 4px 4px;
+  }
+
+  /* ---------- HERO ---------- */
+  .hero {
+    position: relative;
+    padding: 72px 96px 0;
+    height: 620px;
+    border-bottom: 2px solid var(--ink);
+    overflow: hidden;
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    right: -40px;
+    top: 0;
+    width: 560px;
+    height: 100%;
+    background-image:
+      linear-gradient(var(--rule) 1px, transparent 1px),
+      linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+    background-size: 140px 140px;
+    opacity: .55;
+    mask-image: linear-gradient(to left, #000 30%, transparent);
+    -webkit-mask-image: linear-gradient(to left, #000 30%, transparent);
+    pointer-events: none;
+  }
+
+  .kicker {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--ui);
+    font-size: 14px;
+    letter-spacing: .14em;
+    color: var(--ink-soft);
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 14px;
+    margin-bottom: 56px;
+  }
+  .kicker b { color: var(--vermilion); font-weight: 700; }
+
+  h1 {
+    position: relative;
+    margin: 0;
+    font-family: var(--head);
+    font-weight: 400;
+    font-size: 132px;
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+    word-break: keep-all;
+  }
+  h1 .t2 { color: var(--vermilion); }
+  h1 .t3 { display: inline-block; padding-left: 0.1em; }
+
+  .dek {
+    position: relative;
+    margin: 36px 0 0;
+    max-width: 720px;
+    font-size: 22px;
+    line-height: 1.7;
+    color: var(--ink-soft);
+    word-break: keep-all;
+  }
+
+  .byline {
+    position: relative;
+    margin-top: 28px;
+    font-family: var(--ui);
+    font-size: 14px;
+    color: var(--muted);
+    letter-spacing: .04em;
+  }
+
+  .grid-deco {
+    position: absolute;
+    right: 96px;
+    bottom: 0;
+    display: flex;
+    align-items: flex-end;
+    gap: 0;
+  }
+  .grid-deco span {
+    width: 124px;
+    height: 124px;
+    border: 2px solid var(--ink);
+    margin-left: -2px;
+    display: grid;
+    place-items: center;
+    font-family: var(--head);
+    font-size: 64px;
+    line-height: 1;
+    background: var(--paper);
+  }
+  .grid-deco span:nth-child(2) { margin-bottom: 0; }
+  .grid-deco span:nth-child(3) { margin-bottom: 62px; }
+  .grid-deco span:nth-child(4) { margin-bottom: 124px; }
+  .grid-deco .esc {
+    background: var(--vermilion);
+    color: var(--paper);
+    border-color: var(--vermilion);
+    margin-bottom: 186px;
+    margin-left: 14px;
+    transform: rotate(-4deg);
+  }
+
+  /* ---------- LAYOUT ---------- */
+  .wrap {
+    display: grid;
+    grid-template-columns: 200px 680px;
+    gap: 88px;
+    padding: 80px 96px 120px;
+    justify-content: start;
+  }
+
+  .toc {
+    position: sticky;
+    top: 40px;
+    align-self: start;
+    font-family: var(--ui);
+    font-size: 14px;
+  }
+  .toc p {
+    margin: 0 0 14px;
+    letter-spacing: .14em;
+    color: var(--muted);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 10px;
+  }
+  .toc ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    counter-reset: toc;
+  }
+  .toc li { margin-bottom: 14px; }
+  .toc a {
+    color: var(--ink);
+    text-decoration: none;
+    line-height: 1.5;
+    display: block;
+  }
+  .toc a::before {
+    content: counter(toc, decimal-leading-zero);
+    counter-increment: toc;
+    display: block;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--vermilion);
+    margin-bottom: 2px;
+  }
+  .toc a:hover { color: var(--vermilion); }
+
+  main { max-width: 680px; }
+
+  h2 {
+    font-family: var(--head);
+    font-weight: 400;
+    font-size: 44px;
+    line-height: 1.2;
+    margin: 88px 0 28px;
+    letter-spacing: -0.02em;
+    word-break: keep-all;
+  }
+  h2:first-child { margin-top: 0; }
+  h2 .num {
+    display: block;
+    font-family: var(--mono);
+    font-size: 13px;
+    letter-spacing: .1em;
+    color: var(--vermilion);
+    margin-bottom: 14px;
+  }
+
+  p {
+    margin: 0 0 1.5em;
+    font-size: 19px;
+    line-height: 2;
+    word-break: keep-all;
+    color: var(--ink);
+  }
+
+  p.lead::first-letter {
+    float: left;
+    font-family: var(--head);
+    font-size: 118px;
+    line-height: .82;
+    padding: 10px 14px 0 0;
+    color: var(--vermilion);
+  }
+
+  sup a {
+    font-family: var(--ui);
+    font-size: 12px;
+    color: var(--vermilion);
+    text-decoration: none;
+    margin-left: 2px;
+    font-weight: 700;
+  }
+
+  /* ---------- QUOTE ---------- */
+  blockquote {
+    position: relative;
+    margin: 72px -110px 72px;
+    padding: 40px 0 0;
+    border-top: 3px solid var(--vermilion);
+  }
+  blockquote p {
+    font-size: 32px;
+    line-height: 1.6;
+    letter-spacing: -0.01em;
+    margin: 0;
+    color: var(--ink);
+    word-break: keep-all;
+  }
+  blockquote footer {
+    margin-top: 22px;
+    font-family: var(--ui);
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  /* ---------- FIGURES ---------- */
+  figure {
+    margin: 64px 0;
+  }
+  .ph {
+    aspect-ratio: 16 / 9;
+    border: 1.5px solid var(--ink);
+    background-color: var(--paper-deep);
+    background-image: repeating-linear-gradient(
+      -45deg,
+      transparent 0 14px,
+      rgba(28,26,23,.07) 14px 15px
+    );
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+  .ph::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 64px;
+    height: 64px;
+    margin: -32px 0 0 -32px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+  }
+  .ph.b::after {
+    border-color: var(--vermilion);
+    border-radius: 50%;
+    width: 56px;
+    height: 56px;
+    margin: -28px 0 0 -28px;
+  }
+  .ph span {
+    position: absolute;
+    left: 16px;
+    bottom: 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .08em;
+    color: var(--ink-soft);
+    background: var(--paper);
+    padding: 3px 8px;
+  }
+  figcaption {
+    margin-top: 14px;
+    font-family: var(--ui);
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--muted);
+    word-break: keep-all;
+  }
+  figcaption b { color: var(--ink); font-weight: 700; margin-right: 6px; }
+
+  /* ---------- NOTES ---------- */
+  .notes {
+    margin: 96px 0 0;
+    padding: 28px 0 0;
+    border-top: 2px solid var(--ink);
+    list-style: none;
+    counter-reset: note;
+    font-family: var(--ui);
+    font-size: 14px;
+    color: var(--ink-soft);
+  }
+  .notes li {
+    position: relative;
+    padding-left: 34px;
+    margin-bottom: 14px;
+    line-height: 1.75;
+    word-break: keep-all;
+    counter-increment: note;
+  }
+  .notes li::before {
+    content: counter(note) ".";
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-family: var(--mono);
+    color: var(--vermilion);
+  }
+  .notes a {
+    color: var(--muted);
+    text-decoration: none;
+    margin-left: 6px;
+    font-size: 12px;
+  }
+
+  .colophon {
+    margin-top: 80px;
+    padding-top: 18px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--ui);
+    font-size: 13px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="kicker">
+    <span>한글 활자 노트 <b>Vol. 03</b></span>
+    <span>TYPE · HANGUL · GRID</span>
+  </div>
+  <h1><span class="t1">네모를</span> <span class="t2">벗어난</span> <span class="t3">글자들</span></h1>
+  <p class="dek">세벌식 타자기에서 탈네모틀 글꼴까지, 사각형의 질서가 한글과 맺어 온 긴 관계에 대하여.</p>
+  <div class="byline">글 · 편집실 &nbsp;/&nbsp; 읽는 데 약 14분 &nbsp;/&nbsp; 2026</div>
+  <div class="grid-deco" aria-hidden="true">
+    <span>한</span><span>글</span><span>활</span><span>자</span><span class="esc">탈</span>
+  </div>
+</header>
+
+<div class="wrap">
+  <nav class="toc" aria-label="목차">
+    <p>목차</p>
+    <ol>
+      <li><a href="#s1">네모라는 약속</a></li>
+      <li><a href="#s2">세 벌의 손가락</a></li>
+      <li><a href="#s3">네모를 벗어나려는 글꼴</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <section id="s1">
+      <h2><span class="num">SECTION 01</span>네모라는 약속</h2>
+
+      <p class="lead">한글은 자모를 모아 음절 단위의 네모를 짓는다. ‘한’이라는 글자는 ㅎ과 ㅏ와 ㄴ이 한 칸 안에 포개져 들어간다. 이 네모 꼴은 훈민정음이 1443년 창제되고 1446년 반포된 뒤에도 오래 이어진 조형 원리였고, 활자가 등장하면서 그것은 금속 위에 새겨진 규격이 되었다.</p>
+
+      <p>활자 시대의 한글은 같은 크기의 네모 안에 글자를 맞춰 넣는 기술의 역사였다. 조판공은 한 칸을 채우기 위해 자모를 골라 쌓았고, 그 칸의 크기가 곧 글줄의 간격과 판면의 모양을 정했다. 한자와 가나의 활자가 나란히 놓일 때도 네모는 기준이 되었고, 글자의 무게를 맞추는 일은 곧 칸을 고르게 채우는 일이었다.<sup><a href="#note-1" id="ref-1">1</a></sup></p>
+
+      <blockquote>
+        <p>글자는 칸에 맞춰 살아왔지만, 어느 순간부터 칸이 글자의 모양을 결정하기 시작했다.</p>
+        <footer>— 본고 필자</footer>
+      </blockquote>
+
+      <figure>
+        <div class="ph"><span>IMG 01 · PLACEHOLDER</span></div>
+        <figcaption><b>그림 1.</b>활자 한 칸 안에 자모가 포개지는 방식의 분해도 (자리 예정)</figcaption>
+      </figure>
+    </section>
+
+    <section id="s2">
+      <h2><span class="num">SECTION 02</span>세 벌의 손가락</h2>
+
+      <p>타자기는 활자를 낱낱이 뽑아 찍던 기계를 손끝의 운동으로 바꿨다. 한글 타자기는 자모가 많은 문자를 얼마나 적은 키로 담느냐는 문제와 씨름해야 했다. 두벌식은 자음과 모음을 손의 좌우로 나누는 단순함으로 자리 잡았고, 세벌식은 초성·중성·종성을 각각 다른 자리에 배치해 음절의 구조를 손가락이 그대로 따라가게 했다.<sup><a href="#note-2" id="ref-2">2</a></sup></p>
+
+      <p>공병우가 세벌식 타자기를 실용화하려 했던 시도는 한글의 음절 구조를 기계의 논리로 옮기려는 노력이었다. 키 하나가 한 자모를 맡고, 그 자모가 놓이는 자리가 소리의 위치를 뜻하게 하는 것. 이 방식은 빠른 입력이라는 목표와 함께, 네모를 손끝에서 다시 짜 보는 훈련이기도 했다. 익숙해진 손에게 글자는 더 이상 그려지는 것이 아니라 쌓이는 것이었다.<sup><a href="#note-3" id="ref-3">3</a></sup></p>
+
+      <figure>
+        <div class="ph b"><span>IMG 02 · PLACEHOLDER</span></div>
+        <figcaption><b>그림 2.</b>세벌식 자판의 초성·중성·종성 자리 예시 (자리 예정)</figcaption>
+      </figure>
+    </section>
+
+    <section id="s3">
+      <h2><span class="num">SECTION 03</span>네모를 벗어나려는 글꼴</h2>
+
+      <p>컴퓨터 화면의 픽셀과 디지털 글꼴은 활자가 지녔던 칸의 규칙을 더 단단하게 만들었다. 모든 글자가 같은 정사각형 안에 들어가야 한다는 전제는 편리했지만, 획이 많은 글자와 적은 글자가 같은 무게로 놓이는 불균형을 낳았다. 탈네모틀 글꼴은 이 전제를 의심한다. 칸을 지키되 칸의 경계를 넘나드는 획을 허용하고, 자모의 실제 무게에 따라 크기를 달리 잡는다.</p>
+
+      <p>그러므로 ‘네모를 벗어난 글자’는 규칙을 버린 글자가 아니다. 네모라는 약속이 왜 필요했는지 알고, 그 약속을 가볍게 넘어서는 글자다. 세벌식 자판의 손끝 질서와 탈네모틀의 느슨한 획은 같은 질문을 향한다. 글자를 어떻게 나눌 것인가, 그리고 나눈 것을 어떻게 다시 붙일 것인가.<sup><a href="#note-1" id="ref-4">1</a></sup></p>
+
+      <figure>
+        <div class="ph"><span>IMG 03 · PLACEHOLDER</span></div>
+        <figcaption><b>그림 3.</b>네모틀 글자와 탈네모틀 글자의 비교 (자리 예정)</figcaption>
+      </figure>
+    </section>
+
+    <ol class="notes">
+      <li id="note-1">네모틀 조판의 칸 원리와 판면 구성은 활자 조판 관련 국내외 연구서를 따른다. <a href="#ref-1">↩</a><a href="#ref-4">↩</a></li>
+      <li id="note-2">두벌식과 세벌식의 차이는 자판 배열과 입력 방식의 차이이며, 자세한 배열표는 한글 입력기 관련 자료를 참고할 것. <a href="#ref-2">↩</a></li>
+      <li id="note-3">공병우의 세벌식 타자기 관련 기록은 판본마다 연도와 제작 규모가 다르게 전해진다. 본문은 기술 원리에 초점을 둔다. <a href="#ref-3">↩</a></li>
+    </ol>
+
+    <div class="colophon">
+      <span>네모를 벗어난 글자들</span>
+      <span>편집실 · 2026</span>
+    </div>
+  </main>
+</div>
+
+</body>
+</html>

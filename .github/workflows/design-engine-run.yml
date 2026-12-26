@@ -2,8 +2,7 @@ name: Design engine, by hand
 
 # Runs the tests of tools/design on machines of GitHub's, for the branch
 # ci/design-engine-run alone. That branch is never merged: it is pushed when
-# somebody wants a run. A revision uses the engine at that commit. Otherwise
-# each folder of variants/ is one state of the engine.
+# somebody wants a run. Each folder of variants/ is one state of the engine.
 on:
   push:
     branches: ["ci/design-engine-run"]
@@ -23,23 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: ground, revision: '313f286ee8326d42689b8fffa9b9a8a0269ef837' }
-          - { os: macos-26, what: ground, revision: '313f286ee8326d42689b8fffa9b9a8a0269ef837' }
+          - { os: ubuntu-24.04, what: wrapzero }
     defaults:
       run:
-        working-directory: ${{ matrix.revision && 'tools/design' || format('variants/{0}', matrix.what) }}
+        working-directory: variants/${{ matrix.what }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ matrix.revision || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: Install
         run: |
           set -euo pipefail
-          git rev-parse HEAD 'HEAD:./'
           corepack enable
           corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile

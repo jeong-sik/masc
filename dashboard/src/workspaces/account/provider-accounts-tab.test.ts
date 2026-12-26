@@ -15,6 +15,7 @@ import { startObserverStream } from '../../core/observer'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { sayYes } from '../../test-support/confirm'
 import { AccountWorkspace } from './index'
 import { decodeRelayProviderAccounts } from './provider-accounts-read'
 import { ProviderAccountsTab } from './provider-accounts-tab'
@@ -324,6 +325,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(buttonNamed(form, '닫기')?.disabled).toBe(true))
 
     buttonNamed(container, '제거')!.click()
+    await sayYes(container, '제거')
     await vi.waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes('제거했습니다'))).toBe(true))
     await flushUi(10)
     expect(buttonNamed(form, '닫기')?.disabled).toBe(true)

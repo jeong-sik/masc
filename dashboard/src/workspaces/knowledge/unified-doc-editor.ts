@@ -77,6 +77,7 @@ import {
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { subscribeObserverFrames } from '../../core/observer'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -1836,14 +1837,12 @@ export function ArtifactDraftEditor({
                         >
                           + 블록
                         </button>
-                        <button
-                          type="button"
+                        <${ConfirmButton}
+                          label="블록 삭제"
+                          question=${block.body.kind === 'divider' || value.trim() === '' ? null : '지우면 되돌릴 수 없습니다.'}
                           className="btn-ghost kn-btn-compact"
-                          aria-label="블록 삭제"
-                          onClick=${() => void deleteBlock(block.id)}
-                        >
-                          삭제
-                        </button>
+                          onConfirm=${() => void deleteBlock(block.id)}
+                        >삭제<//>
                       </div>
                     </div>
 

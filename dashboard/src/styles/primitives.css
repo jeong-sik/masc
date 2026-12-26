@@ -1194,6 +1194,33 @@
   flex-shrink: 0;
 }
 
+/* A question that a button asks before it acts (confirm-button.ts). */
+.pm-popover.pm-ask {
+  gap: var(--sp-3);
+  width: max-content;
+  max-width: min(20rem, var(--pm-width, 100vw));
+  padding: var(--sp-3);
+}
+
+.pm-ask p {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  text-align: start;
+}
+
+.pm-ask-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.pm-trigger[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .pm-item {
   display: flex;
   align-items: center;

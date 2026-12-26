@@ -1,6 +1,7 @@
 /** The environment variables a Keeper's commands get: the names that are saved, each with its own delete, and one form that saves another. */
 
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
@@ -13,6 +14,12 @@ import {
 } from './keeper-secrets-api'
 
 const SCOPE_NAME: Readonly<Record<SecretScope, string>> = { keeper: '이 Keeper만', shared: '모든 Keeper' }
+
+/** A saved value is never shown again. */
+const LOST: Readonly<Record<SecretScope, string>> = {
+  keeper: '지운 값은 되찾을 수 없습니다.',
+  shared: '모든 Keeper에서 지웁니다. 지운 값은 되찾을 수 없습니다.',
+}
 
 const rowKey = ({ scope, name, source }: SavedSecret): string => `${source}:${scope}:${name}`
 
@@ -107,10 +114,13 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
             ${secret.source === 'reference'
               ? html`<span className="kp-roster-sub">1Password · refs.toml에서 관리</span>`
               : html`
-                <button type="button" className="btn-ghost btn-sm" aria-disabled=${busy !== null} aria-label=${`${secret.name} 삭제 (${SCOPE_NAME[secret.scope]})`}
-                  onClick=${() => void remove(secret)}>
-                  ${busy === rowKey(secret) ? '삭제 중…' : '삭제'}
-                </button>
+                <${ConfirmButton}
+                  label=${`${secret.name} 삭제 (${SCOPE_NAME[secret.scope]})`}
+                  question=${LOST[secret.scope]}
+                  className="btn-ghost btn-sm"
+                  isWaiting=${busy !== null}
+                  onConfirm=${() => void remove(secret)}
+                >${busy === rowKey(secret) ? '삭제 중…' : '삭제'}<//>
               `}
           </li>
         `)}

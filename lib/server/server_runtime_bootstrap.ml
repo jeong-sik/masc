@@ -976,7 +976,7 @@ let fixed_domains () =
    left some running: a Keeper that is to run in one goes on, and the owners,
    the repairs and the autoboot of this server leave it to its process. The
    others are asked to end, and are opened here when they have. *)
-let adopt_keeper_processes ~sw ~clock ~net ~reserved (config : Workspace.config) =
+let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) =
   let executable = Build_identity.resolved_executable_path in
   let base_path = config.base_path in
   (* No lane is registered for it, so nothing would speak to its process. *)
@@ -985,7 +985,6 @@ let adopt_keeper_processes ~sw ~clock ~net ~reserved (config : Workspace.config)
     | Ok operations -> List.exists Keeper_shutdown_types.requires_admission_fence operations
     | Error _ -> true
   in
-  let lending = Server_keeper_lending.start ~sw reserved in
   Server_keeper_process_host.install ~clock ~net ~executable ~lending;
   Server_keeper_process_host.end_all_but ~sw ~clock ~net ~executable ~config ~lending
     ~keep:(fun keeper_name ->
@@ -1239,9 +1238,6 @@ let initialize_owner_state_blocking
      a-persons-keeper-runs-on-the-engine, S1). *)
   let fresh_root = Server_bootstrap_maintenance.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
-  let reserved =
-    Server_keeper_lending.(reserve ~living:(living ~base_path))
-  in
   let state, t1, prepared_keeper_persistence =
     match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
       (fun ~runtime_config_path:locked_runtime_config_path ->
@@ -1317,12 +1313,15 @@ let initialize_owner_state_blocking
   Runtime_config_commit.install_first_registry first_registry;
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
+  (* Counts what the processes of the last server hold, before anything here
+     asks for a slot. *)
+  let lending = Server_keeper_lending.start ~sw ~base_path in
   bootstrap_server_state_blocking state;
   (* A restored operation may reach a healthy Keeper before the Slack
      gateway has loaded its app files. Wait only on the Slack reply path. *)
   Slack_apps.begin_keeper_app_load ();
   Startup_progress.enter Startup_progress.Installing_keeper_owners;
-  adopt_keeper_processes ~sw ~clock ~net ~reserved (Mcp_server.workspace_config state);
+  adopt_keeper_processes ~sw ~clock ~net ~lending (Mcp_server.workspace_config state);
   (* Shutdown admission restore below is mailbox-linearized by the Keeper
      Owner. Install the inventory before persistence preparation so a durable
      shutdown fence can be restored on a real process restart. The operation

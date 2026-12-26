@@ -33,6 +33,11 @@ val account_scheduler : Runtime_instance.t -> Llm_provider.Slot_scheduler.t opti
     ({!Runtime_official_client_seats}). [None] for an Agent Core runtime, or
     for an account that published no number. *)
 
+val limiting_scheduler : Runtime_instance.t -> Llm_provider.Slot_scheduler.t option
+(** What a call of the runtime's client counts against, for a caller that runs
+    without a seat when nothing limits the account
+    ({!Runtime_official_client_seats.limiting}). *)
+
 val seats : admission_class:Llm_provider.Admission_class.t -> t -> Exact_lane_walk.seats
 (** An HTTP slot takes a seat of its endpoint
     ({!Agent_core.Exact_output.target_seats}). A target whose credential

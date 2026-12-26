@@ -59,8 +59,9 @@ type cause =
 (** {2 One standing for several processes}
 
     Every write below is one {!noted} value. A Keeper process tells the server
-    each of its own, and the server tells the other processes, so all of them
-    apply the same notes by the same rules, whatever order they arrive in. *)
+    each of its own. The server applies them in the order they reach it, and
+    where that changes what it holds of a scope, every process takes the
+    server's state of the scope in full ({!held_of}, {!adopt}). *)
 
 type observed =
   { cause : cause
@@ -79,19 +80,45 @@ type noted =
   | Payment_answered of observed
   | Small_request_answered of float
 
-val apply : scope:scope -> noted -> unit
-(** Take a note another process made. The observer is not told. *)
+val apply : scope:scope -> noted -> bool
+(** Take a note another process made, and say whether it changed what rests or
+    refuses the scope. A later answer of a scope that nothing rests changes
+    nothing. The observer is not told. *)
 
-val observe_notes : (scope -> noted -> unit) -> unit
+type window =
+  | Until of
+      { resets_at : float
+      ; cause : cause
+      }
+  | Observed of observed
+
+(** All that a process holds of one scope. *)
+type held =
+  { entry : window option  (** What decides the rest. *)
+  ; paid : observed option  (** A rest that an answered payment ended. *)
+  ; refused_call : observed option  (** The last one that no answer has settled. *)
+  ; spent_read : observed option  (** The same of a usage read. *)
+  ; answered_at : float option
+  ; settled_at : float option  (** Through when refusals and reads are settled. *)
+  ; room_at : float option
+  }
+
+val nothing_held : held
+val held_of : scope:scope -> held
+
+val adopt : scope:scope -> held -> unit
+(** Hold exactly this of the scope, in place of what is held here. *)
+
+val join : scope:scope -> held -> bool
+(** Add to what is held here what another process holds, each fact by its time,
+    and say what {!apply} says. *)
+
+val observe_notes : (scope -> noted -> changed:bool -> unit) -> unit
 (** Called after each note this process makes itself, on whichever thread made
-    it. *)
+    it, with what {!apply} says of it. *)
 
 val standing_scopes : unit -> scope list
 (** The scopes with an entry, whether or not it has passed. *)
-
-val notes_of : scope:scope -> noted list
-(** Notes that, applied in this order, give another process what this one
-    holds of the scope. *)
 
 (** {2 Notes} *)
 

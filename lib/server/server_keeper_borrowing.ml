@@ -3,6 +3,14 @@ module Codec = Server_keeper_lending_codec
 module Slot_scheduler = Llm_provider.Slot_scheduler
 module Account_call = Runtime_account_call
 
+exception Not_counted of string
+
+let () =
+  Printexc.register_printer (function
+    | Not_counted detail -> Some ("the server lent no slot: " ^ detail)
+    | _ -> None)
+;;
+
 (* How a request ends. *)
 type reply =
   | Slot_lent of Runtime_account_access.grant option
@@ -15,14 +23,19 @@ type waiting =
   ; reply : reply -> unit
   }
 
+type held =
+  { loan : Lending.held
+  ; recall : exn -> unit
+  }
+
 (* One domain runs the whole process, and no change of these fields spans a
    suspension point. *)
 type t =
   { say : Lending.to_server -> unit
   ; mutable waiting : waiting list  (** The last asked first. *)
-  ; mutable held : Lending.held list
-  ; mutable early_notes : Lending.note list option
-      (** The notes told before the configuration was loaded, the last first.
+  ; mutable held : held list
+  ; mutable early : Lending.standing list option
+      (** What the server knew before the configuration was loaded here.
           [None] once it is. *)
   }
 
@@ -36,7 +49,7 @@ let take_waiting t lease =
 
 (* {1 Asking} *)
 
-let lender t resource ~on_grant : Slot_scheduler.lender =
+let lender t resource ~on_grant ~recall : Slot_scheduler.lender =
   (* The slots of one scheduler are alike, so any of them is given back. *)
   let mine = ref [] in
   let ask patience ~line_joined ended =
@@ -46,7 +59,7 @@ let lender t resource ~on_grant : Slot_scheduler.lender =
       (match reply with
        | Slot_lent grant ->
          mine := lease :: !mine;
-         t.held <- { lease; resource } :: t.held;
+         t.held <- { loan = { lease; resource }; recall } :: t.held;
          on_grant grant
        | No_slot_free | Not_lent _ -> ());
       ended reply
@@ -68,8 +81,7 @@ let lender t resource ~on_grant : Slot_scheduler.lender =
     | [] -> invalid_arg "Server_keeper_borrowing: a slot was given back that was not lent"
     | lease :: others ->
       mine := others;
-      t.held <-
-        List.filter (fun (held : Lending.held) -> not (String.equal held.lease lease)) t.held;
+      t.held <- List.filter (fun { loan; _ } -> not (String.equal loan.lease lease)) t.held;
       t.say (Given_back { lease })
   in
   let ask_in_line admission_class : Slot_scheduler.loan =
@@ -108,43 +120,39 @@ let lender t resource ~on_grant : Slot_scheduler.lender =
   { ask = ask_in_line; ask_free; give_back }
 ;;
 
-let without_grant (_ : Runtime_account_access.grant option) = ()
-
-let permit_lender t key (allowance : Llm_provider.Provider_admission_state.allowance) =
-  lender t ~on_grant:without_grant
-    (Provider_permit
-       { pool = Codec.pool_to_wire key
-       ; max = allowance.max
-       ; priority_run_limit = allowance.priority_run_limit
-       })
-;;
+(* Only the call of an account comes with a grant, and can lose it. *)
+let slot_lender t = lender t ~on_grant:ignore ~recall:ignore
+let permit_lender t key = slot_lender t (Provider_permit { pool = Codec.pool_to_wire key })
 
 let account_call t request provider_account_id : Account_call.loan =
   match Codec.turn_to_wire request with
   | Error detail -> invalid_arg ("Server_keeper_borrowing: " ^ detail)
   | Ok turn ->
     let grant = ref None in
+    let recalled, recall = Eio.Promise.create () in
     { lender =
         lender t
           ~on_grant:(fun given -> grant := given)
+          ~recall:(fun exn -> ignore (Eio.Promise.try_resolve recall exn : bool))
           (Account_call
              { provider_account_id =
                  Authz_types.Provider_account_id.to_string provider_account_id
              ; turn
              })
     ; granted = (fun () -> !grant)
+    ; recalled
     }
 ;;
 
 let install ~sw ~say =
-  let t = { say; waiting = []; held = []; early_notes = Some [] } in
+  let t = { say; waiting = []; held = []; early = Some [] } in
   Llm_provider.Provider_admission.borrow_from (permit_lender t);
   Runtime_official_client_seats.borrow_from (fun provider_id ->
-    lender t ~on_grant:without_grant (Official_client_seat { provider_id }));
+    slot_lender t (Official_client_seat { provider_id }));
   Account_call.borrow_from (account_call t);
   (* A note comes from any thread, and only this one writes to the connection. *)
   let notes = Eio.Stream.create max_int in
-  Runtime_shared_standing.observe (Eio.Stream.add notes);
+  Runtime_shared_standing.observe (fun noted ~changed:_ -> Eio.Stream.add notes noted);
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec pass_on () =
       t.say (Noted (Codec.note_to_wire (Eio.Stream.take notes)));
@@ -156,22 +164,40 @@ let install ~sw ~say =
 
 (* {1 What the server says} *)
 
+let account_refused refusal =
+  match Keeper_account_refusal.of_wire refusal with
+  | Ok refusal -> Account_call.Not_lent refusal
+  | Error detail -> Failure detail
+;;
+
 let refusal_to_exn : Lending.refusal -> exn = function
-  | Allowances_conflict detail -> Invalid_argument detail
-  | Account_refused refusal ->
-    (match Keeper_account_refusal.of_wire refusal with
-     | Ok refusal -> Account_call.Not_lent refusal
-     | Error detail -> Failure detail)
+  | Not_counted detail -> Not_counted detail
+  | Account_refused refusal -> account_refused refusal
 ;;
 
 (* An answer to a request that left says nothing: its [Given_back] is on the
    way. The same holds for one that was said before. *)
 let ended t lease reply = Option.iter (fun waiting -> waiting.reply reply) (take_waiting t lease)
 
-let take_note note =
-  match Codec.note_of_wire note with
-  | Ok noted -> Runtime_shared_standing.apply noted
-  | Error detail -> Log.Keeper.error "keeper process: a note does not decode: %s" detail
+let take_standing take standing =
+  match Codec.standing_of_wire standing with
+  | Ok standing -> take standing
+  | Error detail -> Log.Keeper.error "keeper process: a standing does not decode: %s" detail
+;;
+
+let join standing = ignore (Runtime_shared_standing.join standing : bool)
+
+(* The server counts it until it is given back, whichever side of the grant the
+   request is on. *)
+let recall t lease exn =
+  match take_waiting t lease with
+  | Some waiting ->
+    waiting.reply (Not_lent exn);
+    t.say (Given_back { lease })
+  | None ->
+    List.iter
+      (fun { loan; recall } -> if String.equal loan.lease lease then recall exn)
+      t.held
 ;;
 
 let receive t : Lending.to_keeper -> unit = function
@@ -189,20 +215,25 @@ let receive t : Lending.to_keeper -> unit = function
        t.say (Given_back { lease }))
   | Busy { lease } -> ended t lease No_slot_free
   | Refused { lease; refusal } -> ended t lease (Not_lent (refusal_to_exn refusal))
-  | Told notes ->
-    (match t.early_notes with
-     | Some early -> t.early_notes <- Some (List.rev_append notes early)
-     | None -> List.iter take_note notes)
+  | Recalled { lease; refusal } -> recall t lease (account_refused refusal)
+  | Known_here standings ->
+    (match t.early with
+     | Some early -> t.early <- Some (early @ standings)
+     | None -> List.iter (take_standing join) standings)
+  (* It follows this process's hello, so the configuration is loaded. *)
+  | Told standings ->
+    List.iter (take_standing Runtime_shared_standing.adopt) standings;
+    t.say Heard
 ;;
 
 let configured t =
-  Option.iter (fun early -> List.iter take_note (List.rev early)) t.early_notes;
-  t.early_notes <- None
+  Option.iter (List.iter (take_standing join)) t.early;
+  t.early <- None
 ;;
 
 let declaration t : Lending.declaration =
-  { held = t.held
+  { held = List.map (fun { loan; _ } -> loan) t.held
   ; wanted = List.rev_map (fun { wanted; _ } -> wanted) t.waiting
-  ; notes = List.map Codec.note_to_wire (Runtime_shared_standing.all ())
+  ; standings = List.map Codec.standing_to_wire (Runtime_shared_standing.all ())
   }
 ;;

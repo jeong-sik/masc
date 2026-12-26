@@ -185,63 +185,60 @@ let settle_by_room scope =
     settle ~through:(Float.min room (Float.pred rests_until)) scope
   | Some _, (Some _ | None) | None, (Some _ | None) -> ()
 
-let apply_until ~scope ~cause ~resets_at =
-  Stdlib.Mutex.protect mu (fun () ->
-    if Float.is_finite resets_at then settle ~through:(Float.pred resets_at) scope;
-    match latest scope with
-    | Some (Until { resets_at = existing; cause = _ })
-      when Float.compare existing resets_at >= 0 -> ()
-    | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
-    (* A stated reset is more than an observation, so it replaces one. *)
-    | Some (Until _) | Some (Observed _) | None ->
-      (* Undated observations from before the reset stay rejected after it.
-         The answer boundary is inclusive, the reset is exclusive. *)
-      if Float.is_finite resets_at then Answers.remember scope (Float.pred resets_at);
-      install scope (Until { resets_at; cause }));
-  Runtime_candidate_backpressure.notify_rest_recorded ()
+(* Callers of the [take_] functions hold [mu]. *)
+let take_until ~scope ~cause ~resets_at =
+  if Float.is_finite resets_at then settle ~through:(Float.pred resets_at) scope;
+  match latest scope with
+  | Some (Until { resets_at = existing; cause = _ })
+    when Float.compare existing resets_at >= 0 -> ()
+  | Some (Observed { noted_at; _ }) when Float.compare resets_at noted_at <= 0 -> ()
+  (* A stated reset is more than an observation, so it replaces one. *)
+  | Some (Until _) | Some (Observed _) | None ->
+    (* Undated observations from before the reset stay rejected after it.
+       The answer boundary is inclusive, the reset is exclusive. *)
+    if Float.is_finite resets_at then Answers.remember scope (Float.pred resets_at);
+    install scope (Until { resets_at; cause })
+;;
 
 (* [rests_until] is the noting process's: a second one can have another cap. *)
-let apply_observed ~scope ({ cause; noted_at = now; rests_until = _ } as observed : observed) =
-  Stdlib.Mutex.protect mu (fun () ->
-    leave_unanswered scope observed;
-    settle_by_room scope;
-    match latest scope, cause with
-    | _, _ when not (Answers.after_answer scope now) -> ()
-    (* A stated window still ahead says more; do not weaken it. *)
-    | Some (Until { resets_at; cause = _ }), (Refused _ | Usage_read)
-      when not (eligible now resets_at) -> ()
-    (* A refusal from inside the rest of a read that comes late. *)
-    | Some (Observed { cause = Refused _; noted_at; _ }), Usage_read
-      when eligible noted_at now && not (eligible noted_at observed.rests_until) ->
-      install scope (Observed observed)
-    | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
-      when not (eligible now noted_at) -> ()
-    (* A read already answered the question a refusal asks, until its rest
-       ends. *)
-    | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
-      when not (eligible now rests_until) -> ()
-    | (Some (Until _) | Some (Observed _) | None), (Refused _ | Usage_read) ->
-      install scope (Observed observed));
-  Runtime_candidate_backpressure.notify_rest_recorded ()
+let take_observed ~scope ({ cause; noted_at = now; rests_until = _ } as observed : observed) =
+  leave_unanswered scope observed;
+  settle_by_room scope;
+  match latest scope, cause with
+  | _, _ when not (Answers.after_answer scope now) -> ()
+  (* A stated window still ahead says more; do not weaken it. *)
+  | Some (Until { resets_at; cause = _ }), (Refused _ | Usage_read)
+    when not (eligible now resets_at) -> ()
+  (* A refusal from inside the rest of a read that comes late. *)
+  | Some (Observed { cause = Refused _; noted_at; _ }), Usage_read
+    when eligible noted_at now && not (eligible noted_at observed.rests_until) ->
+    install scope (Observed observed)
+  | Some (Observed { noted_at; _ }), (Refused _ | Usage_read)
+    when not (eligible now noted_at) -> ()
+  (* A read already answered the question a refusal asks, until its rest
+     ends. *)
+  | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
+    when not (eligible now rests_until) -> ()
+  | (Some (Until _) | Some (Observed _) | None), (Refused _ | Usage_read) ->
+    install scope (Observed observed)
+;;
 
-let apply_room_left ~now ~scope =
-  Stdlib.Mutex.protect mu (fun () ->
-    Rooms.remember scope now;
-    settle_by_room scope);
-  Runtime_candidate_backpressure.notify_rest_recorded ()
+let take_room_left ~now ~scope =
+  Rooms.remember scope now;
+  settle_by_room scope
+;;
 
-let apply_succeeded ~answered_at ~scope =
-  Stdlib.Mutex.protect mu (fun () ->
-    Answers.remember scope answered_at;
-    settle ~through:answered_at scope;
-    match latest scope with
-    (* Only an observation is cleared by a call getting through. A stated
-       window is the provider's own answer about a time, and one success
-       inside it does not make it untrue. *)
-    | Some (Observed { noted_at; _ }) when Float.compare answered_at noted_at < 0 -> ()
-    | Some (Observed _) -> forget scope
-    | Some (Until _) | None -> ());
-  Runtime_candidate_backpressure.notify_rest_recorded ()
+let take_succeeded ~answered_at ~scope =
+  Answers.remember scope answered_at;
+  settle ~through:answered_at scope;
+  match latest scope with
+  (* Only an observation is cleared by a call getting through. A stated
+     window is the provider's own answer about a time, and one success
+     inside it does not make it untrue. *)
+  | Some (Observed { noted_at; _ }) when Float.compare answered_at noted_at < 0 -> ()
+  | Some (Observed _) -> forget scope
+  | Some (Until _) | None -> ()
+;;
 
 (* The entry that still rests [scope] at [now]. A read changes nothing: a view
    also asks who answers at a later time, and that question must not end a rest
@@ -263,21 +260,14 @@ let observed_payment ~scope ~now =
     | Some (Observed { cause = Refused Provider_quota_refused | Usage_read; _ })
     | Some (Until _) | None -> None)
 
+(* Callers hold [mu]. *)
 let answer_payment ~scope is_the_one =
-  let cleared =
-    Stdlib.Mutex.protect mu (fun () ->
-      match Hashtbl.find_opt windows scope with
-      | Some current when is_the_one current ->
-        retire scope current;
-        true
-      | Some _ | None -> false)
-  in
-  if cleared then Runtime_candidate_backpressure.notify_rest_recorded ();
-  cleared
-
-let apply_small_request_answered ~sent_at ~scope =
-  Stdlib.Mutex.protect mu (fun () -> settle ~through:sent_at scope);
-  Runtime_candidate_backpressure.notify_rest_recorded ()
+  match Hashtbl.find_opt windows scope with
+  | Some current when is_the_one current ->
+    retire scope current;
+    true
+  | Some _ | None -> false
+;;
 
 type noted =
   | Spent_until of
@@ -290,13 +280,11 @@ type noted =
   | Payment_answered of observed
   | Small_request_answered of float
 
-let apply ~scope noted =
-  let scope = intern scope in
-  match noted with
-  | Spent_until { resets_at; cause } -> apply_until ~scope ~cause ~resets_at
-  | Spent observed -> apply_observed ~scope observed
-  | Room_left now -> apply_room_left ~now ~scope
-  | Succeeded answered_at -> apply_succeeded ~answered_at ~scope
+let take ~scope = function
+  | Spent_until { resets_at; cause } -> take_until ~scope ~cause ~resets_at
+  | Spent observed -> take_observed ~scope observed
+  | Room_left now -> take_room_left ~now ~scope
+  | Succeeded answered_at -> take_succeeded ~answered_at ~scope
   | Payment_answered observed ->
     (* Told by another process, whose entry is the one that says the same. *)
     ignore
@@ -304,14 +292,136 @@ let apply ~scope noted =
          | Observed current -> current = observed
          | Until _ -> false)
        : bool)
-  | Small_request_answered sent_at -> apply_small_request_answered ~sent_at ~scope
+  | Small_request_answered sent_at -> settle ~through:sent_at scope
 
-let observer : (scope -> noted -> unit) Atomic.t = Atomic.make (fun _ _ -> ())
+(* What rests or refuses the account, without the times it answered at.
+   Callers hold [mu]. *)
+let against scope =
+  ( Hashtbl.find_opt windows scope
+  , List.map (fun facts -> Unanswered.find_opt facts scope) unanswered )
+;;
+
+let apply ~scope noted =
+  let scope = intern scope in
+  let changed =
+    Stdlib.Mutex.protect mu (fun () ->
+      let before = against scope in
+      take ~scope noted;
+      against scope <> before)
+  in
+  Runtime_candidate_backpressure.notify_rest_recorded ();
+  changed
+;;
+
+type held =
+  { entry : window option
+  ; paid : observed option
+  ; refused_call : observed option
+  ; spent_read : observed option
+  ; answered_at : float option
+  ; settled_at : float option
+  ; room_at : float option
+  }
+
+let nothing_held =
+  { entry = None
+  ; paid = None
+  ; refused_call = None
+  ; spent_read = None
+  ; answered_at = None
+  ; settled_at = None
+  ; room_at = None
+  }
+
+(* Callers of the three below hold [mu]. *)
+let held_now scope =
+  { entry = Hashtbl.find_opt windows scope
+  ; paid =
+      (match Retired.find_opt retired scope with
+       | Some (Observed observed) -> Some observed
+       | Some (Until _) | None -> None)
+  ; refused_call = Unanswered.find_opt refused_calls scope
+  ; spent_read = Unanswered.find_opt spent_reads scope
+  ; answered_at = Answers.last scope
+  ; settled_at = Settled.last scope
+  ; room_at = Rooms.last scope
+  }
+;;
+
+let hold scope { entry; paid; refused_call; spent_read; answered_at; settled_at; room_at } =
+  (match Hashtbl.find_opt windows scope, entry with
+   (* A payment on the wire asks for the very entry it was sent on. *)
+   | Some now, Some entry when now = entry -> Retired.remove retired scope
+   | (Some _ | None), Some entry -> install scope entry
+   | (Some _ | None), None -> forget scope);
+  Option.iter (fun observed -> Retired.replace retired scope (Observed observed)) paid;
+  let put facts = function
+    | Some observed -> Unanswered.replace facts scope observed
+    | None -> Unanswered.remove facts scope
+  in
+  put refused_calls refused_call;
+  put spent_reads spent_read;
+  Answers.forget scope;
+  Settled.forget scope;
+  Rooms.forget scope;
+  Option.iter (Answers.remember scope) answered_at;
+  Option.iter (Settled.remember scope) settled_at;
+  Option.iter (Rooms.remember scope) room_at
+;;
+
+(* In an order that [take] can add to any state: what was answered, the
+   observations no answer has settled, then the entry that decides the rest. *)
+let notes_in { entry; paid; refused_call; spent_read; answered_at; settled_at; room_at } =
+  let unanswered =
+    List.filter_map Fun.id [ refused_call; spent_read ]
+    |> List.sort (fun (a : observed) (b : observed) -> Float.compare a.noted_at b.noted_at)
+    |> List.map (fun observed -> Spent observed)
+  in
+  let entry =
+    match entry, paid with
+    | Some (Until { resets_at; cause }), _ -> [ Spent_until { resets_at; cause } ]
+    | Some (Observed observed), _ -> [ Spent observed ]
+    | None, Some observed -> [ Spent observed; Payment_answered observed ]
+    | None, None -> []
+  in
+  List.filter_map Fun.id
+    [ Option.map (fun at -> Succeeded at) answered_at
+    ; Option.map (fun at -> Small_request_answered at) settled_at
+    ; Option.map (fun at -> Room_left at) room_at
+    ]
+  @ unanswered
+  @ entry
+;;
+
+let held_of ~scope = Stdlib.Mutex.protect mu (fun () -> held_now scope)
+
+let adopt ~scope held =
+  let scope = intern scope in
+  Stdlib.Mutex.protect mu (fun () -> hold scope held);
+  Runtime_candidate_backpressure.notify_rest_recorded ()
+;;
+
+let join ~scope held =
+  let scope = intern scope in
+  let changed =
+    Stdlib.Mutex.protect mu (fun () ->
+      let before = against scope in
+      if held_now scope = nothing_held
+      then hold scope held
+      else List.iter (take ~scope) (notes_in held);
+      against scope <> before)
+  in
+  Runtime_candidate_backpressure.notify_rest_recorded ();
+  changed
+;;
+
+let observer : (scope -> noted -> changed:bool -> unit) Atomic.t =
+  Atomic.make (fun _ _ ~changed:_ -> ())
 let observe_notes tell = Atomic.set observer tell
 
 let note ~scope noted =
-  apply ~scope noted;
-  (Atomic.get observer) scope noted
+  let changed = apply ~scope noted in
+  (Atomic.get observer) scope noted ~changed
 
 let note_exhausted ~scope ~source ~resets_at =
   note ~scope (Spent_until { resets_at; cause = Refused source })
@@ -346,32 +456,14 @@ let payment_answered (scope, observed) =
   match observed with
   | Until _ -> ()
   | Observed entry ->
-    if answer_payment ~scope (fun current -> current == observed)
-    then (Atomic.get observer) scope (Payment_answered entry)
+    if Stdlib.Mutex.protect mu (fun () ->
+         answer_payment ~scope (fun current -> current == observed))
+    then (
+      Runtime_candidate_backpressure.notify_rest_recorded ();
+      (Atomic.get observer) scope (Payment_answered entry) ~changed:true)
 
 let standing_scopes () =
   Stdlib.Mutex.protect mu (fun () -> List.of_seq (Hashtbl.to_seq_keys windows))
-
-(* In an order that [apply] can take on any state: what was answered, the
-   observations no answer has settled, then the entry that decides the rest. *)
-let notes_of ~scope =
-  Stdlib.Mutex.protect mu (fun () ->
-    let answered = Option.map (fun at -> Succeeded at) (Answers.last scope) in
-    let settled = Option.map (fun at -> Small_request_answered at) (Settled.last scope) in
-    let room = Option.map (fun at -> Room_left at) (Rooms.last scope) in
-    let unanswered =
-      List.filter_map (fun facts -> Unanswered.find_opt facts scope) unanswered
-      |> List.sort (fun (a : observed) (b : observed) -> Float.compare a.noted_at b.noted_at)
-      |> List.map (fun observed -> Spent observed)
-    in
-    let entry =
-      match Hashtbl.find_opt windows scope, Retired.find_opt retired scope with
-      | Some (Until { resets_at; cause }), _ -> [ Spent_until { resets_at; cause } ]
-      | Some (Observed observed), _ -> [ Spent observed ]
-      | None, Some (Observed observed) -> [ Spent observed; Payment_answered observed ]
-      | None, (Some (Until _) | None) -> []
-    in
-    List.filter_map Fun.id [ answered; settled; room ] @ unanswered @ entry)
 
 (* Take the immutable entry under the mutex. Project it outside the lock
    without allocating an intermediate [spent] record. *)

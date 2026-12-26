@@ -199,11 +199,13 @@ let start ~sw ~lending ~base_path ~as_keeper ~keeper_id { owner; runtime; accoun
   Unix.set_nonblock ours;
   let ours = Eio_unix.Net.import_socket_stream ~sw ~close_unix:true ours in
   let tell text = Eio.Flow.copy_string (text ^ "\n") ours in
+  Server_keeper_process_paths.prepare ~base_path ~keeper_name;
   let ended, end_ = Eio.Promise.create () in
   let child = { pid; tell; heard = []; ended } in
   let process = Lending.process lending ~keeper_name in
   Lending.connected process ~say:(fun message ->
     tell (Yojson.Safe.to_string (Wire.to_keeper_to_yojson message)));
+  Lending.said_hello process { held = []; wanted = []; standings = [] };
   Eio.Fiber.fork ~sw (fun () ->
     let lines = Eio.Buf_read.of_flow ~max_size:1_000_000 ours in
     let rec hear () =
@@ -259,7 +261,7 @@ let test () =
        (Multi_account { zone; base_path; now = (fun () -> Float.of_int start_ms /. 1000.) })
      |> get Access.publish_error_to_string
      : Access.published);
-  let lending = Lending.(start ~sw (reserve ~living:[])) in
+  let lending = Lending.start ~sw ~base_path in
   let start = start ~sw ~lending ~base_path in
   let await what holds =
     let rec wait () =
@@ -290,7 +292,17 @@ let test () =
   await "the answer to the third" (fun () -> other.heard <> []);
   Alcotest.(check bool) "nobody runs on the account of another person" true
     (List.for_all (String.starts_with ~prefix:refused) other.heard);
-  List.iter (fun { ended; _ } -> Eio.Promise.await ended) [ one; two; other ];
+  (* The person is disabled while the call runs. *)
+  let again = start ~as_keeper:"one" ~keeper_id:"one" alice in
+  await "the first Keeper's next turn" (fun () -> again.heard = on_its_account);
+  commit zone ~author:(Authz_records.Author.Authenticated (Principal.Human bob.owner))
+    ~kind:Authz_record.Kind.Principal
+    (body (Authz_principal_event.to_body (Disabled { user_id = alice.owner })));
+  await "the running call to end" (fun () -> List.length again.heard = 2);
+  Alcotest.(check string) "the turn lost the account"
+    (refused ^ Keeper_account_refusal.(to_wire Owner_inactive))
+    (List.hd again.heard);
+  List.iter (fun { ended; _ } -> Eio.Promise.await ended) [ one; two; other; again ];
   Alcotest.(check int) "the account is free" 0 (slot ()).active
 ;;
 
@@ -301,5 +313,5 @@ let () =
     run_turn ~keeper_name ~base_path ~owner ~keeper_id ~runtime_id ~account ~account_home
   | _ ->
     Alcotest.run "a person's account lent to Keeper processes"
-      [ "account", [ Alcotest.test_case "one call at a time, for its owner" `Quick test ] ]
+      [ "account", [ Alcotest.test_case "one call at a time, for its owner and as long as they may" `Quick test ] ]
 ;;

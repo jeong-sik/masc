@@ -162,6 +162,7 @@
 
 (include stanzas/test_keeper_process.inc)
 (include stanzas/test_keeper_process_lending.inc)
+(include stanzas/test_keeper_lending.inc)
 (include stanzas/test_keeper_account_lending.inc)
 (include stanzas/test_runtime_shared_standing.inc)
 (include stanzas/test_oidc_id_token_signature.inc)

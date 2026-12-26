@@ -22,15 +22,8 @@ type waiter =
   ; admission_class : Admission_class.t
   }
 
-(* While grants are held back the laws run on an allowance of 0: nobody is
-   granted a slot, waiters line up in their order, and a slot that comes back
-   is handed to nobody. [max_slots] and [priority_run_limit] keep what the
-   scheduler was given. *)
 type own =
   { mutable seats : waiter Seat_order_laws.seats
-  ; mutable max_slots : int
-  ; mutable priority_run_limit : int option
-  ; mutable held_back : bool
   ; mutex : Stdlib.Mutex.t
   }
 
@@ -60,8 +53,7 @@ exception Slots_held_elsewhere
 (* Where the slots of this process are counted. *)
 type counting =
   | Not_started
-  | Granting
-  | Holding_back of own list
+  | Here
   | Elsewhere
 
 let counting = ref Not_started
@@ -71,7 +63,7 @@ let hold_elsewhere () =
   Stdlib.Mutex.protect counting_mutex (fun () ->
     match !counting with
     | Not_started | Elsewhere -> counting := Elsewhere
-    | Granting | Holding_back _ ->
+    | Here ->
       invalid_arg "Slot_scheduler.hold_elsewhere: this process already counts slots")
 ;;
 
@@ -94,25 +86,14 @@ let check_allowance ~caller ~max_slots ~priority_run_limit =
 
 let create ~max_slots ~priority_run_limit =
   check_allowance ~caller:"create" ~max_slots ~priority_run_limit;
-  let scheduler ~held_back =
-    { seats =
-        Seat_order_laws.open_seats (if held_back then 0 else max_slots) priority_run_limit
-    ; max_slots
-    ; priority_run_limit
-    ; held_back
-    ; mutex = Stdlib.Mutex.create ()
-    }
-  in
   Stdlib.Mutex.protect counting_mutex (fun () ->
     match !counting with
     | Elsewhere -> raise Slots_held_elsewhere
-    | Not_started | Granting ->
-      counting := Granting;
-      Own (scheduler ~held_back:false)
-    | Holding_back others ->
-      let own = scheduler ~held_back:true in
-      counting := Holding_back (own :: others);
-      Own own)
+    | Not_started | Here -> counting := Here);
+  Own
+    { seats = Seat_order_laws.open_seats max_slots priority_run_limit
+    ; mutex = Stdlib.Mutex.create ()
+    }
 ;;
 
 (* Takes a free slot, or joins the line of its class. *)
@@ -149,16 +130,6 @@ let release_slot = function
     Option.iter wake next
 ;;
 
-(* Under [t.mutex]. Returns the waiters to wake once it is released. *)
-let apply_allowance t =
-  let allowed = if t.held_back then 0 else t.max_slots in
-  let granted, seats =
-    Seat_order_laws.set_allowance claim allowed t.priority_run_limit t.seats
-  in
-  t.seats <- seats;
-  granted
-;;
-
 let reconfigure t ~max_slots ~priority_run_limit =
   check_allowance ~caller:"reconfigure" ~max_slots ~priority_run_limit;
   match t with
@@ -166,35 +137,13 @@ let reconfigure t ~max_slots ~priority_run_limit =
   | Own t ->
     let granted =
       Stdlib.Mutex.protect t.mutex (fun () ->
-        t.max_slots <- max_slots;
-        t.priority_run_limit <- priority_run_limit;
-        apply_allowance t)
+        let granted, seats =
+          Seat_order_laws.set_allowance claim max_slots priority_run_limit t.seats
+        in
+        t.seats <- seats;
+        granted)
     in
     List.iter wake granted
-;;
-
-let hold_back_grants () =
-  Stdlib.Mutex.protect counting_mutex (fun () ->
-    match !counting with
-    | Not_started -> counting := Holding_back []
-    | Granting | Holding_back _ | Elsewhere ->
-      invalid_arg "Slot_scheduler.hold_back_grants: this process already counts slots");
-  fun () ->
-    let schedulers =
-      Stdlib.Mutex.protect counting_mutex (fun () ->
-        match !counting with
-        | Holding_back schedulers ->
-          counting := Granting;
-          schedulers
-        | Not_started | Granting | Elsewhere -> [])
-    in
-    List.iter
-      (fun t ->
-         Stdlib.Mutex.protect t.mutex (fun () ->
-           t.held_back <- false;
-           apply_allowance t)
-         |> List.iter wake)
-      schedulers
 ;;
 
 let count_held = function
@@ -401,11 +350,9 @@ type snapshot =
 let snapshot_here = function
   | Borrowed _ -> None
   | Own t ->
-    let seats, max_slots =
-      Stdlib.Mutex.protect t.mutex (fun () -> t.seats, t.max_slots)
-    in
+    let seats = Stdlib.Mutex.protect t.mutex (fun () -> t.seats) in
     Some
-      { max_slots
+      { max_slots = seats.Seat_order_laws.allowance
       ; active = seats.Seat_order_laws.held
       ; available = Int.max 0 (seats.allowance - seats.held)
       ; queue_length = Seat_order_laws.waiting_count seats

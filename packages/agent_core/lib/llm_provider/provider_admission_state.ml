@@ -48,13 +48,21 @@ type 'scheduler resolution =
   ; conflict : conflict option
   }
 
+type authority =
+  | First_request  (** [declared] is what the first request on the identity said. *)
+  | Published
+      (** The consumer published [declared] for this identity, so it is the
+          allowance every request on the identity runs under. *)
+  | Withdrawn
+      (** The consumer published it before, and its latest publication names no
+          allowance here. [declared] still governs a request of an older
+          config, which asks for a permit. *)
+
 type 'scheduler entry =
   { key : key
   ; scheduler : 'scheduler
   ; declared : allowance
-  ; published : bool
-      (** The consumer published [declared] for this identity, so it is the
-          allowance every request on the identity runs under. *)
+  ; authority : authority
   }
 
 type 'scheduler t = 'scheduler entry list
@@ -66,8 +74,10 @@ let resolve_existing key ~declared state =
     if not (key_equal key entry.key) then None
     else
       let conflict =
-        if entry.published || allowance_equal entry.declared declared then None
-        else
+        match entry.authority with
+        | Published | Withdrawn -> None
+        | First_request when allowance_equal entry.declared declared -> None
+        | First_request ->
           let kind, base_url = match entry.key with
             | Endpoint endpoint -> endpoint.kind, endpoint.base_url
             | Account account -> account.kind, account.base_url
@@ -85,7 +95,7 @@ let install key ~declared ~candidate state =
       { key
       ; scheduler = candidate
       ; declared
-      ; published = false
+      ; authority = First_request
       }
     in
     entry :: state, { scheduler = candidate; conflict = None }
@@ -99,11 +109,11 @@ type 'scheduler publication =
 let publish key ~declared ~candidate state =
   let rec loop before = function
     | [] ->
-      ( { key; scheduler = candidate; declared; published = true } :: state
+      ( { key; scheduler = candidate; declared; authority = Published } :: state
       , Published_new candidate )
     | entry :: after when key_equal key entry.key ->
       let unchanged = allowance_equal entry.declared declared in
-      let entry = { entry with declared; published = true } in
+      let entry = { entry with declared; authority = Published } in
       ( List.rev_append before (entry :: after)
       , if unchanged
         then Published_unchanged entry.scheduler
@@ -113,8 +123,22 @@ let publish key ~declared ~candidate state =
   loop [] state
 ;;
 
-let find_scheduler key state =
-  List.find_map
-    (fun entry -> if key_equal key entry.key then Some entry.scheduler else None)
+let withdraw_others ~published state =
+  List.map
+    (fun entry ->
+       match entry.authority with
+       | Published when not (List.exists (key_equal entry.key) published) ->
+         { entry with authority = Withdrawn }
+       | Published | First_request | Withdrawn -> entry)
     state
+;;
+
+let find_entry key state = List.find_opt (fun entry -> key_equal key entry.key) state
+let find_scheduler key state = Option.map (fun entry -> entry.scheduler) (find_entry key state)
+
+let limiting key state =
+  Option.bind (find_entry key state) (fun entry ->
+    match entry.authority with
+    | Published | First_request -> Some entry.scheduler
+    | Withdrawn -> None)
 ;;

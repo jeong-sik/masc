@@ -80,9 +80,10 @@ type candidate =
   ; observation : observation Atomic.t
   }
 
-let create_candidate ~binding =
-  { binding; observation = Atomic.make
-      { backpressure = State.empty; waits = []; cleared_before = None; answered = None } }
+let nothing_observed =
+  { backpressure = State.empty; waits = []; cleared_before = None; answered = None }
+
+let create_candidate ~binding = { binding; observation = Atomic.make nothing_observed }
 
 let antigravity_pool candidate =
   match candidate.binding with
@@ -113,20 +114,13 @@ let preserve_observation ~previous ~current =
     | ( Resolved_http_binding _ | Http_binding_unavailable _ | Official_client_binding
       | Antigravity_pool_binding _ ), _ -> current
 
-let rec update_candidate candidate transition =
-  let current = Atomic.get candidate.observation in
-  let next = transition current in
-  if Atomic.compare_and_set candidate.observation current next then next
-  else update_candidate candidate transition
-
 (* Check against the very observation the CAS replaces, including on
    retry. A failure sampled before another domain published a success
    does not get a fresh timestamp while waiting to publish. *)
-let publish_mark ~candidate ~noted_at apply =
-  ignore (update_candidate candidate (fun current ->
-    if Float.is_finite noted_at && Publication.eligible lt current.cleared_before noted_at
-    then apply current
-    else current))
+let mark ~noted_at take observation =
+  if Float.is_finite noted_at && Publication.eligible lt observation.cleared_before noted_at
+  then take observation
+  else observation
 
 let keep_latest_answer answer observation =
   let answered = Publication.latest lt (fun (a : answered) -> a.at) answer observation.answered in
@@ -136,25 +130,23 @@ let rest_observer : (unit -> unit) Atomic.t = Atomic.make ignore
 let install_rest_observer observer_fn = Atomic.set rest_observer observer_fn
 let notify_rest_recorded () = (Atomic.get rest_observer) ()
 
-let apply_rate_limit ~noted_at ~candidate ~retry_after =
+let take_rate_limit ~noted_at ~retry_after =
   let retry_after = Keeper_runtime_failure_route.usable_retry_after retry_after in
-  publish_mark ~candidate ~noted_at (fun observation ->
+  mark ~noted_at (fun observation ->
     let backpressure = State.note_rate_limit ~noted_at ~retry_after observation.backpressure in
     let waits = active_waits ~now:noted_at observation.waits in
     let waits = match retry_after with
       | Some seconds -> add_wait { noted_at; seconds } waits
       | None -> waits
     in
-    { observation with backpressure; waits });
-  notify_rest_recorded ()
+    { observation with backpressure; waits })
 
-let apply_failed_attempt ~noted_at ~candidate ~failure ~recorded_by =
-  publish_mark ~candidate ~noted_at (fun observation ->
+let take_failed_attempt ~noted_at ~failure ~recorded_by =
+  mark ~noted_at (fun observation ->
     let backpressure =
       State.note_failed_attempt ~noted_at ~failure ~recorded_by observation.backpressure in
     if backpressure == observation.backpressure then observation
-    else { observation with backpressure });
-  notify_rest_recorded ()
+    else { observation with backpressure })
 
 let mark_attempt_started = now
 
@@ -162,79 +154,60 @@ let retry_floor_released ~now ~floor ~noted_at ~candidate =
   let current = Atomic.get candidate.observation in
   Publication.floor_released lt now floor noted_at current.cleared_before
 
-let apply_success ~answered_at ~candidate ~started_at =
-  let answer = { started_at = Some started_at; at = answered_at } in
-  ignore
-    (update_candidate candidate (fun observation ->
-       let cleared_before =
-         (* An unbounded clear discards the current evidence. It supplies no
-            timestamp that could invalidate observations published later. *)
-         let start = if Float.is_finite started_at then Some started_at else None in
-         Publication.extend lt observation.cleared_before start
-       in
-       keep_latest_answer answer
-         { observation with
-           backpressure = State.clear_before_answered_attempt ~started_at observation.backpressure
-         ; waits = Waits.clear lt stamp started_at observation.waits
-         ; cleared_before
-         }));
-  notify_rest_recorded ()
-
-let apply_unstarted_answer ~answered_at ~candidate =
-  let answer = { started_at = None; at = answered_at } in
-  ignore (update_candidate candidate (keep_latest_answer answer));
-  notify_rest_recorded ()
+let take_success ~answer ~started_at observation =
+  let cleared_before =
+    (* An unbounded clear discards the current evidence. It supplies no
+       timestamp that could invalidate observations published later. *)
+    let start = if Float.is_finite started_at then Some started_at else None in
+    Publication.extend lt observation.cleared_before start
+  in
+  keep_latest_answer answer
+    { observation with
+      backpressure = State.clear_before_answered_attempt ~started_at observation.backpressure
+    ; waits = Waits.clear lt stamp started_at observation.waits
+    ; cleared_before
+    }
 
 type noted =
   | Rate_limited of { noted_at : float; retry_after : float option }
   | Attempt_failed of { noted_at : float; failure : attempt_failure; recorded_by : recorder }
   | Answered of answered
 
-let apply ~candidate = function
-  | Rate_limited { noted_at; retry_after } -> apply_rate_limit ~noted_at ~candidate ~retry_after
+let take = function
+  | Rate_limited { noted_at; retry_after } -> take_rate_limit ~noted_at ~retry_after
   | Attempt_failed { noted_at; failure; recorded_by } ->
-    apply_failed_attempt ~noted_at ~candidate ~failure ~recorded_by
-  | Answered { started_at = Some started_at; at = answered_at } ->
-    apply_success ~answered_at ~candidate ~started_at
-  | Answered { started_at = None; at = answered_at } ->
-    apply_unstarted_answer ~answered_at ~candidate
+    take_failed_attempt ~noted_at ~failure ~recorded_by
+  | Answered ({ started_at = Some started_at; at = _ } as answer) ->
+    take_success ~answer ~started_at
+  | Answered ({ started_at = None; at = _ } as answer) -> keep_latest_answer answer
 
-let notes_observer : (candidate -> noted -> unit) Atomic.t = Atomic.make (fun _ _ -> ())
-let observe_notes tell = Atomic.set notes_observer tell
+(* Says whether what holds the candidate back changed. When it last answered is
+   not that. *)
+let update candidate transition =
+  let rec publish () =
+    let current = Atomic.get candidate.observation in
+    let next = transition current in
+    if Atomic.compare_and_set candidate.observation current next
+    then next.backpressure <> current.backpressure || next.waits <> current.waits
+    else publish ()
+  in
+  let changed = publish () in
+  notify_rest_recorded ();
+  changed
+;;
 
-let note ~candidate noted =
-  apply ~candidate noted;
-  (Atomic.get notes_observer) candidate noted
+let apply ~candidate noted = update candidate (take noted)
+let held_of candidate = Atomic.get candidate.observation
 
-let note_rate_limit_at ~noted_at ~candidate ~retry_after =
-  note ~candidate (Rate_limited { noted_at; retry_after })
-
-let note_rate_limit ~candidate ~retry_after =
-  note_rate_limit_at ~noted_at:(now ()) ~candidate ~retry_after
-
-let note_failed_attempt_at ~noted_at ~candidate ~failure ~recorded_by =
-  note ~candidate (Attempt_failed { noted_at; failure; recorded_by })
-
-let note_failed_attempt ~candidate ~failure ~recorded_by =
-  note_failed_attempt_at ~noted_at:(now ()) ~candidate ~failure ~recorded_by
-
-let note_candidate_success_at ~answered_at ~candidate ~started_at =
-  note ~candidate (Answered { started_at = Some started_at; at = answered_at })
-
-let note_candidate_success ~candidate ~started_at =
-  note_candidate_success_at ~answered_at:(now ()) ~candidate ~started_at
-
-let note_unstarted_answer_at ~answered_at ~candidate =
-  note ~candidate (Answered { started_at = None; at = answered_at })
-
-let note_unstarted_answer ~candidate =
-  note_unstarted_answer_at ~answered_at:(now ()) ~candidate
+let adopt ~candidate observation =
+  Atomic.set candidate.observation observation;
+  notify_rest_recorded ()
+;;
 
 (* The clearing boundary goes first, as an answer of its own time, so the
    evidence after it is judged as it was here. An unbounded clear left no
    boundary, and is told as the answer it was. *)
-let notes_of candidate =
-  let { backpressure; waits; cleared_before; answered } = Atomic.get candidate.observation in
+let notes_in { backpressure; waits; cleared_before; answered } =
   let cleared =
     Option.map (fun at -> Answered { started_at = Some at; at }) cleared_before
   in
@@ -260,6 +233,45 @@ let notes_of candidate =
       backpressure.failed_attempt
   in
   Option.to_list cleared @ Option.to_list answered @ limits @ Option.to_list failed
+
+let join ~candidate observation =
+  update candidate (fun current ->
+    if current = nothing_observed
+    then observation
+    else List.fold_left (fun current noted -> take noted current) current (notes_in observation))
+;;
+
+let notes_observer : (candidate -> noted -> changed:bool -> unit) Atomic.t =
+  Atomic.make (fun _ _ ~changed:_ -> ())
+let observe_notes tell = Atomic.set notes_observer tell
+
+let note ~candidate noted =
+  let changed = apply ~candidate noted in
+  (Atomic.get notes_observer) candidate noted ~changed
+
+let note_rate_limit_at ~noted_at ~candidate ~retry_after =
+  note ~candidate (Rate_limited { noted_at; retry_after })
+
+let note_rate_limit ~candidate ~retry_after =
+  note_rate_limit_at ~noted_at:(now ()) ~candidate ~retry_after
+
+let note_failed_attempt_at ~noted_at ~candidate ~failure ~recorded_by =
+  note ~candidate (Attempt_failed { noted_at; failure; recorded_by })
+
+let note_failed_attempt ~candidate ~failure ~recorded_by =
+  note_failed_attempt_at ~noted_at:(now ()) ~candidate ~failure ~recorded_by
+
+let note_candidate_success_at ~answered_at ~candidate ~started_at =
+  note ~candidate (Answered { started_at = Some started_at; at = answered_at })
+
+let note_candidate_success ~candidate ~started_at =
+  note_candidate_success_at ~answered_at:(now ()) ~candidate ~started_at
+
+let note_unstarted_answer_at ~answered_at ~candidate =
+  note ~candidate (Answered { started_at = None; at = answered_at })
+
+let note_unstarted_answer ~candidate =
+  note_unstarted_answer_at ~answered_at:(now ()) ~candidate
 
 (* A read changes nothing: a view also asks about a later time. The next
    refusal drops the waits that have passed. *)

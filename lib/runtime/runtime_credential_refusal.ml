@@ -33,63 +33,51 @@ end
 module Answers = Runtime_scope_answers.Make (Scope)
 module Settled = Runtime_scope_answers.Make (Scope)
 
-(* A refusal can decide the runtime standing the Quotas view is told about,
-   so a note reports to the rest observer as the other standing stores do. *)
-let apply_refused ~scope ~at refusal =
-  Stdlib.Mutex.protect mu (fun () ->
-    let admitted = Answers.after_answer scope at && Settled.eligible scope at in
-    (match refusal, Hashtbl.find_opt refusals scope with
-     | _, _ when not admitted -> ()
-     | _, Some (_, held_at) when Float.compare at held_at < 0 -> ()
-     | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
-     | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
-     | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
-       Hashtbl.replace refusals scope (refusal, at));
-    let hold cause =
-      match Hashtbl.find_opt held scope with
-      | Some (_, hold_at) when Float.compare at hold_at < 0 -> ()
-      | Some (_ : for_person * float) | None -> Hashtbl.replace held scope (cause, at)
-    in
-    match admitted, refusal with
-    | true, Credential_rejected -> hold Rejected_credential
-    | true, Every_request_refused -> hold Refused_smallest_request
-    | true, Refused_without_reason
-    | false, (Credential_rejected | Refused_without_reason | Every_request_refused) -> ());
-  Runtime_candidate_backpressure.notify_rest_recorded ()
-
-(* Answers are frequent; only one that removed a refusal reports. *)
-let apply_answered ~answered_at ~scope =
-  let removed =
-    Stdlib.Mutex.protect mu (fun () ->
-      Answers.remember scope answered_at;
-      if Float.equal answered_at Float.infinity then Settled.forget scope;
-      let release table =
-        match Hashtbl.find_opt table scope with
-        | Some (_, at) when Float.compare at answered_at <= 0 ->
-          Hashtbl.remove table scope;
-          true
-        | Some _ | None -> false
-      in
-      let refusal_removed = release refusals in
-      let hold_removed = release held in
-      refusal_removed || hold_removed)
+(* Callers of the [take_] functions hold [mu]. *)
+let take_refused ~scope ~at refusal =
+  let admitted = Answers.after_answer scope at && Settled.eligible scope at in
+  (match refusal, Hashtbl.find_opt refusals scope with
+   | _, _ when not admitted -> ()
+   | _, Some (_, held_at) when Float.compare at held_at < 0 -> ()
+   | Refused_without_reason, Some (Every_request_refused, (_ : float)) -> ()
+   | Refused_without_reason, (Some ((Credential_rejected | Refused_without_reason), (_ : float)) | None)
+   | (Credential_rejected | Every_request_refused), (Some (_ : refusal * float) | None) ->
+     Hashtbl.replace refusals scope (refusal, at));
+  let hold cause =
+    match Hashtbl.find_opt held scope with
+    | Some (_, hold_at) when Float.compare at hold_at < 0 -> ()
+    | Some (_ : for_person * float) | None -> Hashtbl.replace held scope (cause, at)
   in
-  if removed then Runtime_candidate_backpressure.notify_rest_recorded ()
+  match admitted, refusal with
+  | true, Credential_rejected -> hold Rejected_credential
+  | true, Every_request_refused -> hold Refused_smallest_request
+  | true, Refused_without_reason
+  | false, (Credential_rejected | Refused_without_reason | Every_request_refused) -> ()
+;;
+
+let take_answered ~answered_at ~scope =
+  Answers.remember scope answered_at;
+  if Float.equal answered_at Float.infinity then Settled.forget scope;
+  let release table =
+    match Hashtbl.find_opt table scope with
+    | Some (_, at) when Float.compare at answered_at <= 0 -> Hashtbl.remove table scope
+    | Some _ | None -> ()
+  in
+  release refusals;
+  release held
+;;
 
 let refused ~scope =
   Stdlib.Mutex.protect mu (fun () -> Hashtbl.find_opt refusals scope)
 
+(* Callers hold [mu]. *)
 let resolve_probe ~scope is_the_one change =
-  let changed =
-    Stdlib.Mutex.protect mu (fun () ->
-      match Hashtbl.find_opt refusals scope with
-      | Some current when is_the_one current ->
-        change ();
-        true
-      | Some _ | None -> false)
-  in
-  if changed then Runtime_candidate_backpressure.notify_rest_recorded ();
-  changed
+  match Hashtbl.find_opt refusals scope with
+  | Some current when is_the_one current ->
+    change ();
+    true
+  | Some _ | None -> false
+;;
 
 let settle_probe_answered ~scope is_the_one observed =
   resolve_probe ~scope is_the_one (fun () ->
@@ -118,23 +106,116 @@ type noted =
 
 (* A probe's end told by another process is about the entry that says the
    same here. *)
-let apply ~scope = function
-  | Refused { refusal; at } -> apply_refused ~scope ~at refusal
-  | Answered answered_at -> apply_answered ~answered_at ~scope
+let take ~scope = function
+  | Refused { refusal; at } -> take_refused ~scope ~at refusal
+  | Answered answered_at -> take_answered ~answered_at ~scope
   | Probe_answered (refusal, at) ->
     let observed = refusal, at in
     ignore (settle_probe_answered ~scope (( = ) observed) observed : bool)
   | Probe_refused { observed; at } ->
     ignore (settle_probe_refused ~scope (( = ) observed) ~at : bool)
 
-let observer : (Runtime_quota_window.scope -> noted -> unit) Atomic.t =
-  Atomic.make (fun _ _ -> ())
+(* What refuses the account, without the times it answered at. Callers hold
+   [mu]. *)
+let against scope = Hashtbl.find_opt refusals scope, Hashtbl.find_opt held scope
+
+(* A refusal can decide the runtime standing the Quotas view is told about, so
+   a change reports to the rest observer as the other standing stores do.
+   Answers are frequent; only one that removed a refusal reports. *)
+let apply ~scope noted =
+  let changed =
+    Stdlib.Mutex.protect mu (fun () ->
+      let before = against scope in
+      take ~scope noted;
+      against scope <> before)
+  in
+  if changed then Runtime_candidate_backpressure.notify_rest_recorded ();
+  changed
+;;
+
+type held =
+  { last : (refusal * float) option
+  ; for_person : (for_person * float) option
+  ; answered_at : float option
+  ; settled_at : float option
+  }
+
+let nothing_held = { last = None; for_person = None; answered_at = None; settled_at = None }
+
+(* Callers of the two below hold [mu]. *)
+let held_now scope =
+  { last = Hashtbl.find_opt refusals scope
+  ; for_person = Hashtbl.find_opt held scope
+  ; answered_at = Answers.last scope
+  ; settled_at = Settled.last scope
+  }
+;;
+
+let hold scope { last; for_person; answered_at; settled_at } =
+  let put table = function
+    (* A probe on the wire asks for the very entry it was sent for. *)
+    | Some entry when Hashtbl.find_opt table scope = Some entry -> ()
+    | Some entry -> Hashtbl.replace table scope entry
+    | None -> Hashtbl.remove table scope
+  in
+  put refusals last;
+  put held for_person;
+  Answers.forget scope;
+  Settled.forget scope;
+  Option.iter (Answers.remember scope) answered_at;
+  Option.iter (Settled.remember scope) settled_at
+;;
+
+let refusal_that_holds = function
+  | Rejected_credential -> Credential_rejected
+  | Refused_smallest_request -> Every_request_refused
+
+(* [settled_at] is about a receipt that was discharged where it was held. *)
+let notes_in { last; for_person; answered_at; settled_at = _ } =
+  List.filter_map Fun.id
+    [ Option.map (fun at -> Answered at) answered_at
+    ; Option.map
+        (fun (cause, at) -> Refused { refusal = refusal_that_holds cause; at })
+        for_person
+    ; Option.map (fun (refusal, at) -> Refused { refusal; at }) last
+    ]
+;;
+
+let held_of ~scope = Stdlib.Mutex.protect mu (fun () -> held_now scope)
+
+let adopt ~scope held =
+  Stdlib.Mutex.protect mu (fun () -> hold scope held);
+  Runtime_candidate_backpressure.notify_rest_recorded ()
+;;
+
+let join ~scope held =
+  let changed =
+    Stdlib.Mutex.protect mu (fun () ->
+      let before = against scope in
+      if held_now scope = nothing_held
+      then hold scope held
+      else List.iter (take ~scope) (notes_in held);
+      against scope <> before)
+  in
+  if changed then Runtime_candidate_backpressure.notify_rest_recorded ();
+  changed
+;;
+
+let observer : (Runtime_quota_window.scope -> noted -> changed:bool -> unit) Atomic.t =
+  Atomic.make (fun _ _ ~changed:_ -> ())
 let observe_notes tell = Atomic.set observer tell
-let tell scope noted = (Atomic.get observer) scope noted
 
 let note ~scope noted =
-  apply ~scope noted;
-  tell scope noted
+  let changed = apply ~scope noted in
+  (Atomic.get observer) scope noted ~changed
+;;
+
+let probe_ended ~scope settle noted =
+  if Stdlib.Mutex.protect mu settle
+  then (
+    Runtime_candidate_backpressure.notify_rest_recorded ();
+    (Atomic.get observer) scope noted ~changed:true)
+;;
 
 let note_refused ~scope ~at refusal = note ~scope (Refused { refusal; at })
 let note_answered_at ~answered_at ~scope = note ~scope (Answered answered_at)
@@ -143,29 +224,14 @@ let note_answered ~scope = note_answered_at ~answered_at:Float.infinity ~scope
 (* Here the entry is the very one the probe was sent for: a sibling may have
    noted an equal one since. *)
 let probe_answered ~scope ((refusal, at) as observed) =
-  if settle_probe_answered ~scope (( == ) observed) observed
-  then tell scope (Probe_answered (refusal, at))
+  probe_ended ~scope
+    (fun () -> settle_probe_answered ~scope (( == ) observed) observed)
+    (Probe_answered (refusal, at))
 
 let probe_refused ~scope ~at observed =
-  if settle_probe_refused ~scope (( == ) observed) ~at
-  then tell scope (Probe_refused { observed; at })
-
-let refusal_that_holds = function
-  | Rejected_credential -> Credential_rejected
-  | Refused_smallest_request -> Every_request_refused
-
-let notes_of ~scope =
-  Stdlib.Mutex.protect mu (fun () ->
-    let answered = Option.map (fun at -> Answered at) (Answers.last scope) in
-    let hold =
-      Option.map
-        (fun (cause, at) -> Refused { refusal = refusal_that_holds cause; at })
-        (Hashtbl.find_opt held scope)
-    in
-    let last =
-      Option.map (fun (refusal, at) -> Refused { refusal; at }) (Hashtbl.find_opt refusals scope)
-    in
-    List.filter_map Fun.id [ answered; hold; last ])
+  probe_ended ~scope
+    (fun () -> settle_probe_refused ~scope (( == ) observed) ~at)
+    (Probe_refused { observed; at })
 
 let held_for_person ~scope =
   Stdlib.Mutex.protect mu (fun () -> Option.map fst (Hashtbl.find_opt held scope))

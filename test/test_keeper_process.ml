@@ -232,11 +232,11 @@ type server =
   ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   }
 
-let lend server = Lending.(start ~sw:server (reserve ~living:[]))
+let lend (config : Workspace.config) server = Lending.start ~sw:server ~base_path:config.base_path
 
 let start { config; clock; net } ~executable ~server keeper_name =
   let host =
-    Host.create ~executable ~config ~lending:(lend server) ~keeper_name ~observed:ignore ~meta_committed:Fun.id
+    Host.create ~executable ~config ~lending:(lend config server) ~keeper_name ~observed:ignore ~meta_committed:Fun.id
   in
   Host.start host ~sw:server ~clock ~net;
   host
@@ -413,7 +413,7 @@ let test_a_process_is_never_lost ({ clock; net; config } as here) ~masc =
    let pid = up here cut host in
    Alcotest.(check bool) "no fault on the way" true (Host.fault host = None);
    let ended = Eio.Stream.create 1 in
-   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~lending:(lend server)
+   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~lending:(lend config server)
      ~keep:(String.equal cut)
      ~ended:(Eio.Stream.add ended);
    Alcotest.(check string) "the one that is no Keeper's is ended" gone (Eio.Stream.take ended);
@@ -468,7 +468,7 @@ let play ~base_path ~keeper_name =
       { keeper_name
       ; pid = Unix.getpid ()
       ; projection
-      ; lending = { held = []; wanted = []; notes = [] }
+      ; lending = { held = []; wanted = []; standings = [] }
       } in
   let post ~author title : Wire.server_call =
     Board_tool

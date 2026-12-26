@@ -76,6 +76,12 @@ let account_scheduler runtime =
   else None
 ;;
 
+let limiting_scheduler runtime =
+  if is_official_client runtime
+  then Runtime_official_client_seats.limiting ~provider_id:(provider_id runtime)
+  else None
+;;
+
 let seats ~admission_class = function
   | Http_slot (slot : Registry.selected_slot) ->
     (match Exact.target_seats ~admission_class slot.admitted_target with

@@ -54,11 +54,7 @@ type account_turn =
 [@@deriving yojson]
 
 type resource =
-  | Provider_permit of
-      { pool : pool
-      ; max : int
-      ; priority_run_limit : int option
-      }
+  | Provider_permit of { pool : pool }
   | Official_client_seat of { provider_id : string }
   | Account_call of
       { provider_account_id : string
@@ -102,7 +98,8 @@ type grant =
 
 type refusal =
   | Account_refused of string
-  | Allowances_conflict of string
+  | Not_counted of string
+      (** The server could not lend this one, and says why. *)
 [@@deriving yojson]
 
 type scope =
@@ -201,12 +198,91 @@ type note =
       }
 [@@deriving yojson]
 
+type quota_rest =
+  | Until of
+      { resets_at : float
+      ; cause : quota_cause
+      }
+  | Observed of observed
+[@@deriving yojson]
+
+type quota_held =
+  { entry : quota_rest option
+  ; paid : observed option
+  ; refused_call : observed option
+  ; spent_read : observed option
+  ; answered_at : float option
+  ; settled_at : float option
+  ; room_at : float option
+  }
+[@@deriving yojson]
+
+type for_person =
+  | Rejected_credential
+  | Refused_smallest_request
+[@@deriving yojson]
+
+type credential_held =
+  { last : refused option
+  ; for_person : (for_person * float) option
+  ; answered_at : float option
+  ; settled_at : float option
+  }
+[@@deriving yojson]
+
+type rate_limited =
+  { noted_at : float
+  ; retry_after : float option
+  }
+[@@deriving yojson]
+
+type attempt_failed =
+  { noted_at : float
+  ; failure : attempt_failure
+  ; recorded_by : string
+  }
+[@@deriving yojson]
+
+type answered =
+  { started_at : float option
+  ; at : float
+  }
+[@@deriving yojson]
+
+type provider_wait =
+  { noted_at : float
+  ; seconds : float
+  }
+[@@deriving yojson]
+
+type candidate_held =
+  { rate_limit : rate_limited option
+  ; failed_attempt : attempt_failed option
+  ; waits : provider_wait list
+  ; cleared_before : float option
+  ; answered : answered option
+  }
+[@@deriving yojson]
+
+(** All that one process holds of one subject. *)
+type standing =
+  | Of_account of
+      { scope : scope
+      ; quota : quota_held
+      ; credential : credential_held
+      }
+  | Of_runtime of
+      { runtime_id : string
+      ; candidate : candidate_held
+      }
+[@@deriving yojson]
+
 (** Part of each hello. The server frees whatever it lent this process that is
     in neither list. *)
 type declaration =
   { held : held list
   ; wanted : wanted list  (** In the order they were asked. *)
-  ; notes : note list
+  ; standings : standing list
   }
 [@@deriving yojson]
 
@@ -215,6 +291,9 @@ type to_server =
   | Given_back of { lease : lease_id }
       (** Also ends a request that is still in line. *)
   | Noted of note
+  | Heard
+      (** It took the last {!to_keeper.Told}. The server says no more of
+          standings before that. *)
 [@@deriving yojson]
 
 type to_keeper =
@@ -228,5 +307,14 @@ type to_keeper =
       { lease : lease_id
       ; refusal : refusal
       }
-  | Told of note list
+  | Recalled of
+      { lease : lease_id
+      ; refusal : string
+      }
+      (** The call of an account that was lent has to end: the turn lost the
+          account. It stays counted until it is given back. *)
+  | Known_here of standing list
+      (** First on each connection: what the server knows. The process may know
+          more, so it takes this beside what it holds. *)
+  | Told of standing list  (** Replaces what the process holds of these. *)
 [@@deriving yojson]

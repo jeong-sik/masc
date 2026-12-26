@@ -61,6 +61,24 @@ let rules =
         String.equal scheduler "new"
         && Option.equal String.equal (find_scheduler test_key state) (Some "new")
       | _, (Published_changed _ | Published_unchanged _) -> false)
+  ; holds "an identity left out of a publication limits no request that declares nothing"
+      (fun () ->
+        let declared = { max = 1; priority_run_limit = None } in
+        let state, (_ : string publication) =
+          publish test_key ~declared ~candidate:"published" empty
+        in
+        let withdrawn = withdraw_others ~published:[] state in
+        Option.equal String.equal (limiting test_key state) (Some "published")
+        && Option.is_none (limiting test_key withdrawn)
+        && Option.equal String.equal (find_scheduler test_key withdrawn) (Some "published")
+        && (match
+              resolve_existing test_key ~declared:{ declared with max = 2 } withdrawn
+            with
+            | Some (_, { scheduler = "published"; conflict = None }) -> true
+            | Some _ | None -> false)
+        && Option.equal String.equal
+             (limiting test_key (fst (publish test_key ~declared ~candidate:"unused" withdrawn)))
+             (Some "published"))
   ; holds "a raced installer reuses the winner" (fun () ->
       let state, _ = install test_key ~declared:{ max = 2; priority_run_limit = None } ~candidate:"winner" empty in
       let _, resolution =

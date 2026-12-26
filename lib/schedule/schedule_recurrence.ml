@@ -244,7 +244,7 @@ let check ~known = function
 ;;
 
 let check_recurrence = check ~known:Schedule_calendar.available
-let check_stored_recurrence = check ~known:Schedule_calendar.valid_key
+let check_recurrence_shape = check ~known:Schedule_calendar.valid_key
 
 let field_matches field value = List.mem value field.values
 

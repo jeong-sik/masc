@@ -40,12 +40,11 @@ type recurrence_error =
   | Impossible_date
 
 val check_recurrence : recurrence -> (recurrence, recurrence_error) result
-(** Check the given values. The server supplies the text it will store, and
-    the TUI supplies the text it is about to send. *)
+(** Check the values and the availability of their time zone on the server. *)
 
-val check_stored_recurrence : recurrence -> (recurrence, recurrence_error) result
-(** Check the ledger format even if the server no longer has a region's
-    TZif file. A missing region must not make other rows unreadable. *)
+val check_recurrence_shape : recurrence -> (recurrence, recurrence_error) result
+(** Check a recurrence without consulting local zone files. The TUI may run
+    on another host. A missing file must also leave the ledger readable. *)
 
 type start_date
 

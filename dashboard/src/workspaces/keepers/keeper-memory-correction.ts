@@ -125,7 +125,8 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
       <textarea ref=${field} className="kp-textarea" aria-label="기억 내용" rows=${TEXT_ROWS}
         value=${text} readOnly=${saving}
         onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) => setText(event.currentTarget.value)}></textarea>
-      <p id=${hint}>저장하면 Keeper는 다음 턴부터 고친 글을 읽습니다. 고치기 전 글은 「바뀐 기억」에 남습니다.</p>
+      <p id=${hint}>저장하면 Keeper는 다음 턴부터 고친 글을 읽습니다. 고치기 전 글은 「바뀐 기억」에 남습니다.${
+        fact.basis.kind === 'derived' && ' 이 기억은 다른 기억에서 끌어냈습니다. 그중에 공개되지 않은 기억이 있으면, 고친 글도 그 기억이 빠질 때 함께 빠집니다.'}</p>
       ${resting.length > 0 && html`
         <div className="ap-error sev-warn">
           <p>이 기억을 근거로 한 기억 ${resting.length}건도 함께 빠집니다.</p>

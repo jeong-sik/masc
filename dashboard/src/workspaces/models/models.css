@@ -29,7 +29,7 @@
 .mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
 .mdl-headline [data-tone="rest"] { color: var(--warn-fg); font-weight: 600; }
 .mdl-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
-.mdl-asks { display: flex; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); }
+.mdl-asks { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-0) var(--sp-2); }
 .mdl-asks b { color: var(--fg-1); }
 .mdl-leads, .mdl-jumps { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
 .mdl-leads .mdl-link { color: var(--fg-2); text-decoration: none; }
@@ -326,6 +326,15 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 
 :where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-more, .mdl-quiet, .mdl-link, .mdl-add) { min-block-size: var(--mobile-touch-target-min); }
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-add { min-inline-size: var(--mobile-touch-target-min); }
+/* The links at the top stay one line high and take the touch above and below them. Lines of them stand as far apart as that needs. */
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-head-says { --mdl-link-h: 20px; --mdl-link-touch: calc((var(--mobile-touch-target-min) - var(--mdl-link-h)) / 2); }
+:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-asks, .mdl-leads) { row-gap: calc(2 * var(--mdl-link-touch)); }
+:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-asks, .mdl-leads) .mdl-link { margin-block: calc(-1 * var(--mdl-link-touch)); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-leads > a.mdl-link { display: inline-flex; align-items: center; }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-leads { padding-block-end: calc(var(--mdl-link-touch) - var(--sp-2)); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-leads > .mdl-hint { flex-basis: 100%; margin-block-end: calc(var(--sp-1) - 2 * var(--mdl-link-touch)); }
+/* Without the sentence between them the two rows of links would share the touch. */
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-headline:has(.mdl-asks) + .mdl-leads:not(:has(> .mdl-hint)) { margin-block-start: calc(2 * var(--mdl-link-touch) - var(--sp-1)); }
 /* A name keeps its look on a phone and takes the touch around it. The lines stand far enough apart for that. */
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-keepers { row-gap: calc(var(--mobile-touch-target-min) - var(--mdl-keeper-h)); padding-block: calc((var(--mobile-touch-target-min) - var(--mdl-keeper-h)) / 2); }
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-keeper::after { content: ""; position: absolute; inset-inline: min(0px, calc((100% - var(--mobile-touch-target-min)) / 2)); inset-block: calc((var(--mdl-keeper-h) - var(--mobile-touch-target-min)) / 2); }

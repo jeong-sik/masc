@@ -75,6 +75,10 @@ type summary_layout = {
   show_storage_card : bool;
   storage_first : bool;
   quiet_empty_groups : Masc_tui_core.Say.t list;
+  gc_details : Yojson.Safe.t option;
+      (** Remaining report fields after taking out the old-volume reading. *)
+  volume_lines : (Masc_tui_core.Say.t * bool) list;
+      (** Full-width notices and whether each needs attention. *)
   top_height : int;
 }
 
@@ -88,7 +92,6 @@ val compact_notices :
   Wire_infra.sandboxes_snapshot ->
   [ `Tools of Wire_infra.tool_metrics_24h
   | `Cleanup of string list
-  | `Left_volumes of left_volumes
   | `Scopes of int ]
   list
 (** What the summary has to say beside its counts. *)

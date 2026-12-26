@@ -7,6 +7,15 @@
 
 const TOKEN_PLACEHOLDER = '<저장한-토큰>'
 
+/** Where a pasted Google script sends to. Every one of them starts with these lines. */
+export function mascDestinationLines(url: string, token?: string): readonly string[] {
+  return [
+    '// masc 로 보낼 주소와 토큰입니다. 토큰은 비밀번호처럼 다루세요.',
+    `const MASC_URL = ${JSON.stringify(url)};`,
+    `const MASC_TOKEN = ${JSON.stringify(token !== undefined && token !== '' ? token : TOKEN_PLACEHOLDER)};`,
+  ]
+}
+
 // The receiver keys a Bearer delivery by its `id` and keeps the first one:
 // the same id with the same body again is answered as already received.
 // A mail is sent under its own message id with a body built only from the
@@ -14,9 +23,7 @@ const TOKEN_PLACEHOLDER = '<저장한-토큰>'
 // says nothing about which event, so each one takes a fresh UUID.
 export function buildAppsScriptExample(url: string, token?: string): string {
   return [
-    '// masc 로 보낼 주소와 토큰입니다. 토큰은 비밀번호처럼 다루세요.',
-    `const MASC_URL = ${JSON.stringify(url)};`,
-    `const MASC_TOKEN = ${JSON.stringify(token !== undefined && token !== '' ? token : TOKEN_PLACEHOLDER)};`,
+    ...mascDestinationLines(url, token),
     '',
     '// 새 메일을 찾을 때 지난번 확인 시각보다 이만큼 앞부터 다시 봅니다. 늦게 도착한 메일을 놓치지 않으려는 것이고,',
     '// 두 번 본 메일은 masc 가 같은 id 로 알아보고 한 번만 받습니다.',

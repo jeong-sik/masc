@@ -772,6 +772,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(choice.example).toBe('apps_script')
   })
 
+  it('finds the Google Forms sender by what a person wants to receive', () => {
+    for (const query of ['신청서', '구글 폼', '설문', '접수']) {
+      expect(filterWizardTriggers(query, 'popular').map((c) => c.id)).toContain('wh-google-forms')
+    }
+  })
+
   it.each(['saved', 'rollback', 'deleted', 'draft'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
     const savedRevisions: string[] = []
     const provisionedBodies: Record<string, unknown>[] = []
@@ -3440,7 +3446,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }
   })
 
-  it('ends a quick Apps Script connection with code to paste, holding the new token only when asked', async () => {
+  it.each([
+    { choice: 'wh-apps-script', bindingId: 'google-apps-script', handler: 'function checkNewMail()' },
+    { choice: 'wh-google-forms', bindingId: 'google-forms', handler: 'function onFormAnswered(e)' },
+  ])('ends a quick $choice connection with its own code to paste, holding the new token only when asked', async ({ choice, bindingId, handler }) => {
     const provisionedKeys: string[] = []
     const baseDoc = {
       file_name: 'webhook.toml',
@@ -3491,13 +3500,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         onActivatePatch=${vi.fn()}
       />
     `)
-    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-apps-script')) })
+    await act(async () => { fireEvent.click(view.getByTestId(`pb-wiz-quick-${choice}`)) })
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     expect(provisionedKeys).toHaveLength(1)
     const code = () => view.getByTestId('pb-wiz-command').textContent ?? ''
     expect(view.getByText('Apps Script 에 붙여 넣을 코드')).not.toBeNull()
-    expect(code()).toContain('function installTriggers()')
-    expect(code()).toContain('/api/v1/lane-webhooks/webhook/google-apps-script')
+    expect(code()).toContain(handler)
+    expect(code()).toContain(`/api/v1/lane-webhooks/webhook/${bindingId}`)
     expect(code()).toContain('<저장한-토큰>')
     expect(code()).not.toContain(provisionedKeys[0])
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-fill-secret')) })

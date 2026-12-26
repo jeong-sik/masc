@@ -415,6 +415,7 @@ For automatic Linear registration the host supplies the key directly.
 | Shopify | `hmac_sha256_v1` | Supply the app's Client Secret for `X-Shopify-Hmac-Sha256`. |
 | Custom sender | `hmac_sha256_v1` | Share a generated secret with your sender and sign the original body. For outbound deliveries MASC sends `X-Signature-256` and `X-Delivery-Id`. |
 | Linear | `linear_v1` | New inbound setups check `webhookTimestamp` within 300 seconds by default. An empty optional tolerance disables this check. |
+| Google Forms | `bearer_v1` | Choose 「Google Forms 신청서」 in the trigger wizard and paste the code of its last step into the form. See [Answers of a Google Form](#answers-of-a-google-form). |
 
 For `hmac_sha256_v1` and `bearer_v1`, a delivery ID header takes precedence
 over the top-level `id` field. A body ID must be
@@ -432,6 +433,46 @@ new event, and the HTTP reply names only its event ID.
 Each new HTTP binding in a dynamic module suggests an unused port. Reusing
 an inbound port deliberately shares its cables. Use a separate port for each
 tenant if the recipients differ. Verify routing with the first delivery.
+
+### Answers of a Google Form
+
+A form lets people without a masc account send a request. Choose 「Google Forms
+신청서」 in the trigger wizard and wire its port to a Keeper's inbox. The last
+step shows a script. In the form editor open More (⋮) → Apps Script, paste the
+script, write the titles of the questions to send into `SEND_QUESTIONS`, run
+`installTriggers` once and allow it. Each answer is then one event:
+
+```json
+{
+  "id": "google-form:<response key>:<submission time>",
+  "kind": "form_answered",
+  "detail": {
+    "form": "Repairs",
+    "response_key": "<response key>",
+    "submitted_at": "2026-12-26T03:00:00.000Z",
+    "answers": [{"question": "What is broken?", "answer": "The street light"}]
+  }
+}
+```
+
+- Only the listed questions reach the Keeper and the model it uses. Leave out
+  those that ask for a name, a phone number or a mail address. A question that
+  you add or rename later stays in the form until you list it.
+- `installTriggers` with an empty list stops and shows the titles of the form's
+  questions. A listed title that the form does not have stops the script too.
+- For a grid question the answer is a list of `{"row": ..., "answer": ...}`.
+- The mail address that Google records for the person who answered is not sent.
+  Neither is Google's ID of the answer. The response key is a digest of it, so
+  an answer that somebody edits later has the same key.
+- Anyone with the link can answer, and each answer wakes the Keeper.
+- The script sends an answer once. If masc does not take it, the run is marked
+  as failed under Executions in Apps Script and the answer stays in the form.
+- The token stands in the script. Everyone with edit or view access to the
+  form's file can read it.
+
+The Keeper decides what to do with an answer. To collect requests on the Board,
+say so in its instructions, for example: "For each `form_answered` event write
+one Board post with the name of the form, the answers and the receipt ID."
 
 ## Outgoing delivery and recovery
 

@@ -19,7 +19,9 @@ export function readStyles(): Written[] {
   const word = /\b[a-z]{3,20}\b/gi
   const plain = new Set(['transparent', 'currentcolor', 'inherit', 'initial', 'unset', 'revert', 'none', 'solid', 'dashed', 'dotted', 'double', 'inset', 'auto', 'url', 'var', 'calc', 'linear', 'radial', 'conic', 'gradient', 'deg', 'repeat', 'center', 'top', 'left', 'right', 'bottom', 'cover', 'contain', 'to', 'at', 'in', 'from'])
   const isColour = new Map<string, boolean>()
-  const named = (text: string) => (text.replace(/url\([^)]*\)|var\([^)]*\)|"[^"]*"/g, ' ').match(word) ?? []).filter(w => {
+  // Black and white in a mixture only say where another colour is moved to.
+  const ends = (mixture: string) => mixture.replace(/\b(?:black|white)\b/gi, ' ')
+  const named = (text: string) => (text.replace(/url\([^)]*\)|var\([^)]*\)|"[^"]*"/g, ' ').replace(/\bcolor-mix\([^()]*\)/gi, ends).match(word) ?? []).filter(w => {
     const l = w.toLowerCase()
     if (plain.has(l)) return false
     let is = isColour.get(l)

@@ -108,9 +108,11 @@ const STYLES: readonly (readonly [words: string, style: string, is: RegExp])[] =
 test('what a browser draws is told in the names of the foundation', { ...drawing, timeout: 300_000 }, async t => {
   const { hello, told: answered, draft, drawn } = await start(t)
   await hello()
-  const page = `<style>body{background:linear-gradient(#fff,#ddd)}</style><p>${WORDS}</p>${STYLES.map(([words, style]) => `<p style="${style}">${words}</p>`).join('')}`, foundation = await answered({ ask: 'read', text: TEXT })
-  const { frames: [frame] } = await answered({ ask: 'draw', draft: { ...await draft(page), foundation, order: order.names }, frames: ['390'], brief: '' })
+  const page = `<style>.a{background:color-mix(in srgb,var(--accent) 80%,black)}.b{color:tomato}body{background:linear-gradient(#fff,#ddd)}</style><p>${WORDS}</p>${STYLES.map(([words, style]) => `<p style="${style}">${words}</p>`).join('')}`, foundation = await answered({ ask: 'read', text: TEXT })
+  const { frames: [frame], notes } = await answered({ ask: 'draw', draft: { ...await draft(page), foundation, order: order.names }, frames: ['390'], brief: '' })
   const text = (await drawn.get(frame!.outline))!.toString('utf8')
   assert.match(told(text, /^on /), /gradient/)
   for (const [words, style, is] of STYLES) assert.match(told(text, new RegExp(`"${words}"`)), is, style)
+  // A mixture with a named colour follows its name, and is not black.
+  assert.deepEqual(['tomato', 'black'].map(colour => notes.some(note => note.includes(colour))), [true, false])
 })

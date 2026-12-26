@@ -720,7 +720,7 @@ let send_config ~dry_run m =
   let next, cmds = Update.step ~now:t0 m (Msg.Key_event event) in
   match List.filter_map (function
       | Cmd.Http_post { req = Cmd.Post_config_patch req; _ } -> Some req
-      | _ -> None) (Cmd.flatten cmds) with
+      | _ -> None) cmds with
   | [ submission ] when Bool.equal submission.patch.dry_run dry_run -> next, submission
   | _ -> Alcotest.fail "expected one config request in the chosen mode"
 
@@ -756,7 +756,7 @@ let test_renamed_keeper_reply ~dry_run () =
     Alcotest.(check bool) "no refetch for the new name" false
       (List.exists (function
           | Cmd.Http_get { req = Cmd.Get_config_schema _; _ } -> true
-          | _ -> false) (Cmd.flatten commands));
+          | _ -> false) commands);
     Alcotest.(check bool) "the renamed request still awaits its own answer" true
       (if dry_run then next.config.dry_run_preview = Config_store.Dry_run_loading
        else match next.config.save_state with Config_store.Save_in_flight _ -> true | _ -> false);

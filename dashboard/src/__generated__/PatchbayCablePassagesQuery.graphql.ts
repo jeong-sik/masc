@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<4e77943d54785b52a82f9954a4a6b025>>
- * @relayHash a7e000dbe6021ed0c29eaaf7340d0fbe
+ * @generated SignedSource<<c090063fe0f0a8dffd5671f6fbb592ee>>
+ * @relayHash d60262941ec6b7aaf3fec308fb112f92
  * @lightSyntaxTransform
  */
 
@@ -8,9 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d0f5c0750300d0e17fdb003a7225afe4519194f96fedceb7f4a51a9fa4f2ca9f
+// @relayRequestID f41d1b1a77385f147d798c7a2ffb5c8250d93ef5b6cb2276fc9204bc46d3928c
 
 import { ConcreteRequest } from 'relay-runtime';
+export type KeeperTurnOutcome = "CANCELLED" | "CLOSE_MISSING" | "COMPLETED" | "ERRORED" | "PROCESS_EXITED" | "ROLLED_OVER" | "SAVE_FAILED" | "STALE_SAVE" | "%future added value";
 export type PatchbayPassageOutcome = "ALREADY_HELD" | "DELIVERED" | "UNDELIVERED" | "%future added value";
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "OWNER_MISMATCH" | "PATCH_OWNER_INACTIVE" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "WRITER_FILTERED" | "%future added value";
 export type PatchbayCablePassagesQuery$variables = {
@@ -26,11 +27,18 @@ export type PatchbayCablePassagesQuery$data = {
     readonly newest: ReadonlyArray<{
       readonly at: number;
       readonly channelId: string | null | undefined;
+      readonly eventRef: string;
       readonly inQueue: boolean | null | undefined;
       readonly keeperName: string | null | undefined;
       readonly outcome: PatchbayPassageOutcome;
       readonly refusalDetail: string | null | undefined;
       readonly subjectKey: string;
+      readonly turnCallsUntil: number | null | undefined;
+      readonly turnClosedAt: number | null | undefined;
+      readonly turnLogUnreadable: boolean;
+      readonly turnOpenedAt: number | null | undefined;
+      readonly turnOutcome: KeeperTurnOutcome | null | undefined;
+      readonly turnRef: string | null | undefined;
       readonly undelivered: PatchbayUndeliveredReason | null | undefined;
     }>;
     readonly total: number;
@@ -102,6 +110,11 @@ v5 = [
         "kind": "Variable",
         "name": "patchId",
         "variableName": "patchId"
+      },
+      {
+        "kind": "Literal",
+        "name": "readTurns",
+        "value": true
       },
       {
         "kind": "Variable",
@@ -194,6 +207,55 @@ v5 = [
                 "kind": "ScalarField",
                 "name": "inQueue",
                 "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "eventRef",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "turnOpenedAt",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "turnClosedAt",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "turnCallsUntil",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "turnRef",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "turnOutcome",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "turnLogUnreadable",
+                "storageKey": null
               }
             ],
             "storageKey": null
@@ -282,16 +344,16 @@ return {
     "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "a7e000dbe6021ed0c29eaaf7340d0fbe",
-    "id": "d0f5c0750300d0e17fdb003a7225afe4519194f96fedceb7f4a51a9fa4f2ca9f",
+    "cacheID": "d60262941ec6b7aaf3fec308fb112f92",
+    "id": "f41d1b1a77385f147d798c7a2ffb5c8250d93ef5b6cb2276fc9204bc46d3928c",
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit, readTurns: true) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        channelId\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n        eventRef\n        turnOpenedAt\n        turnClosedAt\n        turnCallsUntil\n        turnRef\n        turnOutcome\n        turnLogUnreadable\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "441e349315d86dc7fb3b8a84f489595a";
+(node as any).hash = "7cb3f49dec00438ea88cf416ef1913c5";
 
 export default node;

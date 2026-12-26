@@ -1,6 +1,7 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
 import { MARK } from '../expand.ts'
+import { lengthOf } from '../frames.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -154,7 +155,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     async see(frame) {
       await lay(frame)
       const facts = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK)
-      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, frame.fixed ? frame.height : Math.max(frame.height, facts.height)) }
+      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
       const pixels = async () => readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true }))
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
       await page.run(hideLetters)
@@ -163,7 +164,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
+      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, frame), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

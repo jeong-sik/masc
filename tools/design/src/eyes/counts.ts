@@ -1,6 +1,8 @@
 // How much of everything a drawing uses. A promise of the foundation is held
 // against these.
 import type { Measure } from '../foundation.ts'
+import { lengthOf } from '../frames.ts'
+import type { Frame } from './look.ts'
 import type { Facts } from './page.ts'
 import type { Patch } from './palette.ts'
 
@@ -42,7 +44,7 @@ const FRAME_W = 120, FRAME_H = 48
 const isFrame = (b: Facts['boxes'][number]): boolean =>
   b.w > FRAME_W && b.h > FRAME_H && (b.shadow || b.border.filter(Boolean).length >= 3 || (b.fill !== null && b.radius > 0))
 
-export function countsOf(facts: Facts, palette: readonly Patch[], screens: number): Counts {
+export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'boxes' | 'moves'>, palette: readonly Patch[], frame: Pick<Frame, 'height' | 'fixed'>): Counts {
   const lines = facts.lines.filter(l => l.chars > 1)
   const running = facts.blocks.filter(b => b.rows.length >= RUNNING_ROWS && !b.vertical && b.rows.reduce((n, r) => n + r.chars, 0) >= RUNNING_CHARS)
   const sizes = heaviest(lines.map(l => [Math.round(l.size * 2) / 2, l.chars] as const))
@@ -79,7 +81,7 @@ export function countsOf(facts: Facts, palette: readonly Patch[], screens: numbe
     boxes: frames.length,
     nest: Math.max(0, ...frames.map(b => b.depth + 1)),
     motion: Math.max(0, ...facts.moves),
-    screens: Math.round(screens * 100) / 100,
+    screens: Math.round((lengthOf(frame, facts.height) / frame.height) * 100) / 100,
     body: sizes[0]?.[0] ?? 0,
     title: Math.max(0, ...lines.map(l => l.size)),
   }

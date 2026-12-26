@@ -11,4 +11,6 @@ export function readFrame(text: string): Frame | undefined {
   const width = Number(m[1]), height = m[2] ? Number(m[2]) : undefined
   return { width, height: height ?? (width < PHONE ? PHONE_HEIGHT : DESK_HEIGHT), fixed: height !== undefined, dark: !!m[3] }
 }
+/** How long a page of this height is at a frame. A poster ends where its frame ends, and a page fills its screen. */
+export const lengthOf = ({ height, fixed }: Pick<Frame, 'height' | 'fixed'>, page: number): number => (fixed ? height : Math.max(height, page))
 export const nameOf = ({ width, height, fixed, dark }: Frame): string => `${width}${fixed ? `x${height}` : ''}${dark ? ' dark' : ''}`

@@ -28,7 +28,7 @@ Scope: current JSONL writer substrates and store inventory under `<base-path>/.m
 | Task events | `.masc/events/YYYY-MM/DD.jsonl` | `Workspace_utils_ops.log_event` (`Fs_compat.append_private_jsonl_durable_locked_result`) | `Task.History_page`, `Dashboard_task_loop.read_window`, `Mcp_server.read_event_lines` | `Workspace_task_classify.transition_log_event` | Bytes after a day file's last newline are not a row: the next append to that file cuts them. |
 | Shared memory log | `.masc/workspace-memory/log.jsonl` | `Workspace_memory_log` (`Fs_compat.append_private_jsonl_durable_locked_with_end_offset_result`), under the lock file `log.jsonl.lock` | `Workspace_memory_log.recover_file`, when the curator starts and for the `masc://world-memory/log` resource | `Workspace_memory_log.record_to_yojson` | Bytes after the last newline are not a row: the next append cuts them. A new batch reads back from the end to the last `committed` row, not the whole log. |
 | Trajectory | `.masc/trajectories/<keeper>/<trace_id>.jsonl` | `Fs_compat.append_jsonl` | `Trajectory.read_recent_lines`, `Trajectory_tool_activity.read` | `Trajectory.entry_to_json`, thinking and summary encoders | Append-only per `(keeper, trace_id)`. |
-| Runtime/agent core events | `.masc/agent-core-events/YYYY-MM/DD.jsonl` | `Dated_jsonl.append` (`Dated_jsonl.Store`) | dashboard runtime/agent core projections | `Keeper_event_bridge` | Pruned by `[maintenance] jsonl_retention_days`. |
+| Runtime/agent core events | `.masc/agent-core-events/YYYY-MM/DD.jsonl` | `Dated_jsonl.append` (`Dated_jsonl.Store`) | None in the product; a person reads the day files | `Keeper_event_bridge` | Pruned by `[maintenance] jsonl_retention_days`. |
 
 ## Contract Invariants
 

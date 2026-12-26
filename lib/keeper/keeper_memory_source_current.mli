@@ -101,19 +101,6 @@ val source_read_failure_to_string : source_read_failure -> string
 
 val suffix : string
 
-val install_commit_observer :
-  (keepers_dir:string -> keeper_id:string -> unit) -> (unit -> unit)
-(** Observe a source-store write attempt after its locks unwind, including
-    unchanged writes and failures of the store operation. If a revision was
-    committed, its notification runs before the observer, even if it raises.
-    An observer failure alongside another error propagates with both causes.
-    Input validation and store setup failures before the operation do not
-    invoke the observer. Exceptions from the observer propagate to the caller.
-
-    The most recently installed active observer receives the call. The
-    returned function removes just this registration, in any order, and can
-    be called repeatedly. A callback already selected can finish after removal. *)
-
 (** The command a source read runs on an endpoint-owned tree (microVM,
     remote): at most [max_bytes] of [confined.path], through
     {!Keeper_sandbox_read_backend.confined_open_prelude}. It exits with
@@ -176,9 +163,9 @@ val read_for_recall :
     soft limit the supplier can be called once more after a confirmed save,
     outside the lock, to detect a crossing between admission and publication.
     This observation cannot reject an installed snapshot. Delivery runs
-    after the lock unwinds, before the attempt observer, even when lock
-    cleanup or the revision callback raises. In a fiber this saved
-    observation and the wake are protected against inherited cancellation.
+    after the lock unwinds, even when lock cleanup or the revision callback
+    raises. In a fiber this saved observation and the wake are protected
+    against inherited cancellation.
     The original notification exception propagates afterwards. *)
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t

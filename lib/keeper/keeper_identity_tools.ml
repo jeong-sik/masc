@@ -2012,9 +2012,9 @@ let run_read ~transports ~(config : Workspace.config) ~keeper_name ~(provider : 
   with_session ~errors:read_session_errors ~transports ~config ~keeper_name ~provider ~account
     ~request:(fun ~attachment:_ ~presented ~client ~post ->
       (match Mcp_client.offers client with
-       | { Mcp_client_offer.resources = false; _ } ->
+       | { Mcp_client_offer.resources = false } ->
          Error (Read_refused "that service publishes no resources")
-       | { Mcp_client_offer.resources = true; _ } ->
+       | { Mcp_client_offer.resources = true } ->
          (match read with
           | Read_document { uri } ->
             Mcp_client.read_resource ~post client ~uri |> Result.map read_answer_of_contents

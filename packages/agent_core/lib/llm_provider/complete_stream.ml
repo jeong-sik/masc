@@ -86,7 +86,7 @@ let after ~elapsed_s { first_event_s; body_s } =
 let deliver call progress acc wire frame =
   Progress.frame
     progress
-    ~block_kind_at:(Complete_stream_acc.block_kind_at acc)
+    ~is_tool_use_at:(Complete_stream_acc.is_tool_use_at acc)
     ~empty:(Wire.is_empty frame)
     (fun show ->
        Wire.deliver wire frame (fun event ->

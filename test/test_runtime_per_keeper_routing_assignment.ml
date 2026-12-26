@@ -1033,7 +1033,7 @@ let test_undeclared_keeper_falls_to_default () =
       (* no keepers/nobody.toml → runtime_id = None → [runtime].default *)
       Alcotest.(check (option string))
         "undeclared keeper dispatches to [runtime].default"
-        (Some (Runtime.get_default_route ()))
+        (Some "main")
         (KMC.runtime_route_of_keeper_name "nobody")))
 ;;
 

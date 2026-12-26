@@ -631,33 +631,6 @@ let startup_report_to_yojson () =
 
 let jobs () = (runtime_state ()).jobs
 
-let default_runtime_id_or_fail () =
-  match (runtime_state ()).default_runtime with
-  | Some rt -> rt.id
-  | None when Runtime_startup_state.requires_setup () ->
-    let message =
-      match Runtime_startup_state.get () with
-      | Setup_required reason -> Runtime_startup_state.message reason
-      | Not_initialized | Available -> "Model setup required"
-    in
-    failwith message
-  | None ->
-    failwith
-      "Runtime.get_default_runtime_id: default runtime not initialized; \
-       Runtime.init_default must run at startup (no silent fallback — RFC-0206 §2.1)"
-;;
-
-(* The order [\[runtime\].default] names, as the file writes it. This is what a
-   keeper with no assignment is routed by, resolved through
-   {!resolve_assignment} like any assignment. {!get_default_runtime_id} answers
-   with the runtime that order enters on, which is what a reader naming a model
-   wants. *)
-let get_default_route () =
-  match (runtime_state ()).default_route with
-  | Some route -> route
-  | None -> default_runtime_id_or_fail ()
-;;
-
 let runtimes_and_media () =
   let state = runtime_state () in
   Index.rows state.runtimes, state.media
@@ -1057,7 +1030,19 @@ let pricing_of_runtime_id (id : string) : float option * float option =
 (* A model-less owner server reports explicit setup-required. Other missing
    initialization remains a programming error; neither invents a runtime ID. *)
 let get_default_runtime_id () =
-  default_runtime_id_or_fail ()
+  match (runtime_state ()).default_runtime with
+  | Some rt -> rt.id
+  | None when Runtime_startup_state.requires_setup () ->
+    let message =
+      match Runtime_startup_state.get () with
+      | Setup_required reason -> Runtime_startup_state.message reason
+      | Not_initialized | Available -> "Model setup required"
+    in
+    failwith message
+  | None ->
+    failwith
+      "Runtime.get_default_runtime_id: default runtime not initialized; \
+       Runtime.init_default must run at startup (no silent fallback — RFC-0206 §2.1)"
 ;;
 
 let called_by_jobs (config : Runtime_schema.config) =

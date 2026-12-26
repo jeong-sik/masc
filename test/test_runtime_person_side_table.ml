@@ -439,7 +439,7 @@ let test_person_side_table () =
             Alcotest.(check bool)
               "person keeper resolve_assignment_for_keeper cannot resolve host default route"
               true
-              (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" (Runtime.get_default_route ()) with
+              (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" "main" with
                | `Missing -> true
                | `Lane _ -> false);
             let op_name = get (Engine_name.of_string "op-side-table") in
@@ -448,7 +448,7 @@ let test_person_side_table () =
              | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
             Alcotest.(check (option string))
               "registered Operator keeper falls back to host default route"
-              (Some (Runtime.get_default_route ()))
+              (Some "main")
               (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "op-side-table");
             Alcotest.(check bool)
               "registered Operator keeper cannot resolve a person runtime via resolve_assignment_for_keeper"
@@ -473,7 +473,7 @@ let test_person_side_table () =
                Alcotest.(check bool)
                  "the assign tool offers the host default route"
                  true
-                 (List.mem (Runtime.get_default_route ()) choices)
+                 (List.mem "main" choices)
              | Masc.Keeper_runtime_assign.Committed _
              | Masc.Keeper_runtime_assign.Unchanged _
              | Masc.Keeper_runtime_assign.Not_read _
@@ -493,11 +493,11 @@ let test_person_side_table () =
             Alcotest.(check (list string))
               "person keeper surface candidates cannot resolve host default route"
               []
-              (ordered_ids ~keeper_name:"kp-alice" (Runtime.get_default_route ()));
+              (ordered_ids ~keeper_name:"kp-alice" "main");
             Alcotest.(check (list string))
               "unregistered keeper surface candidates cannot resolve host default route"
               []
-              (ordered_ids ~keeper_name:"kp-ghost" (Runtime.get_default_route ()));
+              (ordered_ids ~keeper_name:"kp-ghost" "main");
             Alcotest.(check (list string))
               "unregistered keeper surface candidates cannot resolve a person runtime"
               []
@@ -509,7 +509,7 @@ let test_person_side_table () =
             Alcotest.(check bool)
               "operator keeper surface candidates resolve host default route"
               true
-              (ordered_ids ~keeper_name:"op-side-table" (Runtime.get_default_route ()) <> []);
+              (ordered_ids ~keeper_name:"op-side-table" "main" <> []);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name returns None for unassigned"
               None

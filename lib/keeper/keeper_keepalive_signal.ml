@@ -643,19 +643,22 @@ let retain_unavailable_board_routing ~(config : Workspace.config)
 ;;
 
 (* The Board write is already stored, and nobody sends its signal again: a
-   caller cancelled between two Keepers must still reach the rest. Each Keeper
-   is a turn of its own, since reading its settings is most of a turn. *)
-let reach_each_keeper deliver lanes =
-  let reach_all () =
-    List.iter
-      (fun lane ->
-         deliver lane;
-         Eio_guard.fair_yield ())
-      lanes
-  in
+   caller cancelled at a wait in [reach], before the first Keeper or between
+   two of them, must still reach them all. *)
+let to_the_end reach =
   match Eio_guard.execution_context () with
-  | Eio_guard.Eio_fiber -> Eio.Cancel.protect reach_all
-  | Eio_guard.Non_eio -> reach_all ()
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect reach
+  | Eio_guard.Non_eio -> reach ()
+;;
+
+(* Each Keeper is a turn of its own, since reading its settings is most of a
+   turn. *)
+let reach_each_keeper deliver lanes =
+  List.iter
+    (fun lane ->
+       deliver lane;
+       Eio_guard.fair_yield ())
+    lanes
 ;;
 
 (* Every route checks current parent readership. A transient source refusal
@@ -766,6 +769,7 @@ let wakeup_relevant_keeper_for_board_signal
        (* A first cursor initializes at the current Board head. Preserve posts
           written during startup by recording only those exceptional
           lanes now; established lanes stay on the owner cursor path above. *)
+       to_the_end @@ fun () ->
        reach_each_keeper
          (fun (entry : Keeper_registry.registry_entry) ->
             match read_effective_meta config entry.name with
@@ -839,6 +843,7 @@ let wakeup_relevant_keeper_for_board_signal
            ; ("audience", Keeper_board_audience.label audience)
            ]
          ();
+       to_the_end @@ fun () ->
        let all_registry_entries =
          Keeper_registry.all ~base_path:config.base_path ()
        in
@@ -1004,8 +1009,9 @@ let wakeup_relevant_keeper_for_board_signal
                     ; ("audience", Keeper_board_audience.label audience)
                     ]
                   ();
-                (* Read again: the Keepers before this one took turns, and
-                   this one may have registered or resumed meanwhile. *)
+                (* Read again, whether it is paused included: the Keepers
+                   before this one took turns, and this one may have registered
+                   or resumed since its settings were read. *)
                 (match
                    Keeper_registry.get_with_health ~base_path:config.base_path meta.name
                  with
@@ -1016,7 +1022,7 @@ let wakeup_relevant_keeper_for_board_signal
                      (Board_wake.wake_reason_label reason)
                      signal.post_id
                  | Some (entry, (_ : Keeper_registry.registry_entry_health)) ->
-                   if meta.paused || entry.phase = Keeper_state_machine.Paused
+                   if entry.meta.paused || entry.phase = Keeper_state_machine.Paused
                    then
                      Log.Keeper.info
                        "board signal queued for paused Keeper: keeper=%s reason=%s post=%s"

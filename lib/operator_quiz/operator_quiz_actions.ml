@@ -142,17 +142,20 @@ let compose store ~action_request_id ~questions ~mode ~scopes ~grants ~language 
     let* () = Store.confirm store in
     verify_opening store sessions ~action_request_id ~session_id ~questions ~mode events
   end else
-    let* planned, again = match mode with
+    let* grants, study, again = match mode with
       | Study.Review () ->
-        let* targets = Operator_quiz_review.targets store sessions ~session_id ~scopes ~questions in
-        Ok (Study.Review targets, [])
+        let* study = Operator_quiz_review.plan store sessions ~session_id ~scopes ~questions in
+        let grants = List.filter (fun (grant : Addon_records.Grant.t) ->
+            List.mem_assoc grant.source_id study.scopes) grants in
+        Ok (grants, study, [])
       | Study.Read { format; initial_window_hours } ->
         let* due = grades_due scopes sessions in
         let* grades = Masc_result_list.map (request_due store sessions) due in
-        Ok (Study.Read { format; initial_window_hours }, List.concat grades) in
+        let study = { Study.mode = Study.Read { format; initial_window_hours }; scopes } in
+        Ok (grants, study, List.concat grades) in
     let opening = { Event.Session_opened.session_id; action_request_id; questions; grants; language; opened_at } in
-    let* () = Store.append store (Event.Study_requested (opening, { mode = planned; scopes }) :: again) in
-    Ok (launch session_id planned)
+    let* () = Store.append store (Event.Study_requested (opening, study) :: again) in
+    Ok (launch session_id study.mode)
 
 type written =
   | With_its_request of Event.Grade_requested.t  (* also one that a later quiz wrote *)

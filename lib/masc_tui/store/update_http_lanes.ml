@@ -225,45 +225,82 @@ let lane_addon_asks ~now
             ~source:(Health.Source_runtime "lane_addon_asks")
             ~ko:"Add-on 질문 목록 조회" ~en:"Lane Add-on asks fetch" err m)
 
+(* The answer is recorded: its question closes, and what is still open is read
+   again. *)
+let after_lane_addon_ask_answer ~declaration_id ~ask_id (m : Model.t) =
+  let nav, ask_modal =
+    match m.ask_modal with
+    | Some modal when String.equal modal.ask.ask_id ask_id
+        && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
+        let nav =
+          match m.nav.overlay with
+          | Some Nav.Ask_answer -> { m.nav with overlay = None }
+          | Some
+              ( Nav.Palette
+              | Nav.Account
+              | Nav.Settings _
+              | Nav.Incidents
+              | Nav.Queue_context _
+              | Nav.Inline_action _
+              | Nav.Help
+              | Nav.System_gate _ )
+          | None ->
+              m.nav
+        in
+        (nav, None)
+    | Some _ | None -> (m.nav, m.ask_modal)
+  in
+  ( { m with nav; ask_modal }
+  , [
+      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } };
+      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons };
+    ] )
+
 let lane_addon_ask_answer ~now ~declaration_id ~ask_id
-    (result : (unit, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_lane_addons.untold_keeper option, Msg.http_error) result) (m : Model.t) =
+  (* A toast is one short line. The incident beside it holds the whole reason. *)
+  let warn said m =
+    Model.with_toast ~now ~level:Model.Toast_warning
+      (Say.concat ~sep:" · "
+         [ said; Say.make ~ko:"까닭은 이력에" ~en:"see Incidents for why" ])
+      m
+  in
   match result with
-  | Ok ()
+  | Ok None
     ->
-      let nav, ask_modal =
-        match m.ask_modal with
-        | Some modal when String.equal modal.ask.ask_id ask_id
-            && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
-            let nav =
-              match m.nav.overlay with
-              | Some Nav.Ask_answer -> { m.nav with overlay = None }
-              | Some
-                  ( Nav.Palette
-                  | Nav.Account
-                  | Nav.Settings _
-                  | Nav.Incidents
-                  | Nav.Queue_context _
-                  | Nav.Inline_action _
-                  | Nav.Help
-                  | Nav.System_gate _ )
-              | None ->
-                  m.nav
-            in
-            (nav, None)
-        | Some _ | None -> (m.nav, m.ask_modal)
-      in
-      let next =
-        { m with nav; ask_modal }
-        |> Model.with_toast ~now ~level:Model.Toast_success
-             (Say.make ~ko:"Add-on 질문 응답이 기록되었습니다"
-                ~en:"Lane addon ask answered")
-      in
+      let next, reads = after_lane_addon_ask_answer ~declaration_id ~ask_id m in
+      ( Model.with_toast ~now ~level:Model.Toast_success
+          (Say.make ~ko:"Add-on 질문 응답이 기록되었습니다"
+             ~en:"Lane addon ask answered")
+          next
+      , reads )
+  | Ok (Some { Wire_lane_addons.keeper_name; detail })
+    ->
+      let next, reads = after_lane_addon_ask_answer ~declaration_id ~ask_id m in
       ( next
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons };
-        ] )
-  | Error err
+        |> Model.with_incident ~source:(Health.Source_keeper keeper_name)
+             ~summary:
+               (Say.make ~ko:"Add-on 질문 응답을 Keeper 에게 전하지 못함"
+                  ~en:"Lane Add-on ask answer did not reach the Keeper")
+             ~detail ~status:Health.Resolved
+        |> warn
+             (Say.make
+                ~ko:(Printf.sprintf "응답 기록함, @%s 에게는 못 전함" keeper_name)
+                ~en:(Printf.sprintf "Answer recorded, not told to @%s" keeper_name))
+      , reads )
+  | Error (Msg.Decode_error _ as err)
+    ->
+      (* Only a 2xx answer is decoded ({!Msg.write_outcome}): the server has
+         recorded this one, and would refuse a second. *)
+      let next, cmds =
+        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "lane_addon_asks")
+          ~context:(Say.make ~ko:"Add-on 질문 응답" ~en:"Lane Add-on ask answer")
+          err m
+      in
+      let next, reads = after_lane_addon_ask_answer ~declaration_id ~ask_id next in
+      ( warn (Say.make ~ko:"응답 기록함, 서버의 답은 읽지 못함" ~en:"Answer recorded, reply not read") next
+      , cmds @ reads )
+  | Error ((Msg.Workspace_mismatch _ | Msg.Transport _ | Msg.Http_error _) as err)
     ->
       let ask_modal =
         match (err, m.ask_modal) with

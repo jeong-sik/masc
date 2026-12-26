@@ -10,7 +10,7 @@ import { orderNamed, type ModelJob, type ModelSettings } from '../models/model-t
 import { followModelSettings, isReadBehind, modelsLine, modelsRead } from '../models/models-read'
 import { refusalWords } from '../models/refusal-words'
 import { isUnheard, type Outcome } from '../models/save-line'
-import { connectStudyJob, type StudyJob } from './study-model-orders'
+import { connectStudyJob, studyOrder, type StudyJob } from './study-model-orders'
 
 function note(result: Outcome, job: StudyJob, settings: ModelSettings) {
   switch (result.kind) {
@@ -45,13 +45,14 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
   const [choice, select] = useState<{ readonly revision: string; readonly name: string } | null>(null)
   const [message, report] = useState<string | null>(null)
   const chosen = choice?.revision === settings.revision ? orderNamed(settings, choice.name) : undefined
+  const plan = chosen && studyOrder(settings, chosen)
   const options = settings.orders.filter(order => order.steps.length > 0)
   const missing = jobs.filter(job => !settings.jobs.some(existing => existing.name === job.name))
   const existing = settings.jobs.filter(job => jobs.some(output => output.name === job.name))
   const busy = modelsLine.now.value
   const blocked = behind || typeof settings.changedRevision === 'string'
   const connect = async (job: StudyJob) => {
-    if (!chosen || blocked || modelsLine.now.peek() || !canManageWorkspaceContent(authSession.peek())) return
+    if (!chosen || !plan || blocked || modelsLine.now.peek() || !canManageWorkspaceContent(authSession.peek())) return
     const epoch = currentSessionEpoch()
     report(null)
     const result = await modelsLine.save(connectStudyJob(job, settings.revision, chosen.name))
@@ -76,17 +77,23 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
               ${options.map(order => html`<option key=${order.name} value=${order.name}>${order.name}</option>`)}
             </select>
           </label>
-          ${chosen && html`<ol>
-            ${chosen.steps.map((step, i) => html`<li key=${i}>${step.service} / ${step.model}</li>`)}
-          </ol>`}
-          <small>선택한 순서의 모델 단계와 요청 설정을 복사합니다. 원본 순서가 바뀌어도 자동으로 바뀌지 않습니다.</small>
-          ${chosen && html`<p>연결하면 대기 중인 요청부터 자료 원문과 풀이가 위 서비스에 전송되고 비용이 발생할 수 있습니다.</p>`}
+          ${chosen && !plan && html`<p role="alert">모델을 제공하는 서비스를 확인하지 못했습니다. Models에서 순서를 확인하세요.</p>`}
+          ${plan && html`
+            <ol>${plan.steps.map((step, i) => html`
+              <li key=${i}>
+                ${step.service} / ${step.model}
+                ${step.request.map(value => html`<small key=${value.key}> · ${value.key} ${value.valueJson}</small>`)}
+              </li>`)}</ol>
+            ${plan.omitted.length > 0 && html`<small>이 작업에 복사되지 않는 옵션 · ${plan.omitted.join(', ')}</small>`}
+            <p>연결하면 대기 중인 요청부터 자료 원문과 풀이가 위 서비스에 전송되고 비용이 발생할 수 있습니다.</p>
+          `}
+          <small>모델 단계와 제공자 제한을 복사합니다. 원본 순서를 바꿔도 복사한 단계는 바뀌지 않습니다.</small>
         ` : html`<p>Models에서 모델 순서를 먼저 만들어 주세요.</p>`}
         ${missing.map(job => html`
           <div key=${job.name} className="study-line">
             <span>${job.name} · 미설정${job.description && html`<br />${job.description}`}</span>
             <button type="button" className="btn-ghost" aria-label=${`${job.name} 모델 연결`}
-              disabled=${blocked || busy !== null || !chosen} onClick=${() => void connect(job)}>이 순서로 연결</button>
+              disabled=${blocked || busy !== null || !plan} onClick=${() => void connect(job)}>이 순서로 연결</button>
           </div>
         `)}
       `}

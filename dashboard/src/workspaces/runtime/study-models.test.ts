@@ -5,7 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
 import { resolveRoute } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { makeJob, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
+import { makeJob, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import { modelsLine } from '../models/models-read'
 import { connectStudyJob, studyJobs } from './study-model-orders'
 import { StudyModelFields } from './study-models'
@@ -21,12 +21,20 @@ vi.mock('../models/models-read', async () => {
 })
 
 const steps = [makeStep('one', 'first', { ownAccounts: ['account-a'], effort: 'low' }),
-  makeStep('two', 'second', { thinking: false })]
+  makeStep('two', 'second', { thinking: false, request: [{ key: 'provider-only', valueJson: '["permitted"]' }] })]
 const jobs = studyJobs('quiz-seoul', { author: { description: '문제를 냅니다.' }, grade: {} })
 const author = jobs?.find(item => item.name === 'quiz-seoul/author')
 if (!author) throw new Error('the declared author job is missing')
 const grade = makeJob('quiz-seoul/grade', [], { enabled: false })
-const settings = makeSettings({ orders: [makeOrder('study', steps)], jobs: [grade] })
+const services = [makeService('one', []), makeService('two', [], { kind: 'API' })]
+const source = [
+  makeStep('one', 'first', { ownAccounts: ['account-a'], effort: 'low', request: [{ key: 'speed', valueJson: '"fast"' }] }),
+  makeStep('two', 'second', { thinking: false, request: [
+    { key: 'temperature', valueJson: '0.2' },
+    { key: 'provider-only', valueJson: '["permitted"]' },
+  ] }),
+]
+const settings = makeSettings({ services, orders: [makeOrder('study', source)], jobs: [grade] })
 const saved = makeSettings({ ...settings, revision: 'r2', jobs: [grade, makeJob(author.name, steps)] })
 
 beforeEach(() => {
@@ -52,7 +60,11 @@ it('shows one installation, preserves a disabled job and sends just the selected
   const edit = within(view.container).getByRole<HTMLAnchorElement>('link', { name: /quiz-seoul\/grade/ })
   expect(resolveRoute(edit.hash)).toMatchObject({ workspace: 'models', query: { job: grade.name } })
   fireEvent.change(view.getByRole('combobox'), { target: { value: 'study' } })
-  expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['one / first', 'two / second'])
+  const preview = view.getAllByRole('listitem')
+  expect(preview[0]?.textContent).toContain('one / first')
+  expect(preview[1]?.textContent).toContain('two / second')
+  expect(preview[1]?.textContent).toContain('provider-only ["permitted"]')
+  expect(view.getByText(/speed, temperature/)).toBeTruthy()
   expect(server.sent).toEqual([])
   const land = server.holds()
   fireEvent.click(button)
@@ -63,7 +75,7 @@ it('shows one installation, preserves a disabled job and sends just the selected
   expect(server.sent).toEqual([{ revision: settings.revision, changes: [
     { change: 'set_job', job: 'quiz-seoul/author', enabled: true, steps: [
       { service: 'one', model: 'first', effort: 'low', accounts: ['account-a'] },
-      { service: 'two', model: 'second', thinking: false },
+      { service: 'two', model: 'second', thinking: false, request: { 'provider-only': ['permitted'] } },
     ] },
   ] }])
 })
@@ -79,6 +91,7 @@ it('never copies a changed order or overwrites an existing job when a save colli
   const existing = makeSettings({ ...saved, revision: settings.revision })
   expect(connect.draw(existing)).toBeNull()
   expect(connect.draw(makeSettings())).toBeNull()
+  expect(connect.draw({ ...settings, services: [makeService('one', [])] })).toBeNull()
   expect(studyJobs('quiz-seoul', { 'other/author': {} })).toBeNull()
 })
 

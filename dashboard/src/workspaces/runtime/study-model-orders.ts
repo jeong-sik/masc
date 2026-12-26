@@ -1,7 +1,7 @@
 import { isRecord } from '../../lib/type-guards'
 import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
-import { orderNamed, type ModelJob, type ModelSettings } from '../models/model-types'
+import { internalJobStep, orderNamed, serviceNamed, type ModelJob, type ModelOrder, type ModelSettings, type ModelStep } from '../models/model-types'
 import { chainWords } from '../models/words'
 
 export interface StudyJob {
@@ -23,6 +23,23 @@ export function studyJobs(declarationId: string, outputs: unknown): readonly Stu
   return jobs
 }
 
+/** Only show and save steps with a known service kind. Guessing the kind
+ *  could silently discard the order's provider restrictions. */
+export function studyOrder(settings: ModelSettings, order: ModelOrder) {
+  const steps: ModelStep[] = []
+  const omitted = new Set<string>()
+  for (const step of order.steps) {
+    const kind = serviceNamed(settings, step.service)?.kind
+    if (kind !== 'API' && kind !== 'CLIENT') return null
+    const kept = internalJobStep(step, kind)
+    for (const item of step.request) {
+      if (!kept.request.some(value => value.key === item.key)) omitted.add(item.key)
+    }
+    steps.push(kept)
+  }
+  return steps.length ? { steps, omitted: [...omitted] } : null
+}
+
 /** Copy the reviewed steps through the Models save line. Never retarget a
  *  request to a changed order or override an operator's existing settings. */
 export function connectStudyJob(job: StudyJob, revision: string, orderName: string): Edit {
@@ -37,9 +54,10 @@ export function connectStudyJob(job: StudyJob, revision: string, orderName: stri
     draw: (settings: ModelSettings) => {
       if (settings.revision !== revision || settings.jobs.some(entry => entry.name === name)) return null
       const order = orderNamed(settings, orderName)
-      if (!order?.steps.length) return null
+      const plan = order && studyOrder(settings, order)
+      if (!plan) return null
       const added: ModelJob = { ...job, enabled: true, required: false, maxOutputTokens: null,
-        followsDefault: false, steps: order.steps, lacks: null, answersNow: null, resumesAt: null }
+        followsDefault: false, steps: plan.steps, lacks: null, answersNow: null, resumesAt: null }
       return { ...settings, jobs: [...settings.jobs, added] }
     },
     changes: (drawn) => {

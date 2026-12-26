@@ -1086,31 +1086,23 @@ let test_micro_viewport_guard () =
   assert_clean_grid ~label:"too_small_34x10" grid_tiny
 
 let test_pulse_operator_questions () =
-  let cols = 120 in
-  let theme = Theme.of_preset Theme.Midnight in
-  let base = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows:32 () in
-  let work = { base.work with asks = obs []; tool_approvals = obs []; gate_pending = obs [];
-                              planning_goals = obs []; schedules = obs ([], None) } in
-  let fleet = { base.fleet with fleet_reading = Observed.absent; fleet_degradation = None } in
-  let check auth_session lane_addon_asks tone =
-    let runtime = { base.runtime with lane_addon_asks } in
-    let model = { base with work; fleet; runtime; auth_session } in
-    let grid = Cell_grid.create ~cols ~rows:1 in
-    let rect = Rect.make ~x:0 ~y:0 ~w:cols ~h:1 in
-    Pulse_attention_view.render_attention_panel grid ~cache:(Card.Cache.create ())
-      ~rect ~theme ~model ~bp:Layout.Standard;
-    let rail = (Cell_grid.get grid ~x:0 ~y:0).style in
-    Alcotest.(check bool) "the Pulse rail only tracks reads available to this session" true
-      (Color.equal rail.fg (Color.of_rgb (Theme.status_color theme tone)))
-  in
+  let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:32 () in
+  let count session lane_addon_asks =
+    Runtime_addons_store.pending_question_count ~session { base.runtime with lane_addon_asks } in
   let waiting = obs [Test_footer_controls.pending "Chapter"] in
   let failed = Observed.failed ~at:Clock.Mono.zero ~reason:"forbidden" ~retryable:false in
-  check Rbac.admin_session waiting Theme.Status_attention;
-  check Rbac.admin_session Observed.unreported Theme.Status_historical;
-  check Rbac.admin_session failed Theme.Status_critical;
-  check Rbac.admin_session (obs []) Theme.Status_ok;
+  let operator = count Rbac.admin_session in
+  Alcotest.(check (option int)) "one open question" (Some 1)
+    (Option.bind (operator waiting) Observed.to_option);
+  Alcotest.(check (option int)) "a successful empty read" (Some 0)
+    (Option.bind (operator (obs [])) Observed.to_option);
+  (match operator Observed.unreported, operator failed with
+   | Some Observed.Unreported, Some (Observed.Failed _) -> ()
+   | _ -> Alcotest.fail "the operator must be able to distinguish unknown from empty");
   List.iter (fun session ->
-    List.iter (fun questions -> check session questions Theme.Status_ok)
+    List.iter (fun questions ->
+        Alcotest.(check bool) "a member's queue excludes private questions" true
+          (Option.is_none (count session questions)))
       [Observed.unreported; failed; waiting])
     [Rbac.worker_session; Rbac.admin_pat]
 

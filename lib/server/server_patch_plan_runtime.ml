@@ -41,6 +41,13 @@ let allowed caller runtime_id =
   in
   Ok account
 
+(* The clients which both accept dynamic tools and exclude their own.
+   The same decision is required after resolving the account for the call. *)
+let supports_planning = function
+  | Runtime_schema.Claude_code_runtime | Codex_app_server_runtime -> true
+  | Acp_runtime | Messages_api | Chat_completions_api | Ollama_api
+  | Gemini_api | Vertex_gemini_api -> false
+
 (* A selector needs the model and its ability to run the planner, never
    key state, account paths, other accounts, or another person's grants. *)
 let availability config state (runtime : Authz_runtime_state.runtime) =
@@ -54,10 +61,7 @@ let availability config state (runtime : Authz_runtime_state.runtime) =
                ~provider_id:(Provider_account_id.to_string runtime.provider_account_id) runtime.asked with
        | Error _ -> unavailable
        | Ok question ->
-           match question.template.api_format with
-           | Runtime_schema.Claude_code_runtime -> "available"
-           | Codex_app_server_runtime | Acp_runtime | Messages_api | Chat_completions_api
-           | Ollama_api | Gemini_api | Vertex_gemini_api -> "unsupported")
+           if supports_planning question.template.api_format then "available" else "unsupported")
   | Error _, _ | Ok _, None -> unavailable
 
 let choices ~base_path caller =
@@ -95,31 +99,54 @@ let refresh request =
      && Provider_account_id.equal account request.provider_account_id then Ok caller
   else Error denied
 
-let claude ~env request runtime (execution : Runtime_execution.claude_code) ~prompt ~tools =
+let isolated ~env request (runtime : Runtime_instance.t) ~prompt ~tools =
   let access = Access.Own_account {user_id = request.owner; provider_account_id = request.provider_account_id} in
-  let* account = Access.authorize access execution.account_home |> Result.map_error (fun _ -> denied) in
+  let native = Runtime_native_tools.Native_none in
+  let* () = Access.authorize_native_for access native |> Result.map_error (fun _ -> denied) in
   let* instructions = Prompt_registry.render_prompt_template Prompt_names.patch_assistant_system []
       |> Result.map_error (fun _ -> "Patch planning instructions are unavailable.") in
   Server_private_turn.with_directory ~unavailable:"Could not open a private turn directory." (fun cwd ->
     let clock = Eio.Stdenv.clock env in
     let mgr = Posix_spawn_process_mgr.foreground_mgr ~clock
         ~grace_seconds:Process_eio.child_exit_grace_seconds in
-    let config =
-      { (Runtime_claude_command.default_config ~cwd) with
-        cli_path = execution.cli_path; model = execution.model;
-        native = Runtime_native_tools.Native_none;
-        system_prompt = Some (Runtime_claude_command.Replace_for_session instructions);
-        admission_timeout_s = execution.timeout_s }
-    in
-    let* () = Access.authorize_native_for access config.native |> Result.map_error (fun _ -> denied) in
+    let dir = Eio.Path.(Eio.Stdenv.fs env / cwd) in
     let authorize_input () = Result.map ignore (refresh request) in
-    Runtime_claude_code.run_turn ~mgr ~clock ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
-      ~account ~authorize_input ~dynamic_tools:tools
-      ?reasoning_effort:(Option.map Runtime_claude_command.cli_admitted_reasoning_effort
-        runtime.Runtime_instance.model.reasoning_effort)
-      ~session_mode:Runtime_claude_turn.Start_unsaved config ~prompt ~images:[]
-    |> Result.map (fun (answer : Runtime_claude_turn.turn_result) -> answer.text)
-    |> Result.map_error (fun _ -> "The selected Runtime could not finish the planning turn."))
+    let failed = "The selected Runtime could not finish the planning turn." in
+    match runtime.execution with
+    | Runtime_execution.Claude_code execution ->
+        let* account = Access.authorize access execution.account_home |> Result.map_error (fun _ -> denied) in
+        let config =
+          { (Runtime_claude_command.default_config ~cwd) with
+            cli_path = execution.cli_path; model = execution.model; native;
+            system_prompt = Some (Runtime_claude_command.Replace_for_session instructions);
+            admission_timeout_s = execution.timeout_s }
+        in
+        Runtime_claude_code.run_turn ~mgr ~clock ~cwd:dir ~account ~authorize_input ~dynamic_tools:tools
+          ?reasoning_effort:(Option.map Runtime_claude_command.cli_admitted_reasoning_effort runtime.model.reasoning_effort)
+          ~session_mode:Runtime_claude_turn.Start_unsaved config ~prompt ~images:[]
+        |> Result.map (fun (answer : Runtime_claude_turn.turn_result) -> answer.text)
+        |> Result.map_error (fun _ -> failed)
+    | Codex_app_server execution ->
+        let* account = Access.authorize access execution.account_home |> Result.map_error (fun _ -> denied) in
+        let config =
+          { (Runtime_codex_config.default_config ()) with
+            cli_path = execution.cli_path; model = execution.model; native;
+            context_window = Some (Runtime_instance.max_context_of_runtime runtime);
+            developer_instructions = Some instructions;
+            admission_timeout_s = execution.timeout_s }
+        in
+        (* The adapter checks isolatedDynamicTools on thread/start. Do not
+           inject a history or a saved thread before the last grant check. *)
+        Runtime_codex_app_server.run_turn ~mgr ~clock ~cwd:dir ~account ~dynamic_tools:tools
+          ~on_turn_starting:(fun ~thread_id:_ -> authorize_input ())
+          ?reasoning_effort:runtime.model.reasoning_effort
+          ~thread:Runtime_codex_config.Ephemeral config ~prompt ~images:[]
+        |> Result.map (fun (answer : Runtime_codex_turn.turn_result) -> answer.text)
+        |> Result.map_error (fun failure ->
+          if failure = Runtime_codex_error.Thread_not_isolated then
+            "Codex did not confirm tool isolation. No plan was sent."
+          else failed)
+    | Acp _ | Agent_core _ -> Error unsupported)
 
 let turn ~env ~base_path request ~prompt ~tools =
   let* _ = refresh request in
@@ -130,7 +157,5 @@ let turn ~env ~base_path request ~prompt ~tools =
         |> Result.map_error (fun _ -> "Could not prepare the selected personal Runtime.") in
       if not (Provider_account_id.equal request.provider_account_id prepared.provider_account_id
               && Runtime_id.equal request.runtime_id prepared.runtime_id) then Error denied
-      else match prepared.runtime.Runtime_instance.execution with
-        | Runtime_execution.Claude_code execution ->
-            claude ~env request prepared.runtime execution ~prompt ~tools
-        | Codex_app_server _ | Acp _ | Agent_core _ -> Error unsupported)
+      else if not (supports_planning prepared.runtime.Runtime_instance.provider.api_format) then Error unsupported
+      else isolated ~env request prepared.runtime ~prompt ~tools)

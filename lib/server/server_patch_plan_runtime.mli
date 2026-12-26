@@ -24,6 +24,9 @@ val admit :
 
 val refresh : authorized -> (caller, string) result
 
+(** One isolated, unsaved official-client turn. Only the supplied dynamic
+    tools are available. Codex must confirm isolation before receiving
+    the plan, and neither client may resume a previous conversation. *)
 val turn :
   env:Eio_unix.Stdenv.base -> base_path:string -> authorized ->
   prompt:string -> tools:Runtime_official_client_tool.dynamic_tool list ->

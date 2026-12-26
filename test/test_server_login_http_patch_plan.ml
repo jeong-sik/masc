@@ -7,38 +7,62 @@ module P = Patchbay_toml
 module M = Test_server_login_http_mcp
 module U = Yojson.Safe.Util
 
-let with_person f =
+let claude_id = String.make 64 'c'
+let runtime = claude_id ^ ".claude-sonnet-5"
+
+let with_person ?toml f =
   with_installation (fun t ->
     M.make_keepers_folder t;
-    declare_providers t;
+    declare_providers ?toml t;
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
     let me = fresh_browser () in
     Alcotest.(check int) "join" 200
       (sign_in t me ~fields:["invite", admin_token] ~user_id:583231).status;
     let user_id = user_of t me in
-    connect t ~user_id ~login_id:"account-1" ~integration:"claude_code" ["claude-sonnet-5"];
+    connect t ~user_id ~login_id:claude_id ~integration:"claude_code" ["claude-sonnet-5"];
     f t router me (csrf_of t me))
 
-let runtime = "account-1.claude-sonnet-5"
 let patch_id = "planned"
 let draft = "[patch]\nname = \"Work\"\ndescription = \"not model input\"\nenabled = true\n"
 let instruction = "제출된 작업은 담당자에게 알려줘."
 let bearer token = ["Authorization", "Bearer " ^ token]
-let request revision =
+let request ?(runtime=runtime) revision =
   Yojson.Safe.to_string (`Assoc ["plan", `String instruction; "runtime_id", `String runtime;
     "draft_toml", `String draft; "patch_id", `String patch_id; "expected_revision", revision])
+
+let rows reply =
+  Alcotest.(check int) "the selector can be read" 200 reply.status;
+  U.to_list (U.member "runtimes" (Yojson.Safe.from_string reply.body))
+  |> List.map (fun item -> U.to_string (U.member "runtime_id" item), U.to_string (U.member "availability" item))
+
+let isolated_clients () =
+  let toml = declared_toml ^ {|
+[providers.codex]
+display-name = "Codex"
+protocol = "codex-app-server"
+command = "codex"
+[runtime.services.codex.models."gpt-6.2-sol"]
+max-context = 400000
+|} in
+  with_person ~toml (fun t router me _ ->
+    let user_id = user_of t me in
+    let codex = String.make 64 'd' and acp = String.make 64 'e' in
+    connect t ~user_id ~login_id:codex ~integration:"codex" ["gpt-6.2-sol"];
+    connect t ~user_id ~login_id:acp ~integration:"agy" ["agy-only"];
+    let listed = rows (send me router ~meth:"GET" ~path:Http_plan.choices_path ~headers:[]) in
+    let check id expected =
+      Alcotest.(check (option string)) "declared isolation support" (Some expected) (List.assoc_opt id listed)
+    in
+    check runtime "available";
+    check (codex ^ ".gpt-6.2-sol") "available";
+    check (acp ^ ".agy-only") "unsupported")
 
 let permissions () =
   with_person (fun t router me csrf ->
     let choices browser headers = send browser router ~meth:"GET" ~path:Http_plan.choices_path ~headers in
     let ask browser headers body = send browser router ~meth:"POST" ~path:Http_plan.path ~headers ~body in
     let guest = fresh_browser () in
-    let rows reply =
-      Alcotest.(check int) "the selector can be read" 200 reply.status;
-      U.to_list (U.member "runtimes" (Yojson.Safe.from_string reply.body))
-      |> List.map (fun item -> U.to_string (U.member "runtime_id" item), U.to_string (U.member "availability" item))
-    in
     let check = Alcotest.(check (list (pair string string))) in
     Alcotest.(check int) "login before parsing a plan" 401 (ask guest [] "invalid").status;
     Alcotest.(check int) "browser must send CSRF" 403 (ask me [] (request `Null)).status;
@@ -71,9 +95,72 @@ let addition ?(source="domain:tasks.out.task_submitted") keeper =
           "to", `String ("keeper:" ^ keeper ^ ".in.inbox");
           "when", `String "any"; "wake", `String "now"; "exclude_actor", `Bool false; "gate", `Null]
 
-let propose tools ?(remove=[]) ?(extra=[]) add =
-  call tools "patchbay_propose"
-    (`Assoc (["add", `List add; "remove", `List remove; "explanation", `String "제출 시 알림"] @ extra))
+let changes ?(remove=[]) ?(extra=[]) add =
+  `Assoc (["add", `List add; "remove", `List remove; "explanation", `String "제출 시 알림"] @ extra)
+
+let propose tools ?remove ?extra add =
+  call tools "patchbay_propose" (changes ?remove ?extra add)
+
+(* The normal login route and account layout, with the app-server's wire
+   fixture replacing only the executable. A server that omits the isolation
+   acknowledgment must not even see the request's input. *)
+let codex_handoff ~isolated () =
+  let module Client = Test_runtime_codex_app_server_fixture in
+  with_person (fun t router me csrf ->
+    with_zone_published t @@ fun () ->
+    let token = pat_with router me ~csrf {|["read_state","invoke_model","manage_own_keeper","use_tool"]|} in
+    let keeper = M.make_the_keeper router token in
+    let user_id = user_of t me and account_id = String.make 64 'd' and model = "gpt-fixture" in
+    connect t ~user_id ~login_id:account_id ~integration:"codex" [model];
+    let zone = t.routes.R.zone in
+    let state = (Authz_zone.snapshot zone).Authz_zone.state in
+    let namespace =
+      match Authz_principal_state.find_membership state.Authz_state.principals user_id with
+      | Some m -> m.account_home_namespace
+      | None -> Alcotest.fail "no membership"
+    in
+    let runtime_root = get_ok (Server_setup_account_login.person_runtime_root
+        { zone; user_id; namespace } ~base_path:t.base) in
+    let (_ : string) = get_ok (Runtime_account_home_folder.make ~runtime_root ~account_id ~client:Codex_home) in
+    let invoke = Yojson.Safe.to_string (`Assoc [
+      "id", `String "request-1"; "method", `String "item/tool/call";
+      "params", `Assoc ["threadId", `String "thread-1"; "turnId", `String "turn-1";
+        "callId", `String "call-1"; "tool", `String "patchbay_propose";
+        "arguments", changes [addition keeper]]]) in
+    let handshake = if isolated then Client.isolated_thread_result else Client.thread_result in
+    let capture_path = Filename.concat t.base "requests.jsonl" in
+    Client.with_fixture ~capture_path
+      [Client.init_result; Client.account_chatgpt; handshake; Client.turn_result;
+       invoke; Client.item_completed; Client.turn_completed] (fun path ->
+      declare_providers ~toml:(Client.codex_runtime_toml ~model path) t;
+      let body = request ~runtime:(account_id ^ "." ^ model) `Null in
+      let reply = send (fresh_browser ()) router ~meth:"POST" ~path:Http_plan.path ~headers:(bearer token) ~body in
+      let expected = if isolated then 200 else 502 in
+      if reply.status <> expected then Alcotest.failf "HTTP %d: %s" reply.status reply.body;
+      let sent = Client.captured_requests capture_path in
+      let requests method_ =
+        List.filter_map (fun frame ->
+          if U.member "method" frame = `String method_ then Some (U.member "params" frame) else None) sent
+      in
+      let thread = match requests "thread/start" with
+        | [params] -> params
+        | _ -> Alcotest.fail "expected one isolated thread"
+      in
+      Alcotest.(check bool) "no saved conversation" true (U.member "ephemeral" thread = `Bool true);
+      Alcotest.(check bool) "own tools only" true (U.member "isolatedDynamicTools" thread = `Bool true);
+      Alcotest.(check (list string)) "two tools, no writer" ["patchbay_catalog"; "patchbay_propose"]
+        (U.member "dynamicTools" thread |> U.to_list |> List.map (fun tool -> U.member "name" tool |> U.to_string));
+      match isolated, requests "turn/start" with
+      | false, [] -> ()
+      | true, [params] ->
+          let text = U.member "input" params |> U.index 0 |> U.member "text" |> U.to_string in
+          Alcotest.(check string) "user plan reaches exactly this turn" instruction
+            (U.member "plan" (Yojson.Safe.from_string text) |> U.to_string);
+          let answer = Yojson.Safe.from_string reply.body in
+          Alcotest.(check string) "client's tool reached the checker" "proposed" (U.member "kind" answer |> U.to_string);
+          let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" answer |> U.to_string)) in
+          Alcotest.(check bool) "one unpowered draft" true (not doc.enabled && List.length doc.cables = 1)
+      | _ -> Alcotest.fail "unexpected delivery of the plan"))
 
 let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
   with_person (fun t router me csrf ->
@@ -267,6 +354,11 @@ let suites =
   [ "Patch plan", [
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
       Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
+      Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;
+      Alcotest.test_case "a personal isolated client proposes through the HTTP route" `Quick
+        (codex_handoff ~isolated:true);
+      Alcotest.test_case "a client that fails isolation receives no plan" `Quick
+        (codex_handoff ~isolated:false);
       Alcotest.test_case "revoked between proposal and return" `Quick revoked;
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;

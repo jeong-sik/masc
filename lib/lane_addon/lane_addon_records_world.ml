@@ -3,7 +3,7 @@ module Ids = Map.Make (String)
 module Reports = Published_artifact_store
 
 type audience = Shared | Private | Both
-type source = Artifacts of audience | Tasks | Goals
+type source = Artifacts of audience | Tasks | Goals | World_memory
 type start = From_beginning | After of string | Since of float
 type error = Invalid_cursor | Unreadable of string
 
@@ -25,7 +25,8 @@ let scope source_id source =
     | Artifacts Private -> "artifacts/private"
     | Artifacts Both -> "artifacts/both"
     | Tasks -> "tasks"
-    | Goals -> "goals" in
+    | Goals -> "goals"
+    | World_memory -> "world_memory" in
   `List [`String source_id; `String kind]
 
 let encode = function Revision n -> `Int n | Snapshot hash -> `String hash
@@ -63,8 +64,8 @@ let decode_entries decode fields =
 let decode_mark source id value =
   match source, value with
   | Artifacts _, `Int n when n > 0 && Published_artifact.valid_id id -> Ok (Revision n)
-  | (Tasks | Goals), `String hash when String_util.is_lowercase_sha256_hex hash -> Ok (Snapshot hash)
-  | (Artifacts _ | Tasks | Goals), _ -> Error "invalid record cursor position"
+  | (Tasks | Goals | World_memory), `String hash when String_util.is_lowercase_sha256_hex hash -> Ok (Snapshot hash)
+  | (Artifacts _ | Tasks | Goals | World_memory), _ -> Error "invalid record cursor position"
 
 let restore_full source = function
   | `Assoc fields -> decode_entries (decode_mark source) fields
@@ -73,7 +74,7 @@ let restore_full source = function
 let restore ~store ~source ~scope hash saved =
   let received entries base = Ok { received = { hash; entries }; base } in
   match source, saved with
-  | (Tasks | Goals), `List [`String base_hash; `Assoc (_ :: _ as fields)] ->
+  | (Tasks | Goals | World_memory), `List [`String base_hash; `Assoc (_ :: _ as fields)] ->
     (* The worker's cursor authorizes neither an arbitrary blob nor a
        full map from another grant. Verify both links under this scope. *)
     let* stored = Lane_addon_store.read_record_cursor store ~scope base_hash in
@@ -90,10 +91,10 @@ let restore ~store ~source ~scope hash saved =
     let* changes = decode_entries decode fields in
     let apply id change values = Ids.update id (fun _ -> change) values in
     received (Ids.fold apply changes entries) (Some { hash = base_hash; entries })
-  | (Tasks | Goals | Artifacts _), full ->
+  | (Tasks | Goals | World_memory | Artifacts _), full ->
     let* entries = restore_full source full in
     let base = match source with
-      | Tasks | Goals -> Some { hash; entries }
+      | Tasks | Goals | World_memory -> Some { hash; entries }
       | Artifacts _ -> None in
     received entries base
 
@@ -101,7 +102,11 @@ let storage result = Result.map_error (fun detail -> Unreadable detail) result
 
 let resume ~store ~source ~scope = function
   | From_beginning -> Ok (None, { scope; seen = Ids.empty; previous = None })
-  | Since at -> Ok (Some (Float.floor at), { scope; seen = Ids.empty; previous = None })
+  | Since at ->
+    let first = match source with
+      | World_memory -> at
+      | Artifacts _ | Tasks | Goals -> Float.floor at in
+    Ok (Some first, { scope; seen = Ids.empty; previous = None })
   | After hash ->
     let* saved = storage (Lane_addon_store.read_record_cursor store ~scope hash) in
     (match saved with
@@ -153,6 +158,12 @@ let goal (row : Goal_store.goal) =
        @ Option.to_list (Option.map (fun date -> "due_date: " ^ date) row.due_date)
        @ Option.to_list row.last_review_note) in
   snapshot ~kind:"goal" ~id:row.id ~author:None ~updated_at:row.updated_at ~title:row.title ~body
+
+let world_fact (row : Lane_addon_records_memory.t) =
+  match Time_codec.rfc3339_of_unix_exact row.recorded_at with
+  | None -> Error "World Memory change time cannot be represented in RFC 3339"
+  | Some updated_at ->
+    snapshot ~kind:"world_fact" ~id:row.id ~author:None ~updated_at ~title:row.title ~body:row.body
 
 let changes ~since ~seen project rows =
   let add acc row =
@@ -244,7 +255,10 @@ let read ~(config : Workspace.config) ~store ~source_id ~source ~start =
     | Goals ->
       let* goals = Goal_store.list_goals_result config ()
         |> Result.map_error Goal_store.unavailable_to_string in
-      changes ~since ~seen goal goals) in
+      changes ~since ~seen goal goals
+    | World_memory ->
+      let* claims = Lane_addon_records_memory.read ~base_path:config.base_path in
+      changes ~since ~seen world_fact claims) in
   let initial = { previous with seen } in
   let next = function
     | _, [] -> None

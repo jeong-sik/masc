@@ -85,6 +85,9 @@ let grant_of_json = function
      | Some (`String "goals") ->
        let* () = closed [] in
        Ok (World { source_id; source = World.Goals })
+     | Some (`String "world_memory") ->
+       let* () = closed [] in
+       Ok (World { source_id; source = World.World_memory })
      | Some (`String "github_pulls") ->
        let* () = closed [ "repository_id" ] in
        let* repository_id = text fields "repository_id" in

@@ -41,6 +41,8 @@ export function elementsIn(root: Tree.Document | Tree.DocumentFragment, part?: s
       const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag, before = at && found.get(at.startOffset)
       if (before) before.goesOn = true
       else if (at && start && !PLAIN.has(tag)) {
+        // One that is not closed goes on in what follows, and the tree can have that first. What holds it was written before it.
+        while (parent && parent.from > at.startOffset) parent = parent.parent
         parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined, goesOn: false }
         found.set(at.startOffset, parent)
       }

@@ -76,6 +76,12 @@ test('a part that does not close takes nothing of what follows it', () => {
   for (const open of ['<div><b>글', '<style>.a{}', '<!-- 글 <i>', '<template>', '</template></div>']) assert.ok(body('<bad-one></bad-one><p>뒤</p>', { 'bad-one': open }).endsWith('<p>뒤</p>'), open)
 })
 
+test('a part whose tags close in no order is drawn too', () => {
+  // What is not closed opens again in what follows, which here stands before it on the page, or outside of its drawing.
+  assert.equal(body('<a-b>글</a-b>', { 'a-b': '<tbody><pre><b>빵</pre><slot><img>' }), '<tbody>글</tbody><pre><b>빵</b></pre>')
+  assert.equal(body('<a-b></a-b>', { 'a-b': '<svg><foreignObject><b><a>빵</b></svg><p>글</p>' }), '<svg><foreignObject><b><a>빵</a></b></foreignObject></svg><p><a>글</a></p>')
+})
+
 test('what a part draws is marked by its place, and what is given to it keeps its own mark', () => {
   assert.deepEqual(marks('<main><day-card><i>글</i></day-card></main>', { 'day-card': '<h2>목</h2><p>하루 <b>60</b> <slot></slot></p>' }),
     ['main e1', 'h2 e2', 'p e2', 'b e2/e3', 'i e3'])

@@ -8,7 +8,7 @@ include Keeper_types_profile_toml_parser
 type keeper_toml_error_kind =
   | Read_error
   | Parse_error
-  | Profile_error
+  | Profile_error of Keeper_toml_key.t option
   | Invalid_name
   | Invalid_file_name
   | Declaration_not_found of string
@@ -24,7 +24,7 @@ type keeper_toml_load_error =
 let keeper_toml_error_kind_to_string = function
   | Read_error -> "read_error"
   | Parse_error -> "parse_error"
-  | Profile_error -> "profile_error"
+  | Profile_error _ -> "profile_error"
   | Invalid_name -> "invalid_name"
   | Invalid_file_name -> "invalid_file_name"
   | Declaration_not_found _ -> "declaration_not_found"
@@ -67,8 +67,8 @@ let load_profile_doc_content ~path content =
   match Keeper_toml_loader.parse_toml content with
   | Error detail -> error Parse_error detail
   | Ok doc ->
-    (match profile_defaults_of_toml doc with
-     | Error detail -> error Profile_error detail
+    (match parse_profile_fields doc with
+     | Error (key, detail) -> error (Profile_error key) detail
      | Ok defaults ->
        (match unknown_deny_tools defaults.tool_deny with
         | [] -> Ok (doc, defaults)

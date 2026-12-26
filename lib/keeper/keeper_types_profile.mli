@@ -60,7 +60,7 @@ type keeper_toml_error_kind =
   Keeper_types_profile_toml.keeper_toml_error_kind =
   | Read_error
   | Parse_error
-  | Profile_error
+  | Profile_error of Keeper_toml_key.t option
   | Invalid_name
   | Invalid_file_name
   | Declaration_not_found of string

@@ -34,7 +34,8 @@ val redact_named : names_secret:(string -> bool) -> string -> string
     of a secret, on the line of that name: [DB_PASSWORD=x], [password: x], ["password": "x"],
     [token => x], [--password x], and the same in JSON that was printed once more
     ([\\"password\\":\\"x\\"]). The name can stand out as Slack and Markdown write it
-    ([*password*: x], [**password:** x]).
+    ([*password*: x], [**password:** x]). The value is what comes next behind the sign: of
+    [const password: string = "x"] that is the type.
 
     A value in quote signs goes up to the one that closes it, or else to the end of its line.
     One without is a word, and in a query it ends with the parameter ([?token=x&page=2]). It

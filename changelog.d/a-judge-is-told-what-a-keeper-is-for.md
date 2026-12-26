@@ -16,7 +16,9 @@
 - They go to the provider of the judge's model, which can be another than the Keeper's. Stored
   secrets, texts that look like tokens and values behind the name of a secret (`DB_PASSWORD=x`,
   `password: x`, a field of JSON) are masked. A password in a sentence is not, nor one on another
-  line or in another field than its name, nor one behind a name that the mask does not know.
+  line or in another field than its name, nor one with more than a `:` or `=` between the two
+  (`const password: string = "x"`, `os.environ["DB_PASSWORD"] = "x"`), nor one behind a name that
+  the mask does not know.
 - With it on, the model that decides on an approval reads the `instructions` in the Keeper's
   `keepers/<name>.toml` and those of its group. Without them it leaves a radio host's own programme,
   or a reply that the Keeper is told to write, to a person. The text is read when the model is
@@ -45,5 +47,6 @@
 
 ### Changed
 
-- An approval, the TUI and the dashboard hide the value of a secret's name in more spellings:
-  `accessToken`, `PrivateKey` and `service.access.token` as before `access_token`.
+- An approval, the TUI and the dashboard hide the value of a JSON field whose name is a secret's in
+  more spellings: `accessToken`, `PrivateKey` and `service.access.token` as before `access_token`.
+  Where the TUI prints JSON as text, it looks for the names as before.

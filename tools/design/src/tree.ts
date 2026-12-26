@@ -1,6 +1,6 @@
 // The tree of a source, as a browser reads it. Marks are counted in it, parts
 // are put into it, and the page that is drawn is written from it.
-import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes as Tree, defaultTreeAdapter, html, InsertionMode, Parser, type ParserOptions, serialize, type Token } from 'parse5'
+import { type DefaultTreeAdapterMap, type DefaultTreeAdapterTypes as Tree, defaultTreeAdapter, html, InsertionMode, Parser, type ParserOptions, serialize, Token } from 'parse5'
 
 const { DOCUMENT_MODE, NS, TAG_ID: TAG } = html
 const OPENS = new Set([TAG.HTML, TAG.OPTION, TAG.OPTGROUP, TAG.HR, TAG.INPUT, TAG.KEYGEN, TAG.TEXTAREA, TAG.SELECT, TAG.SCRIPT, TAG.TEMPLATE])
@@ -15,15 +15,20 @@ const OPTIONS: ParserOptions<DefaultTreeAdapterMap> = {
   treeAdapter: { ...defaultTreeAdapter, getDocumentMode: () => DOCUMENT_MODE.NO_QUIRKS },
 }
 
+const CLOSED = new WeakMap<Tree.Element, string>()
+/** What closed a part, or a slot in one, that has no end tag: `<td>`, `</p>`, or nothing where the text ended. */
+export const closedBy = (element: Tree.Element): string | undefined => CLOSED.get(element)
+
 /**
  * Two things are read otherwise than a browser reads them, both of a part and of
  * a slot in one, which no browser sees: they can stand for the rows of a table,
  * and one that closes itself, as `<day-row/>`, holds nothing.
  */
 class Reader extends Parser<DefaultTreeAdapterMap> {
+  /** Only a part is read as a fragment. In a page a slot is an element like any other. */
+  #goes(tagName: string): boolean { return tagName.includes('-') || (tagName === 'slot' && this.fragmentContext !== null) }
   override _startTagOutsideForeignContent(token: Token.TagToken): void {
-    // Only a part is read as a fragment. In a page a slot is an element like any other.
-    const goes = token.tagName.includes('-') || (token.tagName === 'slot' && this.fragmentContext !== null)
+    const goes = this.#goes(token.tagName)
     if (goes && BETWEEN_CELLS.has(this.insertionMode)) this._insertElement(token, NS.HTML)
     else this.#anywhere(OPENS.has(token.tagID), () => super._startTagOutsideForeignContent(token))
     const { current } = this.openElements, at = token.location
@@ -33,6 +38,13 @@ class Reader extends Parser<DefaultTreeAdapterMap> {
   }
   override _endTagOutsideForeignContent(token: Token.TagToken): void {
     this.#anywhere(CLOSES.has(token.tagID), () => super._endTagOutsideForeignContent(token))
+  }
+  override _setEndLocation(element: Tree.Element, closing: Token.Token): void {
+    super._setEndLocation(element, closing)
+    const at = element.sourceCodeLocation
+    // One that closes itself is closed by the tag that opens it.
+    if (!this.#goes(element.tagName) || !at || at.endTag || closing.location?.startOffset === at.startOffset) return
+    CLOSED.set(element, 'tagName' in closing ? `<${closing.type === Token.TokenType.END_TAG ? '/' : ''}${closing.tagName}>` : '')
   }
   /**
    * A select holds any element since browsers let its options be drawn. parse5

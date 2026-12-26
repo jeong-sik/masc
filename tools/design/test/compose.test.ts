@@ -39,6 +39,14 @@ test('an attribute that a part has no hole for is told, with those that it takes
     [{ at: 'e1', part: 'day-card', names: ['pric', 'tone'], takes: ['day', 'price'] }])
 })
 
+test('a part or a slot that another tag closes is told, in the text where that happens', () => {
+  const parts = { 'day-row': '<tr><td>{day}</td></tr>', 'day-card': '<article><slot name="price"><h3>{day}</h3></article>' }
+  assert.deepEqual(made('<table><tbody><day-row day="목"><td>60개</td></day-row></tbody></table><section><day-card day="금"></section><day-card day="토">', parts).parts.unclosed, [
+    { at: 'e3', tag: 'day-row', by: '<td>' }, { at: 'e6', tag: 'day-card', by: '</section>' }, { at: 'e7', tag: 'day-card', by: '' }, { at: 'day-card/e2', tag: 'slot', by: '</article>' },
+  ])
+  assert.deepEqual(made('<slot><day-row day="목"></day-row><day-row/>', parts).parts.unclosed, [])
+})
+
 test('a part can stand in itself through its slot, and not in its own markup', () => {
   assert.equal(body('<box-y><box-y>글</box-y></box-y>', { 'box-y': '<div><slot></slot></div>' }), '<div><div>글</div></div>')
   assert.deepEqual(made('<box-y></box-y>', { 'box-y': '<div><box-y></box-y></div>' }).parts.circular, ['box-y'])

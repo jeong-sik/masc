@@ -5,7 +5,7 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { brief, type Built, hash, HOLE, holesIn, isRaw, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
 import { elementsIn } from './nodes.ts'
-import { attributeOf, isBlank, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
+import { attributeOf, closedBy, isBlank, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
 
 export interface Part { readonly name: string; readonly html: string }
 
@@ -24,12 +24,15 @@ export const MEANT = `${OURS}meant`
 export interface Unplaced { readonly at: string; readonly part: string; readonly slot: string }
 /** The attributes that were written for a part without a hole for them, and those that it takes. */
 export interface Untaken { readonly at: string; readonly part: string; readonly names: readonly string[]; readonly takes: readonly string[] }
+/** A part or a slot that another tag closes, or the end of the text, by its place in that. Either what follows it went into it, or it could not hold what was given to it. */
+export interface Unclosed { readonly at: string; readonly tag: string; readonly by: string }
 export interface Expanded {
   readonly used: readonly string[]
   readonly unknown: readonly string[]
   readonly circular: readonly string[]
   readonly unplaced: readonly Unplaced[]
   readonly untaken: readonly Untaken[]
+  readonly unclosed: readonly Unclosed[]
   readonly built: Built
   /** Parts that are named inside a drawing, where only the elements of SVG are drawn. */
   readonly inDrawing: readonly string[]
@@ -87,6 +90,11 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
     return given !== undefined && name !== undefined && !given.attrs.some(a => a.name === name)
   }
   const note = (notes: Map<string, string[]>, at: string, one: string) => { const all = notes.get(at); if (all) all.push(one); else notes.set(at, [one]) }
+  const unclosedIn = (nodes: readonly Tree.Node[], marks: ReadonlyMap<number, string>, text = '') => nodes.flatMap((node): Unclosed[] => {
+    if (!isPlain(node) || !(parts.has(node.tagName) || node.tagName === 'slot')) return []
+    const by = closedBy(node), own = marks.get(node.sourceCodeLocation?.startOffset ?? -1)
+    return by === undefined ? [] : [{ at: own === undefined ? node.tagName : `${text}${own}`, tag: node.tagName, by }]
+  })
   const markOf = (node: Tree.Element, { marks, given }: Scope) => { const own = marks.get(node.sourceCodeLocation?.startOffset ?? -1); return given ? given.mark && own && `${given.mark}/${own}` : own }
   const says = ({ node, scope }: Standing) => isElement(node) || (isText(node) && !isBlank(fill(node.value, scope)))
   /** What a slot of a part becomes: what was given for it, or else what stands in it. */
@@ -152,6 +160,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   return {
     told: {
       used: [...used], unknown: [...unknown], circular: [...circular], unplaced, untaken, inDrawing: [...inDrawing],
+      unclosed: [...unclosedIn(written.flatMap(node => [...nodesOf(node)]), marks), ...[...parts].flatMap(([name, part]) => (used.has(name) ? unclosedIn([...nodesOf(part.tree)], part.marks, `${name}/`) : []))],
       built: {
         places: Object.fromEntries([...places].map(([at, place]) => [at, { ...place, draws: draws.get(at) ?? [], ...(bare.has(at) ? { bare: hash(bare.get(at)!.join(' ')) } : {}) }])),
         parts: Object.fromEntries([...parts].flatMap(([name, part]) => (used.has(name) ? [[name, writtenIn(part.html, part.tree)]] : []))),

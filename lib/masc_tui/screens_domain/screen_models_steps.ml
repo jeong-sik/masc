@@ -58,7 +58,7 @@ let state view columns turn ~room (step : step) =
   let ink, ways =
     match turn with
     | Answers { account } ->
-        let now = Say.make ~ko:"현재 활성" ~en:"Active now" in
+        let now = Say.make ~ko:"지금 호출합니다" ~en:"Called now" in
         (* Of several accounts, whose turn it is. *)
         let whose =
           match step.calls with
@@ -71,9 +71,9 @@ let state view columns turn ~room (step : step) =
     | Tries_again ->
         ( T.Resting
         , [
-            Say.make ~ko:"이전 호출 실패 후 재시도"
-              ~en:"Retrying after previous failure";
-            Say.make ~ko:"재시도" ~en:"Retrying";
+            Say.make ~ko:"지난번에 응답하지 못했지만 다시 시도합니다"
+              ~en:"No answer last time, tried again";
+            Say.make ~ko:"다시 시도합니다" ~en:"Tried again";
           ] )
     | Waits ->
         let tone, ways = Models_standing.step ~clock:view.clock view.settings step in

@@ -347,7 +347,7 @@ let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t 
         | _ :: _, _ ->
             let count = List.length steps in
             Models_sentence.urgent
-              ~ko:(Printf.sprintf "이 계정으로만 부르는 모델도 아래 %d곳에서 함께 빠집니다." count)
+              ~ko:(Printf.sprintf "이 계정으로만 호출하는 모델도 아래 %d곳에서 함께 빠집니다." count)
               ~en:
                 (Printf.sprintf
                    "Models that only this account answers are removed too, from %d %s below." count

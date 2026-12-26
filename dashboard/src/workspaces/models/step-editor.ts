@@ -59,7 +59,7 @@ function Picked({ drafts, unfinished, from, at, onAt, onDrop }: {
   readonly onAt: (index: number) => void
   readonly onDrop: (index: number) => void
 }) {
-  if (drafts.length === 0) return html`<p className="mdl-hint">${say('부를 차례대로 모델을 누르세요.', 'Press the models in the order they should be called.')}</p>`
+  if (drafts.length === 0) return html`<p className="mdl-hint">${say('호출할 차례대로 모델을 누르세요.', 'Press the models in the order they should be called.')}</p>`
   const left = unfinished.filter((index) => index !== at).map((index) => from + index + 1)
   return html`
     <ol className="mdl-picked">
@@ -86,7 +86,7 @@ function Picked({ drafts, unfinished, from, at, onAt, onDrop }: {
 export function Misfit({ reason }: { readonly reason: string }) {
   return html`
     <div className="mdl-misfit">
-      <p className="mdl-stuck">${say('지금 설정으로는 부르지 못해 건너뜁니다. 이유는 이렇습니다.', 'It cannot be called as it is set, so it is skipped. This is why:')}</p>
+      <p className="mdl-stuck">${say('지금 설정으로는 호출하지 못해 건너뜁니다. 이유는 이렇습니다.', 'It cannot be called as it is set, so it is skipped. This is why:')}</p>
       <p className="mdl-hint">${reason}</p>
     </div>
   `

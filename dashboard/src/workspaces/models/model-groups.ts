@@ -254,7 +254,7 @@ export function groupsFor(
     ...services.flatMap((service) => more(settings, service, listings, query, uses)),
     ...(others.length === 0 ? [] : [{
       id: '',
-      head: say('목록에 없는 이름으로 부르기', 'Call it by this name'),
+      head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'),
       rows: others.map(({ name, label }): ModelRow => ({
         kind: 'model', id: `?${name}`, label: say(`${label} 제공자로`, `Through ${label}`), service: name, model: typed, window: null, isTyped: true, after: null,
       })),

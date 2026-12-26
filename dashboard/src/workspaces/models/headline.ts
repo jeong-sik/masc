@@ -112,11 +112,11 @@ export function Headline() {
         <button type="button" className="mdl-link" onClick=${() => readAgain(mayChange)}>${say('설정 파일을 수정했으면 다시 불러오기', 'Reload the settings file after editing')}</button>
       `}
       ${allCanAnswer(stored) && html`<span>${count === 1
-        ? say('Keeper가 답할 수 있습니다.', 'Your Keeper can answer.')
-        : say(`Keeper ${count}명 모두 답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
+        ? say('Keeper가 응답할 수 있습니다.', 'Your Keeper can answer.')
+        : say(`Keeper ${count}명 모두 응답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
       ${troubles.filter(({ about }) => about === 'keepers').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
       ${firstPassedOn && html`<span>${say(
-        `「${firstPassedOn.name}」 ${alsoPassedOn.length === 0 ? '순서는' : `순서 외 ${alsoPassedOn.length}개는`} 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
+        `「${firstPassedOn.name}」 ${alsoPassedOn.length === 0 ? '순서는' : `순서 외 ${alsoPassedOn.length}개는`} 앞 모델이 응답하지 못해 다음 모델이 응답합니다.`,
         `In “${firstPassedOn.name}”${alsoPassedOn.length === 0 ? '' : ` and ${counted(alsoPassedOn.length, 'other order')}`} the first model cannot answer, so a later one does.`,
       )}</span>`}
       ${asks > 0 && html`<span className="mdl-asks">

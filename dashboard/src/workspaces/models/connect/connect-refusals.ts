@@ -67,7 +67,7 @@ export function connectRefusalWords(refusal: ConnectRefusal, settings: ModelSett
     case 'key_refused':
       return say('서버가 키를 받아 주지 않습니다. 맞는 키를 넣으세요.', 'The server does not accept the key. Paste the right one.')
     case 'not_a_model_server':
-      return say(`모델 서버로 답하지 않습니다: ${refusal.detail}`, `It does not answer as a model server: ${refusal.detail}`)
+      return say(`모델 서버로 응답하지 않습니다: ${refusal.detail}`, `It does not answer as a model server: ${refusal.detail}`)
     default:
       return reasonsOf({ kind: 'refused', refusals: [refusal], sent: null }, settings).join(' ')
   }

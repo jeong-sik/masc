@@ -17,7 +17,7 @@ function headlineOf(over: Partial<ModelSettings>): string {
   return render(html`<${ModelsContext.Provider} value=${makeView(stored)}><${Headline} /><//>`).container.textContent ?? ''
 }
 
-const CANNOT = '지금 답할 수 없습니다'
+const CANNOT = '지금 응답할 수 없습니다'
 
 it('says why nobody is answered while the server refuses the settings, whatever orders they hold', () => {
   const refused = { running: false, refusal: why }
@@ -102,6 +102,6 @@ it('names a program that is not on the computer, and neither promises an answer 
   const said = headlineOf({ services: [service] })
   expect(said).toContain('이 컴퓨터에 Claude Code 프로그램이 없습니다.')
   expect(said).toContain(CANNOT)
-  expect(said).not.toContain('답할 수 있습니다')
+  expect(said).not.toContain('응답할 수 있습니다')
   expect(said).not.toContain('로그인')
 })

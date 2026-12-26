@@ -77,7 +77,7 @@ function Rows({ session, connections, query }: { readonly session: ConnectSessio
       <//>
     `}
     ${isNothing && html`<p className="mdl-hint">${ownServer
-      ? say('그 이름의 제공자는 없습니다. OpenAI API처럼 답하는 서버라면 주소로 연결할 수 있습니다.', 'There is no service of that name. A server that answers like the OpenAI API can be connected by its address.')
+      ? say('그 이름의 제공자는 없습니다. OpenAI API처럼 응답하는 서버라면 주소로 연결할 수 있습니다.', 'There is no service of that name. A server that answers like the OpenAI API can be connected by its address.')
       : say('그 이름의 제공자는 없습니다.', 'There is no service of that name.')}</p>`}
     ${groups.map(([billing, group]) => html`
       <${Section} key=${billing} title=${resolveCopy(billingWords(billing))}>

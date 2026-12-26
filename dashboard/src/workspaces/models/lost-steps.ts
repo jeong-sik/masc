@@ -20,17 +20,17 @@ export function LostSteps({ places, bare }: { readonly places: readonly ModelPla
     <div className="mdl-note-more" role="alert" data-testid="models-account-lost">
       ${bare.length > 0
         ? bare.map((order) => html`<p key=${order}>${say(
-            `「${order}」 순서에 부를 모델이 하나도 안 남습니다. 다른 모델을 먼저 넣으세요.`,
+            `「${order}」 순서에 호출할 모델이 하나도 안 남습니다. 다른 모델을 먼저 넣으세요.`,
             `This would leave “${order}” without a model that can be called. Add another one first.`,
           )}</p>`)
         : html`
           ${more.length === 0
             ? html`<p>${say(
-                `${place.ko} ${model.ko}도 같이 빠집니다. 이 계정만 부르는 단계입니다.`,
+                `${place.ko} ${model.ko}도 같이 빠집니다. 이 계정만 호출하는 단계입니다.`,
                 `${model.en}, ${place.en}, goes with it. Only this account answers it.`,
               )}</p>`
             : html`
-              <p>${say(`이 계정만 부르는 단계 ${places.length}개도 같이 빠집니다.`, `The ${places.length} steps that only this account answers go with it.`)}</p>
+              <p>${say(`이 계정만 호출하는 단계 ${places.length}개도 같이 빠집니다.`, `The ${places.length} steps that only this account answers go with it.`)}</p>
               <ul className="mdl-places">
                 ${places.map(({ in: at, step }) => html`
                   <li key=${JSON.stringify(at)}><span>${resolveCopy(placeWords(at))}</span><span className="mdl-step-manner">${resolveCopy(modelWords(step))}</span></li>

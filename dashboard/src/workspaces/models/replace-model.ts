@@ -90,7 +90,7 @@ function FoundOnPlaces({ places, draft }: { readonly places: readonly ModelPlace
   const names = listWords(apart.filter(({ how }) => how === 'calls_none').map(({ place }) => placeName(place)))
   return html`
     ${names !== '' && html`<p className="mdl-reach">${say(
-      `${words.ko} 계정에서 찾은 모델인데, 이 계정을 부르지 않는 단계가 있습니다: ${names}.`,
+      `${words.ko} 계정에서 찾은 모델인데, 이 계정을 호출하지 않는 단계가 있습니다: ${names}.`,
       `The model was found on ${words.en}, and these steps do not call that: ${names}.`,
     )}</p>`}
     ${apart.some(({ how }) => how === 'calls_others') && html`<p className="mdl-hint">${passedWords(words)}</p>`}

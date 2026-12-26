@@ -93,7 +93,7 @@ export function stuckWords(stored: ModelSettings, name: string, now: number): st
     return resumesAt === null ? none : `${none} ${resolveCopy(backWords(resumesAt, now))}.`
   }
   const account = accountName(stored, calls.account)
-  const unable = say(`이 순서가 지금 부르는 계정(${account.ko}, ${model})은 이 일을 맡을 수 없습니다.`, `The ${account.en} (${model}) that this order calls now cannot do this job.`)
+  const unable = say(`이 순서가 지금 호출하는 계정(${account.ko}, ${model})은 이 일을 맡을 수 없습니다.`, `The ${account.en} (${model}) that this order calls now cannot do this job.`)
   if (resumesAt === null) return unable
   const when = clockWords(resumesAt, now)
   return `${unable} ${say(`맡을 수 있는 계정은 ${when.ko}에 다시 사용 가능합니다.`, `One that can is available again ${when.en}.`)}`

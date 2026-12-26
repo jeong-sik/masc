@@ -282,7 +282,7 @@ it('names the model MASC finds for images while nobody chose one', () => {
   const picked = { model: 'terra', effort: 'high', account: 'a' }
   const media = (over: object) => (['READS_IMAGES', 'MAKES_IMAGES'] as const).map((seat) => ({ seat, step: null, answersNow: null, picked: null, ...(seat === 'READS_IMAGES' ? over : {}) }))
   const named = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('terra high'))
-  const nobody = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('부를 수 있는 모델이 없습니다'))
+  const nobody = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('호출할 수 있는 모델이 없습니다'))
   server.begin(at('r1', { media: media({ picked }) }))
   open()
   expect(named()).toEqual([true, false])
@@ -307,7 +307,7 @@ it('names what makes images while the chosen model is away, and says whether a j
     open()
     const said = document.querySelector('.mdl-jobs')?.textContent ?? ''
     cleanup()
-    return [said.includes('luna'), said.includes('대신 부르는 모델이 없습니다'), said.includes('멈춘 작업은 없습니다')]
+    return [said.includes('luna'), said.includes('대신 호출하는 모델이 없습니다'), said.includes('멈춘 작업은 없습니다')]
   }
   expect(seen({ model: 'luna', effort: null, account: 'a' })).toEqual([true, false, true])
   expect(seen(null)).toEqual([false, true, false])
@@ -317,7 +317,7 @@ it('names what makes images while the chosen model is away, and says whether a j
 it('says nothing of who stands in while another model waits to be saved', async () => {
   server.begin(at('r1', { media: [{ seat: 'MAKES_IMAGES', step: terra, answersNow: null, picked: { model: 'sol', effort: null, account: 'a' } }] }))
   open()
-  const said = () => document.querySelector('.mdl-jobs')?.textContent?.includes('대신 부르는')
+  const said = () => document.querySelector('.mdl-jobs')?.textContent?.includes('대신 호출하는')
   expect(said()).toBe(true)
   server.next(() => new Promise(() => {}))
   await act(async () => { void modelsLine.save(setSeat('makes_images', draftOf(first, terra), added)) })

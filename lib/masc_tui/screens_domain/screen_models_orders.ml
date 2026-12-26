@@ -92,8 +92,8 @@ let lines view =
     title view ~row:Context_cap ~right:[ T.text Soft cap ] ~ko:"순서" ~en:"Order"
       ~about:
         [
-          ("1번부터 부릅니다.", "Number 1 is called first.");
-          ( "한도를 다 쓰거나 답하지 못하면 다음으로 넘어갑니다."
+          ("1번부터 호출합니다.", "Number 1 is called first.");
+          ( "한도를 다 쓰거나 응답하지 못하면 다음으로 넘어갑니다."
           , "When its allowance is used up or it cannot answer, the next one is called." );
         ]
   in

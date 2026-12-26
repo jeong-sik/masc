@@ -17,13 +17,13 @@ import { chainWords, counted, GONE, say } from './words'
 /** Who a change to one step of a list reaches. When the model itself is changed elsewhere too, a job is not alone with it. */
 function reachWords(settings: ModelSettings, chain: ChainRef, index: number, isShared: boolean): string | null {
   if (chain.kind === 'job') {
-    return isShared ? null : say('이 작업이 부르는 모델만 바뀝니다. Keeper의 답은 그대로입니다.', 'Only this job calls it. What answers your Keepers stays the same.')
+    return isShared ? null : say('이 작업이 호출하는 모델만 바뀝니다. Keeper의 응답은 그대로입니다.', 'Only this job calls it. What answers your Keepers stays the same.')
   }
   const count = keepersOf(settings, chain.name).length
   const who = count > 0
     ? index === 0
-      ? say(`Keeper ${count}명이 이 모델을 먼저 부릅니다.`, `Called first for ${counted(count, 'Keeper')}.`)
-      : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
+      ? say(`Keeper ${count}명이 이 모델을 먼저 호출합니다.`, `Called first for ${counted(count, 'Keeper')}.`)
+      : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 호출합니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
     : settings.spareOrder === chain.name
       ? say('한 순서의 모델이 모두 안 되면 그 순서의 Keeper가 여기로 넘어옵니다.', 'Called when every step of another order fails.')
       : say('이 순서를 쓰는 Keeper가 아직 없습니다.', 'No Keeper uses this order yet.')

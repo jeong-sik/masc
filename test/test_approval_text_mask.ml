@@ -475,8 +475,15 @@ let test_a_read_text_is_masked_behind_a_name () =
       , {|ne two", "db_password": "[REDACTED]", "run": "./next.sh"}|} )
     ; {|"credentials": {"user":"fake1","pin":7}, "run":"./ne|}, {|"credentials": {"[REDACTED]|}
     ; {|{"Env":["DB_PASSWORD=fake one","HOME=/x"]}|}, {|{"Env":["DB_PASSWORD=[REDACTED]","HOME=/x"]}|}
+    (* A name that stands out, as Slack and Markdown write it. *)
+    ; "Login\n*User*: qa\n*Password*: fake one", "Login\n*User*: qa\n*Password*: [REDACTED]"
+    ; "User: qa, **Password:** fake1", "User: qa, **Password:** [REDACTED]"
+    ; "the **`token`** = `fake one` here", "the **`token`** = `[REDACTED]` here"
+    ; "her _Token_: fake1", "her _Token_: [REDACTED]"
     (* The value can hold a name too. *)
     ; {|password: "my token: fake one" # why|}, {|password: "[REDACTED]" # why|}
+    ; {|{"token":null,"password":"fake one","run":"./ne|}, {|{"token":[REDACTED]","run":"./ne|}
+    ; "see app/secret:12:password: fake1", "see app/secret:[REDACTED]: [REDACTED]"
     (* A key goes whole, and not only its first line. *)
     ; ( "private_key: -----BEGIN PRIVATE KEY-----\n" ^ line
         ^ "\nabc=\n-----END PRIVATE KEY-----\nrun: ./next.sh"
@@ -494,6 +501,8 @@ let test_a_read_text_is_masked_behind_a_name () =
     ; "accessTokenCount=5"
     ; "credentials.json: not found"
     ; "the password is asked for"
+    ; "*Note*: the password is asked for"
+    ; "**max_tokens:** 5"
     ]
 
 (* The arguments as a reader of the chat gets them. *)
@@ -914,6 +923,16 @@ let test_the_work_grows_with_the_text () =
     ]
 ;;
 
+(* Such a line can stand on a page that somebody made to hold the judge up. Nothing closes
+   the first sign, and each name opens a list. *)
+let test_a_line_of_open_lists_takes_no_longer () =
+  let line = "x ' " ^ String.concat "" (List.init 20_000 (fun _ -> {|"x token:{a" |})) in
+  let started = Sys.time () in
+  let shown = Prose_text_mask.redact_named ~names_secret:Secret_key_name.is_secret line in
+  check bool "under one second of CPU" true (Sys.time () -. started < 1.0);
+  check bool "the values are hidden" true (contains shown "[REDACTED]" && not (contains shown "{a"))
+;;
+
 (* The two readings an approval gets, in the order it gets them. *)
 let test_an_approval_masks_a_named_value () =
   let shown command =
@@ -970,6 +989,8 @@ let () =
         ; test_case "a value of more parts is masked" `Quick test_a_value_of_more_parts_is_masked
         ; test_case "a header name is no value" `Quick test_a_header_name_is_no_value
         ; test_case "the work grows with the text" `Quick test_the_work_grows_with_the_text
+        ; test_case "a line of open lists takes no longer" `Quick
+            test_a_line_of_open_lists_takes_no_longer
         ; test_case "an approval masks a named value" `Quick test_an_approval_masks_a_named_value
         ] )
     ]

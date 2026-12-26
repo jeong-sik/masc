@@ -623,7 +623,8 @@ export function GoalsTab(props: GoalsTabProps) {
       return
     }
     setConfirmFailure({ goalId: goal.id, reason: refusal })
-    pushShellToast(`${goal.title} · 완료 확정 실패: ${refusal}`, 'error')
+    pushShellToast(`${goal.title} · ${refusal}`, 'error')
+    void refreshGoalList('manual')
   }
 
   const copyText = async (label: string, text: string) => {
@@ -1043,7 +1044,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 onAnswer=${(refusal: string | null) => confirmAnswered(selectedGoal, refusal)}
               >
                 ${confirmFailure?.goalId === selectedGoal.id && html`
-                  <div className="wk-notice wk-notice--err" role="alert">완료 확정 실패 · ${confirmFailure.reason}</div>
+                  <div className="wk-notice wk-notice--err" role="alert">${confirmFailure.reason}</div>
                 `}
               <//>
               ${!canAdminGoal && !sharedReadOnly && html`

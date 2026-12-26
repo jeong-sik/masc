@@ -44,6 +44,8 @@ export interface Facts extends Boxes {
 /** `mark` is the attribute that holds the mark of an element. */
 export function readPage(mark: string): Facts {
   const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
+  // Those that the lines were set on. A canvas of the page itself stands in its body.
+  for (const sheet of document.head.querySelectorAll('canvas')) sheet.remove()
   return {
     width, height: Math.ceil(root.scrollHeight), end: tools.end, page: tools.hex(tools.under(document.body) ?? tools.ground),
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),

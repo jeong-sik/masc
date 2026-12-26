@@ -4,6 +4,8 @@ import type { Inside, Paint } from './inside.ts'
 
 /** How a line was set, so that it can be set again on a canvas: `place` takes a letter from the start of its baseline to the page. */
 export interface Setting {
+  /** Of a canvas that stands in the page as long as it is read. */
+  readonly sheet: CanvasRenderingContext2D
   readonly words: string; readonly font: string; readonly spacing: string; readonly gap: string
   /** In Arabic the full stop of a line stands at its left. */
   readonly direction: 'ltr' | 'rtl'
@@ -18,8 +20,24 @@ export interface Tint { readonly colour: string; readonly strength: number }
 
 export function setting({ root, tenth, paint, over, hex, style, under }: Inside) {
   const NARROWER = 0.5, TURNED = 0.1, THINNEST = 0.5
-  const cell = document.createElement('canvas').getContext('2d')!
-  cell.textAlign = 'left'
+
+  // A canvas is told a font by its name, size, weight and slant. The rest it takes from its own element: figures of one width, the
+  // axes of a font that varies, the language. So each way of writing has a canvas of its own in the head of the page.
+  const sheets = new Map<string, CanvasRenderingContext2D>(), REST = [...style(root)].filter(name => /^font-(?!(family|size|stretch|width|style|weight|variant-caps)$)/.test(name))
+  const sheetFor = (e: Element, s: CSSStyleDeclaration): CanvasRenderingContext2D => {
+    // Of the widths of a font its name knows nine, and a page can ask for any share of the usual one.
+    const { fontStretch: width, fontVariationSettings: axes } = s, all = [width === '100%' ? '' : `"wdth" ${parseFloat(width)}`, axes === 'normal' ? '' : axes].filter(Boolean).join() || 'normal'
+    const css = `display: none; letter-spacing: normal; word-spacing: normal; ${REST.map(name => `${name}: ${s.getPropertyValue(name)}; `).join('')}font-variation-settings: ${all}`
+    const lang = e.closest('[lang]')?.getAttribute('lang') ?? '', key = `${lang} ${css}`
+    let sheet = sheets.get(key)
+    if (!sheet) {
+      const canvas = document.head.appendChild(Object.assign(document.createElement('canvas'), { lang }))
+      canvas.style.cssText = css
+      sheet = canvas.getContext('2d', { willReadFrequently: true })!
+      sheets.set(key, sheet)
+    }
+    return sheet
+  }
 
   // -- How letters are turned and stretched on the way to the screen, by everything around them. --
   // A matrix reads the words of `transform`, and not those of `rotate` and `scale`, which can name an axis or a third number.
@@ -65,14 +83,14 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     if (down || e.closest('textPath, [textLength]') || !/^(normal|small-caps)$/.test(s.fontVariantCaps)) return whole
     const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
     const font = `${s.fontStyle} ${s.fontVariantCaps} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
-    const direction = s.direction === 'rtl' ? 'rtl' : 'ltr'
-    cell.font = font; cell.letterSpacing = spacing; cell.direction = direction
+    const direction = s.direction === 'rtl' ? 'rtl' : 'ltr', sheet = sheetFor(e, s)
+    sheet.font = font; sheet.letterSpacing = spacing; sheet.direction = direction; sheet.textAlign = 'left'
     // A justified line is as wide as its block because of the spaces between its words.
-    const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = cell.measureText(words)
+    const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = sheet.measureText(words)
     const gap = `${s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given}px`
-    cell.wordSpacing = gap
-    const m = cell.measureText(words), up = m.fontBoundingBoxAscent, tall = up + m.fontBoundingBoxDescent
-    cell.wordSpacing = '0px'
+    sheet.wordSpacing = gap
+    const m = sheet.measureText(words), up = m.fontBoundingBoxAscent, tall = up + m.fontBoundingBoxDescent
+    sheet.wordSpacing = '0px'
     // The page sets some lines narrower or wider than a canvas does. The longer side of the box tells by how much.
     const fit = lying ? (w - Math.abs(c) * tall) / (Math.abs(a) * m.width) : (h - Math.abs(d) * tall) / (Math.abs(b) * m.width)
     const off = lying ? Math.abs(b) * m.width * fit + Math.abs(d) * tall - h : Math.abs(a) * m.width * fit + Math.abs(c) * tall - w
@@ -85,7 +103,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys)
     return {
       ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) },
-      setting: { words, font, spacing, gap, direction, place: [lead[0], lead[1], c, d, x, y] },
+      setting: { sheet, words, font, spacing, gap, direction, place: [lead[0], lead[1], c, d, x, y] },
     }
   }
 

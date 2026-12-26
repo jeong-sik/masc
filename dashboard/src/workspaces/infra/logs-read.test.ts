@@ -38,6 +38,14 @@ describe('readLogsSnapshot', () => {
     expect(logsReadVariables(urls[0]!)).toEqual({ limit: 200, installation: 'browser-ego' })
   })
 
+  it.each(['{}', '{"installation_id":"two"}', 'null'])('rejects a mixed installation response with %s', async detailsJson => {
+    const { fetchImpl } = graphqlAnswer({ data: logsReadData([
+      { detailsJson: '{"installation_id":"one"}' }, { detailsJson },
+    ]) })
+    const res = await readLogsSnapshot({ limit: 200, installation: 'one' }, { fetchImpl })
+    expect(res).toMatchObject({ ok: false, error: { kind: 'decode' } })
+  })
+
   it('turns a row into a timeline entry with its sequence, clock, keeper and parsed details', async () => {
     const { fetchImpl } = graphqlAnswer({
       data: logsReadData([

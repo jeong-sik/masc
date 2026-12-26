@@ -169,6 +169,9 @@ export async function readLogsSnapshot(
   for (const row of res.value.dashboardLogs.entries) {
     const entry = timelineEntryOf(row, detailsOfText(row.detailsJson))
     if (!entry.ok) return entry
+    if (request.installation !== undefined && entry.value.details.installation_id !== request.installation) {
+      return err(decodeFailed('요청한 설치의 로그인지 확인할 수 없습니다.'))
+    }
     rows.push(entry.value)
   }
   return ok(rows)

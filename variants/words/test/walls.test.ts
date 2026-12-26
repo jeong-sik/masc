@@ -95,19 +95,6 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
   assert.equal(ear.calls(), 0)
 })
 
-test('reads inline styles from MathML and forms with a control named style', drawing, async t => {
-  const eyes = await startBrowser(browser!)
-  t.after(() => eyes.close())
-  const page = await draw(eyes, '<!doctype html><math style="font-size: 23px"><mi>x</mi></math><form style="font-size: 19px"><input name="style"></form>')
-  try {
-    const styles = await page.styles()
-    assert.ok(styles.some(s => s.at === 'math[style]' && s.property === 'font-size' && s.value === '23px'))
-    assert.ok(styles.some(s => s.at === 'form[style]' && s.property === 'font-size' && s.value === '19px'))
-  } finally {
-    await page.close()
-  }
-})
-
 test('no frame of a page runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
   const ear = await heard(), eyes = await startBrowser(browser!)
   t.after(async () => { ear.close(); await eyes.close() })

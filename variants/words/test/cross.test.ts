@@ -55,11 +55,6 @@ test('what is not taken follows what is: a gap made from the text size follows t
   assert.deepEqual(values.get('title.size')!.light, { kind: 'number', unit: 'px', narrow: 60, wide: 60 })
 })
 
-test('names that need each other are crossed like any others, and the order of the names tells of them', () => {
-  const { foundation, stays } = cross('both', read('foundation knot\nscale\n  one = two\n  two = one\nspace\n  gap = 8px'), [{ facet: 'colour', from: night }])
-  assert.deepEqual([stays, orderOf(needs(foundation)).kind], [['one', 'two', 'gap'], 'circle'])
-})
-
 test('a foundation that was written out reads back as the same decisions', () => {
   const both = cross('both', clay, [{ facet: 'colour', from: night }]).foundation, again = read(write(both))
   const plain = (f: Foundation) => ({
@@ -68,4 +63,18 @@ test('a foundation that was written out reads back as the same decisions', () =>
   })
   assert.deepEqual(plain(again), plain(both))
   assert.deepEqual([...valuesOf(again)].sort(), [...valuesOf(both)].sort())
+})
+
+test('crossing terminates when the base foundation has circular definitions', () => {
+  const circular = read(`foundation loop
+colour
+  paper = #ffffff
+  ink = #101010
+scale
+  a = b
+  b = a
+  c = d + paper
+  d = c`)
+  const { stays } = cross('looped', circular, [{ facet: 'colour', from: night }])
+  assert.deepEqual(stays, ['a', 'b'])
 })

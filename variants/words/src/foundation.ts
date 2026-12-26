@@ -20,7 +20,6 @@
 // that is, and whether a name is missing or the names run in a circle, the
 // add-on decides with its proven code, and `order` on the command line.
 import { type Expression, namesIn, readValue, Refusal, refuse, tokens, type Unit } from './expression.ts'
-import { fits, type Share, written } from './share.ts'
 
 /**
  * The parts that a design can take from another one. The sizes of words are
@@ -51,9 +50,6 @@ const MEASURES = {
   smallest: 0, line: 0, lead: 0, edges: 0, boxes: 0, nest: 0, motion: 0, screens: 0,
 } as const satisfies Record<string, number>
 export type Measure = keyof typeof MEASURES
-
-/** What a measure is told in. The others are plain numbers. */
-const TOLD_IN: Partial<Record<Measure, Unit>> = { area: '%', smallest: 'px', radius: 'px', motion: 'ms' }
 
 /** What a line that begins with "keep" promises. */
 export interface Keep {
@@ -102,8 +98,6 @@ export interface Problem { readonly line: number; readonly why: string }
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problems: readonly Problem[] }
 
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
-/** A name as CSS can have it, without its dots. */
-export const dashed = (name: string): string => name.replaceAll('.', '-')
 /** The one name that belongs to no facet: the screens that ranges run between. */
 export const SCREEN = 'screen'
 export const isFacet = (word: string): word is Facet => FACETS.some(f => f === word)
@@ -125,9 +119,6 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
   return { name, facet: name === SCREEN ? undefined : facet, line, value: readValue(light), dark: dark === undefined ? undefined : readValue(dark.slice('dark:'.length)), because, text }
 }
 
-/** A bound as it is compared. A share of the picture is written in percent. */
-export const boundOf = (measure: Measure, value: number): Share => { const [parts, whole] = written(value); return [parts, measure === 'area' ? whole * 100 : whole] }
-
 const PROMISE = /^([a-z]+)\s*(?:\(([^)]*)\))?\s*(<=|>=|=|in)\s*(.+)$/
 
 function promise(rest: string, line: number): Keep {
@@ -142,20 +133,18 @@ function promise(rest: string, line: number): Keep {
     const [token, extra] = tokens(part)
     return token?.kind === 'number' && !extra ? token : refuse('the bound of a promise is a number')
   })
-  const [low, high] = parts, unit = TOLD_IN[measure] ?? ''
+  const [low, high] = parts
   if (!low || parts.length > 2) return refuse('the bound is one number, or two as in "30..42"')
   if (measure === 'area' && parts.some(part => part.unit !== '%')) return refuse('write a share of the picture in %, as in 4%')
-  if (parts.some(part => part.unit !== '' && part.unit !== unit)) return refuse(unit ? `${measure} is told in ${unit}` : `${measure} is a number without a unit`)
-  if (parts.some(part => !fits(boundOf(measure, part.value)))) return refuse('the bound has more digits than can be compared; seven are enough')
   if (relation === 'in') {
     if (!high) return refuse('after "in" come two numbers, as in "30..42"')
-    if (high.value < low.value) return refuse('the lower bound comes first, as in "30..42"')
-    return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit, because, text }
+    if (high.unit !== low.unit && low.unit !== '') return refuse('the two bounds have different units')
+    return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit: high.unit, because, text }
   }
   if (high) return refuse('use "in" for two bounds')
   const comparison = COMPARISONS.find(c => c === relation)!
   return {
-    line, measure, of, comparison, unit, because, text,
+    line, measure, of, comparison, unit: low.unit, because, text,
     low: comparison === '<=' ? -Infinity : low.value,
     high: comparison === '>=' ? Infinity : low.value,
   }
@@ -182,11 +171,14 @@ export function readRow(text: string, line: number, facet: Facet | undefined): R
   return { line, key: at < 0 || !NAME.test(key) ? text : key, sort: made ? sortOf(made) : facet ?? 'top', text, made, wrong }
 }
 
-/** The lines of a text that say something, each with its number. Blank ones and comments do not. */
-export function* linesIn(source: string): Generator<{ readonly text: string; readonly line: number }> {
+/** The rows of a text, each with the line that it stands on. Headings and comments are not rows. */
+function* rowsIn(source: string, headed?: (text: string, line: number) => boolean): Generator<Row> {
+  let facet: Facet | undefined
   for (const [index, raw] of source.split(/\r?\n/).entries()) {
     const text = raw.trim().replace(/\s+/g, ' ')
-    if (text && !text.startsWith('//')) yield { text, line: index + 1 }
+    if (!text || text.startsWith('//') || headed?.(text, index + 1)) continue
+    if (isFacet(text)) facet = text
+    else yield readRow(text, index + 1, facet)
   }
 }
 
@@ -194,19 +186,26 @@ export interface Rows { readonly name: string; readonly about: string | undefine
 
 /** Reads the whole text, line by line. Undefined when it does not begin as a foundation does. */
 export function readRows(source: string): Rows | undefined {
-  const [begin, ...lines] = linesIn(source), [, name, about] = /^foundation\s+(\S+)(?:\s+"([^"]*)")?$/.exec(begin?.text ?? '') ?? []
-  if (name === undefined || !NAME.test(name)) return undefined
-  const rows: Row[] = [], first = new Map<string, Row>()
-  let facet: Facet | undefined
-  for (const { text, line } of lines) {
-    // A heading is no row.
-    if (isFacet(text)) facet = text
-    else rows.push(readRow(text, line, facet))
-  }
+  let name: string | undefined, about: string | undefined
+  const rows = [...rowsIn(source, text => {
+    const head = /^foundation\s+(\S+)(?:\s+"([^"]*)")?$/.exec(text)
+    if (!head || name !== undefined || !NAME.test(head[1]!)) return false
+    name = head[1]; about = head[2]
+    return true
+  })]
+  if (name === undefined) return undefined
+  const first = new Map<string, number>()
+  const cssFirst = new Map<string, { readonly name: string; readonly line: number }>()
   return { name, about, rows: rows.map(row => {
-    const said = NAME.test(row.key) ? dashed(row.key) : row.key, earlier = first.get(said)
-    if (earlier && !row.wrong) return { ...row, made: undefined, wrong: earlier.key === row.key ? `${row.key} is already decided on line ${earlier.line}` : `in CSS ${row.key} is the same name as ${earlier.key} on line ${earlier.line}` }
-    first.set(said, row)
+    const earlier = first.get(row.key)
+    if (earlier !== undefined && !row.wrong) return { ...row, made: undefined, wrong: `${row.key} is already decided on line ${earlier}` }
+    first.set(row.key, row.line)
+    if (row.made && !isPromise(row.made)) {
+      const css = row.key.replaceAll('.', '-')
+      const same = cssFirst.get(css)
+      if (same !== undefined) return { ...row, made: undefined, wrong: `${row.key} shares the CSS name --${css} with ${same.name} on line ${same.line}` }
+      cssFirst.set(css, { name: row.key, line: row.line })
+    }
     return row
   }) }
 }

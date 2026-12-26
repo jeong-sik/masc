@@ -5,7 +5,6 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import { clearTimeout, setTimeout } from 'node:timers'
 
 type Json = Record<string, unknown>
 interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
@@ -52,7 +51,17 @@ const FLAGS = [
   '--disable-features=IsolateSandboxedIframes',
   // One picture of one drawing is the same on every run.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
+  // A box that scrolls is drawn as a layer of its own, and a picture that does
+  // not wait for all of them shows such a box without its words.
+  '--run-all-compositor-stages-before-draw',
 ]
+
+/**
+ * What the functions that read a page know as `document`. An image that is named
+ * "body" or "createRange" takes the place of those of its document for whoever
+ * asks the document itself.
+ */
+const DOCUMENT = `new Proxy(globalThis.document, { get(page, name) { const is = Reflect.get(Document.prototype, name, page); return typeof is === 'function' ? is.bind(page) : is } })`
 
 /** The folder of a browser names the program that started it. */
 const PROFILE = /^design-eyes-(\d+)-/
@@ -66,6 +75,7 @@ export async function clearProfiles(): Promise<void> {
   const here = tmpdir()
   for (const name of await readdir(here)) {
     const owner = Number(PROFILE.exec(name)?.[1])
+    // One that cannot be taken away, such as that of another user, stays.
     if (owner && !runs(owner)) await rm(join(here, name), { recursive: true, force: true, ...TRIES }).catch(() => undefined)
   }
 }
@@ -75,14 +85,14 @@ const runs = (program: number): boolean => {
   catch (problem) { return problem instanceof Error && 'code' in problem && problem.code === 'EPERM' }
 }
 
-/** Starts a browser. `ending` stops it, also while it is still starting. `timeoutMs` bounds initial Browser.getVersion. */
-export async function startBrowser(program: string, ending?: AbortSignal, timeoutMs?: number): Promise<Browser> {
-  if (ending?.aborted) throw new BrowserGone('the browser was stopped before it started')
+/** Starts a browser. `ending` stops it, also while it is still starting. */
+export async function startBrowser(program: string, ending?: AbortSignal): Promise<Browser> {
   const profile = await mkdtemp(join(tmpdir(), `design-eyes-${process.pid}-`))
   const child: ChildProcess = spawn(program, [...FLAGS, `--user-data-dir=${profile}`, 'about:blank'],
     // It draws what others wrote, so it gets nothing of what this program was given: no variable, and no home but its own folder.
     { env: { HOME: profile, TMPDIR: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], killSignal: 'SIGKILL', ...(ending ? { signal: ending } : {}) })
-  const write = child.stdio[3] as Writable, read = child.stdio[4] as Readable
+  // Where this program may open no more files there is no child and no pipe to it, and the error comes a moment later.
+  const pipes = child.stdio as ChildProcess['stdio'] | undefined, write = pipes?.[3] as Writable | undefined, read = pipes?.[4] as Readable | undefined
   const waiting = new Map<number, Waiting>(), listeners = new Map<string, Set<(m: Message) => void>>()
   let next = 0, alive = true
   let left: () => void
@@ -100,12 +110,12 @@ export async function startBrowser(program: string, ending?: AbortSignal, timeou
     left()
   }
   // A program that never ran has no exit. One that was told to end has both.
-  child.on('error', problem => { if (child.pid === undefined) end(problem.message) })
+  child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
   child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
-  write.on('error', () => undefined)
+  write?.on('error', () => undefined)
 
   const parts: Buffer[] = []
-  read.on('data', (chunk: Buffer) => {
+  read?.on('data', (chunk: Buffer) => {
     let from = 0
     for (let at = chunk.indexOf(0); at >= 0; at = chunk.indexOf(0, from)) {
       parts.push(chunk.subarray(from, at))
@@ -126,7 +136,7 @@ export async function startBrowser(program: string, ending?: AbortSignal, timeou
     if (!alive) { reject(new BrowserGone(`${method}: the browser is not running`)); return }
     const id = ++next
     waiting.set(id, { method, sessionId, resolve, reject })
-    write.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`)
+    write?.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`)
   })
 
   const listen = (sessionId: string, method: string, heard: (m: Message) => void) => {
@@ -135,16 +145,17 @@ export async function startBrowser(program: string, ending?: AbortSignal, timeou
     return () => { set.delete(heard); if (!set.size) listeners.delete(key) }
   }
 
-  let timedOut = false
-  const timer = timeoutMs === undefined ? undefined : setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, timeoutMs)
-  timer?.unref()
-  const { product } = await send('Browser.getVersion', {})
-    .finally(() => { clearTimeout(timer) })
-    .catch(async (problem: unknown) => {
-      if (alive) { child.kill('SIGKILL'); await gone }
-      await cleared
-      throw timedOut ? new BrowserGone(`Browser.getVersion: did not answer within ${timeoutMs! / 1000} s`) : problem
-    })
+  const close = async () => {
+    // The profile is disposable. A busy browser can take minutes to exit on its own.
+    if (alive) child.kill('SIGKILL')
+    await gone
+    await cleared
+  }
+  const { product } = await send('Browser.getVersion', {}).catch(async (problem: unknown) => {
+    // A browser can refuse a command and keep running. Nobody else has its handle yet.
+    await close()
+    throw problem
+  })
   return {
     product: String(product),
     gone,
@@ -165,7 +176,7 @@ export async function startBrowser(program: string, ending?: AbortSignal, timeou
         async run(work, ...input) {
           // What it finds comes back as text: the browser refuses to send an object that holds very many others.
           const { result, exceptionDetails } = await call('Runtime.evaluate',
-            { expression: `(async () => { ${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
+            { expression: `(async () => { const document = ${DOCUMENT}\n${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
             { result?: { value?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return (result?.value === undefined ? undefined : JSON.parse(result.value)) as never
@@ -191,12 +202,6 @@ export async function startBrowser(program: string, ending?: AbortSignal, timeou
       const { processInfo } = await send('SystemInfo.getProcessInfo', {}) as { processInfo: { id: number }[] }
       return processInfo.map(p => p.id)
     },
-    async close() {
-      // Its profile is thrown away, so it has nothing to save. Asked to end by
-      // itself on a machine with 500 programs waiting, it had not after 27 minutes.
-      child.kill('SIGKILL')
-      await gone
-      await cleared
-    },
+    close,
   }
 }

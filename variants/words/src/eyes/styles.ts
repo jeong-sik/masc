@@ -2,15 +2,7 @@
 // the foundation could stand. Runs inside the page and holds all it uses.
 
 export type Sort = 'colour' | 'size' | 'face' | 'time'
-export interface Written {
-  readonly sort: Sort
-  readonly value: string
-  /** What a size comes to, when it stands alone and does not hang on where it is used, as em does. */
-  readonly pixels?: number
-  readonly property: string
-  readonly at: string
-  readonly times: number
-}
+export interface Written { readonly sort: Sort; readonly value: string; readonly property: string; readonly at: string; readonly times: number }
 
 export function readStyles(): Written[] {
   const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab|color)\([^()]*\)/gi
@@ -19,9 +11,7 @@ export function readStyles(): Written[] {
   const word = /\b[a-z]{3,20}\b/gi
   const plain = new Set(['transparent', 'currentcolor', 'inherit', 'initial', 'unset', 'revert', 'none', 'solid', 'dashed', 'dotted', 'double', 'inset', 'auto', 'url', 'var', 'calc', 'linear', 'radial', 'conic', 'gradient', 'deg', 'repeat', 'center', 'top', 'left', 'right', 'bottom', 'cover', 'contain', 'to', 'at', 'in', 'from'])
   const isColour = new Map<string, boolean>()
-  // Black and white in a mixture only say where another colour is moved to.
-  const ends = (mixture: string) => mixture.replace(/\b(?:black|white)\b/gi, ' ')
-  const named = (text: string) => (text.replace(/url\([^)]*\)|var\([^)]*\)|"[^"]*"/g, ' ').replace(/\bcolor-mix\([^()]*\)/gi, ends).match(word) ?? []).filter(w => {
+  const named = (text: string) => (text.replace(/url\([^)]*\)|var\([^)]*\)|"[^"]*"/g, ' ').match(word) ?? []).filter(w => {
     const l = w.toLowerCase()
     if (plain.has(l)) return false
     let is = isColour.get(l)
@@ -29,14 +19,11 @@ export function readStyles(): Written[] {
     return is
   })
 
-  const root = parseFloat(getComputedStyle(document.documentElement).fontSize)
-  const inPixels = (size: string) => { const m = /^(\d*\.?\d+)(px|rem)$/.exec(size); return m ? { pixels: Number(m[1]) * (m[2] === 'rem' ? root : 1) } : {} }
-
-  const found = new Map<string, { sort: Sort; value: string; pixels?: number; property: string; at: string; times: number }>()
+  const found = new Map<string, { sort: Sort; value: string; property: string; at: string; times: number }>()
   const add = (sort: Sort, value: string, property: string, at: string) => {
     const key = `${sort} ${value}`, seen = found.get(key)
     if (seen) seen.times++
-    else found.set(key, { sort, value, ...(sort === 'size' ? inPixels(value) : {}), property, at, times: 1 })
+    else found.set(key, { sort, value, property, at, times: 1 })
   }
   const outside = (value: string) => value.replace(/var\((?:[^()]|\([^()]*\))*\)/g, '')
   const read = (style: CSSStyleDeclaration, at: string) => {
@@ -61,12 +48,7 @@ export function readStyles(): Written[] {
     if (sheet.href || (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-from'))) continue
     walk(sheet.cssRules)
   }
-  // A field of a form can be named "style", and hides that of the form from whoever asks the form.
-  for (const e of document.body.querySelectorAll('[style]')) {
-    if (!('style' in e)) continue
-    const style = e instanceof HTMLFormElement ? Reflect.get(HTMLElement.prototype, 'style', e) : e.style as CSSStyleDeclaration
-    read(style, `${e.tagName.toLowerCase()}[style]`)
-  }
+  for (const e of document.body.querySelectorAll<HTMLElement | SVGElement>('[style]')) read(e.style, `${e.tagName.toLowerCase()}[style]`)
   for (const e of document.body.querySelectorAll('svg [fill], svg [stroke], svg [stop-color], svg[fill], svg[stroke]')) {
     for (const name of ['fill', 'stroke', 'stop-color']) {
       const value = e.getAttribute(name)

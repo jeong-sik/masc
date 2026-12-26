@@ -34,4 +34,5 @@
  (name test_browser_ego_raw_type)
  (modules test_browser_ego_raw_type)
  (libraries masc alcotest yojson unix str)
- (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs ../assets/browser/ego-page-events.js))
+ (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs
+       ../assets/browser/ego-page-events.js ../assets/browser/ego-type-window.js))

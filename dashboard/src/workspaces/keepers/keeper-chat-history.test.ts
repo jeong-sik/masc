@@ -219,20 +219,35 @@ describe('rows that came while the chat was open', () => {
     await waitFor(() => expect(words()).toEqual(lines(21, 190)))
   })
 
-  it('are left out together while a part of them cannot be read, and shown once it is', async () => {
+  it('wait together while the server is busy, and are shown once it answers', async () => {
     storeLines(1, 60)
     open()
     await waitFor(() => expect(words()).toEqual(lines(21, 60)))
     storeLines(61, 160)
-    readBefore = busy
+    readBefore = () => Response.json({ error: 'the server is busy' }, { status: 503 })
     await readAgain()
-    await screen.findByText('the store is busy', { exact: false })
+    await screen.findByText('the server is busy', { exact: false })
     expect(words()).toEqual(lines(21, 60))
 
     readBefore = pageOf
     fireEvent.click(screen.getByRole('button', { name: '대화 기록 다시 읽기' }))
     await waitFor(() => expect(words()).toEqual(lines(21, 160)))
-    expect(screen.queryByText('the store is busy', { exact: false })).toBeNull()
+    expect(screen.queryByText('the server is busy', { exact: false })).toBeNull()
+  })
+
+  it('go on from the newest ones when one of the others is broken', async () => {
+    storeLines(1, 60)
+    open()
+    await waitFor(() => expect(words()).toEqual(lines(21, 60)))
+    storeLines(61, 160)
+    // The server refuses the page of a broken row at every read.
+    readBefore = () => Response.json({ error: 'Unreadable conversation row at byte 4096' }, { status: 500 })
+    await readAgain()
+    await waitFor(() => expect(words()).toEqual(lines(121, 160)))
+
+    storeLines(161, 170)
+    await readAgain()
+    await waitFor(() => expect(words()).toEqual(lines(121, 170)))
   })
 
   it('take the place of the old ones when they are too many to read, and lead back in order', async () => {

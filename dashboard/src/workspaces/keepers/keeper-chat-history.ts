@@ -23,6 +23,8 @@ const MAX_RENDER_WINDOW = 1000
 const MISSED_PAGE_ROWS = 400
 /** These pages hold more rows than the chat draws. */
 const MAX_MISSED_PAGES = 3
+/** The server answers so when a row of the page is broken, and it will at every read. */
+const BROKEN_PAGE = 500
 
 /** A page that could not be read: the newest one, or the one before the loaded rows. */
 export interface ChatReadProblem {
@@ -181,14 +183,17 @@ export function useChatHistory(keeperName: string, host: {
     for (let pages = 0; isApart && oldest.nextCursor !== null && pages < MAX_MISSED_PAGES; pages += 1) {
       const older = await readPage(MISSED_PAGE_ROWS, oldest.nextCursor)
       if (isMoot()) return NOT_READ
-      if (!older.ok) return notRead(older.error)
+      if (!older.ok) {
+        if (older.error.status === BROKEN_PAGE) break
+        return notRead(older.error)
+      }
       oldest = older.value
       const shownFrom = firstShownIndex(oldest.messages, drawn(keeperName))
       isApart = shownFrom < 0
       missed = [...oldest.messages.slice(Math.max(0, shownFrom)), ...missed]
     }
     if (isApart && oldest.nextCursor !== null) {
-      // Too many rows came to read them all, so the chat begins again at the newest page.
+      // Too many rows came to read them all, or one is broken, so the chat begins again at the newest page.
       startOver()
       missed = NOT_READ
     }

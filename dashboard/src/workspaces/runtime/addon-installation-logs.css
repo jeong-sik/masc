@@ -19,10 +19,17 @@
   max-height: min(50vh, 26rem);
   overflow-y: auto;
   overflow-wrap: anywhere;
-  list-style: none;
   font-size: var(--fs-12);
   line-height: 1.5;
 }
+.la-log-run > summary {
+  cursor: pointer;
+  padding: var(--sp-2) 0;
+  color: var(--fg-2);
+  border-top: 1px solid var(--line-1);
+}
+.la-log-run[open] > summary { color: var(--info-fg); }
+.la-log-run > ol { margin: 0; padding: 0; list-style: none; }
 .la-log-rows li {
   padding: var(--sp-2) 0;
   border-top: 1px solid var(--line-1);

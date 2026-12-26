@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
@@ -86,6 +86,42 @@ describe('AddonInstallationLogs', () => {
     expect(queryByText(action.message)).toBeNull()
     filter('전체')
     expect(queryByText(action.message)).not.toBeNull()
+    expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a replacement, its predecessor and installation events apart in a single read', async () => {
+    const event = (seq: number, instance: string | null, message: string) => ({
+      ...row(seq, seq === 3 ? 'WARN' : 'INFO', message),
+      details: { installation_id: 'radio', instance_id: instance },
+    })
+    readLogsSnapshot.mockResolvedValue(snapshot([
+      event(6, 'older', 'current'), event(5, null, 'configuration edited'),
+      event(4, 'current', 'start'), event(3, 'other', 'stopped'),
+      event(2, 'older', 'before restart'), event(1, 'current', 'created'),
+    ]))
+    const card = (id: string) => html`<${AddonInstallationLogs} installationId="radio" selectedInstanceId=${id} />`
+    const view = render(card('current'))
+    await setOpen(view.container, true)
+    const sections = () => Array.from(view.getByTestId('addon-installation-logs-rows')
+      .querySelectorAll<HTMLDetailsElement>('details'))
+    const groups = () => sections().map(section => [
+      section.dataset.instanceId, section.open, within(section).queryAllByRole('listitem', { hidden: true })
+        .map(li => li.querySelector('bdi')?.textContent),
+    ])
+    expect(groups()).toEqual([
+      ['current', true, ['start', 'created']], ['older', false, ['current', 'before restart']],
+      [undefined, true, ['configuration edited']], ['other', false, ['stopped']],
+    ])
+    await act(async () => {
+      sections()[1]!.open = true
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(sections()[1]!.open).toBe(true)
+    view.rerender(card('next'))
+    expect(groups()[0]).toEqual(['next', true, []])
+    expect(groups()[1]).toEqual(['older', false, ['current', 'before restart']])
+    fireEvent.click(view.getByRole('button', { name: '경고·오류' }))
+    expect(groups()).toEqual([['next', true, []], ['other', false, ['stopped']]])
     expect(readLogsSnapshot).toHaveBeenCalledTimes(1)
   })
 

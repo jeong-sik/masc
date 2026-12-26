@@ -136,11 +136,15 @@ export function gqlGateConnectorFromRest(raw: Record<string, unknown>): Record<s
       }
     : null
 
+  const selfChat: Record<string, unknown> = isRecord(raw.self_chat) ? raw.self_chat : {}
   const imessage = typeof raw.poll_state === 'string' && typeof raw.reply_mode === 'string'
     ? {
         pollState: mapEnumUpper(raw.poll_state, 'NOT_STARTED'),
         replyMode: mapEnumUpper(raw.reply_mode, 'SELF_CHAT'),
-        selfChatGuid: String(raw.self_chat_guid ?? ''),
+        selfChat: {
+          state: mapEnumUpper(selfChat.state, 'NOT_LOOKED_UP'),
+          reason: asNonEmptyString(selfChat.reason),
+        },
         cursorRowid: typeof raw.cursor_rowid === 'number' ? raw.cursor_rowid : 0,
         chatDbReadable: raw.chat_db_readable === true,
       }

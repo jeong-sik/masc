@@ -141,6 +141,12 @@ type imessage_reply_mode =
   | Imessage_self_chat
   | Imessage_source_chat
 
+type imessage_self_chat =
+  | Self_chat_not_looked_up
+  | Self_chat_known
+  | Self_chat_absent
+  | Self_chat_unreadable of string
+
 type imessage_config = {
   reply_mode : string;
   poll_interval_sec : Env_config_imessage.Poll_interval.t option;
@@ -153,7 +159,7 @@ type imessage_config = {
 type imessage_status = {
   poll_state : imessage_poll_state;
   reply_mode : imessage_reply_mode;
-  self_chat_guid : string;
+  self_chat : imessage_self_chat;
   cursor_rowid : int;
   chat_db_readable : bool;
 }
@@ -377,6 +383,13 @@ let imessage_reply_mode_label = function
   | Imessage_self_chat -> "self-chat"
   | Imessage_source_chat -> "source-chat"
 
+let imessage_self_chat_json = function
+  | Self_chat_not_looked_up -> `Assoc [ "state", `String "not_looked_up" ]
+  | Self_chat_known -> `Assoc [ "state", `String "known" ]
+  | Self_chat_absent -> `Assoc [ "state", `String "absent" ]
+  | Self_chat_unreadable reason ->
+    `Assoc [ "state", `String "unreadable"; "reason", `String reason ]
+
 let imessage_config_json (cfg : imessage_config) =
   `Assoc
     [ "reply_mode", `String cfg.reply_mode
@@ -390,7 +403,7 @@ let imessage_config_json (cfg : imessage_config) =
 let imessage_status_fields (im : imessage_status) =
   [ "poll_state", `String (imessage_poll_state_label im.poll_state)
   ; "reply_mode", `String (imessage_reply_mode_label im.reply_mode)
-  ; "self_chat_guid", `String im.self_chat_guid
+  ; "self_chat", imessage_self_chat_json im.self_chat
   ; "cursor_rowid", `Int im.cursor_rowid
   ; "chat_db_readable", `Bool im.chat_db_readable
   ]

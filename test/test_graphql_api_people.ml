@@ -386,7 +386,7 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             { Channel_gate_connector.poll_state =
                 Channel_gate_connector.Imessage_polling
             ; reply_mode = Channel_gate_connector.Imessage_self_chat
-            ; self_chat_guid = "iMessage;-;***1234"
+            ; self_chat = Channel_gate_connector.Self_chat_unreadable "chat.db is busy"
             ; cursor_rowid = 42
             ; chat_db_readable = true
             }
@@ -445,7 +445,10 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
               slackApps { apps { keeperName phase connected workspaceId } }
             }
             imessageConfig { replyMode pollIntervalSec selfChatGuidConfigured }
-            imessage { pollState replyMode cursorRowid chatDbReadable }
+            imessage {
+              pollState replyMode cursorRowid chatDbReadable
+              selfChat { state reason }
+            }
           }
         }|}
   in
@@ -492,6 +495,10 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     (imsg |> member "imessage" |> member "chatDbReadable" |> to_bool);
   Alcotest.(check int) "imessage cursorRowid" 42
     (imsg |> member "imessage" |> member "cursorRowid" |> to_int);
+  let self_chat = imsg |> member "imessage" |> member "selfChat" in
+  Alcotest.(check (pair string string)) "a failed look for the self chat has its reason"
+    ("UNREADABLE", "chat.db is busy")
+    (self_chat |> member "state" |> to_string, self_chat |> member "reason" |> to_string);
   Alcotest.(check string) "polling configuration failure is distinguishable from off" "INVALID"
     (imsg |> member "configState" |> member "state" |> to_string);
   Alcotest.(check string) "polling configuration reason" "invalid polling settings"

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<e8b50cfa9ec255b2535f458ad60d261d>>
- * @relayHash e249c91039a9ae02ad283b15943f7b21
+ * @generated SignedSource<<88834baecac4324831c364d78e197c78>>
+ * @relayHash 9b679841d5cce6a6610d9fe5c0c04923
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 70640a9c8088e8ef98540719a6edc7531aaaaa4a2b305e0f1d44e8afd5b2cbdd
+// @relayRequestID 94fb0e07fd793fc222a80607373b992ba59d9c75aaa01bf73d83bd137826bde2
 
 import { ConcreteRequest } from 'relay-runtime';
 export type GateConnectorBindingShape = "CHANNEL_ONLY" | "STANCED_TARGETS" | "%future added value";
@@ -19,6 +19,7 @@ export type GateConnectorDirectoryPhase = "COMPLETE" | "NOT_STARTED" | "PARTIAL"
 export type GateConnectorGatewayState = "AWAITING_HELLO" | "CONNECTED" | "DISCONNECTED" | "FAILED" | "IDENTIFYING" | "RECONNECT_PENDING" | "RESUMING" | "%future added value";
 export type GateConnectorImessagePollState = "DEGRADED" | "NOT_STARTED" | "POLLING" | "%future added value";
 export type GateConnectorImessageReplyMode = "SELF_CHAT" | "SOURCE_CHAT" | "%future added value";
+export type GateConnectorImessageSelfChatState = "ABSENT" | "KNOWN" | "NOT_LOOKED_UP" | "UNREADABLE" | "%future added value";
 export type GateConnectorSlackAppPhase = "CLOSED" | "OPEN" | "REFUSED" | "VERIFYING" | "%future added value";
 export type GateConnectorTargetKind = "CHANNEL" | "SERVER" | "%future added value";
 export type GateConnectorUnmentioned = "IGNORE" | "PASSIVE" | "WAKE" | "%future added value";
@@ -92,7 +93,10 @@ export type GateConnectorsReadQuery$data = {
       readonly cursorRowid: number;
       readonly pollState: GateConnectorImessagePollState;
       readonly replyMode: GateConnectorImessageReplyMode;
-      readonly selfChatGuid: string;
+      readonly selfChat: {
+        readonly reason: string | null | undefined;
+        readonly state: GateConnectorImessageSelfChatState;
+      };
     } | null | undefined;
     readonly imessageConfig: {
       readonly chatDbPath: string;
@@ -131,46 +135,43 @@ v2 = {
   "name": "reason",
   "storageKey": null
 },
-v3 = {
+v3 = [
+  (v1/*:: as any*/),
+  (v2/*:: as any*/)
+],
+v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "error",
   "storageKey": null
 },
-v4 = {
+v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "botTokenPresent",
   "storageKey": null
 },
-v5 = {
+v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "keeperName",
   "storageKey": null
 },
-v6 = {
+v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "phase",
   "storageKey": null
 },
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "replyMode",
-  "storageKey": null
-},
 v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "selfChatGuid",
+  "name": "replyMode",
   "storageKey": null
 },
 v9 = [
@@ -218,14 +219,11 @@ v9 = [
         "kind": "LinkedField",
         "name": "configState",
         "plural": false,
-        "selections": [
-          (v1/*:: as any*/),
-          (v2/*:: as any*/)
-        ],
+        "selections": (v3/*:: as any*/),
         "storageKey": null
       },
-      (v3/*:: as any*/),
       (v4/*:: as any*/),
+      (v5/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -280,7 +278,7 @@ v9 = [
                     "name": "id",
                     "storageKey": null
                   },
-                  (v5/*:: as any*/),
+                  (v6/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -334,7 +332,7 @@ v9 = [
         "selections": [
           (v0/*:: as any*/),
           (v1/*:: as any*/),
-          (v4/*:: as any*/),
+          (v5/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -350,7 +348,7 @@ v9 = [
             "name": "directory",
             "plural": false,
             "selections": [
-              (v6/*:: as any*/),
+              (v7/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -405,8 +403,8 @@ v9 = [
                 "name": "apps",
                 "plural": true,
                 "selections": [
-                  (v5/*:: as any*/),
                   (v6/*:: as any*/),
+                  (v7/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -449,7 +447,7 @@ v9 = [
                     "name": "workspaceName",
                     "storageKey": null
                   },
-                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -488,7 +486,7 @@ v9 = [
         "name": "imessageConfig",
         "plural": false,
         "selections": [
-          (v7/*:: as any*/),
+          (v8/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -503,7 +501,13 @@ v9 = [
             "name": "chatDbPath",
             "storageKey": null
           },
-          (v8/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "selfChatGuid",
+            "storageKey": null
+          },
           {
             "alias": null,
             "args": null,
@@ -536,8 +540,17 @@ v9 = [
             "name": "pollState",
             "storageKey": null
           },
-          (v7/*:: as any*/),
           (v8/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "GateConnectorImessageSelfChat",
+            "kind": "LinkedField",
+            "name": "selfChat",
+            "plural": false,
+            "selections": (v3/*:: as any*/),
+            "storageKey": null
+          },
           {
             "alias": null,
             "args": null,
@@ -577,16 +590,16 @@ return {
     "selections": (v9/*:: as any*/)
   },
   "params": {
-    "cacheID": "e249c91039a9ae02ad283b15943f7b21",
-    "id": "70640a9c8088e8ef98540719a6edc7531aaaaa4a2b305e0f1d44e8afd5b2cbdd",
+    "cacheID": "9b679841d5cce6a6610d9fe5c0c04923",
+    "id": "94fb0e07fd793fc222a80607373b992ba59d9c75aaa01bf73d83bd137826bde2",
     "metadata": {},
     "name": "GateConnectorsReadQuery",
     "operationKind": "query",
-    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      triggerPolicy\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          grantedScopes\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
+    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      triggerPolicy\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          botName\n          workspaceId\n          workspaceName\n          error\n          grantedScopes\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChat {\n        state\n        reason\n      }\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a3c9e565367a2b5b2f86b01fd73843e1";
+(node as any).hash = "7dda7cdcdac48d5917d064c38239eefc";
 
 export default node;

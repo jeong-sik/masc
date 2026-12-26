@@ -17,6 +17,7 @@ import type {
   GateConnectorGatewayState,
   GateConnectorImessagePollState,
   GateConnectorImessageReplyMode,
+  GateConnectorImessageSelfChatState,
   GateConnectorSlackAppPhase,
   GateConnectorTargetKind,
   GateConnectorUnmentioned,
@@ -46,6 +47,7 @@ import type {
   GateConnectorRow,
   GateConnectorTarget,
   GatewayState,
+  IMessageSelfChat,
   IMessageStatus,
   ImessageConfig,
   ServerDirectory,
@@ -130,7 +132,10 @@ export const gateConnectorsReadQuery = graphql`
       imessage {
         pollState
         replyMode
-        selfChatGuid
+        selfChat {
+          state
+          reason
+        }
         cursorRowid
         chatDbReadable
       }
@@ -396,6 +401,31 @@ function mapImessageReplyMode(
   }
 }
 
+function mapImessageSelfChat(
+  selfChat: { readonly state: GateConnectorImessageSelfChatState; readonly reason: string | null | undefined },
+  connectorId: string,
+): Result<IMessageSelfChat, ApiError> {
+  switch (selfChat.state) {
+    case 'NOT_LOOKED_UP':
+      return ok({ state: 'not_looked_up' })
+    case 'KNOWN':
+      return ok({ state: 'known' })
+    case 'ABSENT':
+      return ok({ state: 'absent' })
+    case 'UNREADABLE': {
+      const reason = asNonEmptyString(selfChat.reason)
+      if (reason === null) {
+        return err(decodeFailed(`${connectorId}: GateConnectorImessageSelfChat UNREADABLE requires a reason`))
+      }
+      return ok({ state: 'unreadable', reason })
+    }
+    default: {
+      const unexpected: '%future added value' = selfChat.state
+      return err(decodeFailed(`${connectorId}: unknown GateConnectorImessageSelfChatState ${String(unexpected)}`))
+    }
+  }
+}
+
 type RelayConnectorPayload = GateConnectorsReadQuery$data['gateConnectors'][number]
 
 function decodeGateway(
@@ -642,12 +672,14 @@ export function decodeRelayGateConnectors(
       if (!poll_state.ok) return poll_state
       const reply_mode = mapImessageReplyMode(raw.imessage.replyMode, connector_id)
       if (!reply_mode.ok) return reply_mode
+      const self_chat = mapImessageSelfChat(raw.imessage.selfChat, connector_id)
+      if (!self_chat.ok) return self_chat
       const cursor_rowid = asNonNegativeInt(raw.imessage.cursorRowid, `${connector_id}.imessage.cursorRowid`)
       if (!cursor_rowid.ok) return cursor_rowid
       imessage = {
         poll_state: poll_state.value,
         reply_mode: reply_mode.value,
-        self_chat_guid: raw.imessage.selfChatGuid,
+        self_chat: self_chat.value,
         cursor_rowid: cursor_rowid.value,
         chat_db_readable: raw.imessage.chatDbReadable,
       }

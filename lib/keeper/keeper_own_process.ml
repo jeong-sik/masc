@@ -82,6 +82,8 @@ type _ command =
       ; expected_control_token : string option
       }
       -> (Keeper_turn_slot.pause_result * string) command
+  | Interrupt_current_turn : Keeper_registry_types.exact_turn_interrupt_result command
+  | Take_tool_results : (unit, string) result command
   | Wake_operation_drain : unit command
   | Apply_meta : Keeper_owner_reducer.meta_command -> [ `Kept | `Removed ] command
 
@@ -129,19 +131,31 @@ type host =
   ; end_all_but : keep:(string -> bool) -> unit
   }
 
-let host : host option Atomic.t = Atomic.make None
-let install_host installed = Atomic.set host (Some installed)
+type role =
+  | Every_keeper
+  | Server of host
+  | Process_of of string
+
+let role : role Atomic.t = Atomic.make Every_keeper
+let install_host host = Atomic.set role (Server host)
+let installed_host () =
+  match Atomic.get role with
+  | Server host -> Some host
+  | Every_keeper | Process_of _ -> None
+;;
+
+let run_only keeper_name = Atomic.set role (Process_of keeper_name)
 
 let runs_already ~base_path ~keeper_name =
-  match Atomic.get host with
-  | None -> false
-  | Some host -> host.is_running ~base_path ~keeper_name
+  match Atomic.get role with
+  | Every_keeper | Process_of _ -> false
+  | Server host -> host.is_running ~base_path ~keeper_name
 ;;
 
 let host_for ~keeper_name =
-  match Atomic.get host with
-  | None -> None
-  | Some host ->
+  match Atomic.get role with
+  | Every_keeper | Process_of _ -> None
+  | Server host ->
     (match place_of ~keeper_name with
      | In_a_process_of_its_own -> Some host
      | In_the_server (Official_client _ | Not_an_operators_keeper) -> None)
@@ -152,6 +166,15 @@ module Names = Map.Make (String)
 let running : t Names.t Atomic.t = Atomic.make Names.empty
 let key ~base_path ~keeper_name = Keeper_registry_types.registry_key ~base_path keeper_name
 let find ~base_path ~keeper_name = Names.find_opt (key ~base_path ~keeper_name) (Atomic.get running)
+
+let is_here ~base_path ~keeper_name =
+  match Atomic.get role with
+  | Every_keeper -> true
+  | Process_of own -> String.equal own keeper_name
+  | Server host ->
+    Option.is_none (find ~base_path ~keeper_name)
+    && not (host.is_running ~base_path ~keeper_name)
+;;
 
 let find_for_base_path ~base_path ~keeper_name =
   Names.find_opt

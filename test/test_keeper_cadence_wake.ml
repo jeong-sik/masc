@@ -33,14 +33,17 @@ let test_shorter_interval_wakes_only_sleepers () =
         ~base_path
         ~wake:Keeper_registry.Proactive_tick
         "in-turn";
+      let sleeping entry = (Keeper_registry.turns_here entry).cadence_sleeping in
+      let is_asleep entry = Atomic.get (sleeping entry) in
+      let fall_asleep entry = Atomic.set (sleeping entry) true in
       let asleep () =
-        ( Atomic.get first.cadence_sleeping
-        , Atomic.get second.cadence_sleeping
-        , Atomic.get in_turn.cadence_sleeping )
+        ( is_asleep first
+        , is_asleep second
+        , is_asleep in_turn )
       in
       let expect label expected ~previous_interval_s ~new_interval_s =
-        Atomic.set first.cadence_sleeping true;
-        Atomic.set second.cadence_sleeping true;
+        fall_asleep first;
+        fall_asleep second;
         Server_keeper_cadence.wake_sleepers_if_shorter
           ~base_path
           ~previous_interval_s

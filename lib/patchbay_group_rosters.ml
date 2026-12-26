@@ -82,7 +82,10 @@ let member_standing ~about_to_open ~base_path keeper_name :
           | Keeper_state_machine.Running ->
               let in_turn =
                 Option.is_some entry.current_turn_observation
-                || Option.is_some (Atomic.get entry.current_turn_switch)
+                || (match Atomic.get entry.turns with
+                    | Run_here { current_turn_switch; _ } ->
+                      Option.is_some (Atomic.get current_turn_switch)
+                    | Run_in_its_own_process _ -> false)
                 || Atomic.get entry.waiting_for_inference
               in
               if in_turn || about_to_open entry

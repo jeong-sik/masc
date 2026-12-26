@@ -82,6 +82,34 @@ type board_queued_event =
   ; queued_cursor_token : float * string
   }
 
+type exact_turn_interrupt_result =
+  | Exact_turn_cancelled of int
+  | Exact_no_turn_in_flight
+  | Exact_turn_cancel_failed of
+      { turn_id : int option
+      ; detail : string
+      }
+
+type turn_side =
+  { cadence_sleeping : bool Atomic.t
+  ; held_result_wakes : Set_util.StringSet.t Atomic.t
+  ; egress_proxy_auth : string option Atomic.t
+  ; current_turn_switch : Eio.Switch.t option Atomic.t
+  }
+
+type turns =
+  | Run_here of turn_side
+  | Run_in_its_own_process of
+      { interrupt_current_turn : unit -> exact_turn_interrupt_result }
+
+let turn_side () =
+  { cadence_sleeping = Atomic.make false
+  ; held_result_wakes = Atomic.make Set_util.StringSet.empty
+  ; egress_proxy_auth = Atomic.make None
+  ; current_turn_switch = Atomic.make None
+  }
+;;
+
 type registry_entry =
   { base_path : string
   ; input_base_path : string
@@ -93,11 +121,7 @@ type registry_entry =
     (** Observable conditions that derive [phase]. *)
   ; fiber_stop : bool Atomic.t
   ; fiber_wakeup : Keeper_wake_flag.t
-  ; cadence_sleeping : bool Atomic.t
-    (** Ephemeral sleep handshake for runtime cadence decreases. [true] only
-        while the heartbeat fiber is inside its inter-cycle sleep. A cadence
-        wake consumes it with CAS, so active pre-turn work cannot queue an
-        extra paid cycle. *)
+  ; turns : turns Atomic.t
   ; cycle_before_turn : Keeper_wake_flag.t
     (** Ephemeral: [true] from the start of a heartbeat cycle until its turn
         starts or the cycle ends without one. The heartbeat loop writes it,
@@ -106,10 +130,8 @@ type registry_entry =
         its turn for as long as it waits. *)
   ; event_queue : Keeper_event_queue.t Atomic.t
   ; event_queue_owner : Keeper_event_queue_persistence.owner_identity
-  ; held_result_wakes : Set_util.StringSet.t Atomic.t
   ; started_at : float
   ; egress_proxy_port : int option Atomic.t
-  ; egress_proxy_auth : string option Atomic.t
   ; lane : Keeper_lane.t
   ; done_p : done_resolution Eio.Promise.t
   ; done_r : done_resolution Eio.Promise.u
@@ -122,7 +144,6 @@ type registry_entry =
   ; turn_failure_streak : turn_failure_streak option
   ; heartbeat_failure : heartbeat_failure option
   ; turn_attempt_state : turn_attempt_state option Atomic.t
-  ; current_turn_switch : Eio.Switch.t option Atomic.t
   ; message_sizes : Keeper_message_measurement_memo.owner
   ; board_cursor_ts : float
   ; board_cursor_post_id : string option

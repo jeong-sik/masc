@@ -117,7 +117,7 @@ let keep_or_refuse (request : request) =
   | Command
       { command =
           ( Submit_operation _ | Submit_interactive_operation _ | Edit_queued_operation _
-          | Wake_operation_drain
+          | Wake_operation_drain | Take_tool_results
           | Apply_meta (Pause _ | Resume _) )
       ; answer = _
       } -> true
@@ -129,6 +129,7 @@ let keep_or_refuse (request : request) =
           ( Move_queued_operation_to_end _ | Cancel_queued_operation _ | Run_next_operation _
           | Retry_direct_preparation _
           | Pause_observed_turn _ | Pause_running_operation _
+          | Interrupt_current_turn
           | Apply_meta (Reset_latch _ | Set_current_task _) )
       ; answer
       } ->

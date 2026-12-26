@@ -21,7 +21,9 @@ type tell = ended record -> (unit, string) result
     be called again for a run whose receipt was written, with the same end. *)
 
 type outcome =
-  | In_other_hands  (** Its worker runs, or another fiber settles it. *)
+  | In_other_hands
+      (** Its worker runs, another fiber settles it, or it is a run of a Keeper
+          that another process holds. *)
   | Not_open  (** It has no open record any more. *)
   | Settled of ended record
   | Still_owed of

@@ -362,7 +362,7 @@ let test_observed_effect_holds_only_selected_wakes () =
        = Wake.No_unowned_result);
     pulse config;
     check bool "consumed receipts leave no holds in this lane" true
-      (Set_util.StringSet.is_empty (Atomic.get (registered ~base_path).held_result_wakes));
+      (Set_util.StringSet.is_empty (Atomic.get (Keeper_registry.turns_here (registered ~base_path)).held_result_wakes));
     check int "only the consumed snapshot was acknowledged" 1 (List.length (ids ()));
     check bool "a later result still opens a turn" true
       (reconcile (only_selection config) = Intake.Selection_actionable))

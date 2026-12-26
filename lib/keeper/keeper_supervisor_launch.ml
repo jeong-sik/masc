@@ -273,7 +273,7 @@ let launch_supervised_fiber_body
                     meta
                     reg.fiber_stop
                     ~wakeup:reg.fiber_wakeup
-                    ~cadence_sleeping:reg.cadence_sleeping)
+                    ~cadence_sleeping:(Keeper_registry.turns_here reg).cadence_sleeping)
                ~finally:stop_board_worker);
              (* A normal return is an explicit stop/shutdown path. Observed
                 idle/progress ages never rewrite it into a crash. *)

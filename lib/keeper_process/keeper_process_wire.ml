@@ -99,6 +99,8 @@ type owner_command =
       { operation_id : string
       ; expected_control_token : string option
       }
+  | Interrupt_current_turn
+  | Take_tool_results
   | Wake_operation_drain
   | Apply_meta of meta_command
 [@@deriving yojson]
@@ -140,6 +142,15 @@ type pause_result =
   | Pending_admission_paused
 [@@deriving yojson]
 
+type current_turn_interrupt =
+  | Turn_signalled of { turn_id : int }
+  | No_turn_in_flight
+  | Turn_not_signalled of
+      { turn_id : int option
+      ; detail : string
+      }
+[@@deriving yojson]
+
 (** An operation is not in an answer: the server reads it from the Keeper's
     operation store. *)
 type owner_answer =
@@ -154,6 +165,8 @@ type owner_answer =
       { result : pause_result
       ; control_token : string
       }
+  | Current_turn of current_turn_interrupt
+  | Tool_results_taken of { failure : string option }
   | Drain_woken
   | Meta_changed of { removed : bool }
 [@@deriving yojson]

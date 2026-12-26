@@ -159,7 +159,8 @@ val settle_open_runs
   :  tell:(ended record -> (unit, string) result)
   -> base_path:string
   -> recovery_report
-(** Closes every open run that no worker of this process carries out. A run
+(** Closes every open run that no worker of this process carries out, of the
+    Keepers that this process holds ({!Keeper_own_process.is_here}). A run
     without a saved end is [Never_started] when its record says [Queued] and
     [Cut_off] when it says [Running]. Each run that stays open is logged. *)
 

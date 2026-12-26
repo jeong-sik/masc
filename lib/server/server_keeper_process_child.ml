@@ -244,6 +244,22 @@ let start_keepalive ~sw ~clock ~proc_mgr ~net ~state ~config ~keeper_name =
     fail "%s" (Keeper_keepalive.start_keepalive_outcome_to_string refused)
 ;;
 
+(* What the Keeper's commands that go on after their turn, and its waits for a
+   result, left open. The server does the same for the Keepers it holds. *)
+let settle_what_is_open ~sw ~clock config =
+  let results =
+    Keeper_client_tool_outbox_wake.create ~config
+      ~settle_open_runs:Keeper_execute_background.settle_open_runs
+      ~settle_lost_waits:Keeper_receipt_wait_sweep.settle_lost
+  in
+  let rec loop () =
+    Keeper_client_tool_outbox_wake.pulse ~sw results;
+    Eio.Time.sleep clock Server_bootstrap_maintenance.maintenance_tick_sec;
+    loop ()
+  in
+  Eio.Fiber.fork_daemon ~sw loop
+;;
+
 let start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing =
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = Bootstrap.init_runtime_context env in
   Fs_compat.set_fs fs;
@@ -307,7 +323,9 @@ let start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing =
   Keeper_keepalive.set_bus turn_events;
   Event_bus_slots.set_masc masc_events;
   List.iter (fun bus -> Keeper_event_bridge.start ~sw ~clock ~config ~bus) [ turn_events; masc_events ];
-  start_keepalive ~sw ~clock ~proc_mgr ~net ~state ~config ~keeper_name
+  let entry = start_keepalive ~sw ~clock ~proc_mgr ~net ~state ~config ~keeper_name in
+  settle_what_is_open ~sw ~clock config;
+  entry
 ;;
 
 (* {1 The process} *)
@@ -512,6 +530,7 @@ let exit_code = function
 
 let run ~env ~base_path ~keeper_name =
   Printexc.record_backtrace true;
+  Keeper_own_process.run_only keeper_name;
   let end_request = { reason = Atomic.make None; asked = Eio.Condition.create () } in
   Sys.set_signal Sys.sigterm
     (Sys.Signal_handle (fun (_ : int) -> ask_to_end end_request Asked_to_stop));

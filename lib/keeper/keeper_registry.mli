@@ -348,19 +348,15 @@ val mark_turn_finished :
 (** Store or clear the live [Eio.Switch.t] for the current turn.
     The switch is used by [interrupt_current_turn] to cancel an
     in-flight turn from the dashboard or operator tooling. *)
+val turns_here : registry_entry -> turn_side
+(** For the lane and the turns of a Keeper that run in this process.
+    @raise Invalid_argument when they run in a process of the Keeper's own. *)
+
 val set_turn_switch :
   base_path:string -> string -> Eio.Switch.t option -> unit
 
 val clear_turn_switch_if_current :
   base_path:string -> string -> Eio.Switch.t -> unit
-
-type exact_turn_interrupt_result =
-  | Exact_turn_cancelled of int
-  | Exact_no_turn_in_flight
-  | Exact_turn_cancel_failed of
-      { turn_id : int option
-      ; detail : string
-      }
 
 (** Cancel the turn switch retained by this exact registry entry.
 
@@ -527,6 +523,8 @@ type cadence_sleeper_wakeup_outcome =
   | Cadence_sleeper_replaced
   | Cadence_sleeper_in_flight
   | Cadence_sleeper_awake
+  | Cadence_sleeper_in_its_own_process
+      (** What wakes its lane is the change of settings that process reads. *)
   | Cadence_sleeper_inactive of Keeper_state_machine.phase
   | Cadence_sleeper_lifecycle_denied of
       Keeper_lifecycle_admission.autonomous_denial

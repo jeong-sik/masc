@@ -2180,7 +2180,7 @@ let start_keeper_loops_owned
       (fun (host : Keeper_own_process.host) ->
          host.end_all_but
            ~keep:(fun name -> Keeper_registry.is_registered ~base_path:config.base_path name))
-      (Atomic.get Keeper_own_process.host));
+      (Keeper_own_process.installed_host ()));
   (* Discord presence bridge — syncs keeper liveness to bot status. *)
   fork_subsystem "discord_presence" (fun () ->
     Discord_presence_bridge.start

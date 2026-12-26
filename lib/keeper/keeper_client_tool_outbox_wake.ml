@@ -87,15 +87,15 @@ let read_wakes ~base_path ~keeper_name ~prune =
     match Keeper_registry.get ~base_path keeper_name with
     | None -> Ids.empty
     | Some entry ->
-      let cell = entry.held_result_wakes in
-      let held = Atomic.get cell in
+      let { Keeper_registry_types.held_result_wakes; _ } = Keeper_registry.turns_here entry in
+      let held = Atomic.get held_result_wakes in
       if not prune || Ids.is_empty held then held
       else (
         (* Only discovery, under the wake lock, can retire a hold.
            Consumed results and owned results have no automatic wake. *)
         let pending = Ids.filter (fun receipt_id ->
             Outbox.contains_receipt unowned ~receipt_id) held in
-        if pending != held then Atomic.set cell pending;
+        if pending != held then Atomic.set held_result_wakes pending;
         pending)
   in
   Ok { unowned; held }
@@ -155,7 +155,9 @@ let after_failure ~(entry : Keeper_registry.registry_entry) ~route ~selections =
     | ids ->
       let* () =
         with_wake_lock ~owner:(Base.of_entry entry) ~keeper_name:entry.name (fun () ->
-          let held = entry.held_result_wakes in
+          let { Keeper_registry_types.held_result_wakes = held; _ } =
+            Keeper_registry.turns_here entry
+          in
           Atomic.set held (List.fold_left (fun acc id -> Ids.add id acc) (Atomic.get held) ids))
       in
       Log.Keeper.info ~keeper_name:entry.name
@@ -204,7 +206,7 @@ let discover ~base_path ~keeper_name intake_token =
     Ok (`Ready (Result.join queued))
 ;;
 
-let notify ~base_path ~keeper_name =
+let notify_here ~base_path ~keeper_name =
   match Keeper_shutdown_intake_fence.run_durable_intake_if_open ~base_path ~keeper_name
           (discover ~base_path ~keeper_name) with
   | Intake_shutdown_reserved operation_id -> Error (Intake_shutdown_reserved operation_id)
@@ -230,6 +232,24 @@ let notify ~base_path ~keeper_name =
     | Error detail, Ok () -> Error (Notify_failed detail)
     | Error detail, Error other ->
       Error (Notify_failed (detail ^ "; owner notice: " ^ other))
+;;
+
+(* Its queue and the results it holds back are in its process. A shutdown is
+   reserved here. *)
+let rec notify ~base_path ~keeper_name =
+  match Keeper_own_process.find ~base_path ~keeper_name with
+  | None -> notify_here ~base_path ~keeper_name
+  | Some process ->
+    (match Keeper_shutdown_intake_fence.shutdown_operation_id ~base_path ~keeper_name with
+     | Some operation_id -> Error (Intake_shutdown_reserved operation_id)
+     | None ->
+       (match process.command Take_tool_results with
+        | Ok taken -> failed taken
+        | Error (Rejected error) -> Error (Notify_failed (Keeper_owner_error.error_to_string error))
+        | Error (Not_taken detail) -> Error (Notify_failed detail)
+        | Error Ended_without_it ->
+          Eio.Promise.await process.given_back;
+          notify ~base_path ~keeper_name))
 ;;
 
 type settle_open_runs = base_path:string -> unit
@@ -270,7 +290,11 @@ let reconcile supervisor =
     | Error detail -> Log.Keeper.warn ~keeper_name "receipt wait not settled: %s" detail
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn -> Log.Keeper.warn ~keeper_name "receipt wait settlement raised: %s"
-        (Printexc.to_string exn))) names;
+        (Printexc.to_string exn)))
+    (List.filter
+       (fun keeper_name ->
+          Keeper_own_process.is_here ~base_path:supervisor.config.base_path ~keeper_name)
+       names);
   Ok ()
 
 let pulse ~sw supervisor =

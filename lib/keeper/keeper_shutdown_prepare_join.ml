@@ -399,9 +399,12 @@ let join_prepared ~config ~(entry : Keeper_registry.registry_entry) ~operation =
      | Error _ as error -> error
      | Ok operation ->
     Keeper_keepalive.request_entry_stop current;
-    let turn_cancel = Keeper_registry.interrupt_current_turn_exact current in
     let turn_cancel_error =
-      match operation.turn_disposition, turn_cancel with
+      match Atomic.get current.turns with
+      (* The stop just asked ends its process, and a turn with it. *)
+      | Run_in_its_own_process _ -> None
+      | Run_here _ ->
+      match operation.turn_disposition, Keeper_registry.interrupt_current_turn_exact current with
       | No_inflight_turn, Keeper_registry.Exact_no_turn_in_flight
       | Inflight_effect_unknown _, Keeper_registry.Exact_turn_cancelled _ -> None
       | No_inflight_turn, Keeper_registry.Exact_turn_cancelled _ ->

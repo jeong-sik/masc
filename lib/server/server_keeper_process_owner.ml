@@ -79,6 +79,8 @@ let command_to_wire : type a. a Own.command -> (Wire.owner_command, string) resu
     Ok (Pause_observed_turn { interrupt_token = Keeper_interrupt_token.to_string interrupt_token })
   | Pause_running_operation { operation_id; expected_control_token } ->
     Ok (Pause_running_operation { operation_id = id operation_id; expected_control_token })
+  | Interrupt_current_turn -> Ok Interrupt_current_turn
+  | Take_tool_results -> Ok Take_tool_results
   | Wake_operation_drain -> Ok Wake_operation_drain
   | Apply_meta command -> Result.map (fun command -> Wire.Apply_meta command) (meta_to_wire command)
 ;;
@@ -152,6 +154,22 @@ let pause_of_wire (result : Wire.pause_result) control_token =
     let+ result = interrupt_of_wire result in
     Slot.Interrupt_result result, control_token
   | Pending_admission_paused -> Ok (Slot.Pending_admission_paused, control_token)
+;;
+
+let current_turn_to_wire
+  : Keeper_registry.exact_turn_interrupt_result -> Wire.current_turn_interrupt
+  = function
+  | Exact_turn_cancelled turn_id -> Turn_signalled { turn_id }
+  | Exact_no_turn_in_flight -> No_turn_in_flight
+  | Exact_turn_cancel_failed { turn_id; detail } -> Turn_not_signalled { turn_id; detail }
+;;
+
+let current_turn_of_wire
+  : Wire.current_turn_interrupt -> Keeper_registry.exact_turn_interrupt_result
+  = function
+  | Turn_signalled { turn_id } -> Exact_turn_cancelled turn_id
+  | No_turn_in_flight -> Exact_no_turn_in_flight
+  | Turn_not_signalled { turn_id; detail } -> Exact_turn_cancel_failed { turn_id; detail }
 ;;
 
 let store_error_to_wire : Store.error -> Wire.store_error = function
@@ -228,40 +246,49 @@ let answer_of_wire
        decoded (pause_of_wire result control_token)
      | Pause_running_operation _, Paused_turn { result; control_token } ->
        decoded (pause_of_wire result control_token)
+     | Take_tool_results, Tool_results_taken { failure } ->
+       Ok (Option.fold failure ~none:(Ok ()) ~some:Result.error)
+     | Interrupt_current_turn, Current_turn result -> Ok (current_turn_of_wire result)
      | Wake_operation_drain, Drain_woken -> Ok ()
      | Apply_meta _, Meta_changed { removed } -> Ok (if removed then `Removed else `Kept)
      | ( Submit_operation _
        , ( Submitted { interactive = Some _; _ } | Operation_changed | Next_operation _
-         | Paused_turn _ | Drain_woken | Meta_changed _ ) ) -> other ()
+         | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _ ) ) -> other ()
      | ( Submit_interactive_operation _
        , ( Submitted { interactive = None; _ } | Operation_changed | Next_operation _
-         | Paused_turn _ | Drain_woken | Meta_changed _ ) ) -> other ()
+         | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _ ) ) -> other ()
      | ( Edit_queued_operation _
-       , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Next_operation _ | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Move_queued_operation_to_end _
-       , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Next_operation _ | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Cancel_queued_operation _
-       , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Next_operation _ | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Retry_direct_preparation _
-       , (Submitted _ | Next_operation _ | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Next_operation _ | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Run_next_operation _
-       , (Submitted _ | Operation_changed | Paused_turn _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Operation_changed | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Pause_observed_turn _
-       , (Submitted _ | Operation_changed | Next_operation _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Operation_changed | Next_operation _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
      | ( Pause_running_operation _
-       , (Submitted _ | Operation_changed | Next_operation _ | Drain_woken | Meta_changed _) ) ->
+       , (Submitted _ | Operation_changed | Next_operation _ | Current_turn _ | Tool_results_taken _ | Drain_woken | Meta_changed _) ) ->
        other ()
+     | ( Interrupt_current_turn
+       , ( Submitted _ | Operation_changed | Next_operation _ | Paused_turn _
+         | Tool_results_taken _ | Drain_woken | Meta_changed _ ) ) -> other ()
+     | ( Take_tool_results
+       , ( Submitted _ | Operation_changed | Next_operation _ | Paused_turn _ | Current_turn _
+         | Drain_woken | Meta_changed _ ) ) -> other ()
      | ( Wake_operation_drain
-       , (Submitted _ | Operation_changed | Next_operation _ | Paused_turn _ | Meta_changed _) ) ->
+       , (Submitted _ | Operation_changed | Next_operation _ | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Meta_changed _) ) ->
        other ()
      | ( Apply_meta _
-       , (Submitted _ | Operation_changed | Next_operation _ | Paused_turn _ | Drain_woken) ) ->
+       , (Submitted _ | Operation_changed | Next_operation _ | Paused_turn _ | Current_turn _ | Tool_results_taken _ | Drain_woken) ) ->
        other ())
 ;;
 
@@ -373,6 +400,15 @@ let run_command ~base_path ~keeper_name (command : Wire.owner_command) : Wire.ow
       let* operation_id = parsed (Operation_id.of_string operation_id) in
       Registry.pause_running_operation ?expected_control_token ~base_path ~keeper_name operation_id
       |> answered pause_to_wire
+    | Interrupt_current_turn ->
+      Ok (Current_turn (current_turn_to_wire (Keeper_registry.interrupt_current_turn ~base_path keeper_name)))
+    | Take_tool_results ->
+      let failure =
+        match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
+        | Ok () -> None
+        | Error error -> Some (Keeper_client_tool_outbox_wake.notify_error_to_string error)
+      in
+      Ok (Tool_results_taken { failure })
     | Wake_operation_drain ->
       Registry.wake_operation_drain ~base_path ~keeper_name
       |> answered (fun () -> Wire.Drain_woken)

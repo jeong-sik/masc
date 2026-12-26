@@ -549,14 +549,12 @@ let register_with_state_result
     ; conditions
     ; fiber_stop = Atomic.make false
     ; fiber_wakeup = Keeper_wake_flag.create ~base_path ~keeper:name
-    ; cadence_sleeping = Atomic.make false
+    ; turns = Atomic.make (Run_here (turn_side ()))
     ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
-    ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
-    ; egress_proxy_auth = Atomic.make None
     ; lane = Keeper_lane.create ()
     ; done_p
     ; done_r
@@ -569,7 +567,6 @@ let register_with_state_result
     ; turn_failure_streak = initial_turn_failure_streak
     ; heartbeat_failure = None
     ; turn_attempt_state = Atomic.make None
-    ; current_turn_switch = Atomic.make None
     ; message_sizes = Keeper_message_measurement_memo.owner ()
     ; board_cursor_ts = 0.0
     ; board_cursor_post_id = None
@@ -870,14 +867,12 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; conditions
     ; fiber_stop = Atomic.make false
     ; fiber_wakeup = Keeper_wake_flag.create ~base_path ~keeper:name
-    ; cadence_sleeping = Atomic.make false
+    ; turns = Atomic.make (Run_here (turn_side ()))
     ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
-    ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
-    ; egress_proxy_auth = Atomic.make None
     ; lane = Keeper_lane.create ()
     ; done_p
     ; done_r
@@ -890,7 +885,6 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; turn_failure_streak = initial_turn_failure_streak
     ; heartbeat_failure = None
     ; turn_attempt_state = Atomic.make None
-    ; current_turn_switch = Atomic.make None
     ; message_sizes = Keeper_message_measurement_memo.owner ()
     ; board_cursor_ts = 0.0
     ; board_cursor_post_id = None
@@ -1488,9 +1482,17 @@ let mark_turn_runtime_done ~observation_token ~base_path name =
     (Packed Turn_finalizing)
 ;;
 
+(* The turn asks that runs here, so its Keeper's turns do. *)
+let turns_here (entry : registry_entry) =
+  match Atomic.get entry.turns with
+  | Run_here turns -> turns
+  | Run_in_its_own_process _ ->
+    invalid_arg (entry.name ^ " runs a turn here, and its turns run in its own process")
+;;
+
 let set_turn_switch ~base_path name sw_opt =
   match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
-  | Some entry -> Atomic.set entry.current_turn_switch sw_opt
+  | Some entry -> Atomic.set (turns_here entry).current_turn_switch sw_opt
   | None -> ()
 ;;
 
@@ -1498,21 +1500,41 @@ let clear_turn_switch_if_current ~base_path name switch =
   match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
   | None -> ()
   | Some entry ->
-    let observed = Atomic.get entry.current_turn_switch in
+    let switch_of_turn = (turns_here entry).current_turn_switch in
+    let observed = Atomic.get switch_of_turn in
     (match observed with
      | Some current when current == switch ->
        (* See switch-specific finalization: a failed CAS means a successor owns the cell. *)
-       ignore (Atomic.compare_and_set entry.current_turn_switch observed None)
+       ignore (Atomic.compare_and_set switch_of_turn observed None)
      | Some _ | None -> ())
 ;;
 
-type exact_turn_interrupt_result =
-  | Exact_turn_cancelled of int
-  | Exact_no_turn_in_flight
-  | Exact_turn_cancel_failed of
-      { turn_id : int option
-      ; detail : string
-      }
+let interrupt_switch current_turn_switch ~turn_id =
+  match Atomic.get current_turn_switch, turn_id with
+  | None, None -> Exact_no_turn_in_flight
+  | None, Some turn_id ->
+     Exact_turn_cancel_failed
+       { turn_id = Some turn_id
+       ; detail = "turn observation exists without a live turn switch"
+       }
+  | Some _, None ->
+     Exact_turn_cancel_failed
+       { turn_id = None
+       ; detail = "live turn switch exists without a turn observation"
+       }
+  | (Some turn_sw as current_sw), Some turn_id ->
+    (try
+       Eio.Switch.fail turn_sw Operator_interrupt;
+       ignore
+         (Atomic.compare_and_set current_turn_switch current_sw None : bool);
+       Exact_turn_cancelled turn_id
+     with
+     | exn -> (* cancel-guard-ok: Eio.Switch.fail is a synchronous cancel, no suspension *)
+       Exact_turn_cancel_failed
+         { turn_id = Some turn_id
+         ; detail = Printexc.to_string exn
+         })
+;;
 
 let interrupt_current_turn_exact observed_entry =
   let current_entry =
@@ -1534,35 +1556,15 @@ let interrupt_current_turn_exact observed_entry =
     Exact_turn_cancel_failed
       { turn_id = None; detail = "a newer same-name lane owns the registry entry" }
   | Some entry ->
-  let turn_id =
-    Option.map
-      (fun observation -> observation.turn_id)
-      entry.current_turn_observation
-  in
-    match Atomic.get entry.current_turn_switch, turn_id with
-    | None, None -> Exact_no_turn_in_flight
-    | None, Some turn_id ->
-       Exact_turn_cancel_failed
-         { turn_id = Some turn_id
-         ; detail = "turn observation exists without a live turn switch"
-         }
-    | Some _, None ->
-       Exact_turn_cancel_failed
-         { turn_id = None
-         ; detail = "live turn switch exists without a turn observation"
-         }
-    | (Some turn_sw as current_sw), Some turn_id ->
-      (try
-         Eio.Switch.fail turn_sw Operator_interrupt;
-         ignore
-           (Atomic.compare_and_set entry.current_turn_switch current_sw None : bool);
-         Exact_turn_cancelled turn_id
-       with
-       | exn -> (* cancel-guard-ok: Eio.Switch.fail is a synchronous cancel, no suspension *)
-         Exact_turn_cancel_failed
-           { turn_id = Some turn_id
-           ; detail = Printexc.to_string exn
-           })
+    (match Atomic.get entry.turns with
+     | Run_in_its_own_process { interrupt_current_turn } -> interrupt_current_turn ()
+     | Run_here { current_turn_switch; _ } ->
+       let turn_id =
+         Option.map
+           (fun observation -> observation.turn_id)
+           entry.current_turn_observation
+       in
+       interrupt_switch current_turn_switch ~turn_id)
 ;;
 
 (* A cancellation that failed used to collapse into [`No_turn_in_flight], which

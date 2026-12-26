@@ -455,12 +455,13 @@ let fork_egress_proxy
                 listening on -- no refusal, no event, a keeper that looks
                 idle rather than cut off. *)
              let proxy_auth = Keeper_egress_lane.generate_proxy_auth () in
-             Atomic.set reg.egress_proxy_auth (Some proxy_auth);
+             let { Keeper_registry_types.egress_proxy_auth; _ } = Keeper_registry.turns_here reg in
+             Atomic.set egress_proxy_auth (Some proxy_auth);
              Atomic.set reg.egress_proxy_port (Some port);
              Fun.protect
                ~finally:(fun () ->
                  Atomic.set reg.egress_proxy_port None;
-                 Atomic.set reg.egress_proxy_auth None)
+                 Atomic.set egress_proxy_auth None)
                (fun () ->
                   Log.Keeper.info
                     "egress proxy listening keeper=%s port=%d rules=%d"
@@ -892,6 +893,17 @@ let show_committed_meta (entry : Keeper_registry.registry_entry) config =
       detail
 ;;
 
+let interrupt_current_turn (process : Keeper_own_process.t)
+  : Keeper_registry.exact_turn_interrupt_result
+  =
+  let failed detail = Keeper_registry.Exact_turn_cancel_failed { turn_id = None; detail } in
+  match process.command Interrupt_current_turn with
+  | Ok result -> result
+  | Error Ended_without_it -> Exact_no_turn_in_flight
+  | Error (Not_taken detail) -> failed detail
+  | Error (Rejected error) -> failed (Keeper_owner_error.error_to_string error)
+;;
+
 (* The lane of such a Keeper: its process runs for as long as the lane does. A
    server that ends leaves the process running; a lane that ends for any other
    reason ends the process and takes the Keeper back. *)
@@ -908,8 +920,13 @@ let run_own_process (host : Keeper_own_process.host) ~(ctx : _ context)
    | Ok () -> ()
    | Error error ->
      failwith ("not handed to its process: " ^ Keeper_owner_registry.lookup_error_to_string error));
+  let turns_here = Atomic.get entry.turns in
+  Atomic.set entry.turns
+    (Run_in_its_own_process
+       { interrupt_current_turn = (fun () -> interrupt_current_turn process) });
   process.start ();
   let take_back () =
+    Atomic.set entry.turns turns_here;
     Result.iter_error
       (Log.Keeper.error ~keeper_name "not taken back from its process: %s")
       (Keeper_owner_registry.take_back ~base_path ~keeper_name process)
@@ -1466,7 +1483,7 @@ let rec start_keepalive
                live_meta
                stop
                ~wakeup
-               ~cadence_sleeping:reg.cadence_sleeping)
+               ~cadence_sleeping:(Keeper_registry.turns_here reg).cadence_sleeping)
           ~finally:(fun () ->
             (* fire-and-forget: the bool says whether this call was the one that
                resolved it. Either way the worker is told to stop, so there is

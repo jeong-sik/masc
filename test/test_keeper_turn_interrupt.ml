@@ -109,7 +109,7 @@ let test_interrupt_cancels_turn () =
      Printf.printf "  cancel failed: %s\n%!" detail;
      check "cancellation must not fail here" false);
   let entry = Option.get (Keeper_registry.get ~base_path:base name) in
-  check "switch cleared" (Atomic.get entry.current_turn_switch = None)
+  check "switch cleared" (Atomic.get (Keeper_registry.turns_here entry).current_turn_switch = None)
 ;;
 
 let test_interrupt_no_turn_is_noop () =
@@ -157,7 +157,8 @@ let test_finalizer_clears_only_its_own_switch () =
   let name = "replace-keeper" in
   ignore (Keeper_registry.For_testing.register ~base_path:base name (make_meta name));
   let current () =
-    Atomic.get (Option.get (Keeper_registry.get ~base_path:base name)).current_turn_switch in
+    let entry = Option.get (Keeper_registry.get ~base_path:base name) in
+    Atomic.get (Keeper_registry.turns_here entry).current_turn_switch in
   Eio.Switch.run @@ fun old_switch ->
   Keeper_registry.set_turn_switch ~base_path:base name (Some old_switch);
   Eio.Switch.run @@ fun successor ->

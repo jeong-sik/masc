@@ -64,6 +64,9 @@ type _ command =
       ; expected_control_token : string option
       }
       -> (Keeper_turn_slot.pause_result * string) command
+  | Interrupt_current_turn : Keeper_registry_types.exact_turn_interrupt_result command
+  | Take_tool_results : (unit, string) result command
+      (** Queue what its outbox of Tool results holds for a new turn. *)
   | Wake_operation_drain : unit command
   | Apply_meta : Keeper_owner_reducer.meta_command -> [ `Kept | `Removed ] command
 
@@ -120,10 +123,18 @@ type host =
           has ended. *)
   }
 
-val host : host option Atomic.t
 val install_host : host -> unit
 (** The server installs it before any Keeper starts. A process that has none
-    runs its Keepers itself, which is what a Keeper's own process does. *)
+    runs its Keepers itself. *)
+
+val installed_host : unit -> host option
+
+val run_only : string -> unit
+(** This process is the one of that Keeper. *)
+
+val is_here : base_path:string -> keeper_name:string -> bool
+(** Whether this process is the one that holds the Keeper, and so the one that
+    looks after what its turns left open. *)
 
 val runs_already : base_path:string -> keeper_name:string -> bool
 (** Whether a process holds the Keeper's lease, one that a server before this

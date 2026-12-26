@@ -1672,7 +1672,7 @@ let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ()) ~keeper_name
         | None -> fail "the launched Keeper is not registered"
       in
       let rec await_rest () =
-        if Atomic.get (entry ()).R.cadence_sleeping
+        if Atomic.get (R.turns_here (entry ())).cadence_sleeping
         then ()
         else if Eio.Time.now ctx.clock -. launched_at >= first_cycle_deadline_sec
         then

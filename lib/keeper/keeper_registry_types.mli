@@ -303,6 +303,46 @@ type board_queued_event =
   ; queued_cursor_token : float * string
   }
 
+type exact_turn_interrupt_result =
+  | Exact_turn_cancelled of int
+  | Exact_no_turn_in_flight
+  | Exact_turn_cancel_failed of
+      { turn_id : int option
+      ; detail : string
+      }
+
+(** What only the process that runs a Keeper's turns has of them: handles into
+    fibers of its own, and decisions that end with the lane. *)
+type turn_side =
+  { cadence_sleeping : bool Atomic.t
+      (** Ephemeral sleep handshake for runtime cadence decreases. [true]
+          only while the heartbeat fiber is inside its inter-cycle sleep. A
+          cadence wake consumes it with CAS, so active pre-turn work cannot
+          queue an extra paid cycle. *)
+  ; held_result_wakes : Set_util.StringSet.t Atomic.t
+      (** Receipt IDs that cannot open another autonomous turn after an
+          attempted effect. This is per registration. A replacement lane
+          gets a fresh chance to consume every unread result. *)
+  ; egress_proxy_auth : string option Atomic.t
+      (** Per-listener random credential paired with [egress_proxy_port]. *)
+  ; current_turn_switch : Eio.Switch.t option Atomic.t
+      (** Live turn-scoped switch exposed for operator interrupt.
+          [Some sw] while a turn is running; [None] otherwise. *)
+  }
+
+(** Where the Keeper's turns run. A reader in the server finds a [turn_side]
+    only for a Keeper whose turns run in the server, and has to say what it does
+    for the others. *)
+type turns =
+  | Run_here of turn_side
+  | Run_in_its_own_process of
+      { interrupt_current_turn : unit -> exact_turn_interrupt_result
+          (** Asks the process, and waits for its answer. *)
+      }
+
+val turn_side : unit -> turn_side
+(** Of a lane that has run nothing. *)
+
 type registry_entry = {
   base_path : string;
       (** Canonical workspace identity from
@@ -319,11 +359,7 @@ type registry_entry = {
       (** Observable conditions that derive [phase]. *)
   fiber_stop : bool Atomic.t;
   fiber_wakeup : Keeper_wake_flag.t;
-  cadence_sleeping : bool Atomic.t;
-      (** Ephemeral sleep handshake for runtime cadence decreases. [true]
-          only while the heartbeat fiber is inside its inter-cycle sleep. A
-          cadence wake consumes it with CAS, so active pre-turn work cannot
-          queue an extra paid cycle. *)
+  turns : turns Atomic.t;
   cycle_before_turn : Keeper_wake_flag.t;
       (** Ephemeral: [true] from the start of a heartbeat cycle until its
           turn starts or the cycle ends without one. The heartbeat loop
@@ -338,10 +374,6 @@ type registry_entry = {
           and the [Keq_turn_dequeue] action. *)
   event_queue_owner : Keeper_event_queue_persistence.owner_identity;
       (** Durable owner resolved when the registry entry was admitted. *)
-  held_result_wakes : Set_util.StringSet.t Atomic.t;
-      (** Receipt IDs that cannot open another autonomous turn after an
-          attempted effect. This is per registration. A replacement lane
-          gets a fresh chance to consume every unread result. *)
   started_at : float;
   egress_proxy_port : int option Atomic.t;
       (** The port this keeper's egress proxy bound, once it has.
@@ -352,8 +384,6 @@ type registry_entry = {
           every keeper outside the policy lane, and on one whose proxy has
           not bound yet -- a guest that boots then reaches nothing, which is
           the closed direction. *)
-  egress_proxy_auth : string option Atomic.t;
-      (** Per-listener random credential paired with {!egress_proxy_port}. *)
   lane : Keeper_lane.t;
       (** Structured-concurrency scope owned by this exact registry entry.
           Its exit promise is the authoritative lane join signal. *)
@@ -380,9 +410,6 @@ type registry_entry = {
   turn_attempt_state : turn_attempt_state option Atomic.t;
       (** Objective per-Keeper turn-attempt history, updated via CAS on this
           per-entry atomic. This observation never controls dispatch. *)
-  current_turn_switch : Eio.Switch.t option Atomic.t;
-      (** Live turn-scoped switch exposed for operator interrupt.
-          [Some sw] while a turn is running; [None] otherwise. *)
   message_sizes : Keeper_message_measurement_memo.owner;
       (** The sizes this Keeper's walks measured of its history, one table
           per encoder (RFC finished-turn-result-plans-are-computed-once D1).

@@ -137,7 +137,7 @@ let bound_egress_proxy_port (t : t) =
 let bound_egress_proxy_auth (t : t) =
   Keeper_registry.get ~base_path:t.config.base_path t.meta.name
   |> Option.map (fun (entry : Keeper_registry_types.registry_entry) ->
-       Atomic.get entry.egress_proxy_auth)
+       Atomic.get (Keeper_registry.turns_here entry).egress_proxy_auth)
   |> Option.join
 ;;
 

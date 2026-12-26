@@ -96,7 +96,8 @@ val pulse : sw:Eio.Switch.t -> t -> unit
 (** Startup and existing maintenance entrypoint. Reserve one yielding discovery
     child, coalescing only overlapping scans. Cancellation releases reservations
     and propagates. Disk state, not the process-local reservation, is authority.
-    Retained Keeper names are discovered afresh each pass; individual failures
+    Retained Keeper names are discovered afresh each pass, those of the
+    Keepers that this process holds; individual failures
     leave their receipts for a later existing maintenance pulse. A Keeper
     whose intake a shutdown holds is logged as a routine line, not a
     warning. *)

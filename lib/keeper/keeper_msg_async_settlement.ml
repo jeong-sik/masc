@@ -114,6 +114,11 @@ let settle ~ops ~tell (key : Request_key.t) =
          worker any more, so the files now read say how it ended. *)
       (match load_opened ~base_path:key.base_path ~request_id:key.request_id with
        | Ok None -> Not_open
+       | Ok (Some opened)
+         when not
+                (Keeper_own_process.is_here ~base_path:opened.base_path
+                   ~keeper_name:(Keeper_id.Keeper_name.to_string opened.keeper_name)) ->
+         In_other_hands
        | Ok (Some opened) ->
          settle_run ~ops ~tell ~worker:Laws.No_worker ~on_end_saved:ignore key opened
        | Error reason -> still_owed key (Open_record_unreadable reason)))

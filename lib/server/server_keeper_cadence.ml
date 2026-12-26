@@ -5,6 +5,7 @@ let wakes entry =
   | Keeper_registry.Cadence_sleeper_replaced
   | Keeper_registry.Cadence_sleeper_in_flight
   | Keeper_registry.Cadence_sleeper_awake
+  | Keeper_registry.Cadence_sleeper_in_its_own_process
   | Keeper_registry.Cadence_sleeper_inactive _
   | Keeper_registry.Cadence_sleeper_lifecycle_denied _
   | Keeper_registry.Cadence_sleeper_lifecycle_reserved _ -> false

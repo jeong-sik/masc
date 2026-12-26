@@ -470,6 +470,7 @@ type cadence_sleeper_wakeup_outcome =
   | Cadence_sleeper_replaced
   | Cadence_sleeper_in_flight
   | Cadence_sleeper_awake
+  | Cadence_sleeper_in_its_own_process
   | Cadence_sleeper_inactive of Keeper_state_machine.phase
   | Cadence_sleeper_lifecycle_denied of
       Keeper_lifecycle_admission.autonomous_denial
@@ -512,9 +513,12 @@ let wakeup_cadence_sleeper_exact (expected : registry_entry) =
                 | Some _ -> Cadence_sleeper_in_flight
                 | None ->
                   (* Consume only an active inter-cycle sleeper. *)
-                  if Atomic.compare_and_set current.cadence_sleeping true false
-                  then Cadence_sleeper_signaled
-                  else Cadence_sleeper_awake)
+                  (match Atomic.get current.turns with
+                   | Run_in_its_own_process _ -> Cadence_sleeper_in_its_own_process
+                   | Run_here { cadence_sleeping; _ } ->
+                     if Atomic.compare_and_set cadence_sleeping true false
+                     then Cadence_sleeper_signaled
+                     else Cadence_sleeper_awake))
              | (Keeper_state_machine.Offline | Keeper_state_machine.Draining | Keeper_state_machine.Paused | Keeper_state_machine.Stopped | Keeper_state_machine.Crashed | Keeper_state_machine.Restarting) as phase -> Cadence_sleeper_inactive phase))))
 ;;
 
@@ -1051,12 +1055,18 @@ let dispatch_event_exact_unit (entry : registry_entry) event =
   dispatch_result_and_log entry.name event (dispatch_event_exact entry event)
 ;;
 
+let nobody_sleeps_yet (entry : registry_entry) =
+  match Atomic.get entry.turns with
+  | Run_here { cadence_sleeping; _ } -> Atomic.set cadence_sleeping false
+  | Run_in_its_own_process _ -> ()
+;;
+
 let prepare_fiber_launch ~base_path name =
   (match get ~base_path name with
    | Some entry ->
      Atomic.set entry.fiber_stop false;
      Keeper_wake_flag.set entry.fiber_wakeup false;
-     Atomic.set entry.cadence_sleeping false;
+     nobody_sleeps_yet entry;
      Atomic.set entry.waiting_for_inference false
    | None ->
      (* P3 cleanup: previously this was a silent no-op when the
@@ -1081,7 +1091,7 @@ let prepare_fiber_launch ~base_path name =
 let prepare_fiber_launch_for_lifecycle token (entry : registry_entry) =
   Atomic.set entry.fiber_stop false;
   Keeper_wake_flag.set entry.fiber_wakeup false;
-  Atomic.set entry.cadence_sleeping false;
+  nobody_sleeps_yet entry;
   Atomic.set entry.waiting_for_inference false;
   dispatch_event_exact_for_lifecycle token entry Keeper_state_machine.Fiber_started
 ;;

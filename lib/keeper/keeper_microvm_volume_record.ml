@@ -819,7 +819,11 @@ let note_in_use ~base_path ~keeper_name ~created_at ~volume =
   let open Result.Syntax in
   let* legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
   update ~base_path ~keeper_name (fun record ->
-    Some (in_use ~base_path ~created_at ~volume ~legacy_work record))
+    (* Booting the original is not evidence that the interrupted copy's
+       question was saved. Only its acknowledgement retires that marker. *)
+    match stopped_while_working ~base_path ~created_at record with
+    | Some { working_on; _ } when String.equal working_on volume -> record
+    | Some _ | None -> Some (in_use ~base_path ~created_at ~volume ~legacy_work record))
 ;;
 
 let note_making ~base_path ~keeper_name ~created_at ~volume =

@@ -216,6 +216,10 @@ export interface Drawn {
   readonly lacking: readonly string[]
   /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]
+  /** What it looks like in a few words that can be counted among designs, such as a cream ground. */
+  readonly habits: readonly { readonly key: string; /** Reads after "it has". */ readonly say: string }[]
+  /** Those of them that models draw when nobody asks, in a line. Null where there are none, or where the foundation says why. */
+  readonly usual: string | null
   /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
   readonly whole: boolean
 }

@@ -1030,19 +1030,22 @@ let decode_response_encoding ~method_ ~status ~request_headers ?max_body_bytes
            strip_decoded_encoding_headers response_headers, decoded)
     | [] | [_] | _ :: _ :: _ -> Ok (response_headers, body)
 
-(* A fixed-length stream waits for the transport to flush its payload before
-   closing the writer. Piaf's eager string body closes before flushing; H2
-   0.13 can then emit END_STREAM while bytes remain behind a closed send
-   window. Preserve Content-Length and let the peer's window govern progress. *)
+(* Piaf schedules a stream buffer directly and waits for its flush before
+   asking for the next. A single vector for the entire request bypasses
+   Httpun's body buffer. On a slow socket eio-ssl can then exhaust the poll
+   budget for one write despite making progress. Feed the configured body
+   buffer's worth at a time, retaining one fixed-length request. *)
 let request_body body =
   let length = String.length body in
-  let pending = ref (Some
-    (Piaf.IOVec.make (Bigstringaf.of_string ~off:0 ~len:length body)
-       ~off:0 ~len:length)) in
+  let next = ref 0 in
   let stream = Piaf.Stream.from ~f:(fun () ->
-    let chunk = !pending in
-    pending := None;
-    chunk) in
+    let off = !next in
+    if off = length then None
+    else (
+      let len = min client_config.body_buffer_size (length - off) in
+      let buffer = Bigstringaf.of_string ~off ~len body in
+      next := off + len;
+      Some (Piaf.IOVec.make buffer ~off:0 ~len))) in
   Piaf.Body.of_stream ~length:(`Fixed (Int64.of_int length)) stream
 
 (* RFC 9110 §8.6. Piaf's default Body.empty adds Content-Length: 0.

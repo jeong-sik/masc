@@ -43,7 +43,7 @@ let connection_json ~base_path ~can_provision (d : Lane_addon_config.declaration
     "run_id", `String d.run_id;
     "file_name", `String (Filename.basename d.source_path);
     "source_path", `String d.source_path;
-    "source_revision", `String d.source_revision;
+    "source_revision", `String (Agent_core_sha256.to_hex d.source_revision);
     "enabled", `Bool d.enabled;
     "operator_authority", `Bool operator_authority;
     "binding_id", `String item.id;
@@ -102,6 +102,7 @@ let parse body =
         let* installation_id = text fields "installation_id" in
         let* binding_id = text fields "binding_id" in
         let* expected_source_revision = text fields "expected_source_revision" in
+        let* expected_source_revision = Lane_addon_declaration.source_revision_of_text expected_source_revision in
         let+ key = text fields "key" in installation_id,binding_id,expected_source_revision,key
     | _ -> Error "expected installation_id, binding_id, expected_source_revision and key"
   with Yojson.Json_error _ -> Error "invalid credential request JSON"

@@ -81,7 +81,7 @@ let configuration_json ?(detail = Whole) m ~(reader : Lane_addon_visibility.read
         let webhook_actions = Lane_webhook_config.outbound_action_ids d.webhooks in
         `Assoc (["id", `String d.id; "source_path", `String d.source_path; "enabled", `Bool d.enabled;
           "title", `String d.package.title; "run_id", `String d.run_id;
-          "source_revision", `String d.source_revision;
+          "source_revision", `String (Agent_core_sha256.to_hex d.source_revision);
           "desired_revision", `String d.revision;
           "applied_revision", nullable (Option.bind active (fun e -> Option.map (fun owner -> owner.Lane_addon_retained_binding.revision) e.Lane_addon_instance.configuration));
           "instance_id", nullable (Option.map (fun (e : Lane_addon_instance.entry) -> e.Lane_addon_instance.instance_id) active);

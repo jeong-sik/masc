@@ -100,7 +100,7 @@ let ensure_directory path =
 let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declaration) ~binding_id ~expected_source_revision ~key =
   let* subject = Keeper_connection_subject.authorized_subject ~caller ~keeper
     |> Option.to_result ~none:Permission_denied in
-  let* () = if String.equal expected_source_revision d.source_revision then Ok () else Error Declaration_changed in
+  let* () = if Agent_core_sha256.equal expected_source_revision d.source_revision then Ok () else Error Declaration_changed in
   let* () = match d.authority with Operator_marked when d.enabled -> Ok () | Operator_marked | Unmarked -> Error Connection_denied in
   let* connection = match List.find_opt (fun (c:C.t) -> String.equal c.id binding_id) d.webhooks with
     | Some ({identity=Keeper owner;_} as c) when String.equal keeper owner -> Ok c

@@ -145,7 +145,7 @@ val register_github :
   config:Workspace.config ->
   installation_id:string ->
   binding_id:string ->
-  expected_source_revision:string ->
+  expected_source_revision:Agent_core_sha256.t ->
   allow_keeper:(string -> bool) ->
   request:github_request ->
   unit ->
@@ -156,7 +156,7 @@ val register_linear :
   config:Workspace.config ->
   installation_id:string ->
   binding_id:string ->
-  expected_source_revision:string ->
+  expected_source_revision:Agent_core_sha256.t ->
   allow_keeper:(string -> bool) ->
   request:linear_request ->
   unit ->

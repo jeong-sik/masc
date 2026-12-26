@@ -21,7 +21,7 @@ val accept_http : config:Workspace.config -> installation_id:string -> binding_i
     authenticated Slack [url_verification] challenges without writing a source
     receipt to the inbox. *)
 val poke : config:Workspace.config -> installation_id:string -> binding_id:string ->
-  expected_source_revision:string option -> can_trigger_keeper:(string -> bool) ->
+  expected_source_revision:Agent_core_sha256.t option -> can_trigger_keeper:(string -> bool) ->
   payload:Yojson.Safe.t -> (receipt, error) result
 (** Operator-authorized direct trigger for a ready inbound binding. Checks
     [can_trigger_keeper] for personal Keeper bindings, admits a durable receipt

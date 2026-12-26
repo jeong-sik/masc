@@ -122,7 +122,8 @@ val fence_effect_capable_call :
     [observe_effect_attempted] before the handler runs: the handler may commit
     and then raise or be cancelled, so observing only its return would reopen
     a duplicate-effect window. An input declared [Read_only] cannot change the
-    work and observes nothing (#53702). *)
+    work and observes nothing (#53702). Neither does a call that its client
+    withdrew before it started, because the host does not start it. *)
 
 module Response_clock : sig
   type t

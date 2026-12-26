@@ -286,6 +286,7 @@ let run_turn ?(driver = Runtime_acp_driver.Antigravity) ?effort
       ?(tools = []) ?on_official_client_tool_boundary
       ?official_client_continuation ?official_task_reference
       ?(initial_messages = []) ?librarian_front ?on_carried_front ?on_model_input_window_observation
+      ?(within = fun turn -> turn ())
       ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ?posture host_switch =
   let config : Runtime_execution.acp_client =
     { driver
@@ -370,12 +371,12 @@ let run_turn ?(driver = Runtime_acp_driver.Antigravity) ?effort
              ~mono_clock:(Eio.Stdenv.mono_clock env)
              ~sw
              (fun () ->
-                turn ();
+                within turn;
                 Keeper_acp_host.evict_keeper ~keeper_name))
        | Turn_switch ->
          check bool "no root switch, so the turn makes its own host" true
            (Option.is_none (Eio_context.get_root_switch_opt ()));
-         turn ();
+         within turn;
          Keeper_acp_host.evict_keeper ~keeper_name)
 ;;
 
@@ -984,17 +985,78 @@ let test_declared_folders_stay_out_of_private_folders () =
     ]
 ;;
 
+let unwrap = function
+  | Ok value -> value
+  | Error why -> fail (Runtime_acp_error.error_to_string why)
+;;
+
+(* The mock agent with no turn around it. *)
+let start_client ~fs ~clock ~sw ~base_path ~script ~cwd_marker scenario =
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let config =
+    { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:base_path) with cli_path="python3"
+    ; args=[script; cwd_marker; "keep"; scenario] } in
+  unwrap (Runtime_acp_client.start ~fs ~sw ~clock ~proc_mgr ~config
+    ~native_posture:Runtime_native_tools.Native_none ())
+;;
+
+(* A call can wait for the ones ahead of it longer than its client waits. The
+   host then starts nothing, and no result comes that would close a block. *)
+let test_a_withdrawn_call_opens_no_block () =
+  with_keeper "withdrawn-call" (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let client =
+        start_client ~fs:env#fs ~clock:env#clock ~sw ~base_path ~script ~cwd_marker "answer" in
+      let ran = ref [] and blocks = ref [] in
+      let tool : Keeper_official_client_host.dynamic_tool =
+        { name = "probe"
+        ; description = "Records that it ran"
+        ; input_schema = `Assoc [ "type", `String "object" ]
+        ; loading = Runtime_official_client_tool.On_demand
+        ; result_bound = Runtime_official_client_tool.Unbounded
+        ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
+        ; call_effect = Agent_core.Tool.(Always Effect_possible)
+        ; call =
+            (fun ~call_id _ ->
+              let started =
+                Runtime_tool_withdrawal.start (fun () -> ran := call_id :: !ran) in
+              { success = Option.is_some started; content = "probed"; content_blocks = None
+              ; abort_turn = None; on_response_sent = None })
+        }
+      in
+      let binding : Keeper_acp_host.active_turn_binding =
+        { client
+        ; tools = [ tool ]
+        ; on_tool_started =
+            (fun ~call_id ~tool_name:_ ~arguments:_ ->
+              blocks := ("opened", call_id) :: !blocks;
+              true)
+        ; on_tool_finished = (fun ~call_id -> blocks := ("closed", call_id) :: !blocks)
+        }
+      in
+      let succeeds call_id ~withdrawn =
+        let call = Runtime_tool_withdrawal.create () in
+        if withdrawn then Runtime_tool_withdrawal.withdraw call;
+        let response =
+          Runtime_tool_withdrawal.during call (fun () ->
+            Keeper_acp_host.answer_call binding tool ~call_id ~arguments:(`Assoc []))
+        in
+        response.Runtime_official_client_mcp_http.outcome.Runtime_official_client_mcp.success
+      in
+      check bool "the withdrawn call is refused" false (succeeds "left" ~withdrawn:true);
+      check (list (pair string string)) "and opens no block" [] !blocks;
+      check bool "the next call succeeds" true (succeeds "kept" ~withdrawn:false);
+      check (list string) "only the next call ran" [ "kept" ] !ran;
+      check (list (pair string string)) "and its block is closed"
+        [ "opened", "kept"; "closed", "kept" ] (List.rev !blocks);
+      Runtime_acp_connection.close client)))
+;;
+
 let test_cancelled_admission () =
-  let unwrap = function Ok v -> v | Error why -> fail (Runtime_acp_error.error_to_string why) in
   with_keeper "cancelled-fork" (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-      let clock = env#clock in
-      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
-      let config =
-        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:base_path) with cli_path="python3"
-        ; args=[script; cwd_marker; "keep"; "fork"] } in
-      let client = unwrap (Runtime_acp_client.start ~fs:env#fs ~sw ~clock ~proc_mgr ~config
-          ~native_posture:Runtime_native_tools.Native_none ()) in
+      let client =
+        start_client ~fs:env#fs ~clock:env#clock ~sw ~base_path ~script ~cwd_marker "fork" in
       let session = unwrap (Runtime_acp_session.new_session client ~cwd:base_path ()) in
       let writes = ref 0 in
       let prompt before_send =
@@ -1498,6 +1560,51 @@ let test_stop_precedes_cancelled_result () =
       | _ -> fail "missing tool call or prompt cancellation"))
 ;;
 
+(* A person stops the turn while one of its tools runs. A pooled host runs that tool in its
+   own switch, so it does not end with the turn's. The Keeper's next turn can begin as soon
+   as this one is over, and by then it must be able to read which call was cut. *)
+let test_a_stopped_turn_leaves_word_of_the_call_it_cut host_switch () =
+  let module Outbox = Keeper_client_tool_outbox in
+  let keeper_name = "stopped-by-a-person-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let running, runs = Eio.Promise.create () in
+      let tool =
+        Agent_core.Tool.create ~name:"push" ~description:"Push a branch" ~parameters:[] (fun _ ->
+          Eio.Promise.resolve runs ();
+          (* Slow to stop, so a turn that does not wait for it is over first. *)
+          Fun.protect Eio.Fiber.await_cancel ~finally:(fun () ->
+            Eio.Cancel.protect (fun () -> Eio.Time.sleep (Eio.Stdenv.clock env) 0.5)))
+      in
+      let stopped turn =
+        (match
+           Eio.Switch.run (fun sw ->
+             Eio.Fiber.fork ~sw turn;
+             Eio.Promise.await running;
+             Eio.Switch.fail sw Keeper_registry_types.Operator_interrupt)
+         with
+         | () -> fail "the turn outlived its stop"
+         | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ());
+        match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only with
+        | Error detail -> fail detail
+        | Ok kept ->
+          check (list string) "the word is there when the turn is over" [ "push" ]
+            (List.filter_map
+               (fun receipt_id ->
+                  Option.map
+                    (fun (call : Outbox.Summary.t) -> call.tool_name)
+                    (Outbox.receipt_summary kept ~receipt_id))
+               (Outbox.words kept))
+      in
+      ignore
+        (Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
+           run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+             ~posture:Runtime_native_tools.Native_none ~scenario:"stop" ~tools:[ tool ]
+             ~check_attempt:(fun _ -> fail "the stopped turn returned")
+             ~within:stopped host_switch)
+         : Runtime_acp_host_folders.close_outcome)))
+;;
+
 (* 2100-01-01, the reset the mock's "quota" scenario states: ahead of any clock
    this suite runs on, and far past the day a relative wait is kept to. *)
 let mock_quota_resets_at = 4102444800.
@@ -1711,6 +1818,8 @@ let () =
                 (test_a_continuation_carries_its_request host_switch)
             ; test_case "a continuation starts no other session" `Quick
                 (test_a_continuation_starts_no_other_session host_switch)
+            ; test_case "a stopped turn leaves word of the call it cut" `Quick
+                (test_a_stopped_turn_leaves_word_of_the_call_it_cut host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
      @ [ "declared folders"
@@ -1770,6 +1879,8 @@ let () =
                   ~scenario:"muse-unexplained" ~next:"mistral_vibe" ~asks_next:false)
            ] ]
      @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
+       ; "a call", [ test_case "a withdrawn call opens no block" `Quick
+                       test_a_withdrawn_call_opens_no_block ]
        ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
                      test_stop_precedes_cancelled_result ] ])
 ;;

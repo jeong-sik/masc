@@ -96,6 +96,10 @@ type dynamic_tool =
       (** Producer contract for [call], valid even if [call] fails or is
           cancelled. It may be evaluated more than once before dispatch. *)
   ; call : call_id:string -> Yojson.Safe.t -> dynamic_tool_result
+      (** While its turn goes on, a transport also hands over a call that its
+          client withdrew before it started, so that the host can keep the word
+          that it did not run. A tool with an effect must not start it
+          ({!Runtime_tool_withdrawal.start}). *)
   }
 
 val dynamic_tool_bytes : dynamic_tool list -> int

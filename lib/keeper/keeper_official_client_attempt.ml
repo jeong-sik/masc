@@ -189,7 +189,9 @@ let fence_effect_capable_call
       (fun ~call_id input ->
         (match Agent_core.Tool.effect_of tool.call_effect input with
          | Agent_core.Tool.Read_only -> ()
-         | Agent_core.Tool.Effect_possible -> observe_effect_attempted ());
+         | Agent_core.Tool.Effect_possible ->
+           (* The host asks the same question next, with no wait in between. *)
+           ignore (Runtime_tool_withdrawal.start observe_effect_attempted : unit option));
         tool.call ~call_id input)
   }
 ;;

@@ -24,7 +24,10 @@ type tool_response =
     [delivery_observer ()] is asked for the observer once, after [stop] has
     closed admission and before the response is written, so asking may wait.
     The observer runs only after the full HTTP response write succeeds, and not
-    for a call that its client withdrew while it ran. *)
+    for a call that its client withdrew by then, nor for one whose connection was
+    seen closed when the answer was ready to write. A client that stops waiting
+    without a word and keeps the connection open cannot be told from one that
+    waits. *)
 
 val server_name : t -> string
 (** The server name the bridge was started with. *)
@@ -57,9 +60,14 @@ val start :
     while no dispatch mutex is held over a tool handler or predecessor wait.
     Cancelling a queued Serial call preserves its predecessors for followers;
     it never releases their effect boundary early.
-    A call that its client withdraws with [notifications/cancelled] while it is
-    queued does not start. One that has started runs to its end, and
-    {!Runtime_tool_withdrawal.wait} tells it. *)
+    A client withdraws a call with [notifications/cancelled]. A call that is
+    withdrawn while it is queued leaves the queue at once. [call_tool] then answers
+    it, and must not start what has an effect ({!Runtime_tool_withdrawal.start}). A
+    call that has started runs to its end, and {!Runtime_tool_withdrawal.wait} tells
+    it.
+    A closed connection withdraws nothing. The call runs and is answered, but once
+    the client has ended its input the [delivery_observer] is not told that the
+    answer was sent, since nobody may be there to read it. *)
 
 type endpoint =
   { url : string
@@ -84,6 +92,10 @@ val await_host_stop : t -> Runtime_official_client_tool.host_stop
     New calls receive an explicit no-execution outcome. A later terminal failure
     outranks an earlier successful/deferred stop. Waiting holds no dispatch lock.
     A failed-write boundary never certifies response delivery or consumption. *)
+
+val await_calls : t -> unit
+(** Wait until each call admitted before now is over, whether it ran or only waited
+    in line. *)
 
 val client_phase : t -> Runtime_official_client_mcp.phase
 (** How far any client session has come on this bridge (RFC-0520 D1). Reports

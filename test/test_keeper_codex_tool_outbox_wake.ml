@@ -471,6 +471,24 @@ let test_turn_entry_reads_the_outbox_once () =
        fail "a new reader sees the acknowledged receipt and retires the row");
     check int "the row is retired" 0 (List.length (pending config)))
 
+(* The next turn reads that a call was interrupted. That is no reason to start one: the
+   person who stopped the call would see its work begin again. *)
+let test_word_of_a_call_without_a_result_opens_no_turn () =
+  with_workspace (fun config _ _ ->
+    let module Outbox = Keeper_client_tool_outbox in
+    let producer =
+      get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+             ~base_path:config.Workspace.base_path ~keeper_name ~runtime_label:"host"
+             ~turn_count:1) in
+    get (Outbox.retain_word producer ~invocation_index:0 ~call_id:"interrupted"
+           ~tool_name:"Execute" ~arguments:(Outbox.Known (`Assoc [])) "its effect is unknown");
+    notify config;
+    check int "the word opens no turn" 0 (List.length (pending config));
+    retain config (receipt "turn-1");
+    notify config;
+    check int "a result opens one" 1 (List.length (pending config));
+    check int "which reads both" 2 (List.length (Outbox.receipt_ids (snapshot config))))
+
 let test_paused_owner_keeps_its_result () =
   with_workspace (fun config meta _ ->
     let paused = {meta with Keeper_meta_contract.paused=true} in
@@ -1030,6 +1048,8 @@ let () =
       test_case "turn entry reads the outbox once for all rows" `Quick test_turn_entry_reads_the_outbox_once;
       test_case "spent results leave the queue in one commit" `Quick
         test_spent_results_leave_in_one_commit;
+      test_case "word of a call without a result opens no turn" `Quick
+        test_word_of_a_call_without_a_result_opens_no_turn;
       test_case "paused owner is preserved" `Quick test_paused_owner_keeps_its_result;
       test_case "unreadable result remains pending until owner repair" `Quick test_unreadable_result_is_not_consumed;
       test_case "a shutdown hold waits and the first pass after its release notifies" `Quick

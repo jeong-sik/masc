@@ -20,14 +20,15 @@ const named = ({ mark }: Placed, lines: Around['lines']): string => {
 }
 
 /** What lies over a line. What a style puts before an element or after it has no name. */
-export function thingOver({ at, by, over: blot }: Lettered, { nodes, lines }: Around): string {
+export function thingOver({ at, by, over: blot }: Pick<Lettered, 'at' | 'by' | 'over'>, { nodes, lines }: Pick<Around, 'nodes' | 'lines'>): string {
   if (!blot) return UNKNOWN
   if (blot.inked) {
     const other = lines.findLast(l => l.at !== at && isIn(l.ink, blot.at) && alike(l.shows, blot.colour))
     return other ? `${other.at} "${other.text}"` : UNKNOWN
   }
   const own = by.split(' > ')[0]!, within = new Map(nodes.map(n => [n.mark, n.within])), holders = new Set<string>()
-  for (let mark: string | undefined = own; mark; mark = within.get(mark)) holders.add(mark)
+  // One mark can stand at several places of a page, and then two can hold each other.
+  for (let mark: string | undefined = own; mark !== undefined && !holders.has(mark); mark = within.get(mark)) holders.add(mark)
   // Later things lie over earlier ones, unless a style says otherwise: then their colour tells.
   const here = nodes.filter(n => !holders.has(n.mark) && isIn(n, blot.at)), later = nodes.slice(nodes.findIndex(n => n.mark === own))
   const found = here.findLast(n => n.fill && alike(n.fill, blot.colour)) ?? here.findLast(n => isPicture(n) && later.includes(n))

@@ -331,7 +331,7 @@ let idle ~clock (settings : Wire_models.t) (job : job) =
       Some
         (Say.make ~ko:"지금은 실행되지 않습니다. 출력 길이 한도를 설정하면 실행됩니다."
            ~en:"Not running. Set a max output length to enable it.")
-  | Some Model, _, _ ->
+  | Some (Model | Table), _, _ ->
       Some
         (Say.make ~ko:"모델을 지정하면 이 작업이 실행됩니다." ~en:"Assign a model to run this job.")
   | (Some Able_account | None), _, _ when Option.is_some (Models_rows.halt settings) -> None

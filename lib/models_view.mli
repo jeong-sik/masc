@@ -69,6 +69,9 @@ type job_lack =
     (** No account of its steps does this job: it is off, it does not say how
         many calls it takes at once or how long an answer may take, or its
         model cannot do the job. *)
+  | Table
+    (** An add-on asks for it and the file has no table for it. It does not
+        follow the default order before a person has it do so. *)
 [@@deriving enumerate]
 
 type job =
@@ -189,7 +192,8 @@ type t =
   ; services : Models_account_view.t list
   ; keepers : keeper list
   ; jobs : job list
-    (** Every job of MASC and of its add-ons. *)
+    (** Every job of MASC, every one the file has for an add-on, and those the
+        add-ons ask for beside them. *)
   ; media : seat list  (** Every seat, filled or not. *)
   }
 
@@ -197,7 +201,7 @@ val job_lacks :
   Runtime_schema.config ->
   called:(string * string list) list ->
   (Runtime_schema.exact_output_lane_decl * job_lack option) list
-(** Each of {!t.jobs} for the settings, with what it goes without
+(** Each of {!t.jobs} that the settings alone tell of, with what it goes without
     ({!job.lacks}) when it calls the runtimes [called] has by its
     {!Runtime_schema.exact_lane_key}. *)
 
@@ -209,5 +213,7 @@ val load :
   now:float ->
   config:Workspace.config ->
   described:(Runtime_schema.addon_lane * string) list ->
+  asked:Runtime_schema.addon_lane list ->
   (t, string) result
-(** {!settings}, with who answers now. *)
+(** {!settings}, with who answers now. [described] is what the add-ons say of
+    their jobs, and [asked] the jobs that those that are on ask a model for. *)

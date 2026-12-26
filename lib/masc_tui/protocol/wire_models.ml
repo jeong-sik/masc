@@ -163,7 +163,7 @@ type file =
   | Rejected of string
 
 type job_steps = Own of step list | Followed of step list | No_steps
-type job_lack = Output_limit | Model | Able_account
+type job_lack = Output_limit | Model | Able_account | Table
 
 type job = {
   name : string;

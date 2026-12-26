@@ -1001,7 +1001,9 @@ work, and other changes are still saved.
 The model of a job that a Lane Add-on brings. `<declaration>` is the id of the
 installed Add-on and `<output>` the name it gives the answer: `a`-`z`, `0`-`9` and `_`,
 starting with a letter. The keys and rules are those above, except that a job without a
-table does not run. A table for an Add-on that is not installed does nothing. See
+table does not run. While the Add-on is on, the Models screen lists such a job too, and
+choosing a model for it there, or having it follow the default order, writes the table.
+A table for an Add-on that is not installed does nothing. See
 [lane add-on TOML](guides/lane-addon-toml.md).
 
 ## 7. How wide a turn is

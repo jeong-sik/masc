@@ -5517,6 +5517,7 @@ enum ModelJobLack {
   OUTPUT_LIMIT
   MODEL
   ABLE_ACCOUNT
+  TABLE
 }
 
 type ModelKeeper {

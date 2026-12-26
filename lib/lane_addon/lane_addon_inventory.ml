@@ -142,18 +142,25 @@ let live_of_declaration ~config ~run_id ~installation_id =
     | Some owner when String.equal instance.run_id run_id
         && String.equal owner.Lane_addon_retained_binding.id installation_id -> Some instance.instance_id
     | Some _ | None -> None)
-let described_in (reading : Lane_addon_instance.configuration_reading) =
-  reading.Lane_addon_instance.snapshot.declarations |> List.concat_map (fun (declaration : Lane_addon_config.declaration) ->
-    declaration.package.exact_outputs |> List.filter_map (fun (output : exact_output) ->
-      (* A declaration that loaded has an id and names its outputs by the same
-         rule, so the lane is always there. *)
-      match output.description, Runtime_schema.addon_lane ~declaration_id:declaration.id ~output:output.name with
-      | Some words, Ok lane -> Some (lane, words)
-      | None, (Ok _ | Error _) | Some _, Error (_ : string) -> None))
-let described_jobs ~config = Eio_context.run_on_owner_domain (fun () ->
+let jobs_of (declaration : Lane_addon_config.declaration) =
+  declaration.package.exact_outputs |> List.filter_map (fun (output : exact_output) ->
+    (* A declaration that loaded has an id and names its outputs by the same
+       rule, so the lane is always there. *)
+    match Runtime_schema.addon_lane ~declaration_id:declaration.id ~output:output.name with
+    | Ok lane -> Some (lane, output)
+    | Error (_ : string) -> None)
+let described_in (declaration : Lane_addon_config.declaration) =
+  jobs_of declaration |> List.filter_map (fun (lane, (output : exact_output)) ->
+    Option.map (fun words -> lane, words) output.description)
+let asked_in (declaration : Lane_addon_config.declaration) =
+  if declaration.enabled then List.map fst (jobs_of declaration) else []
+let from_declarations ~config read = Eio_context.run_on_owner_domain (fun () ->
   Option.bind (Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config))
     (fun m -> m.Lane_addon_instance.configuration_status)
-  |> Option.fold ~none:[] ~some:described_in)
+  |> Option.fold ~none:[] ~some:(fun (reading : Lane_addon_instance.configuration_reading) ->
+    List.concat_map read reading.Lane_addon_instance.snapshot.declarations))
+let described_jobs ~config = from_declarations ~config described_in
+let asked_jobs ~config = from_declarations ~config asked_in
 (* The stored records are decoded on the thread that read them, as
    [read_retained_bindings] judges them, and the detached ones, nearly all of
    them, are left there: no declaration waits on a stopped worker

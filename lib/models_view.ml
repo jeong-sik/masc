@@ -40,6 +40,7 @@ type job_lack =
   | Output_limit
   | Model
   | Able_account
+  | Table
 [@@deriving enumerate]
 
 type job =
@@ -421,6 +422,13 @@ let lack_of settings (job : Runtime_schema.exact_output_lane_decl) ~steps ~calle
     | _ :: _, (Some (_ :: _) | None) -> None)
 ;;
 
+let words_of ~described lane =
+  List.find_map
+    (fun (of_lane, words) ->
+       if Runtime_schema.equal_addon_lane lane of_lane then Some words else None)
+    described
+;;
+
 let job_view
       ~now
       ~step_of
@@ -449,11 +457,7 @@ let job_view
   ; description =
       (match job.owner with
        | Builtin _ -> None
-       | Addon lane ->
-         List.find_map
-           (fun (of_lane, words) ->
-              if Runtime_schema.equal_addon_lane lane of_lane then Some words else None)
-           described)
+       | Addon lane -> words_of ~described lane)
   ; required = is_required job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
@@ -465,8 +469,24 @@ let job_view
   }
 ;;
 
+(* The server refuses such a job until its table is there, and the default
+   order does not do it either. *)
+let job_without_a_table ~described lane =
+  { name = Runtime_schema.exact_lane_key (Addon lane)
+  ; description = words_of ~described lane
+  ; required = false
+  ; enabled = true
+  ; max_output_tokens = None
+  ; follows_default = false
+  ; steps = []
+  ; lacks = Some Table
+  ; answers_now = None
+  ; resumes_at = None
+  }
+;;
+
 (* The jobs of MASC, those the file says nothing of too, and then the ones of
-   the add-ons. *)
+   the add-ons that have a table. *)
 let jobs_of (settings : Runtime_schema.config) =
   let declared = settings.exact_output_lane_decls in
   let builtin lane =
@@ -492,7 +512,7 @@ let job_lacks settings ~called =
     (jobs_of settings)
 ;;
 
-let job_views ~now ~step_of ~described readings settings =
+let job_views ~now ~step_of ~described ~asked readings (settings : Runtime_schema.config) =
   (* The server leaves out of a job what cannot do it, so what the file lists
      can be more than what the job calls. While the registry cannot be read, no
      job can start either. *)
@@ -501,10 +521,17 @@ let job_views ~now ~step_of ~described readings settings =
     | Ok called -> called
     | Error (_ : string) -> []
   in
+  let has_a_table lane =
+    List.exists
+      (fun (job : Runtime_schema.exact_output_lane_decl) ->
+         Runtime_schema.equal_exact_lane_owner job.owner (Addon lane))
+      settings.exact_output_lane_decls
+  in
   List.map
     (fun job ->
        job_view ~now ~step_of ~called ~described readings settings job (Runtime_schema.steps_of_job job))
     (jobs_of settings)
+  @ (List.filter (Fun.negate has_a_table) asked |> List.map (job_without_a_table ~described))
 ;;
 
 (* A seat calls the first account that is on, and no other after it. The ones
@@ -731,7 +758,7 @@ let file_of
   | None, Error why -> Refused why
 ;;
 
-let load ~now ~(config : Workspace.config) ~described =
+let load ~now ~(config : Workspace.config) ~described ~asked =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime_config_file.load_config_observation () in
   let* revision, settings = source snapshot on_disk in
@@ -794,7 +821,7 @@ let load ~now ~(config : Workspace.config) ~described =
                 ~spare
                 ~readings
                 ~positions)
-    ; jobs = job_views ~now ~step_of ~described readings settings
+    ; jobs = job_views ~now ~step_of ~described ~asked readings settings
     ; media = seat_views ~now ~step_of readings settings.media
     }
 ;;

@@ -427,9 +427,10 @@ let changes settings = function
       | _ :: _ -> Ok [ Set_job_steps { job; steps = Some (List.map fst steps) } ])
   | Follow_default name -> (
       let* job = job_named settings name in
-      match job.steps with
-      | Followed _ | No_steps -> Ok []
-      | Own _ -> Ok [ Set_job_steps { job = name; steps = None } ])
+      match job.steps, job.lacks with
+      | Followed _, _ | No_steps, (Some (Output_limit | Model | Able_account) | None) -> Ok []
+      | Own _, _ | No_steps, Some Table ->
+          Ok [ Set_job_steps { job = name; steps = None } ])
 
 let passing_over settings unable = function
   | Leave_default { job; without } -> (

@@ -216,7 +216,12 @@ let file (s : G.model_settings) =
       Error "refusal: only a file that nothing runs is refused"
 
 let job_lacks =
-  [ (Output_limit, "OUTPUT_LIMIT"); (Model, "MODEL"); (Able_account, "ABLE_ACCOUNT") ]
+  [
+    (Output_limit, "OUTPUT_LIMIT");
+    (Model, "MODEL");
+    (Able_account, "ABLE_ACCOUNT");
+    (Table, "TABLE");
+  ]
 
 let job path (j : G.job) : (job, string) result =
   let* steps = each (path ^ ".steps") step j.steps in

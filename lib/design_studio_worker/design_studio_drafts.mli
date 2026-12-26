@@ -52,6 +52,9 @@ val change : Store.db -> design:string -> int -> (change option, string) result
 val of_design : Store.db -> string -> (t list, string) result
 (** The newest first. *)
 
+val newest_of : Store.db -> string -> (int option, string) result
+(** The number of the newest draft of a design. *)
+
 val newest : Store.db -> most:int -> (t list, string) result
 (** Of all designs, the newest first. *)
 

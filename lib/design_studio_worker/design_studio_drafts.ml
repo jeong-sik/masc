@@ -119,6 +119,12 @@ let change db ~design n =
           | Some (_ : string) -> Result.map Option.some (Store.json_at change_shape row 0)))
 
 let of_design db design = select db "WHERE design = ? ORDER BY n DESC" [ Store.text design ]
+
+let newest_of db design =
+  Result.map Option.join
+    (Store.first db "SELECT MAX(n) FROM drafts WHERE design = ?" [ Store.text design ]
+       (fun row -> Store.number_or_null_at row 0))
+
 let newest db ~most = select db "ORDER BY seq DESC LIMIT ?" [ Store.number most ]
 let wearing db address = select db "WHERE wears = ? ORDER BY seq" [ Store.text address ]
 

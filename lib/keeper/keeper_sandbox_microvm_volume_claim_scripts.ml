@@ -20,6 +20,12 @@ let volume_claimant_env_var = "MASC_VOLUME_CLAIMANT"
    does not know, and a script writes or removes one file without reading
    another workspace's. *)
 let volume_left_dir_name = ".masc-volume-left"
+let marker_tmp_suffix = ".tmp"
+
+let claim_root_entries =
+  [ volume_claims_marker_name; volume_claims_marker_name ^ marker_tmp_suffix; volume_left_dir_name ]
+;;
+
 let volume_left_name_env_var = "MASC_VOLUME_LEFT_NAME"
 let volume_left_entry_env_var = "MASC_VOLUME_LEFT_ENTRY"
 
@@ -109,7 +115,7 @@ LC_ALL=C
 export LC_ALL
 marker=%s
 %s
-tmp=$marker.tmp
+tmp=$marker%s
 if ! command -v cmp >/dev/null 2>&1; then
   printf 'claims marker byte comparison is unavailable\n' >&2
   exit 1
@@ -159,7 +165,7 @@ printf ']\n' >> "$tmp"
 mv -f "$tmp" "$marker"
 forget_that_it_left
 printf 'added\n'|sh}
-    (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
+    (Filename.quote marker) volume_claim_validate_script marker_tmp_suffix volume_left_dir_name
 ;;
 
 (* Reads [$marker]. *)
@@ -235,7 +241,7 @@ if [ ! -f "$marker" ]; then
   if left_before; then printf 'released-last\n'; else printf 'absent\n'; fi
   exit 0
 fi
-tmp=$marker.tmp
+tmp=$marker%s
 if ! validate_marker > "$tmp" || ! cmp -s "$marker" "$tmp"; then
   rm -f "$tmp"
   printf 'claims marker is not a complete supported array\n' >&2
@@ -276,7 +282,7 @@ mv -f "$tmp" "$marker"
 printf 'kept\n'
 cat "$marker"|sh}
     (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
-    write_left_entry_script
+    marker_tmp_suffix write_left_entry_script
 ;;
 
 let volume_claims_read_script_with ~marker =

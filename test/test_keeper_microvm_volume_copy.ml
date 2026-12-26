@@ -99,6 +99,39 @@ printf 'copied another\n' > .masc-volume-copy && printf z > lost+found/found|sh}
     Alcotest.(check string) "its files are left" "y" (read (Filename.concat target "alice/-dash")))
 ;;
 
+let test_only_volume_metadata_stays_behind () =
+  with_volumes (fun ~source ~target ~tools:_ ~run ->
+    let file root = Filename.concat root ".masc-volume-claims.json.backup" in
+    let notes root = Filename.concat root ".masc-volume-notes" in
+    let nested root = Filename.concat (notes root) ".masc-volume-claims.json" in
+    Unix.mkdir (notes source) 0o700;
+    write (file source) "work";
+    write (nested source) "nested";
+    let marker path = Filename.concat path ".masc-volume-claims.json.tmp" in
+    let departures path = Filename.concat path ".masc-volume-left" in
+    write (marker source) "pending";
+    Unix.mkdir (departures source) 0o700;
+    write (Filename.concat (departures source) "old.json") "left";
+    let result = run () in
+    Alcotest.(check int) "copied" 0 result.code;
+    Alcotest.(check string) "a similarly named file" "work" (read (file target));
+    Alcotest.(check string) "a nested file with a reserved basename" "nested" (read (nested target));
+    Alcotest.(check bool) "no pending claim on the copy" false (Sys.file_exists (marker target));
+    Alcotest.(check bool) "no departures on the copy" false (Sys.file_exists (departures target));
+    Alcotest.(check string) "the source keeps its pending claim" "pending" (read (marker source));
+    Alcotest.(check string) "and its departure" "left"
+      (read (Filename.concat (departures source) "old.json")))
+;;
+
+let test_a_missing_file_like_a_marker_prevents_completion () =
+  with_volumes (fun ~source ~target ~tools ~run ->
+    let notes root = Filename.concat root ".masc-volume-notes" in
+    write (notes source) "keep me";
+    cp_followed_by ~tools ("rm -f " ^ Filename.quote (notes target));
+    refused "missing file" ~target ~says:"the copy differs from the original\n" (run ());
+    Alcotest.(check string) "the source is unchanged" "keep me" (read (notes source)))
+;;
+
 let test_an_empty_volume_is_copied () =
   with_volumes (fun ~source:_ ~target:_ ~tools:_ ~run ->
     let result = run () in
@@ -978,6 +1011,10 @@ let () =
   Alcotest.run "keeper_microvm_volume_copy"
     [ ( "script"
       , [ Alcotest.test_case "everything is copied" `Quick test_everything_is_copied
+        ; Alcotest.test_case "only metadata at the root stays behind" `Quick
+            test_only_volume_metadata_stays_behind
+        ; Alcotest.test_case "a missing file like a marker prevents completion" `Quick
+            test_a_missing_file_like_a_marker_prevents_completion
         ; Alcotest.test_case "an empty volume is copied" `Quick test_an_empty_volume_is_copied
         ; Alcotest.test_case "an original that changes is refused" `Quick
             test_an_original_that_changes_is_refused

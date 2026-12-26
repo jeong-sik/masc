@@ -13,6 +13,20 @@ let helper_name ~base_path ~keeper_name =
 (* Files of other users are read, and given back their owners and modes. *)
 let capabilities = [ "CAP_CHOWN"; "CAP_DAC_OVERRIDE"; "CAP_FOWNER"; "CAP_FSETID" ]
 
+let recovery_dir = "lost+found"
+let stamp = ".masc-volume-copy"
+let next_stamp = stamp ^ ".new"
+let lists = ".masc-volume-lists"
+
+(* Only these root entries belong to the volume itself. A similar name,
+   or the same name inside a work directory, is part of the copy. *)
+let volume_entries =
+  recovery_dir :: stamp :: next_stamp :: lists
+  :: Keeper_sandbox_microvm_volume_claim_scripts.claim_root_entries
+  |> List.map (fun name -> "-path " ^ Filename.quote ("./" ^ name))
+  |> String.concat " -o "
+;;
+
 (* [cp] succeeding does not say the original held still, so both sides are
    listed: names, kinds, owners, modes, link counts, sizes, times and the SHA-256
    of every file. The original is listed again after the copy. The lists are kept
@@ -30,34 +44,41 @@ export LC_ALL
 source=%s
 target=%s
 name=%s
-stamp=$target/.masc-volume-copy
-lists=$target/.masc-volume-lists
+recovery_dir=%s
+stamp=$target/%s
+next_stamp=$target/%s
+lists=$target/%s
+find_work() {
+  find . -mindepth 1 \( %s \) -prune -o "$@"
+}
 |sh}
     (Filename.quote source) (Filename.quote target) (Filename.quote copy_name)
+    (Filename.quote recovery_dir) (Filename.quote stamp) (Filename.quote next_stamp)
+    (Filename.quote lists) volume_entries
   ^ {sh|fail() { printf '%s\n' "$1" >&2; exit 1; }
 list_tree() {
   cd "$1"
   stat --format='%a %u %g' . > "$2"
-  find . -mindepth 1 \( -path ./lost+found -o -path './.masc-volume-*' \) -prune -o \
+  find_work \
     \( -type d -printf 'd %m %U %G %T@ %P\0' \) -o \
     \( -type l -printf 'l %U %G %T@ %P -> %l\0' \) -o \
     -printf '%y %m %U %G %n %s %T@ %P\0' > "$2.new"
   sort --zero-terminated "$2.new" >> "$2"
-  find . -mindepth 1 \( -path ./lost+found -o -path './.masc-volume-*' \) -prune -o \
-    -type f -print0 > "$2.new"
+  find_work -type f -print0 > "$2.new"
   sort --zero-terminated --output="$2.new" "$2.new"
   xargs --null --no-run-if-empty sha256sum --zero -- < "$2.new" >> "$2"
   rm "$2.new"
 }
-found=$(find "$target" -mindepth 1 -maxdepth 1 ! -name lost+found)
+found=$(find "$target" -mindepth 1 -maxdepth 1 ! -name "$recovery_dir")
 [ -z "$found" ] || fail 'the volume to copy into is not empty'
 printf 'copying %s\n' "$name" > "$stamp"
 mkdir "$lists"
 TMPDIR=$lists
 export TMPDIR
 list_tree "$source" "$lists/before"
-find "$source" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name '.masc-volume-*' \
-  -exec cp --archive --target-directory="$target" -- {} +
+cd "$source"
+# cp descends into each selected directory itself.
+find_work -prune -exec cp --archive --target-directory="$target" -- {} +
 chown --reference="$source" "$target"
 chmod --reference="$source" "$target"
 list_tree "$target" "$lists/copy"
@@ -67,8 +88,8 @@ cmp -s "$lists/before" "$lists/copy" || fail 'the copy differs from the original
 cd /
 rm -r "$lists"
 sync --file-system "$target"
-printf 'copied %s\n' "$name" > "$stamp.new"
-mv "$stamp.new" "$stamp"
+printf 'copied %s\n' "$name" > "$next_stamp"
+mv "$next_stamp" "$stamp"
 sync --file-system "$target"
 printf 'copied %s\n' "$name"|sh}
 ;;

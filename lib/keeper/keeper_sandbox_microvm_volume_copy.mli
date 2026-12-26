@@ -6,7 +6,8 @@ val helper_name : base_path:string -> keeper_name:string -> string
 val copy_script_with : source:string -> target:string -> copy_name:string -> string
 (** What the helper runs, over two folders. It refuses a [target] with anything
     in it, and fails when the original changed meanwhile or the copy is not the
-    same. The last line it writes, only after the copy is on disk, is what
+    same. The filesystem recovery directory and the claim and copy metadata
+    at the root stay behind. The last line it writes, only after the copy is on disk, is what
     {!copy_finished} looks for.
 
     Needs GNU find, coreutils and cmp, which masc's sandbox images have. *)

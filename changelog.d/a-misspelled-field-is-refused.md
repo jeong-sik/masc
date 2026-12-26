@@ -47,8 +47,10 @@
 - MASC's own tools read a whole number written as `5.0` as 5. Most took it for a
   field that was left out: a daily schedule at second `30.0` was stored for
   second 0, and a wiki update was told that it had sent no revision.
-- An official client that asks for an MCP revision the server does not have is
-  answered with one it has. It was refused, and had no tool of MASC in that turn.
+- When an official client offers an unsupported `params.protocolVersion` in the
+  `initialize` body, MASC replies with a supported revision. An unsupported
+  `MCP-Protocol-Version` HTTP header still receives 400. After initialization,
+  send the agreed revision in that header.
 - The log page refuses a cursor that does not read. It gave the newest page, over
   and over, to a script that reads backwards.
 - Unbinding a Telegram chat that is not bound no longer adds an audit row without

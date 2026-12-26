@@ -5,6 +5,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
+import { clearTimeout, setTimeout } from 'node:timers'
 
 type Json = Record<string, unknown>
 interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
@@ -67,8 +68,9 @@ const runs = (program: number): boolean => {
   catch (problem) { return problem instanceof Error && 'code' in problem && problem.code === 'EPERM' }
 }
 
-/** Starts a browser. `ending` stops it, also while it is still starting. */
-export async function startBrowser(program: string, ending?: AbortSignal): Promise<Browser> {
+/** Starts a browser. `ending` stops it, also while it is still starting. `timeoutMs` bounds initial Browser.getVersion. */
+export async function startBrowser(program: string, ending?: AbortSignal, timeoutMs?: number): Promise<Browser> {
+  if (ending?.aborted) throw new BrowserGone('the browser was stopped before it started')
   const profile = await mkdtemp(join(tmpdir(), `design-eyes-${process.pid}-`))
   const child: ChildProcess = spawn(program, [...FLAGS, `--user-data-dir=${profile}`, 'about:blank'],
     // It draws what others wrote, so it gets nothing of what this program was given: no variable, and no home but its own folder.
@@ -91,7 +93,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
     left()
   }
   // A program that never ran has no exit. One that was told to end has both.
-  child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
+  child.on('error', problem => { if (child.pid === undefined) end(problem.message) })
   child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
   write.on('error', () => undefined)
 
@@ -126,7 +128,16 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
     return () => { set.delete(heard); if (!set.size) listeners.delete(key) }
   }
 
-  const { product } = await send('Browser.getVersion', {}).catch(async (problem: unknown) => { await cleared; throw problem })
+  let timedOut = false
+  const timer = timeoutMs === undefined ? undefined : setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, timeoutMs)
+  timer?.unref()
+  const { product } = await send('Browser.getVersion', {})
+    .finally(() => { clearTimeout(timer) })
+    .catch(async (problem: unknown) => {
+      if (alive) { child.kill('SIGKILL'); await gone }
+      await cleared
+      throw timedOut ? new BrowserGone(`Browser.getVersion: did not answer within ${timeoutMs! / 1000} s`) : problem
+    })
   return {
     product: String(product),
     gone,

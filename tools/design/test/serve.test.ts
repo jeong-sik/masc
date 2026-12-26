@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { clearTimeout, setTimeout } from 'node:timers'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { PROTOCOL } from '../src/protocol.ts'
+import { openStore } from '../src/store.ts'
 import { drawing, start } from './program.ts'
 
 const PAGE = '<style>main{padding:24px}h1{font-size:40px;color:#264}</style><main><h1>느린빵</h1><day-card day="목">60개</day-card></main>'
@@ -40,6 +42,50 @@ test('without an edit the texts come back as they are, and every mark stands for
   assert.equal(same.sheet, PAGE)
   assert.deepEqual(same.marks, [['e1', 'e1'], ['e2', 'e2'], ['e3', 'e3']])
   assert.deepEqual(same.edited, [])
+})
+
+test('serve exits cleanly when the browser version changes instead of looping on an aborted signal', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'design-serve-ver-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const versionFile = join(folder, 'version.txt'), js = join(folder, 'stub.mjs'), stub = join(folder, 'stub')
+  await writeFile(versionFile, 'Fake/1')
+  await writeFile(js, `
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
+const r = createReadStream('', { fd: 3 }), w = createWriteStream('', { fd: 4 })
+let buf = ''
+r.on('data', chunk => {
+  buf += chunk.toString('utf8')
+  for (let at = buf.indexOf('\\0'); at >= 0; at = buf.indexOf('\\0')) {
+    const msg = JSON.parse(buf.slice(0, at))
+    buf = buf.slice(at + 1)
+    if (msg.method === 'Browser.getVersion') {
+      const product = readFileSync(${JSON.stringify(versionFile)}, 'utf8').trim()
+      w.write(JSON.stringify({ id: msg.id, result: { product } }) + '\\0')
+    } else if (msg.method === 'Target.createBrowserContext') {
+      process.exit(1)
+    }
+  }
+})
+`)
+  await writeFile(stub, `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`)
+  await chmod(stub, 0o755)
+
+  const { ask, ended } = await start(t)
+  const hi = await ask({ ask: 'hello', protocol: PROTOCOL, kept: join(folder, 'k'), drawn: join(folder, 'd'), fonts: join(folder, 'f'), browser: stub })
+  assert.ok('ok' in hi && hi.ok.browser === 'Fake/1')
+  const sha = await openStore(join(folder, 'k')).put(Buffer.from('not-a-real-webp'))
+  await writeFile(versionFile, 'Fake/2')
+  // First beside kills V1 on Target.createBrowserContext; second sees V2, replies browser_ended, and exits without stdin EOF.
+  const first = await ask({ ask: 'beside', cells: [{ label: 'a', picture: sha, width: 10, height: 10 }] })
+  assert.ok('no' in first && first.no.why === 'browser_ended')
+  const replaced = await ask({ ask: 'beside', cells: [{ label: 'a', picture: sha, width: 10, height: 10 }] })
+  assert.ok('no' in replaced && replaced.no.why === 'browser_ended' && replaced.no.say.some(s => s.includes('was replaced')))
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const code = await Promise.race([
+    ended,
+    new Promise<string>(resolve => { timer = setTimeout(() => resolve('timeout'), 5_000); timer.unref() }),
+  ]).finally(() => { clearTimeout(timer) })
+  assert.equal(code, 0, 'serve.ts must stop reading stdin and exit cleanly after browser version change')
 })
 
 test('the program that masc carries draws what the sources draw', { ...drawing, timeout: 300_000 }, async t => {

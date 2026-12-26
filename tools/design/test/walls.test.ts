@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import { drawing, start } from './program.ts'
+import { startBrowser } from '../src/eyes/browser.ts'
+import { STANDALONE_CSP } from '../src/studio.ts'
+import { browser, drawing, start } from './program.ts'
 
 const run = promisify(execFile), PLENTY = 1 << 28
 
@@ -38,11 +40,28 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
   await writeFile(join(secrets, 'word.css'), `body{background:#f00!important}body::after{content:"${WORD}"}`)
   const { hello, told, draft, drawn } = await start(t)
   await hello()
+  const standalone = await startBrowser(browser!)
+  t.after(() => standalone.close())
   for (const at of [`http://127.0.0.1:${ear.port}`, `http://localhost:${ear.port}`, `file://${secrets}`]) {
     const made = await told({ ask: 'draw', draft: await draft(`<!doctype html><html lang="ko"><head>${ways(at)}</head><body><p>안</p>${ways(at)}</body></html>`), frames: ['390'], brief: '' })
     const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
+    const pageHtml = texts[0]!
     assert.ok(![...texts, JSON.stringify(made)].some(text => text.includes(WORD)), `a word of the files came through ${at}`)
-    assert.ok(!texts[0]!.includes('<title>ran'), `a script ran for ${at}`)
+    assert.ok(!pageHtml.includes('<title>ran'), `a script ran for ${at}`)
+    assert.ok(pageHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${STANDALONE_CSP}">`), 'standalone page.html must carry strict CSP meta')
+    assert.doesNotMatch(pageHtml, /http-equiv\s*=\s*["']?refresh/i, 'standalone page.html must strip refresh metas')
+    assert.ok(made.notes.some(n => /scripts and event handlers/.test(n)), 'notes must warn when sheet contained scripts')
+    // Open the emitted standalone page.html with scripts ENABLED and no Fetch interception to prove CSP seals it.
+    const page = await standalone.open()
+    try {
+      await page.call('Page.enable')
+      const { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
+      const loaded = page.once('Page.loadEventFired')
+      await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: pageHtml })
+      await loaded
+      const title = await page.run(() => document.title)
+      assert.notEqual(title, 'ran', `a script ran in standalone page.html for ${at}`)
+    } finally { await page.close() }
     // The files are red all over, and nothing else on the page is.
     assert.ok(!/#f00000|#ff0000|\bred\b/i.test(made.bounds.map(b => b.readings.map(r => r.say).join()).join()), `red was drawn through ${at}`)
   }

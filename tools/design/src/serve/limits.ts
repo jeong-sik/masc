@@ -1,9 +1,10 @@
 // A drawing may take so much work and memory, and no more. One that goes past
 // that ends with its browser, and the next one gets a new browser.
 import { execFile } from 'node:child_process'
+import { clearTimeout, setTimeout } from 'node:timers'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { Browser } from '../eyes/browser.ts'
+import { type Browser, BrowserGone } from '../eyes/browser.ts'
 import { Refused } from './refused.ts'
 
 export interface Limits {
@@ -31,17 +32,26 @@ async function weigh(programs: readonly number[]) {
 
 export async function within<T>(browser: Browser, work: () => Promise<T>, limits: Limits = DRAWING): Promise<T> {
   let working = true, stopped: string | undefined
-  const stop = (why: string) => { if (working && !stopped) { stopped = why; void browser.close() } }
+  const stop = (why: string) => { if (working && !stopped) { stopped = why; void browser.close().catch(() => undefined) } }
   const clock = setTimeout(() => stop(`the page was not drawn within ${limits.seconds} s`), limits.seconds * 1000)
+  clock.unref()
   const watch = async () => {
     // The browser drew other pages before this one.
     let before: ReadonlyMap<string, number> | undefined
     for (;;) {
       await pause(EVERY, undefined, { ref: false })
       if (!working || stopped) return
-      const programs = await browser.programs()
+      let programs: number[]
+      try { programs = await browser.programs() }
+      catch (problem) { if (problem instanceof BrowserGone) return; continue }
       if (!programs.length) continue
-      const { megabytes, worked } = await weigh(programs)
+      let sample: Awaited<ReturnType<typeof weigh>>
+      try { sample = await weigh(programs) }
+      catch (problem) {
+        if (problem instanceof Error && 'code' in problem && problem.code === 'ENOENT') return
+        continue
+      }
+      const { megabytes, worked } = sample
       before ??= worked
       const spent = [...worked].reduce((sum, [program, seconds]) => sum + seconds - (before!.get(program) ?? 0), 0)
       if (megabytes > limits.megabytes) stop(`the page took ${Math.round(megabytes)} MB of memory, and a drawing may take ${limits.megabytes}`)
@@ -49,7 +59,7 @@ export async function within<T>(browser: Browser, work: () => Promise<T>, limits
     }
   }
   // Its browser can end while it is being weighed. Then the drawing tells of that.
-  watch().catch(() => undefined)
+  void watch().catch(() => undefined)
   try { return await work() }
   catch (problem) { throw stopped ? new Refused('too_heavy', [stopped]) : problem }
   finally { working = false; clearTimeout(clock) }

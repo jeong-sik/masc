@@ -1,6 +1,7 @@
 // Questions as they arrive, read into types that cannot be wrong. What does
 // not fit is told with its place, such as `draft.parts[2].text`.
 import { isAbsolute } from 'node:path'
+import { readSheetEdit } from '../edits.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
   Ask, Beside, Carry, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
@@ -56,15 +57,7 @@ const picture = record<Picture>({
 })
 const draft = record<Draft>({ lang, foundation: maybe(foundation), order: list(text), sheet: sha, parts: distinct(list(piece)), pictures: distinct(list(picture)) })
 
-const where = one('before', 'after', 'first', 'last')
-const swap = record<Extract<SheetEdit, { old: string }>>({ in: maybe(text), old: text, new: text })
-const put = record<Extract<SheetEdit, { put: string }>>({ put: text, where, of: text })
-const move = record<Extract<SheetEdit, { move: string }>>({ move: text, where, of: text })
-const remove = record<Extract<SheetEdit, { remove: string }>>({ remove: text })
-const edit: Read<SheetEdit> = (value, at) => {
-  const has = (name: string) => typeof value === 'object' && value !== null && name in value
-  return has('put') ? put(value, at) : has('move') ? move(value, at) : has('remove') ? remove(value, at) : swap(value, at)
-}
+const edit: Read<SheetEdit> = (value, at) => readSheetEdit(value, at, why => refuse('bad_question', why))
 const pair: Read<readonly [string, string]> = (value, at) => {
   const [before, after, ...more] = list(text)(value, at)
   return before !== undefined && after !== undefined && !more.length ? [before, after] : wrong(at, 'has to be two marks, before and after')

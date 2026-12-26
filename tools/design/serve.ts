@@ -30,5 +30,18 @@ async function open({ protocol, kept, drawn, fonts: folder, browser }: Hello): P
 }
 
 const answer = openLine(open, line => { process.stdout.write(`${line}\n`) })
-for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) if (line.trim()) void answer(line)
+const pending = new Set<Promise<void>>()
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
+ending.signal.addEventListener('abort', () => {
+  lines.close()
+  process.stdin.pause()
+  if (typeof process.stdin.unref === 'function') process.stdin.unref()
+}, { once: true })
+for await (const line of lines) {
+  if (ending.signal.aborted) break
+  if (!line.trim()) continue
+  const work: Promise<void> = answer(line).finally(() => { pending.delete(work) })
+  pending.add(work)
+}
 ending.abort()
+await Promise.allSettled(pending)

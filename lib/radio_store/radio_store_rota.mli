@@ -15,14 +15,17 @@ val request : Yojson.Safe.t -> (request, trouble) result
       one [channel] and with one [host] if they are given;
     - [book]: the [slot_index] of a programme of the [channel] on that [date],
       for a [host], and a [note];
-    - [accept], [decline] and [release]: a [shift_id] and a [note]. *)
+    - [accept], [decline] and [release]: a [shift_id] and a [note].
+    Use zero-padded [YYYY-MM-DD]. Report pagination fields [limit] and [offset]
+    and the reflection fields belong to the separate review actions. *)
 
 val reads_only : request -> bool
 
 val answer :
   Radio_store_database.t -> Radio_station.Config.t -> by:string option -> mic:(string -> string) ->
-  returns:(string -> string option) -> now:float -> request -> (Yojson.Safe.t, trouble) result
+  returns:(string -> string option) -> now:(unit -> float) -> request -> (Yojson.Safe.t, trouble) result
 (** [by] is the presenter who asks, or [None] for the operator. Without a channel
     or a host a booking is for their own. Somebody whom another presenter books
     is invited over their output [mic]: they have the shift when they accept it.
-    [returns] gives the return line of an output. *)
+    [returns] gives the return line of an output. [now] returns Unix seconds
+    and is sampled once. A booking or a change takes the write lock first. *)

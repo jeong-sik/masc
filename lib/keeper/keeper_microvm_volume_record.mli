@@ -159,6 +159,10 @@ val previous_keeper : base_path:string -> created_at:string -> t option -> previ
 val in_use :
   base_path:string -> created_at:string -> volume:string -> legacy_work:string -> t option -> t
 
+val check_destination : source:string -> copy:string -> (unit, string) result
+(** A retry may remove its old destination. It must never be the source.
+    The reader, writer and both copy paths enforce this before any cleanup. *)
+
 val copying :
   base_path:string ->
   created_at:string ->
@@ -172,8 +176,8 @@ val copying :
     answer {!Copy} counts as carried out from here: when the copy stops, the
     operator is asked anew and it does not start over by itself.
     [given_up]: the unfinished copy the record names is kept on the list of
-    leftovers, not replaced. [Error] when the record names another volume than
-    [source], or the removal of another Keeper is not finished. *)
+    leftovers, not replaced. [Error] for identical endpoints, when the record
+    names a different source, or when removal of another Keeper is unfinished. *)
 
 val copying_while_working : t -> t
 (** What {!copying} returned, for a Keeper that could work without the copy. *)

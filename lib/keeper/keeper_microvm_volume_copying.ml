@@ -124,7 +124,8 @@ let dispose_partial ~run ~timeout_sec ~base_path ~keeper_name ~copy disposal =
       match disposal with
       | Operator_requested -> Ok ()
       | Original_required source ->
-        check (List.mem source listed && not (String.equal source copy)) (fun () ->
+        let* () = Record.check_destination ~source ~copy in
+        check (List.mem source listed) (fun () ->
           Printf.sprintf "cannot confirm the original %s of %s" source copy)
     in
     delete_listed_copy ~run ~timeout_sec ~base_path ~keeper_name ~expected ~listed ~copy
@@ -142,10 +143,10 @@ let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~re
   match Record.stopped_while_working ~base_path ~created_at record with
   | None -> Ok ()
   | Some { Record.copy; working_on } ->
+    let* () = Record.check_destination ~source:working_on ~copy in
     let* () =
       check
-        (Names.is_copy_work_volume_name ~base_path ~keeper_name copy
-         && not (String.equal working_on copy))
+        (Names.is_copy_work_volume_name ~base_path ~keeper_name copy)
         (fun () -> Printf.sprintf "invalid interrupted copy %s of %s" copy working_on)
     in
     (* Asking and stopping a helper can both yield. Do not retire the pending
@@ -192,28 +193,31 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
   let open Result.Syntax in
   let list () = Probe.list_apple_volumes ~run ~timeout_sec in
   let done_ =
-    let* legacy_work = Names.work_volume_name ~keeper_name in
-    let* listed = list () in
-    let* () = Record.require_current ~base_path ~keeper_name ~expected in
     let record = expected in
-    let* () =
-      Record.require_listed_work_volumes ~base_path ~keeper_name ~listed
-        (Record.of_this_folder ~base_path record)
-    in
-    let* () =
-      check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
-    in
+    let local_record = Record.of_this_folder ~base_path record in
     (* One that this folder's record does not name by its present path belongs
        to the path the folder had before, where another workspace may be. *)
     let unfinished, given_up =
-      match Record.of_this_folder ~base_path record with
+      match local_record with
       | Some { Record.copying_to = Some copy; _ } ->
         if Names.is_copy_work_volume_name ~base_path ~keeper_name copy
         then Some copy, false
         else None, true
       | Some { Record.copying_to = None; _ } | None -> None, false
     in
+    let* () =
+      match unfinished with
+      | Some copy -> Record.check_destination ~source ~copy
+      | None -> Ok ()
+    in
     let is_unfinished volume = Option.equal String.equal unfinished (Some volume) in
+    let* legacy_work = Names.work_volume_name ~keeper_name in
+    let* listed = list () in
+    let* () = Record.require_current ~base_path ~keeper_name ~expected in
+    let* () = Record.require_listed_work_volumes ~base_path ~keeper_name ~listed local_record in
+    let* () =
+      check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
+    in
     let* copy =
       free_copy_name ~base_path ~keeper_name
         ~listed:(List.filter (fun volume -> not (is_unfinished volume)) listed)

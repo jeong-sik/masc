@@ -11,6 +11,7 @@
 
 import { describeWireType, expectRequiredRecordField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
 import { isRecord } from '../../lib/type-guards'
+import { decodeImpact, type AddonImpact } from './addon-impact'
 
 /** The binding every package accepts at the `sources` check: no observation sources. */
 export const EMPTY_BINDING_TEXT = '{\n  "sources": []\n}'
@@ -18,6 +19,7 @@ export const EMPTY_BINDING_TEXT = '{\n  "sources": []\n}'
 export interface PackagePreview {
   readonly manifest_path: string
   readonly execution_revision: string
+  readonly impact: AddonImpact
   readonly package: {
     readonly id: string
     readonly revision: string
@@ -50,6 +52,7 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
   return {
     manifest_path: expectRequiredStringField(record, 'manifest_path', PREVIEW_CONTEXT),
     execution_revision: expectRequiredStringField(record, 'execution_revision', PREVIEW_CONTEXT),
+    impact: decodeImpact(record.impact),
     package: {
       id: expectRequiredStringField(pkg, 'id', `${PREVIEW_CONTEXT} package`),
       revision: expectRequiredStringField(pkg, 'revision', `${PREVIEW_CONTEXT} package`),

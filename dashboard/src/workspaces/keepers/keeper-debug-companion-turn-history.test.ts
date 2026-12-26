@@ -186,6 +186,49 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     partial.unmount()
   })
 
+  it('drops only the records whose refresh failed and shows them again on a successful read', async () => {
+    let failing: '/tool-calls' | '/raw-traces' | '/checkpoints' | null = null
+    const checkpoint = { snapshot_id: 'snapshot-27', message_count: 27, created_at: 100 }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (failing && url.includes(failing)) return jsonResponse({ error: 'read failed' }, 500)
+      if (url.includes('/tool-calls')) return jsonResponse({ entries: [{ tool: 'inspect-note', execution_id: 'call-9' }] })
+      if (url.includes('/raw-traces')) return jsonResponse({ turns: [{ file: 'trace-42.jsonl' }] })
+      if (url.includes('/turn-records')) return jsonResponse(emptyTurnRecords())
+      if (url.includes('/prompt-captures')) return jsonResponse(makeIndex([]))
+      if (url.includes('/checkpoints')) return jsonResponse({
+        current: checkpoint, current_status: 'available', current_error: null, history: [checkpoint], history_errors: [],
+      })
+      if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({ compaction: { epoch_count: 1 } }, 'albini'))
+      throw new Error(`Unexpected request: ${url}`)
+    }) as typeof fetch
+    const inspect = vi.fn()
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${inspect} />`)
+    const [traceTab, contextTab] = view.getAllByRole('tab')
+    const tool = { name: /inspect-note/ }
+    const trace = { name: /trace-42\.jsonl/ }
+    await view.findByRole('button', tool)
+    expect(view.getByRole('button', trace)).toBeTruthy()
+
+    failing = '/tool-calls'
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(view.queryByRole('button', tool)).toBeNull())
+    expect(view.getByRole('button', trace)).toBeTruthy()
+
+    fireEvent.click(contextTab!)
+    await view.findByText(/snapshot-27/)
+    failing = '/raw-traces'
+    fireEvent.click(traceTab!)
+    fireEvent.click(await view.findByRole('button', tool))
+    expect(view.queryByRole('button', trace)).toBeNull()
+    expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ execution_id: 'call-9' }) }))
+
+    failing = '/checkpoints'
+    fireEvent.click(contextTab!)
+    await waitFor(() => expect(view.queryByText(/snapshot-27/)).toBeNull())
+    view.unmount()
+  })
+
   it('keeps the cache bar on the captured turn when the recent window differs or fails', async () => {
     const base = JSON.parse(readFileSync(
       resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',

@@ -409,12 +409,12 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       if (tc) {
-        if (tc.ok) setToolCalls(tc.value)
-        else errs.push(`도구 호출: ${tc.error.message}`)
+        setToolCalls(tc.ok ? tc.value : null)
+        if (!tc.ok) errs.push(`도구 호출: ${tc.error.message}`)
       }
       if (rt) {
-        if (rt.ok) setRawTraces(rt.value)
-        else errs.push(`원시 추적: ${rt.error.message}`)
+        setRawTraces(rt.ok ? rt.value : null)
+        if (!rt.ok) errs.push(`원시 추적: ${rt.error.message}`)
       }
     }
     if (errs.length > 0) setTraceError(errs.join(' · '))
@@ -503,8 +503,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       }
     }
     if (allowAdmin && cp && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
-      if (cp.ok) setCheckpoints(cp.value)
-      else errs.push(`체크포인트: ${cp.error.message}`)
+      setCheckpoints(cp.ok ? cp.value : null)
+      if (!cp.ok) errs.push(`체크포인트: ${cp.error.message}`)
     }
     if (allowTurnRead && os && canAccessKeeperChat(ownership, authSession.peek())) {
       setCompaction(os.ok ? os.value.compaction : null)

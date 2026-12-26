@@ -49,11 +49,12 @@ let remove path =
   | () | (exception Unix.Unix_error (Unix.ENOENT, _, _)) -> ()
 ;;
 
+(* Only the run's own directory: a workspace that was removed is not put back. *)
 let save t id record =
-  match Fs_compat.mkdir_p (run_directory t id.Wire.run) with
-  | () ->
+  match Unix.mkdir (run_directory t id.Wire.run) 0o700 with
+  | () | (exception Unix.Unix_error (Unix.EEXIST, _, _)) ->
     Fs_compat.save_file_atomic (path t id) (Yojson.Safe.to_string (record_to_json record))
-  | exception ((Sys_error _ | Unix.Unix_error _) as exn) -> Error (Printexc.to_string exn)
+  | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
 ;;
 
 let not_recorded ({ run; call } : Wire.call_id) detail =

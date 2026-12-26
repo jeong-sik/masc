@@ -79,12 +79,13 @@ function waiting({ looks, dresses, rules }: Worn, known: readonly Unread[]): Unr
     .filter(one => !known.some(k => k.why === one.why && k.at === one.at))
 }
 /** What a reading had to leave out. */
-export const unreadOf = ({ unread, figures, typed, marked, meant }: Pick<Facts, 'unread' | 'figures' | 'typed' | 'marked' | 'meant'>, lines: readonly Lettered[], worn: Worn): Unread[] => [
+export const unreadOf = ({ unread, figures, typed, marked }: Pick<Facts, 'unread' | 'figures' | 'typed' | 'marked'>, lines: readonly Lettered[], worn: Worn): Unread[] => [
   ...unread, ...waiting(worn, unread),
   ...figures.filter(f => !f.mute && (f.behind || !f.w || !f.h)).map(({ at, behind }): Unread => ({ why: behind ? 'behind' : 'scrolled', at })),
   ...typed.filter(t => !t.drawn).map(({ at, behind, within }): Unread => ({ why: behind ? 'behind' : within ? 'typed' : 'scrolled', at })),
   ...lines.flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),
-  ...marked.filter(at => !meantIn(meant[at]?.[0] ?? '')).map((at): Unread => ({ why: 'meant', at })),
+  // The elements that stand for one part all have what is written at its place.
+  ...[...new Set(marked.filter(({ say }) => !meantIn(say)).map(({ at }) => at))].map((at): Unread => ({ why: 'meant', at })),
 ]
 
 const MOST = 3

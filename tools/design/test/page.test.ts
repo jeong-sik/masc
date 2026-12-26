@@ -4,7 +4,7 @@ import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
 import { patches, tally } from '../src/eyes/palette.ts'
-import { LOST, MARK } from '../src/expand.ts'
+import { LOST, MARK, MEANT } from '../src/expand.ts'
 import { ground } from '../src/ground.ts'
 import { toNumber } from '../src/share.ts'
 import { browser, drawing, start } from './program.ts'
@@ -109,7 +109,7 @@ const onTheGround = async (html: string) => {
   try {
     const page = await eyes.open(), { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
     await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style>${html}` })
-    return await page.run(readPage, MARK, LOST)
+    return await page.run(readPage, MARK, LOST, MEANT)
   } finally { await eyes.close() }
 }
 

@@ -17,6 +17,8 @@ export const MARK = `${OURS}mark`
 export const LOST = `${OURS}lost`
 /** The outermost elements of a part also say which parts draw them, the outer one first. */
 export const OF = `${OURS}of`
+/** And they hold what was written into data-meant at the places that they stand for, the nearest first. No other element is there to have it. */
+export const MEANT = `${OURS}meant`
 
 /** What was written in a part that has no place for it. */
 export interface Unplaced { readonly at: string; readonly part: string; readonly slot: string }
@@ -56,6 +58,8 @@ interface Standing {
   readonly slotted?: boolean
   /** The places that it came out of, without an element around it that they draw. */
   readonly from?: readonly string[]
+  /** What is written into data-meant at these, the nearest first. */
+  readonly meant?: readonly string[]
 }
 
 /** What is in these is not text, so a brace in it is no hole. */
@@ -97,7 +101,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   body.childNodes = []
   go(written.map(node => ({ node, scope: sheet })), body)
   for (let next = left.pop(); next; next = left.pop()) {
-    const { into, one: { node, scope, mark: outer, slotted, from = [] } } = next, { given } = scope
+    const { into, one: { node, scope, mark: outer, slotted, from = [], meant = [] } } = next, { given } = scope
     if (++nodes > MOST_NODES) throw new TooMuch(`this page holds more than ${MOST_NODES} elements and texts, with its parts in it`)
     if (!isElement(node)) {
       const value = isText(node) ? isElement(into) && RAW.has(into.tagName) ? node.value : fill(node.value, scope) : undefined
@@ -105,7 +109,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       if (value?.trim()) for (const at of from) note(bare, at, counted(value.replace(/\s+/g, ' ').trim()))
       continue
     }
-    if (given && slotOf(node) !== undefined) { go(comes(node, scope, outer).map(one => ({ ...one, from })), into); continue }
+    if (given && slotOf(node) !== undefined) { go(comes(node, scope, outer).map(one => ({ ...one, from, meant })), into); continue }
     // The styles of a part stand once in the head of the page.
     if (given && isPlain(node) && node.tagName === 'style') continue
     const at = markOf(node, scope), mark = outer ?? at
@@ -115,7 +119,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
       if (isPlain(node) && name.includes('-')) unknown.add(name)
       else if (parts.has(name)) inDrawing.add(name)
       if (outer && at) note(draws, outer, at)
-      const ours = mark ? [{ name: MARK, value: mark }, ...(outer && given ? [{ name: OF, value: given.of }] : [])] : []
+      const ours = mark ? [{ name: MARK, value: mark }, ...(outer && given ? [{ name: OF, value: given.of }] : []), ...(meant.length ? [{ name: MEANT, value: JSON.stringify(meant) }] : [])] : []
       const made: Tree.Element = { ...node, attrs: [...attrs, ...ours], childNodes: [], parentNode: into }
       into.childNodes.push(made)
       go(node.childNodes.map(child => ({ node: child, scope })), made)
@@ -133,7 +137,11 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
           fills: Object.fromEntries(fills),
         })
       }
-      go(part.tree.childNodes.map(child => ({ node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark: at, attrs, slots, of: outer && given ? `${given.of} ${name}` : name } }, mark, from: at ? [...from, at] : from })), into)
+      const why = attrs.find(a => a.name === 'data-meant')
+      go(part.tree.childNodes.map(child => ({
+        node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark: at, attrs, slots, of: outer && given ? `${given.of} ${name}` : name } },
+        mark, from: at ? [...from, at] : from, meant: why ? [why.value, ...meant] : meant,
+      })), into)
     }
   }
   return {

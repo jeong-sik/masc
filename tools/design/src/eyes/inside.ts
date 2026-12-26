@@ -9,7 +9,8 @@ export interface Rect { readonly left: number; readonly top: number; readonly ri
 
 export type Inside = ReturnType<typeof inside>
 
-export function inside(mark: string) {
+/** `mark` is the attribute that holds the mark of an element, and `held` the one that holds what was written into data-meant at the places of parts. */
+export function inside(mark: string, held?: string) {
   const root = document.documentElement, width = innerWidth
   const tenth = (n: number) => Math.round(n * 10) / 10
 
@@ -182,16 +183,22 @@ export function inside(mark: string) {
     for (let x: Element | null = e; x && x !== document.body && parts.length < DEEP; x = x.parentElement) { parts.unshift(one(x)); if (x.getAttribute('id')) break }
     return parts.join(' > ') || 'body'
   }
+  const MEANT = held ? `[data-meant], [${held}]` : '[data-meant]'
+  /** What is written there for an element itself, and then for the parts that it stands for. */
+  const saidOn = (e: Element): readonly string[] => [e.getAttribute('data-meant') ?? [], held ? JSON.parse(e.getAttribute(held) ?? '[]') as string[] : []].flat()
   const placeOf = (e: Element): string => {
     const at = nameOf(e), said: string[] = []
-    for (let p = e.closest('[data-meant]'); p; p = p.parentElement?.closest('[data-meant]') ?? null) said.push(p.getAttribute('data-meant')!)
+    for (let p = e.closest(MEANT); p; p = p.parentElement?.closest(MEANT) ?? null) said.push(...saidOn(p))
     if (said.length) meant[at] = [...new Set([...said, ...(meant[at] ?? [])])]
     return at
   }
 
+  /** Every place where something is written into it, with that. */
+  const marked = () => [...document.body.querySelectorAll(MEANT)].flatMap(e => saidOn(e).map(say => ({ at: placeOf(e), say })))
+
   return {
     root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under,
-    onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf,
+    onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, marked, placeOf,
   }
 }
 inside.uses = [goesLeft]

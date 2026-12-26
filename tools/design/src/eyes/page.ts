@@ -37,8 +37,8 @@ export interface Facts extends Boxes {
   readonly meetings: readonly Meeting[]
   /** What authors wrote into data-meant, by the place that it holds for, the nearest first. */
   readonly meant: Readonly<Record<string, readonly string[]>>
-  /** The places where they wrote it. */
-  readonly marked: readonly string[]
+  /** Each of these as it is written, by the place. */
+  readonly marked: readonly { readonly at: string; readonly say: string }[]
   readonly blocks: readonly Block[]
   /** The names of animations that no @keyframes has. */
   readonly unmoved: readonly Unmoved[]
@@ -46,9 +46,9 @@ export interface Facts extends Boxes {
   readonly unread: readonly Unread[]
 }
 
-/** `mark` is the attribute that holds the mark of an element, and `lost` the one that holds the address of a picture that was taken out of the page. */
-export function readPage(mark: string, lost: string): Facts {
-  const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
+/** `lost` is the attribute that holds the address of a picture that was taken out of the page. `inside` says what the others hold. */
+export function readPage(mark: string, lost: string, held: string): Facts {
+  const tools = inside(mark, held), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
   // Those that the lines were set on. A canvas of the page itself stands in its body.
   for (const sheet of document.head.querySelectorAll('canvas')) sheet.remove()
   // A page that cannot be scrolled sideways cuts off what runs past its edge.
@@ -60,7 +60,7 @@ export function readPage(mark: string, lost: string): Facts {
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
     ...readBoxes(tools, words.lines, lost), unmoved: readUnmoved(tools),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
-    marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant, heldOpen: spill ? readHeldOpen(tools) : [],
+    marked: tools.marked(), meant: tools.meant, heldOpen: spill ? readHeldOpen(tools) : [],
   }
 }
 readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen]

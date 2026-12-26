@@ -1,6 +1,6 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
-import { LOST, MARK, OF } from '../expand.ts'
+import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { lengthOf } from '../frames.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
@@ -184,7 +184,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     },
     async see(frame) {
       await lay(frame)
-      const read = await page.run(readPage, MARK, LOST), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, LOST)
+      const read = await page.run(readPage, MARK, LOST, MEANT), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS)
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }

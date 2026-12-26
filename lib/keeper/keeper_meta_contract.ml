@@ -222,12 +222,15 @@ let microvm_backend_of_profile_defaults
    name. The dashboard's create asks the same, so a Keeper it writes boots. *)
 let sandbox_profile_admission ~keeper_name
     (defaults : Keeper_types_profile.keeper_profile_defaults)
-  : (Keeper_types_profile.sandbox_profile, string) result =
+  : (Keeper_types_profile.sandbox_profile, Keeper_toml_key.t * string) result =
   let open Keeper_types_profile in
+  let refuse field message = Error (field, message) in
   match defaults.sandbox_profile with
   (* [meta.sandbox_profile] is the JSON decoder's placeholder, not a
      declaration, so a keeper with no declared profile has no profile. *)
-  | None -> Error (missing_required_sandbox_profile_error ~keeper_name defaults)
+  | None ->
+      refuse Keeper_toml_key.Sandbox_profile
+        (missing_required_sandbox_profile_error ~keeper_name defaults)
   (* Phase 1 SSH lane: [Remote_ssh] is the intended new lane, so the local
      gate must NOT reject it — but it is undispatchable without the
      [remote_endpoint] naming its [exec.ssh.endpoints.<name>] registry
@@ -240,7 +243,7 @@ let sandbox_profile_admission ~keeper_name
     when (match defaults.remote_endpoint with
           | None -> true
           | Some endpoint -> String.trim endpoint = "") ->
-      Error
+      refuse Keeper_toml_key.Remote_endpoint
         (Printf.sprintf
            "keeper %s rejected: remote_ssh_endpoint_missing: sandbox_profile \
             \"remote_ssh\" requires remote_endpoint = \"<name>\" in the keeper \
@@ -254,7 +257,7 @@ let sandbox_profile_admission ~keeper_name
      keeper an isolation weaker than the one it asked for. *)
   | Some Micro_vm
     when Option.is_none (microvm_backend_of_profile_defaults defaults) ->
-      Error
+      refuse Keeper_toml_key.Microvm_backend
         (Printf.sprintf
            "keeper %s rejected: microvm_backend_unresolved: sandbox_profile \
             \"microvm\" has no runtime on this host. Set microvm_backend to \
@@ -263,7 +266,7 @@ let sandbox_profile_admission ~keeper_name
            (String.concat ", " Keeper_microvm_backend.valid_strings))
   | Some ((Docker | Micro_vm | Remote_ssh) as sandbox_profile) ->
     (match missing_required_sandbox_image_error ~keeper_name sandbox_profile defaults with
-     | Some reason -> Error reason
+     | Some reason -> refuse Keeper_toml_key.Sandbox_image reason
      | None -> Ok sandbox_profile)
 ;;
 
@@ -273,7 +276,7 @@ let effective_meta_of_profile_defaults
   let open Keeper_types_profile in
   let has_profile_source = Option.is_some defaults.manifest_path in
   match sandbox_profile_admission ~keeper_name:meta.name defaults with
-  | Error _ as err -> err
+  | Error (_, reason) -> Error reason
   | Ok sandbox_profile ->
       let default_network_mode =
         if has_profile_source then default_network_mode_for_profile sandbox_profile

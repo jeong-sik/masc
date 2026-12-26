@@ -108,13 +108,14 @@ type progress =
 
 type kept = {
   changes : Wire_models_write.undo;
+  left : string;
+      (** The revision the changes go on: what the save left, and then what each save
+          of this screen on top of it left. When somebody else saved in between it stays
+          behind, and the person decides about this one once it is its turn. *)
   did : Say.t;  (** What goes back, or is made again. *)
 }
 
 type history = {
-  left : string;
-      (** The revision the last save left. The changes go on that one. When somebody
-          saved after it the person decides. *)
   back : kept list;  (** The last save first. *)
   again : kept list;  (** What was taken back last first. *)
 }
@@ -127,7 +128,7 @@ type said = {
 type t = {
   progress : progress;
   waiting : action list;  (** Asked for while another is on its way. *)
-  history : history option;  (** Nothing was saved yet, or nobody knows what it left. *)
+  history : history;
   said : said option;
       (** Of the last save, or that it was not taken back as its file was not read. *)
 }

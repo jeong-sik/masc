@@ -261,6 +261,38 @@ let test_each_step_goes_on_what_the_one_before_it_left () =
   store |> goes_on "r5" (Go Again) |> lands "r6" |> goes_on "r6" (Go Again) |> lands "r7"
   |> goes_on "r7" (Go Back) |> ignore
 
+(* Two changes of this screen, and one of somebody else that is seen before or after the
+   second. Yes to one of them is no yes to the other. *)
+let test_each_step_is_asked_about_on_its_own () =
+  let settings = Fixture.settings in
+  let sees revision store = fst (read ~from:store { settings with revision }) in
+  let lands revision store = sees revision (fst (Models_store.answered (saved revision) store)) in
+  let change store = fst (Models_store.ask (first_later settings) store) in
+  let goes_back store = Models_store.ask (Go Back) store in
+  let on (sent : Models_request.t list) =
+    List.filter_map
+      (function
+        | Models_request.Settings (Write { expected_revision; _ }) -> Some expected_revision
+        | _ -> None)
+      sent
+  in
+  let revisions = Alcotest.(list string) in
+  let store = opened settings |> change |> lands "r2" |> change |> lands "r3" |> sees "r9" in
+  let store, sent = goes_back store in
+  Alcotest.check revisions "the last one goes on what it left" [ "r3" ] (on sent);
+  let store = sees "r9" (fst (Models_store.answered (Ok Revision_conflict) store)) in
+  let store, sent = Models_store.go_on store in
+  Alcotest.check revisions "and on what is there after a yes" [ "r9" ] (on sent);
+  let store, sent = goes_back (lands "r10" store) in
+  Alcotest.check revisions "the one before it does not" [ "r3" ] (on sent);
+  let store = sees "r10" (fst (Models_store.answered (Ok Revision_conflict) store)) in
+  Alcotest.(check bool) "the person is asked about that one too" true (why store = Some Overtaken);
+  let store = opened settings |> change |> lands "r2" |> sees "r9" |> change |> lands "r10" in
+  let store, sent = goes_back store in
+  Alcotest.check revisions "a change on top of theirs goes back by itself" [ "r10" ] (on sent);
+  let _, sent = goes_back (lands "r11" store) in
+  Alcotest.check revisions "the one below theirs is still from before it" [ "r2" ] (on sent)
+
 (* A key that is held down asks for it again before the first answer is there. *)
 let test_a_held_undo_asks_once () =
   let settings = Fixture.settings in
@@ -923,6 +955,8 @@ let () =
             test_undo_asks_before_it_writes_over_a_later_change;
           Alcotest.test_case "undo and redo, step by step" `Quick
             test_each_step_goes_on_what_the_one_before_it_left;
+          Alcotest.test_case "a yes is for one step" `Quick
+            test_each_step_is_asked_about_on_its_own;
           Alcotest.test_case "an undo that is held down" `Quick test_a_held_undo_asks_once;
           Alcotest.test_case "a conflict elsewhere" `Quick
             test_a_conflict_sends_the_same_change_again;

@@ -45,15 +45,15 @@ type progress =
   | Stopped of { action : action; why : why }
   | Unanswered of { sent : sent; since : since }
 
-type kept = { changes : Wire_models_write.undo; did : Say.t }
-type history = { left : string; back : kept list; again : kept list }
+type kept = { changes : Wire_models_write.undo; left : string; did : Say.t }
+type history = { back : kept list; again : kept list }
 
 type said = { what : Say.t; warnings : Say.t list }
 
 type t = {
   progress : progress;
   waiting : action list;
-  history : history option;
+  history : history;
   said : said option;
 }
 
@@ -63,18 +63,18 @@ type request =
 
 type failure = { reason : Say.t; may_be_saved : bool }
 
-let quiet = { progress = Quiet; waiting = []; history = None; said = None }
+let nothing_kept = { back = []; again = [] }
+let quiet = { progress = Quiet; waiting = []; history = nothing_kept; said = None }
 
-let ahead way t =
-  match t.history, way with
-  | None, (Back | Again) -> []
-  | Some { back; _ }, Back -> back
-  | Some { again; _ }, Again -> again
+let ahead way t = match way with Back -> t.history.back | Again -> t.history.again
 
-let history_from way ~left ~ahead ~behind =
-  match way with
-  | Back -> { left; back = ahead; again = behind }
-  | Again -> { left; back = behind; again = ahead }
+let with_ahead way kept t =
+  let history =
+    match way with
+    | Back -> { t.history with back = kept }
+    | Again -> { t.history with again = kept }
+  in
+  { t with history }
 
 (* What did not happen is not taken back. *)
 let without_go = function
@@ -168,9 +168,9 @@ let rec start (settings : Wire_models.t) action t =
       let did = Models_deed.connected label in
       send ~expected_revision:on { action; changes; on; before = settings; says; did } t
   | Go way, None -> (
-      match t.history, ahead way t with
-      | None, _ | Some _, [] -> next settings t
-      | Some { left; _ }, { changes; did } :: _ ->
+      match ahead way t with
+      | [] -> next settings t
+      | { changes; left; did } :: _ ->
           let says =
             match way with
             | Again ->
@@ -270,7 +270,7 @@ let found ({ action; says; _ } : sent) t =
   let history =
     match action with
     | Read_file -> t.history
-    | Change _ | Connect _ | Go _ -> None
+    | Change _ | Connect _ | Go _ -> nothing_kept
   in
   { t with history; said = Some { what = says; warnings = [] } }
 
@@ -364,38 +364,39 @@ let as_shown (settings : Wire_models.t) { action; on; _ } refusals =
       List.map (renumber (Models_edit.number_now settings edit)) refusals
   | Change _ | Connect _ | Go _ | Read_file -> refusals
 
-(* What can be done from the settings a save left. *)
-let after_it action ~left ~did undo t =
+(* What can be done from the settings a save left. What was seen on the settings it was
+   made on goes along to those. What somebody else had saved over by then does not, and
+   is asked about once it is its turn. *)
+let after_it action ~on ~left ~did undo t =
+  let goes_along kept = if String.equal kept.left on then { kept with left } else kept in
+  let carried way = List.map goes_along (ahead way t) in
   let turns_round =
     match undo with
     | Some changes when not (Wire_models_write.takes_nothing_back changes) ->
-        Some { changes; did }
+        Some { changes; left; did }
     | Some _ | None -> None
   in
   match action, undo, turns_round with
   (* It changed nothing, so the save before it is still the last. *)
   | Read_file, _, _ | (Change _ | Connect _), Some _, None -> t.history
-  | (Change _ | Connect _), None, _ -> None
-  | (Change _ | Connect _), Some _, Some kept ->
-      Some { left; back = kept :: ahead Back t; again = [] }
-  | Go way, _, _ ->
-      let ahead_of_it = match ahead way t with [] -> [] | _ :: rest -> rest in
-      let behind =
-        match way, turns_round with
-        | Back, Some kept -> kept :: ahead Again t
-        | Again, Some kept -> kept :: ahead Back t
-        (* Somebody else had done it already, or nothing turns it round. What lies
-           beyond it cannot be reached any more. *)
-        | (Back | Again), None -> []
+  | (Change _ | Connect _), None, _ -> nothing_kept
+  | (Change _ | Connect _), Some _, Some kept -> { back = kept :: carried Back; again = [] }
+  | Go way, _, _ -> (
+      let beyond = match carried way with [] -> [] | _ :: rest -> rest in
+      (* When somebody else had done it already, or nothing turns it round, what lies on
+         the other side of it cannot be reached any more. *)
+      let behind other =
+        match turns_round with Some kept -> kept :: carried other | None -> []
       in
-      Some (history_from way ~left ~ahead:ahead_of_it ~behind)
+      match way with
+      | Back -> { back = beyond; again = behind Again }
+      | Again -> { back = behind Back; again = beyond })
 
 (* The server would only say the same again. *)
 let no_further action t =
-  match action, t.history with
-  | Go Back, Some history -> { t with history = Some { history with back = [] } }
-  | Go Again, Some history -> { t with history = Some { history with again = [] } }
-  | Go _, None | (Change _ | Connect _ | Read_file), _ -> t
+  match action with
+  | Go way -> with_ahead way [] t
+  | Change _ | Connect _ | Read_file -> t
 
 let answered settings answer t =
   match t.progress with
@@ -415,7 +416,7 @@ let answered settings answer t =
                     saved_as = revision;
                     joined = Option.map (joined changes) connected;
                   };
-              history = after_it action ~left:revision ~did undo t;
+              history = after_it action ~on ~left:revision ~did undo t;
               said =
                 Some
                   {
@@ -456,17 +457,18 @@ let lost ~reason t =
   | Sending sent -> unanswered reason sent t
   | Quiet | Rereading _ | Settling _ | Stopped _ | Unanswered _ -> read_failed t
 
-(* The person sees what is there now and still goes on. *)
-let on_what_is_there (settings : Wire_models.t) t =
-  let on_it history = { history with left = settings.revision } in
-  { t with history = Option.map on_it t.history }
+(* The person sees what is there now and still goes on, with this one only. *)
+let on_what_is_there (settings : Wire_models.t) way t =
+  match ahead way t with
+  | [] -> t
+  | kept :: beyond -> with_ahead way ({ kept with left = settings.revision } :: beyond) t
 
 let go_on settings t =
   match t.progress with
   | Quiet | Sending _ | Rereading _ | Settling _ -> (t, [])
   | Unanswered { since = Not_read; _ } -> (t, [ Read ])
-  | Unanswered { sent = { action = Go _ as action; _ }; since = Moved_on; _ } ->
-      start settings action (on_what_is_there settings t)
+  | Unanswered { sent = { action = Go way as action; _ }; since = Moved_on; _ } ->
+      start settings action (on_what_is_there settings way t)
   | Unanswered
       {
         sent = { action = (Change _ | Connect _ | Go _ | Read_file) as action; _ };
@@ -479,7 +481,7 @@ let go_on settings t =
       (* The file can be corrected meanwhile, whatever was wrong with it. *)
       | Read_file, _ -> start settings action t
       | (Change _ | Connect _ | Go _), (Refused _ | Obstacle _) -> (t, [])
-      | Go _, Overtaken -> start settings action (on_what_is_there settings t)
+      | Go way, Overtaken -> start settings action (on_what_is_there settings way t)
       | (Change _ | Connect _), (Overtaken | Not_saved _) | Go _, Not_saved _ ->
           start settings (afresh action) t
       | (Change _ | Connect _ | Go _), File_changed ->

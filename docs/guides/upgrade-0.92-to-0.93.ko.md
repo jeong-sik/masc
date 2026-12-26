@@ -31,8 +31,8 @@
    멤버에게 권한 묶음을 붙인 적이 있으면 켜기 전에 [권한 묶음을 쓴 작업 공간](#권한-묶음을-쓴-작업-공간)을 봅니다.
 5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930),
    Keeper의 기억 상태 (#62932), 공유 기억 (#64015), 기억에서 바뀐 것 (#64013), 공유
-   프롬프트 (#64017)를 읽지 못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서
-   쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
+   프롬프트 (#64017)를 읽지 못하고, Goal의 완료를 확정하거나 (#62931) Wiki 문서를 저장하지 (#64018)
+   못합니다. TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 7. [켠 뒤](#켠-뒤)를 봅니다.
 
@@ -98,6 +98,7 @@ grep -rnE \
   -e 'worldMemory([^a-zA-Z]|$)' \
   -e '[vV]erificationRuns([^a-zA-Z]|$)' \
   -e '(api/v1/prompts|overrideValue|hasOverride)' \
+  -e '(api/v1/wiki|[wW]ikiPage([^a-zA-Z]|$))' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -232,6 +233,15 @@ grep -rnE \
 | `overrideValue`, `overrideDefaultMoved` | `override`의 `value`, `defaultMoved` |
 | `heldBack`의 `bytes`, `reason` | `heldBack`의 `value`, `heldBackReason` |
 | `charCount`, `fileExists`, `requiredFile`, `authoringIssues`의 `code` | 없습니다 |
+
+**`PUT /api/v1/wiki/<이름>`이 없어집니다** (#64018). Wiki 문서는 GraphQL
+`saveWikiPage(input: { slug, title, summary, source, tags, body, note, expectedRevision, expectedSha256 })`로
+저장합니다. 고칠 때는 `wikiPage(slug:)`에서 읽은 `revision`과 `sha256`을 보내고, 새로 만들 때는 둘 다 뺍니다.
+그사이 문서가 바뀌었으면 서버는 아무것도 쓰지 않고 `SaveWikiPageConflict`의 `page`로 지금 문서를 돌려줍니다.
+문서가 지워졌으면 그 `page`가 `null`입니다. `saveWikiPage`의 답에서 `slug`, `missingMediaRefs`,
+`SaveWikiPageConflict`의 `message`, `SaveWikiPageValidationFailure`의 `field`가 없어집니다. 저장한 문서는
+`page`에서 읽고, 찾지 못한 첨부는 `warnings`에 나옵니다. 없는 문서를 `wikiPage(slug:)`로 읽으면 에러 대신
+`null`이 나옵니다.
 
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.

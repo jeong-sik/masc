@@ -6664,7 +6664,7 @@ type Query {
   wikiPages(slugs: [String!]!): [WikiPage]!
   wikiLog(limit: Int): WikiLog!
   wikiLint: WikiLint!
-  wikiPage(slug: String!): WikiPage!
+  wikiPage(slug: String!): WikiPage
   wikiSearch(limit: Int, query: String!): WikiSearch!
   worldMemory: WorldMemory!
   boardPostMemories: BoardPostMemories!
@@ -7401,7 +7401,6 @@ input SavePromptOverrideInput {
 union SavePromptOverrideResult = PromptOverrideMoved | PromptOverrideRefused | PromptOverrideSaved
 
 type SaveWikiPageConflict {
-  message: String!
   page: WikiPage
 }
 
@@ -7421,11 +7420,9 @@ union SaveWikiPageResult = SaveWikiPageConflict | SaveWikiPageSuccess | SaveWiki
 
 type SaveWikiPageSuccess {
   action: WikiSaveAction!
-  slug: String!
   revision: Int!
   sha256: String!
   warnings: [String!]!
-  missingMediaRefs: [String!]!
   page: WikiPage
 }
 
@@ -7434,7 +7431,6 @@ type SaveWikiPageUnavailable {
 }
 
 type SaveWikiPageValidationFailure {
-  field: String
   message: String!
 }
 

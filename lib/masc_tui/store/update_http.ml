@@ -112,8 +112,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_knowledge.wiki_search ~now result m
   | Msg.Reply_wiki_lint result ->
       Update_http_knowledge.wiki_lint ~now result m
-  | Msg.Reply_wiki_put { page; result } ->
-      Update_http_knowledge.wiki_put ~now ~page result m
+  | Msg.Reply_wiki_save { modal_submission_id; save; result } ->
+      Update_reply_editor.wiki ~now ~modal_submission_id ~save result m
   | Msg.Reply_artifacts { generation; result } ->
       Update_http_knowledge.artifacts ~now ~generation result m
   | Msg.Reply_artifact_detail { id; requested_at; result } ->

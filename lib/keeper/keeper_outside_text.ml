@@ -33,6 +33,7 @@ type review =
   { turn : t
   ; tool_name : string
   ; input : Yojson.Safe.t
+  ; shown : Yojson.Safe.t (** What whoever answers reads of [input]. *)
   ; resolve : unit -> (Target.t, string) result
   ; target : Target.t
   ; writers : Writer.identity list
@@ -242,6 +243,18 @@ let asking_writers turn ~facts ids =
   Law.asking_writers Person.equal (Writer.managers facts) (account_fact facts) turn.principal ids
 ;;
 
+(* The hash of a stored file tells whoever answers nothing of the document the
+   call puts where people open it. *)
+let shown_input turn ~tool_name ~input =
+  let module D = Keeper_tool_descriptor_resolution in
+  match D.validated_descriptor_and_input_for_tool_call ~tool_name ~input with
+  | Some (Ok (descriptor, args))
+    when Keeper_tool_descriptor.(descriptor.runtime_handler = Tool_artifact_publish) ->
+    Keeper_artifact_publish.shown ~base_path:turn.config.base_path ~keeper_name:turn.meta.name args
+    |> Result.map_error (fun ((_ : Tool_result.tool_failure_class), reason) -> reason)
+  | Some (Ok _ | Error _) | None -> Ok input
+;;
+
 type decision = Run | Reject of string | Ask of review
 
 (* Whether a rule may name this answer and no rule could be read. Nobody asked
@@ -331,10 +344,15 @@ let rec check ?before_review ?(approval_requested = false) turn
                      needs approval is unknown. The tool did not run."
                 | true, [] when not bind_slack -> Run
                 | true, [] | false, _ ->
-                  Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })))
+                  (match shown_input turn ~tool_name ~input with
+                   | Error reason -> Reject reason
+                   | Ok shown ->
+                     Ask { turn; tool_name; input; shown; resolve; target; writers; facts
+                         ; answerer }))))
 ;;
 
 let answerer review = review.answerer
+let shown review = review.shown
 
 let because review =
   let describe identity =
@@ -491,7 +509,7 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
      runs behind a secret. *)
   let redact_text = Keeper_secret_redaction.redact_approval_text redaction in
   let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
-  let arguments = Keeper_approval_request_fingerprint.canonical_request_json review.input in
+  let arguments = Keeper_approval_request_fingerprint.canonical_request_json review.shown in
   let question review =
     `Assoc
       [ Gate.held_tool_key, `String review.tool_name

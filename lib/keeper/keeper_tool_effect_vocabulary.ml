@@ -373,3 +373,8 @@ let artifact_draft =
     | Keeper_artifact_draft.Action.Discuss -> known L.Hands_off unknown
     | Keeper_artifact_draft.Action.Publish -> known L.Posts_elsewhere nothing)
 ;;
+
+let artifact_publish input =
+  known L.Posts_elsewhere
+    (if Keeper_artifact_publish.names_stored_file input then unknown else nothing)
+;;

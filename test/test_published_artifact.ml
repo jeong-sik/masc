@@ -545,6 +545,34 @@ let test_keeper_publication () = with_base (fun base_path ->
                       | Tool_result.Runtime_failure | Tool_result.Operator_cancelled) ->
     Alcotest.fail "caller-supplied author was not refused")
 
+let test_a_stored_file_is_published () = with_base (fun base_path ->
+  let stored ~mime bytes =
+    let file = Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes ~mime in
+    "artifact", `String file.Tool_output.sha256 in
+  let publish document = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path
+    ~author:"keeper-designer"
+    ~args:(`Assoc (["title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"]
+                   @ document)) in
+  let page = "<!doctype html><html lang=\"ko\"><body>사워도우 60개 ✅</body></html>" in
+  let named = stored ~mime:"application/octet-stream" page in
+  let id = publication_data (publish [named]) |> json_member "artifact" |> json_member "id" |> json_string in
+  let _, revision, actual = S.read ~base_path ~id ~revision:None |> store_ok in
+  Alcotest.(check string) "the stored bytes are the document" page actual;
+  Alcotest.(check string) "the document has the type of its format" "text/html" revision.body.mime;
+  let refused reason expected document =
+    match (publish document).disposition with
+    | Tool_result.Failed class_ ->
+      Alcotest.(check string) reason (Tool_result.tool_failure_class_to_string expected)
+        (Tool_result.tool_failure_class_to_string class_)
+    | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.failf "%s was published" reason in
+  refused "a text beside a file" Tool_result.Policy_rejection [named; "content", `String page];
+  refused "a picture" Tool_result.Policy_rejection [stored ~mime:"image/png" "\x89PNG\r\n\x1a\n"];
+  refused "a file of blank lines" Tool_result.Policy_rejection [stored ~mime:"text/html" "\n \n"];
+  refused "a file that nobody stored" Tool_result.Workflow_rejection
+    ["artifact", `String (String.make 64 'a')];
+  let listing = S.list_latest ~base_path |> store_ok in
+  Alcotest.(check int) "nothing else was published" 1 (List.length listing.latest_revisions))
+
 let test_publication_discovery () =
   let module D = Masc.Keeper_tool_descriptor in
   let descriptor = match D.find_id "keeper.artifact.publish" with
@@ -1155,6 +1183,7 @@ let () = Eio_main.run (fun _ ->
      "Keeper and HTTP publication", [
       Alcotest.test_case "HTTP edit body is bound to its workspace" `Quick test_edit_http_workspace_preconditions;
       Alcotest.test_case "producer persists exact content, identity and CAS" `Quick test_keeper_publication;
+      Alcotest.test_case "a stored file is published by its sha256" `Quick test_a_stored_file_is_published;
       Alcotest.test_case "model-facing receipt preserves links and durable manifests" `Quick test_keeper_model_publication_receipt;
       Alcotest.test_case "manifest failure preserves committed publication recovery" `Quick test_publication_manifest_failure_recovery;
       Alcotest.test_case "publish discovery preserves schema and mutation policy" `Quick test_publication_discovery;

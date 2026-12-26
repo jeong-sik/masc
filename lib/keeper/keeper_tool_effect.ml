@@ -54,7 +54,7 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   (* The blob store keeps no producer of a file. *)
   | D.Tool_artifact_read -> known L.Within unknown
   | D.Tool_artifact_draft -> Fixed (V.artifact_draft input)
-  | D.Tool_artifact_publish -> known L.Posts_elsewhere nothing
+  | D.Tool_artifact_publish -> Fixed (V.artifact_publish input)
   | D.Tool_skill_publish | D.Tool_skill_update | D.Tool_memory_retract
   | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove ->
     known L.Persists nothing

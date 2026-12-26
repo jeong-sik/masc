@@ -1559,7 +1559,9 @@ See the [Slack](../skills/slack-keeper/SKILL.md) and
 
 Ask a Keeper to publish a report when you want to reopen it outside the
 conversation. `keeper_artifact_publish` accepts `title`, `summary`, `format`
-(`markdown` or `html`) and the complete `content`. Optional `task_id` and
+(`markdown` or `html`) and the complete `content`. A page that a tool already
+stored is named by its sha256 as `artifact` instead of `content`, so the Keeper
+does not write it out again. Optional `task_id` and
 `goal_id` link it to the work. The running Keeper supplies the author identity.
 
 Open **Knowledge → Artifacts** in the web dashboard to search the published list

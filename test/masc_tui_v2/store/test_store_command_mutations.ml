@@ -519,19 +519,29 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         { m with inline_modal = Some { md with fields } }
   in
   let submit_schedule ?repeat delay =
-    let fields =
-      [
-        ("keeper", "alpha");
-        ("first_run_in", delay);
-        ("prompt", "Check the queue");
-      ]
+    let edit event model =
+      let next, commands = step model event in
+      match posted_requests commands with
+      | [] -> next
+      | _ -> Alcotest.fail "editing a schedule posted before Enter"
     in
-    let fields =
+    let tab = edit (key Keymap.Input.Tab) in
+    let type_text text model =
+      String.fold_left
+        (fun m ch -> edit (char_key (String.make 1 ch)) m)
+        model text
+    in
+    let recurrence = m_sched_modal |> type_text "alpha" |> tab in
+    let chosen =
       match repeat with
-      | None -> fields
-      | Some value -> ("recurrence", value) :: fields
+      | None -> recurrence
+      | Some value ->
+          recurrence |> edit (char_key ~ctrl:true "u") |> type_text value
     in
-    step (fill_modal fields m_sched_modal) (key Keymap.Input.Enter)
+    let ready =
+      chosen |> tab |> type_text delay |> tab |> type_text "Check the queue"
+    in
+    step ready (key Keymap.Input.Enter)
   in
   let submitted ?repeat delay expected_time expected_repeat =
     let _, commands = submit_schedule ?repeat delay in

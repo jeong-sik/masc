@@ -2083,6 +2083,17 @@ let test_schedule_create_roundtrip () =
     Masc.Tool_input_validation.validate ~schema ~name:"masc_schedule_create"
       ~args ()
   in
+  (match
+     validate
+       (`Assoc
+          [
+            ("keeper", `String "alpha");
+            ("recurrence", `String "every 1h");
+            ("prompt", `String "Check the queue");
+          ])
+   with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "the old form body passed the schema");
   let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
   let timestamp iso = Wire_common.parse_rfc3339_unix iso |> ok in
   let dispatched_at = timestamp "2026-12-25T00:00:00Z" in

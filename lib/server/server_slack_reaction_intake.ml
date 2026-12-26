@@ -126,8 +126,8 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~disp
   let conversation = admitted.conversation in
   let retryable result = Result.map_error (fun detail -> Gw.Retryable_refusal detail) result in
   let user_name =
-    Server_slack_names.remembered_user_name ~base_dir ~user_id
-      (Slack_user_directory.label_of_user_info admitted.info)
+    let display = Slack_user_directory.display_of_profile ~team_id:None ~user_id (Some admitted.info) in
+    Keeper_connector_names.slack_person_name ~base_dir ~team_id:display.workspace ~user_id display.label
   in
   let urgency =
     match conversation with

@@ -51,15 +51,24 @@ let test_a_name_seen_once_is_remembered () =
           ~metadata:_ ~content:_ =
         queued_receipt ~channel ~keeper_name ~idempotency_key
       in
-      let submit ~user_name ~ts =
-        Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~deliver:(fun () -> ())
+      let submit ~sender_team_id ~user_name ~ts =
+        Server_slack_event_intake.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:luna_app.team_id ~deliver:(fun () -> ())
           ingress ~dispatch_for_delivery:(fun _ -> dispatch)
           ~clock:(Eio.Stdenv.clock env)
           ~base_dir:(Env_config_core.base_path ())
-          (slack_message ~user_name ~ts ()) |> expect_ingress
+          (slack_message ?sender_team_id ~user_name ~ts ()) |> expect_ingress
       in
-      submit ~user_name:(Some "Vincent") ~ts:"1710000000.000001";
-      submit ~user_name:None ~ts:"1710000000.000002";
+      (* The installation stays the same. Only the writer's workspace
+         distinguishes these accounts on a shared channel. *)
+      let writer = Some luna_app.team_id in
+      let other = Some "T4OTHER" in
+      submit ~sender_team_id:writer ~user_name:(Some "Vincent") ~ts:"1710000000.000001";
+      submit ~sender_team_id:writer ~user_name:None ~ts:"1710000000.000002";
+      submit ~sender_team_id:other ~user_name:None ~ts:"1710000000.000003";
+      submit ~sender_team_id:other ~user_name:(Some "Ada") ~ts:"1710000000.000004";
+      submit ~sender_team_id:None ~user_name:None ~ts:"1710000000.000005";
+      submit ~sender_team_id:writer ~user_name:None ~ts:"1710000000.000006";
+      submit ~sender_team_id:other ~user_name:None ~ts:"1710000000.000007";
       let names =
         Keeper_external_attention.load_events
           ~base_path:(Env_config_core.base_path ())
@@ -70,10 +79,9 @@ let test_a_name_seen_once_is_remembered () =
              item.Keeper_external_attention.actor
                .Keeper_external_attention.display_name)
       in
-      check int "both messages were recorded" 2 (List.length names);
       check (list (option string))
-        "the message with no name speaks the one seen before"
-        [ Some "Vincent"; Some "Vincent" ]
+        "a missing name is recalled only for the same known writer team"
+        [ Some "Vincent"; Some "Vincent"; None; Some "Ada"; None; Some "Vincent"; Some "Ada" ]
         names)
 ;;
 

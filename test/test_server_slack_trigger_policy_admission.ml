@@ -381,13 +381,19 @@ let test_an_unreadable_attention_log_withholds_the_thread_ack () =
   check string "the log is left as it was" log_before (Fs_compat.load_file path);
   check int "no ambient admission" 0 (List.length (pending_queue base))
 
-(* A mention [users.info] does not name reads by the name seen before, and a
-   group by the handle [usergroups.list] gave: the record keeps what is
-   written here. *)
+(* Only a profile that confirms the mentioned user's team can recall a
+   name. Neither the receiving app's team nor a bare legacy id suffices. *)
 let test_ambient_mentions_read_by_names_seen_before () =
   with_luna_app @@ fun env sw base ->
   Keeper_connector_names.remember ~base_dir:base ~connector:State.channel
-    ~scope:Keeper_connector_names.Person ~id:"U999" ~name:"Ada" ();
+    ~scope:Keeper_connector_names.Person ~id:"U111" ~name:"legacy" ();
+  let known team user_id name =
+    ignore (Keeper_connector_names.slack_person_name ~base_dir:base
+      ~team_id:(Some team) ~user_id (Some name))
+  in
+  known "T123" "U111" "no evidence";
+  known "T123" "U999" "local";
+  known "T999" "U999" "Ada";
   let learn body =
     Keeper_slack_usergroup_names.learn ~base_dir:base ~keeper_name:"luna"
       ~fetch:(fun () -> Slack_rest_client.parse_usergroups_list_response ~status:200 ~body)
@@ -396,7 +402,11 @@ let test_ambient_mentions_read_by_names_seen_before () =
   learn {|{"ok":false,"error":"missing_scope"}|};
   let directory =
     Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
-      ~fetch:(fun ~user_id:_ -> Error (Slack_rest_client.refusal_of_code "ratelimited"))
+      ~fetch:(fun ~user_id ->
+        if String.equal user_id "U999" then
+          Ok { Slack_rest_client.user_id; team_id = Some "T999"; is_bot = Some false
+             ; display_name = None; name = None; real_name = None }
+        else Error (Slack_rest_client.refusal_of_code "ratelimited"))
       ~now:(fun () -> 0.) ()
   in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in

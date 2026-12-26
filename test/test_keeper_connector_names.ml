@@ -137,6 +137,32 @@ let test_slack_directory_cursor_keeps_the_workspace () =
   check bool "one mapping per workspace and channel" false second.has_more;
   check (list (pair string string)) "cursor exhausted" [] (page second.next_after_id).mappings
 
+let test_slack_people_keep_their_workspace () =
+  with_temp_base @@ fun base_dir ->
+  let name base_dir team_id = Names.slack_person_name ~base_dir ~team_id ~user_id:"U1" in
+  let home = Some "T1" and other = Some "T2" in
+  Names.remember ~base_dir ~connector:"slack" ~scope:Names.Person ~id:"U1" ~name:"legacy" ();
+  check (option string) "unscoped historic rows are not evidence" None (name base_dir home None);
+  check (option string) "home name" (Some "Ada") (name base_dir home (Some "Ada"));
+  check (option string) "another workspace cannot borrow it" None (name base_dir other None);
+  check (option string) "a live name needs no stored fallback" (Some "Guest")
+    (name base_dir None (Some "Guest"));
+  check (option string) "the other name has its own row" (Some "Lee") (name base_dir other (Some "Lee"));
+  check (option string) "rename only at home" (Some "Ada K") (name base_dir home (Some "Ada K"));
+  check (option string) "no bare writes" (Some "legacy")
+    (Names.recall ~base_dir ~connector:"slack" ~scope:Names.Person ~id:"U1");
+  (* A fresh base has no process-local directory entry. Load only the
+     append-only rows to check both coordinates across a cold read. *)
+  let path base_dir = Names.path ~base_dir ~connector:"slack" ~scope:Names.Person in
+  let cold = Filename.concat base_dir "cold" in
+  Fs_compat.mkdir_p (Filename.dirname (path cold));
+  Fs_compat.save_file (path cold) (Fs_compat.load_file (path base_dir));
+  check (option string) "home after a cold load" (Some "Ada K") (name cold home None);
+  check (option string) "other after a cold load" (Some "Lee") (name cold other None);
+  List.iter (fun team ->
+    check (option string) "unknown workspace stays unknown" None (name cold team None))
+    [ None; Some ""; Some " T1"; Some "T3" ]
+
 let test_sanitize_display_name () =
   check (option string) "strips ANSI CSI/OSC and C0/C1/bidi while keeping Hangul/emoji"
     (Some "연구실 🚀 ops")
@@ -255,6 +281,8 @@ let () =
             test_entries_project_latest_names_in_id_order
         ; test_case "Slack pagination keeps each workspace's key" `Quick
             test_slack_directory_cursor_keeps_the_workspace
+        ; test_case "Slack people use their home workspace across cold loads" `Quick
+            test_slack_people_keep_their_workspace
         ; test_case "sanitize_display_name" `Quick
             test_sanitize_display_name
         ; test_case "chat projection enriches connector locations" `Quick

@@ -115,25 +115,13 @@ let slack_writer_lookup ~base_dir ~token ~authorize =
        | Slack_user_kind.Unknown ->
          miss user_id "users.info left out is_bot or team_id")
   in
-  let user_name_of ~user_id =
+  let user_name_of ~team_id ~user_id =
     let user_id = String.trim user_id in
     if not (Keeper_surface_post.valid_slack_user_id user_id) then None
     else
-      let connector = Channel_gate_slack_state.channel in
-      let scope = Keeper_connector_names.Person in
-      let live =
-        match lookup_user_info ~user_id with
-        | Ok info -> Slack_user_directory.label_of_user_info info
-        | Error _ -> None
-      in
-      match live with
-      | Some name ->
-        Keeper_connector_names.remember ~base_dir ~connector ~scope ~id:user_id
-          ~name ();
-        live
-      | None ->
-        (* The name seen before stands in where this lookup names no one. *)
-        Keeper_connector_names.recall ~base_dir ~connector ~scope ~id:user_id
+      let profile = Result.to_option (lookup_user_info ~user_id) in
+      let display = Slack_user_directory.display_of_profile ~team_id ~user_id profile in
+      Keeper_connector_names.slack_person_name ~base_dir ~team_id:display.workspace ~user_id display.label
   in
   kind_of, user_name_of, fun () -> List.rev !missed
 ;;

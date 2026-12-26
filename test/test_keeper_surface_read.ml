@@ -829,17 +829,17 @@ let test_channel_result_names_no_thread () =
 
 let test_thread_result_exposes_user_names_mentions_and_subteams () =
   let body =
-    {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","user":"U1","text":"hi <@U2> and <!subteam^S01EXR354RF|@fe> <!subteam^BAD>","reactions":[{"name":"eyes","count":1,"users":["U3"]}]},{"ts":"1700000001.000100","bot_id":"B1","user":"U9BOT","text":"bot note"}]}|}
+    {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","user":"U1","user_team":"T1","text":"hi <@U2> and <!subteam^S01EXR354RF|@fe> <!subteam^BAD>","reactions":[{"name":"eyes","count":1,"users":["U3"]}]},{"ts":"1700000001.000100","bot_id":"B1","user":"U9BOT","text":"bot note"}]}|}
   in
   match
     ( Rest.parse_conversations_replies_response ~status:200 ~body
     , Slack_ts.of_string "1700000000.000100" )
   with
   | Ok page, Ok thread_ts ->
-    let user_name ~user_id =
-      match user_id with
-      | "U1" -> Some "Crystal"
-      | "U2" -> Some "Arin"
+    let user_name ~team_id ~user_id =
+      match team_id, user_id with
+      | Some "T1", "U1" -> Some "Crystal"
+      | None, "U2" -> Some "Arin"
       | _ -> None
     in
     let json =
@@ -878,7 +878,7 @@ let test_a_mention_in_a_block_is_named_and_listed () =
   match Rest.parse_channel_messages_response ~status:200 ~body with
   | Error error -> failf "page: %a" Rest.pp_error error
   | Ok page ->
-    let user_name ~user_id =
+    let user_name ~team_id:_ ~user_id =
       List.assoc_opt user_id [ "U2", "Arin"; "U3", "Bomi"; "U4", "Chan" ] in
     let usergroup ~usergroup_id:_ = Some "fe" in
     let json =

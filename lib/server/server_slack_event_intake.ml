@@ -439,10 +439,12 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
         Ok (Gw.Intentionally_ignored reason)
     in
     let user_name =
-      Server_slack_names.remembered_user_name ~base_dir ~user_id
-        (match writer with
-         | Server_slack_keeper_queue_entry.Owner_message -> Server_slack_names.resolved_user_name ?user_directory ~user_id user_name
-         | Server_slack_keeper_queue_entry.Guest_message -> user_name)
+      let known = Keeper_connector_names.slack_person_name ~base_dir ~team_id:sender_team_id ~user_id in
+      match writer, user_name with
+      | Server_slack_keeper_queue_entry.Owner_message, _ ->
+        known (Server_slack_names.resolved_user_name ?user_directory ~team_id:sender_team_id ~user_id user_name)
+      | Guest_message, None -> known None
+      | Guest_message, Some name -> Keeper_connector_names.sanitize_display_name name
     in
     let render = Server_slack_names.render_text ~app ~base_dir ~writer ?user_directory ?bot_user_id in
     let authored_text = render text in

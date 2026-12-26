@@ -47,6 +47,12 @@ val recall_slack_channel :
   base_dir:string -> team_id:string option -> channel_id:string -> string option
 (** No workspace or only a historic bare channel ID gives no name. *)
 
+val slack_person_name :
+  base_dir:string -> team_id:string option -> user_id:string -> string option -> string option
+(** Remember a live label or recall the last one for this person's own
+    workspace and user id. A missing workspace allows only a live label,
+    never reading or writing a name under a bare user id. *)
+
 val entries :
   base_dir:string -> connector:string -> scope:scope -> (string * string) list
 (** Current ID-to-name projection, sorted by ID. Name changes replace the

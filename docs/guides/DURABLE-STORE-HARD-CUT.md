@@ -586,9 +586,12 @@ The question's lifetime starts at timeout. A retry uses a separate interval
 of the same length starting at the answer. Both endpoints count. An older
 server might have recorded a click dated before timeout. If the answer
 falls outside the question's interval, recovery logs
-`discarded answer outside question lifetime`. The question stays closed
-and no older answer for that retry takes its place. Other questions and
-uncertain attempts survive.
+`discarded answer outside question lifetime`. Open the journal that
+produced the warning at the one-based `late_approval_journal_line` in
+the log details, counting blank and earlier-version lines too. The row
+identifies the Keeper, call and question. Keep those IDs in the private
+journal. The question stays closed and no older answer for that retry
+takes its place. Other questions and uncertain attempts survive.
 
 If a v3 answer has no matching open question, recovery reports
 `journal_corrupt` and suspends late answers. Inspect `keeper_hitl_gate`

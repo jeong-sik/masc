@@ -348,12 +348,24 @@ let test_restored_slack_answers_must_close_their_question () =
     in
     (* One consume lost its delivery. A second answer still stands for the
        same retry key. A different tool has its own pending approval. *)
-    write (pair "spent" @ [consume]
+    write (pair "spent" @ [consume; `Assoc ["schema", `String "masc.late_approval.v2"]]
            @ pair "superseded" @ List.map (set "tool" "Read") (pair "unrelated")
            @ [shifted; answer]);
     let before = read () in
+    let since_seq = (Log.Ring.bounds ()).total - 1 in
     let restored = make () in
     check bool (label ^ " leaves the journal usable") true (Late.journal_error restored = None);
+    let reported =
+      Log.Ring.recent ~since_seq ()
+      |> List.filter_map (fun (entry : Log.Ring.entry) ->
+        match entry.details with
+        | `Assoc ["late_approval_journal_line", `Int n] when n > 0 ->
+          List.nth_opt (String.split_on_char '\n' before) (n - 1)
+          |> Option.map (fun line -> Yojson.Safe.from_string line)
+        | _ -> None)
+    in
+    check bool "the warning locates the exact answer among unrelated and skipped rows" true
+      (reported = [answer]);
     check bool "neither the old nor the untimely answer applies" true (take restored = None);
     check remember_outcome "the question remains closed" Late.No_matching_ask
       (Late.remember_late restored ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id

@@ -269,7 +269,8 @@ type journal_row =
       ; at : float
       }
   | Row_remember_late of
-      { identity : journal_identity
+      { line_number : int
+      ; identity : journal_identity
       ; tool_call_id : string
       ; approval_id : string
       ; decision : Registry.decision
@@ -290,7 +291,7 @@ type attempt_state = Awaiting_closure of journal_identity | Closed
 let decode_records records =
   let attempts = ref String_map.empty in
   let bad detail = raise (Yojson.Json_error detail) in
-  let decode fields =
+  let decode (line_number, fields) =
     let string name = match List.assoc_opt name fields with
       | Some (`String value) when value <> "" -> value
       | _ -> bad ("missing or invalid " ^ name) in
@@ -365,7 +366,7 @@ let decode_records records =
           | Some decision -> decision
           | None -> bad "invalid decision" in
         Some (Row_remember_late
-          { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at })
+          { line_number; identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at })
     | Consume ->
         let id = string "consume_id" in
         if String_map.mem id !attempts then bad "duplicate consume attempt";
@@ -423,8 +424,10 @@ let bind_to_journal ?now ~base_path t =
         let records =
           snapshot.Fs_compat.bytes
           |> String.split_on_char '\n'
-          |> List.filter (fun line -> line <> "")
-          |> List.filter_map (fun line ->
+          (* Number the physical file before skipping blank or older rows.
+             A diagnostic can point there without printing private IDs. *)
+          |> List.filter_mapi (fun index line ->
+                 if line = "" then None else
                  let parsed =
                    try Some (Yojson.Safe.from_string line)
                    with Yojson.Json_error _ -> None
@@ -432,7 +435,7 @@ let bind_to_journal ?now ~base_path t =
                  match parsed with
                  | Some (`Assoc fields)
                    when List.assoc_opt "schema" fields = Some (`String journal_schema) ->
-                     Some fields
+                     Some (index + 1, fields)
                  | _ ->
                      incr skipped;
                      Log.Keeper.warn "late_approval_journal: skipped unreadable entry (total %d)" !skipped;
@@ -457,7 +460,7 @@ let bind_to_journal ?now ~base_path t =
                   ; expired_noted_at = at
                   }
                   :: !live_asks
-            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
+            | Row_remember_late { line_number; identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
                 (* A v3 answer cannot create its own permission, change the
                    question or revive a decision a previous call spent. *)
                 let matches ask =
@@ -475,8 +478,11 @@ let bind_to_journal ?now ~base_path t =
                          (* An older server could sample the answer's time
                             before the wait timed out. It still closed that
                             wait. Never reissue it or hide other attempts. *)
-                         Log.Keeper.warn
-                           "late_approval_journal: discarded answer outside question lifetime";
+                         Log.Keeper.emit Log.Warn
+                           ~details:(`Assoc [ "late_approval_journal_line", `Int line_number ])
+                           (Printf.sprintf
+                              "late_approval_journal: discarded answer outside question lifetime at line %d"
+                              line_number);
                          close_question ask ~expired:!live_asks ~remembered:!remembered
                    in
                    live_asks := pending;

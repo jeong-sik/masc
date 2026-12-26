@@ -43,31 +43,6 @@ val initial_session_title_of_turn :
     blank prompts return [None] so existing session titles are never
     overwritten. *)
 
-(** A file a reply carries, as the channel will show it. *)
-type outgoing_file =
-  { filename : string
-  ; title : string option
-  ; content_type : string
-  ; size_bytes : int
-  ; stand_in : Keeper_chat_review.block option
-      (** The description of an upload substitute, when one is selected. *)
-  }
-
-(** All a run leaves for the channel, before any of it is sent. *)
-type outgoing_reply =
-  { stage : Keeper_chat_run_signal.reply_stage
-      (** For the host's refusal notice. Never included in the draft. *)
-  ; text : string
-      (** The visible answer with private file references removed. Empty
-          for a run that ended without one. *)
-  ; blocks : Keeper_chat_review.block list
-      (** Descriptions and public destinations without transport credentials. *)
-  ; files : outgoing_file list
-      (** Only files selected for upload, with masked labels. *)
-  ; unavailable_files : int
-      (** Distinct read and masking failures. No private metadata or diagnostics. *)
-  }
-
 val adapter_loop :
   authorize:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -85,7 +60,7 @@ val adapter_loop :
   events:Keeper_chat_events.t ->
   ?base_path:string ->
   ?base_url:string ->
-  release_reply:(outgoing_reply -> (unit, string) result) option ->
+  release_reply:(Keeper_chat_slack_release.reply -> (unit, string) result) option ->
   ?on_upload:(Connector_upload.t -> unit) ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->
@@ -330,7 +305,7 @@ module For_testing : sig
        (string list, Slack_rest_client.upload_failure) result) ->
     ?file_snapshot:(unit -> Keeper_secret_redaction.t) ->
     ?base_url:string ->
-    ?release_reply:(outgoing_reply -> (unit, string) result) ->
+    ?release_reply:(Keeper_chat_slack_release.reply -> (unit, string) result) ->
     ?on_upload:(Connector_upload.t -> unit) ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->

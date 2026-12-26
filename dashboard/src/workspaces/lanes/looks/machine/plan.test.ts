@@ -29,6 +29,11 @@ describe('the places of the machine', () => {
     const facts = sample(140, 45), first = plan(facts)
     const { plan: made } = plan(facts, { width: 1040, height: 504 }, first.held)
     const hit = pressed(made, facts)
+    for (const key of made.board.cells) {
+      if (key.keeper === null) continue
+      expect(key.h).toBeGreaterThanOrEqual(24)
+      expect(hit.keeperAt(key.x + key.w / 2, key.y + key.h / 2)).toBe(key.keeper)
+    }
     for (const f of facts.flows ?? []) {
       const module = made.rack.modules.find(m => m.flow.id === f.id)
       if (module === undefined) throw new Error('flow missing from rack')

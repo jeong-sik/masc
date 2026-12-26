@@ -111,11 +111,14 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       // Use the real edges of both controls. Never crop a number to a prefix.
       const left = lever.x + lever.w + 3, right = jack.x - jack.r - 2, room = right - left
       const fonts = text === UNKNOWN ? [textFont(12.5)] : [figureFont(15), keeperFont(14), keeperFont(12)]
-      const font = fonts.find(f => measure(text, f) <= room)
-      const wide = text === '' || font === undefined ? 0 : measure(text, font)
-      if (font === undefined) number.hidden = true
+      const plain = flow.delivered === null || text === '' ? text : String(flow.delivered)
+      const fittedNumber = [text, plain].flatMap(content => fonts.map(font => ({ content, font })))
+        .find(({ content, font }) => measure(content, font) <= room)
+      const wide = fittedNumber === undefined ? 0 : measure(fittedNumber.content, fittedNumber.font)
+      if (fittedNumber === undefined) number.hidden = true
       else {
-        number.style.font = font
+        number.textContent = fittedNumber.content
+        number.style.font = fittedNumber.font
         number.style.right = `${x + w - right}px`
       }
       const free = room - (wide > 0 ? wide + 3 : 0)

@@ -112,11 +112,6 @@ val carry_committed_cycle_grant :
   unit ->
   (cycle_grant, carried_grant_refusal) result
 
-val allow :
-  request ->
-  authorization_source ->
-  Keeper_approval.Audit.receipt list -> decision
-
 val observe_authorization_of_failed_result :
   authorization -> unit
 

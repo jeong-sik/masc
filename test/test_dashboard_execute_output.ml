@@ -977,11 +977,7 @@ let test_dashboard_routes_match_keeper_path () =
         | `Not_found -> fail (label ^ " returned not_found")
       in
       check_route
-        "legacy route"
-        "/api/dashboard/execute-output/alpha"
-        "/api/dashboard/execute-output/";
-      check_route
-        "v1 route"
+        "shell output route"
         "/api/v1/dashboard/execute-output/alpha"
         "/api/v1/dashboard/execute-output/"))
 

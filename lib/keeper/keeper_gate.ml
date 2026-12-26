@@ -235,7 +235,7 @@ let decide_after_observation request ~observe =
            ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
            source
        in
-       allow request source [ audit_receipt ]
+       Allow { source; audit_receipts = [ audit_receipt ] }
      | Observed_refused { status; stderr; refusal_kind } ->
        (* Review 5192723206: no refusal the box's own setup channel can
           report justifies allowing without the judge — every refusal is
@@ -406,7 +406,7 @@ let allow_standing request ?rule_match source =
       ~decision_source:Keeper_approval_queue_rules_types.Always_allowed
       source
   in
-  allow request source [ audit_receipt ]
+  Allow { source; audit_receipts = [ audit_receipt ] }
 ;;
 
 (* What the Gate answers when no patch has a say. *)
@@ -457,7 +457,7 @@ let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_alw
       (match ended with
        | Tool_cable_laws.Runs_judged ->
          let source = Judged_by_cable taken in
-         allow request source [ audit_allow request source ]
+         Allow { source; audit_receipts = [ audit_allow request source ] }
        | Tool_cable_laws.Asks_person note ->
          let { patch_id; judge_id; cable_id = _; call_id = _ } = taken in
          defer
@@ -472,7 +472,7 @@ let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_alw
 let allow_consumed request approval_id grant_audit_receipt =
   let source = One_shot_resolution approval_id in
   let gate_audit_receipt = audit_allow request ~source_approval_id:approval_id source in
-  allow request source [ grant_audit_receipt; gate_audit_receipt ]
+  Allow { source; audit_receipts = [ grant_audit_receipt; gate_audit_receipt ] }
 ;;
 
 type review_authority = Scoped_review_laws.standing = Eligible | Ineligible | Unverified

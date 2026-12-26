@@ -104,6 +104,18 @@ describe('a song in the audio thread', () => {
     expect(room.struck()).toEqual([[62, start + 1000]])
   })
 
+  it.each([1, TICKS / 4, TICKS / 2])('counts a shortened final beat before starting %i ticks into a beat', offset => {
+    const room = new Room()
+    const from = TICKS + offset, beat = TICKS * FRAMES_IN_TICK
+    room.play(songIn(2 * TICKS, note(from, 10, 60), { countIn: true }, from), from)
+    const start = begun(room)
+    room.reach(from * FRAMES_IN_TICK + QUANTUM)
+    expect(room.struck()).toEqual([
+      [33, start], [33, start + beat], [33, start + 2 * beat], [33, start + 3 * beat],
+      [60, start + 3 * beat + offset * FRAMES_IN_TICK],
+    ])
+  })
+
   it('counts a bar in, and stands still meanwhile', () => {
     const room = new Room()
     room.play(songIn(2 * TICKS, note(TICKS, 10, 60), { countIn: true }, TICKS), TICKS)

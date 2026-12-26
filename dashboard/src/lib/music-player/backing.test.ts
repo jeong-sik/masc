@@ -64,6 +64,10 @@ it('keeps the recording silent during the count-in and follows the loop even ins
   core.tell({ kind: 'instrument', font: 'click', bank: 128, program: 0 })
   while (core.busy) read(128)
   const smf = readSmf(midiFile(ticks, 32, [meter(0, 1, 7)]))
+  // A seek just inside a beat leaves one frame in this single-beat count-in.
+  play(backing, { countIn: true }, 1, smf)
+  expect(read(5)[0]).toEqual([0, 1, 2, 3, 4])
+  core.tell({ kind: 'stop' })
   play(backing, { countIn: true, repeat: { startTick: 0, endTick: 4 }, speed: 50,
     practice: { target: 100, step: 50, repetitions: 1 } }, 0, smf)
   // A 1/128 bar at this division lasts 750 source frames.

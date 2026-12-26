@@ -223,8 +223,16 @@ function countIn(smf: Smf, map: TempoMap, port: number, tick: number): Line {
   const length = beat * map.lengthOfTick(tick)
   const since = ((tick - meter.tick) % beat) / beat
   const beats = since > 0 ? meter.numerator - 1 + since : meter.numerator
-  const clicks = Array.from({ length: meter.numerator }, (_, count) => click(port, Math.round(count * length), length)).flat()
-  return { ...lineOf(clicks, 0), end: Math.round(beats * length) }
+  const end = Math.round(beats * length)
+  if (end === 0) return NOTHING
+  const clicks = Array.from({ length: meter.numerator }, (_, count) => {
+    const at = Math.round(count * length)
+    const until = Math.min(end, Math.round((count + 1) * length))
+    // The last beat can be partial. Both click events must precede the
+    // song, so omit a click when there is no separate frame for release.
+    return until - at < 2 ? [] : click(port, at, until - at)
+  }).flat()
+  return lineOf(clicks, end)
 }
 
 const NOTHING: Line = { time: new Int32Array(0), messages: new Uint8Array(0), end: 0 }

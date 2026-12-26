@@ -1458,7 +1458,7 @@ let test_shared_logs_emit_failure_classification_without_raw_details () =
         (List.exists (fun msg -> String_util.contains_substring msg trust_secret) trust_logs);
       (* 3. keepers_json fiber error logs stable exception classification while
          keeping original details only for an authorized reader's snapshot. *)
-      Runtime_config_commit.For_testing.restore previous_runtime;
+      saved (Keeper_meta_store.replace_snapshot config (whose_row_raises row_raise_meta));
       let since_snapshot = latest_ring_seq () in
       let snapshot_unread_detail caller =
         let open Yojson.Safe.Util in
@@ -1481,7 +1481,7 @@ let test_shared_logs_emit_failure_classification_without_raw_details () =
         (List.exists
            (fun msg ->
               String_util.contains_substring msg
-                (Printf.sprintf "keepers_json fiber error (%s): Failure" row_raise_keeper))
+                (Printf.sprintf "keepers_json fiber error (%s): Unix.Unix_error" row_raise_keeper))
            snapshot_logs);
       Alcotest.(check bool) "snapshot fiber shared log omits raw exception text" false
         (List.exists

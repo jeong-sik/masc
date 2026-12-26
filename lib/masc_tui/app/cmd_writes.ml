@@ -36,6 +36,18 @@ let unless_running running f =
     Some (Fun.protect ~finally:(fun () -> Atomic.set running false) f)
   else None
 
+let detach_label ~instance_id outcome =
+  let instance = Chat_secrets.scrub_secrets_in_text instance_id |> Text_util.sanitize_single_line in
+  let result ko en = Say.make ~ko:(ko ^ " · " ^ instance) ~en:(en ^ " · " ^ instance) in
+  match outcome with
+  | Wire_addon_detach.Removed path ->
+      let file = Filename.basename path |> Chat_secrets.scrub_secrets_in_text |> Text_util.sanitize_single_line in
+      result (file ^ " 삭제 및 등록 해제 완료") ("Removed declaration " ^ file)
+  | Not_declared -> result "수동 실행 분리 완료" "Manual run detached"
+  | Absent -> result "분리 완료 · 등록 파일이 이미 없었습니다" "Detached · declaration already absent"
+  | Already_detached -> result "이미 분리된 실행 · 등록 파일 유지" "Already detached · declaration kept"
+  | Another_instance -> result "다른 실행이 쓰는 등록 파일은 유지했습니다" "Declaration kept for another worker"
+
 (* One arm per request, in the order of {!Cmd.post_request}. *)
 let post t ~epoch (req : Cmd.post_request) =
   let path = Cmd.post_request_path req in
@@ -316,11 +328,15 @@ let post t ~epoch (req : Cmd.post_request) =
       let label = Say.make ~ko:"Add-on 연결 요청 완료" ~en:"Lane addon attached" in
       if opened_here then from_modal Nav.Addon_attach_form label else from_screen label
   | Post_lane_addon_detach { instance_id } ->
-      from_modal
-        (Nav.Addon_detach_confirm { instance_id; title = "" })
-        (Say.make
-           ~ko:("Add-on 분리 완료: " ^ instance_id)
-           ~en:("Lane addon detached: " ^ instance_id))
+      let answer = read (Wire_addon_detach.decode ~instance_id) in
+      let label = match answer with
+        | Ok outcome -> detach_label ~instance_id outcome
+        | Error _ -> Say.make ~ko:"Add-on 분리 결과 미확인" ~en:"Add-on detach unconfirmed"
+      in
+      say (Reply_action_ack {
+        label; ack_scope = Ack_close_modal_and_refresh;
+        for_modal = Some (Nav.Addon_detach_confirm { instance_id; title = "" });
+        result = Result.map (fun _ -> ()) answer })
   | Post_lane_addon_action { instance_id; _ } ->
       from_modal
         (Nav.Addon_invoke_action { instance_id; action_names = [] })

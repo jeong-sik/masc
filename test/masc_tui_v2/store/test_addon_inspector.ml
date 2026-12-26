@@ -188,9 +188,24 @@ let test_routes () =
          (fun (row : Wire_infra.system_log_entry) -> row.seq = 13) answer.entries
      | Error _ -> false)
 
+let test_detach () =
+  let receipt id fields =
+    Wire_addon_detach.decode ~instance_id:"selected"
+      (`Assoc ["instance_id", `String id; "declaration", `Assoc fields])
+  in
+  let removed = ["outcome", `String "removed"; "path", `String "one.toml"] in
+  let kept = ["outcome", `String "kept"; "reason", `String "applied_by_another_instance"] in
+  Alcotest.(check bool) "the receipt distinguishes a removed declaration and another instance's file" true
+    (receipt "selected" removed = Ok (Wire_addon_detach.Removed "one.toml")
+     && receipt "selected" kept = Ok Wire_addon_detach.Another_instance);
+  Alcotest.(check bool) "never claim removal from a different or incomplete receipt" true
+    (Result.is_error (receipt "other" removed)
+     && Result.is_error (receipt "selected" ["outcome", `String "removed"]))
+
 let () =
   Alcotest.run "Add-on inspector"
-    [ "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
+    [ "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
+      "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
                      Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
       "detail", [ Alcotest.test_case "permissions and response identity" `Quick test_detail;
                   Alcotest.test_case "typed read boundaries" `Quick test_routes ] ]

@@ -2172,7 +2172,15 @@ let start_keeper_loops_owned
       | exn ->
         Log.Keeper.error
           "autoboot: supervisor sweep failed to start: %s"
-          (Printexc.to_string exn))));
+          (Printexc.to_string exn)));
+    (* A Keeper that has no lane by now can still have the process of an earlier
+       server. Nobody would answer that process or show what it does, so it
+       ends. A later start of the Keeper goes on with its turn. *)
+    Option.iter
+      (fun (host : Keeper_own_process.host) ->
+         host.end_all_but
+           ~keep:(fun name -> Keeper_registry.is_registered ~base_path:config.base_path name))
+      (Atomic.get Keeper_own_process.host));
   (* Discord presence bridge — syncs keeper liveness to bot status. *)
   fork_subsystem "discord_presence" (fun () ->
     Discord_presence_bridge.start

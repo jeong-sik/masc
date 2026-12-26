@@ -985,13 +985,9 @@ let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) 
     | Ok operations -> List.exists Keeper_shutdown_types.requires_admission_fence operations
     | Error _ -> true
   in
-  Server_keeper_process_host.install ~clock ~net ~executable ~lending;
-  Server_keeper_process_host.end_all_but ~sw ~clock ~net ~executable ~config ~lending
-    ~keep:(fun keeper_name ->
-      Option.is_some (Keeper_own_process.host_for ~keeper_name)
-      && Option.is_none (Keeper_runtime.autoboot_exclusion_reason config keeper_name)
-      && not (being_shut_down keeper_name))
-    ~ended:(fun keeper_name ->
+  let end_all_but ~keep =
+    Server_keeper_process_host.end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep
+      ~ended:(fun keeper_name ->
       let keeper_names = [ keeper_name ] in
       ignore
         (Keeper_transcript_tail_recovery.recover_open_tails ~keeper_names config
@@ -1002,6 +998,12 @@ let adopt_keeper_processes ~sw ~clock ~net ~lending (config : Workspace.config) 
       Result.iter_error
         (Log.Keeper.error ~keeper_name "its owner did not start after its process ended: %s")
         (Keeper_owner_registry.open_here ~base_path ~keeper_name))
+  in
+  Server_keeper_process_host.install ~clock ~net ~executable ~lending ~end_all_but;
+  end_all_but ~keep:(fun keeper_name ->
+    Option.is_some (Keeper_own_process.host_for ~keeper_name)
+    && Option.is_none (Keeper_runtime.autoboot_exclusion_reason config keeper_name)
+    && not (being_shut_down keeper_name))
 ;;
 
 let initialize_owner_state_blocking

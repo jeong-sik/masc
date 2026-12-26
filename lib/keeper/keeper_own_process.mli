@@ -106,9 +106,12 @@ type host =
       -> observed:(observation -> unit)
       -> meta_committed:(unit -> unit)
       -> t
-      (** Starts nothing. [sw] is the server's: it is on as long as the server
-          speaks to the process. *)
+      (** Starts nothing, and waits for a process that {!end_all_but} ends. [sw]
+          is the server's: it is on as long as the server speaks to the process. *)
   ; is_running : base_path:string -> keeper_name:string -> bool
+  ; end_all_but : keep:(string -> bool) -> unit
+      (** Returns at once. The server takes each Keeper back when its process
+          has ended. *)
   }
 
 val host : host option Atomic.t

@@ -120,6 +120,7 @@ type host =
       -> meta_committed:(unit -> unit)
       -> t
   ; is_running : base_path:string -> keeper_name:string -> bool
+  ; end_all_but : keep:(string -> bool) -> unit
   }
 
 let host : host option Atomic.t = Atomic.make None

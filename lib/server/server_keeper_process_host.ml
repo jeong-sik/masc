@@ -48,6 +48,15 @@ let fault_to_string = function
 
 exception Fault of fault
 
+(** One process this server started. *)
+type run =
+  { started : float
+  ; mutable progressed : bool
+        (** A turn of it ended, or the server ran a call for it that had not run
+            before. *)
+  ; after_no_progress : bool  (** The process before it ended without any. *)
+  }
+
 type t =
   { config : Workspace.config
   ; keeper_name : string
@@ -60,7 +69,7 @@ type t =
   ; meta_committed : unit -> unit
   ; mutable wake_missed : bool  (** One came while no process was spoken to. *)
   ; mutable fault : fault option
-  ; mutable last_start : float option
+  ; mutable last_run : run option
   ; mutable next_request : Wire.request_id
   ; mutable requests : request Requests.t
         (** Those without an answer, in the order they were made. *)
@@ -80,6 +89,7 @@ let failed t fault =
   Log.Server.error "keeper process %s: %s" t.keeper_name (fault_to_string fault)
 ;;
 
+let made_progress t = Option.iter (fun run -> run.progressed <- true) t.last_run
 let say t message = Option.iter (fun channel -> Channel.send channel message) t.channel
 
 (* {1 Requests} *)
@@ -267,7 +277,9 @@ let take_call t ~sw ~calls ~call_id call =
   match Calls.ask calls call_id with
   | Under_way -> ()
   | Known answer -> say t (Call_answer { call_id; answer })
-  | Run_it -> Eio.Fiber.fork ~sw (fun () -> answer_call t ~calls ~call_id call)
+  | Run_it ->
+    made_progress t;
+    Eio.Fiber.fork ~sw (fun () -> answer_call t ~calls ~call_id call)
 ;;
 
 (* {1 The conversation} *)
@@ -337,6 +349,9 @@ let take_projection t projection =
   match Owner_wire.observation_of_wire projection with
   | Error detail -> failed t (Not_understood ("what it says of itself: " ^ detail))
   | Ok observation ->
+    (match t.observation, observation.turn_in_flight with
+     | Some { turn_in_flight = Some _; _ }, None -> made_progress t
+     | Some { turn_in_flight = Some _; _ }, Some _ | (Some { turn_in_flight = None; _ } | None), _ -> ());
     t.observation <- Some observation;
     t.observed observation
 ;;
@@ -553,15 +568,24 @@ let wait t ~clock seconds =
     (fun () -> Eio.Promise.await t.stop_asked)
 ;;
 
-(* A process that ran for a while is replaced at once, and one that keeps ending
-   as soon as it runs is started once in the retry interval. *)
+(* The lease went free, which is how a process's end is known, so the next one
+   starts at once. It waits only when two in a row ended without progress: the
+   work they took up is then likely what ended them, and starting a third at
+   once would use a processor to end the same way. *)
 let wait_for_next_start t ~clock =
-  Option.iter
-    (fun last ->
-       let left = last +. retry_seconds () -. Eio.Time.now clock in
-       if left > 0. then wait t ~clock (Float.min left (retry_seconds ())))
-    t.last_start;
-  t.last_start <- Some (Eio.Time.now clock)
+  let no_progress =
+    match t.last_run with
+    | Some { progressed; _ } -> not progressed
+    | None -> false
+  in
+  (match t.last_run with
+   | Some { started; progressed = false; after_no_progress = true } ->
+     let interval = retry_seconds () in
+     let left = started +. interval -. Eio.Time.now clock in
+     if left > 0. then wait t ~clock (Float.min left interval)
+   | Some { progressed = true; _ } | Some { after_no_progress = false; _ } | None -> ());
+  t.last_run <-
+    Some { started = Eio.Time.now clock; progressed = false; after_no_progress = no_progress }
 ;;
 
 type reached =
@@ -659,7 +683,7 @@ let create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed =
   ; meta_committed
   ; wake_missed = false
   ; fault = None
-  ; last_start = None
+  ; last_run = None
   ; next_request = 0
   ; requests = Requests.empty
   ; stop_asked
@@ -685,8 +709,14 @@ let stop t =
   ignore (await t : Own.ending)
 ;;
 
-let install ~clock ~net ~executable ~lending =
+(* The Keepers whose process is being ended for good, each until the server has
+   the Keeper back. *)
+let leaving : (string * string, unit Eio.Promise.t) Hashtbl.t = Hashtbl.create 8
+
+let install ~clock ~net ~executable ~lending ~end_all_but =
   let prepare ~sw ~config ~keeper_name ~observed ~meta_committed : Own.t =
+    Option.iter Eio.Promise.await
+      (Hashtbl.find_opt leaving (config.Workspace.base_path, keeper_name));
     let t = create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed in
     let given_back, give_back = Eio.Promise.create () in
     { command = (fun asked -> command t asked)
@@ -711,27 +741,37 @@ let install ~clock ~net ~executable ~lending =
             Log.Server.error "keeper process %s: its lease: %s" keeper_name
               (Lease.error_to_string error);
             true)
+    ; end_all_but
     }
 ;;
 
 let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep ~ended =
   let base_path = config.Workspace.base_path in
   Paths.keepers ~base_path
-  |> List.filter (fun keeper_name -> not (keep keeper_name))
   |> List.iter (fun keeper_name ->
-    match Lease.is_held ~path:(Paths.lease ~base_path ~keeper_name) with
-    | Ok false -> ()
-    | Ok true ->
-      Log.Server.info "keeper process %s: it is not to run any more; it is ended" keeper_name;
-      let t =
-        create ~executable ~config ~lending ~keeper_name ~observed:ignore
-           ~meta_committed:Fun.id
-      in
-      start t ~sw ~clock ~net;
-      Eio.Fiber.fork ~sw (fun () ->
-        stop t;
-        ended keeper_name)
-    | Error error ->
-      Log.Server.error "keeper process %s: its lease: %s" keeper_name
-        (Lease.error_to_string error))
+    let key = base_path, keeper_name in
+    if not (keep keeper_name || Hashtbl.mem leaving key)
+    then (
+      match Lease.is_held ~path:(Paths.lease ~base_path ~keeper_name) with
+      | Ok false -> ()
+      | Ok true ->
+        Log.Server.info "keeper process %s: it is not to run any more; it is ended" keeper_name;
+        let t =
+          create ~executable ~config ~lending ~keeper_name ~observed:ignore
+             ~meta_committed:Fun.id
+        in
+        let left, leave = Eio.Promise.create () in
+        Hashtbl.replace leaving key left;
+        start t ~sw ~clock ~net;
+        Eio.Fiber.fork ~sw (fun () ->
+          Fun.protect
+            (fun () ->
+               stop t;
+               ended keeper_name)
+            ~finally:(fun () ->
+              Hashtbl.remove leaving key;
+              Eio.Promise.resolve leave ()))
+      | Error error ->
+        Log.Server.error "keeper process %s: its lease: %s" keeper_name
+          (Lease.error_to_string error)))
 ;;

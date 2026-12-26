@@ -11,11 +11,12 @@ val install
   -> net:_ Eio.Net.t
   -> executable:string
   -> lending:Server_keeper_lending.t
+  -> end_all_but:(keep:(string -> bool) -> unit)
   -> unit
 (** Make this server the one that runs Keepers in processes
     ({!Keeper_own_process.install_host}). [executable] is the [masc] binary a
     process runs. The caller holds the workspace's lease, so no other server
-    speaks to the processes. *)
+    speaks to the processes. [end_all_but] is {!end_all_but} for this server. *)
 
 val end_all_but
   :  sw:Eio.Switch.t
@@ -29,7 +30,7 @@ val end_all_but
   -> unit
 (** Ask the processes that an earlier server left behind to end, those of the
     Keepers [keep] names excepted. Returns at once; [ended] runs for each on
-    [sw] when it has ended. *)
+    [sw] when it has ended, and only then can the Keeper have a process again. *)
 
 (** {1 One Keeper} *)
 

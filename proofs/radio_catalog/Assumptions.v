@@ -29,3 +29,6 @@ Print Assumptions songs_are_examined_in_order.
 Print Assumptions a_shortlisted_song_can_be_heard.
 Print Assumptions a_shortlist_is_short.
 Print Assumptions typed_songs_are_shortlisted.
+
+Print Assumptions an_unavailable_upload_stays_off_the_reserve.
+Print Assumptions the_station_only_announces_supported_sources.

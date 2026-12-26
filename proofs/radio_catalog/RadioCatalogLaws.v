@@ -1578,3 +1578,29 @@ Proof.
 Qed.
 
 End About_shown.
+
+(** The station's unattended reserve uses an external recording that
+    a presenter has played. A known unavailable video is never announced.
+    A station that requires automatic playback also needs a usable video
+    among the catalog's sources of this recording. *)
+Definition reserve_source (s : source) : bool :=
+  match s with
+  | Apple_music | Spotify | Youtube => true
+  | Soundcloud | Vault | Local => false
+  end.
+
+Definition may_announce (s : source) (blocked automatic_only video : bool) : bool :=
+  reserve_source s && negb blocked && (negb automatic_only || video).
+
+Theorem an_unavailable_upload_stays_off_the_reserve :
+  forall s automatic_only video, may_announce s true automatic_only video = false.
+Proof. intros. unfold may_announce. destruct (reserve_source s); reflexivity. Qed.
+
+Theorem the_station_only_announces_supported_sources :
+  forall s blocked automatic_only video, may_announce s blocked automatic_only video = true <->
+    (s = Apple_music \/ s = Spotify \/ s = Youtube) /\ blocked = false /\
+    (automatic_only = true -> video = true).
+Proof.
+  intros s blocked automatic_only video. unfold may_announce.
+  destruct s, blocked, automatic_only, video; cbn; intuition discriminate.
+Qed.

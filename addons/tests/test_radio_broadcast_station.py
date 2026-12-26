@@ -36,6 +36,10 @@ TESTS_DIR = Path(__file__).resolve().parent
 ADDONS_DIR = TESTS_DIR.parent
 REPO_ROOT = ADDONS_DIR.parent
 RADIO_DIR = ADDONS_DIR / "radio"
+# player.js and the scripts it needs, in the order of the page.
+PLAYER_SCRIPTS = [
+    RADIO_DIR / "site" / name for name in ("provider_apis.js", "apple_music.js", "mini.js", "player.js")
+]
 for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
@@ -1239,7 +1243,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
+        player_js = "".join(path.read_text(encoding="utf-8") for path in PLAYER_SCRIPTS)
         script = r"""
 const assert = require("assert");
 const vm = require("vm");
@@ -2159,7 +2163,7 @@ async function main() {
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   const P = ctx.window.RadioPlayer;
   P.toggleTune();
@@ -2232,7 +2236,7 @@ async function main() {
 main().then(() => console.log("VAULT_OVERLAP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc = subprocess.run(
-            [node, "-e", player_harness, str(RADIO_DIR / "site" / "player.js")],
+            [node, "-e", player_harness, *map(str, PLAYER_SCRIPTS)],
             check=True, capture_output=True, text=True, timeout=15,
         )
         self.assertIn("VAULT_OVERLAP_OK", proc.stdout)
@@ -2564,7 +2568,7 @@ const assert = require("assert");
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   const P = ctx.window.RadioPlayer;
   const da = els.get("direct-audio");
@@ -2601,7 +2605,7 @@ const assert = require("assert");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
             proc_da = subprocess.run(
-                [node, "-e", direct_harness, str(RADIO_DIR / "site" / "player.js")],
+                [node, "-e", direct_harness, *map(str, PLAYER_SCRIPTS)],
                 check=True, capture_output=True, text=True, timeout=15,
             )
             self.assertIn("DIRECT_AUDIO_OK", proc_da.stdout)
@@ -3180,7 +3184,7 @@ frequency = "FM 98.5"
         # 2. Verify player.js playVoice awaits async AudioContext.resume() instead of dropping voice audio!
         node = shutil.which("node")
         if node:
-            player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
+            player_js = "".join(path.read_text(encoding="utf-8") for path in PLAYER_SCRIPTS)
             async_resume_script = r"""
 const assert = require("assert");
 const vm = require("vm");
@@ -3317,7 +3321,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
+        player_js = "".join(path.read_text(encoding="utf-8") for path in PLAYER_SCRIPTS)
         script = r"""
 const assert = require("assert");
 const vm = require("vm");

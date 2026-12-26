@@ -7,12 +7,12 @@
 
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const SPOTIFY_ID_RE = /^[A-Za-z0-9]{22}$/;
-  const APPLE_SONG_RE = /^[1-9][0-9]{0,19}$/;
   const VOICE_PATH_RE = /^\/voice\/[A-Za-z0-9_-]{8,80}\.mp3$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
   const INTERVAL_PATH_RE = /^\/interval\/[0-9a-f]{64}\.mp3$/;
   const listening = window.RadioListening;
+  const providers = window.RadioProviders;
   let activeRoute = null;
   let intervalTimer = null;
   let refreshInterval = null;
@@ -24,7 +24,6 @@
   const LED_COUNT = 24;
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
-  const PROVIDER_READY_MS = 8000;
   const UNSTARTED_VIDEO_MS = 3000;
   // The most of a song's opening that a late start may push past the station's
   // cut. It covers the protected end of a spoken line and one slow poll.
@@ -100,7 +99,6 @@
   let songCut = null;
   const expiredSongCards = new WeakSet();
 
-  let ytApiPromise = null;
   let ytInitPromise = null;
   let cancelYouTubeInit = null;
   let renewYouTubeInit = null;
@@ -127,9 +125,6 @@
   let ytBufferedSeq = null;
   let ytRetry = null;
 
-  let spApiPromise = null;
-  const spotifyPolicyError = new Error("Spotify controller blocked by policy");
-  let spApiFailure = null;
   let spPlaying = false;
   let spManual = false;
   let spotifyRequest = null;
@@ -141,7 +136,6 @@
   let spCommands = Promise.resolve();
   const soloistUnknown = Symbol("Soloist response lost");
 
-  let mkApiPromise = null;
   let mkInitPromise = null;
   let mkInstance = null;
   let mkListenerBound = null;
@@ -154,24 +148,7 @@
   let mkStoppedSeq = null;
   let mkDisplaced = false;
   const APPLE_STATE = { playing: 2, paused: 3, ended: 5, completed: 10 };
-  // Apple's player sounds in one tab of a browser. When another tab starts
-  // it, or only opens this page, Apple pauses this tab's player without an
-  // error. The tab that holds this lock plays, and the browser passes the
-  // lock on when that tab closes.
-  const APPLE_TAB_LOCK = "masc.radio.apple_music";
-  const appleLocks = window.navigator?.locks;
-  let appleTurn = null;
-  let appleElsewhere = false;
-  // The listener's own press in this tab may take the player from another.
-  let claimApple = false;
-  const BROWSER_APPLE_CACHE_MAX = 64;
-  let stationCountry = "us";
-  const browserAppleCache = new Map();
-  const browserAppleResolved = new Map();
-  const browserAppleSeconds = new Map();
-  const browserAppleInflight = new Map();
 
-  let scApiPromise = null;
   let scWidget = null;
   let scClock = null;
   let scPlaying = false;
@@ -205,23 +182,23 @@
   const ytMount = () => stageDoc().getElementById?.("yt-mount")
     || booth?.querySelector?.("#yt-mount")
     || (!booth && ytStage ? ytStage : null);
-  let pipWindow = null;
-  let pipBadgeEl = null;
-  let pipTitleEl = null;
-  let pipStatusEl = null;
-  let pipVuCanvas = null;
-  let pipTuneBtn = null;
-  let pipMuteBtn = null;
-  let pipUiTimer = null;
-  let sysPipCanvas = null;
-  let sysPipVideo = null;
-  let sysPipStream = null;
-  let sysPipTimer = null;
-  let sysPipActive = false;
-  let sysPipListenersBound = false;
-  let isPopupMini = false;
-  let dockDismissedFor = null;
-  let slotVisibleRatio = 1;
+  const mini = window.RadioMini({
+    booth, slot: boothSlot, dockBar, stage: ytStage, stageDoc,
+    now: () => ({
+      tuned, muted, silent: outputSilent(), level: smoothedLevel, source: activeSource,
+      segmentId: activeSegId, channelId: activeChannelId, onAir: lastSyncOnAir,
+    }),
+    position: part => playbackClock(part).position(),
+    toggleTune: () => (onToggleTuneCb || window.RadioPlayer.toggleTune)(),
+    toggleMute: () => window.RadioPlayer.toggleMute(),
+    viewChanged: refreshVideoView,
+    moved: remountYouTubeForWindow,
+    leave() {
+      tuned = false;
+      stopAll();
+      rememberListening();
+    },
+  });
   const spotifyStage = document.getElementById("spotify-stage");
   const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
@@ -298,169 +275,22 @@
       : (isKo ? "Apple Music 연결" : "Connect Apple Music");
   }
 
-  function setBounded(map, key, value) {
-    if (map.has(key)) map.delete(key);
-    map.set(key, value);
-    while (map.size > BROWSER_APPLE_CACHE_MAX) {
-      const oldest = map.keys().next().value;
-      map.delete(oldest);
-    }
-  }
-
-  function currentAppleStorefront() {
-    return (typeof mkInstance?.storefrontId === "string" && /^[a-z]{2}$/i.test(mkInstance.storefrontId))
-      ? mkInstance.storefrontId.toLowerCase()
-      : stationCountry;
-  }
-
-  function hasAppleSong(seg) {
-    if (!seg?.track) return false;
-    const list = [seg.track, ...(Array.isArray(seg.track.alternatives) ? seg.track.alternatives : [])];
-    return list.some(item => typeof item?.apple_song === "string" && APPLE_SONG_RE.test(item.apple_song));
-  }
-
-  function withBrowserApple(seg) {
-    if (!seg?.track || !seg.id) return seg;
-    const resolvedId = browserAppleResolved.get(seg.id);
-    if (!resolvedId || !APPLE_SONG_RE.test(resolvedId)) return seg;
-    const alts = Array.isArray(seg.track.alternatives) ? seg.track.alternatives : [];
-    if (seg.track.apple_song === resolvedId || alts.some(a => a?.apple_song === resolvedId)) return seg;
-    const resolvedSeconds = browserAppleSeconds.get(seg.id);
-    const added = {
-      id: `apple:${resolvedId}`,
-      source: "apple_music",
-      apple_song: resolvedId,
-      artist: seg.track.artist || "",
-      title: seg.track.title || "",
-      seconds: Number.isFinite(resolvedSeconds) && resolvedSeconds > 0
-        ? resolvedSeconds
-        : (Number.isFinite(seg.track.seconds) ? seg.track.seconds : seg.duration),
-    };
-    return { ...seg, track: { ...seg.track, alternatives: [...alts, added] } };
-  }
-
-  async function resolveBrowserAppleSong(seg, { excludeSongId = null } = {}) {
-    if (!seg?.track || seg.kind !== "track" || !seg.id) return null;
-    if (!isAppleMusicReady()) return null;
-    const pref = listening?.preferred || "auto";
-    if (pref !== "auto" && pref !== "apple_music") return null;
-    const fetchFn = typeof window.fetch === "function"
-      ? window.fetch.bind(window)
-      : (typeof fetch === "function" ? fetch : null);
-    if (!fetchFn) return null;
-    const storefront = currentAppleStorefront();
-    const cacheKey = excludeSongId ? `${seg.id}:${storefront}:alt:${excludeSongId}` : `${seg.id}:${storefront}`;
-    if (browserAppleCache.has(cacheKey)) return browserAppleCache.get(cacheKey);
-    if (browserAppleInflight.has(cacheKey)) return browserAppleInflight.get(cacheKey);
-
-    let qs = `segment=${encodeURIComponent(seg.id)}&storefront=${encodeURIComponent(storefront)}`;
-    const ch = activeChannelId || lastSyncOnAir?.channel?.id || "";
-    if (ch) qs += `&ch=${encodeURIComponent(ch)}`;
-    if (excludeSongId && APPLE_SONG_RE.test(excludeSongId)) qs += `&exclude=${encodeURIComponent(excludeSongId)}`;
-
-    const work = (async () => {
-      let resolved = null;
-      let resolvedSeconds = null;
-      let shouldCache = false;
-      try {
-        const resp = await fetchFn(`/on-air/apple-song?${qs}`);
-        if (resp && resp.ok) {
-          const data = await resp.json();
-          if (data && data.active !== false) {
-            shouldCache = true;
-            const sid = typeof data.apple_song === "string" ? data.apple_song : "";
-            if (APPLE_SONG_RE.test(sid) && sid !== excludeSongId) {
-              resolved = sid;
-              if (Number.isFinite(data.seconds) && data.seconds > 0) {
-                resolvedSeconds = data.seconds;
-              }
-            }
-          }
-        }
-      } catch (_) {}
-      if (shouldCache) {
-        setBounded(browserAppleCache, cacheKey, resolved);
-        if (resolved) {
-          setBounded(browserAppleResolved, seg.id, resolved);
-          if (Number.isFinite(resolvedSeconds) && resolvedSeconds > 0) {
-            setBounded(browserAppleSeconds, seg.id, resolvedSeconds);
-          } else {
-            browserAppleSeconds.delete(seg.id);
-          }
-        }
-      }
-      return resolved;
-    })().finally(() => {
-      browserAppleInflight.delete(cacheKey);
-    });
-    browserAppleInflight.set(cacheKey, work);
-    return work;
-  }
+  const appleSongs = window.RadioAppleMusic.songs({
+    canPlay: isAppleMusicReady,
+    storefrontId: () => mkInstance?.storefrontId,
+    channel: () => activeChannelId || lastSyncOnAir?.channel?.id,
+  });
+  const isAppleSong = window.RadioAppleMusic.isSong;
+  const appleTab = window.RadioAppleMusic.tab({
+    passed() {
+      if (awaitingFirstSnapshot && activeSource === "apple_music") resumeProvider = true;
+      else resyncApple();
+    },
+    lost: resyncApple,
+  });
 
   function appleUnavailable(song) {
     return listening ? listening.appleUnavailable(song) : standaloneFailures.has("apple:" + song);
-  }
-
-  function askForApple(options, answer) {
-    const turn = appleTurn = { held: false };
-    appleLocks.request(APPLE_TAB_LOCK, options, lock => {
-      if (turn !== appleTurn) return undefined;
-      turn.held = Boolean(lock);
-      appleElsewhere = !lock;
-      answer(turn.held);
-      return lock && new Promise(resolve => { turn.release = resolve; });
-    }).catch(() => {
-      if (turn !== appleTurn) return;
-      if (!turn.held) {
-        // A browser that refuses locks leaves this tab to play on its own.
-        appleTurn = null;
-        appleElsewhere = false;
-        answer(true);
-        return;
-      }
-      // The listener started Apple Music in another tab.
-      claimApple = false;
-      appleElsewhere = true;
-      waitForApple();
-      resyncApple();
-    });
-  }
-
-  function waitForApple() {
-    askForApple({}, () => {
-      if (awaitingFirstSnapshot && activeSource === "apple_music") resumeProvider = true;
-      else resyncApple();
-    });
-  }
-
-  // Whether this tab may start Apple's player, now or once the browser answers.
-  function takeAppleTurn() {
-    const steal = claimApple;
-    claimApple = false;
-    if (!appleLocks || appleTurn?.held) return true;
-    // Asking twice would find this tab's own first request in the way.
-    if (!steal && appleTurn?.answer) return appleTurn.answer;
-    if (!steal && appleElsewhere) return false;
-    appleElsewhere = false;
-    const replaced = appleTurn?.settle;
-    let settle;
-    const answer = new Promise(resolve => { settle = resolve; });
-    askForApple(steal ? { steal } : { ifAvailable: true }, held => {
-      if (!held) waitForApple();
-      settle(held);
-    });
-    Object.assign(appleTurn, { answer, settle });
-    replaced?.(answer);
-    return answer;
-  }
-
-  function releaseAppleTurn() {
-    const turn = appleTurn;
-    claimApple = false;
-    appleTurn = null;
-    appleElsewhere = false;
-    turn?.settle?.(false);
-    turn?.release?.();
   }
 
   const prefersApple = () => listening?.preferred === "auto" || listening?.preferred === "apple_music";
@@ -469,12 +299,12 @@
   // claim kept for the next song could rob a tab that was tuned after it.
   function claimAppleTurn(wanted = !listening || prefersApple() || mkStoppedSeq === seq) {
     if (!tuned || !wanted) return;
-    claimApple = true;
-    if (isAppleMusicReady()) takeAppleTurn();
+    appleTab.claim();
+    if (isAppleMusicReady()) appleTab.take();
   }
 
   function resyncApple() {
-    if (claimApple && isAppleMusicReady()) takeAppleTurn();
+    if (appleTab.isClaimed() && isAppleMusicReady()) appleTab.take();
     if (!tuned || !lastSyncOnAir || awaitingFirstSnapshot || ytBufferPause?.seq === seq
         || (listening?.preferred === "youtube" && activeSource !== "apple_music")) return;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
@@ -522,7 +352,7 @@
     const displaced = mkDisplaced;
     mkDisplaced = false;
     // Without the lock two tabs would take the player from each other forever.
-    if (displaced && appleTurn?.held) resyncApple();
+    if (displaced && appleTab.isHeld()) resyncApple();
     else showAppleStopped();
   }
 
@@ -1122,19 +952,7 @@
       } catch (_) {}
     }
     if (ytStage) ytStage.hidden = true;
-    updateDockState();
-  }
-
-  async function providerReady(promise) {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-      timer = window.setTimeout(() => reject(new Error("Player startup timed out")), PROVIDER_READY_MS);
-    });
-    try {
-      return await Promise.race([promise, timeout]);
-    } finally {
-      window.clearTimeout(timer);
-    }
+    mini.syncDock();
   }
 
   // Stop and sync mutate the same desktop player. Serialize the requests,
@@ -1144,7 +962,7 @@
       if (!stillWanted()) return;
       const abort = new AbortController();
       try {
-        return await providerReady(fetch(path, {
+        return await providers.ready(fetch(path, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
@@ -1383,53 +1201,10 @@
     // Stop can be followed by Tune In before the return poll finishes.
     // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
-    if (!tuned) releaseAppleTurn();
+    if (!tuned) appleTab.release();
     stopVaultVideo();
     refreshVisibleMeter();
-    syncPipUi();
-  }
-
-  function loadYouTubeAPI() {
-    if (window.YT && typeof window.YT.Player === "function") {
-      return Promise.resolve(window.YT);
-    }
-    if (ytApiPromise) return ytApiPromise;
-    ytApiPromise = new Promise((resolve, reject) => {
-      let settled = false;
-      const timer = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          ytApiPromise = null;
-          reject(new Error("YouTube IFrame API load timed out"));
-        }
-      }, 10000);
-
-      const prevReady = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => {
-        if (typeof prevReady === "function") {
-          try { prevReady(); } catch (_) {}
-        }
-        if (!settled) {
-          settled = true;
-          window.clearTimeout(timer);
-          resolve(window.YT);
-        }
-      };
-
-      const tag = document.createElement("script");
-      tag.src = "https://www.youtube.com/iframe_api";
-      tag.async = true;
-      tag.onerror = () => {
-        if (!settled) {
-          settled = true;
-          window.clearTimeout(timer);
-          ytApiPromise = null;
-          reject(new Error("YouTube IFrame API script failed"));
-        }
-      };
-      document.head.appendChild(tag);
-    });
-    return ytApiPromise;
+    mini.sync();
   }
 
   function resetYouTubeMount(p) {
@@ -1698,7 +1473,7 @@
       if (ytBufferWatch !== watch) return;
       watch.timer = null;
       checkYouTubeBuffer();
-    }, PROVIDER_READY_MS);
+    }, providers.readyMs);
   }
 
   function youtubeBufferAdvanced({ player, loaded, at }) {
@@ -1883,7 +1658,7 @@
       renewYouTubeInit?.();
       return ytInitPromise;
     }
-    const pending = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
+    const pending = providers.youTube().then((YT) => new Promise((resolve, reject) => {
       if (pending !== ytInitPromise) return reject(new Error("YouTube initialization retired"));
       const doc = targetWin?.document || stageDoc();
       const container = ytMount();
@@ -1965,58 +1740,6 @@
     return pending;
   }
 
-  function loadSpotifyAPI() {
-    if (window.SpotifyIframeApi) return Promise.resolve(window.SpotifyIframeApi);
-    if (spApiFailure) return Promise.reject(spApiFailure);
-    if (spApiPromise) return spApiPromise;
-    spApiPromise = new Promise((resolve, reject) => {
-      let settled = false;
-      const prev = window.onSpotifyIframeApiReady;
-      const tag = document.createElement("script");
-      function cleanup() {
-        settled = true;
-        tag.onerror = null;
-        if (window.onSpotifyIframeApiReady === ready) window.onSpotifyIframeApiReady = prev;
-        window.clearTimeout(timer);
-        document.removeEventListener?.("securitypolicyviolation", blocked);
-      }
-      function ready(api) {
-        if (settled) return;
-        cleanup();
-        window.SpotifyIframeApi = api;
-        resolve(api);
-        if (typeof prev === "function") {
-          try { prev(api); } catch (_) {}
-        }
-      }
-      function failed(reason) {
-        if (settled) return;
-        cleanup();
-        spApiFailure = reason === spotifyPolicyError ? reason : new Error("Spotify IFrame API unavailable");
-        reject(spApiFailure);
-      }
-      function blocked(event) {
-        // The loader can succeed while its controller fails during script
-        // evaluation. Keep the station policy and offer the official card.
-        if (!event.isTrusted || event.disposition !== "enforce" ||
-            event.effectiveDirective !== "script-src" || event.blockedURI !== "eval") return;
-        let origin;
-        try { origin = new URL(event.sourceFile).origin; } catch (_) { return; }
-        if (["https://embed-cdn.spotifycdn.com", "https://open.spotifycdn.com", "https://open.spotify.com"].includes(origin)) {
-          failed(spotifyPolicyError);
-        }
-      }
-      const timer = window.setTimeout(failed, PROVIDER_READY_MS);
-      document.addEventListener?.("securitypolicyviolation", blocked);
-      window.onSpotifyIframeApiReady = ready;
-      tag.src = "https://open.spotify.com/embed/iframe-api/v1";
-      tag.async = true;
-      tag.onerror = failed;
-      try { document.head.appendChild(tag); } catch (_) { failed(); }
-    });
-    return spApiPromise;
-  }
-
   // Autoplay embeds have no gain control. Silence requires suspending them.
   function outputSilent() {
     return muted || volume === 0;
@@ -2051,7 +1774,7 @@
     const mount = document.getElementById("spotify-player");
     const target = document.createElement("div");
     mount.appendChild(target);
-    return providerReady(new Promise((resolve, reject) => {
+    return providers.ready(new Promise((resolve, reject) => {
       request.cancel = () => resolve(null);
       api.createController(target, { uri, width: "100%", height: 152 }, ctrl => {
         if (request !== spotifyRequest) {
@@ -2161,7 +1884,7 @@
     spotifyRequest = request;
     try {
       spPlaying = false;
-      const api = await loadSpotifyAPI();
+      const api = await providers.spotify();
       if (request !== spotifyRequest) return;
       if (!current()) {
         stopSpotify();
@@ -2185,55 +1908,9 @@
       clearSpotifyFrame();
       // A policy failure concerns the controller. The chosen recording
       // is still available through Spotify's independent player.
-      if (err !== spotifyPolicyError && retryPlayer(mySeq)) return;
+      if (err !== providers.spotifyPolicyError && retryPlayer(mySeq)) return;
       mountSpotifyFallbackIframe(spotifyId);
     }
-  }
-
-  function loadMusicKitAPI() {
-    if (window.MusicKit) return Promise.resolve(window.MusicKit);
-    if (mkApiPromise) return mkApiPromise;
-    mkApiPromise = new Promise((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => {
-        window.clearTimeout(timer);
-        if (typeof document.removeEventListener === "function") {
-          try { document.removeEventListener("musickitloaded", onReady); } catch (_) {}
-        }
-      };
-      const onReady = () => {
-        if (!settled && window.MusicKit) {
-          settled = true;
-          cleanup();
-          resolve(window.MusicKit);
-        }
-      };
-      const timer = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          mkApiPromise = null;
-          reject(new Error("MusicKit load timed out"));
-        }
-      }, 10000);
-      if (typeof document.addEventListener === "function") {
-        document.addEventListener("musickitloaded", onReady, { once: true });
-      }
-      const tag = document.createElement("script");
-      tag.src = "https://js-cdn.music.apple.com/musickit/v3/musickit.js";
-      tag.async = true;
-      tag.onload = onReady;
-      tag.onerror = () => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          mkApiPromise = null;
-          reject(new Error("MusicKit script failed"));
-        }
-      };
-      document.head.appendChild(tag);
-    });
-    return mkApiPromise;
   }
 
   async function ensureMusicKitConfigured() {
@@ -2245,7 +1922,7 @@
       if (!resp.ok) throw new Error("Apple Music token unavailable");
       const data = await resp.json();
       if (!data || typeof data.token !== "string") throw new Error("Invalid Apple Music token");
-      const MusicKit = await loadMusicKitAPI();
+      const MusicKit = await providers.musicKit();
       if (setup.signal.aborted) throw new Error("MusicKit setup expired");
       return MusicKit.configure({
         developerToken: data.token,
@@ -2254,7 +1931,7 @@
     };
     // Bound the shared setup itself. A late configure result must never
     // replace a newer instance or hold the Connect button indefinitely.
-    mkInitPromise = providerReady(configure()).then(instance => {
+    mkInitPromise = providers.ready(configure()).then(instance => {
       mkInstance = instance;
       if (mkListenerBound !== instance && typeof instance?.addEventListener === "function") {
         mkListenerBound = instance;
@@ -2287,7 +1964,7 @@
     if (!retry && ytBufferPause?.seq === seq) return;
     const embed = activeSource === "apple_music";
     const seg = lastSyncOnAir.playing;
-    const hasAppleAlt = Boolean(seg && listening?.appleRetryTarget?.(withBrowserApple(seg)));
+    const hasAppleAlt = Boolean(seg && listening?.appleRetryTarget?.(appleSongs.withSong(seg)));
     const substitutePlaying = activeSource === "station" && Boolean(directAnnounced) && !directAnnounced.promoKey;
     const videoPlaying = activeSource === "youtube" && (Boolean(activeFallbackMeta?.appleSong) || hasAppleAlt);
     if (!embed && !retry && !videoPlaying && !(substitutePlaying && hasAppleAlt)) return;
@@ -2323,13 +2000,13 @@
     iframe.sandbox = "allow-forms allow-popups allow-same-origin allow-scripts allow-top-navigation-by-user-activation";
     const canStart = !restoringEmbed();
     if (!canStart) embedStage.textContent = "현재 곡의 재생 위치는 Apple Music 연결 후 맞출 수 있습니다.";
-    iframe.src = "https://embed.music.apple.com/" + currentAppleStorefront() + "/song/" + songId + (canStart ? "?autoplay=1" : "");
+    iframe.src = "https://embed.music.apple.com/" + appleSongs.storefront() + "/song/" + songId + (canStart ? "?autoplay=1" : "");
     embedStage.appendChild(iframe);
     embedStage.hidden = false;
   }
 
   async function playAppleMusic(songId, clock, mySeq, triedStorefrontFallback = false, appleSeconds = null) {
-    if (!APPLE_SONG_RE.test(songId)) return;
+    if (!isAppleSong(songId)) return;
     stopVoice();
     stopDirectAudio();
     stopYouTube();
@@ -2365,7 +2042,7 @@
     mkPlaying = false;
     let mkAttemptFailed = false;
     if (isAppleMusicReady() && !appleUnavailable(songId)) {
-      const turn = takeAppleTurn();
+      const turn = appleTab.take();
       if (turn !== true) {
         const mine = await turn;
         if (!current()) return;
@@ -2411,19 +2088,19 @@
             window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
             return;
           }
-          await providerReady(mkQueueChange.settled);
+          await providers.ready(mkQueueChange.settled);
           if (superseded()) return;
         }
         const change = Promise.resolve(mkInstance.setQueue({ song: songId }));
         const release = () => { mkQueueChange = null; };
         mkQueueChange = { settled: change.then(release, release), abandoned: false };
-        await providerReady(change);
+        await providers.ready(change);
         if (superseded()) return;
         applyVolume();
         mkDisplaced = false;
         const playing = Promise.resolve(mkInstance.play());
         try {
-          await providerReady(playing);
+          await providers.ready(playing);
         } catch (err) {
           // A timed-out SDK can still start after the video has resumed.
           // Leave a later Apple selection alone.
@@ -2437,7 +2114,7 @@
         } else {
           const offsetSec = songPosition(live);
           if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
-            await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
+            await providers.ready(mkInstance.seekToTime(Math.floor(offsetSec)));
             if (superseded()) return;
           }
         }
@@ -2453,7 +2130,7 @@
         return;
       } catch (err) {
         if (superseded()) return;
-        if (mkDisplaced && appleTurn?.held) {
+        if (mkDisplaced && appleTab.isHeld()) {
           appleSettled();
           return applePaused();
         }
@@ -2466,9 +2143,9 @@
         stopAppleMusic();
         const seg = lastSyncOnAir?.playing;
         if (!triedStorefrontFallback && seg?.id === activeSegId && isAppleMusicReady()) {
-          const fallbackId = await resolveBrowserAppleSong(seg, { excludeSongId: songId });
+          const fallbackId = await appleSongs.find(seg, songId);
           if (fallbackId && fallbackId !== songId && current()) {
-            return playAppleMusic(fallbackId, latestClock(), mySeq, true, browserAppleSeconds.get(seg.id) ?? appleSeconds);
+            return playAppleMusic(fallbackId, latestClock(), mySeq, true, appleSongs.secondsOf(seg.id) ?? appleSeconds);
           }
         }
         // Authorization does not guarantee playback for this recording.
@@ -2490,25 +2167,6 @@
     }
   }
 
-  function loadSoundCloudAPI() {
-    if (window.SC?.Widget) return Promise.resolve(window.SC.Widget);
-    if (!scApiPromise) {
-      const loaded = new Promise((resolve, reject) => {
-        const tag = document.createElement("script");
-        tag.src = "https://w.soundcloud.com/player/api.js";
-        tag.async = true;
-        tag.onload = () => window.SC?.Widget ? resolve(window.SC.Widget) : reject(new Error("No Widget API"));
-        tag.onerror = () => reject(new Error("SoundCloud script failed"));
-        document.head.appendChild(tag);
-      });
-      scApiPromise = providerReady(loaded).catch(err => {
-        scApiPromise = null;
-        throw err;
-      });
-    }
-    return scApiPromise;
-  }
-
   async function playSoundCloud(scUrl, initialClock, mySeq) {
     const safe = safeSoundCloudUrl(scUrl);
     if (!safe || !embedStage) return;
@@ -2524,7 +2182,7 @@
       && !outputSilent() && clock.position() < clock.end;
     if (!current()) return;
     // Install the message listener before a cached iframe can emit READY.
-    const Widget = await loadSoundCloudAPI().catch(() => null);
+    const Widget = await providers.soundCloud().catch(() => null);
     if (!current() || (!Widget && musicSilent())) return;
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
@@ -3415,7 +3073,7 @@
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
       if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
-    if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
+    if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, providers.readyMs);
     if (repeat) scheduleCut(clock, finishInterval, updated => {
       clock = updated;
       if (directAudio !== directElement) directAudio.cutAfter(clock.end - clock.position());
@@ -3572,335 +3230,6 @@
     return stageDoc().defaultView || window;
   }
 
-  function currentTrackLabel() {
-    const seg = lastSyncOnAir?.playing;
-    if (seg?.title) return seg.title;
-    const tr = seg?.track;
-    return [tr?.artist, tr?.title].filter(Boolean).join(" – ") || document.title || "Live Radio";
-  }
-
-  function formatMmSs(sec) {
-    const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${m}:${String(r).padStart(2, "0")}`;
-  }
-
-  function currentPipMeta() {
-    const seg = lastSyncOnAir?.playing || lastSyncOnAir?.stage || null;
-    const ch = lastSyncOnAir?.channel;
-    const chName = ch?.name || ch?.id || activeChannelId || "MASC Radio";
-    const tr = seg?.track || null;
-    const title = tr?.title || seg?.title || currentTrackLabel();
-    const sub = tr?.artist || seg?.speaker || ch?.show || "";
-    const pos = seg ? Math.max(0, playbackClock(seg).position()) : 0;
-    const total = seg && Number.isFinite(seg.duration) && seg.duration > 0
-      ? seg.duration
-      : (tr && Number.isFinite(tr.seconds) && tr.seconds > 0 ? tr.seconds : 0);
-    const sourceLabel = ({
-      youtube: "YouTube", spotify: "Spotify", apple_music: "Apple Music",
-      soundcloud: "SoundCloud", voice: "Voice", station: "Station",
-      local: "Local", vault: "Vault",
-    })[activeSource] || (tuned ? "LIVE" : "STANDBY");
-    const badge = tuned ? (activeSource ? `LIVE · ${sourceLabel}` : "LIVE") : "STANDBY";
-    return { chName, title, sub, pos, total, badge, sourceLabel };
-  }
-
-  function wrapCanvasLines(ctx2d, text, maxWidth, maxLines) {
-    const raw = String(text || "").trim();
-    if (!raw) return [""];
-    const measure = typeof ctx2d.measureText === "function"
-      ? s => ctx2d.measureText(s).width
-      : s => s.length * 14;
-    const words = raw.split(/\s+/);
-    const lines = [];
-    let current = "";
-    const pushCharWrapped = token => {
-      for (const ch of token) {
-        const next = current + ch;
-        if (current && measure(next) > maxWidth) {
-          lines.push(current);
-          current = ch;
-          if (lines.length >= maxLines) return;
-        } else {
-          current = next;
-        }
-      }
-    };
-    for (const word of words) {
-      if (lines.length >= maxLines) break;
-      const candidate = current ? `${current} ${word}` : word;
-      if (!current && measure(word) > maxWidth) {
-        pushCharWrapped(word);
-      } else if (measure(candidate) <= maxWidth) {
-        current = candidate;
-      } else {
-        lines.push(current);
-        current = "";
-        if (lines.length >= maxLines) break;
-        if (measure(word) > maxWidth) pushCharWrapped(word);
-        else current = word;
-      }
-    }
-    if (lines.length < maxLines && current) lines.push(current);
-    return lines.slice(0, maxLines);
-  }
-
-  function updateMediaSession(meta) {
-    const ms = window.navigator?.mediaSession;
-    if (!ms) return;
-    try {
-      if (typeof window.MediaMetadata === "function") {
-        ms.metadata = new window.MediaMetadata({
-          title: meta.title,
-          artist: meta.sub || meta.chName,
-          album: meta.chName,
-        });
-      }
-      ms.playbackState = tuned ? "playing" : "paused";
-      if (typeof ms.setActionHandler === "function") {
-        ms.setActionHandler("play", () => {
-          if (!tuned) {
-            if (typeof onToggleTuneCb === "function") onToggleTuneCb();
-            else window.RadioPlayer?.toggleTune?.();
-          }
-        });
-        ms.setActionHandler("pause", () => {
-          if (tuned) {
-            if (typeof onToggleTuneCb === "function") onToggleTuneCb();
-            else window.RadioPlayer?.toggleTune?.();
-          }
-        });
-      }
-    } catch (_) {}
-  }
-
-  function drawVuBars(ctx2d, x0, y0, w, h, bars, gap) {
-    const barW = (w - gap * (bars + 1)) / bars;
-    const nowSec = performance.now() / 1000;
-    const active = tuned && !muted && !outputSilent();
-    const baseLevel = active ? (smoothedLevel > 0.01 ? smoothedLevel : 0.44) : 0;
-    for (let i = 0; i < bars; i += 1) {
-      const wave = active
-        ? (smoothedLevel > 0.01 ? 1 : (0.42 + 0.58 * Math.abs(Math.sin(nowSec * 3.8 + i * 0.55))))
-        : 0;
-      const lvl = Math.max(0.08, Math.min(1, baseLevel * wave));
-      const barH = Math.round(lvl * h);
-      const x = x0 + gap + i * (barW + gap);
-      const y = y0 + h - barH;
-      ctx2d.fillStyle = !active ? "#1f2937" : (i >= bars - 4 ? "#e04f4f" : i >= bars - 9 ? "#e2a84b" : "#4ec07a");
-      ctx2d.fillRect(x, y, Math.max(2, barW), barH);
-    }
-  }
-
-  function drawPipVuCanvas() {
-    if (!pipVuCanvas) return;
-    const hideForYt = activeSource === "youtube" && Boolean(ytStage && !ytStage.hidden);
-    pipVuCanvas.hidden = hideForYt;
-    if (hideForYt || typeof pipVuCanvas.getContext !== "function") return;
-    const ctx2d = pipVuCanvas.getContext("2d");
-    if (!ctx2d) return;
-    const w = pipVuCanvas.width || 320;
-    const h = pipVuCanvas.height || 72;
-    ctx2d.clearRect?.(0, 0, w, h);
-    ctx2d.fillStyle = "#0b0f17";
-    ctx2d.fillRect(0, 0, w, h);
-    const meta = currentPipMeta();
-    drawVuBars(ctx2d, 0, 6, w, h - 30, 24, 3);
-    const frac = meta.total > 0 ? Math.max(0, Math.min(1, meta.pos / meta.total)) : 0;
-    const barY = h - 18;
-    ctx2d.fillStyle = "#263042";
-    ctx2d.fillRect(8, barY, w - 16, 4);
-    ctx2d.fillStyle = "#e2a84b";
-    ctx2d.fillRect(8, barY, Math.round((w - 16) * frac), 4);
-    ctx2d.fillStyle = "#98a2b3";
-    ctx2d.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx2d.fillText?.(`${formatMmSs(meta.pos)} / ${meta.total > 0 ? formatMmSs(meta.total) : "--:--"}`, 8, h - 3);
-  }
-
-  function canUseSystemVideoPip() {
-    if (typeof document.createElement !== "function") return false;
-    const c = sysPipCanvas || document.createElement("canvas");
-    const v = sysPipVideo || document.createElement("video");
-    const hasCanvas = Boolean(c && typeof c.getContext === "function" && typeof c.captureStream === "function");
-    const hasVideoPip = Boolean(
-      v && (
-        typeof v.requestPictureInPicture === "function"
-        || (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture"))
-      )
-    );
-    return hasCanvas && hasVideoPip;
-  }
-
-  function isSystemPipOpen() {
-    if (sysPipActive) return true;
-    if (sysPipVideo && document.pictureInPictureElement === sysPipVideo) return true;
-    if (sysPipVideo && sysPipVideo.webkitPresentationMode === "picture-in-picture") return true;
-    return false;
-  }
-
-  function syncMiniButtonState() {
-    const miniBtn = document.getElementById("mini-player-btn");
-    if (miniBtn && typeof miniBtn.setAttribute === "function") {
-      const open = Boolean((pipWindow && !pipWindow.closed) || isSystemPipOpen());
-      miniBtn.setAttribute("aria-pressed", open ? "true" : "false");
-    }
-  }
-
-  function stopSystemPipTimer() {
-    if (sysPipTimer !== null) {
-      window.clearInterval?.(sysPipTimer);
-      sysPipTimer = null;
-    }
-  }
-
-  function startSystemPipTimer() {
-    stopSystemPipTimer();
-    if (typeof window.setInterval === "function") {
-      sysPipTimer = window.setInterval(() => {
-        drawSystemPipCard();
-      }, 250);
-    }
-  }
-
-  function ensureSystemPipElements() {
-    if (!sysPipCanvas) {
-      sysPipCanvas = document.createElement("canvas");
-      sysPipCanvas.width = 640;
-      sysPipCanvas.height = 360;
-    }
-    if (!sysPipVideo) {
-      sysPipVideo = document.createElement("video");
-      sysPipVideo.className = "pip-proxy-video";
-      sysPipVideo.muted = true;
-      sysPipVideo.playsInline = true;
-      sysPipVideo.setAttribute?.("playsinline", "");
-      sysPipVideo.width = 320;
-      sysPipVideo.height = 180;
-      if (typeof document.body?.appendChild === "function") {
-        document.body.appendChild(sysPipVideo);
-      }
-    }
-    if (!sysPipListenersBound && typeof sysPipVideo.addEventListener === "function") {
-      sysPipListenersBound = true;
-      sysPipVideo.addEventListener("leavepictureinpicture", () => {
-        stopSystemPipTimer();
-        sysPipActive = false;
-        syncMiniButtonState();
-      });
-      sysPipVideo.addEventListener("webkitpresentationmodechanged", () => {
-        if (sysPipVideo?.webkitPresentationMode === "picture-in-picture") {
-          sysPipActive = true;
-          startSystemPipTimer();
-        } else {
-          stopSystemPipTimer();
-          sysPipActive = false;
-        }
-        syncMiniButtonState();
-      });
-    }
-  }
-
-  function drawSystemPipCard() {
-    if (!sysPipCanvas || typeof sysPipCanvas.getContext !== "function") return;
-    const ctx2d = sysPipCanvas.getContext("2d");
-    if (!ctx2d) return;
-    const w = sysPipCanvas.width || 640;
-    const h = sysPipCanvas.height || 360;
-    const meta = currentPipMeta();
-    ctx2d.clearRect?.(0, 0, w, h);
-    ctx2d.fillStyle = "#0b0f17";
-    ctx2d.fillRect(0, 0, w, h);
-    ctx2d.fillStyle = tuned ? "#e04f4f" : "#2a303d";
-    ctx2d.fillRect(0, 0, w, 6);
-    // Live pill badge
-    ctx2d.fillStyle = tuned ? "rgba(224, 79, 79, 0.25)" : "rgba(152, 162, 179, 0.16)";
-    ctx2d.fillRect(28, 28, 210, 30);
-    ctx2d.fillStyle = tuned ? "#ff9a9a" : "#98a2b3";
-    ctx2d.font = "bold 14px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx2d.fillText?.(meta.badge, 40, 48);
-    // Channel name
-    ctx2d.fillStyle = "#e2a84b";
-    ctx2d.font = "600 18px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx2d.fillText?.(String(meta.chName || ""), 28, 92);
-    // Wrapped track/segment title
-    ctx2d.fillStyle = "#eceff4";
-    ctx2d.font = "700 30px -apple-system, BlinkMacSystemFont, sans-serif";
-    const lines = wrapCanvasLines(ctx2d, meta.title, w - 56, 2);
-    lines.forEach((line, idx) => ctx2d.fillText?.(line, 28, 134 + idx * 38));
-    // Artist / speaker
-    ctx2d.fillStyle = "#98a2b3";
-    ctx2d.font = "500 20px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx2d.fillText?.(String(meta.sub || ""), 28, 134 + Math.max(1, lines.length) * 38 + 4);
-    // VU bars
-    drawVuBars(ctx2d, 28, 238, w - 56, 56, 28, 4);
-    // Progress bar + elapsed/total time
-    const frac = meta.total > 0 ? Math.max(0, Math.min(1, meta.pos / meta.total)) : 0;
-    ctx2d.fillStyle = "#263042";
-    ctx2d.fillRect(28, 310, w - 56, 8);
-    ctx2d.fillStyle = "#e2a84b";
-    ctx2d.fillRect(28, 310, Math.round((w - 56) * frac), 8);
-    ctx2d.fillStyle = "#cbd5e1";
-    ctx2d.font = "16px ui-monospace, SFMono-Regular, Menlo, monospace";
-    const timeText = `${formatMmSs(meta.pos)} / ${meta.total > 0 ? formatMmSs(meta.total) : "--:--"}`;
-    ctx2d.fillText?.(timeText, 28, 342);
-    updateMediaSession(meta);
-  }
-
-  function primeSystemPip() {
-    if (window.documentPictureInPicture?.requestWindow) return false;
-    if (!canUseSystemVideoPip()) return false;
-    ensureSystemPipElements();
-    drawSystemPipCard();
-    if (!sysPipStream) {
-      sysPipStream = sysPipCanvas.captureStream(15);
-      sysPipVideo.srcObject = sysPipStream;
-    }
-    try { sysPipVideo.play?.()?.catch?.(() => {}); } catch (_) {}
-    return true;
-  }
-
-  function syncPipUi() {
-    if (pipWindow && !pipWindow.closed) {
-      const meta = currentPipMeta();
-      const isKo = listening?.isKorean;
-      if (pipBadgeEl) {
-        pipBadgeEl.textContent = meta.badge;
-        pipBadgeEl.className = tuned ? "pip-badge" : "pip-badge is-standby";
-      }
-      if (pipTitleEl) pipTitleEl.textContent = currentTrackLabel();
-      if (pipStatusEl) {
-        const statusEl = document.getElementById("listening-status");
-        pipStatusEl.textContent = statusEl?.textContent || (tuned ? "LIVE" : "");
-      }
-      if (pipTuneBtn) {
-        pipTuneBtn.textContent = tuned ? (isKo ? "정지" : "Stop") : (isKo ? "듣기" : "Tune In");
-      }
-      if (pipMuteBtn) {
-        pipMuteBtn.textContent = muted ? (isKo ? "음소거 해제" : "Unmute") : (isKo ? "음소거" : "Mute");
-      }
-      drawPipVuCanvas();
-    }
-    if (isSystemPipOpen()) {
-      drawSystemPipCard();
-    }
-  }
-
-  function updateDockState() {
-    if (!booth) return false;
-    const shouldDock = Boolean(
-      tuned && activeSource === "youtube" && !pipWindow && !isPopupMini
-      && dockDismissedFor !== activeSegId && slotVisibleRatio < 0.5
-    );
-    booth.classList?.toggle?.("is-docked", shouldDock);
-    boothSlot?.classList?.toggle?.("has-docked", shouldDock);
-    if (dockBar) dockBar.hidden = !shouldDock;
-    const dockTitle = stageDoc().getElementById?.("dock-title");
-    if (dockTitle && shouldDock) dockTitle.textContent = currentTrackLabel();
-    syncPipUi();
-    return shouldDock;
-  }
-
   function remountYouTubeForWindow(targetWin) {
     // A frame prepared for the next song cannot follow the stage to another
     // window either: moving it reloads it.
@@ -3927,184 +3256,6 @@
     const prevClock = ytClock;
     const clock = { ...prevClock, position: () => Math.max(offset, prevClock.position()) };
     playYouTube(vid, clock, mySeq, targetWin).catch(() => youtubeFailed(mySeq));
-  }
-
-  function restoreFromPip() {
-    const win = pipWindow;
-    if (!win) return;
-    if (pipUiTimer !== null) {
-      window.clearInterval?.(pipUiTimer);
-      pipUiTimer = null;
-    }
-    pipWindow = null;
-    pipBadgeEl = null;
-    pipTitleEl = null;
-    pipStatusEl = null;
-    pipVuCanvas = null;
-    pipTuneBtn = null;
-    pipMuteBtn = null;
-    if (booth && boothSlot && booth.parentElement !== boothSlot) {
-      boothSlot.appendChild(booth);
-    }
-    updateDockState();
-    syncMiniButtonState();
-    remountYouTubeForWindow(window);
-  }
-
-  function closeMiniPlayer() {
-    restoreFromPip();
-    if (sysPipVideo) {
-      if (document.pictureInPictureElement === sysPipVideo && typeof document.exitPictureInPicture === "function") {
-        try { document.exitPictureInPicture()?.catch?.(() => {}); } catch (_) {}
-      } else if (sysPipVideo.webkitPresentationMode === "picture-in-picture"
-          && typeof sysPipVideo.webkitSetPresentationMode === "function") {
-        try { sysPipVideo.webkitSetPresentationMode("inline"); } catch (_) {}
-      }
-    }
-    stopSystemPipTimer();
-    sysPipActive = false;
-    syncMiniButtonState();
-  }
-
-  async function openMiniPlayer(channel) {
-    if (pipWindow && !pipWindow.closed) {
-      try { pipWindow.focus?.(); } catch (_) {}
-      return { mode: "pip", active: true, stoppedOpener: false };
-    }
-    if (typeof window.documentPictureInPicture?.requestWindow === "function" && booth) {
-      let win = null;
-      try {
-        win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 380 });
-      } catch (_) {
-        win = null;
-      }
-      if (win) {
-        pipWindow = win;
-        const doc = win.document;
-        if (doc.head && doc.createElement) {
-          const link = doc.createElement("link");
-          link.rel = "stylesheet";
-          link.href = new URL("/dial.css", window.location?.origin || "http://127.0.0.1").href;
-          doc.head.appendChild(link);
-        }
-        if (doc.body) doc.body.className = "pip-body";
-        const shell = doc.createElement("div");
-        shell.className = "pip-shell";
-        const head = doc.createElement("div");
-        head.className = "pip-head";
-        pipBadgeEl = doc.createElement("span");
-        pipBadgeEl.className = "pip-badge";
-        pipTitleEl = doc.createElement("p");
-        pipTitleEl.className = "pip-title";
-        pipStatusEl = doc.createElement("p");
-        pipStatusEl.className = "pip-status";
-        head.appendChild(pipBadgeEl);
-        head.appendChild(pipTitleEl);
-        head.appendChild(pipStatusEl);
-        shell.appendChild(head);
-        booth.classList?.remove?.("is-docked");
-        boothSlot?.classList?.remove?.("has-docked");
-        if (dockBar) dockBar.hidden = true;
-        shell.appendChild(booth);
-        pipVuCanvas = doc.createElement("canvas");
-        pipVuCanvas.className = "pip-vu";
-        pipVuCanvas.width = 320;
-        pipVuCanvas.height = 72;
-        shell.appendChild(pipVuCanvas);
-        const actions = doc.createElement("div");
-        actions.className = "pip-actions";
-        const isKo = listening?.isKorean;
-        pipTuneBtn = doc.createElement("button");
-        pipTuneBtn.type = "button";
-        pipTuneBtn.className = "btn-secondary";
-        pipTuneBtn.addEventListener?.("click", () => {
-          if (typeof onToggleTuneCb === "function") onToggleTuneCb();
-          else window.RadioPlayer?.toggleTune?.();
-          syncPipUi();
-        });
-        pipMuteBtn = doc.createElement("button");
-        pipMuteBtn.type = "button";
-        pipMuteBtn.className = "btn-secondary";
-        pipMuteBtn.addEventListener?.("click", () => {
-          window.RadioPlayer?.toggleMute?.();
-          syncPipUi();
-        });
-        const backBtn = doc.createElement("button");
-        backBtn.type = "button";
-        backBtn.className = "btn-secondary";
-        backBtn.textContent = isKo ? "탭으로 돌아가기" : "Return to tab";
-        backBtn.addEventListener?.("click", () => {
-          restoreFromPip();
-          try { win.close?.(); } catch (_) {}
-        });
-        actions.appendChild(pipTuneBtn);
-        actions.appendChild(pipMuteBtn);
-        actions.appendChild(backBtn);
-        shell.appendChild(actions);
-        doc.body?.appendChild?.(shell);
-        syncPipUi();
-        if (pipUiTimer !== null) window.clearInterval?.(pipUiTimer);
-        if (typeof window.setInterval === "function") {
-          pipUiTimer = window.setInterval(syncPipUi, 250);
-        }
-        doc.addEventListener?.("visibilitychange", refreshVideoView);
-        win.addEventListener?.("resize", refreshVideoView);
-        win.addEventListener?.("scroll", refreshVideoView, { passive: true });
-        win.addEventListener?.("pagehide", restoreFromPip, { once: true });
-        syncMiniButtonState();
-        remountYouTubeForWindow(win);
-        return { mode: "pip", active: true, stoppedOpener: false };
-      }
-    }
-    if (canUseSystemVideoPip()) {
-      if (isSystemPipOpen()) {
-        if (sysPipVideo) {
-          if (document.pictureInPictureElement === sysPipVideo && typeof document.exitPictureInPicture === "function") {
-            try { document.exitPictureInPicture()?.catch?.(() => {}); } catch (_) {}
-          } else if (sysPipVideo.webkitPresentationMode === "picture-in-picture"
-              && typeof sysPipVideo.webkitSetPresentationMode === "function") {
-            try { sysPipVideo.webkitSetPresentationMode("inline"); } catch (_) {}
-          }
-        }
-        stopSystemPipTimer();
-        sysPipActive = false;
-        syncMiniButtonState();
-        return { mode: "video-pip", active: false, stoppedOpener: false };
-      }
-      try {
-        ensureSystemPipElements();
-        drawSystemPipCard();
-        if (!sysPipStream) {
-          sysPipStream = sysPipCanvas.captureStream(15);
-          sysPipVideo.srcObject = sysPipStream;
-        }
-        if (sysPipVideo.paused !== false) {
-          try { await sysPipVideo.play?.(); } catch (_) {}
-        }
-        if (typeof sysPipVideo.requestPictureInPicture === "function") {
-          await sysPipVideo.requestPictureInPicture();
-        } else {
-          sysPipVideo.webkitSetPresentationMode("picture-in-picture");
-        }
-        sysPipActive = true;
-        startSystemPipTimer();
-        syncMiniButtonState();
-        return { mode: "video-pip", active: true, stoppedOpener: false };
-      } catch (_) {
-        stopSystemPipTimer();
-        sysPipActive = false;
-      }
-    }
-    const ch = encodeURIComponent(channel || activeChannelId || "main");
-    const popupUrl = `/?mini=1&ch=${ch}`;
-    const popup = window.open?.(popupUrl, "masc-radio-mini", "popup=yes,width=380,height=420");
-    if (popup) {
-      tuned = false;
-      stopAll();
-      rememberListening();
-      return { mode: "popup", stoppedOpener: true };
-    }
-    return { mode: "blocked", stoppedOpener: false };
   }
 
   function videoVisible() {
@@ -4177,8 +3328,7 @@
         new window.IntersectionObserver((entries) => {
           const entry = entries && entries[entries.length - 1];
           if (entry && Number.isFinite(entry.intersectionRatio)) {
-            slotVisibleRatio = entry.intersectionRatio;
-            updateDockState();
+            mini.setSlotVisible(entry.intersectionRatio);
           }
           refreshVideoView();
         }, { threshold: [0, 0.5, 1] }).observe(boothSlot);
@@ -4200,7 +3350,7 @@
     if (!videoVisible()) return waitForVideoView();
     ytWaitingForView = false;
     if (ytStage) ytStage.hidden = false;
-    updateDockState();
+    mini.syncDock();
     const loadKey = JSON.stringify([activeChannelId, activeSegId, videoId]);
     if (ytLoadKey !== loadKey) retireYouTubeFrame();
     ytPlaying = false;
@@ -4435,7 +3585,7 @@
 
   // Pre-load YouTube IFrame API script in real browsers so first Tune In click plays immediately
   if (!listening?.prefersStation && ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
-    loadYouTubeAPI().catch(() => {});
+    providers.youTube().catch(() => {});
   }
 
   // Keep only listener intent on this navigation entry. A restored document
@@ -4525,28 +3675,15 @@
   });
 
   window.RadioPlayer = {
-    loadYouTubeAPI,
-    providerReadyMs: PROVIDER_READY_MS,
     youtubeLoadedFraction,
     frameVisible,
     videoVisible,
-    openMiniPlayer,
-    primeMiniPlayer: primeSystemPip,
-    closeMiniPlayer,
-    isMiniPlayerOpen: () => Boolean((pipWindow && !pipWindow.closed) || isSystemPipOpen()),
-    isDocked: () => Boolean(booth?.classList?.contains?.("is-docked")),
-    undock() {
-      dockDismissedFor = activeSegId;
-      updateDockState();
-    },
-    setMiniMode(on) {
-      isPopupMini = Boolean(on);
-      updateDockState();
-    },
-    setSlotRatio(ratio) {
-      if (Number.isFinite(ratio)) slotVisibleRatio = ratio;
-      updateDockState();
-    },
+    openMiniPlayer: mini.open,
+    primeMiniPlayer: mini.prime,
+    isMiniPlayerOpen: mini.isOpen,
+    isDocked: mini.isDocked,
+    undock: mini.undock,
+    setMiniMode: mini.setPopup,
     suspendForReport() {
       // Detach the pause from its player. An old widget can finish
       // buffering and start itself even after a listener pressed Pause.
@@ -4591,7 +3728,7 @@
     // Why Apple Music is silent, or null while it is not.
     appleStopped() {
       if (activeSource !== "apple_music" || mkStoppedSeq !== seq || musicSilent()) return null;
-      return appleElsewhere ? "elsewhere" : "paused";
+      return appleTab.isElsewhere() ? "elsewhere" : "paused";
     },
     soloistEnded(id) {
       return tuned && activeSource === "spotify" && endedSoloistId !== null && endedSoloistId === id;
@@ -4619,7 +3756,7 @@
         window.RadioPlayer.sync(lastSyncOnAir, drift, { force: chosen && mkStoppedSeq === seq });
       }
       // Another tab may have the player when this one no longer wants it.
-      if (chosen && !prefersApple() && activeSource !== "apple_music") releaseAppleTurn();
+      if (chosen && !prefersApple() && activeSource !== "apple_music") appleTab.release();
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -4649,9 +3786,7 @@
           spotify_soloist: Boolean(caps.spotify_soloist),
           local_channel: typeof caps.local_channel === "string" ? caps.local_channel : null,
         };
-        if (typeof caps.country === "string" && /^[a-z]{2}$/i.test(caps.country)) {
-          stationCountry = caps.country.toLowerCase();
-        }
+        appleSongs.setCountry(caps.country);
         syncAppleButton();
         if (capabilities.apple_music && !mkInstance && !mkInitPromise) {
           ensureMusicKitConfigured().then(() => {
@@ -4754,20 +3889,15 @@
         endedSoloist = null;
         claimAppleTurn();
         awaitingTuneAt = performance.now();
-        if (spApiFailure) {
-          spApiFailure = null;
-          spApiPromise = null;
-        }
+        providers.retrySpotify();
         ensureAudioContext();
         startMeterLoop();
-        if (!window.documentPictureInPicture?.requestWindow && canUseSystemVideoPip()) {
-          primeSystemPip();
-        }
+        mini.prime();
       } else {
         flushPendingAfterVoice(seq);
         stopAll();
       }
-      syncPipUi();
+      mini.sync();
       return tuned;
     },
     stop(options) {
@@ -4825,7 +3955,7 @@
       muted = !muted;
       rememberListening();
       updateOutput(wasSilent);
-      syncPipUi();
+      mini.sync();
       return muted;
     },
     unmuteNow() {
@@ -4887,7 +4017,7 @@
       } else {
         resync();
       }
-      syncPipUi();
+      mini.sync();
       return muted;
     },
     musicExit(event) {
@@ -4907,7 +4037,7 @@
     },
     sync(onAir, extraDriftSec, opts) {
       const res = syncImpl(onAir, extraDriftSec, opts);
-      syncPipUi();
+      mini.sync();
       return res;
     },
   };
@@ -5119,7 +4249,7 @@
       if (joining) lastSyncExtraDrift = joining.drift;
       const keepStation = joining || ((seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
         && (signalTones.length || continuing));
-      const effectiveSeg = withBrowserApple(seg);
+      const effectiveSeg = appleSongs.withSong(seg);
       const route = listening?.choose(effectiveSeg, {
         channel: activeChannelId,
         videoVisible,
@@ -5132,13 +4262,13 @@
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
-        apple: isAppleMusicReady() && (!appleElsewhere || listening?.preferred === "apple_music"),
+        apple: isAppleMusicReady() && (!appleTab.isElsewhere() || listening?.preferred === "apple_music"),
         checkApple: Boolean(capabilities.apple_music && !mkInstance && (mkInitPromise || appleCheckedFor !== seg?.id)),
         soloist: canUseDesktop(),
       });
-      if (isAppleMusicReady() && effectiveSeg?.kind === "track" && !hasAppleSong(effectiveSeg)
-          && (listening?.preferred === "apple_music" || (prefersApple() && !appleElsewhere))) {
-        resolveBrowserAppleSong(seg).then(resolvedId => {
+      if (isAppleMusicReady() && effectiveSeg?.kind === "track" && !appleSongs.hasSong(effectiveSeg)
+          && (listening?.preferred === "apple_music" || (prefersApple() && !appleTab.isElsewhere()))) {
+        appleSongs.find(seg).then(resolvedId => {
           if (resolvedId && tuned && activeSegId === seg.id && lastSyncOnAir && !awaitingFirstSnapshot) {
             const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
             window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
@@ -5160,7 +4290,7 @@
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
       const fallbackYt = listening ? null : fallbackVideo(tr);
       const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
-      const apId = tr && typeof tr.apple_song === "string" && APPLE_SONG_RE.test(tr.apple_song) ? tr.apple_song : null;
+      const apId = isAppleSong(tr?.apple_song) ? tr.apple_song : null;
       const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
       const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url)
           || (route?.substitute && INTERVAL_PATH_RE.test(tr.audio_url)))
@@ -5179,7 +4309,7 @@
       const stageSpId = (!seg && !stageAudioUrl && stage)
         ? extractSpotifyId(stage.spotify_uri)
         : null;
-      const stageApId = (!seg && !stageAudioUrl && !stageSpId && stage && typeof stage.apple_music === "string" && APPLE_SONG_RE.test(stage.apple_music))
+      const stageApId = (!seg && !stageAudioUrl && !stageSpId && isAppleSong(stage?.apple_music))
         ? stage.apple_music
         : null;
       const stageStandaloneYt = (!seg && !stageAudioUrl && !stageSpId && !stageApId && stage && stage.show_video && stage.video && VIDEO_RE.test(stage.video))

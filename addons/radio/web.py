@@ -83,6 +83,9 @@ STATIC_FILES = {
     "/listening.js": ("listening.js", "application/javascript; charset=utf-8"),
     "/mixer.js": ("mixer.js", "application/javascript; charset=utf-8"),
     "/weather.js": ("weather.js", "application/javascript; charset=utf-8"),
+    "/provider_apis.js": ("provider_apis.js", "application/javascript; charset=utf-8"),
+    "/apple_music.js": ("apple_music.js", "application/javascript; charset=utf-8"),
+    "/mini.js": ("mini.js", "application/javascript; charset=utf-8"),
     "/player.js": ("player.js", "application/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 }

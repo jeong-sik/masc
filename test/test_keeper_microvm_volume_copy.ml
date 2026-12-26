@@ -350,6 +350,54 @@ let test_a_copy_that_stopped_starts_over () =
     ]
 ;;
 
+let test_a_copy_cannot_target_its_source () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let source = copy_name ~base_path 1 in
+    machine.volumes <- [ source ];
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:source);
+    let current = Option.get (record machine) in
+    let primary = Record.path ~base_path ~keeper_name in
+    let kept = primary ^ ".kept" in
+    let saved = read primary and preserved = read kept in
+    let contradictory = { current with Record.copying_to = Some source } in
+    Alcotest.(check bool) "a new copy needs a different destination" true
+      (Result.is_error
+         (Record.copying ~base_path ~created_at ~source ~copy:source ~given_up:false
+            ~at:copied_at (Some current)));
+    let refuse_update candidate =
+      Alcotest.(check bool) "invalid copy cannot replace either record" true
+        (Result.is_error (Record.update ~base_path ~keeper_name (fun _ -> Some candidate)));
+      Alcotest.(check string) "primary untouched" saved (read primary);
+      Alcotest.(check string) "preservation file untouched" preserved (read kept)
+    in
+    refuse_update contradictory;
+    refuse_update { contradictory with Record.used = None };
+    (* The disk still holds the valid source. This refusal must happen before
+       a listing or even a stale-record check could mask the bad retry. *)
+    let no_run ~timeout_sec:_ _ = Alcotest.fail "retry called the container runtime" in
+    Alcotest.(check bool) "retry cannot reuse its source" true
+      (Result.is_error
+         (Copying.copy ~run:no_run
+            ~run_helper:(fun _ -> Alcotest.fail "retry started the copy helper")
+            ~available_bytes:(fun _ -> Alcotest.fail "retry checked available space")
+            ~timeout_sec:5.0 ~base_path ~keeper_name ~created_at ~now:(fun () -> copied_at)
+            ~source ~image:"image" ~expected:(Some contradictory) ~while_working:false));
+    (* Simulate an inconsistent file from outside the current writer. *)
+    let fields = Yojson.Safe.from_string saved |> Yojson.Safe.Util.to_assoc in
+    write primary
+      (Yojson.Safe.to_string
+         (`Assoc (("copying_to", `String source) :: List.remove_assoc "copying_to" fields)));
+    Alcotest.(check bool) "the contradictory file cannot authorize a boot" true
+      (Result.is_error (Record.load ~base_path ~keeper_name));
+    Alcotest.(check bool) "a removal cannot replace it with a new mark" true
+      (Result.is_error (Record.note_keeper_removed ~base_path ~keeper_name));
+    Alcotest.(check string) "the recovery file remains" preserved (read kept);
+    write primary saved;
+    Alcotest.(check bool) "restoring the original record permits the original volume" true
+      (decide machine = Choice.Use source))
+;;
+
 let test_a_copy_can_become_current_during_an_external_command () =
   let adopt machine copy =
     let base_path = machine.base_path in
@@ -897,6 +945,8 @@ let () =
             test_the_record_says_first_that_a_copy_is_made
         ; Alcotest.test_case "a copy that stopped starts over" `Quick
             test_a_copy_that_stopped_starts_over
+        ; Alcotest.test_case "a copy cannot target its source" `Quick
+            test_a_copy_cannot_target_its_source
         ; Alcotest.test_case "a copy becomes current while a command runs" `Quick
             test_a_copy_can_become_current_during_an_external_command
         ; Alcotest.test_case "a finished copy needs the same record" `Quick

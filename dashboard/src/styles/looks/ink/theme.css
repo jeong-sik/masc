@@ -1,0 +1,130 @@
+/* A mulberry sheet with indigo edges. Cinnabar marks the seal and the actions. */
+@font-face {
+  font-family: 'Dashboard Yeonsung';
+  src: url('../../../workspaces/lanes/looks/fonts/yeonsung.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root[data-dashboard-look="ink"] {
+  --bg-0: oklch(0.928 0.018 87);
+  --bg-1: oklch(0.975 0.015 86);
+  --bg-2: oklch(0.947 0.019 84);
+  --bg-3: oklch(0.908 0.022 84);
+  --bg-4: oklch(0.873 0.024 83);
+  --line-1: oklch(0.797 0.025 76);
+  --line-2: oklch(0.674 0.026 68);
+  --line-3: oklch(0.545 0.019 57);
+  --fg-1: oklch(0.235 0.011 61);
+  --fg-2: oklch(0.315 0.018 61);
+  --fg-3: oklch(0.398 0.021 72);
+  --fg-4: oklch(0.449 0.017 74);
+  --cta-bg: oklch(0.445 0.155 31);
+  --cta-bg-hover: oklch(0.380 0.134 29);
+  --cta-fg: oklch(0.989 0.016 85);
+  --ok: oklch(0.431 0.092 153);
+  --ok-fg: oklch(0.355 0.079 157);
+  --warn: oklch(0.436 0.106 64);
+  --warn-fg: oklch(0.376 0.090 58);
+  --err: oklch(0.440 0.158 21);
+  --err-fg: oklch(0.376 0.138 23);
+  --info: oklch(0.434 0.101 241);
+  --info-fg: oklch(0.364 0.086 239);
+  --stalled: oklch(0.435 0.107 302);
+  --stalled-fg: oklch(0.364 0.095 303);
+  --idle: oklch(0.435 0.023 72);
+  --idle-fg: oklch(0.373 0.018 73);
+
+  --radius-xs: 0px;
+  --radius-sm: var(--r-0);
+  --radius-md: var(--r-1);
+  --radius-lg: var(--r-1);
+  --radius-xl: var(--r-2);
+  --card-radius: var(--r-0);
+  --card-border: var(--line-1);
+  --field-border: var(--line-2);
+  --button-radius: var(--r-0);
+  --button-ghost-border: var(--line-1);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 56%, transparent);
+  --look-heading: 'Dashboard Yeonsung', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
+  --look-paper:
+    repeating-linear-gradient(168deg, oklch(0.483 0.052 68 / 0.029) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(86deg, oklch(1 0 0 / 0.075) 0 1px, transparent 1px 12px),
+    radial-gradient(ellipse at 34% 0%, oklch(0.988 0.019 87 / 0.74), transparent 50%),
+    radial-gradient(ellipse at 107% 102%, oklch(0.524 0.072 221 / 0.16), transparent 47%);
+  --look-panel:
+    radial-gradient(ellipse at 15% 0%, oklch(1 0 0 / 0.4), transparent 67%),
+    repeating-linear-gradient(7deg, transparent 0 7px, oklch(0.508 0.035 84 / 0.026) 7px 8px);
+  --look-rule: linear-gradient(90deg,
+    oklch(0.240 0.023 248), oklch(0.465 0.121 238) 24%, oklch(0.560 0.094 198) 49%,
+    oklch(0.748 0.057 171) 66%, oklch(0.864 0.094 81) 88%, var(--cta-bg) 94% 100%);
+  --look-active:
+    radial-gradient(ellipse at 8% 42%, oklch(0.523 0.121 223 / 0.18), transparent 76%),
+    linear-gradient(96deg, oklch(0.914 0.038 218), var(--bg-1));
+  --look-shadow:
+    inset 0 0 0 1px oklch(1 0 0 / 0.43),
+    0 1px 1px oklch(0.285 0.069 62 / 0.14),
+    0 4px 12px oklch(0.337 0.063 74 / 0.085);
+}
+
+:root[data-dashboard-look="ink"][data-accent="brass"] {
+  --brass-1: oklch(0.449 0.158 30);
+  --brass-2: oklch(0.404 0.142 30);
+  --brass-3: oklch(0.352 0.126 29);
+  --focus: oklch(0.398 0.091 229);
+}
+
+:root[data-dashboard-look="ink"] .ap-brand-mark {
+  color: var(--cta-fg);
+  background: linear-gradient(142deg, var(--cta-bg) 56%, var(--cta-bg-hover));
+  border-radius: 15% 7% 11% 5% / 5% 18% 4% 12%;
+  border-color: var(--cta-bg);
+  box-shadow: inset 0 0 0 1px var(--bg-1), 0 0 0 1px var(--cta-bg);
+  font-family: var(--look-heading);
+  font-size: var(--fs-20);
+  rotate: -4deg;
+}
+
+:root[data-dashboard-look="ink"] :is(.ap-brand-name, .ap-card-title) {
+  font-family: var(--look-heading);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+:root[data-dashboard-look="ink"] .ap-brand-name {
+  font-size: var(--fs-16);
+  letter-spacing: 0.12em;
+}
+
+:root[data-dashboard-look="ink"] .ap-rail-item.is-active::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--sp-1);
+  inset-inline-start: var(--sp-0);
+  width: var(--sp-1);
+  clip-path: polygon(12% 10%, 60% 0, 100% 7%, 74% 75%, 85% 100%, 34% 91%, 0 95%, 23% 43%);
+  background: linear-gradient(var(--fg-1), var(--focus) 64%, var(--brass-1));
+  pointer-events: none;
+}
+
+:root[data-dashboard-look="ink"] .ap-subtab.is-active {
+  position: relative;
+}
+
+/* A dry stroke trails off beneath the selected tab. */
+:root[data-dashboard-look="ink"] .ap-subtab.is-active::after {
+  content: '';
+  position: absolute;
+  inset-inline: var(--sp-1);
+  bottom: 0;
+  height: var(--sp-1);
+  background: linear-gradient(95deg, var(--fg-1), var(--focus) 68%, var(--brass-1));
+  clip-path: polygon(0 31%, 4% 4%, 26% 21%, 65% 0, 95% 26%, 100% 44%, 82% 48%, 98% 70%, 52% 53%, 13% 92%, 4% 72%);
+  pointer-events: none;
+}
+
+:root[data-dashboard-look="ink"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible) {
+  border-radius: var(--r-1) var(--r-0) var(--r-2) var(--r-0);
+  background-image: linear-gradient(147deg, oklch(1 0 0 / 0.065), transparent 34%, oklch(0.177 0.085 39 / 0.16));
+  box-shadow: inset 0 0 0 1px oklch(0.980 0.028 72 / 0.64), 0 1px 1px oklch(0.398 0.069 45 / 0.2);
+}

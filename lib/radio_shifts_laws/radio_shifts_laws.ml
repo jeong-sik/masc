@@ -1034,7 +1034,8 @@ let closing now cut window =
 let to_cue live scheduled t active s =
   (&&)
     ((&&) ((&&) ((&&) ((&&) live scheduled) (hosted t)) (of_slot t s))
-      (same_status s.sh_status On_air)) (is_who active s.sh_host)
+      (same_status s.sh_status On_air))
+    (is_who active s.sh_host)
 
 (** val preparing : bool -> bool -> bool -> slot -> int -> int -> bool **)
 
@@ -1047,10 +1048,12 @@ let preparing live fresh scheduled t now window =
 let still_ahead = function
 | Some s ->
   negb
-    ((||) (same_status s.sh_status On_air) (same_status s.sh_status Completed))
+    ((||) (same_status s.sh_status On_air)
+      (same_status s.sh_status Completed))
 | None -> true
 
-(** val incoming : slot -> slot -> string option -> microphone -> string option **)
+(** val incoming :
+    slot -> slot -> string option -> microphone -> string option **)
 
 let incoming here there host next =
   if (&&) ((&&) ((=) here.sl_end there.sl_start) (hosted there))
@@ -1063,8 +1066,8 @@ let incoming here there host next =
 
 (** val private_line : bool -> bool -> string option -> string -> bool **)
 
-let private_line mic back line expected =
-  (&&) ((&&) mic back) (is_who line expected)
+let private_line mic back line expected0 =
+  (&&) ((&&) mic back) (is_who line expected0)
 
 (** val after_reading : (bool * int) option -> int option **)
 

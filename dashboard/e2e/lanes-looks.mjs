@@ -85,6 +85,21 @@ async function exercise(page, id, width, height, keepers, flows) {
     assert.equal(toggled.length, 1)
     assert.equal(toggled[0].on, false)
     record({ label: label + '-switch', toggled })
+    if (width === 1040) {
+      const keys = visible.filter(item => item.thing.kind === 'keeper')
+      const lower = keys.find(({ box: b }) => b.width > 30 && keys.some(({ box: a }) =>
+        a.x === b.x && b.y >= a.y + a.height && b.y - a.y - a.height < 3))
+      assert.ok(lower, 'no pair of close keys')
+      const source = visible.find(i => i.thing.kind === 'flow' && i.thing.id === 'flow-0')
+      const a = source.box, b = lower.box
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(b.x + b.width / 2, b.y + 0.2, { steps: 7 })
+      await page.mouse.up()
+      const moved = await page.evaluate(() => window.probe.measure().moves.at(-1))
+      assert.deepEqual(moved, { from: source.thing, to: lower.thing.id })
+      record({ label: label + '-lower-edge', moved, box: b })
+    }
   }
   for (const kind of ['ask', 'flow', 'keeper']) {
     const item = visible.find(i => i.thing.kind === kind)
@@ -121,6 +136,22 @@ async function exercise(page, id, width, height, keepers, flows) {
   record({ label: label + '-interaction', connect: !!source && !!target, reveal: last.thing, scrolled: last.box.y - area.y })
 }
 
+async function groupAddress(page) {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.evaluate(() => window.probe.show('glass', 4, 2, true))
+  const address = page.locator('#stage .sleeper').filter({ hasText: '편집부' })
+  const text = await address.locator('.name').boundingBox()
+  const face = await address.locator('.face').first().boundingBox()
+  assert.ok(text && face)
+  await page.screenshot({ path: join(out, 'one-member.png') })
+  for (const [box, expected] of [[face, { kind: 'keeper', id: 'morning-editor' }], [text, { kind: 'flow', id: 'flow-0' }]]) {
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    const opened = await page.evaluate(() => window.probe.measure().opening.at(-1))
+    assert.deepEqual(opened, expected)
+    record({ label: 'one-member', box, opened })
+  }
+}
+
 async function checkList(page) {
   const list = page.getByTestId('lanes-view-flows')
   const root = page.getByTestId('lanes-workflows-root')
@@ -150,6 +181,12 @@ async function checkList(page) {
   const panel = await picker.boundingBox()
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 1670 && panel.y >= 0 && panel.y + panel.height <= 950)
   await page.screenshot({ path: join(out, 'pictures.png') })
+  await page.setViewportSize({ width: 1320, height: 780 })
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const smaller = await picker.boundingBox()
+  record({ label: 'picker-resize', smaller })
+  await page.screenshot({ path: join(out, 'pictures-narrow.png') })
+  await page.setViewportSize({ width: 1670, height: 950 })
   await page.getByTestId('lanes-look-ink').click()
   await pictureVisible('ink')
   for (const [width, height] of [[980, 800], [390, 844]]) {
@@ -204,6 +241,8 @@ async function run(engine, url) {
     if (engine !== chromium) return
     try { await isolated(browser, new URL('lanes-tab.html', url), checkList) }
     catch (error) { report.failures.push('tab: ' + error.message); console.error(error) }
+    try { await isolated(browser, url, groupAddress) }
+    catch (error) { report.failures.push('one-member: ' + error.message); console.error(error) }
     for (const id of ids) await isolated(browser, url, async page => {
       for (const size of [[1600, 900, 59, 17], [1040, 504, 140, 45], [1304, 730, 4, 2], [1304, 730, 0, 0]]) {
         try { await exercise(page, id, ...size) }

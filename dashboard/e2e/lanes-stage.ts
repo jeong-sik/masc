@@ -62,12 +62,21 @@ const settle = async () => {
 const remove = installViewportListener()
 window.addEventListener('pagehide', () => { end?.abort(); remove() }, { once: true })
 const stage = document.getElementById('stage')!
-async function show(id: LookId, count: number, routes: number) {
+async function show(id: LookId, count: number, routes: number, group = false) {
   end?.abort()
   end = new AbortController()
   lit.value = null
   opening.length = moves.length = errors.length = frameTimes.length = 0
   facts.value = sample(count, routes)
+  if (group) {
+    const s = facts.peek()
+    const name = s.keepers[0]!.name
+    const end = { key: 'group:press', kind: 'group' as const, title: '편집부', keepers: [name] }
+    facts.value = { ...s, keepers: s.keepers.map(k => k.name === name ? { ...k, group: 'press' } : k),
+      groups: [{ id: 'press', name: end.title, members: end.keepers }],
+      flows: s.flows!.map((f, i) => i > 0 ? f : { ...f,
+        receivers: f.receivers.map(r => ({ ...r, end })), lines: f.lines.map(l => ({ ...l, to: end })) }) }
+  }
   const { keepers } = facts.value
   const faces = await Promise.all(colours.map((_, i) => face(i)))
   const bodies = new Map<string, Candle>()

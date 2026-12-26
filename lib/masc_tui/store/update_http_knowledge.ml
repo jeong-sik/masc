@@ -403,16 +403,9 @@ let artifacts ~now
         match target_artifact_opt with
         | Some a ->
             let already_settled =
-              Option.is_some
-                (Knowledge_documents_store.artifact_detail_for_entry a next.knowledge)
-              ||
-              match next.knowledge.active_artifact_detail with
-              | Observed.Failed { retryable = false; _ } ->
-                  Option.is_some
-                    (Knowledge_documents_store.artifact_detail_failure_for_entry a
-                       next.knowledge)
+              match Knowledge_documents_store.artifact_observation_for_entry a next.knowledge with
+              | Observed.Value _ | Observed.Failed { retryable = false; _ } -> true
               | Observed.Loading _
-              | Observed.Value _
               | Observed.Absent
               | Observed.Unreported
               | Observed.Failed { retryable = true; _ } ->

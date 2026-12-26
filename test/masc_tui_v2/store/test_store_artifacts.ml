@@ -767,6 +767,24 @@ let test_pr54465_p2_fixes () =
   Alcotest.(check bool) "P2-3: failure does not bleed to other artifact" false
     (Option.is_some (Knowledge_documents_store.artifact_detail_failure_for_entry art_b k_fail));
   let m_fail = { m0 with nav = { m0.nav with workspace = Nav.Knowledge }; knowledge = k_fail } in
+  let moved, reads = Update.step ~now:t2 m_fail (Msg.Key_event (char_key "j")) in
+  Alcotest.(check bool) "a failed publication cannot suppress the new selection's request"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_get { req = Cmd.Get_artifact_detail { id = "art-other"; _ }; _ } ->
+             true
+         | _ -> false)
+       reads);
+  (match Knowledge_documents_store.selected_artifact_detail moved.knowledge with
+   | Observed.Unreported | Observed.Loading _ -> ()
+   | Observed.Absent | Observed.Failed _ | Observed.Value _ ->
+       Alcotest.fail "the new publication has not answered yet");
+  (match Knowledge_documents_store.artifact_observation_for_entry art_a moved.knowledge with
+   | Observed.Failed { retryable = false; _ } -> ()
+   | Observed.Failed { retryable = true; _ } | Observed.Absent | Observed.Value _
+   | Observed.Unreported | Observed.Loading _ ->
+       Alcotest.fail "the original failure belongs to the first publication");
   let reqs_no_force = View_fetches.fetches_for_current_view ~force:false m_fail in
   Alcotest.(check bool) "P3-1: non-retryable artifact detail failure does not refire"
     false

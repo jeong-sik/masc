@@ -1,0 +1,17 @@
+.music-studio .ms-practice { position:relative; flex-wrap:wrap; min-width:0 }
+.ms-practice .ms-trainer { position:static; min-width:0 }
+.ms-trainer summary { white-space:normal; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.ms-practice .ms-trainer > div {
+  width:min(20rem,100%); max-height:50dvh; overflow:auto;
+  white-space:normal; color:var(--fg-2); font-size:12px; line-height:1.5;
+}
+.ms-trainer :is(.ms-trainer-rate,.ms-trainer-steps) {
+  display:grid; gap:8px; align-items:end; grid-template-columns:repeat(2,minmax(0,1fr));
+}
+.ms-trainer .ms-trainer-rate { padding-bottom:10px; border-bottom:1px solid var(--line-1) }
+.music-studio .ms-trainer label { display:grid; color:var(--fg-2); gap:3px }
+.music-studio .ms-trainer input { width:100%; font-variant-numeric:tabular-nums }
+.ms-trainer :is(h4,p) { grid-column:1/-1 }
+.ms-trainer :is(h4,output) { color:var(--fg-1) }
+.ms-trainer [role=alert] { color:var(--err-fg) }
+.ms-trainer :is(output,[role=alert]):empty { display:none }

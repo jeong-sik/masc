@@ -226,7 +226,8 @@ let recheck_origin ~base_path ~keeper_name ~expected (old : Old.t) =
            with
            | Ok () -> obstacles
            | Error detail -> obstacles @ [ Old.Unreadable detail ]))
-     | _ -> [])
+     | [] | [ _, (Old.Uses_it | Old.Not_answered | Old.Folder_missing | Old.Unverified _) ]
+     | _ :: _ :: _ -> [])
 ;;
 
 let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =

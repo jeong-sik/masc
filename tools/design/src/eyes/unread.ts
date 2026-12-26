@@ -6,6 +6,8 @@ import { meantIn } from './meant.ts'
 import type { Facts } from './page.ts'
 import { isCovered, isInked } from './reading.ts'
 import { isHalted, paceOf } from './rest.ts'
+import type { Rule } from './rules.ts'
+import type { Worn } from './worn.ts'
 
 const SAYS = [
   ['absent', 'words that do not show in the picture, as when no font here has their letters'],
@@ -21,6 +23,8 @@ const SAYS = [
   ['typed', 'whether the words in a field fit into it, and whether anything lies over them'],
   ['framed', 'what a frame shows'],
   ['endless', 'other instants of what never comes to rest, such as a spinner'],
+  ['passes', 'how what changes on its way over the screen looks anywhere but in the middle'],
+  ['follows', 'how what changes with the scroll looks once somebody has scrolled'],
   ['rest', 'the words after the first 6000 lines'],
   ['meant', 'what data-meant says without a kind of fault and a reason, as in data-meant="contrast: why"'],
 ] as const
@@ -36,11 +40,17 @@ export function readUnread({ style, shown, hidden, placeOf }: Inside): Unread[] 
     if (['::before', '::after'].some(part => WORDS.test(getComputedStyle(e, part).content))) found.push({ why: 'written', at: placeOf(e) })
     if (e.matches('iframe, object, embed')) found.push({ why: 'framed', at: placeOf(e) })
   }
-  // All has ended that ends.
-  const goes = [...document.querySelectorAll<SVGAnimationElement>('animate, animateTransform, animateMotion, set')].flatMap(a => (paceOf(a)?.duration ? a.targetElement ?? [] : []))
-  const turns = document.getAnimations().flatMap(a => (a.timeline === document.timeline && a.effect instanceof KeyframeEffect && a.effect.getComputedTiming().endTime === Infinity && !isHalted(a) ? a.effect.target ?? [] : []))
-  for (const at of new Set([...turns, ...goes].filter(isSeen).map(placeOf))) found.push({ why: 'endless', at })
-  return found
+  const moving: Unread[] = [], add = (why: Unread['why'], who: Element) => { moving.push({ why, at: placeOf(who) }) }
+  for (const a of document.getAnimations()) {
+    const { timeline: line, effect } = a, who = effect instanceof KeyframeEffect ? effect.target : null
+    if (!effect || !who || isHalted(a)) continue
+    // All has ended that ends. What goes with the scroll of something that cannot be scrolled has no time. In the picture it can be clear, and is told all the same.
+    if (line === document.timeline) { if (effect.getComputedTiming().endTime === Infinity && isSeen(who)) add('endless', who) }
+    else if (line instanceof ScrollTimeline && line.currentTime !== null) add(line instanceof ViewTimeline && line.source === document.scrollingElement ? 'passes' : 'follows', who)
+  }
+  for (const a of document.querySelectorAll<SVGAnimationElement>('animate, animateTransform, animateMotion, set')) if (paceOf(a)?.duration && a.targetElement && isSeen(a.targetElement)) add('endless', a.targetElement)
+  // One thing can move in several ways.
+  return [...found, ...new Map(moving.map((one): [string, Unread] => [`${one.why} ${one.at}`, one])).values()]
 }
 readUnread.uses = [isHalted, paceOf]
 
@@ -57,8 +67,20 @@ const whyNot = (l: Lettered): Unread['why'] | undefined => {
   // A canvas sets no words that run downwards, along a path or in some kinds of capitals, so nothing tells where their letters are.
   return l.rolls ? 'rolls' : l.area ? 'over' : 'unset'
 }
+/** Only the styles tell what waits for somebody to scroll: a bar that hides then is drawn as before it, and what comes in is drawn as after it. */
+const waitsFor = (rule: Rule | undefined): Unread['why'] | undefined => {
+  if (!rule?.on) return undefined
+  if (rule.when.includes('scroll-state(')) return 'follows'
+  // A trigger goes by a name that begins so.
+  return rule.sets['animation-trigger']?.includes('--') ? 'passes' : undefined
+}
+function waiting({ looks, dresses, rules }: Worn, known: readonly Unread[]): Unread[] {
+  return Object.entries(looks).flatMap(([at, { dress }]) => [...new Set(dresses[dress]?.rules.flatMap(r => waitsFor(rules[r]) ?? []))].map((why): Unread => ({ why, at })))
+    .filter(one => !known.some(k => k.why === one.why && k.at === one.at))
+}
 /** What a reading had to leave out. */
-export const unreadOf = ({ figures, typed, marked, meant }: Pick<Facts, 'figures' | 'typed' | 'marked' | 'meant'>, lines: readonly Lettered[]): Unread[] => [
+export const unreadOf = ({ unread, figures, typed, marked, meant }: Pick<Facts, 'unread' | 'figures' | 'typed' | 'marked' | 'meant'>, lines: readonly Lettered[], worn: Worn): Unread[] => [
+  ...unread, ...waiting(worn, unread),
   ...figures.filter(f => !f.mute && (f.behind || !f.w || !f.h)).map(({ at, behind }): Unread => ({ why: behind ? 'behind' : 'scrolled', at })),
   ...typed.filter(t => !t.drawn).map(({ at, behind, within }): Unread => ({ why: behind ? 'behind' : within ? 'typed' : 'scrolled', at })),
   ...lines.flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),

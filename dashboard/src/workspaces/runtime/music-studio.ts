@@ -1,4 +1,6 @@
 import '../../components/common/rich-code-preview.css'
+import scoreFontUrl from '@coderline/alphatab/font/Bravura.woff2?url'
+import type { rendering } from '@coderline/alphatab'
 import './music-studio.css'
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState } from 'react'
@@ -156,12 +158,16 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           keeperAccess,
           recordDiagnostic,
           follow,
+          scoreFontUrl,
+          notationEngine: engine,
+          loadScoreArchive: () => import('fflate'),
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (
             target: HTMLElement,
             score: ReturnType<typeof engine.importer.ScoreLoader.loadScoreFromBytes>,
             track: number,
             profile: ScoreProfileChoice,
+            onBeat?: (bounds: rendering.BeatBounds) => void,
           ) => {
             const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
             const svg = renderScoreToSvgChunks(
@@ -172,6 +178,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
               resolveAlphaTabThemePalette(target),
               track,
               (index, box) => bars.set(index, box),
+              onBeat,
             )
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars

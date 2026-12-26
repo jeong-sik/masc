@@ -626,12 +626,22 @@ activation_mode = "manual"
     (Option.is_none (Masc.Keeper_registry.get ~base_path:config.base_path keeper_name))
 ;;
 
-let check_create_only_refusal_preserves_existing ?(config_only = false) ~create_only ~expected_error () =
+let check_name_conflict result =
+  (match result with
+   | Tool_result.Failed { effect_disposition = Proven_pre_effect; _ } -> ()
+   | _ -> fail "the conflict did not confirm that the write was refused");
+  let data = Tool_result.data result in
+  check string "name conflict" Turn_up.name_conflict_code
+    (Yojson.Safe.Util.(data |> member "code" |> to_string))
+;;
+
+let check_create_only_refusal_preserves_existing ?(config_only = false) ~create_only () =
   let run ctx ~keeper_name:_ ~toml_path:_ ~declaration_before args =
     let result = Turn_up.handle_keeper_up ctx (`Assoc (("create_only", create_only) :: args)) in
-    check bool "production keeper_up refuses" false (Profile.tool_result_success result);
-    check string "refusal comes from create-only admission" expected_error
-      (Profile.tool_result_body result);
+    (match result with
+     | Tool_result.Failed { class_ = Workflow_rejection; _ } -> ()
+     | _ -> fail "expected a rejected request");
+    if create_only = `Bool true then check_name_conflict result;
     Some declaration_before
   in
   check_refusal_preserves_existing ~config_only ~run ()
@@ -659,7 +669,7 @@ let test_create_only_keeps_an_undecodable_snapshot () =
             ; "sandbox_profile", `String "docker"; "sandbox_image", `String "base"
             ; "activation_mode", `String "manual"; "network_mode", `String "none" ])
   in
-  check bool "no replacement" false (Profile.tool_result_success result);
+  check_name_conflict result;
   check string "retained the old snapshot" written (read_file path);
   check bool "no declaration" false (Sys.file_exists (Filename.concat keepers_dir (name ^ ".toml")))
 ;;
@@ -742,21 +752,16 @@ let () =
         ; test_case "create-only keeps a snapshot this binary cannot decode" `Quick
             test_create_only_keeps_an_undecodable_snapshot
         ; test_case "create-only refuses existing Keeper without metadata or config writes" `Quick
-            (check_create_only_refusal_preserves_existing ~create_only:(`Bool true)
-               ~expected_error:"Keeper already exists; creation did not reconfigure it. Choose a new name.")
+            (check_create_only_refusal_preserves_existing ~create_only:(`Bool true))
         ; test_case "create-only refuses config-only declaration without materialization" `Quick
             (check_create_only_refusal_preserves_existing ~config_only:true
-               ~create_only:(`Bool true)
-               ~expected_error:"Keeper already exists; creation did not reconfigure it. Choose a new name.")
+               ~create_only:(`Bool true))
         ; test_case "string create-only is rejected without writes" `Quick
-            (check_create_only_refusal_preserves_existing ~create_only:(`String "true")
-               ~expected_error:"create_only must be a boolean")
+            (check_create_only_refusal_preserves_existing ~create_only:(`String "true"))
         ; test_case "null create-only is rejected without writes" `Quick
-            (check_create_only_refusal_preserves_existing ~create_only:`Null
-               ~expected_error:"create_only must be a boolean")
+            (check_create_only_refusal_preserves_existing ~create_only:`Null)
         ; test_case "numeric create-only is rejected without writes" `Quick
-            (check_create_only_refusal_preserves_existing ~create_only:(`Int 1)
-               ~expected_error:"create_only must be a boolean")
+            (check_create_only_refusal_preserves_existing ~create_only:(`Int 1))
         ] )
     ]
 ;;

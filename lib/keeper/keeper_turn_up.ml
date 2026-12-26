@@ -65,6 +65,14 @@ let admission ~intent ~snapshot ~observed config name =
     snapshot_occupies_name config name
     |> Result.map (fun taken -> if taken then Admission.Already_exists else decide None)
 
+let name_conflict_code = "keeper_already_exists"
+
+let name_conflict () =
+  Tool_result.make_err ~tool_name:"" ~start_time:(Tool_timing.start ())
+    ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect
+    ~data:(`Assoc [ "code", `String name_conflict_code ])
+    "Keeper already exists. Choose a new name."
+
 let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool_result =
   match Runtime_startup_state.get () with
   | Setup_required reason ->
@@ -88,9 +96,7 @@ let apply ?docker_preflight ?judged_keeper ~intent ctx configuration_args : tool
        |> with_manifest_read_warnings warnings
      | Ok { value = Ok decision; warnings } ->
        (match decision with
-        | Already_exists ->
-          tool_result_error ~class_:Tool_result.Workflow_rejection
-            "Keeper already exists; creation did not reconfigure it. Choose a new name."
+        | Already_exists -> name_conflict ()
         | Conflict conflict ->
           tool_result_error_data ~class_:Tool_result.Workflow_rejection
             ~effect_disposition:Tool_result.Proven_pre_effect

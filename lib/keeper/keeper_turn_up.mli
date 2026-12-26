@@ -14,6 +14,11 @@ val create_only_requested : Yojson.Safe.t -> (bool, string) result
     its directory or decoding the contents. Callers check access first. *)
 val snapshot_occupies_name : Workspace.config -> string -> (bool, string) result
 
+val name_conflict_code : string
+val name_conflict : unit -> tool_result
+(** The same refusal before operator registration and at final admission.
+    No declaration was applied by the rejected request. *)
+
 (** Handle the [masc_keeper_up] MCP tool call: parse args, look up the
     existing Keeper metadata, and dispatch to create or update. Both paths
     reject a manifest change since parsing and check the full configuration

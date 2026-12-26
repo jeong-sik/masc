@@ -433,6 +433,30 @@ tools-support = true
   Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "true") f
 ;;
 
+let up_status name wire =
+  let raw = Buffer.contents wire.bytes in
+  let status = Scanf.sscanf raw "HTTP/1.1 %d" Fun.id in
+  let delimiter = "\r\n\r\n" in
+  let offset =
+    match String_util.find_substring raw delimiter with
+    | Some pos -> pos + String.length delimiter
+    | None -> fail "no HTTP response body"
+  in
+  let open Yojson.Safe.Util in
+  let body = Yojson.Safe.from_string (String.sub raw offset (String.length raw - offset)) in
+  let detail = member "detail" body in
+  (match status with
+   | 200 ->
+     check bool "created" true (member "ok" body |> to_bool);
+     check string "created the requested Keeper" name (member "name" detail |> to_string)
+   | 409 ->
+     check bool "refused" false (member "ok" body |> to_bool);
+     check string "refused this name" name (member "name" body |> to_string);
+     check string "typed conflict" Keeper_turn_up.name_conflict_code (member "code" detail |> to_string)
+   | _ -> ());
+  status
+;;
+
 let with_up f =
   with_server ~installed:false ~queue_runner:Unready_server_runner
     (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
@@ -448,7 +472,7 @@ let with_up f =
              ~path:("/api/v1/keepers/" ^ name ^ "/up") ~accept:"application/json"
              (`Assoc (controls @ fields)) in
          await_on ~real_clock clock "the up response" (fun () -> wire.ended);
-         Scanf.sscanf (Buffer.contents wire.bytes) "HTTP/1.1 %d" Fun.id
+         up_status name wire
        in
        f (Workspace_utils.default_config base_path) up)
 ;;

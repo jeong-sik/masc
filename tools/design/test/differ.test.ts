@@ -105,6 +105,8 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'the markup of a part that has no box': { edits: [{ in: 'price-row', old: '{of}', new: '{of} from our garden' }] },
     'what a part is given and hands on': { edits: [{ in: 'e4', old: 'Thu', new: 'Thursday morning' }] },
     'the markup of a part': { edits: [{ in: 'day-card', old: '</day-name>', new: '</day-name> <em>soon</em>' }] },
+    // The cards have other marks after the change than before it.
+    'what a part draws no more, and something new before it': { edits: [{ in: 'day-card', old: '<day-name of="{day}"></day-name>', new: '' }, { put: '<p>Closed on Monday</p>', where: 'before', of: 'e3' }] },
     'the styles of a part': { edits: [{ in: 'day-card', old: 'padding:var(--gap)', new: 'padding:20px' }] },
     'a page typed anew': { html: BREAD.replace('<h1>Slow', '<p>Closed on Monday</p><h1>Slower') },
     'a page typed anew that comes with another part': { html: BREAD, edits: [{ in: 'day-card', old: 'padding:var(--gap)', new: 'padding:20px' }, { in: 'day-card', old: '</day-name>', new: '</day-name> <em>soon</em>' }] },

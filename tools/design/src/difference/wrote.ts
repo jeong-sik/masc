@@ -52,9 +52,13 @@ const wordsOf = (look: Look, node: Placed | undefined) => look.words ?? node?.wo
 const isBoth = (t: Thing | undefined): t is Both => !!t?.was && !!t.is
 
 export function wroteIn({ before, things, page, text: { holder, inside } }: Laid, typed: boolean): Wrote {
-  const byMark = new Map(things.flatMap(t => (t.is ? [[t.is.mark, t] as const] : []))), findings: Finding[] = []
-  /** The element whose part draws this one. The outermost one of a part stands for the element that asked for it. */
-  const askedBy = ({ is, was }: Thing) => { const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/'); return at < 0 ? undefined : byMark.get(mark.slice(0, at)) }
+  const marked = (side: 'was' | 'is') => new Map(things.flatMap(t => { const one = t[side]; return one ? [[one.mark, t] as const] : [] }))
+  const byMark = { was: marked('was'), is: marked('is') }, findings: Finding[] = []
+  /** The element whose part draws this one, or drew it when it is gone. The outermost one of a part stands for the element that asked for it. */
+  const askedBy = ({ is, was }: Thing) => {
+    const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/')
+    return at < 0 ? undefined : byMark[is ? 'is' : 'was'].get(mark.slice(0, at))
+  }
   const partOf = (t: Thing | undefined) => (t?.is ?? t?.was)?.look.of?.at(-1)
   const given = (t: Thing | undefined): t is Both => isBoth(t) && !same(t.was.look.given, t.is.look.given)
   /** Who put it where it is: the part that it is drawn by, or the sheet. */

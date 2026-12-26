@@ -421,20 +421,15 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
          ~max_w:(Int.max 0 (hdr_rect.w - (2 * pad_x)))
          ~style:hdr_st hdr_str);
     let server_diff_opt =
-      if not target_matches then None
-      else
-        match model.config.dry_run_preview with
-        | Config_store.Dry_run_ready resp
-          when (String.equal resp.target ("keeper:" ^ name)
-                || String.equal resp.target name)
-               && (resp.diff_hunks <> []
-                   || not (String.equal (String.trim resp.unified_diff) "")) ->
-            Some resp
-        | Config_store.Dry_run_ready _
-        | Config_store.Dry_run_idle
-        | Config_store.Dry_run_loading
-        | Config_store.Dry_run_failed _ ->
-            None
+      match model.config.dry_run_preview with
+      | Config_store.Dry_run_ready resp
+        when Wire_config.is_keeper_preview ~name ~target:model.config.target resp ->
+          Some resp
+      | Config_store.Dry_run_ready _
+      | Config_store.Dry_run_idle
+      | Config_store.Dry_run_loading
+      | Config_store.Dry_run_failed _ ->
+          None
     in
     let diff_h =
       match server_diff_opt with
@@ -454,7 +449,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           Say.make
             ~ko:(Printf.sprintf "%s Keeper 프로필" name)
             ~en:(Printf.sprintf "%s Keeper Profile" name);
-        canonical_prefix = Some (Printf.sprintf "keepers/%s.toml" name);
+        canonical_prefix = Some (Wire_config.keeper_config_file name);
         provenance = Form.Prov_keeper_toml name;
         reload_scope = Form.Hot_reload;
       }

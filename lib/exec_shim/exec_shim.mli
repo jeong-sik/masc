@@ -623,13 +623,27 @@ val restrict_self : string -> bool -> bool -> box_outcome
 (** [restrict_self scratch deny_fs deny_net] puts the box on the calling
     process and everything it execs, for good: [no_new_privs], then the
     Landlock write ruleset when [deny_fs] (writes only under [scratch] and
-    to the verified /dev/null), then the seccomp socket filter when
-    [deny_net]. The first step that fails ends the call and is the answer;
-    the steps after it are not applied. Call it only in a forked child right
-    before exec. Off Linux it raises [Unix.Unix_error ENOSYS]. *)
+    to the verified /dev/null; a link at [scratch] refuses the ruleset), then
+    the seccomp socket filter when [deny_net]. The first step that fails ends
+    the call and is the answer; the steps after it are not applied. Call it
+    only in a forked child. Off Linux it raises [Unix.Unix_error ENOSYS]. *)
 
 val scratch_env : scratch:string -> (string * string) list -> (string * string) list
 (** The payload environment with HOME and TMPDIR pointing at the scratch. *)
+
+val remove_scratch : string -> unit
+(** Removes the scratch of a boxed run with everything in it. A child does it
+    with the run's own box on, so nothing outside the scratch is removed,
+    wherever a name in it leads by then. What cannot be removed stays. Off
+    Linux there is no box, and only an empty scratch is removed. *)
+
+val trace_request : mode:Exec_ssh_protocol.mode -> plan:string -> string list -> unit
+(** [trace_request ~mode ~plan argv] adds one line for a request to the trace:
+    [requests.log] in the directory [masc-shim-<uid>] of the temporary
+    directory. Payloads run as this user and may change what stands at these
+    names at any time. The line goes into a directory and a file of this user
+    that were judged by themselves, never through a link, or it is left out.
+    Never raises on a trace it cannot write. *)
 
 (** {1 Standard descriptors} *)
 

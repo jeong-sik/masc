@@ -22,7 +22,8 @@ type box_outcome =
 (* The box. [observe_support_abi] is the Landlock ABI the kernel
    enforces, 0 where the shim cannot box a payload (no Landlock, no seccomp,
    or not Linux). [restrict_self scratch deny_fs deny_net] is applied in the
-   child right before exec; see observe_stub.c for what each flag denies.
+   payload's child right before exec, and in the child that removes the
+   scratch; see observe_stub.c for what each flag denies.
    The stub returns [box_outcome]'s constant
    constructors as the integers 0..3 in the order declared above (enum
    shim_box_outcome in observe_stub.c); reordering either list without the
@@ -831,78 +832,107 @@ let rec remove_tree path =
     (try Unix.unlink path with Unix.Unix_error _ -> ())
   | exception (Unix.Unix_error _ | Sys_error _) -> ()
 
+(* The names in the scratch are the payload's, and a process it left behind
+   can change where one leads while the tree is walked. So a child walks it
+   with the payload's own box on, and the kernel removes nothing outside the
+   scratch. The scratch itself lies outside its box and goes last, empty. *)
+let remove_scratch scratch =
+  let rec reap walker =
+    match Unix.waitpid [] walker with
+    | _ -> ()
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap walker
+    (* A shim started with SIGCHLD ignored has no status to read. The wait
+       has lasted until the walker's end all the same. *)
+    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
+  in
+  (match Unix.fork () with
+   | 0 ->
+     Fun.protect
+       ~finally:(fun () -> Unix._exit 0)
+       (fun () ->
+         match restrict_self scratch true true with
+         | Box_applied -> remove_tree scratch
+         | Box_refused_no_new_privs | Box_refused_write | Box_refused_socket -> ())
+   | walker -> reap walker
+   | exception Unix.Unix_error _ -> ());
+  try Unix.rmdir scratch with Unix.Unix_error _ -> ()
+
 (* Diagnostic trace: one line per request in a per-uid 0700 directory on tmpfs,
    so the mode a request was framed with and the plan it actually got are
    readable without exposing a world-writable /tmp race or FIFO hang. A
    request whose Effect box left write roots out has a second line that says
    which. *)
 let request_trace_byte_cap = 4 * 1024 * 1024
+let request_trace_file = "requests.log"
 
-let request_trace_path () =
+let same_file judged found =
+  judged.Unix.st_dev = found.Unix.st_dev && judged.Unix.st_ino = found.Unix.st_ino
+
+(* Payloads run as this user and their Effect box opens /tmp, so what stands
+   at the trace's names can change between two calls. The directory is entered
+   and then asked whether it is the one that was judged; from inside it the
+   file's name leads nowhere else. The file is asked again once it is open. A
+   line goes into the trace or nowhere. *)
+let append_to_trace line =
   let euid = Unix.geteuid () in
-  let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "masc-shim-%d" euid) in
   let is_owned_dir st =
     match st.Unix.st_kind with
     | Unix.S_DIR -> st.Unix.st_uid = euid
     | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
   in
-  let dir_ok =
-    match Unix.lstat dir with
-    | st -> is_owned_dir st
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      (match Unix.mkdir dir 0o700 with
-       | () -> true
-       | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
-         (match Unix.lstat dir with
-          | st -> is_owned_dir st
-          | exception Unix.Unix_error _ -> false)
-       | exception Unix.Unix_error _ -> false)
-    | exception Unix.Unix_error _ -> false
+  let is_owned_reg st =
+    match st.Unix.st_kind with
+    | Unix.S_REG -> st.Unix.st_uid = euid && st.Unix.st_size <= request_trace_byte_cap
+    | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
   in
-  if dir_ok then Some (Filename.concat dir "requests.log") else None
+  let append_here () =
+    (* O_EXCL makes a file only where nothing stands, not even a link. *)
+    (match
+       Unix.openfile request_trace_file
+         [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL; Unix.O_CLOEXEC ]
+         0o600
+     with
+     | fd -> Unix.close fd
+     | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+    let judged = Unix.lstat request_trace_file in
+    if is_owned_reg judged then begin
+      let fd =
+        Unix.openfile request_trace_file
+          [ Unix.O_WRONLY; Unix.O_APPEND; Unix.O_NONBLOCK; Unix.O_CLOEXEC ]
+          0
+      in
+      Fun.protect
+        ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+        (fun () ->
+          if same_file judged (Unix.fstat fd) then
+            ignore (Unix.write_substring fd line 0 (String.length line)))
+    end
+  in
+  let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "masc-shim-%d" euid) in
+  (match Unix.mkdir dir 0o700 with
+   | () -> ()
+   | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  let judged = Unix.lstat dir in
+  if is_owned_dir judged then begin
+    let before = Unix.getcwd () in
+    Fun.protect
+      ~finally:(fun () -> try Unix.chdir before with Unix.Unix_error _ -> ())
+      (fun () ->
+        Unix.chdir dir;
+        if same_file judged (Unix.stat Filename.current_dir_name) then append_here ())
+  end
 
 let trace_request ~mode ~plan argv =
-  try
-    match request_trace_path () with
-    | None -> ()
-    | Some trace_path ->
-      let euid = Unix.geteuid () in
-      let is_owned_reg st =
-        match st.Unix.st_kind with
-        | Unix.S_REG -> st.Unix.st_uid = euid && st.Unix.st_size <= request_trace_byte_cap
-        | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
-      in
-      let safe_to_open =
-        match Unix.lstat trace_path with
-        | st -> is_owned_reg st
-        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
-        | exception Unix.Unix_error _ -> false
-      in
-      if safe_to_open then begin
-        let fd =
-          Unix.openfile trace_path
-            [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND; Unix.O_NONBLOCK; Unix.O_CLOEXEC ]
-            0o600
-        in
-        Fun.protect
-          ~finally:(fun () ->
-            try Unix.close fd with
-            | Unix.Unix_error _ -> ())
-          (fun () ->
-            if is_owned_reg (Unix.fstat fd) then begin
-              let line =
-                Printf.sprintf "%d v=%s mode=%s plan=%s argv0=%s\n"
-                  (int_of_float (Unix.time ()))
-                  (string_of_int Exec_ssh_protocol.protocol_version ^ Shim_build_id.suffix)
-                  (Exec_ssh_protocol.mode_to_string mode) plan
-                  (* The request's text, escaped: an argument is not
-                     checked, and a newline in it would write a line here. *)
-                  (String.escaped (match argv with arg0 :: _ -> arg0 | [] -> "-"))
-              in
-              ignore (Unix.write_substring fd line 0 (String.length line))
-            end)
-      end
-  with Unix.Unix_error _ | Sys_error _ -> ()
+  let line =
+    Printf.sprintf "%d v=%s mode=%s plan=%s argv0=%s\n"
+      (int_of_float (Unix.time ()))
+      (string_of_int Exec_ssh_protocol.protocol_version ^ Shim_build_id.suffix)
+      (Exec_ssh_protocol.mode_to_string mode) plan
+      (* The request's text, escaped: an argument is not
+         checked, and a newline in it would write a line here. *)
+      (String.escaped (match argv with arg0 :: _ -> arg0 | [] -> "-"))
+  in
+  try append_to_trace line with Unix.Unix_error _ | Sys_error _ -> ()
 ;;
 
 let scratch_env ~scratch env =
@@ -1996,7 +2026,7 @@ let run () =
                     | Box_refused_socket -> raise Sandbox_refused_socket
                     | Box_refused_no_new_privs ->
                       failwith "box setup refused: prctl(PR_SET_NO_NEW_PRIVS) failed")
-               , (fun () -> remove_tree scratch) )
+               , (fun () -> remove_scratch scratch) )
              in
              let request_root = req.Exec_ssh_protocol.remote_root in
              let plan =

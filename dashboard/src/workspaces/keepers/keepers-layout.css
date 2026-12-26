@@ -9,7 +9,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background: var(--bg-0);
+  background: var(--look-canvas, var(--bg-0));
 }
 
 

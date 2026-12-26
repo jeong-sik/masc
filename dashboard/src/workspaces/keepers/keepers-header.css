@@ -19,7 +19,7 @@
   gap: var(--sp-3);
   padding: var(--sp-3) var(--ws-pad, var(--sp-4)) 0;
   border-bottom: 1px solid var(--line-1);
-  background: var(--bg-1);
+  background: var(--look-watermark, var(--bg-1));
   min-width: 0;
 }
 
@@ -101,6 +101,7 @@
 }
 
 .kp-hero-name {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   font-size: var(--fs-20);
   font-weight: 600;
@@ -501,6 +502,7 @@
 /* Above a phone conversation the header is one row: health, the running turn, the status menu and
    a way to stop the turn. The name is in the bar above; Ctx is beside the composer. */
 .kp-hero[data-compact="true"] {
+  background: var(--bg-1);
   gap: 0;
   padding-block: 0;
 }

@@ -936,8 +936,8 @@ let test_a_secret_is_masked_before_a_result_is_cut () =
        | calls, omitted ->
          failf "expected one call, got %d and %d omitted" (List.length calls) omitted)
     [ "a JSON value", print (`List rows)
-    ; "a file that a program printed", output (print (`List rows))
-    ; "a log that a program printed", output (String.concat "\n" ("2000 rows" :: List.map print rows))
+    ; "JSON in a string", output (print (`List rows))
+    ; "JSON on the lines of a string", output (String.concat "\n" ("rows:" :: List.map print rows))
     ]
 ;;
 

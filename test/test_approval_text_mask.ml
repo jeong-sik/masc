@@ -427,10 +427,19 @@ let test_a_read_text_is_masked_in_its_strings_and_lines () =
     ; print (print given), print (print shown)
     ; "two rows\n" ^ given ^ "\n" ^ given, "two rows\n" ^ shown ^ "\n" ^ shown
     ; print (given ^ "\nend"), print (shown ^ "\nend")
+    (* Python prints these numbers. They are read, but no JSON can be printed with them. *)
+    ; {|{"db_password":"fake one","loss":NaN}|}, "[REDACTED]"
+    ; print {|{"db_password":"fake one","loss":-Infinity}|}, print "[REDACTED]"
     ];
   List.iter
     (fun text -> check string "stays as written" text (Secret_key_name.mask_read_text text))
-    [ {|{ "run": "./next.sh" } // a comment|}; print "{ not json"; "DB_PASSWORD=fake1"; "" ]
+    [ {|{ "run": "./next.sh" } // a comment|}
+    ; print "{ not json"
+    ; "DB_PASSWORD=fake1"
+    ; ""
+    ; {|{ "loss": NaN, "most": Infinity }|}
+    ; print "{\"loss\": NaN}\n{\"loss\": 0.5}\n"
+    ]
 
 (* The arguments as a reader of the chat gets them. *)
 let test_printed_arguments_hide_more_and_never_less () =

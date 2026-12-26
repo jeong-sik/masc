@@ -221,10 +221,16 @@ test('a remote mixer edit preserves an unsaved tie and its outer release on anot
   ])
   const song = await run({ op: 'import', name: 'tie.mid', data: dataOf(raw) })
   const file = draftOf(song), track = file.tracks[0], [first, next] = track.notes
-  const tracks = [{ ...track, notes: [{ ...first, duration: 240, release: next.release }] }, ...file.tracks.slice(1)]
+  const tracks = [{ ...track, notes: [{ ...first, duration: 240, off: next.off, release: next.release }] }, ...file.tracks.slice(1)]
   const local = { tracks, parts: [], sourceTie: { tracks, edits: [{ kind: 'tie', id: first.id, nextId: next.id }] } }
   const saved = await run({ op: 'save', id: song.id, revision: song.revision, sounds: { [track.id]: { level: 75 } } })
   const merged = takenIn(saved, file, local, draftOf(saved))
+  const twice = editBars(saved, merged, measure(0, 480), { kind: 'duplicate' }).draft
+  const copy = await run({ op: 'save-as', title: 'Double', ...scoreBody(saved, checkedDraft(saved, twice)) })
+  const duplicate = midiSourcePattern(copy.midi)
+  assert.deepEqual(played(duplicate), [[64, 0, 240], [64, 480, 240]])
+  assert.deepEqual(duplicate.notes.map(n => duplicate.events.find(e => e.id === n.off).bytes),
+    [[0x80, 64, 79], [0x80, 64, 79]])
   const result = await save(run, saved, merged)
   assert.equal(result.tracks[0].sound.level, 75)
   const events = midiSourcePattern(result.midi)

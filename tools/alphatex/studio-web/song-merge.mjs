@@ -47,6 +47,15 @@ const mergedFields = (was, now, saved, names, undone, same = sameFields) =>
 
 const isChanged = (notes, note, names = noteFields) => !notes.has(note.id) || !sameFields(notes.get(note.id), note, names)
 
+// A local tie changes the identity and the bytes of the release together.
+// The original plays through the tie edit, but a duplicate made before
+// saving takes its release directly from the merged note.
+const sameRelease = (a, b) => a.off === b.off && sameScoreValue(a.release, b.release)
+function mergedNote(was, now, saved) {
+  const note = mergedFields(was, now, saved, noteFields)
+  return sameRelease(was, now) ? note : withFields(note, ['off', 'release'], now)
+}
+
 // A note that either editor took away is gone, and one that either put in is there.
 // A Keeper that gives a note another pitch or place takes it away and puts a new one in.
 function mergedNotes(was, now, saved, undone) {
@@ -60,7 +69,7 @@ function mergedNotes(was, now, saved, undone) {
   return [...saved.flatMap(note => {
     // One put in here is there too after a save whose answer was lost. A later edit of it counts, and an undo of that does not.
     if (!before.has(note.id)) return [undone ? note : here.get(note.id) ?? note]
-    return here.has(note.id) ? [mergedFields(before.get(note.id), here.get(note.id), note, noteFields)] : []
+    return here.has(note.id) ? [mergedNote(before.get(note.id), here.get(note.id), note)] : []
   }), ...now.filter(note => !before.has(note.id) && !there.has(note.id))]
 }
 
@@ -324,7 +333,10 @@ function withLocalTies(here, file, saved, merged) {
   if (!checkpoint || merged === saved) return merged
   const touched = new Set(checkpoint.edits.flatMap(e => e.nextId ? [e.id, e.nextId] : [e.id]))
   const selected = state => state.tracks.flatMap(t => t.notes.filter(n => touched.has(n.id)))
-  if (!sameNotes(selected(file), selected(saved))) return undefined
+  const before = selected(file), after = selected(saved)
+  if (!sameNotes(before, after)) return undefined
+  const latest = byId(after)
+  if (before.some(note => !sameRelease(note, latest.get(note.id)))) return undefined
   const tracks = mergedItems(file.tracks, checkpoint.tracks, saved.tracks, mergedTrack)
   return { ...merged, sourceTie: { edits: checkpoint.edits, tracks } }
 }

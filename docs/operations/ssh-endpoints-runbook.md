@@ -58,6 +58,9 @@ Omitted path defaults resolve against the MASC base path:
 - pinned host key: `.masc/ssh/known_hosts.d/builder`
 
 Unknown endpoint keys and unknown endpoint names are load errors.
+Use absolute paths for `remote_root` and `allowed_paths`. Avoid empty
+components, `.` and `..` because the server compares the two paths before
+contacting the endpoint. Only `remote_root` can end in slashes.
 
 Each shim/probe command authenticates a new SSH connection using the dedicated
 identity and pinned hosts file. MASC disables connection sharing, ambient agent

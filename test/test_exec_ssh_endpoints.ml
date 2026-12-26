@@ -204,6 +204,28 @@ tenant_remote_home = "/home/fixture"
        | Error errors -> fail (render_errors errors))
     [ root; root ^ "/"; root ^ "///" ]
 
+let test_remote_root_components () =
+  let declaration =
+    {|tenant_id = "north"
+tenant_remote_home = "/home/fixture"
+allowed_paths = ["/srv/masc/playground/tenants/south"]|}
+  in
+  List.iter
+    (fun remote_root ->
+       List.iter
+         (fun extra ->
+            match parse_cfg (endpoint_toml ~remote_root "dev" extra) with
+            | Ok _ -> failf "accepted ambiguous remote_root %S" remote_root
+            | Error errors ->
+              check bool "invalid playground root" true
+                (List.exists
+                   (fun (e : Runtime_toml.parse_error) ->
+                      String.equal e.path "exec.ssh.endpoints.dev.remote_root")
+                   errors))
+         [ ""; declaration ])
+    [ "/srv/masc/./playground"; "/srv/other/../masc/playground/"
+    ; "/srv//masc/playground"; "//srv/masc/playground"; "//" ]
+
 let test_roundtrip_defaults () =
   let endpoint =
     Exec_ssh_endpoint.
@@ -505,6 +527,8 @@ let () =
             test_destination_option_injection_rejected
         ; test_case "relative remote_root rejected" `Quick
             test_relative_remote_root_rejected
+        ; test_case "ambiguous playgrounds fail with or without a tenant" `Quick
+            test_remote_root_components
         ; test_case "port bounds" `Quick test_port_bounds
         ; test_case "allowed_paths parse" `Quick test_allowed_paths_parse
         ; test_case "tenant allowed_paths overlap with trailing slashes" `Quick

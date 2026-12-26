@@ -209,7 +209,34 @@ let hidden_host_manifest_and_duplicates () =
     check (list string) "lane.toml failure is not masked by lane.host.toml"
       [Filename.concat resolved "both-broken/lane.toml";
        Filename.concat resolved "msx-broken/lane.host.toml"] issue_paths)
+let carried_selection () =
+  let module Carried = Masc.Lane_addon_carried in
+  let base = Filename.temp_file "masc-catalog-carried-" "" in
+  Sys.remove base;
+  Unix.mkdir base 0o700;
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
+    let root = Filename.concat (Unix.realpath base) "packages" in
+    Unix.mkdir root 0o700;
+    let installed, _ = Carried.install ~packages:root Carried.Webhook
+      |> Result.map_error (Carried.install_error_to_string Carried.Webhook) |> ok in
+    let copy = Filename.concat root "another-build" in
+    Unix.mkdir copy 0o700;
+    let copied = Filename.concat copy "lane.toml" in
+    write copied (In_channel.with_open_bin installed In_channel.input_all);
+    let choices () =
+      let catalog = Catalog.discover ~base_path:base ~root ~load_package |> ok in
+      List.filter_map (function
+        | Catalog.Package {manifest_path; metadata; _} ->
+            Some (manifest_path, Option.map Carried.name metadata.carried)
+        | Catalog.Issue _ -> None) catalog.entries in
+    check (list (pair string (option string))) "registration opens the selected package"
+      [installed, Some (Carried.name Carried.Webhook)] (choices ());
+    write (Filename.concat (Filename.dirname installed) "unowned") "different files";
+    check (list (pair string (option string))) "a refused build has no selectable copy"
+      [] (choices ()))
+
 let () = run "Package catalog manifest integration" ["manifest",[
+  test_case "carried selection follows the verified declaration" `Quick carried_selection;
   test_case "carried packages offer registration values for their consumers" `Quick registration_defaults;
   test_case "real parser controls selectable metadata" `Quick real_manifests;
   test_case "hidden dot-entries skipped, lane.host.toml discovered, duplicate ids ordered" `Quick

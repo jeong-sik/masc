@@ -51,6 +51,15 @@ let localhost_authority () =
   | Error `Malformed -> Alcotest.fail "invalid localhost test authority"
 ;;
 
+let response_body_offset response =
+  let rec find i =
+    if i + 4 > String.length response then None
+    else if String.sub response i 4 = "\r\n\r\n" then Some (i + 4)
+    else find (i + 1)
+  in
+  find 0
+;;
+
 let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?content_length
     ?on_write ~body () =
   Server_request_authority.with_current (localhost_authority ()) (fun () ->
@@ -98,9 +107,12 @@ let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?co
             0
             iovecs
         in
-        Option.iter (fun observe -> observe written) on_write;
-        Httpun.Server_connection.report_write_result connection (`Ok written);
-        drain ()
+        (match on_write with
+         | Some peer when peer output written = `Closed ->
+           Httpun.Server_connection.report_write_result connection `Closed
+         | Some _ | None ->
+           Httpun.Server_connection.report_write_result connection (`Ok written);
+           drain ())
       | `Yield when not (Eio.Promise.is_resolved done_reading) ->
         let ready, wake = Eio.Promise.create () in
         Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve wake ());
@@ -114,14 +126,11 @@ let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?co
 ;;
 
 let split_response response =
-  let rec find i =
-    if i + 4 > String.length response
-    then Alcotest.failf "malformed HTTP response: %S" response
-    else if String.sub response i 4 = "\r\n\r\n"
-    then String.sub response 0 i, String.sub response (i + 4) (String.length response - i - 4)
-    else find (i + 1)
+  let head, body =
+    match response_body_offset response with
+    | None -> Alcotest.failf "malformed HTTP response: %S" response
+    | Some off -> String.sub response 0 (off - 4), String.sub response off (String.length response - off)
   in
-  let head, body = find 0 in
   let lines =
     String.split_on_char '\n' head
     |> List.map (fun l ->
@@ -1259,7 +1268,7 @@ let test_streamed_media_range () =
       let status, headers, received =
         dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ id)
           ~auth_headers:worker ~headers:[ "Range", range ] ~body:""
-          ~on_write:(fun n -> writes := n :: !writes) () |> split_response
+          ~on_write:(fun _ n -> writes := n :: !writes; `Written) () |> split_response
       in
       let header field expected =
         Alcotest.(check (option string)) field (Some expected) (List.assoc_opt field headers)
@@ -1277,6 +1286,24 @@ let test_streamed_media_range () =
     in
     read ~start:0 ~length:1 "bytes=0-0";
     read ~start:0 ~length:total "bytes=0-";
+    (* A seek may close the old stream while its first body write awaits
+       acknowledgement. The dispatch joins the producer as well as the
+       peer, so a flush left waiting on a disconnected peer cannot pass. *)
+    let disconnect output _ =
+      match response_body_offset (Buffer.contents output) with
+      | Some off when Buffer.length output > off -> `Closed
+      | None | Some _ -> `Written
+    in
+    let status, _, offered =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ id)
+        ~auth_headers:worker ~headers:[ "Range", "bytes=0-" ] ~body:""
+        ~on_write:disconnect () |> split_response
+    in
+    Alcotest.(check int) "disconnected during partial content" 206 status;
+    let offered_length = String.length offered in
+    Alcotest.(check bool) "only the first window was offered" true
+      (offered_length > 0 && offered_length <= window);
+    Alcotest.(check string) "the offered prefix" (String.sub video 0 offered_length) offered;
     let seek = window + 1 in
     read ~start:seek ~length:(total - seek) (Printf.sprintf "bytes=%d-" seek))
 ;;

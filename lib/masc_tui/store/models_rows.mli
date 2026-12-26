@@ -61,6 +61,10 @@ type orders = {
 
 val orders : Wire_models.t -> orders
 
+val in_shown_order : Wire_models.t -> order list
+(** Default first, spare last, all others in file order, including orders
+    that receive turns only from another order. *)
+
 val walkers : Wire_models.t -> string -> keeper list
 (** The Keepers that walk an order. *)
 

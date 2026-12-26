@@ -134,10 +134,18 @@ let jobs (settings : Wire_models.t) =
   in
   { waiting; asking; quiet }
 
-let orders (settings : Wire_models.t) =
+let order_groups (settings : Wire_models.t) =
   let named which (o : order) = Option.equal String.equal which (Some o.name) in
   let default, others = List.partition (named settings.default_order) settings.orders in
   let spare, others = List.partition (named settings.spare_order) others in
+  default, others, spare
+
+let in_shown_order settings =
+  let default, others, spare = order_groups settings in
+  default @ others @ spare
+
+let orders settings =
+  let default, others, spare = order_groups settings in
   let used, unused =
     List.partition
       (fun (o : order) ->

@@ -70,6 +70,12 @@ it('names the order whose first model is passed over, and none that no Keeper wa
   // Nobody is on this one, and the turn of a Keeper comes to it all the same.
   const comes = [makeKeeper('planner', 'main', { next: { order: 'review', step: 1, account: 'b' } })]
   expect(headlineOf({ orders: [makeOrder('main', [], { answersNow: null }), passing('review')], keepers: comes })).toContain('「review」')
+  const orders = [passing('review'), passing('main')]
+  const both = { orders, keepers: comes, defaultOrder: null }
+  expect(headlineOf(both)).toContain('「review」 순서 외 1개')
+  expect(headlineOf({ ...both, orders: [...orders].reverse() })).toContain('「main」 순서 외 1개')
+  expect(headlineOf({ ...both, defaultOrder: 'main' })).toContain('「main」 순서 외 1개')
+  expect(headlineOf({ ...both, spareOrder: 'review' })).toContain('「main」 순서 외 1개')
 })
 
 it('says how many places need a person, and nothing of it when none does', () => {

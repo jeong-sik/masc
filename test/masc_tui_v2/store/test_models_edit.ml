@@ -696,19 +696,33 @@ let test_an_order_that_only_others_come_to_is_told () =
         { k with order = Some "spare"; follows_default = false; next; next_after = [] }
       in
       let keepers = List.map comes settings.keepers in
-      let lines (main : order) =
-        let orders =
-          List.map
-            (fun (o : order) -> if String.equal o.name "main" then main else o)
-            settings.orders
-        in
-        List.length
-          (Models_headline.everybody
-             { settings with orders; keepers; default_order = None; spare_order = None })
+      let main = { main with fusion_seats = [] } in
+      let direct = { main with name = "spare" } in
+      let named (o : order) view =
+        let prefix = (Models_words.owner (In_order o.name)).ko in
+        Models_headline.everybody view
+        |> List.exists (fun (line : Models_sentence.t) ->
+               String.starts_with ~prefix line.says.ko)
       in
       let by_the_first = { main with answers_now = Some { step = 0; account; runtime_id } } in
-      Alcotest.(check int) "it is told that a later model answers" 1
-        (lines main - lines by_the_first)
+      let view =
+        { settings with orders = [ main; direct ]; keepers; default_order = None; spare_order = None }
+      in
+      Alcotest.(check bool) "a turn arriving from another order is named" true
+        (named main { view with orders = [ main; order_named settings "spare" ] });
+      Alcotest.(check bool) "the first step can answer again" false
+        (named main { view with orders = [ by_the_first; direct ] });
+      let check_first label view (first : order) (last : order) =
+        Alcotest.(check (list string)) label [ first.name; last.name ]
+          (List.map (fun (o : order) -> o.name) (Models_rows.in_shown_order view));
+        Alcotest.(check bool) label true (named first view);
+        Alcotest.(check bool) label false (named last view)
+      in
+      check_first "file order wins over direct assignment" view main direct;
+      check_first "reversing the file changes the headline"
+        { view with orders = [ direct; main ] } direct main;
+      check_first "default first" { view with default_order = Some direct.name } direct main;
+      check_first "spare last" { view with spare_order = Some main.name } direct main
 
 let () =
   Alcotest.run "models edit"

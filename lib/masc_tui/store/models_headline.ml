@@ -66,10 +66,9 @@ let everybody (settings : Wire_models.t) =
   let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
   let stuck = comes_to Stuck and unsure = comes_to Retried in
   let passed_on =
-    let { Models_rows.used; unused } = Models_rows.orders settings in
     List.filter
       (fun (o : order) -> is_answered_later o && Models_rows.is_awaited settings o.name)
-      (used @ unused)
+      (Models_rows.in_shown_order settings)
   in
   let wanting ~is_it (help : Models_standing.help) =
     let wants (s : service) (a : account) =

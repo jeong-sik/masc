@@ -11,8 +11,13 @@
   masc.radio_schedule_laws masc.radio_search masc.radio_signals_laws masc.radio_station masc.radio_store
   masc.radio_web_laws masc.result_list masc.string_util mtime unix uri uucp yojson))
 
-; The sandbox holds only these files, so nothing else of the package reaches
-; the binary.
+; Only the paths in the receiver's public table get an HTTP route.
+(rule
+ (target radio_web_routes.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run python3 -I %{dep:../../addons/radio/site_routes.py}))))
 
 (rule
  (target radio_web_files.ml)

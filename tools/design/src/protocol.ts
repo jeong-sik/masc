@@ -212,6 +212,9 @@ export interface Shown {
   readonly facts: Sha
 }
 
+/** Where an element lies at one of the sizes, in px of the page. */
+export interface Spot { readonly frame: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+
 /** Something that was measured. Places with the same number and nothing to tell apart are one reading. */
 export interface Reading {
   readonly value: Share
@@ -222,10 +225,18 @@ export interface Reading {
   readonly say: string
   /** Why its author wants it so. Such a reading breaks no promise, and is told on its own. */
   readonly meant?: string
+  /**
+   * Of one that lies outside what every design promises, the element that `say`
+   * names, at each size where it does. Left out for the page as a whole. A size
+   * that nobody asked for has no picture and can be among them.
+   */
+  readonly spots?: readonly Spot[]
 }
 
 /** A promise, and all that was measured for it. */
 export interface Bound {
+  /** Its name in data/eyes.json, when it is one that every design makes. */
+  readonly check?: string
   /** `area(accent) <= 5%`, or in words when it is one that every design makes. */
   readonly text: string
   /** Where its line stands in the foundation. `house`: every design promises it, and no line says so. */

@@ -169,8 +169,9 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
       match norm.key with
       | Keymap.Input.Function _ ->
           (match Keymap.dispatch ~scope_chain:[Keymap.Unfocused_nav] norm with
-           | Some Keymap.Open_study_review -> Some (Study_window.check_record m)
-           | Some Keymap.Open_addon_question ->
+           | Some action when Keymap.equal_action action Keymap.Open_study_review ->
+               Some (Study_window.check_record m)
+           | Some action when Keymap.equal_action action Keymap.Open_addon_question ->
                (match Study_window.next_question m with
                 | Some row -> Some (Study_window.show_question row m)
                 | None -> Some (m, []))

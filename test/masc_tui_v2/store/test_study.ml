@@ -50,6 +50,13 @@ let test_cycle_questions () =
     next
   in
   let first = deliver (session Nav.Knowledge) [other; second; ask] |> step ask in
+  let stays, reads = key first (Keymap.Input.Function 9) in
+  Alcotest.(check bool) "F9 cannot leave an open question for an unrelated grade" true
+    (stays.ask_modal = first.ask_modal && study_reads reads = [] && not (posted reads));
+  let settings, other_commands = key first (Keymap.Input.Function 10) in
+  Alcotest.(check bool) "an unrelated function key reaches its global action" true
+    (settings.nav.overlay = Some (Nav.Settings Nav.Settings_general_ui)
+     && study_reads other_commands = [] && not (posted other_commands));
   let next = deliver first [ask; other; second] |> step second in
   let again = next |> step other |> step ask in
   let selected, _ = key again (Keymap.Input.Char "b") in

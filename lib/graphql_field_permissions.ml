@@ -145,7 +145,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "providerUsageHistory", Holds Masc_domain.CanAdmin)
   ; ("Query", "laneAddons", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonWebhookReceipts", Holds Masc_domain.CanReadState)
-  ; ("Query", "laneAddonAsks", Holds Masc_domain.CanAdmin)
+  ; ("Query", "laneAddonAsks", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonPackageCatalog", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonPackagePreview", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonDeclaration", Holds Masc_domain.CanAdmin)

@@ -515,7 +515,7 @@ let check_json label expected actual =
     (Yojson.Safe.pretty_to_string actual)
 
 let test_lane_addon_ask_node_is_the_listed_question () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
   let store = Lane_addon_store.of_config config in
   let ok label = function
@@ -562,6 +562,9 @@ let test_lane_addon_ask_node_is_the_listed_question () =
         ok "ask"
           (Lane_addon_asks.ask ~ask_id ~declaration_id ~title:"Demo Addon"
              ~questions:[ question ] ~context:("about " ^ ask_id) ?asked_for
+             ~visibility:(match keeper with
+               | None -> Lane_addon_visibility.Shared
+               | Some _ -> Lane_addon_visibility.Operator_only)
              ~asked_at ())
       in
       match ok "record" (Lane_addon_asks.record store ask) with
@@ -643,22 +646,49 @@ let test_lane_addon_ask_node_is_the_listed_question () =
         permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] } }
   in
   let worker = { (Masc_test_deps.operator_caller ()) with Auth_gate.role = Masc_domain.Worker } in
-  List.iter (fun caller ->
-    let hidden = exec_ok ~config ~caller
-        "{ laneAddonAsks(includeResolved: true) { ... on LaneAddonAsksList { asks { id } } } }" in
-    let forbidden response =
-      Alcotest.(check (list (option string))) "entry needs operator authority"
-        [Some "FORBIDDEN"] (List.map extension_code (error_list response)) in
-    forbidden hidden;
-    List.iter (fun id ->
-        let response = read_ask_node ~config ~caller id in
-        forbidden response;
-        check_json "the same question is also private by Node id" `Null (node_of response)) ids)
-    [worker; read_only];
   let id_of ~declaration_id ~ask_id =
     Graphql_node_ref.(
       encode (Lane_addon (Ask { declaration_id; ask_id })))
   in
+  let manifest_path = Filename.concat base_path "lane.toml" in
+  write_file manifest_path host_manifest_toml;
+  let directory = Lane_addon_declaration_files.configuration_directory config in
+  let declare grants =
+    write_file (Filename.concat directory "decl-1.toml")
+      (Printf.sprintf {|id = "decl-1"
+run_id = "events"
+enabled = false
+operator_authority = true
+manifest_path = %S
+[binding]
+sources = []
+%s|} manifest_path grants);
+    ok "reconcile" (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)
+  in
+  let check_visibility expected =
+    List.iter (fun caller ->
+      let response = exec_ok ~config ~caller
+          "{ laneAddonAsks(includeResolved: true) { ... on LaneAddonAsksList { asks { id } } } }" in
+      Alcotest.(check (list string)) "no listing error" [] (messages response);
+      let visible = response |> member "data" |> member "laneAddonAsks" |> member "asks" |> to_list
+        |> List.map (fun row -> member "id" row |> to_string) in
+      Alcotest.(check (list string)) "the current and original reader must agree" expected visible;
+      List.iter2 (fun row id ->
+          let result = read_ask_node ~config ~caller id in
+          Alcotest.(check (list string)) "no lookup error" [] (messages result);
+          check_json "a Node is visible exactly when listed"
+            (if List.mem id expected then row else `Null) (node_of result)) rows ids)
+      [worker; read_only]
+  in
+  check_visibility [];
+  declare "";
+  check_visibility [id_of ~declaration_id:"decl-1" ~ask_id:"shared"];
+  declare {|[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|};
+  check_visibility [];
   List.iter
     (fun (label, id) ->
       let answer = read_ask_node ~config id in

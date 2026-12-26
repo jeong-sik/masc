@@ -942,8 +942,8 @@ let installation_ask_json ?study ~declaration_id (ask_id, ((ask : Lane_addon_ask
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
      @ match study with None -> [] | Some address -> ["study", study_json address])
 
-let asks_payload ~config ~access ~include_resolved =
-  let* questions = Lane_addon_host_cycle.installation_questions ~config ~access in
+let asks_payload ~config ~reader ~include_resolved =
+  let* questions = Lane_addon_host_cycle.installation_questions ~config ~reader in
   Ok (`Assoc ["asks", `List (List.concat_map (fun {Lane_addon_host_cycle.declaration_id; rows; study} ->
     rows
     |> List.filter (fun (_, (_, resolution)) ->
@@ -972,13 +972,18 @@ let handle_asks state request reqd =
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok query ->
       let access = source_access () in
-      let result = match query with
-        | Questions { include_resolved } -> asks_payload ~config ~access ~include_resolved
-        | Study { declaration_id; ask_id } -> study_payload ~config ~access ~declaration_id ~ask_id in
-      match result with
-      | Ok json -> respond_json_value_with_cors request reqd json
-      | Error detail ->
-        respond_json_value_with_cors ~status:`Internal_server_error request reqd (error_json detail)
+      let reply = function
+        | Ok json -> respond_json_value_with_cors request reqd json
+        | Error detail ->
+          respond_json_value_with_cors ~status:`Internal_server_error request reqd (error_json detail) in
+      match query, access with
+      | Questions { include_resolved }, _ ->
+          let reader = { Lane_addon_visibility.access; keeper_caller = Server_auth_context.keeper_caller () } in
+          reply (asks_payload ~config ~reader ~include_resolved)
+      | Study { declaration_id; ask_id }, Lane_addon_sources.Operator_configuration ->
+          reply (study_payload ~config ~access ~declaration_id ~ask_id)
+      | Study _, (Keeper _ | Unauthenticated) ->
+          respond_json_value_with_cors ~status:`Forbidden request reqd (error_json "operator credential required")
 
 let decode_ask_answer body =
   let* json = decode_body body in
@@ -1167,8 +1172,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) "/api/v1/lane-addons/live" get_live
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_screen_path get_live_screen
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_sound_path get_live_sound
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/asks"
-       (fun state _caller -> handle_asks state)
+  |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/asks" handle_asks
   |> Server_route.post (Server_route.Tool_principal { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
        (fun state principal pat_binding request reqd ->
          handle_ask_answer ~principal ~pat_binding state request reqd)

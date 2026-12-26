@@ -69,8 +69,9 @@ let questions =
                                  ; `Assoc [ "choice_id", `String "b"; "label", `String "Plans"; "description", `Null ] ]
               ; "mode", `String "single"; "free_text", `Assoc [ "kind", `String "choices_only" ] ] ]))
 
-let ask ?(declaration_id = "quiz") ?asked_for id = require (Asks.ask ~ask_id:id ~declaration_id ~title:"Operator quiz" ~questions
-                                   ~context:"From the ledger" ?asked_for ~asked_at:1.0 ())
+let ask ?(declaration_id = "quiz") ?asked_for ?visibility id =
+  require (Asks.ask ~ask_id:id ~declaration_id ~title:"Operator quiz" ~questions
+             ~context:"From the ledger" ?asked_for ?visibility ~asked_at:1.0 ())
 
 let keeper ~called name = { Asks.keeper = require (Keeper_id.Keeper_name.of_string name); called }
 
@@ -149,11 +150,12 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
          check bool "the Keeper question form" true
            (Yojson.Safe.equal question (Masc.Keeper_ask_operator_projection.ask_question_json (List.hd questions)))
      | _ -> fail "one open question");
-    check int "an ordinary reader cannot list an installation's private questions" 403
-      (fst (call ~headers:worker "/api/v1/lane-addons/asks"));
     let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
-    check int "an admin PAT cannot read the history" 403
-      (fst (call ~headers:admin_pat "/api/v1/lane-addons/asks?include_resolved=true"));
+    List.iter (fun headers ->
+      let status, response = call ~headers "/api/v1/lane-addons/asks?include_resolved=true" in
+      check int "may ask for the list" 200 status;
+      check (list string) "cannot see the operator's installation history" [] (row_ids response))
+      [worker; admin_pat];
     let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
     check int "a player may not list asks" 403 (fst (call ~headers:player "/api/v1/lane-addons/asks"));
     check int "anonymous may not list asks" 401 (fst (call ~headers:[] "/api/v1/lane-addons/asks"));
@@ -420,7 +422,7 @@ let test_the_declaration_edit_answers_a_text () =
     check (list string) "and nothing else was written beside it" [ "consumer.toml" ] (Array.to_list (Sys.readdir directory)))
 
 let test_lane_addons_inspect_projects_binding_by_role () =
-  with_routes [] (fun ~config ~store:_ ~fx:_ ~call ~worker ->
+  with_routes [] (fun ~config ~store ~fx:_ ~call ~worker ->
     let rec make_directory path =
       if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
     let write_file path content =
@@ -458,6 +460,18 @@ path = %S
 |} manifest_path snap_path in
     write_file source declaration;
     ignore (require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+    let record id visibility =
+      check bool "record question" true
+        (Asks.record store (ask ~declaration_id:"shared-http" ~visibility id) = Ok Asks.Recorded) in
+    record "previous-quiz" Masc.Lane_addon_visibility.Operator_only;
+    record "shared-question" Masc.Lane_addon_visibility.Shared;
+    let listed ?headers () =
+      let status, response = call ?headers "/api/v1/lane-addons/asks" in
+      check int "listed" 200 status;
+      row_ids response in
+    check (list string) "the operator sees both questions" ["previous-quiz"; "shared-question"] (listed ());
+    check (list string) "the public replacement keeps previous questions private"
+      ["shared-question"] (listed ~headers:worker ());
     let decl_of body =
       match member "configuration" body |> member "declarations" |> Yojson.Safe.Util.to_list with
       | [ d ] -> d
@@ -491,6 +505,8 @@ paths = ["lib/private/"]
     ignore (require (Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
     let status, private_body = call "/api/v1/lane-addons" in
     check int "operator can still inspect the installation" 200 status;
+    check (list string) "a new record grant restricts the existing shared question" []
+      (listed ~headers:worker ());
     check string "a record grant makes the whole installation private" "operator"
       (text "kind" (member "visibility" (decl_of private_body)));
     let status, hidden = call ~headers:worker "/api/v1/lane-addons" in

@@ -107,18 +107,19 @@ val live_workspace_precondition :
     case. *)
 
 val asks_payload :
-  config:Workspace.config -> access:Lane_addon_sources.access -> include_resolved:bool -> (Yojson.Safe.t, string) result
-(** [GET /api/v1/lane-addons/asks] requires [CanAdmin]. The operator's
-    questions are grouped by declaration id and ordered as asked, with the
+  config:Workspace.config -> reader:Lane_addon_visibility.reader -> include_resolved:bool -> (Yojson.Safe.t, string) result
+(** [GET /api/v1/lane-addons/asks] shows questions within both the current
+    installation's and the original question's audience. They are grouped
+    by declaration id and ordered as asked, with the
     Keeper question and resolution wire form. Only open questions unless
-    [include_resolved]. A live study worker supplies its result lane names.
+    [include_resolved]. Only the operator receives study addresses.
     [keeper] is null, or the Keeper the package asks for: [{"name", "called"}],
     with the [detail] why the answer goes to the package alone when [called] is
     false. *)
 
 val handle_asks : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-(** After the [CanAdmin] gate, return the list above or accept [declaration_id]
-    with optional [ask_id] for just the study address and resolution state.
+(** Return the list above. Only operators may supply [declaration_id] with
+    optional [ask_id] for just the study address and resolution state.
     The scoped response never includes question or answer bodies. Both forms
     accept the {!live_workspace_precondition} pair. *)
 

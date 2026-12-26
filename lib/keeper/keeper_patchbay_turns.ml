@@ -24,13 +24,6 @@ let event_of : Keeper_turn_log.stimulus -> string option = function
   | Task_cancelled _ | Workspace_message _ | Delegate _ | Composition _ | Fork _
   | Check_run _ -> None
 
-let row (line : Passage.t) =
-  match line.receiver, line.outcome with
-  | Passage.Keeper { name; wake = _ }, Passage.Delivered _ -> Some (name, line.envelope.event_id)
-  | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | (Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _ | Connector_reply _
-     | Tool_run _ | Cable_end _), _ -> None
-
 (* One reverse scan per authorized recipient. Take the newest exact match
    for each event. A single turn may have taken several differently named
    events. The opening row holds the stimuli, the closing row the outcome. *)
@@ -58,12 +51,12 @@ let read ~config keeper_name events answers =
 
 let for_lines ~config ~reads_keeper ~pending lines =
   let add ((asked, active) as state) line =
-    match row line with
+    match Passage.delivered_row line with
     | None -> state
     | Some ((name, event) as key) ->
         (* Check before opening the log, and before exposing even a running
            turn. Names from historical rows are not trusted path segments. *)
-        if not (reads_keeper name && Keeper_config.validate_name name) then state
+        if not (Keeper_config.validate_name name && reads_keeper name) then state
         else match Rows.find_opt key pending with
           | Some (Some at) -> asked, Rows.add key (Running at) active
           | Some None -> state
@@ -74,6 +67,6 @@ let for_lines ~config ~reads_keeper ~pending lines =
   let asked, active = List.fold_left add (By_name.empty, Rows.empty) lines in
   let observations = By_name.fold (read ~config) asked active in
   fun line ->
-    match row line with
+    match Passage.delivered_row line with
     | None -> Unobserved
     | Some key -> Option.value ~default:Unobserved (Rows.find_opt key observations)

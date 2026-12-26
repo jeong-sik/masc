@@ -382,29 +382,10 @@ let project_cable_passage (passages : passages) ~patch_id
 (* Whether the row [line] added is in the Keeper's queue. [None] when the
    line added no row to a Keeper's queue, or that queue was not read. *)
 let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
-  match line.receiver with
-  | Patchbay_passage.Addon_refresh _
-  | Patchbay_passage.Addon_act _
-  | Patchbay_passage.Fusion _
-  | Patchbay_passage.Walk _
-  | Patchbay_passage.Connector_turn _
-  | Patchbay_passage.Connector_reply _
-  | Patchbay_passage.Tool_run _
-  | Patchbay_passage.Cable_end _ ->
-      None
-  | Patchbay_passage.Keeper { name; wake = _ } -> (
-      match line.outcome with
-      | Patchbay_passage.Already_held _
-      | Patchbay_passage.Refused _
-      | Patchbay_passage.Not_delivered _ ->
-          None
-      | Patchbay_passage.Delivered _ ->
-          if StringSet.mem name passages.queues_unread then None
-          else
-            Some
-              (Patchbay_passage.Row_map.mem
-                 (name, line.envelope.event_id)
-                 passages.rows_pending))
+  match Patchbay_passage.delivered_row line with
+  | None -> None
+  | Some (name, _) when StringSet.mem name passages.queues_unread -> None
+  | Some key -> Some (Patchbay_passage.Row_map.mem key passages.rows_pending)
 
 (* The newest lines under a cable id written with [ends], then what the
    Keepers' queues hold of the rows those lines added. The queues are read

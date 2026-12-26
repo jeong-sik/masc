@@ -43,3 +43,19 @@
   주기 추정 방식을 참고한다. 여러 줄은 [Web Audio의 주파수 분석](https://www.w3.org/TR/webaudio/#fft-windowing-and-smoothing-over-time)
   결과에서 각 개방현 주파수 근처의 봉우리를 찾는다.
   한 마이크로 같은 음높이의 두 줄이나 서로 겹치는 배음을 구분할 수 없다.
+
+## 로컬 반주와 연습 속도
+
+[반주 트랙](https://www.guitar-pro.com/docs/gp8/audio/backing-track)의
+시작 위치 조절과 동기화점 관리를 확인했다. 사용자가 직접 고른 녹음에서
+첫 마디에 맞는 시각과 이후 마디의 시각을 지정한다.
+반복으로 같은 마디가 두 번 나오면 연주 순서로 구분한다.
+[연습 속도](https://www.guitar-pro.com/docs/gp8/audio/playback/speed)에서는
+곡의 빠르기 변화를 유지하는 비율 재생과 고정 BPM을 구분한다.
+
+브라우저의 [오디오 해독](https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/decodeAudioData)은
+결과를 해당 컨텍스트의 표본 주파수로 변환한다.
+[오디오 처리](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process)는
+소리 스레드에서 한 블록씩 이뤄진다.
+같은 블록에서 악보의 재생 위치에 맞는 오디오 표본을 읽으면
+화면을 다시 그리는 시점에 반주가 의존하지 않는다.

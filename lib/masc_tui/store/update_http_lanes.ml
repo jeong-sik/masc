@@ -203,33 +203,54 @@ let lane_addon_asks ~now
 (* The answer is recorded: its question closes, and what is still open is read
    again. *)
 let after_lane_addon_ask_answer ~declaration_id ~ask_id (m : Model.t) =
-  let nav, ask_modal =
-    match m.ask_modal with
-    | Some modal when String.equal modal.ask.ask_id ask_id
-        && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
-        let nav =
-          match m.nav.overlay with
-          | Some Nav.Ask_answer -> { m.nav with overlay = None }
-          | Some
-              ( Nav.Palette
-              | Nav.Account
-              | Nav.Settings _
-              | Nav.Incidents
-              | Nav.Queue_context _
-              | Nav.Inline_action _
-              | Nav.Help
-              | Nav.System_gate _ )
-          | None ->
-              m.nav
-        in
-        (nav, None)
-    | Some _ | None -> (m.nav, m.ask_modal)
-  in
-  ( { m with nav; ask_modal }
-  , [
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } };
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons };
-    ] )
+      let nav, ask_modal, study_target =
+        match m.ask_modal with
+        | Some modal when String.equal modal.ask.ask_id ask_id
+            && Option.equal String.equal modal.lane_addon_declaration_id (Some declaration_id) ->
+            let study_target =
+              if modal.submitting && Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer)
+              then Option.map (fun study -> Wire_study.Snapshot
+                  { declaration_id; ask_id; title = modal.ask.keeper; study }) modal.study
+              else None
+            in
+            let nav =
+              match m.nav.overlay with
+              | Some Nav.Ask_answer -> { m.nav with overlay = None }
+              | Some
+                  ( Nav.Palette
+                  | Nav.Account
+                  | Nav.Settings _
+                  | Nav.Incidents
+                  | Nav.Queue_context _
+                  | Nav.Inline_action _
+                  | Nav.Help
+                  | Nav.System_gate _ )
+              | None ->
+                  m.nav
+            in
+            (nav, None, study_target)
+        | Some _ | None -> (m.nav, m.ask_modal, None)
+      in
+      let answered (row : Wire_lane_addons.lane_addon_ask_row) =
+        String.equal row.declaration_id declaration_id && String.equal row.ask_id ask_id
+      in
+      let runtime =
+        { m.runtime with lane_addon_asks =
+            m.runtime.lane_addon_asks
+            |> Observed.map (List.filter (fun row -> not (answered row)))
+            |> Observed.invalidate }
+      in
+      let next =
+        { m with nav; ask_modal; runtime }
+      in
+      let next, reads =
+        match study_target with
+        | Some query -> Study_window.show query next
+        | None -> next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
+      in
+      ( next
+      , Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }
+        :: reads )
 
 let lane_addon_ask_answer ~now ~declaration_id ~ask_id
     (result : (Wire_lane_addons.untold_keeper option, Msg.http_error) result) (m : Model.t) =

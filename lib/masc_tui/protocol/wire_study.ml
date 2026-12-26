@@ -134,7 +134,7 @@ let card ~field fields =
   in
   let* judgments = required_list_field fields "judgments" in
   let* rationale = match List.rev judgments with
-    | [] -> Ok None
+    | [] -> optional_nonblank_string fields "explanation"
     | last :: _ -> Result.map Option.some (required_nonblank_string last "rationale")
   in
   let* sources = required_list_field fields "sources" in

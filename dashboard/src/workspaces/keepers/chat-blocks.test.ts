@@ -833,14 +833,14 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
         args: JSON.stringify({ command }), question: `Run ${command}?`, because: 'gate' },
     })
 
-    const { container, getByLabelText } = render(
+    const { container, getByRole } = render(
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
     const cards = () => Array.from(container.querySelectorAll('[data-testid="chat-tool-card"]'), (card) => [
       card.querySelector('summary .kp-block-preview')?.textContent,
       card.querySelector('summary .kp-pill')?.getAttribute('data-tone'),
     ])
-    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = getByRole('textbox')
     fireEvent.input(input, { target: { value: 'Clean and deploy' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(reply).toBeDefined())

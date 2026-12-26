@@ -383,7 +383,36 @@ let test_declaration_draft () =
       (Otoml.find_opt doc Fun.id ["binding"; "sources"] = Some (Otoml.TomlArray []))
   in
   check (Some "server-bundle") Host_process (Some (Otoml.TomlBoolean true)) None;
-  check None (Container {image = "local"; state = "present"}) None (Some package.manifest_path)
+  check None (Container {image = "local"; state = Available}) None (Some package.manifest_path)
+
+let test_image_verdict () =
+  let decode image =
+    Wire_lane_addon_packages.decode_addon_package_preview
+      (`Assoc ["manifest_path", `String package.manifest_path;
+               "execution_revision", `String package.execution_revision;
+               "impact", `Assoc ["complete", `Bool true; "items", `List []];
+               "package", `Assoc ["id", `String package.id; "title", `String package.title;
+                                  "revision", `String package.revision];
+               "execution", `Assoc ["kind", `String "container"; "image_name", `String "local";
+                                    "image", `Assoc image]])
+  in
+  let inspect fields =
+    match decode fields with Ok value -> value | Error reason -> Alcotest.fail reason
+  in
+  let unavailable = ["state", `String "unverified"] in
+  List.iter (fun fields -> Alcotest.(check bool) "no valid image verdict" true
+    (Result.is_error (decode fields))) [[]; unavailable; ["state", `String "pulling"]];
+  let blocked = inspect (("detail", `String "image missing") :: unavailable) in
+  let ready = inspect ["state", `String "available"] in
+  let listed = catalog None in
+  let screen = preview listed blocked in
+  Alcotest.(check bool) "keep preview and inspection failure together" true
+    (Runtime_addons_store.selected_catalog_preview screen.runtime = Some (blocked, None));
+  List.iter (fun key ->
+    let rejected, _ = press screen key in
+    let opened, _ = press (preview listed ready) key in
+    Alcotest.(check bool) "open only after successful inspection" true
+      (Option.is_none rejected.inline_modal && Option.is_some opened.inline_modal)) ["n"; "e"]
 
 let test_registration_address () =
   let suggestion args = "registration", `Assoc ["run_id", `String "concert"; "arguments", `List args] in
@@ -422,6 +451,7 @@ let test_registration_address () =
 let () =
   Alcotest.run "Add-on inspector"
     [ "catalog", [ Alcotest.test_case "reviewed execution" `Quick test_reviewed_attach;
+                   Alcotest.test_case "image verdict" `Quick test_image_verdict;
                    Alcotest.test_case "registration address and folder" `Quick test_registration_address;
                    Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
       "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];

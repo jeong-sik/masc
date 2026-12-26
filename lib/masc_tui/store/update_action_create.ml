@@ -67,11 +67,9 @@ let in_runtime ~now (m : Model.t) =
       match m.runtime.addon_view with
       | Installations -> open_addon_attach_modal `Manual m
       | Catalog -> (
-          match Runtime_addons_store.selected_catalog_preview m.runtime with
-          | Some (preview, _) -> open_addon_attach_modal (`Package preview) m
-          | None ->
-              info ~now (Say.make ~ko:"[Enter]로 패키지를 먼저 확인하세요"
-                ~en:"Press [Enter] to preview this package first") m)
+          match Runtime_addons_store.catalog_action_preview m.runtime with
+          | Ok (preview, _) -> open_addon_attach_modal (`Package preview) m
+          | Error reason -> info ~now reason m)
       | Logs _ | History | Browser -> m, [])
   | Runtime_tools_usage -> (
       match m.runtime.tools_subview with

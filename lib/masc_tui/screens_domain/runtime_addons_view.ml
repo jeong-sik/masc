@@ -61,7 +61,11 @@ let list_keys (model : Model.t) =
   match rt.addon_view with
   | History -> say lang "[D] 관측 기록" "[D] Observations"
   | Browser | Logs _ -> say lang "[Esc] 돌아가기" "[Esc] Back"
-  | Catalog -> say lang "[n] 수동 연결 · [e] 등록" "[n] Attach · [e] Register"
+  | Catalog ->
+      if Rbac.is_allowed model.auth_session Rbac.Admin_only
+         && Result.is_ok (Runtime_addons_store.catalog_action_preview rt)
+      then say lang "[n] 수동 연결 · [e] 등록" "[n] Attach · [e] Register"
+      else say lang "[Enter] 미리보기" "[Enter] Preview"
   | Installations when Runtime_addons_store.selected_open_asks rt <> [] ->
       say lang "[c] 질문에 답하기" "[c] Answer"
   | Installations ->

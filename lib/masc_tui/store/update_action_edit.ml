@@ -99,11 +99,9 @@ let in_keepers (m : Model.t) =
 
 let in_addons ~now (m : Model.t) =
   if m.runtime.addon_view = Catalog then
-    match Runtime_addons_store.selected_catalog_preview m.runtime with
-    | Some (preview, carried) -> Addon_declaration_draft.create m preview ~carried
-    | None ->
-        ( info ~now (Say.make ~ko:"[Enter]로 패키지를 먼저 확인하세요"
-            ~en:"Press [Enter] to preview this package first") m, [] )
+    match Runtime_addons_store.catalog_action_preview m.runtime with
+    | Ok (preview, carried) -> Addon_declaration_draft.create m preview ~carried
+    | Error reason -> info ~now reason m, []
   else
     match Runtime_addons_store.selected_addon_instance m.runtime with
     | Some { instance_id; action_names; _ } ->

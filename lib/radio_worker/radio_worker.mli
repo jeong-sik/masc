@@ -23,7 +23,7 @@ val call :
   t -> previous_pending:bool -> ?id:Mcp_protocol.Jsonrpc.id ->
   string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
 (** Handle [lane_operator] and [lane_call] on the host's serialized connection.
-    These desks cover settings, voices, configuration status, opening
+    These desks cover settings, voices, configuration status and reload, opening
     channels, replacing and clearing timetables, listener counts, shift
     bookings and replies to listener requests. They cannot consume a webhook grant. A
     direct call to an exported name grants no authority.

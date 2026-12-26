@@ -26,7 +26,7 @@ vi.mock('uplot', () => {
   return { default: MockUPlot }
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { ROUTE, inboxItemPath } from '../../routes/paths'
+import { ROUTE, entityPath, inboxItemPath } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
@@ -635,18 +635,21 @@ describe('workspaces/work', () => {
     expect(view.getByText(/2028-02-29/)).toBeTruthy()
   })
 
-  it('Goals tab scopes verifications strictly to linkedTasks and opens a linked Task', async () => {
+  it('scopes verification to linked Tasks and separates adding proof from opening the Task', async () => {
     const onNavigate = vi.fn()
     const onInspect = vi.fn()
+    const taskId = 'task-42'
+    const requestId = 'vr-goal-task'
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isPublishedArtifactsRead(url, init)) return gqlPublishedArtifacts()
       if (isGoalsVerificationRead(url, init)) {
         return gqlVerificationRequests({
           requests: [
             gqlVerificationRequest({
-              requestId: 'vr-goal-task',
-              taskId: 'task-42',
+              requestId,
+              taskId,
               completionContract: ['Reopen the saved report'],
               requiredArtifacts: ['report.pdf'],
               submittedEvidence: [],
@@ -674,7 +677,7 @@ describe('workspaces/work', () => {
             criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Testable and concrete' },
             linkedTasks: [
               {
-                taskId: 'task-42',
+                taskId,
                 title: 'Build Goals tab',
                 priority: 1,
                 lifecycle: { __typename: 'TaskInProgress', assigneeName: 'ws-work' },
@@ -690,8 +693,9 @@ describe('workspaces/work', () => {
       html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" onNavigate=${onNavigate} onInspect=${onInspect} />`,
       { container },
     )
-    await flushUi()
-
+    const view = within(container)
+    const submissions = await view.findByRole('region', { name: '연결 Task 검증 판정' })
+    await within(submissions).findByRole('textbox', { name: `검증 ${requestId} 반려 사유` })
     expect(container.textContent).toContain('Finish Layer 6 Work & Knowledge')
     expect(container.querySelector('.wk-subbar')).toBeNull()
     expect(container.querySelector('.wk-goal-row')).not.toBeNull()
@@ -699,19 +703,23 @@ describe('workspaces/work', () => {
     // Unrelated verification MUST NOT appear under goal-1
     expect(container.textContent).not.toContain('Unrelated Goal Task')
     expect(container.textContent).not.toContain('vr-unrelated-999')
-    const submissions = container.querySelector('[aria-label="연결 Task 검증 판정"]')!
     expect(submissions.textContent).toContain('Reopen the saved report')
     expect(submissions.textContent).toContain('report.pdf')
     expect(submissions.textContent).toContain('Submitted snapshot is unreadable')
     expect(submissions.textContent).not.toContain('제출된 근거 없음')
 
-    // Clicking linked task jumps to /work/tasks/task-42
-    const taskButtons = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('Build Goals tab'),
-    )
-    expect(taskButtons.length).toBeGreaterThan(0)
-    taskButtons[0]!.click()
-    expect(onNavigate).toHaveBeenCalledWith('/work/tasks/task-42')
+    // This Task is offered twice. Adding it to the proof must not follow the link.
+    const transition = within(view.getByRole('region', { name: '목표 단계 전환' }))
+    fireEvent.click(transition.getByText(/검증 근거 선택/))
+    const add = within(transition.getByRole('group', { name: '연결된 할 일 추가' }))
+    fireEvent.click(add.getByRole('button', { name: /Build Goals tab/ }))
+    expect(transition.getByLabelText('할 일 ID')).toMatchObject({ value: taskId })
+    expect(onNavigate).not.toHaveBeenCalled()
+
+    const linked = within(view.getByRole('region', { name: '연결된 Task' }))
+    fireEvent.click(linked.getByRole('button', { name: /Build Goals tab/ }))
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+    expect(onNavigate).toHaveBeenCalledWith(entityPath(ROUTE.workTasks, taskId))
 
     // The previous workspace's Goal and proof disappear while the new source is pending.
     const oldFetch = globalThis.fetch
@@ -723,12 +731,11 @@ describe('workspaces/work', () => {
       }
       return oldFetch(input, init)
     }) as typeof fetch
-    bumpSessionEpoch()
-    await flushUi()
+    act(() => { bumpSessionEpoch() })
+    await view.findByRole('status')
     expect(container.querySelector('.tla')).toBeNull()
+    expect(submissions.isConnected).toBe(false)
     expect(container.textContent).not.toContain('Finish Layer 6 Work & Knowledge')
-    // One loading status stands for the tab until the new source answers.
-    expect(container.textContent).toContain('워크스페이스 불러오는 중')
   })
 
   describe('Goals reads', () => {

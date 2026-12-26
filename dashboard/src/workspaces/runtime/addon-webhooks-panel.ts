@@ -52,6 +52,8 @@ import {
   type WebhookPresetTemplate,
 } from './addon-webhooks'
 import { eventKeyLabel, eventKeyText, takesEventKey } from './webhook-event-key'
+import { conditionRows, type ConditionDraft } from './webhook-condition'
+import { WebhookConditionEditor } from './webhook-condition-editor'
 
 export interface AddonWebhooksPanelProps {
   readonly fileName: string
@@ -105,6 +107,7 @@ function initialDraft(
         ? String(editing.timestampToleranceSeconds)
         : '',
       eventKey: eventKeyText(editing.eventKey),
+      conditions: conditionRows(editing.deliverWhen),
     }
   }
   const existingBindings = inventory?.bindings ?? []
@@ -981,6 +984,13 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
               </label>
             `}
           </div>
+          ${draft.direction === 'inbound' && html`
+            <${WebhookConditionEditor} rows=${draft.conditions ?? []} disabled=${formBusy}
+              onChange=${(conditions: readonly ConditionDraft[]) => {
+                setFormError(null)
+                setDraft(current => ({ ...current, conditions }))
+              }} />
+          `}
           <div className="rack-wh-key-note">
             <strong>${draftProtocolInfo.shortLabel}</strong> · 호환: ${draftProtocolInfo.providers.join(', ')} · 규격: <span className="mono">${draftProtocolInfo.headerSpec}</span>
           </div>

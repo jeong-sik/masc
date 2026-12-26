@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
 let input = ''
 for await (const chunk of process.stdin) input += chunk
-const { origin, workspace, output, phase, sourceSha, invalidPatchIds } = JSON.parse(input)
+const { origin, workspace, output, phase, sourceSha, controls, invalidSources } = JSON.parse(input)
 const url = new URL(origin)
 assert.equal(url.hostname, '127.0.0.1')
 assert.equal(url.protocol, 'http:')
@@ -142,7 +142,9 @@ try {
     verify('saved-patch-present', () => assert.ok(stored))
     verify('saved-patch-disabled', () => assert.equal(stored.enabled, false))
     verify('saved-real-submission-source', () => assert.equal(
-      stored.cables.find(cable => cable.id === 'task-to-review')?.fromJack, 'group:app-builders.out.task_submitted'))
+      stored.cables.find(cable => cable.id === 'task-to-review')?.fromJack, controls['group-submission']))
+    const retired = new Set(Object.values(invalidSources))
+    verify('saved-no-retired-port', () => assert.ok(stored.cables.every(cable => !retired.has(cable.fromJack))))
     verify('server-template-present', () => assert.ok(template))
     verify('template-wiring-unchanged', () => assert.deepEqual(template.cables, selected.patch.cables))
     verify('saved-cables-match-template', () => assert.deepEqual(stored.cables, template.cables))
@@ -205,15 +207,18 @@ try {
   } else {
     stage = 'refusal-readback'
     const result = await readback()
-    const scheduled = result.patches.find(patch => patch.id === 'schedule-tick')
-    verify('schedule-tick-accepted', () => assert.deepEqual(scheduled?.cables, [{
-      id: 'probe', fromJack: 'schedule:probe.out.tick', toJack: 'keeper:fixture.in.inbox',
-    }]))
-    verify('schedule-probe-disabled', () => assert.equal(scheduled.enabled, false))
+    for (const [id, fromJack] of Object.entries(controls)) {
+      const control = result.patches.find(patch => patch.id === id)
+      verify(`${id}-accepted`, () => assert.deepEqual(control?.cables, [{
+        id: 'probe', fromJack, toJack: 'keeper:fixture.in.inbox',
+      }]))
+      verify(`${id}-disabled`, () => assert.equal(control.enabled, false))
+    }
     stage = 'unsupported-sources-refused'
     verify(stage, () => {
+      const invalidPatchIds = Object.keys(invalidSources)
       assert.ok(invalidPatchIds.length > 0)
-      assert.deepEqual(result.refusedPatches.map(row => row.idOrFile).sort(), [...invalidPatchIds].sort())
+      assert.deepEqual(result.refusedPatches.map(row => row.idOrFile).sort(), invalidPatchIds.sort())
       for (const row of result.refusedPatches) {
         assert.equal(row.reason, 'invalid_schema')
         assert.ok(!result.patches.some(patch => patch.id === row.idOrFile))

@@ -171,6 +171,19 @@ def publish_results():
 
 signal.signal(signal.SIGTERM, terminated)
 signal.signal(signal.SIGINT, terminated)
+# The same destination and envelope exercise a live and a retired output of
+# the same schedule and group. Only the source changes between each pair.
+controls = {
+    'schedule-tick': 'schedule:probe.out.tick',
+    'group-submission': 'group:app-builders.out.task_submitted',
+}
+invalid_sources = {
+    'removed-0': 'schedule:probe.out.failed',
+    'removed-1': 'connector:probe.out.received',
+    'removed-2': 'domain:candle.out.paid',
+    'removed-3': 'domain:artifacts.out.published',
+    'removed-4': 'group:app-builders.out.artifact_published',
+}
 try:
     for number in (1, 2):
         run = private / f'run-{number}'
@@ -232,16 +245,7 @@ try:
             if phase == 'refusals':
                 patch_dir = config / 'patches'
                 patch_dir.mkdir(exist_ok=True)
-                # A tick has a real producer. A failed port on the same schedule does not.
-                invalid_sources = {
-                    'removed-0': 'schedule:probe.out.failed',
-                    'removed-1': 'connector:probe.out.received',
-                    'removed-2': 'domain:candle.out.paid',
-                    'removed-3': 'domain:artifacts.out.published',
-                    'removed-4': 'group:app-builders.out.artifact_published',
-                }
-                sources = {'schedule-tick': 'schedule:probe.out.tick', **invalid_sources}
-                for patch_id, source in sources.items():
+                for patch_id, source in {**controls, **invalid_sources}.items():
                     (patch_dir / f'{patch_id}.toml').write_text(
                         '[patch]\nname = "Jack grammar fixture"\nenabled = false\n'
                         'operator_authority = false\n\n[[cables]]\nid = "probe"\n'
@@ -279,9 +283,8 @@ try:
                         require(time.monotonic() < deadline, 'owned server readiness deadline exceeded')
                         time.sleep(0.2)
                     request = {'origin': origin, 'workspace': str(workspace), 'output': str(result_dir),
-                               'phase': phase, 'sourceSha': args.source_sha}
-                    if phase == 'refusals':
-                        request['invalidPatchIds'] = list(invalid_sources)
+                               'phase': phase, 'sourceSha': args.source_sha,
+                               'controls': controls, 'invalidSources': invalid_sources}
                     manifest['stage'] = f'{phase}-browser'
                     # Playwright call logs may contain Cookie/CSRF headers. Never
                     # inherit public CI stdout/stderr, even before JS catch runs.

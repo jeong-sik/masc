@@ -365,6 +365,34 @@ let test_what_keepers_here_left () =
        Alcotest.check names "no volume was mounted" [] machine.read_on)
 ;;
 
+let test_a_preserved_record_is_listed_once () =
+  with_machine ~volumes:(fun ~base_path -> [ own ~base_path "alice" ])
+    (fun ~base_path ~other:_ ~gone:_ machine ->
+       let keeper_name = "alice" in
+       let volume = own ~base_path keeper_name in
+       note ~base_path ~keeper_name volume;
+       ok
+         (Record.update ~base_path ~keeper_name
+            (Record.removed ~base_path ~deleted:[] ~kept:[ volume ]
+               ~legacy_work:(work keeper_name) ~legacy_present:false));
+       let primary = Record.path ~base_path ~keeper_name in
+       Alcotest.(check (pair names names)) "the two record files count once in status"
+         ([ volume ], []) (left_here ~base_path machine);
+       let listing = read ~base_path machine in
+       Alcotest.(check int) "the operator sees one volume" 1
+         (List.length listing.Removal.volumes);
+       Alcotest.(check names) "both files are readable" []
+         (List.map fst listing.Removal.unreadable_records);
+       Unix.unlink primary;
+       Alcotest.(check (pair names names)) "status reports the missing primary once"
+         ([], [ keeper_name ]) (left_here ~base_path machine);
+       let listing = read ~base_path machine in
+       Alcotest.(check names) "the operator list reports the missing primary once"
+         [ keeper_name ] (List.map fst listing.Removal.unreadable_records);
+       Alcotest.(check int) "the unreadable record supplies no volume" 0
+         (List.length listing.Removal.volumes))
+;;
+
 let test_a_workspace_that_is_gone () =
   with_machine
     ~volumes:(fun ~base_path:_ -> [ work "alice" ])
@@ -649,6 +677,8 @@ let () =
         ; Alcotest.test_case "a retained source is not old while copying" `Quick
             test_a_retained_source_is_not_old_while_copying
         ; Alcotest.test_case "what Keepers here left" `Quick test_what_keepers_here_left
+        ; Alcotest.test_case "a preserved record is listed once" `Quick
+            test_a_preserved_record_is_listed_once
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
         ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
         ; Alcotest.test_case "a mark that cannot be taken back" `Quick

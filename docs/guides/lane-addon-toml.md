@@ -750,11 +750,19 @@ manifest 의 `[world]` 테이블에 `web_search = true` 가 있는 패키지는 
 
 ### 기록 읽기
 
-운영자가 쓴 TOML 선언은 `binding.records` 로 패키지가 읽을 기록을 정한다. Keeper 나 인증되지 않은 호출자는 이 키가 든 선언을 저장할 수 없다. 운영자가 쓴 선언을 고쳐 저장할 때도 같다. 수동 Attach 나 Keeper 가 소유한 설치가 이 키를 쓰면 instance 를 띄우기 전에 거절된다.
+운영자가 TOML 선언의 `binding.records`로 읽을 기록을 고른다.
+선언 맨 위에는 `operator_authority = true`가 필요하다.
+기록을 읽는 설치의 질문과 결과는 운영자만 볼 수 있다.
+Keeper나 인증하지 않은 호출자는 이 선언을 저장할 수 없다.
+수동 Attach나 Keeper 소유 설치에는 기록 권한을 줄 수 없다.
+
+선택한 기록은 패키지의 모델 제공자에게 전달될 수 있다.
+[운영자 퀴즈](operator-quiz.md)는 출제와 채점에 자료를 쓴다.
+두 제공자가 읽어도 되는 자료만 고른다.
 
 항목의 모양은 선언을 저장할 때 본다. 이런 항목이 있으면 저장이 거절되고, 문구는 `binding.records:` 로 시작한다.
 
-- `kind` 가 아래 넷 가운데 하나가 아니다.
+- `kind`가 지원하는 기록 종류에 없다.
 - 그 종류에 필요한 칸이 빠졌다.
 - 그 종류에 없는 칸이 있다.
 - 두 항목의 `source_id` 가 같다.
@@ -769,13 +777,15 @@ kind = "board"
 visibilities = ["public", "unlisted"]
 ```
 
-- `kind` 는 지금 `board`, `repository`, `wiki`, `github_pulls` 다(아래). `board` 는 `visibilities` 가 꼭 있어야 하고 Board 의 값(`public`, `unlisted`, `internal`, `direct`)을 소문자로 쓴다. 기본값은 없다. `direct` 는 적었을 때만 읽는다.
-- 이 visibility 의 글은 패키지의 exact output 에 답하는 서비스에게 갈 수 있다. `internal` 을 넣기 전에 그 서비스가 내부 글을 받아도 되는지 확인한다.
+- `kind`는 `board`, `repository`, `wiki`, `artifacts`, `tasks`, `goals`, `github_pulls` 중에서 고른다.
+- `board`에는 `visibilities`가 필요하다. `public`, `unlisted`, `internal`, `direct` 중에서 읽을 범위를 적는다. 기본값은 없다.
 - 요청은 `{"kind": "read_records", "request_id", "source_id", "after"}` 다. `after` 는 이전 결과의 `next_cursor` 이거나, 처음부터 읽을 때는 없거나 `null` 이다.
-- 아직 커서가 없는 패키지는 `after` 대신 `since`(Unix 시각, 초)를 보내 그때부터 만든 기록만 읽는다. Board 는 글·댓글을 쓴 시각, `repository` 는 커밋 시각, `github_pulls` 는 그 PR 을 merge 한 커밋의 커밋 시각, `wiki` 는 `log.md` 에 찍힌 분으로 판다. `after` 에 커서를 적고 `since` 도 보내면 그 요청은 잘못된 요청이다. `after` 가 `null` 이면 `since` 와 같이 보내도 된다. 그 시각 뒤로 기록이 없으면 `records` 는 비고 `next_cursor` 는 `null` 이다. 다만 `github_pulls` 는 기록을 내지 않는 커밋을 지나쳤으면 지나친 마지막 커밋을 `next_cursor` 로 준다(아래).
+- 첫 요청에 `since`(Unix 시각, 초)를 보내면 그때부터 읽는다. 이때 `after`는 생략하거나 `null`로 둔다.
+- Board는 글·댓글을 쓴 시각을 쓴다. `repository`와 `github_pulls`는 기본 브랜치의 커밋 시각을 쓴다. Wiki는 `log.md`에 찍힌 분을 쓴다.
+- `records`가 비어도 `next_cursor`가 올 수 있다. PR이 없는 커밋을 지나쳤거나 발행물과 Task, Goal을 처음 읽을 때도 다음에 비교할 위치가 생긴다.
 - 결과는 `{"status": "records", "source_id", "records", "next_cursor", "complete", "sha256"}` 다. 오래된 것부터, frame 에 들어가는 만큼 담는다. 도중에 읽을 수 없는 커밋이나 pull request 를 만나면 그 앞까지 `complete: false` 로 준다. Board 기록은 글(id, 작성자, 작성·수정 시각, visibility, 제목, 본문)과 그 글의 댓글(id, 글 id, 작성자, 작성 시각, 본문)이다.
 - host 는 답하기 전에 `records` 배열을 Lane store 에 blob 으로 보존한다. `sha256` 은 그 blob 이름이라, 나중에 글이 고쳐지거나 만료돼도 인용한 바이트를 확인할 수 있다.
-- 권한이 없는 `source_id` 나 읽을 수 없는 커서는 `not_allowed` 다. host 는 자기가 준 커서를 기억하지 않는다. Board 는 커서의 모양만 보고, 다른 종류가 커서를 보는 방법은 아래에 적었다. Board 를 읽을 수 없으면 최종이 아니고 `source_unavailable` 로 다음 사건을 기다린다.
+- 권한이 없는 `source_id`나 잘못된 커서는 `not_allowed`다. Board는 커서의 모양만 본다. 저장소를 읽을 수 없으면 `source_unavailable`로 다음 사건을 기다린다.
 
 `repository` 권한은 등록된 저장소의 기본 브랜치를 읽는다.
 
@@ -806,6 +816,33 @@ kind = "wiki"
 - 커서는 `log.md` 줄 하나를 위치와 page, revision 으로 가리킨다. 지금 log 의 그 위치에 같은 줄이 없으면 `not_allowed` 다. `log.md` 가 없는 wiki 는 기록이 없고, 파일을 읽을 수 없으면 `source_unavailable` 로 기다린다.
 - `since` 는 page 의 마지막 `log.md` 줄에 찍힌 분으로 판다. log 는 분까지만 찍으므로 그 시각보다 1분 안쪽 앞에 쓴 page 도 같이 읽는다. 찍힌 시각을 읽을 수 없는 줄은 읽지 못한 줄로 세고 기록을 내지 않는다.
 - `read_file` 은 `wiki` 를 읽지 않는다(`not_allowed`).
+
+`artifacts`는 발행한 문서를 버전별로 읽는다.
+`tasks`와 `goals`는 지난번에 읽은 뒤 내용이 달라진 항목을 읽는다.
+아래에서 필요한 항목만 설치 선언에 추가한다.
+
+```toml
+[[binding.records]]
+source_id = "reports"
+kind = "artifacts"
+visibilities = ["shared"]
+
+[[binding.records]]
+source_id = "work"
+kind = "tasks"
+
+[[binding.records]]
+source_id = "targets"
+kind = "goals"
+```
+
+- `artifacts`에는 `visibilities`가 필요하다. 외부 공유를 켠 문서는 `shared`, 끈 문서는 `private`이다. 둘 다 읽으려면 `["shared", "private"]`를 적는다.
+- 본문을 고를 때 문서의 현재 공유 상태를 확인한다. 허용된 문서는 발행된 각 버전의 제목과 본문을 읽는다. 초안과 본문이 가리키는 미디어 파일은 읽지 않는다.
+- `tasks`는 현재 작업 목록에서 제목, 설명, 상태, 담당자와 우선순위를 읽는다. 완료 메모나 취소 사유가 있으면 함께 읽는다. 인수인계 내용과 검증 요청 원문은 제외한다.
+- `goals`는 목표의 제목, 단계, 우선순위, 성공 기준과 측정 절차를 읽는다. 마감일과 최근 검토 메모가 있으면 함께 읽는다.
+- `since`는 발행 시각, Task의 마지막 상태 변경 시각, Goal의 수정 시각과 비교한다. 같은 초에 쓴 기록도 포함한다. `Todo`인 Task는 생성 시각을 쓴다.
+- 다음 요청에는 받은 커서를 그대로 쓴다. 발행물은 문서별 버전, Task와 Goal은 항목별 내용을 비교한다. 두 번 읽는 사이에 사라진 항목과 중간 상태는 Task·Goal 자료에 남지 않는다.
+- 커서는 해당 출처와 읽기 범위로만 쓸 수 있다. 세 종류 모두 `read_records`로 읽는다. `read_file`은 `not_allowed`로 거절된다.
 
 `github_pulls` 권한은 등록된 저장소에 merge 된 pull request 를 GitHub 에서 읽는다.
 

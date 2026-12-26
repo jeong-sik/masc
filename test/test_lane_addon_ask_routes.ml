@@ -149,8 +149,9 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
          check bool "the Keeper question form" true
            (Yojson.Safe.equal question (Masc.Keeper_ask_operator_projection.ask_question_json (List.hd questions)))
      | _ -> fail "one open question");
-    let status, _ = call ~headers:worker "/api/v1/lane-addons/asks" in
+    let status, worker_body = call ~headers:worker "/api/v1/lane-addons/asks" in
     check int "a reader may list" 200 status;
+    check (list string) "a removed declaration's log stays private" [] (row_ids worker_body);
     let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
     check int "a player may not list asks" 403 (fst (call ~headers:player "/api/v1/lane-addons/asks"));
     check int "anonymous may not list asks" 401 (fst (call ~headers:[] "/api/v1/lane-addons/asks"));

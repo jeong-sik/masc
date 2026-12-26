@@ -2289,8 +2289,8 @@ let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
     (match member "waiting" (host_requests config) with
      | `List [ waiting ] -> check string "it waits for the operator" "awaiting_operator" (text "reason" (member "reason" waiting))
      | _ -> fail "an open question must wait");
-    (match Lane_addon_host_cycle.installation_questions ~config with
-     | Ok [ ("quiz", [ ("q1", (asked, Keeper_ask.Open)) ]) ] ->
+    (match Lane_addon_host_cycle.installation_questions ~config ~access:Lane_addon_sources.Operator_configuration with
+     | Ok [ {declaration_id = "quiz"; rows = [ ("q1", (asked, Keeper_ask.Open)) ]; study = None} ] ->
        check string "asked by the installation" "Host request fixture" asked.Lane_addon_asks.title
      | Ok _ | Error _ -> fail "the question must be listed open under its declaration");
     check bool "the answer is recorded" true (Result.is_ok (answer config "q1"));
@@ -2301,6 +2301,32 @@ let test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle () =
       (member "answers" result = `List [ `Assoc [ "question_id", `String "pick"
                                                ; "response", `Assoc [ "kind", `String "chose"; "choice_ids", `List [ `String "facts" ] ] ] ]);
     check bool "the Keeper question log is untouched" false (Sys.file_exists (Filename.concat root ".masc/keeper_ask")))
+
+let test_study_is_scoped_to_the_granted_installation () =
+  let manifest = asking_manifest ^ {|[interface]
+presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","review_lane":"again",
+  "scorecard_lane":"score","topics_lane":"subjects","sessions_lane":"games"}}'''
+|} in
+  with_installation ~manifest ~declaration:wiki_granted ~listing:[ask "first"]
+    (fun clock config _worker _ _ ->
+      await clock (fun () -> cycles config >= 1);
+      let groups access = Lane_addon_host_cycle.installation_questions ~config ~access |> unwrap in
+      let check_private () =
+        check bool "a Keeper cannot read the question or response" true
+          (groups (Lane_addon_sources.Keeper "helper") = []);
+        check bool "the log is not shared" true (groups Lane_addon_sources.Unauthenticated = []) in
+      check_private ();
+      let live = List.hd (Lane_addon_inventory.live_instances ~config) in
+      (match groups Lane_addon_sources.Operator_configuration with
+       | [{declaration_id = "quiz"; rows = ["first", (_, Keeper_ask.Open)]; study = Some (instance_id, study)}] ->
+           check string "answers target the live worker" live.instance_id instance_id;
+           check string "the package chooses the answer lane" "answers" study.questions_lane
+       | _ -> fail "missing study address on the open question");
+      check bool "the operator can still submit" true (Result.is_ok (answer config "first"));
+      check_private ();
+      match groups Lane_addon_sources.Operator_configuration with
+      | [{rows = ["first", (_, Keeper_ask.Answered_by _)]; _}] -> ()
+      | _ -> fail "lost operator answer")
 
 let test_an_answer_clears_an_open_ask_during_another_request () =
   let grading, start_grading = Eio.Promise.create () in
@@ -2405,7 +2431,7 @@ let test_a_package_without_world_asks_is_not_allowed_to_ask () =
   with_installation ~listing:[ ask "q4" ] (fun clock config worker _ _root ->
     await clock (fun () -> delivered "q4" worker);
     check string "not allowed" "not_allowed" (text "status" (result_of "q4" worker));
-    check bool "and nothing is recorded" true (Lane_addon_host_cycle.installation_questions ~config = Ok []))
+    check bool "and nothing is recorded" true (Lane_addon_host_cycle.installation_questions ~config ~access:Lane_addon_sources.Operator_configuration = Ok []))
 
 let ask_for id keeper = match ask id with
   | `Assoc members -> `Assoc (members @ [ "keeper", `String keeper ])
@@ -2429,8 +2455,8 @@ let test_a_question_is_for_a_keeper_that_called () =
                ~config ~access:Lane_addon_sources.Operator_configuration ~reserved:[] ~export ~arguments:(`Assoc []) with
        | Ok _ -> ()
        | Error _ -> fail "the call must reach the worker");
-      let asked () = match Lane_addon_host_cycle.installation_questions ~config with
-        | Ok [ ("quiz", rows) ] ->
+      let asked () = match Lane_addon_host_cycle.installation_questions ~config ~access:Lane_addon_sources.Operator_configuration with
+        | Ok [ {declaration_id = "quiz"; rows; study = None} ] ->
           List.map (fun (id, ((ask : Lane_addon_asks.ask), _)) ->
               id, Option.map (fun ({ keeper; called } : Lane_addon_asks.asked_for) -> Keeper_id.Keeper_name.to_string keeper, called)
                     ask.asked_for) rows
@@ -2918,6 +2944,8 @@ let () =
     ; ( "asks"
       , [ test_case "a question waits for the operator and the answer starts a cycle" `Quick
             test_a_question_waits_for_the_operator_and_the_answer_starts_a_cycle
+        ; test_case "study belongs to the operator and targets the active worker" `Quick
+            test_study_is_scoped_to_the_granted_installation
         ; test_case "an answer clears an open ask while a different host request runs" `Quick
             test_an_answer_clears_an_open_ask_during_another_request
         ; test_case "an answer given while the worker is down reaches the next worker" `Quick

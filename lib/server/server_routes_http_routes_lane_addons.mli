@@ -17,6 +17,7 @@ val decode_operator_request : string -> (operator_request, unit) result
     checked against what this server writes. *)
 
 val installation_ask_json :
+  ?study:(string * Lane_addon_presentation.study) ->
   declaration_id:string -> string * (Lane_addon_asks.ask * Keeper_ask.resolution) -> Yojson.Safe.t
 
 val decode_ask_answer :
@@ -106,8 +107,8 @@ val live_workspace_precondition :
     case. *)
 
 val asks_payload :
-  config:Workspace.config -> include_resolved:bool -> (Yojson.Safe.t, string) result
-(** [GET /api/v1/lane-addons/asks]: every installation's questions, by
+  config:Workspace.config -> access:Lane_addon_sources.access -> include_resolved:bool -> (Yojson.Safe.t, string) result
+(** [GET /api/v1/lane-addons/asks]: visible installations’ questions, by
     declaration id and then in the order asked, with the Keeper question and
     resolution wire form. Only open questions unless [include_resolved].
     [keeper] is null, or the Keeper the package asks for: [{"name", "called"}],

@@ -2053,7 +2053,7 @@ let run_package_preview ~config ~manifest_path =
    damaged log fails both. *)
 let read_installation_questions (auth : authorized) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Lane_addon_host_cycle.installation_questions ~config:auth.request.config)
+      Lane_addon_host_cycle.installation_questions ~config:auth.request.config ~access:auth.access)
 
 let ask_row_view ~declaration_id ask_id
     ((ask : Lane_addon_asks.ask), resolution) =
@@ -2074,8 +2074,8 @@ let load_ask auth
   | Ok grouped -> (
       match
         Option.bind
-          (List.assoc_opt declaration_id grouped)
-          (List.assoc_opt ask_id)
+          (List.find_opt (fun (g : Lane_addon_host_cycle.question_group) -> String.equal g.declaration_id declaration_id) grouped)
+          (fun g -> List.assoc_opt ask_id g.Lane_addon_host_cycle.rows)
       with
       | None -> Graphql_node_ref.Hidden
       | Some row ->
@@ -2216,7 +2216,7 @@ let make_bundle ~receipt_readers ~authorize () =
                 | Ok grouped ->
                     let asks =
                       List.concat_map
-                        (fun (declaration_id, rows) ->
+                        (fun {Lane_addon_host_cycle.declaration_id; rows; study = _} ->
                           rows
                           |> List.filter (fun (_, (_, resolution)) ->
                                  include_resolved

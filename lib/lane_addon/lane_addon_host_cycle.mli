@@ -38,9 +38,16 @@ val answer_installation_question :
     next step and not a part of the record: this function does not do it, and
     a second answer never gets here. *)
 
+type question_group = {
+  declaration_id : string;
+  rows : Lane_addon_asks.row list;
+  study : (string * Lane_addon_presentation.study) option;
+}
+(** Only a single live, configured worker can supply a study address. *)
+
 val installation_questions :
-  config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
-(** Every declaration's questions, by declaration id, in the order asked. *)
+  config:Workspace.config -> access:Lane_addon_sources.access -> (question_group list, string) result
+(** This reader's declarations and questions, by declaration id, in the order asked. *)
 
 val host_issue_to_json : Lane_addon_instance.host_issue -> Yojson.Safe.t
 (** The [issue] of an instance's [host_requests] in the inspect payload. *)

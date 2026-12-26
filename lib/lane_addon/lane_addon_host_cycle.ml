@@ -462,15 +462,38 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
      | Error _ -> ());
     result)
 
-let installation_questions ~config =
+type question_group = {
+  declaration_id : string;
+  rows : Lane_addon_asks.row list;
+  study : (string * Lane_addon_presentation.study) option;
+}
+
+let installation_questions ~config ~access =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
-    Lane_addon_instance.offload (fun () ->
-      let* ids = Lane_addon_asks.declarations m.Lane_addon_instance.store in
+    let store = m.Lane_addon_instance.store in
+    let visible = Lane_addon_binding_visibility.reads_declaration m ~access in
+    let* ids = Lane_addon_instance.offload (fun () -> Lane_addon_asks.declarations store) in
+    (* Only open logs this reader can see. The configuration may change while
+       those files are read, so check the audience again on the owner domain. *)
+    let ids = List.filter visible ids in
+    let* groups = Lane_addon_instance.offload (fun () ->
       let rec loop acc = function
         | [] -> Ok (List.rev acc)
         | declaration_id :: rest ->
-          let* rows = Lane_addon_asks.rows m.Lane_addon_instance.store ~declaration_id in
+          let* rows = Lane_addon_asks.rows store ~declaration_id in
           loop ((declaration_id, rows) :: acc) rest
       in
-      loop [] ids))
+      loop [] ids) in
+    let live = Lane_addon_instance.entries m in
+    let study_for id =
+      match List.filter (fun (entry : Lane_addon_instance.entry) ->
+          match entry.configuration with
+          | Some owner -> String.equal owner.id id && not entry.stopping
+              && Lane_addon_visibility.can_read access entry.visibility
+          | None -> false) live with
+      | [entry] -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
+      | [] | _ :: _ :: _ -> None in
+    Ok (List.filter_map (fun (declaration_id, rows) ->
+        if visible declaration_id then Some {declaration_id; rows; study = study_for declaration_id}
+        else None) groups))

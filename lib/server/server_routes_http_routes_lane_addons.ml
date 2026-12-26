@@ -916,9 +916,9 @@ let asked_for_json : Lane_addon_asks.asked_for option -> Yojson.Safe.t = functio
       ([ "name", `String (Keeper_id.Keeper_name.to_string keeper); "called", `Bool called ]
        @ (if called then [] else [ "detail", `String Lane_addon_asks.not_called ]))
 
-let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask), resolution)) =
+let installation_ask_json ?study ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask), resolution)) =
   `Assoc
-    [ "declaration_id", `String declaration_id
+    ([ "declaration_id", `String declaration_id
     ; "title", `String ask.title
     ; "ask_id", `String ask_id
     ; "asked_at", `Float ask.asked_at
@@ -926,14 +926,18 @@ let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask),
     ; "keeper", asked_for_json ask.asked_for
     ; "questions", `List (List.map Keeper_ask_operator_projection.ask_question_json ask.questions)
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
+     @ match study with
+       | None -> []
+       | Some (instance_id, lanes) ->
+           ["study", `Assoc (("instance_id", `String instance_id) :: Lane_addon_presentation.study_fields lanes)])
 
-let asks_payload ~config ~include_resolved =
-  let* questions = Lane_addon_host_cycle.installation_questions ~config in
-  Ok (`Assoc ["asks", `List (List.concat_map (fun (declaration_id, rows) ->
+let asks_payload ~config ~access ~include_resolved =
+  let* questions = Lane_addon_host_cycle.installation_questions ~config ~access in
+  Ok (`Assoc ["asks", `List (List.concat_map (fun {Lane_addon_host_cycle.declaration_id; rows; study} ->
     rows
     |> List.filter (fun (_, (_, resolution)) ->
          include_resolved || Keeper_ask_operator_projection.ask_row_is_open resolution)
-    |> List.map (installation_ask_json ~declaration_id)) questions)])
+    |> List.map (installation_ask_json ?study ~declaration_id)) questions)])
 
 let handle_asks state request reqd =
   let config = Mcp_server.workspace_config state in
@@ -943,7 +947,8 @@ let handle_asks state request reqd =
     match decode_asks_query fields with
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok include_resolved ->
-      match asks_payload ~config ~include_resolved with
+      let _, access = read_context request in
+      match asks_payload ~config ~access ~include_resolved with
       | Ok json -> respond_json_value_with_cors request reqd json
       | Error detail ->
         respond_json_value_with_cors ~status:`Internal_server_error request reqd (error_json detail)

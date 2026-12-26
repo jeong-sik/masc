@@ -177,7 +177,8 @@ let keeper_of ~base_path volume =
       recorded
 ;;
 
-(* The volume, and every other one that its Keeper left. *)
+(* Keep the record that [of_keeper] judged. Its probes run external commands
+   after that read. A missing record is itself part of the decision. *)
 let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   let open Result.Syntax in
   let* keeper_name = keeper_of ~base_path volume in
@@ -193,7 +194,7 @@ let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
     let named, others = List.partition (fun row -> String.equal row.Old.volume volume) old in
     (match named with
      | [] -> None
-     | old :: _ -> Some ({ keeper_name; old }, others))
+     | old :: _ -> Some ({ keeper_name; old }, others, record))
 ;;
 
 let build_volume_beside old others =
@@ -212,15 +213,17 @@ let delete_one ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   match find ~run ~timeout_sec ~base_path ~image ~keeper_here volume with
   | Error detail -> Failed detail
   | Ok None -> Not_listed
-  | Ok (Some ({ keeper_name; old }, others)) ->
+  | Ok (Some ({ keeper_name; old }, others, record)) ->
     (match old.Old.obstacles @ build_volume_beside old others with
      | _ :: _ as obstacles -> Held obstacles
      | [] ->
        let open Result.Syntax in
        let deleted =
+         let* expected = record in
+         let* () = Record.require_current ~base_path ~keeper_name ~expected in
          let* () = Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ volume ] in
-         Record.update ~base_path ~keeper_name (Record.deleted ~volume)
-         |> Result.map_error (Printf.sprintf "volume %s is deleted, and still recorded: %s" volume)
+         Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume)
+         |> Result.map_error (Printf.sprintf "volume %s was deleted but its record could not be updated: %s" volume)
        in
        (match deleted with
         | Ok () -> Deleted
@@ -258,16 +261,20 @@ let workspace_is_gone
   let* found = find ~run ~timeout_sec ~base_path ~image ~keeper_here volume in
   match found with
   | None -> Error (Printf.sprintf "volume %s is not an old volume of a Keeper here" volume)
-  | Some ({ keeper_name; old = { Old.kind; workspaces; _ } }, _) ->
+  | Some ({ keeper_name; old = { Old.kind; workspaces; _ } }, _, record) ->
     let say_it =
       match kind with
       | Old.Older_work ->
         Ok
           (fun () ->
+            let* expected = record in
+            let* () = Record.require_current ~base_path ~keeper_name ~expected in
             Claims.leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name:volume ~image
               ~claimant:workspace ~reason:"workspace_gone" ~at)
       | Old.Superseded | Old.Partial_copy ->
-        Ok (fun () -> Record.update ~base_path ~keeper_name (Record.origin_gone ~volume))
+        Ok (fun () ->
+          let* expected = record in
+          Record.update ~base_path ~keeper_name ~expected (Record.origin_gone ~volume))
       | Old.Older_build ->
         Error (Printf.sprintf "volume %s follows its work volume; say it of that one" volume)
     in

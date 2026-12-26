@@ -1,6 +1,8 @@
 (** Reads the old Apple volumes of this workspace's Keepers, and deletes the
     ones the operator names. {!Keeper_microvm_old_volumes} decides which may go;
-    each is judged again right before its deletion.
+    each is judged again right before its deletion. The record must still be
+    the one judged after the container and claim probes return. A change
+    during deletion prevents writing the old decision to the new record.
 
     The caller holds {!Keeper_turn_sandbox_runtime_registry.with_microvm_inventory_lock},
     so that no Keeper of this server starts in between. A server of another

@@ -624,8 +624,7 @@ let promised channel t p =
 let by_timetable plan book channel t s =
   match t.sl_host with
   | Some p ->
-    (match elsewhere (filter (still_planned plan) book)
-             (promised channel t p) with
+    (match elsewhere (filter (still_planned plan) book) (promised channel t p) with
      | Some _ -> nobody s
      | None -> { mc_host = (Some p); mc_shift = s })
   | None -> nobody s

@@ -135,6 +135,7 @@ function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
       preparationRequirements: Array.isArray(r.preparation_requirements)
         ? r.preparation_requirements.map(toPreparationReq)
         : [],
+      bootRefusal: typeof r.boot_refusal === 'string' ? r.boot_refusal : null,
       portrait,
       candleBalanceMilli,
       candleAccountRevision,
@@ -203,6 +204,7 @@ function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     attention: toAttention(r.attention),
     runtimeBlockerSummary: typeof r.runtime_blocker_summary === 'string' ? r.runtime_blocker_summary : null,
     runtimeBlockerSignature: typeof r.runtime_blocker_signature === 'string' ? r.runtime_blocker_signature : null,
+    bootRefusal: typeof r.boot_refusal === 'string' ? r.boot_refusal : null,
     runtimePathRest: toPathRest(r.runtime_path_rest),
     operatorDisposition: typeof r.operator_disposition === 'string' ? r.operator_disposition : null,
     operatorDispositionReason: typeof r.operator_disposition_reason === 'string' ? r.operator_disposition_reason : null,

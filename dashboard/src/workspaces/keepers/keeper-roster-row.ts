@@ -76,8 +76,8 @@ function frontAndKeptEnd(name: string): readonly [front: string, keptEnd: string
 }
 
 function healthDotTone(k: KeeperRosterItem): 'ok' | 'warn' | 'bad' | 'brass' | 'idle' {
-  if (k.declaration) return k.declaration.requirements.includes('declaration_invalid') ? 'bad' : 'idle'
   if (needsRosterAttention(k)) return 'bad'
+  if (k.declaration) return k.declaration.requirements.includes('declaration_invalid') ? 'bad' : 'idle'
   if (isKeeperPathResting(k) || k.paused) return 'warn'
   if (k.active_turn) return 'brass'
   if (k.keepalive_running) return 'ok'
@@ -142,13 +142,14 @@ function State({ keeper: k, turnsObservation }: {
     : assignedWords(names, k)
   // A fault the next attempt clears is one word here; its cause is
   // the provider's, shown with the provider.
-  const blockedSummary = k.attention.state === 'blocked' ? k.attention.summary : null
+  const blockedSummary = k.boot_refusal
+    ?? (k.attention.state === 'blocked' ? k.attention.summary : null)
   const retrying = k.attention.state === 'retrying'
   // A Keeper that has never started says what it still needs.
-  const words = k.declaration
-    ? preparationWords(k.declaration)
-    : blockedSummary !== null
-      ? `⚠ ${blockedSummary}`
+  const words = blockedSummary !== null
+    ? `⚠ ${blockedSummary}`
+    : k.declaration
+      ? preparationWords(k.declaration)
       : resting
         ? ['⏸ 휴식', restingModel].filter((part) => part !== null).join(' · ')
         : turn

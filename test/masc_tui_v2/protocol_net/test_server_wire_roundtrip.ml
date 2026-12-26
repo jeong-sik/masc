@@ -2621,6 +2621,7 @@ let keeper_row name context_fields =
           ; "lastFailure", `Null
           ; "runtimeBlockerSummary", `Null
           ; "runtimeBlockerSignature", `Null
+          ; "bootRefusal", `Null
           ; "attention", `Assoc [ "state", `String "CLEAR" ]
           ; "runtimeLaneObservationJson", `Null
           ; ( "runtimePathRest"
@@ -2778,6 +2779,7 @@ let test_declared_keepers_roster_roundtrip () =
         , `Assoc
             [ "__typename", `String "KeeperRosterDeclared"
             ; "preparationRequirements", `List preparation_requirements
+            ; "bootRefusal", `Null
             ; "candleBalanceMilli", `Null
             ] )
       ]

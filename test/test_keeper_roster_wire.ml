@@ -276,7 +276,7 @@ let graphql_query =
         meta { name traceId createdAt updatedAt sandboxProfile }
         status phase health paused nextAction
         lastFailure { cause atUnix }
-        runtimeBlockerSummary runtimeBlockerSignature
+        runtimeBlockerSummary runtimeBlockerSignature bootRefusal
         attention { state summary }
         runtimeLaneObservationJson
         runtimePathRest { status runtimeId releaseAt releaseBasis }
@@ -302,7 +302,7 @@ let graphql_query =
         ownership { kind ownerAccountId }
         status phase keepaliveRunning
         attention { state summary }
-        preparationRequirements
+        preparationRequirements bootRefusal
         portrait {
           __typename
           ... on KeeperPortraitReady { equipment { face neck head hand base back } }

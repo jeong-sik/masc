@@ -68,10 +68,19 @@ let record_boot_meta_failure ~base_path ~name ~cause ~config_error ~error =
       recorded_at_unix = Time_compat.now ();
     }
   in
-  with_boot_meta_failures_lock (fun () ->
-      Hashtbl.replace boot_meta_failures
-        (boot_meta_failure_key ~base_path ~name)
-        failure)
+  let key = boot_meta_failure_key ~base_path ~name in
+  let previous =
+    with_boot_meta_failures_lock (fun () ->
+        let previous = Hashtbl.find_opt boot_meta_failures key in
+        Hashtbl.replace boot_meta_failures key failure;
+        previous)
+  in
+  (* A refused Keeper gets no registry entry, so no registry change tells the
+     open screens to read its row again. The sweep repeats a standing refusal
+     every beat; only a new text is told. *)
+  match previous with
+  | Some told when String.equal told.error error -> ()
+  | Some _ | None -> Keeper_row_broadcast.changed ~keeper_name:name
 
 let clear_boot_meta_failure ~base_path ~name =
   with_boot_meta_failures_lock (fun () ->
@@ -198,6 +207,19 @@ let awaits_operator_start config name =
   match autoboot_exclusion_reason config name with
   | Some (Declarative_autoboot_disabled | Autoboot_disabled) -> true
   | None | Some (Paused | Shutdown_admission_fence) -> false
+;;
+
+(* The failure is looked up before the autoboot rule, which reads the
+   Keeper's files. *)
+let boot_refusal config name =
+  let base_path = config.Workspace.base_path in
+  if Keeper_registry.is_registered ~base_path name
+  then None
+  else
+    Option.bind (boot_meta_failure_for ~base_path ~name) (fun (failure : boot_meta_failure) ->
+      if Option.is_none (autoboot_exclusion_reason config name)
+      then Some failure.error
+      else None)
 ;;
 
 let bootstrap_candidate_keeper_names config =

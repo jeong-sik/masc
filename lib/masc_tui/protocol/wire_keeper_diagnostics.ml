@@ -76,6 +76,7 @@ type keeper_diagnostics = {
   last_failure_at_unix : float option;
   runtime_blocker_summary : string option;
   runtime_blocker_signature : string option;
+  boot_refusal : string option;
   runtime_path_rest : runtime_path_rest option;
   lane_failures : lane_walk_failure list;
   operator_disposition : operator_disposition option;
@@ -92,6 +93,7 @@ let empty_keeper_diagnostics =
     last_failure_at_unix = None;
     runtime_blocker_summary = None;
     runtime_blocker_signature = None;
+    boot_refusal = None;
     runtime_path_rest = None;
     lane_failures = [];
     operator_disposition = None;
@@ -246,6 +248,7 @@ let extract_gql_keeper_diagnostics
         Option.bind row.runtime_blocker_summary gql_nonblank_opt;
       runtime_blocker_signature =
         Option.bind row.runtime_blocker_signature gql_nonblank_opt;
+      boot_refusal = Option.bind row.boot_refusal gql_nonblank_opt;
       runtime_path_rest;
       lane_failures = extract_lane_failures_from_obs obs_opt;
       operator_disposition =
@@ -262,6 +265,7 @@ let extract_gql_keeper_diagnostics
     || Option.is_some d.next_action
     || Option.is_some d.last_failure_cause
     || Option.is_some d.runtime_blocker_summary
+    || Option.is_some d.boot_refusal
     || Option.is_some d.runtime_path_rest
     || d.lane_failures <> []
     || Option.is_some d.operator_disposition

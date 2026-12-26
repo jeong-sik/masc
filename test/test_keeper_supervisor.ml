@@ -770,7 +770,9 @@ let test_declarative_boot_refuses_an_unbuilt_sandbox_image () =
   | None -> fail "expected the unresolved image boot failure to be recorded"
   | Some failure ->
     check string "typed cause" "sandbox_image_unresolved"
-      (KR.boot_meta_failure_cause_label failure.cause)
+      (KR.boot_meta_failure_cause_label failure.cause);
+    check (option string) "the roster says why" (Some failure.error)
+      (KR.boot_refusal config name)
 
 let test_reconcile_materializes_configured_keeper_without_meta () =
   with_config_dir @@ fun ~base_dir config_dir ->

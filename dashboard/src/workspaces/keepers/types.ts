@@ -268,6 +268,8 @@ export interface KeeperRosterItem {
   readonly attention: KeeperAttention
   readonly runtime_blocker_summary: string | null
   readonly runtime_blocker_signature?: string | null
+  /** Why the server refused to start the Keeper. Null for one that runs and for one that is off on purpose. */
+  readonly boot_refusal?: string | null
   readonly runtime_path_rest?: KeeperPathRest | null
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null

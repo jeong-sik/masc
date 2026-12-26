@@ -7,6 +7,7 @@ import { glyphOf, openFont } from './sfnt.ts'
 import type { Wanted } from './wanted.ts'
 
 const LISTED = 'https://fonts.google.com/download/list?family='
+const FILES = 'https://fonts.gstatic.com/'
 const PATIENCE = 120_000
 
 // The names that Google Fonts gives to the files of a family.
@@ -54,6 +55,7 @@ export function openFetcher(folder: FontFolder): Fetcher {
       // Of the files that draw one style, the variable one has all of its axes.
       const ref = styled.find(r => r.filename.includes('-VariableFont_')) ?? styled[0]
       if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
+      if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
       const fresh = await get(ref.url)
       await folder.add(family, style, fresh, licence)
       return fresh
@@ -80,7 +82,7 @@ export function openFetcher(folder: FontFolder): Fetcher {
         const [first] = await inTurn(family, all.filter((style, i) => all.findIndex(s => same(s, style)) === i))
         const font = openFont(first!)
         left = left.filter(letter => !glyphOf(font, letter))
-      } catch (problem) { missing.push({ family: family.family, why: reason(problem) }) }
+      } catch (problem) { const why = reason(problem); folder.miss(family, why); missing.push({ family: family.family, why }) }
     }
     return missing
   }

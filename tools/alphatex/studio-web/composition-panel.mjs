@@ -175,8 +175,11 @@ export function compositionPanel(host, actions) {
     if (!insert) actions.preview({ pitch, tick })
     else if (state.writable) actions.insert({ pitch, tick, ...(string ? { string } : {}) })
   }
-  const drawNeck = neck(panel.querySelector('.ms-fretboard'), (pitch, string) =>
-    play(pitch, ahead ? analysis.destination : analysis.at, writing, string))
+  const drawNeck = neck(panel.querySelector('.ms-fretboard'), (pitch, string) => {
+    if (!state) return
+    const at = state.playing ? state.tick : analysis.at
+    play(pitch, ahead ? analysis.destination : at, writing, string)
+  })
 
   function drawIdeas() {
     const { ideas, borrowed, current, next, destination } = analysis
@@ -339,5 +342,12 @@ export function compositionPanel(host, actions) {
     ui.scope.textContent = passage(state.range)
     draw()
   }
-  return { update, destroy() { state = null; compare(null); panel.remove() } }
+  function position(tick) {
+    if (!state?.playing || state.tick === tick) return
+    state = { ...state, tick }
+    if (!panel.open) return
+    const span = analysis?.current.sounding
+    if (!span || tick < span.startTick || tick >= span.endTick) draw()
+  }
+  return { update, position, destroy() { state = null; compare(null); panel.remove() } }
 }

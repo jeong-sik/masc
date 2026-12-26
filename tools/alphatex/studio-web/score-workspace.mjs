@@ -77,7 +77,7 @@ export function scoreWorkspace(ui, bridge, actions) {
       surface.position(tick, follow)
     }
     if (!follow || !current.playing || surface.dragging()) return
-    if (sounding && sounding.startTick <= tick && tick < sounding.endTick) return
+    if (sounding && sounding.startTick <= tick && tick < sounding.endTick) return compose.position(tick)
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }

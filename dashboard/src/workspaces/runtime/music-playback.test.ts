@@ -495,6 +495,48 @@ it('plays a constant dynamic and a diminuendo from the same selection, with undo
   })))
 })
 
+it('follows chord changes inside a bar and writes a fretted note at the live tick between changes', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 1920, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const sections = [{ startTick: 0, endTick: 1920, tonic: 'C', scale: 'major', chord: null }]
+  const sheet = { clock: null, endTick: 1920, sections, staves: [] }
+  const guitar = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [] }
+  const keys = { name: 'Keys', id: 'keys', channel: 1, program: 0, notes:
+    [[48, 52, 55], [50, 53, 57]].flatMap((chord, i) => chord.map(pitch => ({
+      id: 'key-' + pitch, tick: i * 960, pitch, velocity: 80, duration: 960,
+    }))) }
+  const { host, field, command, heard, moveTo } = await studio({ id: 'live', title: 'Study', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase', sheet }, midi), sheet, tracks: [], parts: [guitar, keys] }, 'Guitar')
+  field('scoreView').click()
+  field('scoreTools').querySelector<HTMLButtonElement>('[aria-label="8분음표"]')!.click()
+  host.querySelector<HTMLDetailsElement>('.ms-composition')!.open = true
+  const fret = (string: number, position: number) =>
+    host.querySelector<HTMLButtonElement>('[data-string="' + string + '"][data-fret="' + position + '"]')!
+  await vi.waitFor(() => expect(fret(2, 1).dataset.tone).toBe('chord'))
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toHaveLength(1))
+  moveTo(960)
+  expect(fret(2, 1).dataset.tone).toBe('scale')
+  expect(fret(2, 3).dataset.tone).toBe('chord')
+  moveTo(480)
+  expect(fret(2, 1).dataset.tone).toBe('chord')
+  moveTo(960)
+  field('stop').click()
+  expect(fret(2, 1).dataset.tone).toBe('chord')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toHaveLength(2))
+  moveTo(960)
+  moveTo(1200)
+  host.querySelector<HTMLButtonElement>('[data-compose=write]')!.click()
+  fret(1, 3).click()
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', parts: [expect.objectContaining({ id: guitar.id, notes: [
+      expect.objectContaining({ pitch: 67, tick: 1200, duration: 240 }),
+    ] }), keys],
+  })))
+})
+
 it('keeps the unfinished chord and label for the selected bars while the fretboard follows playback', async () => {
   const midi = midiSourceFromTracks([track(0, 'Guitar', 60)], { ppq: 480 })
   const sheet = { clock: null, endTick: 3840, sections: [], staves: [] }

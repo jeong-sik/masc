@@ -119,7 +119,24 @@ function analyze({ tracks, sections }, range, at) {
   const notes = tracks.filter(track => track.channel !== drumChannel).flatMap(track =>
     track.notes.filter(note => note.channel !== drumChannel && overlaps(range, note))).sort(byPitch)
   const classes = pitchClasses(notes)
-  const held = pitchClasses(notes.filter(note => note.tick <= at && at < note.tick + note.duration))
+  // A seek or a loop can move in either direction. Within this interval
+  // neither the held pitches nor the assigned harmony can change.
+  let startTick = range.startTick, endTick = range.endTick
+  const boundary = tick => {
+    if (tick <= at) startTick = Math.max(startTick, tick)
+    else endTick = Math.min(endTick, tick)
+  }
+  for (const section of sections) {
+    boundary(section.startTick)
+    boundary(section.endTick)
+  }
+  const held = new Set()
+  if (!selected?.chord) for (const note of notes) {
+    const end = note.tick + note.duration
+    boundary(note.tick)
+    boundary(end)
+    if (note.tick <= at && at < end) held.add(pc(note.pitch))
+  }
   const heard = chordIn(held)
   const chord = selected?.chord ? readChord(selected.chord) : heard ?? chordIn(classes)
   const source = selected?.chord ? 'given' : heard ? 'held' : chord ? 'collection' : 'none'
@@ -133,7 +150,7 @@ function analyze({ tracks, sections }, range, at) {
   }
   const mixed = selected ? selected.startTick > range.startTick || selected.endTick < range.endTick
     : sections.some(section => section.startTick < range.endTick && section.endTick > range.startTick)
-  return { selected, classes, scale, candidates, chord, source, tensions, mixed }
+  return { selected, classes, scale, candidates, chord, source, tensions, mixed, sounding: { startTick, endTick } }
 }
 
 export function hearingAt({ scale, chord, tensions }, pitch) {

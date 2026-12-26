@@ -427,8 +427,8 @@ export function mountStudio(host, bridge) {
     stopTake()
     player.stop()
     made = null
-    enter('idle')
     if (song && reset) updateTime(0, true)
+    enter('idle')
   }
   function bounds() {
     const a = Math.round(Number(ui.loopA.value) * song.ppq),

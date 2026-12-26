@@ -66,6 +66,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
       Lane_addon_binding_visibility.declaration_desired_visibility snapshot.declarations visiting d in
     m.Lane_addon_instance.configuration_visibility <- Lane_addon_binding_visibility.declaration_visibilities snapshot.declarations;
     let issues = ref snapshot.issues in
+    let cleanup_failed = ref [] in
     let add_issue ?id source_path message =
       issues :=
         { Lane_addon_config.source_path; id; kind = Reconciliation_notice; message } :: !issues in
@@ -459,7 +460,14 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                      | Some _ | None -> retire sw e))
            | [] ->
                let pending = unfinished_of d.id in
-               if pending <> [] then List.iter (retire_past sw) pending
+               if pending <> [] then (
+                 (* The first pass can read a failure that an earlier server
+                    left, and it tries that cleanup again. A failure that a
+                    later pass reads is one this process did not get past. *)
+                 if Option.is_some m.configuration_status
+                    && List.exists (fun (_, fields) -> Lane_addon_retained_binding.record_is_failed fields) pending
+                 then cleanup_failed := d.id :: !cleanup_failed;
+                 List.iter (retire_past sw) pending)
                else (
                  (* A missing image is reported by [attach_entry] as this
                     declaration's issue, and looked for again on the next beat,
@@ -500,11 +508,12 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
      | Some publish ->
          (match publish ~config exports with
           | Ok () -> () | Error message -> add_issue directory message));
-    let reading={directory;snapshot;Lane_addon_instance.issues=List.rev !issues;superseded} in
+    let reading={Lane_addon_instance.directory;snapshot;issues=List.rev !issues;superseded;cleanup_failed = !cleanup_failed} in
     let changed=configuration_event_packages m m.Lane_addon_instance.configuration_status reading in
     let load_changed=configuration_load_changed m.Lane_addon_instance.configuration_status reading in
     let notices_changed=configuration_notices_changed m.Lane_addon_instance.configuration_status reading in
     m.Lane_addon_instance.configuration_status <- Some reading;
+    Eio.Condition.broadcast m.Lane_addon_instance.installations_changed;
     Ok ((changed,load_changed,notices_changed),records.removal)) in
   (* The patchbay rack reads the declarations each time it is asked
      ([Patchbay_offered_jacks.load_addon_config]): which add-ons it offers,
@@ -620,6 +629,38 @@ let nudge_configuration ~config =
       match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
       | Some m -> m.Lane_addon_instance.configuration_nudge ()
       | None -> ())
+
+(* Whether a worker of this declaration is still on its way up. The pass that
+   follows a cleanup starts the new worker, so one that leaves or is gone counts
+   as well. A cleanup that failed may fail on every beat, so its declaration is
+   not waited for. *)
+let on_its_way m (reading : Lane_addon_instance.configuration_reading) (d : Lane_addon_config.declaration) =
+  let comes_up (e : Lane_addon_instance.entry) = match e.Lane_addon_instance.configuration with
+    | Some owner when String.equal owner.Lane_addon_retained_binding.id d.id ->
+        (match Lane_addon_instance.readiness e with
+         | Lane_addon_instance.Unready (Lane_addon_unready.Starting | Lane_addon_unready.Detaching)
+         | Lane_addon_instance.Gone -> true
+         | Lane_addon_instance.Ready _
+         | Lane_addon_instance.Unready (Lane_addon_unready.Failed _ | Lane_addon_unready.Stopping) -> false)
+    | Some _ | None -> false in
+  d.enabled
+  && (List.exists comes_up (Lane_addon_instance.entries m)
+      || (between_workers m reading d && not (List.mem d.id reading.Lane_addon_instance.cleanup_failed)))
+
+let await_declared_tool ~config ~name = Lane_addon_tool_call.with_tool_call_owner (fun () ->
+  let m = Lane_addon_instance.manager config in
+  Eio.Condition.loop_no_mutex m.Lane_addon_instance.installations_changed (fun () ->
+    match m.Lane_addon_instance.configuration_status with
+    | None -> None
+    | Some reading ->
+        (* A pass that could not read every declaration, or the retained
+           bindings, starts nothing. *)
+        let applied = reading.Lane_addon_instance.snapshot.complete && Option.is_some reading.Lane_addon_instance.superseded in
+        let declares (d : Lane_addon_config.declaration) = List.mem name d.package.exported_tools in
+        if applied
+           && List.exists (fun d -> declares d && on_its_way m reading d) reading.Lane_addon_instance.snapshot.declarations
+        then None
+        else Some ()))
 
 (* The binary that
    wrote a native cleanup descriptor settles it, so the next server finds a

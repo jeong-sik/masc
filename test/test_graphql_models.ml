@@ -1182,7 +1182,13 @@ sources = [{ source_id = "machine", kind = "msx_capture" }]
   check (list string) "the declaration loads" []
     (List.map (fun (issue : Lane_addon_config.issue) -> issue.message) snapshot.issues);
   (Lane_addon_instance.manager config).Lane_addon_instance.configuration_status
-  <- Some { Lane_addon_instance.directory; snapshot; issues = []; superseded = None }
+  <- Some
+       { Lane_addon_instance.directory
+       ; snapshot
+       ; issues = []
+       ; superseded = None
+       ; cleanup_failed = []
+       }
 ;;
 
 let test_an_add_on_says_what_its_job_does () =

@@ -8,7 +8,8 @@
     class. A surface post joined by its original turn is checked against the
     typed terminal surface-post effect, whose model reply is not a second posted
     body. A crashed turn leaves a truncated journal (no terminal event), which
-    is its own verdict. *)
+    is its own verdict, and so are the last results of a turn that a server
+    stop ended. *)
 
 type mismatch_kind =
   | Terminal_outcome
@@ -27,7 +28,8 @@ type mismatch_kind =
           question to Slack; that post is not compared. *)
   | Tool_rows
       (** A [Tool_result_ready] [execution_id] has no joined tool row, or a
-          joined tool row has no [Tool_result_ready]. *)
+          joined tool row has no [Tool_result_ready] and
+          {!Results_cut_by_stop} does not explain it. *)
   | Seq_gap
       (** Journal seqs are not contiguous [0..n-1]: a swallowed hook exception
           consumed a seq without writing a line. *)
@@ -38,6 +40,13 @@ type mismatch_kind =
 
 type verdict =
   | Match
+  | Results_cut_by_stop of string list
+      (** The registry says that a stop or a restart of the server ended the
+          turn, and the only difference is that the tool rows of these
+          executions have no [Tool_result_ready]. The turn accepts a result
+          and then queues its event; a stop writes the row of every accepted
+          result and drops the events that are still queued. The transcript
+          has every result. *)
   | Mismatch of mismatch_kind list
   | Journal_missing
       (** Fail-open append may never have created the file. *)
@@ -66,7 +75,7 @@ type verdict =
 [@@deriving show, eq]
 
 (** Bounded constructor name of a verdict, for metric labels:
-    ["match" | "mismatch" | "journal_missing" | "journal_unreadable" |
+    ["match" | "results_cut_by_stop" | "mismatch" | "journal_missing" | "journal_unreadable" |
     "journal_truncated" | "journal_corrupt" | "journal_unsupported_version" | "store_unreadable" |
     "liveness_unknown"]. {!show_verdict} embeds exception strings (paths,
     [Unix_error]s) and must stay out of metric labels — it belongs in the log
@@ -83,6 +92,10 @@ type operation_liveness =
   | Turn_settled
       (** Terminal row, or no registry row (and so no turn) for this id:
           nothing can append, the journal is audited. *)
+  | Turn_interrupted
+      (** Terminal row that says a stop or a restart of the server ended the
+          turn: the journal is audited, and {!Results_cut_by_stop} is
+          possible. *)
   | Registry_unanswered of string
       (** The registry could not answer (owner fenced, inventory stopping,
           store unavailable): reported as {!Liveness_unknown} and retried on
@@ -105,8 +118,11 @@ val is_surface_post_row :
     by the caller via {!Keeper_chat_store.transcript_of_messages} and the
     operation delivery key). Rows without join keys are dropped from
     consideration when {!is_surface_post_row} accepts them; every other row
-    passed in is treated as joined. *)
+    passed in is treated as joined. [interrupted] (default [false]) says that
+    a stop or a restart of the server ended the turn; without it the verdict
+    is never {!Results_cut_by_stop}. *)
 val compare :
+  ?interrupted:bool ->
   Keeper_chat_event_log.journaled_event list ->
   Keeper_chat_store.chat_message list ->
   verdict
@@ -129,11 +145,12 @@ val audit_operation :
     One {!Keeper_chat_store.load_all} per keeper per pass, shared across that
     keeper's journal files.
 
-    A file is read only when [liveness] answers {!Turn_settled} for it;
-    {!Turn_running} leaves it for a later pass without a verdict, and
-    {!Registry_unanswered} is reported as {!Liveness_unknown} without marking
-    the operation audited. Every other reported verdict adds the operation to
-    [audited], and an operation already in [audited] is not read again.
+    A file is read only when [liveness] answers {!Turn_settled} or
+    {!Turn_interrupted} for it; {!Turn_running} leaves it for a later pass
+    without a verdict, and {!Registry_unanswered} is reported as
+    {!Liveness_unknown} without marking the operation audited. Every other
+    reported verdict adds the operation to [audited], and an operation already
+    in [audited] is not read again.
     [lookback_sec] bounds file selection by mtime age, never a verdict: it
     keeps the first pass after a restart (when [audited] is empty) from
     re-reading every journal under retention. Journals whose filename stem is

@@ -19,11 +19,12 @@ let test name fn =
    ══════════════════════════════════════════════════════════════ *)
 
 let () = test "shutdown hooks run registered cleanup hooks" (fun () ->
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
   let called = ref false in
   Shutdown.register ~name:"run-all-test" ~priority:99 (fun () ->
     called := true);
-  Shutdown_hooks.run_all ();
+  Shutdown_hooks.run_all ~clock:(Eio.Stdenv.clock env)
+    ~cleanup_timeout_s:(fun () -> Shutdown.default_config.Shutdown.cleanup_timeout_s);
   assert !called)
 
 (* The purge follows the workspace the process adopted: a regular file under
@@ -58,7 +59,9 @@ let () = test "shutdown purges tmp files of the adopted workspace" (fun () ->
       rmdir_if_present base)
     (fun () ->
       Adopted_workspace.with_adopted (Some base) (fun () ->
-        Eio_main.run @@ fun _env -> Shutdown_hooks.run_all ());
+        Eio_main.run @@ fun env ->
+        Shutdown_hooks.run_all ~clock:(Eio.Stdenv.clock env)
+          ~cleanup_timeout_s:(fun () -> Shutdown.default_config.Shutdown.cleanup_timeout_s));
       assert (not (Sys.file_exists leftover));
       assert (Sys.file_exists kept)))
 

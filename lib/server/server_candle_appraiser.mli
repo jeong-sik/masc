@@ -2,6 +2,9 @@
     durable judgment intents and the common host Exact runner owns dispatch;
     this consumer retains full domain decoding and audit receipts. *)
 val available : config:Workspace.config -> unit -> (unit, string) result
+val await_decided : config:Workspace.config -> unit
+(** Returns once it is known whether an Add-on provides the tool. Until then
+    {!available} refuses only because this server has just started. *)
 val declaration_change_probe : config:Workspace.config -> unit -> (unit -> bool)
 (** Changes of a usable export's worker generation release scheduling rejection.
     Absence retains the last observed generation. *)

@@ -218,8 +218,8 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
     let hook_returned = ref false in
     let owner_stop_completed = ref false in
     (* Core can publish its terminal while its final checkpoint waits on this
-       real store lock. Cancel only the shutdown hook at that boundary, as the
-       server's cleanup timeout does; the Owner itself is still alive. *)
+       real store lock. Cancel only the shutdown hook at that boundary; the
+       Owner itself is still alive. *)
     Keeper_checkpoint_store.with_session_lock ~session_dir (fun _ ->
       Shutdown_hooks.register_keeper_shutdown (fun () ->
         stop ();
@@ -232,7 +232,8 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
             try
               Eio.Cancel.sub (fun context ->
                 Eio.Promise.resolve resolve_hook_context context;
-                Shutdown_hooks.run_all ();
+                Shutdown_hooks.run_all ~clock:env#clock
+                  ~cleanup_timeout_s:(fun () -> Exact_output_fixture.fixture_wait_seconds);
                 Eio.Fiber.check ());
               false
             with Eio.Cancel.Cancelled Eio.Time.Timeout -> true in
@@ -373,7 +374,8 @@ let test_hook_cancellation_waits_for_callback () =
             try
               Eio.Cancel.sub (fun context ->
                 Eio.Promise.resolve resolve_hook_context context;
-                Shutdown_hooks.run_all ();
+                Shutdown_hooks.run_all ~clock:env#clock
+                  ~cleanup_timeout_s:(fun () -> Exact_output_fixture.fixture_wait_seconds);
                 Eio.Fiber.check ());
               false
             with Eio.Cancel.Cancelled Eio.Time.Timeout -> true in

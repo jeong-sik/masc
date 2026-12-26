@@ -69,6 +69,8 @@ val lifecycle_of_fields :
 
 val record_is_detached : (string * Yojson.Safe.t) list -> bool
 
+val record_is_failed : (string * Yojson.Safe.t) list -> bool
+
 val retained_execution :
   (string * Yojson.Safe.t) list ->
   (Lane_addon_lifecycle.authority option * Lane_addon_lifecycle.resource option, string) result

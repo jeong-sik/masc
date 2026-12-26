@@ -222,6 +222,9 @@ type configuration_reading = {
   superseded : Lane_addon_superseded.count option;
       (** RFC-0497 section 4.1 over the bindings this reconciliation read;
           [None] when it could not read them. *)
+  cleanup_failed : string list;
+      (** The enabled declarations that have no worker because this process
+          could not clean up an earlier one. *)
 }
 type cleanup_publication = {
   fields : (string * Yojson.Safe.t) list;
@@ -260,6 +263,7 @@ type manager = { store : Lane_addon_store.t; base_path : string; artifact_store 
   fleet_operations : ((string * string), unit) Hashtbl.t;
   fleet_recipients : (((string * string) * string), unit) Hashtbl.t; mutable fleet_nudge : unit -> unit; mutable configuration_status : configuration_reading option;
   mutable configuration_nudge : unit -> unit;
+  installations_changed : Eio.Condition.t;
   mutable configuration_visibility : (string * Lane_addon_visibility.visibility) list;
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;
@@ -273,6 +277,7 @@ let installation_id (e : entry) = Lane_addon_tool_request_owner.installation_id 
   | Some owner -> Lane_addon_tool_request_owner.Configuration owner.Lane_addon_retained_binding.id
   | None -> Lane_addon_tool_request_owner.Manual e.instance_id)
 let notify_exports m e =
+  Eio.Condition.broadcast m.installations_changed;
   publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id Export_inventory_changed;
   notify_tool_change e.package;
   if e.package.exported_tools <> [] then
@@ -493,6 +498,7 @@ let manager config =
                      fleet_journals=Hashtbl.create 8;
                      fleet_operations=Hashtbl.create 8; fleet_recipients=Hashtbl.create 16; fleet_nudge=(fun () -> ());
                      configuration_status = None; configuration_nudge = (fun () -> ()); configuration_visibility=[];
+                     installations_changed = Eio.Condition.create ();
                      swept = []; sweep_retries = Hashtbl.create 2; sweep_warned = Hashtbl.create 2;
                      machine_announced = Hashtbl.create 2 } in
       Hashtbl.add managers root m; m

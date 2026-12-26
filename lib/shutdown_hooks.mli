@@ -29,8 +29,8 @@ val register_lane_addon_shutdown : (unit -> unit) -> unit
 
 val run_lane_addon_shutdown : unit -> unit
 (** Run the registered Lane Add-on native detach, or log that none is
-    registered. The HTTP server runs it alongside {!run_all}, each under the
-    same cleanup timeout, so shutdown takes no longer than before. *)
+    registered. The HTTP server runs it alongside {!run_all}, under the cleanup
+    timeout from the start of the phase. *)
 
 val register_hive_usage_send : (unit -> unit) -> unit
 (** Stash the last send of the Hive usage report for {!hive_usage_send}. Last
@@ -38,20 +38,21 @@ val register_hive_usage_send : (unit -> unit) -> unit
 
 val hive_usage_send : unit -> (unit -> unit) option
 (** The last send of the Hive usage report; [None] while usage reporting is
-    off. The HTTP server runs it alongside {!run_all} under the same cleanup
-    timeout. It is not a {!Shutdown.register} hook: those run after the Keeper
-    owners have stopped, by when the timeout may be over. *)
+    off. The HTTP server runs it alongside {!run_all} under the cleanup
+    timeout, from the start of the phase. It is not a {!Shutdown.register}
+    hook: those run only after the Keeper owners have stopped. *)
 
-val run_all : unit -> unit
+val run_all : clock:_ Eio.Time.clock -> cleanup_timeout_s:(unit -> float) -> unit
 (** Run the shutdown sequence in order:
 
     1. Stop the registered Keeper owners (if any)
-       under cancellation protection. The phase timeout cannot advance to
-       cancelling the server switch before their original terminal persistence
+       under cancellation protection and without a timeout. The server switch
+       cannot be cancelled before their original terminal persistence
        attempts finish. The process deadline remains the backstop for a stuck drain.
     2. Close every SSE client via [Sse.close_all_clients].
-    3. Clear [Client_registry_eio] session caches.
-    4. Best-effort purge of transient files under [<workspace>/.masc/tmp/]
+    3. Run the hooks registered with {!Shutdown.register}.
+    4. Clear [Client_registry_eio] session caches.
+    5. Best-effort purge of transient files under [<workspace>/.masc/tmp/]
        for the workspace the process adopted ({!Adopted_workspace}).
        Bounded by an inspect-budget (500 files) and a wall-time
        budget (250ms) so the synchronous Eio shutdown phase cannot
@@ -59,8 +60,11 @@ val run_all : unit -> unit
        logged and ignored; durable JSONL state and lock files
        outside [tmp/] are never touched.
 
+    [cleanup_timeout_s] is asked when the first step has ended and covers the
+    others. When it is over, the running step is cut, the ones after it are
+    left out and [Eio.Time.Timeout] is raised.
+
     Each step's elapsed time and (where applicable) the count of
-    affected resources are logged. The function never raises
-    except for [Eio.Cancel.Cancelled], which is re-raised with
+    affected resources are logged. [Eio.Cancel.Cancelled] is re-raised with
     its original backtrace so the parent fiber observes the
     cancel cleanly. *)

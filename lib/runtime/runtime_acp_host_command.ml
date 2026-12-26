@@ -271,10 +271,10 @@ let muse_observer_capability_ids =
    session/new carries; without it the session starts with none (muse acp
    1.4.25, live-verified). It also loads the workspace's own skills, rules and
    MCP servers ([.mcp.json]), which is the Keeper workspace's content: [read]
-   and [full] run in the Keeper's repository, [none] in a fresh empty
-   temporary directory (the host also walks up to an ancestor that has a VCS
-   marker, so a temporary directory under a repository would load that
-   ancestor's [.mcp.json]). The host's HOME is its own
+   and [full] run in the Keeper's repository, [none] in an empty directory.
+   The host also walks up to the nearest repository and loads that one's
+   [.mcp.json], so the empty directory lies below an empty repository
+   ({!Runtime_empty_repository}). The host's HOME is its own
    ({!Runtime_muse_home}), so the operator's muse settings ([mcpServers]) do
    not load; those [.mcp.json] files do. A server named [masc] there does
    not conflict with the

@@ -115,7 +115,7 @@ let remove_root runtime_root =
 
 let read ~host ~cli_path ~oauth_source =
   Runtime_cli_usage_command.in_temporary_folder
-    ~prefix:"masc-antigravity-usage-"
+    ~purpose:"antigravity-usage"
     ~remove:remove_root
     (read_in ~host ~cli_path ~oauth_source)
 ;;

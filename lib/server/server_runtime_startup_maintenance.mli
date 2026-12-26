@@ -119,25 +119,21 @@ val sweep_stale_current_tasks : base_path:string -> stale_current_task_sweep_rep
     consults recovery snapshots. *)
 
 type temp_orphan_sweep_report =
-  { removed_files : int
-  ; removed_dirs : int
+  { removed_dirs : int
   ; skipped_live : int
   ; failed : int
   }
 
 val sweep_stale_temp_orphans :
   ?temp_dir:string ->
-  ?min_age_seconds:float ->
   ?is_pid_alive:(int -> bool) ->
-  ?now:float ->
   unit ->
   temp_orphan_sweep_report
-(** Sweep orphaned MASC temp files/directories owned by the effective UID under
-    [temp_dir] (default {!Filename.get_temp_dir_name}). PID-tagged entries are
-    removed only when their creator PID is confirmed dead; the folder of an
-    Antigravity usage read names no PID and is removed only when its entire
-    tree is older than [min_age_seconds] (default 24h). Symlinks and unrelated
-    entries are never touched. *)
+(** Removes what MASC processes that are gone left in
+    {!Runtime_process_folder.private_dir_in} of [temp_dir] (default
+    {!Filename.get_temp_dir_name}): a folder that names its process and
+    belongs to the effective user. Links, other names and the rest of
+    [temp_dir] are not touched. *)
 
 val sweep_antigravity_folders : config_dir:string option -> base_path:string -> unit
 (** Removes what the Antigravity hosts of a server that was killed left in

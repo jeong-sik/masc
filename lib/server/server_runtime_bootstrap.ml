@@ -1532,7 +1532,7 @@ let bootstrap_theme_assets () =
    binary's prompts into a directory of its own, removed at exit, and
    reads the workspace's saved overrides on top. *)
 let bootstrap_prompt_registry_from_binary ~base_path =
-  let dir = Filename.temp_dir "masc-probe-prompts" "" in
+  let dir = Runtime_process_folder.create ~purpose:"probe-prompts" in
   at_exit (fun () ->
     try Fs_compat.remove_tree dir with
     | Sys_error msg | Invalid_argument msg ->

@@ -115,8 +115,8 @@ let read usage ~cli_path ~env ~cwd =
   usage.decode json |> Result.map_error (fun error -> Decode_failed error)
 ;;
 
-let in_temporary_folder ~prefix ~remove read =
-  match Filename.temp_dir prefix "" |> Unix.realpath with
+let in_temporary_folder ~purpose ~remove read =
+  match Runtime_process_folder.create ~purpose with
   | exception (Sys_error _ | Unix.Unix_error _) -> Error Working_folder_unavailable
   | folder ->
     let run () =

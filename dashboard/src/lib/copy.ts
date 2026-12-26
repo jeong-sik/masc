@@ -137,11 +137,11 @@ export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
 
 /** Keeper Detail L2 `<SegmentedControl>` labels under `작업공간` and `설정`. */
 export const KEEPER_SEGMENT_COPY = Object.freeze({
-  'work-sandbox': { ko: '작업 · 샌드박스', en: 'Work & Sandbox' },
+  'work-sandbox': { ko: '하는 일 · 실행 상태', en: 'Work & Status' },
   files: { ko: '파일', en: 'Files' },
   prompt: { ko: '받은 프롬프트', en: 'Received Prompts' },
-  config: { ko: '지시문 · 동작', en: 'Instructions & Behavior' },
-  connections: { ko: '외부 연결 · 시크릿', en: 'Connections & Secrets' },
+  config: { ko: '모델 · 지시문 · 샌드박스 · 예약', en: 'Model, Instructions, Sandbox & Schedules' },
+  connections: { ko: '메신저 · 서비스 · 시크릿', en: 'Messengers, Services & Secrets' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export const NAV_ACCESS_COPY = Object.freeze({

@@ -2113,7 +2113,6 @@ describe('Proposal A+ Shell components', () => {
       })
       const configBar = container.querySelector('[data-testid="keeper-l2-bar"][data-keeper-detail-l2="settings"]')
       expect(configBar).not.toBeNull()
-      expect(container.querySelector('[data-testid="keeper-l2-connections"]')?.textContent).toContain('외부 연결 · 시크릿')
 
       await act(async () => {
         fireEvent.click(container.querySelector('[data-testid="keeper-l2-connections"]')!)

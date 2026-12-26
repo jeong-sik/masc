@@ -13,7 +13,7 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
-import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
+import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, SETTING_FOR_ALL } from './keeper-config-copy'
 import { changedKeeperField, choiceFits, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
 import './keeper-config-sections.css'
 
@@ -230,6 +230,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
     const key = field.full_key
     const draft = drafts[key]
     const copy = keeperFieldCopy(field)
+    const forAll = SETTING_FOR_ALL[key]
     const target = `${id}-${key}`
     const showKey = showKeys && copy.label !== key
     const unrestricted = usesAllowList(field) && keeperValue(field, draft) === null
@@ -257,9 +258,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
           ${copy.description && html`
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
-          ${key === 'keeper.board_interests' && html`
-            <${SettingsLink} page="typesafeai" newTab />
-          `}
+          ${forAll && html`<${SettingsLink} page=${forAll.page} section=${forAll.section} newTab />`}
           ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
           ${reloadNotice && html`
             <span className="kp-pill" data-tone=${reloadNotice.tone} title=${reloadNotice.detail}>${reloadNotice.label}</span>

@@ -74,8 +74,8 @@ file:line, how to reproduce it, and what you think causes it.
 ### Edit one Keeper in the dashboard
 
 As an admin, open **Keepers**, choose an operator Keeper, and open **Settings**
-(**설정 → 지시문 · 동작**).
-Its three groups stand one under another on one page. Preview what the edits change
+(**설정 → 모델 · 지시문 · 샌드박스 · 예약**).
+The three groups of **지시문 · 동작** stand one under another on one page. Preview what the edits change
 (**바뀌는 것 보기**), then save them together (**저장**). They apply from the next turn.
 
 **Keyboard navigation**

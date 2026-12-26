@@ -60,15 +60,15 @@ describe('Keeper detail navigation', () => {
     expect(compact.getAttribute('aria-controls')).toBe(view.getByRole('tab', { selected: true }).getAttribute('aria-controls'))
 
     const l2Bar = view.getByTestId('keeper-l2-bar')
-    expect(within(l2Bar).getAllByRole('radio').map((option) => option.textContent)).toEqual(['지시문 · 동작', '외부 연결 · 시크릿'])
+    expect(within(l2Bar).getAllByRole('radio').map((option) => option.getAttribute('data-testid'))).toEqual(['keeper-l2-config', 'keeper-l2-connections'])
 
     fireEvent.change(compact, { target: { value: 'workspace' } })
     expect(select).toHaveBeenCalledWith('work-sandbox')
 
     view.rerender(html`<${RoutedTabs} activeTab="work-sandbox" onSelectTab=${select} panelId="detail" />`)
     expect(view.getByTestId('keeper-l2-work-sandbox').getAttribute('aria-checked')).toBe('true')
-    expect(within(view.getByTestId('keeper-l2-bar')).getAllByRole('radio').map((option) => option.textContent))
-      .toEqual(['작업 · 샌드박스', '파일', '받은 프롬프트'])
+    expect(within(view.getByTestId('keeper-l2-bar')).getAllByRole('radio').map((option) => option.getAttribute('data-testid')))
+      .toEqual(['keeper-l2-work-sandbox', 'keeper-l2-files', 'keeper-l2-prompt'])
   })
 
   it('updates labels reactively when switching UI language to English', () => {

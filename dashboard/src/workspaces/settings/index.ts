@@ -522,6 +522,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
     if (!res.ok) {
       setBusy(null)
+      // Somebody else's save was not read while this one ran.
+      void loadSchema('mount')
       if (res.error.kind === 'conflict_cas') {
         setCasConflict(res.error.message)
       } else {

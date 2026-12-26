@@ -1100,10 +1100,8 @@ let test_a_withdrawn_call_does_not_start () =
     check (list string) "whose result is marked delivered" [ "third" ] !delivered)
 ;;
 
-(* A client may give up without a word and close the connection that its call came
-   on. An answer written after that raises nothing, so the closed connection is all
-   that says that nobody reads it. A client can also give up, with a word or
-   without, when the call is over and its answer is still being printed. *)
+(* A reset and explicit cancellation end a call. Closing the request direction
+   still lets a queued caller receive its response. *)
 let test_a_call_whose_connection_closed_is_withdrawn () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -1158,7 +1156,7 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
         ~tool_specs:(fun () ->
           List.map
             (fun name -> `Assoc [ "name", `String name ])
-            [ "first"; "second"; "third"; "fourth"; "fifth"; "sixth" ])
+            [ "first"; "second"; "half"; "third"; "fourth"; "fifth"; "sixth" ])
         ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> Some Agent_core.Tool_contract.Serial)
         ~call_tool ()
     in
@@ -1169,7 +1167,7 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
       send ~sw
         (json_request id "tools/call" (`Assoc [ "name", `String name; "arguments", `Assoc [] ]))
     in
-    (* Calls on a connection of its own, and returns what closes that connection. *)
+    (* Closing with zero linger sends a reset rather than an orderly EOF. *)
     let call_and_leave id name =
       let left, leave = Eio.Promise.create () in
       let closed =
@@ -1177,7 +1175,14 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
           Eio.Switch.run (fun connection ->
             Eio.Fiber.first
               (fun () -> Eio.Promise.await left)
-              (fun () -> ignore (call ~sw:connection id name : response))))
+              (fun () ->
+                 let flow = connect ~sw:connection ~net:env#net endpoint in
+                 Eio_unix.Fd.use_exn "test reset on close" (Eio_unix.Net.fd flow) (fun fd ->
+                   Unix.setsockopt_optint fd Unix.SO_LINGER (Some 0));
+                 write_request ~protocol_version ~endpoint ~authorization flow
+                   (json_request id "tools/call"
+                      (`Assoc [ "name", `String name; "arguments", `Assoc [] ]));
+                 ignore (read_response (response_reader flow) : response))))
       in
       fun () ->
         Eio.Promise.resolve leave ();
@@ -1195,9 +1200,18 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
     let leave_second = call_and_leave 8 "second" in
     until_calls_left 2;
     leave_second ();
-    (* The first still runs, so nothing but the closed connection ends this one. *)
+    (* The first still runs, so only a reset can end the second reservation. *)
     until_calls_left 1;
+    let flow = connect ~sw ~net:env#net endpoint in
+    write_request ~protocol_version ~endpoint ~authorization flow
+      (json_request 13 "tools/call" (`Assoc [ "name", `String "half"; "arguments", `Assoc [] ]));
+    Eio.Flow.shutdown flow `Send;
+    until_calls_left 2;
     leave_first ();
+    let answered = read_response (response_reader flow) in
+    check int "a queued caller still receives its response after sending EOF" 200 answered.status;
+    check bool "the half-closed call returned a result" true
+      (member "result" (Yojson.Safe.from_string answered.body) <> `Null);
     check int "a call whose client stays" 200 (call ~sw 9 "third").status;
     let leave_fourth = call_and_leave 10 "fourth" in
     Eio.Semaphore.acquire ran;
@@ -1216,9 +1230,9 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
     check int "its answer is written all the same" 200 (Eio.Promise.await_exn fifth).status;
     check int "the last call" 200 (call ~sw 12 "sixth").status;
     Eio.Promise.await taken;
-    check (list string) "what started" [ "first"; "third"; "fourth"; "fifth"; "sixth" ]
+    check (list string) "what started" [ "first"; "half"; "third"; "fourth"; "fifth"; "sixth" ]
       (List.rev !started);
-    check (list string) "whose result is marked delivered" [ "third"; "sixth" ]
+    check (list string) "whose result is marked delivered" [ "half"; "third"; "sixth" ]
       (List.rev !delivered))
 ;;
 

@@ -673,6 +673,7 @@ let handle_message t ~client_left ~request ~tool_specs ~tool_execution_mode ~cal
           fun writer ->
           Fun.protect ~finally:boundary (fun () ->
             response writer;
+            Eio.Buf_write.flush writer;
             Option.iter (fun notify -> notify ()) after_response_sent)
         | exception exn -> boundary (); raise exn))
 ;;
@@ -816,29 +817,22 @@ let request_handler
       respond `Method_not_allowed "Method not allowed")
 ;;
 
-(* Returns once the client has left the connection. It is asked while a request is
-   answered, when a client sends nothing more. One that sends its next request
-   early still waits. One that closes only its sending half cannot be told from one
-   that left.
-   MCP 2025-11-25 tells a server not to take a broken connection for a cancellation,
-   and lets it resume the event stream that broke. This bridge answers with one JSON
-   body and resumes nothing, so no answer reaches a client that left. *)
-let connection_closed input () =
+(* Request EOF leaves the reply direction open. Only a transport failure
+   observed on this read ends the watch early. If the next request is already
+   buffered, leave it for Cohttp and let the response write report any failure. *)
+let connection_failed input () =
   match Eio.Buf_read.at_end_of_input input with
-  | true | (exception Eio.Io _) -> ()
-  | false -> Eio.Fiber.await_cancel ()
+  | exception Eio.Io _ -> ()
+  | _ -> Eio.Fiber.await_cancel ()
 ;;
 
-(* [Cohttp_eio.Server.run] serves a connection the same way, but does not show its
-   input to the handler, and the handler needs it. A client that gives up on a call
-   may say nothing and only close the connection. An answer written after that
-   raises nothing, so it would pass for received. *)
+(* [Cohttp_eio.Server.run] does not expose the input to the handler. *)
 let serve_connection handler flow client_addr =
   Eio.Switch.run
   @@ fun sw ->
   let input = Eio.Buf_read.of_flow ~max_size:max_int flow in
   let server =
-    Cohttp_eio.Server.make ~callback:(handler ~client_gone:(connection_closed input)) ()
+    Cohttp_eio.Server.make ~callback:(handler ~client_gone:(connection_failed input)) ()
   in
   try
     Eio.Buf_write.with_flow flow (fun output ->

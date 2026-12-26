@@ -1863,7 +1863,10 @@ let test_the_row_of_a_service_says_how_it_signs_in () =
   with_operator_bearer_provider
   @@ fun () ->
   let rows =
-    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper () with
+    match
+      Server_keeper_oauth.attached_tools_json ~base_path ~reads_keeper:(String.equal keeper)
+        ~keeper ()
+    with
     | `List rows -> rows
     | _ -> Alcotest.fail "the listing is not a list"
   in

@@ -1143,7 +1143,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     )
   })
 
-  function editShop() {
+  function editShop(binding: Partial<WebhookBindingInventory> = {}) {
     const saves: { revision: string; body: Record<string, unknown> }[] = []
     const refresh = vi.fn()
     const edit = async (change: WebhookEditorChange, revision: string) => {
@@ -1152,7 +1152,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     }
     const inventory = sampleInventory({ bindings: [
       sampleBinding({ id: 'shop', protocol: 'hmac_sha256_v1', port: 'order', timestampToleranceSeconds: null,
-        eventKey: ['/orderId', '/status'], deliverWhen: { '/status': 'paid' } }),
+        eventKey: ['/orderId', '/status'], deliverWhen: { '/status': 'paid' }, ...binding }),
       sampleBinding({ id: 'other', protocol: 'github_v1', port: 'review', timestampToleranceSeconds: null,
         deliverWhen: { '/count': { operator: 'lt', threshold: 3 } } }),
     ] })
@@ -1195,6 +1195,26 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       },
     } }])
     expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('칸과 조건을 추가해도 기존 사건 번호와 비교 값의 공백과 줄바꿈을 유지한다', async () => {
+    const path = '/status\r\n/label'
+    const fields = ['/order ', '/order\n/tenant', path]
+    const { form, saves, submit } = editShop({ eventKey: fields, deliverWhen: { [path]: 'paid\r\nold' } })
+    const value = form.getByLabelText<HTMLTextAreaElement>('JSON 문자열')
+    fireEvent.input(value, { target: { value: value.value.replace('old', 'new') } })
+    const key = form.getByLabelText<HTMLTextAreaElement>(/event_key/)
+    fireEvent.input(key, { target: { value: key.value + '\n/amount' } })
+    fireEvent.click(form.getByRole('button', { name: '조건 추가' }))
+    const second = within(form.getByRole('group', { name: '전달 조건 2' }))
+    fireEvent.input(second.getByLabelText('본문 경로'), { target: { value: '/amount' } })
+    fireEvent.change(second.getByLabelText('비교 방법'), { target: { value: 'gte' } })
+    fireEvent.input(second.getByLabelText('기준 정수'), { target: { value: '50000' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { fields: {
+      event_key: [...fields, '/amount'],
+      deliver_when: { [path]: 'paid\r\nnew', '/amount': { gte: 50000 } },
+    } } }])
   })
 
   it('새 수신 연결을 만들 때 숫자 모양의 문자열을 그대로 지정한다', async () => {

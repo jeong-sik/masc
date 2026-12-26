@@ -8,7 +8,7 @@ import { observerConnected, resetObserverStateForTests, startObserverStream, sto
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { StudyHost } from '../../shell/study-host'
-import { inboxPendingCount, resetShellStateForTests } from '../../shell/shell-state'
+import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyControl, studyInstallation } from './study-control'
 import type { LaneAddonInstanceRow } from './types'
@@ -38,7 +38,7 @@ describe('an operator in another workspace tab', () => {
   const resolvePath = '/api/v1/lane-addons/asks?declaration_id=study-a&ask_id=s01-ask'
   let resolved: unknown
   let sent: unknown[]
-  let record: () => Response
+  let record: () => Response | Promise<Response>
   let graded: boolean
   let changed: boolean
   let reads: number
@@ -222,6 +222,12 @@ describe('an operator in another workspace tab', () => {
     const round = within(await view.findByRole('dialog'))
     const text = round.getByRole<HTMLTextAreaElement>('textbox')
     text.focus()
+    const canLeave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(canLeave()).toBe(true)
+    fireEvent.input(text, { target: { value: '그' } })
+    expect(canLeave()).toBe(false)
+    fireEvent.input(text, { target: { value: '   ' } })
+    expect(canLeave()).toBe(true)
     fireEvent.input(text, { target: { value: '그' } })
     const send = round.getByRole<HTMLButtonElement>('button', { name: '제출하고 풀이 보기' })
     let finish!: (response: Response) => void
@@ -240,10 +246,35 @@ describe('an operator in another workspace tab', () => {
     open = [other]
     await act(async () => { await loadAddonAsks('manual') })
     expect(text.readOnly).toBe(true)
+    expect(canLeave()).toBe(true)
     expect(document.activeElement).toBe(text)
     expect(send.disabled).toBe(true)
     fireEvent.click(send)
     expect(sent).toEqual([])
+  })
+
+  it('acknowledges a recorded answer when the dialog was closed and another round is waiting', async () => {
+    const other = { ...quiz, declaration_id: 'b', title: '다음 퀴즈' }
+    open = [{ ...quiz, questions: [quiz.questions[1]] }, other]
+    let finish!: () => void
+    record = () => new Promise<Response>(resolve => {
+      finish = () => {
+        open = [other]
+        resolve(json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1 }))
+      }
+    })
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const dialog = within(await view.findByRole('dialog'))
+    fireEvent.input(dialog.getByRole('textbox'), { target: { value: '보낸 답' } })
+    fireEvent.click(dialog.getByRole('button', { name: '제출하고 풀이 보기' }))
+    fireEvent.click(dialog.getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await act(async () => { finish() })
+    await view.findByText(other.title)
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(shellToasts.peek()).toContainEqual(expect.objectContaining({ tone: 'success', message: '답을 기록했습니다.' }))
+    expect(sent).toHaveLength(1)
   })
 
   it('follows the new worker only when the same installation still owns the answered ask', async () => {

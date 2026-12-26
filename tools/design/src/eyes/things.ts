@@ -7,6 +7,7 @@ import { ratio } from './reading.ts'
 
 // WCAG 2.2: 2.5.8, the smallest thing to press, unless nothing else is near.
 const PRESS = 24
+const SAME = 2          // Spaces that differ by no more come of rounding.
 
 /** A circle as wide as the least size, around a small control, has to be free of the others. */
 function crowded(c: Control, all: readonly Control[]): boolean {
@@ -39,6 +40,8 @@ export function measureThings({ facts, figures }: Sight, note: Notes): void {
 
   for (const { at, marks, down, gaps } of facts.runs) {
     const usual = gaps.toSorted((a, b) => a - b)[gaps.length >> 1]!, i = gaps.reduce((far, gap, k) => (Math.abs(gap - usual) > Math.abs(gaps[far]! - usual) ? k : far), 0)
+    // Where hardly two spaces are alike there is no usual one, and the things were placed one by one.
+    if (gaps.filter(gap => Math.abs(gap - usual) <= SAME).length * 2 <= gaps.length) continue
     note('uneven', inParts(Math.abs(gaps[i]! - usual), HUNDREDTHS), `the space ${down ? 'below' : 'after'} ${marks[i]} is ${gaps[i]}px; between the others in ${at} it is ${usual}px`, at)
   }
 }

@@ -2,7 +2,7 @@ import type { KeyboardEvent, ReactElement, RefObject } from 'react'
 import { COLOR_THEMES, PICTURE_THEMES, THEMES, isPictureTheme, type ColorTheme, type ThemePreset } from '../lib/appearance-names'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
-import { focusNavigationControl, isUnmodifiedKeyDown } from '../lib/keyboard'
+import { focusNavigationControl, isUnmodifiedKeyDown, preventRepeatedEnter } from '../lib/keyboard'
 import { dashboardLook, updateUserPrefs, userPrefs } from '../lib/user-prefs'
 
 const ILLUSTRATED = ['dark', ...PICTURE_THEMES] as const
@@ -80,6 +80,7 @@ export function ThemeChoices({ selectedRef, onChoose }: ThemeChoicesProps): Reac
         className="up-theme-swatch"
         data-theme-option=${theme}
         aria-pressed=${selected}
+        onKeyDown=${preventRepeatedEnter}
         onClick=${() => {
           if (!selected) updateUserPrefs({ theme })
           onChoose?.()

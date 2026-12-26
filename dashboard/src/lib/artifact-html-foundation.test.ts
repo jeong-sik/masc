@@ -22,6 +22,14 @@ function parseTable(htmlSnippet: string): HTMLTableElement {
 }
 
 describe('readArtifactFoundationTheme', () => {
+  it('keeps the preset brightness when a preview only receives the preset', () => {
+    const target = document.documentElement
+    target.dataset.themePreset = 'ink'
+    expect(readArtifactFoundationTheme(target).colorScheme).toBe('light')
+    target.dataset.themePreset = 'cult'
+    expect(readArtifactFoundationTheme(target).colorScheme).toBe('dark')
+  })
+
   it('defaults to dark OKLCH tokens with zero network URLs and switches cleanly to light / paper-sepia', () => {
     const dark = readArtifactFoundationTheme(document.documentElement)
     expect(dark.colorScheme).toBe('dark')

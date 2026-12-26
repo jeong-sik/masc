@@ -3,6 +3,7 @@
  * color-styling detection, and `@layer masc-foundation` stylesheet synthesis.
  */
 
+import { THEMES, THEME_PRESETS } from './appearance-names'
 import { isInsideSynthesizedChart } from './artifact-html-dom'
 import { NEUTRAL_COLOR_CSS_KEYWORDS, getInlineStyleProp } from './artifact-svg-contrast'
 import FOUNDATION_TOKENS from './artifact-foundation/tokens.json'
@@ -38,9 +39,6 @@ const MASC_SURFACE_COLOR_TOKEN_SET = new Set(
       key !== '--font-mono',
   ),
 )
-
-const LIGHT_THEME_PRESETS = new Set(['light', 'paper-sepia'])
-
 
 const SYNTHESIZED_MASC_CLASSES = new Set([
   'masc-chart-wrap',
@@ -114,8 +112,8 @@ function detectColorScheme(
   if (attrTheme === 'dark') return 'dark'
 
   const attrPreset = root?.getAttribute('data-theme-preset')?.trim().toLowerCase() ?? ''
-  if (LIGHT_THEME_PRESETS.has(attrPreset)) return 'light'
-  if (attrPreset === 'dark' || attrPreset === 'midnight' || attrPreset === 'ash') return 'dark'
+  const preset = THEME_PRESETS.find(id => id === attrPreset)
+  if (preset !== undefined && preset !== 'system') return THEMES[preset].scheme
 
   const cs = computed?.getPropertyValue('color-scheme').trim().toLowerCase() ?? ''
   if (cs === 'light' || cs.startsWith('light ')) return 'light'

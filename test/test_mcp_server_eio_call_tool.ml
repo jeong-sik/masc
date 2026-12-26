@@ -1147,8 +1147,10 @@ let test_runtime_mcp_keeper_log_context_names_only_an_assigned_runtime () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   let keeper_name = "persons-keeper" in
+  let loaded_before = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () ->
+      Runtime_config_commit.For_testing.restore loaded_before;
       Masc.Keeper_registry.For_testing.unregister ~base_path keeper_name;
       cleanup_dir base_path)
     (fun () ->

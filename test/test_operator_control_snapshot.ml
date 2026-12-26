@@ -1150,7 +1150,7 @@ let test_a_keeper_without_a_runtime_keeps_its_row () =
     let config = Workspace.default_config dir in
     ignore (Workspace.init config ~agent_name:None);
     let meta = health_projection_meta ~total_turns:1 in
-    (* This suite loads a runtime only inside the cases that need one. *)
+    (* The cases of this suite that load a runtime come after this one. *)
     Alcotest.(check (option string)) "the Keeper has no runtime" None
       (Keeper_meta_contract.runtime_route_of_keeper_name meta.name);
     (match Keeper_meta_store.replace_snapshot config meta with

@@ -202,6 +202,54 @@ val note_timed_out :
     its own clock's reading so ages are measured against the same clock
     family the wait ran on, and tests inject it. *)
 
+(** {1 Asked again} *)
+
+val asked_again :
+  t ->
+  now:float ->
+  base_path:string ->
+  keeper_name:string ->
+  Keeper_tool_question.call ->
+  unit
+(** The call is about to be asked about once more. Every earlier question about
+    it that ended unanswered is withdrawn, so an answer to one of those finds
+    {!No_matching_ask} and only the answer to the new question counts. A store
+    that another process keeps hears of the new question by itself. *)
+
+(** {1 A store that another process keeps}
+
+    A Keeper that runs in a process of its own asks in that process, and the
+    server alone writes the journal and takes the late answers. *)
+
+type elsewhere =
+  { take :
+      Keeper_tool_question.call ->
+      (Keeper_tool_approval_registry.decision * Outside_text_writer.identity option) option
+  ; timed_out : Keeper_tool_question.ask -> unit
+        (** Returns once the question is kept. *)
+  }
+
+val hold_elsewhere : t -> elsewhere -> unit
+(** {!take_reviewed}, {!note_timed_out} and {!asked_again} of this store go
+    there from now on. *)
+
+val note :
+  t -> now:float -> base_path:string -> keeper_name:string -> Keeper_tool_question.ask -> unit
+(** {!note_timed_out} here, for a question asked in another process. *)
+
+val take_here :
+  t ->
+  now:float ->
+  base_path:string ->
+  keeper_name:string ->
+  Keeper_tool_question.call ->
+  (Keeper_tool_approval_registry.decision * Outside_text_writer.identity option) option
+(** {!take_reviewed} here, for a call made in another process. *)
+
+val withdraw_earlier_asks :
+  t -> now:float -> base_path:string -> keeper_name:string -> Keeper_tool_question.call -> unit
+(** {!asked_again} here, for a question asked in another process. *)
+
 (** What a late answer found. *)
 type remember_outcome =
   | Reviewer_unauthorized  (** This actor cannot settle the pending question. *)

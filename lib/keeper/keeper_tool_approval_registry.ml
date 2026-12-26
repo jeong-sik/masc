@@ -32,7 +32,7 @@ type key =
   ; key_tool_call_id : string
   }
 
-type pending =
+type pending = Keeper_tool_question.pending =
   { keeper_name : string
   ; tool_call_id : string
   ; approval_id : string
@@ -47,9 +47,35 @@ type pending =
 type waiter =
   { key : key
   ; entry : pending
+  ; ask : Keeper_tool_question.ask option
   ; resolve : outcome Eio.Promise.u
   ; check_reviewer : (Outside_text_writer.identity -> reviewer_status) option
   ; reviewed_by : Outside_text_writer.identity option ref
+  }
+
+type settlement =
+  | Settled
+  | Reviewer_unauthorized
+  | Review_pending
+  | Claim_lost
+  | Question_obsolete
+  | No_waiter
+
+type elsewhere =
+  { questions : unit -> pending list
+  ; settle :
+      reviewer:Outside_text_writer.identity option
+      -> tool_call_id:string
+      -> approval_id:string
+      -> decision
+      -> settlement
+  }
+
+(* The process of one Keeper that asks outside this one. *)
+type asker =
+  { asker_base_path : string
+  ; asker_keeper_name : string
+  ; elsewhere : elsewhere
   }
 
 type timing_out_entry =
@@ -65,6 +91,7 @@ type timing_out_entry =
 type t =
   { mutable waiters : waiter list
   ; mutable timing_out : timing_out_entry list
+  ; mutable askers : asker list
   ; mutex : Stdlib.Mutex.t
   ; mutable answered_total : int
   ; mutable timed_out_total : int
@@ -73,6 +100,7 @@ type t =
 let create () =
   { waiters = []
   ; timing_out = []
+  ; askers = []
   ; mutex = Stdlib.Mutex.create ()
   ; answered_total = 0
   ; timed_out_total = 0 }
@@ -86,6 +114,16 @@ let same_key (left : key) (right : key) =
   Option.equal String.equal left.key_base_path right.key_base_path
   && String.equal left.key_keeper_name right.key_keeper_name
   && String.equal left.key_tool_call_id right.key_tool_call_id
+
+let ask_elsewhere t ~base_path ~keeper_name elsewhere =
+  let asker = { asker_base_path = base_path; asker_keeper_name = keeper_name; elsewhere } in
+  Stdlib.Mutex.protect t.mutex (fun () -> t.askers <- t.askers @ [ asker ]);
+  fun () ->
+    Stdlib.Mutex.protect t.mutex (fun () ->
+      t.askers <- List.filter (fun current -> current != asker) t.askers)
+
+let askers t ~matches =
+  Stdlib.Mutex.protect t.mutex (fun () -> List.filter matches t.askers)
 
 let matches_base_path ~requested ~waiter =
   match requested, waiter with
@@ -108,7 +146,7 @@ let take_locked t matches =
       t.waiters;
   !taken
 
-let wait ~reviewed_by ?base_path ?check_reviewer ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
+let wait ~reviewed_by ?ask ?base_path ?check_reviewer ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
     ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
   let key =
     { key_base_path = base_path
@@ -116,7 +154,7 @@ let wait ~reviewed_by ?base_path ?check_reviewer ?(on_timed_out = Fun.id) ?timeo
     ; key_tool_call_id = tool_call_id
     }
   in
-  let entry =
+  let entry : pending =
     { keeper_name
     ; tool_call_id
     ; approval_id
@@ -132,7 +170,7 @@ let wait ~reviewed_by ?base_path ?check_reviewer ?(on_timed_out = Fun.id) ?timeo
   let displaced =
     Stdlib.Mutex.protect t.mutex (fun () ->
         let displaced = take_locked t (fun waiter -> same_key waiter.key key) in
-        t.waiters <- t.waiters @ [ { key; entry; resolve; check_reviewer; reviewed_by } ];
+        t.waiters <- t.waiters @ [ { key; entry; ask; resolve; check_reviewer; reviewed_by } ];
         displaced)
   in
   (* A second wait on the same id means the id is not naming one call. The
@@ -210,11 +248,11 @@ let wait ~reviewed_by ?base_path ?check_reviewer ?(on_timed_out = Fun.id) ?timeo
       Keeper_tool_approval_broadcast.waits_changed ~keeper_name);
     Printexc.raise_with_backtrace exn backtrace
 
-let await_reviewed ?base_path ?check_reviewer ?on_timed_out ?timeout_sec t ~clock ~on_registered
+let await_reviewed ?ask ?base_path ?check_reviewer ?on_timed_out ?timeout_sec t ~clock ~on_registered
     ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
   let reviewed_by = ref None in
   let outcome =
-    wait ~reviewed_by ?base_path ?check_reviewer ?on_timed_out ?timeout_sec t ~clock
+    wait ~reviewed_by ?ask ?base_path ?check_reviewer ?on_timed_out ?timeout_sec t ~clock
       ~on_registered ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because
   in
   outcome, !reviewed_by
@@ -224,15 +262,7 @@ let await ?base_path ?on_timed_out ?timeout_sec t ~clock ~on_registered
   wait ~reviewed_by:(ref None) ?base_path ?on_timed_out ?timeout_sec t ~clock
     ~on_registered ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because
 
-type settlement =
-  | Settled
-  | Reviewer_unauthorized
-  | Review_pending
-  | Claim_lost
-  | Question_obsolete
-  | No_waiter
-
-let settle_reviewed ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~approval_id decision =
+let settle_here ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~approval_id decision =
   let matches_key (key : key) =
     matches_base_path ~requested:base_path ~waiter:key.key_base_path
     && String.equal key.key_keeper_name keeper_name
@@ -306,6 +336,34 @@ let settle_reviewed ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~ap
     Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
     Settled
 
+let is_question ~tool_call_id ~approval_id (shown : pending) =
+  String.equal shown.tool_call_id tool_call_id && String.equal shown.approval_id approval_id
+
+let asker_of t ?base_path ~keeper_name ~tool_call_id ~approval_id () =
+  askers t ~matches:(fun asker ->
+    matches_base_path ~requested:base_path ~waiter:(Some asker.asker_base_path)
+    && String.equal asker.asker_keeper_name keeper_name)
+  |> List.find_opt (fun asker ->
+    List.exists (is_question ~tool_call_id ~approval_id) (asker.elsewhere.questions ()))
+
+(* The process that asked decides which answer wins its wait, so a prompt is
+   claimed after it. *)
+let settle_elsewhere t ?reviewer ~claim asker ~tool_call_id ~approval_id decision =
+  let settlement = asker.elsewhere.settle ~reviewer ~tool_call_id ~approval_id decision in
+  (match settlement with
+   | Settled ->
+     Stdlib.Mutex.protect t.mutex (fun () -> t.answered_total <- t.answered_total + 1);
+     ignore (claim () : bool)
+   | Question_obsolete -> ignore (claim () : bool)
+   | Reviewer_unauthorized | Review_pending | Claim_lost | No_waiter -> ());
+  settlement
+
+let settle_reviewed ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~approval_id decision =
+  match asker_of t ?base_path ~keeper_name ~tool_call_id ~approval_id () with
+  | Some asker -> settle_elsewhere t ?reviewer ~claim asker ~tool_call_id ~approval_id decision
+  | None ->
+    settle_here ?base_path ?reviewer ~claim t ~keeper_name ~tool_call_id ~approval_id decision
+
 let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decision =
   match settle_reviewed ?base_path ?reviewer ~claim:(fun () -> true)
           t ~keeper_name ~tool_call_id ~approval_id decision with
@@ -323,13 +381,40 @@ let is_pending t ~base_path ~keeper_name ~tool_call_id ~approval_id =
     List.exists (fun waiter ->
       same_key waiter.key key && String.equal waiter.entry.approval_id approval_id)
       t.waiters)
+  || Option.is_some (asker_of t ~base_path ~keeper_name ~tool_call_id ~approval_id ())
 
 let pending ?base_path t =
-  Stdlib.Mutex.protect t.mutex (fun () ->
-      t.waiters
-      |> List.filter (fun waiter ->
-             matches_base_path ~requested:base_path ~waiter:waiter.key.key_base_path)
-      |> List.map (fun waiter -> waiter.entry))
+  let here =
+    Stdlib.Mutex.protect t.mutex (fun () ->
+      List.filter
+        (fun waiter -> matches_base_path ~requested:base_path ~waiter:waiter.key.key_base_path)
+        t.waiters)
+    |> List.map (fun waiter -> waiter.entry)
+  in
+  match
+    askers t ~matches:(fun asker ->
+      matches_base_path ~requested:base_path ~waiter:(Some asker.asker_base_path))
+    |> List.concat_map (fun asker -> asker.elsewhere.questions ())
+  with
+  | [] -> here
+  | elsewhere ->
+    List.stable_sort
+      (fun (left : pending) (right : pending) -> Float.compare left.asked_at right.asked_at)
+      (here @ elsewhere)
+
+let questions t ~base_path ~keeper_name : Keeper_tool_question.t list =
+  Stdlib.Mutex.protect t.mutex (fun () -> t.waiters)
+  |> List.filter_map (fun waiter ->
+    if matches_base_path ~requested:(Some base_path) ~waiter:waiter.key.key_base_path
+       && String.equal waiter.key.key_keeper_name keeper_name
+    then
+      Option.map
+        (fun ask : Keeper_tool_question.t -> { pending = waiter.entry; ask })
+        waiter.ask
+    else None)
+
+let timed_out_elsewhere (t : t) =
+  Stdlib.Mutex.protect t.mutex (fun () -> t.timed_out_total <- t.timed_out_total + 1)
 
 type outcome_totals =
   { answered_total : int

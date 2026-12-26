@@ -59,6 +59,7 @@ type outcome =
           approve a call the operator never saw. *)
 
 val await_reviewed :
+  ?ask:Keeper_tool_question.ask ->
   ?base_path:string ->
   ?check_reviewer:(Outside_text_writer.identity -> reviewer_status) ->
   ?on_timed_out:(unit -> unit) ->
@@ -75,6 +76,8 @@ val await_reviewed :
   because:string ->
   outcome * Outside_text_writer.identity option
 (** Return the authenticated reviewer of the answer which won settlement.
+    [ask] is what a late answer to this question is matched with, for a process
+    that shows the question elsewhere ({!questions}).
     An unauthorized answer leaves a current question open. An obsolete
     question ends with [Invalidated] and no reviewer. *)
 
@@ -182,7 +185,7 @@ val settle :
     registry clock's reading at registration, before [on_registered] publishes
     the question. It can precede publication and the timeout's start, so a
     consumer derives observation age, not an absolute deadline, from it. *)
-type pending =
+type pending = Keeper_tool_question.pending =
   { keeper_name : string
   ; tool_call_id : string
   ; approval_id : string
@@ -201,6 +204,33 @@ val is_pending :
 
 val pending : ?base_path:string -> t -> pending list
 (** Every wait currently open (optionally scoped to [base_path]), oldest first. *)
+
+val questions : t -> base_path:string -> keeper_name:string -> Keeper_tool_question.t list
+(** The Keeper's open waits that were given an [ask], oldest first. *)
+
+(** {1 Questions of a Keeper in a process of its own}
+
+    The Keeper waits in its own process, and the server shows its questions and
+    takes the answers. *)
+
+type elsewhere =
+  { questions : unit -> pending list  (** What that process says is open. *)
+  ; settle :
+      reviewer:Outside_text_writer.identity option ->
+      tool_call_id:string ->
+      approval_id:string ->
+      decision ->
+      settlement
+        (** Waits for that process's {!settle_reviewed}. *)
+  }
+
+val ask_elsewhere : t -> base_path:string -> keeper_name:string -> elsewhere -> unit -> unit
+(** From now on {!pending} and {!is_pending} hold those questions too, and
+    {!settle_reviewed} of one goes there. Its [claim] runs after the answer has
+    won. Returns the removal. *)
+
+val timed_out_elsewhere : t -> unit
+(** Counts one of them in {!outcome_totals}. *)
 
 type outcome_totals =
   { answered_total : int

@@ -48,6 +48,15 @@ val shared : unit -> t
 val resolve : t -> keeper_name:string -> mode
 (** A keeper nobody has spoken about is [Auto]. *)
 
+val told : t -> keeper_name:string -> mode -> unit
+(** Another process holds the stances and says that this is the Keeper's. Nothing
+    is stored. *)
+
+val subscribe : t -> (unit -> unit) -> unit -> unit
+(** [subscribe t changed] calls [changed] after each write to the stances and
+    returns the removal. [changed] runs on the writer, under its lock, so it only
+    keeps that it was called. *)
+
 val overrides : t -> (string * mode) list
 (** Every keeper currently moved off [Auto], in the order they were set. *)
 

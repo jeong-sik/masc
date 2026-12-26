@@ -1046,6 +1046,33 @@ let test_unreadable_row_shapes_are_all_counted () =
       (Late.take second ~base_path:workspace ~keeper_name:keeper
         ~tool_name:"Edit" ~args () = Some Registry.Approve))
 
+let test_a_question_asked_again_replaces_the_old_one () =
+  with_journal (fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path:_ ->
+    let now = Unix.gettimeofday () in
+    let note store ~file ~approval_id =
+      Late.note_timed_out store ~now ~approval_id ~base_path:workspace ~keeper_name:keeper
+        ~tool_call_id:"call" ~tool_name:"Edit" ~args:(edit_input file) ()
+    in
+    let answer store approval_id =
+      Late.remember_late store ~now ~base_path:workspace ~keeper_name:keeper
+        ~tool_call_id:"call" ~approval_id ~actor:"operator" Registry.Approve ()
+    in
+    let first = make () in
+    note first ~file:"lib/a.ml" ~approval_id:"old";
+    note first ~file:"lib/b.ml" ~approval_id:"other";
+    Late.asked_again first ~now ~base_path:workspace ~keeper_name:keeper
+      { scope = None; slack_registration = None; tool_name = "Edit"
+      ; args = edit_input "lib/a.ml"
+      };
+    check bool "an answer to the old question finds none" true
+      (answer first "old" = Late.No_matching_ask);
+    let second = make () in
+    check bool "after a restart too" true (answer second "old" = Late.No_matching_ask);
+    check bool "a question about another call still takes its answer" true
+      (match answer second "other" with
+       | Late.Remembered _ -> true
+       | No_matching_ask | Reviewer_unauthorized | Review_pending -> false))
+
 let test_unavailable_journal_exits_through_explicit_restore () =
   with_journal (fun ~clock:_ ~journal ~make ~remove ~base_path:dir ->
     let approval_id = Random_id.uuid_v7 () in
@@ -1378,6 +1405,8 @@ let () =
             "a remembered answer survives a restart and settles the retry"
             `Quick
             test_a_remembered_answer_survives_a_restart_and_settles_the_retry
+        ; test_case "a question asked again replaces the old one" `Quick
+            test_a_question_asked_again_replaces_the_old_one
         ; test_case "a workspace cannot consume another workspace's answer"
             `Quick test_a_workspace_cannot_consume_another_workspaces_answer
         ; test_case "a consumed answer is never reoffered after a restart"

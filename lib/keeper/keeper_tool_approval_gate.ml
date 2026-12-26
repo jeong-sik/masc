@@ -265,9 +265,23 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
                | Registry.Approve -> Keeper_chat_events.Remembered_approve
                | Registry.Deny -> Keeper_chat_events.Remembered_deny) ), reviewer
         | Some _ | None -> (
+            let ask : Keeper_tool_question.ask =
+              { call =
+                  { scope
+                  ; slack_registration
+                  ; tool_name = request.tool_name
+                  ; args = request.input
+                  }
+              ; slack_owner_registration
+              ; tool_call_id
+              ; approval_id
+              }
+            in
+            Late.asked_again late_approvals ~now:(Eio.Time.now clock) ~base_path ~keeper_name
+              ask.call;
             let outcome, reviewer =
               while_open (fun () ->
-                Registry.await_reviewed ~base_path ?check_reviewer
+                Registry.await_reviewed ~ask ~base_path ?check_reviewer
                   ~on_timed_out:(fun () ->
                     (* Timing out blocks this call, not the turn: Agent Core turns
                        [Hooks.Timed_out] into a blocked tool result carrying

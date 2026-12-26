@@ -35,13 +35,32 @@ type state =
 
 type t =
   { state : state Atomic.t
+  ; subscribers : (unit -> unit) list Atomic.t
   ; writer : Cross_context_mutex.t
   }
 
 let create () =
   { state = Atomic.make { overrides = []; restore_error = None }
+  ; subscribers = Atomic.make []
   ; writer = Cross_context_mutex.create ()
   }
+;;
+
+let publish t state =
+  Atomic.set t.state state;
+  List.iter (fun changed -> changed ()) (Atomic.get t.subscribers)
+;;
+
+let rec update_subscribers t update =
+  let before = Atomic.get t.subscribers in
+  if not (Atomic.compare_and_set t.subscribers before (update before))
+  then update_subscribers t update
+;;
+
+let subscribe t changed =
+  let subscriber () = changed () in
+  update_subscribers t (fun before -> subscriber :: before);
+  fun () -> update_subscribers t (List.filter (fun current -> current != subscriber))
 ;;
 
 (* Created at load, so a stance set over HTTP and a gate consulting it cannot
@@ -53,6 +72,10 @@ let resolve t ~keeper_name =
   match List.assoc_opt keeper_name (Atomic.get t.state).overrides with
   | Some mode -> mode
   | None -> Auto
+;;
+
+let told t ~keeper_name mode =
+  publish t { overrides = [ keeper_name, mode ]; restore_error = None }
 ;;
 
 let overrides t = (Atomic.get t.state).overrides
@@ -216,7 +239,7 @@ let store_mode t ~base_path ~actor ~keeper_name rows mode =
      | Error detail ->
        Error (Printf.sprintf "tool approval mode store write failed: %s" detail)
      | Ok () ->
-       Atomic.set t.state (state_of_rows rows);
+       publish t (state_of_rows rows);
        Ok changed_at)
 ;;
 
@@ -288,7 +311,7 @@ let set t ~base_path ~actor ~keeper_name mode =
                   keeper_name )
             | Yolo -> current.overrides, detail
           in
-          Atomic.set t.state { overrides; restore_error = Some detail };
+          publish t { overrides; restore_error = Some detail };
           Error returned_error
         | Ok rows -> store_mode t ~base_path ~actor ~keeper_name rows mode)
   in
@@ -329,11 +352,11 @@ let bind ~base_path t =
   Cross_context_mutex.with_durable_lock t.writer (fun () ->
       match keeper_overrides ~base_path with
       | Ok rows ->
-        Atomic.set t.state (state_of_rows rows);
+        publish t (state_of_rows rows);
         Ok ()
       | Error detail ->
-        Atomic.set
-          t.state
+        publish
+          t
           { (Atomic.get t.state) with restore_error = Some detail };
         Error detail)
 ;;

@@ -169,7 +169,11 @@ async function openInbox(waiting: number) {
   const rows = () => [...view.container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
   await waitFor(() => expect(rows()).toHaveLength(waiting))
   const row = (title: string) => rows().find((candidate) => candidate.textContent?.includes(title))
-  const button = () => view.getByRole<HTMLButtonElement>('button', { name: '최종 완료 확정' })
+  const button = () => {
+    const control = view.getByRole('button', { name: '최종 완료 확정' })
+    if (!(control instanceof HTMLButtonElement)) throw new Error('Expected the confirmation button')
+    return control
+  }
   const press = (after = SETTLED) => {
     clock.pass(after)
     fireEvent.click(button())
@@ -215,6 +219,7 @@ describe('confirming a proven Goal', () => {
     await press()
     const confirmedBy = await view.findByTestId('goal-confirmed-by')
     expect(confirmedBy.textContent).toContain('operator-kim')
+    expect(shellToasts.value.map(toast => toast.tone)).toEqual(['success'])
     expect(view.queryByRole('region', { name: '목표 최종 완료 확인' })).toBeNull()
     expect(confirmations).toEqual([{
       input: { goalId: nodeId('g'), criterionRevision: revision, requestId: 'vr-g', verificationRunId: 'vrun-g' },
@@ -229,6 +234,7 @@ describe('confirming a proven Goal', () => {
     const { section, button, press } = await openGoalsTab('g')
     await press()
     expect((await within(section()).findByRole('alert')).textContent).toContain('the Goal has another proof now')
+    expect(shellToasts.value.map(toast => toast.tone)).toEqual(['error'])
     expect(section().textContent).toContain('Rows of g counted')
     expect(button()).toMatchObject({ disabled: false })
   })

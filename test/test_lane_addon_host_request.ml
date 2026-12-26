@@ -85,10 +85,22 @@ let test_question_requests_are_strict () =
   (match Host.listing_of_json (listing [ `Assoc [ "kind", `String "ask"; "request_id", `String "a"; "questions", `List [ question ] ]
                                        ; `Assoc [ "kind", `String "withdraw_ask"; "request_id", `String "w"; "ask_id", `String "a"
                                                 ; "reason", `String "done" ] ]) with
-   | Ok [ Host.Ask { questions = [ _ ]; context = None; _ }; Host.Withdraw_ask { ask_id = "a"; _ } ] -> ()
+   | Ok [ Host.Ask { questions = [ _ ]; context = None; keeper = None; _ }; Host.Withdraw_ask { ask_id = "a"; _ } ] -> ()
    | Ok _ | Error _ -> fail "an ask and a withdrawal must decode");
+  let asked_for keeper = `Assoc [ "kind", `String "ask"; "request_id", `String "a"; "questions", `List [ question ]
+                                ; "keeper", keeper ] in
+  (match Host.listing_of_json (listing [ asked_for (`String "alpha") ]) with
+   | Ok [ Host.Ask { keeper = Some keeper; _ } ] ->
+     check string "the Keeper" "alpha" (Keeper_id.Keeper_name.to_string keeper)
+   | Ok _ | Error _ -> fail "an ask for a Keeper must decode");
+  (match Host.listing_of_json (listing [ asked_for `Null ]) with
+   | Ok [ Host.Ask { keeper = None; _ } ] -> ()
+   | Ok _ | Error _ -> fail "an ask for null is an ask for nobody");
   List.iter (fun (label, item) -> check bool label true (Result.is_error (Host.listing_of_json (listing [ item ]))))
     [ "an ask without questions", `Assoc [ "kind", `String "ask"; "request_id", `String "a"; "questions", `List [] ]
+    ; "an ask for a name no Keeper can have", asked_for (`String "../alpha")
+    ; "an ask for a blank name", asked_for (`String "")
+    ; "an ask for a number", asked_for (`Int 3)
     ; "an ask with a repeated context", `Assoc [ "kind", `String "ask"; "request_id", `String "a"; "questions", `List [ question ]
                                                ; "context", `String "one"; "context", `String "two" ]
     ; "a withdrawal with a repeated reason", `Assoc [ "kind", `String "withdraw_ask"; "request_id", `String "w"; "ask_id", `String "a"
@@ -112,15 +124,17 @@ let test_question_request_identity_roundtrips () =
     "free_text", `Assoc ["kind", `String "allowed"; "hint", `Null]] in
   let ask = `Assoc ["kind", `String "ask"; "request_id", `String "ask-rich";
     "questions", `List [question; second]; "context", `String "Operator context\nwith details"] in
+  let asked_for = `Assoc ["kind", `String "ask"; "request_id", `String "ask-for-alpha";
+    "questions", `List [second]; "context", `Null; "keeper", `String "alpha"] in
   let withdraw = `Assoc ["kind", `String "withdraw_ask"; "request_id", `String "withdraw-rich";
     "ask_id", `String "ask-rich"; "reason", `String "Superseded\nby new evidence"] in
-  match Host.listing_of_json (`Assoc ["requests", `List [ask; withdraw]]) with
+  match Host.listing_of_json (`Assoc ["requests", `List [ask; asked_for; withdraw]]) with
   | Error detail -> fail detail
   | Ok requests ->
-      check (list string) "every upper request keeps its exact id" ["ask-rich"; "withdraw-rich"]
+      check (list string) "every upper request keeps its exact id" ["ask-rich"; "ask-for-alpha"; "withdraw-rich"]
         (List.map Host.request_id requests);
-      check bool "canonical questions, context, target and reason survive retention" true
-        (List.map Host.to_json requests = [ask; withdraw]);
+      check bool "canonical questions, context, Keeper, target and reason survive retention" true
+        (List.map Host.to_json requests = [ask; asked_for; withdraw]);
       check bool "canonical requests decode back to the same values" true
         (Host.listing_of_json (`Assoc ["requests", `List (List.map Host.to_json requests)]) = Ok requests)
 

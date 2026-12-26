@@ -889,6 +889,13 @@ let decode_asks_query = function
   | ["include_resolved", "true"] -> Ok true
   | _ -> Error "asks accepts include_resolved=true|false once or no parameters"
 
+let asked_for_json : Lane_addon_asks.asked_for option -> Yojson.Safe.t = function
+  | None -> `Null
+  | Some { keeper; called } ->
+    `Assoc
+      ([ "name", `String (Keeper_id.Keeper_name.to_string keeper); "called", `Bool called ]
+       @ (if called then [] else [ "detail", `String Lane_addon_asks.not_called ]))
+
 let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask), resolution)) =
   `Assoc
     [ "declaration_id", `String declaration_id
@@ -896,6 +903,7 @@ let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask),
     ; "ask_id", `String ask_id
     ; "asked_at", `Float ask.asked_at
     ; "context", (match ask.context with None -> `Null | Some text -> `String text)
+    ; "keeper", asked_for_json ask.asked_for
     ; "questions", `List (List.map Keeper_ask_operator_projection.ask_question_json ask.questions)
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
 
@@ -959,23 +967,38 @@ let ask_answer_failure_response ~ask_id (failure : Lane_addon_asks.answer_failur
                              `String (Keeper_ask.invalid_answer_to_string reason)) invalid) ]
   | Store_failed _ -> `Internal_server_error, error_json detail
 
-let ask_answer_recorded_json ~declaration_id ~ask_id ~answer_count =
-  `Assoc [ "recorded", `Bool true; "declaration_id", `String declaration_id
-         ; "ask_id", `String ask_id; "answer_count", `Int answer_count ]
+let told_json = function
+  | None -> `Null
+  | Some (keeper, told) ->
+    `Assoc
+      (("keeper", `String (Keeper_id.Keeper_name.to_string keeper))
+       :: (match told with
+           | Ok () -> [ "delivered", `Bool true ]
+           | Error detail -> [ "delivered", `Bool false; "detail", `String detail ]))
 
-let handle_ask_answer ~actor state request reqd =
+let ask_answer_recorded_json ~declaration_id ~ask_id ~answer_count ~told =
+  `Assoc [ "recorded", `Bool true; "declaration_id", `String declaration_id
+         ; "ask_id", `String ask_id; "answer_count", `Int answer_count; "told", told_json told ]
+
+let handle_ask_answer ~principal ~pat_binding state request reqd =
+  let caller = Server_auth_context.keeper_caller () in
   Http.Request.read_body_async reqd (fun body ->
     match decode_ask_answer body with
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok (declaration_id, ask_id, submissions, session_id) ->
       let responder =
         { Keeper_ask.surface = Surface_ref.Dashboard { session_id }
-        ; actor_id = Some actor; display_name = None } in
-      match Lane_addon_host_cycle.answer_installation_question ~config:(Mcp_server.workspace_config state)
-              ~declaration_id ~ask_id ~submissions ~responder with
-      | Ok answers ->
+        ; actor_id = Some (Auth_gate.actor_of_principal principal); display_name = None } in
+      (* Protected: the Keeper is told also when the person leaves the page at
+         once. A recorded answer takes no second one, so nothing else would. *)
+      match Eio.Cancel.protect (fun () ->
+          let* ask, answers =
+            Lane_addon_host_cycle.answer_installation_question ~config:(Mcp_server.workspace_config state)
+              ~declaration_id ~ask_id ~submissions ~responder in
+          Ok (answers, Server_lane_addon_ask_keeper.tell ~state ~caller ~principal ~pat_binding ask answers)) with
+      | Ok (answers, told) ->
         respond_json_value_with_cors request reqd
-          (ask_answer_recorded_json ~declaration_id ~ask_id ~answer_count:(List.length answers))
+          (ask_answer_recorded_json ~declaration_id ~ask_id ~answer_count:(List.length answers) ~told)
       | Error failure ->
         let status, json = ask_answer_failure_response ~ask_id failure in
         respond_json_value_with_cors ~status request reqd json)
@@ -1092,9 +1115,9 @@ let add_routes ~sw ~clock router =
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_screen_path get_live_screen
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) live_sound_path get_live_sound
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/asks" handle_asks
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
-       (fun state actor request reqd ->
-         handle_ask_answer ~actor state request reqd)
+  |> Server_route.post (Server_route.Tool_principal { tool_name = "lane_addon_ask_answer_route" }) "/api/v1/lane-addons/ask-answer"
+       (fun state principal pat_binding request reqd ->
+         handle_ask_answer ~principal ~pat_binding state request reqd)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_act" }) "/api/v1/lane-addons/actions" (post ~operation:Lane_addon_operation.Act)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/attach" (post ~operation:Lane_addon_operation.Attach)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_observe" }) "/api/v1/lane-addons/observe" (post ~operation:Lane_addon_operation.Observe)

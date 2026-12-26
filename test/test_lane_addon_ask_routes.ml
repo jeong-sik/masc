@@ -69,8 +69,10 @@ let questions =
                                  ; `Assoc [ "choice_id", `String "b"; "label", `String "Plans"; "description", `Null ] ]
               ; "mode", `String "single"; "free_text", `Assoc [ "kind", `String "choices_only" ] ] ]))
 
-let ask id = require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title:"Operator quiz" ~questions
-                        ~context:"From the ledger" ~asked_at:1.0 ())
+let ask ?asked_for id = require (Asks.ask ~ask_id:id ~declaration_id:"quiz" ~title:"Operator quiz" ~questions
+                                   ~context:"From the ledger" ?asked_for ~asked_at:1.0 ())
+
+let keeper ~called name = { Asks.keeper = require (Keeper_id.Keeper_name.of_string name); called }
 
 let answer_body ?(declaration_id = "quiz") ?(extra = []) ~ask_id choice =
   `Assoc ([ "declaration_id", `String declaration_id; "ask_id", `String ask_id
@@ -79,9 +81,24 @@ let answer_body ?(declaration_id = "quiz") ?(extra = []) ~ask_id choice =
                                                            ; "choice_ids", `List [ `String choice ] ] ] ] ]
           @ extra)
 
+(* The real chat queue of each Keeper, from which no turn takes anything. *)
+let start_keepers ~sw ~clock ~state names =
+  let config = Masc.Mcp_server.workspace_config state in
+  ignore (Masc.Workspace.init config ~agent_name:None : string);
+  List.iter (fun name ->
+      Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name; "trace_id", `String (name ^ "-trace") ])
+      |> require |> Masc.Keeper_meta_store.replace_snapshot config |> require) names;
+  let runner = Server_keeper_chat_operation_runner.operation_runner ~state ~clock
+      ~turn_reactions:(Server_slack_turn_reactions.start ~sw ~clock) in
+  match Masc.Keeper_owner_registry.install_from_store ~sw
+          ~operation_runner:(Some { runner with ready = (fun ~keeper_name:_ -> false) }) config with
+  | Ok (_ : int) -> ()
+  | Error error -> fail (Masc.Keeper_owner_registry.install_error_to_string error)
+
 (* One workspace with Multi_account RBAC, an operator session, a worker PAT,
-   and the installation's store holding [ids] as open questions. *)
-let with_routes ids f =
+   the installation's store holding [ids] as open questions, and [keepers] as
+   Operator Keepers with a chat queue. *)
+let with_routes ?(keepers = []) ids f =
   let base_path = Filename.temp_file "lane-ask-routes-" "" in
   Sys.remove base_path; Unix.mkdir base_path 0o700;
   let base_path = Unix.realpath base_path in
@@ -89,7 +106,7 @@ let with_routes ids f =
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
-        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+        Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:keepers (fun fx ->
           let state = Masc.Mcp_server.For_testing.create_state ~base_path in
           Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
           Eio.Switch.run (fun sw ->
@@ -101,6 +118,7 @@ let with_routes ids f =
                 ~root:(Filename.concat (Masc.Workspace.masc_dir config) "lane-addons") in
             List.iter (fun id -> check bool ("asked " ^ id) true (Asks.record store (ask id) = Ok Asks.Recorded)) ids;
             let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
+            if keepers <> [] then start_keepers ~sw ~clock ~state keepers;
             let operator_get = Masc_test_rbac_fixture.admin_headers fx in
             let operator_post =
               Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
@@ -160,6 +178,8 @@ let test_the_operator_answers_once () =
     let status, body = post (answer_body ~extra:[ "session_id", `String "tui-1" ] ~ask_id:"quiz-1" "a") in
     check int "recorded" 200 status;
     check int "one answer" 1 (member "answer_count" body |> Yojson.Safe.Util.to_int);
+    check bool "asked for nobody in particular, so nobody is told" true
+      (List.assoc_opt "told" (Yojson.Safe.Util.to_assoc body) = Some `Null);
     let status, body = post (answer_body ~ask_id:"quiz-1" "b") in
     check int "a second answer" 409 status;
     check string "says it was answered" "answered" (text "state" body);
@@ -180,6 +200,56 @@ let test_a_withdrawn_question_refuses_its_answer () =
     check int "refused" 409 status;
     check string "says it was withdrawn" "withdrawn" (text "state" body);
     check (list string) "the open one stays listed" [ "quiz-2" ] (row_ids (snd (call "/api/v1/lane-addons/asks"))))
+
+let queued ~config keeper_name =
+  match Masc.Keeper_owner_registry.list_queued_operations ~base_path:config.Masc.Workspace.base_path
+          ~keeper_name ~after_sequence:None ~limit:10 with
+  | Ok operations -> operations
+  | Error error -> fail (Masc.Keeper_owner_registry.command_error_to_string error)
+
+(* What a turn may do without asking depends on whose words it begins with. *)
+let test_the_answer_reaches_the_keeper_as_the_persons_message () =
+  with_routes ~keepers:[ "alpha" ] [] (fun ~config ~store ~fx ~call ~worker:_ ->
+    let asked_for = keeper ~called:true "alpha" in
+    List.iter (fun id -> check bool ("asked " ^ id) true (Asks.record store (ask ~asked_for id) = Ok Asks.Recorded))
+      [ "quiz-1"; "quiz-2" ];
+    check (list string) "the list names the Keeper before the answer" [ "alpha"; "alpha" ]
+      (rows (snd (call "/api/v1/lane-addons/asks")) |> List.map (fun row -> text "name" (member "keeper" row)));
+    let post ~ask_id = call ~body:(answer_body ~ask_id "a") "/api/v1/lane-addons/ask-answer" in
+    let status, body = post ~ask_id:"quiz-1" in
+    check int "recorded" 200 status;
+    check bool "and told" true
+      (Yojson.Safe.equal (member "told" body) (`Assoc [ "keeper", `String "alpha"; "delivered", `Bool true ]));
+    (match queued ~config "alpha" with
+     | [ { Keeper_chat_operation.source; input = Some input; _ } ] ->
+         let source = require (Masc.Keeper_chat_operation_payload.source_of_json source) in
+         check bool "from the person who answered" true
+           (Option.equal Authz_types.User_id.equal (Masc.Keeper_chat_operation_payload.dashboard_writer source)
+              (Some fx.Masc_test_rbac_fixture.admin_user_id));
+         let input = require (Masc.Keeper_chat_operation_payload.input_of_json input) in
+         check bool "with what they chose" true (String_util.contains_substring input.message "Facts")
+     | [] | _ :: _ -> fail "one message must wait for the Keeper");
+    check int "a second answer is refused" 409 (fst (post ~ask_id:"quiz-1"));
+    check bool "withdrawn" true
+      (Asks.withdraw store ~declaration_id:"quiz" ~ask_id:"quiz-2" ~reason:"no longer needed" ~now:2.0 = Ok Asks.Withdrawn);
+    check int "so is an answer to a withdrawn question" 409 (fst (post ~ask_id:"quiz-2"));
+    check int "neither sends a message" 1 (List.length (queued ~config "alpha")))
+
+let test_an_answer_that_cannot_reach_the_keeper_is_kept () =
+  with_routes ~keepers:[ "alpha" ] [] (fun ~config ~store ~fx ~call ~worker:_ ->
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.Masc_test_rbac_fixture.worker_user_id
+      ~keeper_id:"workers-own" ~engine_name:"workers-keeper";
+    List.iter (fun (id, asked_for) ->
+        check bool ("asked " ^ id) true (Asks.record store (ask ~asked_for id) = Ok Asks.Recorded);
+        let status, body = call ~body:(answer_body ~ask_id:id "a") "/api/v1/lane-addons/ask-answer" in
+        check int (id ^ ": recorded") 200 status;
+        check bool (id ^ ": not delivered") true (member "delivered" (member "told" body) = `Bool false);
+        check bool (id ^ ": with the reason") false (String.equal "" (text "detail" (member "told" body))))
+      [ "a-keeper-that-did-not-call", keeper ~called:false "alpha"
+      ; "a-keeper-that-is-gone", keeper ~called:true "beta"
+      ; "another-persons-keeper", keeper ~called:true "workers-keeper" ];
+    check (list string) "every question is answered" [] (row_ids (snd (call "/api/v1/lane-addons/asks")));
+    check int "and no message was sent" 0 (List.length (queued ~config "alpha")))
 
 (* docs/guides/lane-declaration-editor.md: the edit route
    answers a declaration text with one binding.sources or binding.records
@@ -357,6 +427,10 @@ let () =
           test_the_list_shows_open_questions_in_the_keeper_form
       ; test_case "the operator answers once" `Quick test_the_operator_answers_once
       ; test_case "a withdrawn question refuses its answer" `Quick test_a_withdrawn_question_refuses_its_answer
+      ; test_case "the answer reaches the Keeper as the person's message" `Quick
+          test_the_answer_reaches_the_keeper_as_the_persons_message
+      ; test_case "an answer that cannot reach the Keeper is kept" `Quick
+          test_an_answer_that_cannot_reach_the_keeper_is_kept
       ; test_case "the declaration edit answers a text" `Quick test_the_declaration_edit_answers_a_text
       ; test_case "GET /api/v1/lane-addons projects declaration binding by role" `Quick
           test_lane_addons_inspect_projects_binding_by_role ] ]

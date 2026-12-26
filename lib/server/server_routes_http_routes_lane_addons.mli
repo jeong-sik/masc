@@ -24,7 +24,12 @@ val decode_ask_answer :
 (** The answer body: exactly [declaration_id], [ask_id], [answers] and an
     optional [session_id]; any other field is refused. *)
 
-val ask_answer_recorded_json : declaration_id:string -> ask_id:string -> answer_count:int -> Yojson.Safe.t
+val ask_answer_recorded_json :
+  declaration_id:string -> ask_id:string -> answer_count:int ->
+  told:(Keeper_id.Keeper_name.t * (unit, string) result) option -> Yojson.Safe.t
+(** [told] is null for a question asked for nobody in particular, else
+    [{"keeper", "delivered": true}] or
+    [{"keeper", "delivered": false, "detail"}]. *)
 
 val ask_answer_failure_response :
   ask_id:string -> Lane_addon_asks.answer_failure ->
@@ -103,16 +108,23 @@ val asks_payload :
   config:Workspace.config -> include_resolved:bool -> (Yojson.Safe.t, string) result
 (** [GET /api/v1/lane-addons/asks]: every installation's questions, by
     declaration id and then in the order asked, with the Keeper question and
-    resolution wire form. Only open questions unless [include_resolved]. *)
+    resolution wire form. Only open questions unless [include_resolved].
+    [keeper] is null, or the Keeper the package asks for: [{"name", "called"}],
+    with the [detail] why the answer goes to the package alone when [called] is
+    false. *)
 
 val handle_asks : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** The list route after its read gate. It takes [include_resolved] and the
     {!live_workspace_precondition} pair, and refuses any other parameter. *)
 
 val handle_ask_answer :
-  actor:string -> Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
+  principal:Authz_types.Principal.t -> pat_binding:Authz_types.Pat_binding.t ->
+  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** [POST /api/v1/lane-addons/ask-answer] after its admin gate. The body is
     [declaration_id], [ask_id], [answers] and an optional [session_id]; the
-    responder is the Dashboard surface with [actor]. A missing question is 404,
-    one already answered or withdrawn is 409 with the recorded state, answers
-    that do not fit the questions are 400 with every reason. *)
+    responder is the Dashboard surface with [principal]. A missing question is
+    404, one already answered or withdrawn is 409 with the recorded state,
+    answers that do not fit the questions are 400 with every reason. A
+    recorded answer to a question asked for a Keeper is then sent to that
+    Keeper ({!Server_lane_addon_ask_keeper.tell}); one that did not reach it
+    is still 200, and [told] says why. *)

@@ -202,7 +202,7 @@ let test_patchbay_query () =
     "linkedGoalIds" [ "goal-alpha" ]
     (List.map gql_string (gql_list (gql_member "linkedGoalIds" tp)))
 
-let test_patchbay_available_addons_visibility () =
+let with_addon_visibility_workspace f =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
@@ -277,6 +277,10 @@ manifest_path = %S
 sources = []
 |}
        storage_manifest_path);
+  f ~config
+
+let test_patchbay_available_addons_visibility () =
+  with_addon_visibility_workspace @@ fun ~config ->
   let make_named_worker name =
     let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
     {
@@ -341,6 +345,68 @@ sources = []
     "another person sees only Shared declaration"
     [ "shared-addon" ]
     (query_for mallory)
+
+let test_patchbay_addon_impact () =
+  with_addon_visibility_workspace @@ fun ~config ->
+  let module Impact = Masc.Patchbay_addon_impact in
+  let module F = Patchbay_first_class in
+  let config_root = Masc.Patchbay_patch_store.config_root_of config in
+  let patches = Patchbay_toml.patches_dir ~config_root in
+  mkdir_p patches;
+  let declarations =
+    Masc.Patchbay_offered_jacks.load_addon_config ~config_root ~base_path:config.base_path
+  in
+  let find id =
+    match List.find_opt (fun (d : Masc.Lane_addon_config.declaration) ->
+        String.equal id d.id) declarations.declarations with
+    | Some d -> d
+    | None -> Alcotest.failf "missing declaration %s" id
+  in
+  let declaration = find "shared-addon" in
+  let owner = F.Mod_addon { run_id = declaration.run_id; installation_id = declaration.id } in
+  let address = F.module_addr_to_string owner in
+  let patch id body =
+    write_raw (Filename.concat patches (id ^ ".toml")) ("[patch]\nname = \"Reader\"\n" ^ body)
+  in
+  patch "receive" (Printf.sprintf
+    "[[cables]]\nid = \"start\"\nfrom = \"domain:tasks.out.task_submitted\"\nto = %S\n"
+    (F.in_jack_to_string { target = owner; port = F.In_addon_refresh }));
+  patch "send" (Printf.sprintf
+    "[[cables]]\nid = \"deliver\"\nfrom = %S\nto = \"keeper:alice.in.inbox\"\n"
+    (F.out_jack_to_string { owner; port = F.Out_addon_output "report" }));
+  patch "pinned" (Printf.sprintf
+    "enabled = false\n[[bays]]\nid = \"reports\"\ntitle = \"Reports\"\nmodules = [%S]\n" address);
+  patch "card" (Printf.sprintf "mounted = [%S]\n" address);
+  patch "other" "mounted = [\"addon:r2/shared-addon\", \"addon:r1/alice-addon\"]\n";
+  let read () =
+    Impact.read ~config ~access:Masc.Lane_addon_sources.Operator_configuration ~declaration
+  in
+  let ids (result : Impact.t) =
+    List.map (fun (r : Impact.reference) -> r.name) result.references |> List.sort String.compare
+  in
+  let result = read () in
+  Alcotest.(check bool) "a readable set of patches" true result.complete;
+  Alcotest.(check (list string)) "both ends, mounted cards and disabled pins of this address"
+    ["card"; "pinned"; "receive"; "send"] (ids result);
+  let ins, outs = Impact.preview declaration.package in
+  let at_address = List.map (fun port -> address ^ "." ^ port) in
+  Alcotest.(check (list string)) "preview inputs are offered after installation"
+    result.inputs (at_address ins);
+  Alcotest.(check (list string)) "reserved and unaddressable outputs never get preview jacks"
+    result.outputs (at_address outs);
+  let access = Masc.Lane_addon_sources.Keeper "mallory" in
+  let restricted = Impact.read ~config ~access ~declaration in
+  Alcotest.(check (list string)) "the shared input is visible" result.inputs restricted.inputs;
+  Alcotest.(check (list string)) "a port does not disclose its peer" [] (ids restricted);
+  Alcotest.(check bool) "restricted patch visibility is incomplete" false restricted.complete;
+  let hidden = Impact.read ~config ~access ~declaration:(find "alice-addon") in
+  Alcotest.(check (list string)) "another Keeper's private ports are hidden"
+    [] (hidden.inputs @ hidden.outputs);
+  patch "receive" "enabled = [";
+  let partial = read () in
+  Alcotest.(check bool) "a refused patch leaves the read incomplete" false partial.complete;
+  Alcotest.(check (list string)) "remaining links are still available"
+    ["card"; "pinned"; "send"] (ids partial)
 
 (* A declaration directory the server cannot read is not "no add-on
    installed": the snapshot names it in [refusedAddons] for every reader. An
@@ -1437,6 +1503,8 @@ let suites =
             `Quick test_patchbay_goal_producer_hold
       ; test_case "Query.patchbay availableAddons visibility"
             `Quick test_patchbay_available_addons_visibility
+      ; test_case "Add-on previews and saved references follow the offered installation"
+            `Quick test_patchbay_addon_impact
       ; test_case
             "Query.patchbay produced counts utility outputs and installed add-ons"
             `Quick test_patchbay_produced_counts_utility_outputs_and_installed_addons

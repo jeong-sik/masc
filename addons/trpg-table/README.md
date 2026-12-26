@@ -496,8 +496,7 @@ picture beside the narration as the `draw` exact output.
 After a server restart the installation is attached again. Its rows are read
 from the log, so its first observation has the rows of the last one before the
 restart, no output rings, and no Keeper is woken. The open question, the log
-and every roll are where they were. When the restart brings a new version of
-the package, each output that has rows rings once.
+and every roll are where they were.
 
 The signal that the party is idle is not kept. When the server dies after the
 last player's turn ended and before the game master was woken, nothing wakes

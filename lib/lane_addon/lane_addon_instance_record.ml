@@ -252,11 +252,10 @@ let named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~
         changed_outputs ~instance_id ports ~committed
           ~next:(namespace ~instance_id committed_seq output).rows in
   Ok (changed, namespace ~instance_id seq output)
-(* What this declaration observed last before this worker: the record of the
-   instance that did and the rows. [None] when no worker of it has observed, or
-   when the last one that did ran another revision of the declaration. An
-   unreadable record of the installation may hold that observation unless its
-   instance is older than the one found. *)
+(* What the installation observed last before this worker: the record of the
+   instance that did and the rows. [None] when no worker of it has observed.
+   An unreadable record of the installation may hold that observation unless
+   its instance is older than the one found. *)
 let previous_observation ~store ~run_id ~(owner : Lane_addon_retained_binding.configuration_owner) =
   let* stored = Lane_addon_store.read_bindings store in
   let reading = Lane_addon_retained_binding.split_retained stored.Lane_addon_store.readable in
@@ -273,30 +272,41 @@ let previous_observation ~store ~run_id ~(owner : Lane_addon_retained_binding.co
   match List.find_opt may_hold_it faults, last with
   | Some fault, (Some _ | None) -> Error (Lane_addon_retained_binding.blocking_fault_detail fault)
   | None, None -> Ok None
-  | None, Some { Lane_addon_retained_binding.binding_owner = Some previous; _ }
-    when not (String.equal previous.revision owner.revision) -> Ok None
   | None, Some last ->
       let* output = Lane_addon_store.read_observation ~instance_id:last.instance_id ~seq:last.committed
         ~max_bytes:last.max_reply_bytes store in
       Ok (Some (last, output.rows))
+(* The named outputs of the package that a retained record ran. *)
+let declared_outputs (record : Lane_addon_retained_binding.retained_binding) =
+  let* package = Json_decode_fields.required_member (`Assoc record.binding_fields) "package" in
+  let* outputs = Json_decode_fields.required_member package "outputs" in
+  Lane_addon_json.object_ outputs
 (* A worker that has observed nothing changes every output that selects rows.
-   Of those, its first observation announces the ones whose rows are not what
-   the same declaration observed last, so a restart does not ring a cable again
-   for rows it rang for. An output that selects no rows yet, such as one that
-   waits for another installation, stays silent and rings once it has some. *)
+   Its first observation does not announce the ones that the earlier package
+   had too, over the same Lanes, and whose rows are the ones observed last, so
+   a restart does not ring a cable again for rows it rang for. An output that
+   the earlier package did not have told nobody of its rows, also when they
+   were there. An output that selects no rows yet, such as one that waits for
+   another installation, stays silent and rings once it has some. *)
 let changed_since_previous_worker m e ~changed output =
   match e.Lane_addon_instance.configuration with
   | Some owner when e.Lane_addon_instance.seq = 0 && changed <> [] ->
       let store = m.Lane_addon_instance.store and run_id = e.Lane_addon_instance.run_id in
-      let ports = List.filter (fun (id, _) -> List.mem id changed) e.Lane_addon_instance.package.outputs in
+      let ports = e.Lane_addon_instance.package.outputs in
       let compared = Lane_addon_instance.offload (fun () ->
         let* previous = previous_observation ~store ~run_id ~owner in
-        Ok (match previous with
-          | None -> changed
-          | Some (last, committed) ->
-              let instance_id = last.Lane_addon_retained_binding.instance_id in
-              changed_outputs ~instance_id ports ~committed
-                ~next:(namespace ~instance_id last.committed output).rows)) in
+        match previous with
+        | None -> Ok changed
+        | Some (last, committed) ->
+            let* before = declared_outputs last in
+            let instance_id = last.Lane_addon_retained_binding.instance_id in
+            let next = (namespace ~instance_id last.committed output).rows in
+            let repeated = List.filter (fun (id, selection) ->
+              (match List.assoc_opt id before with
+               | Some declared -> output_selection_of_json declared = Ok selection
+               | None -> false)
+              && changed_outputs ~instance_id [id, selection] ~committed ~next = []) ports in
+            Ok (List.filter (fun id -> not (List.mem_assoc id repeated)) changed)) in
       (match compared with
        | Ok changed -> changed
        | Error detail ->

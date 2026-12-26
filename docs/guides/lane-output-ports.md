@@ -76,11 +76,11 @@ An installation that is attached again, a server restart included, runs as a
 new instance. Its first observation is compared with the last one the
 installation made before, so a port whose rows are the same does not ring.
 When there is no earlier observation or it cannot be read, each port that
-selects rows rings once. So does each port after the declaration or its package
-changed. A port that selects no rows in the first observation does not ring
-then and rings when rows come. An installation that reads the output of another
-one can start before it, and such a port rings once after a restart although its
-rows end up the same.
+selects rows rings once. So does a port that is new in the package, or that
+selects other Lanes than it did in the earlier observation. A port that selects
+no rows in the first observation does not ring then and rings when rows come. An
+installation that reads the output of another one can start before it, and such
+a port rings once after a restart although its rows end up the same.
 
 A ring is sent once. One that was lost when the server stopped is not sent
 again, and the port rings the next time its rows change.

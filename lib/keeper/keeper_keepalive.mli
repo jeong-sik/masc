@@ -13,6 +13,10 @@ val set_bus : Agent_core.Event_bus.t -> unit
     belongs to [Keeper_paused_work_resume_transaction]. *)
 val process_directive : base_path:string -> agent_name:string -> Keeper_directive.t -> unit
 
+val show_paused_state : Keeper_registry.registry_entry -> paused:bool -> unit
+(** Bring a Keeper's lane in line with a pause or resume its Owner committed:
+    the phase, and on a resume the wake of its loop and its Board work. *)
+
 (** Wake up a specific keeper immediately. Used by broadcast notification
     when a [@mention] targets a running keeper.
 
@@ -71,6 +75,18 @@ val run_heartbeat_loop :
   registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->
   wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
+
+val run_where_it_belongs :
+  ctx:_ context ->
+  entry:Keeper_registry.registry_entry ->
+  stop:bool Atomic.t ->
+  wakeup:Keeper_wake_flag.t ->
+  here:(unit -> unit) ->
+  unit
+(** The body of a Keeper's lane: its own process where {!Keeper_own_process}
+    places the Keeper in one, and [here] otherwise. Returns when the Keeper has
+    ended. [ctx] is the server's, not the lane's: the process outlives the
+    lane of a server that ends. *)
 
 type start_keepalive_outcome =
   | Keepalive_started of Keeper_registry.registry_entry

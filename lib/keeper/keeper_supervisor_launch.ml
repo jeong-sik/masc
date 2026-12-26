@@ -211,6 +211,7 @@ let launch_supervised_fiber_body
              { event = "supervisor_lane_fork"; reason = detail })
     in
     fork_body (fun lane_sw ->
+      let server_ctx = ctx in
       let ctx = { ctx with sw = lane_sw } in
       let resolved = Atomic.make false in
       (* Preserve the exact typed cancellation origin after the supervised
@@ -244,6 +245,12 @@ let launch_supervised_fiber_body
       Eio_guard.protect
         (fun () ->
            try
+             Keeper_keepalive.run_where_it_belongs
+               ~ctx:server_ctx
+               ~entry:reg
+               ~stop:reg.fiber_stop
+               ~wakeup:reg.fiber_wakeup
+               ~here:(fun () ->
              (* MASC owns the worker's input and durable callbacks, while AGENT_CORE
                 owns target admission, dispatch, and advancement. The fork
                 itself lives in [Keeper_keepalive] so both lane-start paths
@@ -267,7 +274,7 @@ let launch_supervised_fiber_body
                     reg.fiber_stop
                     ~wakeup:reg.fiber_wakeup
                     ~cadence_sleeping:reg.cadence_sleeping)
-               ~finally:stop_board_worker;
+               ~finally:stop_board_worker);
              (* A normal return is an explicit stop/shutdown path. Observed
                 idle/progress ages never rewrite it into a crash. *)
              let terminalize_normal () =

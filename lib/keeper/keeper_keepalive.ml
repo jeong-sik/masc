@@ -164,6 +164,24 @@ let log_directive_agent_not_in_registry ~agent_name ~action =
   )
 ;;
 
+(* What a committed pause or resume does to a Keeper's lane. *)
+let show_paused_state (entry : Keeper_registry.registry_entry) ~paused =
+  Keeper_registry.dispatch_event_exact_unit entry
+    (if paused
+     then Keeper_state_machine.Operator_pause
+     else Keeper_state_machine.Operator_resume);
+  if not paused
+  then (
+    Keeper_wake_flag.set entry.fiber_wakeup true;
+    (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
+       [Hb_wakeup_signal] post-condition routed through
+       [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)
+    post_wakeup_signal ~wakeup:entry.fiber_wakeup;
+    Keeper_board_attention_worker_wake.request_after_resume_for_base_path
+      ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
+      ~keeper_name:entry.name)
+;;
+
 let set_keeper_paused_state ~base_path ~agent_name paused =
   with_keeper_entry_by_identity ~base_path
     ~identity:agent_name
@@ -228,21 +246,7 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
              (if paused then "pause" else "resume")
              entry.name
              err
-         | Ok _committed_meta ->
-           Keeper_registry.dispatch_event_exact_unit entry
-             (if paused
-              then Keeper_state_machine.Operator_pause
-              else Keeper_state_machine.Operator_resume);
-           if not paused
-           then (
-             Keeper_wake_flag.set entry.fiber_wakeup true;
-             (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
-                [Hb_wakeup_signal] post-condition routed through
-                [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)
-             post_wakeup_signal ~wakeup:entry.fiber_wakeup;
-             Keeper_board_attention_worker_wake.request_after_resume_for_base_path
-               ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
-               ~keeper_name:entry.name)))
+         | Ok _committed_meta -> show_paused_state entry ~paused))
 ;;
 
 let wakeup_keeper_by_agent_name ~base_path ~agent_name =
@@ -860,6 +864,109 @@ let record_lifecycle_start_denial
        reason)
 ;;
 
+(* {1 A Keeper that runs in a process of its own} *)
+
+(* What the process says of itself is this server's view of the Keeper: the
+   phase and conditions of its registry entry, and the queue the entry shows. *)
+let show_observed (entry : Keeper_registry.registry_entry) ~base_path ~stop
+      ({ phase; conditions; _ } : Keeper_own_process.observation)
+  =
+  (* A stop that was asked here is ahead of what the process still says. *)
+  if not (Atomic.get stop)
+  then
+    ignore
+      (Keeper_registry.update_entry_exact entry (fun current -> { current with phase; conditions })
+       |> Keeper_registry.exact_update_succeeded entry ~site:"own_process.observed");
+  Keeper_registry_event_queue.show_stored ~base_path entry.name
+;;
+
+let show_committed_meta (entry : Keeper_registry.registry_entry) config =
+  match Keeper_meta_store.read_effective_meta config entry.name with
+  | Ok (Some meta) ->
+    ignore
+      (Keeper_registry.update_entry_exact entry (fun current -> { current with meta })
+       |> Keeper_registry.exact_update_succeeded entry ~site:"own_process.meta")
+  | Ok None -> ()
+  | Error detail ->
+    Log.Keeper.error ~keeper_name:entry.name "the meta its process wrote is not readable: %s"
+      detail
+;;
+
+(* The lane of such a Keeper: its process runs for as long as the lane does. A
+   server that ends leaves the process running; a lane that ends for any other
+   reason ends the process and takes the Keeper back. *)
+let run_own_process (host : Keeper_own_process.host) ~(ctx : _ context)
+      ~(entry : Keeper_registry.registry_entry) ~stop ~wakeup
+  =
+  let base_path = ctx.config.base_path and keeper_name = entry.name in
+  let process =
+    host.prepare ~sw:ctx.sw ~config:ctx.config ~keeper_name
+      ~observed:(show_observed entry ~base_path ~stop)
+      ~meta_committed:(fun () -> show_committed_meta entry ctx.config)
+  in
+  (match Keeper_owner_registry.hand_over ~base_path ~keeper_name process with
+   | Ok () -> ()
+   | Error error ->
+     failwith ("not handed to its process: " ^ Keeper_owner_registry.lookup_error_to_string error));
+  process.start ();
+  let take_back () =
+    Result.iter_error
+      (Log.Keeper.error ~keeper_name "not taken back from its process: %s")
+      (Keeper_owner_registry.take_back ~base_path ~keeper_name process)
+  in
+  Eio.Switch.run ~name:("keeper " ^ keeper_name) @@ fun lane ->
+  (* The worker that judges Board candidates is in the process, and those who
+     record a candidate wake the one that is registered here. *)
+  (match Keeper_board_attention_worker_wake.register ~sw:lane ~base_path ~keeper_name with
+   | Error detail -> Log.Keeper.error ~keeper_name "its Board work is not woken: %s" detail
+   | Ok registration ->
+     let rec pass () =
+       match Keeper_board_attention_worker_wake.await registration with
+       | Wake ->
+         process.wake ();
+         pass ()
+       | Registration_closed -> `Stop_daemon
+     in
+     Eio.Fiber.fork_daemon ~sw:lane pass);
+  let raised = Eio.Condition.create () in
+  let unsubscribe =
+    Keeper_wake_flag.subscribe (fun ~base_path:_ ~keeper ->
+      if String.equal keeper keeper_name then Eio.Condition.broadcast raised)
+  in
+  let rec pass_wakes () =
+    Eio.Condition.loop_no_mutex raised (fun () ->
+      if Keeper_wake_flag.take wakeup then Some () else None);
+    if Atomic.get stop then process.end_ () else process.wake ();
+    pass_wakes ()
+  in
+  match
+    Fun.protect ~finally:unsubscribe (fun () -> Eio.Fiber.first process.await pass_wakes)
+  with
+  | ending ->
+    take_back ();
+    ending
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    if not (Shutdown.is_shutting_down_global ())
+    then
+      Eio.Cancel.protect (fun () ->
+        process.end_ ();
+        ignore (process.await () : Keeper_own_process.ending);
+        take_back ());
+    Printexc.raise_with_backtrace exn backtrace
+;;
+
+(* Where the Keeper runs is asked again when its process ended because the
+   answer changed. *)
+let rec run_where_it_belongs ~ctx ~(entry : Keeper_registry.registry_entry) ~stop ~wakeup ~here =
+  match Keeper_own_process.host_for ~keeper_name:entry.name with
+  | None -> here ()
+  | Some host ->
+    (match run_own_process host ~ctx ~entry ~stop ~wakeup with
+     | Ended -> ()
+     | Place_changed -> run_where_it_belongs ~ctx ~entry ~stop ~wakeup ~here)
+;;
+
 let rec start_keepalive
       ?(first_self_wake = Keeper_keepalive_signal.At_launch)
       ?lifecycle_token
@@ -1331,6 +1438,7 @@ let rec start_keepalive
            the fork announced lanes the fork then rejected, contradicting the
            launch gate that suppresses Started for never-forked lanes. *)
         publish_keeper_started ~live_meta;
+        run_where_it_belongs ~ctx ~entry:reg ~stop ~wakeup ~here:(fun () ->
         Eio.Switch.run ~name:("keeper " ^ live_meta.name) @@ fun _ ->
         let ctx = { ctx with sw = lane_sw } in
         (* The sidecars are part of this Keeper lane. They cannot outlive the
@@ -1364,7 +1472,7 @@ let rec start_keepalive
                resolved it. Either way the worker is told to stop, so there is
                nothing for the caller to decide. Mirrors the supervisor's
                [stop_board_worker]. *)
-            ignore (Eio.Promise.try_resolve resolve_board_stop () : bool)))
+            ignore (Eio.Promise.try_resolve resolve_board_stop () : bool))))
              ~cleanup:cleanup_tracking
          with
          | Ok () -> Keepalive_started reg

@@ -135,7 +135,8 @@ describe('an operator in another workspace tab', () => {
       expect(inboxPendingCount.value).toBe(count)
       graded = true
       notice({ dataset: 'lane_addons', instance_id: 'live-7' })
-      await view.findByText('2 / 5')
+      const total = await view.findByText('누적 정답')
+      expect(total.nextElementSibling?.textContent).toBe('2 / 5')
       expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 2')
       expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('무효 1')
       expect(view.getByText('Plans · Facts')).toBeTruthy()
@@ -461,7 +462,7 @@ describe('an operator in another workspace tab', () => {
     await waitFor(() => expect(submit().disabled).toBe(false))
     fireEvent.click(submit())
     await view.findByText(/설치가 바뀌었습니다/)
-    expect(view.queryByText('2 / 5')).toBeNull()
+    expect(view.queryByText('누적 정답')).toBeNull()
     expect(sent).toHaveLength(3)
   })
 })

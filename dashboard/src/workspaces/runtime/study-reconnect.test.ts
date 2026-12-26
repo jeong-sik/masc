@@ -65,7 +65,7 @@ it('keeps rehearsal through a temporary read failure and removes all results on 
   click('다시 읽기')
   await view.findByRole('alert')
   expect(view.queryByRole('progressbar')).toBeNull()
-  expect(view.queryByText('2 / 5')).toBeNull()
+  expect(view.queryByText('누적 정답')).toBeNull()
   expect(fetcher.mock.calls.map(args => args[0])).toEqual([
     ...Array<string>(4).fill('/api/v1/lane-addons?instance_id=live-7'),
     '/api/v1/auth/whoami',
@@ -86,11 +86,12 @@ it('reconciles the specific answer after a declaration change and releases its s
   try {
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${StudyDialog} />`)
-    await view.findByText('2 / 5')
+    const total = await view.findByText('누적 정답')
+    expect(total.nextElementSibling?.textContent).toBe('2 / 5')
     const key = studyCacheKey(target)
     changes.enqueue(new TextEncoder().encode('data: {"type":"workspace_dataset_changed","dataset":"lane_addon_declarations"}\n\n'))
     await waitFor(() => expect(resourceCache.peek(key)).toMatchObject({
-      kind: 'value', data: { address: { instance_id: 'new' } },
+      kind: 'value', data: { address: { instance_id: 'new' }, results: { measures: { score: { n: 2, d: 5 } } } },
     }))
     expect(fetcher.mock.calls.map(args => args[0])).toEqual([
       '/api/v1/lane-addons?instance_id=live-7',
@@ -136,7 +137,8 @@ it.each([
   try {
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const view = render(html`<${StudyDialog} />`)
-    await view.findByText('2 / 5')
+    const total = await view.findByText('누적 정답')
+    expect(total.nextElementSibling?.textContent).toBe('2 / 5')
     notice('unrelated')
     notice('live-7')
     await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toBe(lookup))
@@ -147,7 +149,7 @@ it.each([
       notice('new')
     }
     await waitFor(() => expect(resourceCache.peek(studyCacheKey(current))).toMatchObject({
-      kind: 'value', data: { address: { instance_id: 'new' } },
+      kind: 'value', data: { address: { instance_id: 'new' }, results: { measures: { score: { n: 2, d: 5 } } } },
     }))
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
       '/api/v1/lane-addons?instance_id=live-7',

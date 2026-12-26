@@ -1,7 +1,7 @@
 /** The models on the patch's own panel and judge cards. Their wires keep the same seat IDs when an order changes. */
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { Instructions, OrderField } from './patchbay-judges'
+import { Instructions, OrderField, orderLabel } from './patchbay-judges'
 import {
   modelSeatProblem,
   utilityKindLabel,
@@ -86,7 +86,7 @@ function seatSummary(seat: ModelUtility) {
   const { order, instructions, webTools, maxOutputTokens, timeoutS } = seat.modelSeat
   return html`
     <div className="pb-judge-new">
-      <span>${order === null ? '기본 모델 순서' : `모델 순서 ${order}`}</span>
+      <span>${order === null ? '기본 모델 순서' : `모델 순서 ${orderLabel(order)}`}</span>
       ${seat.kind === 'FUSION_FINAL' && html`<span>답 ${seat.modelSeat.minAnswered}개 이상</span>`}
       ${webTools && html`<span>웹 검색과 읽기</span>`}
       ${maxOutputTokens !== null && html`<span>최대 ${maxOutputTokens}토큰</span>`}

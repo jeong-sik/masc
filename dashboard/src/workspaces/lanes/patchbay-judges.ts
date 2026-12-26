@@ -15,7 +15,7 @@ import { isBlank } from './patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'
-import { nextUniqueSlug, type PatchbayJudge } from './patchbay-model'
+import { nextUniqueSlug, quoteTomlString, type PatchbayJudge } from './patchbay-model'
 
 export interface JudgesProps {
   readonly judges: readonly PatchbayJudge[]
@@ -26,6 +26,11 @@ export interface JudgesProps {
 function idProblem(id: string, taken: readonly string[]): string | null {
   if (!validatePatchSlug(id)) return 'ID는 영문 소문자와 숫자로 64자까지 씁니다. 하이픈은 글자 사이에 하나씩만 넣습니다.'
   return taken.includes(id) ? '이 패치에 같은 ID의 심판이 있습니다.' : null
+}
+
+/** A select collapses outside spaces. Keep two distinct order names distinguishable there. */
+export function orderLabel(name: string) {
+  return name === name.trim() ? name : quoteTomlString(name)
 }
 
 export function OrderField({ order, onChange }: {
@@ -43,9 +48,9 @@ export function OrderField({ order, onChange }: {
         const name = event.currentTarget.value
         onChange(name === '' ? null : name)
       }}>
-      <option value="">기본 순서${settings?.defaultOrder ? ` (${settings.defaultOrder})` : ''}</option>
-      ${names.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
-      ${unlisted && html`<option value=${order}>${order}${settings !== null && ' (목록에 없음)'}</option>`}
+      <option value="">기본 순서${settings?.defaultOrder ? ` (${orderLabel(settings.defaultOrder)})` : ''}</option>
+      ${names.map((name) => html`<option key=${name} value=${name}>${orderLabel(name)}</option>`)}
+      ${unlisted && html`<option value=${order}>${orderLabel(order)}${settings !== null && ' (목록에 없음)'}</option>`}
     </select>
   </label>
   ${failure !== null && html`<span role="status">${failure}</span>`}`
@@ -123,7 +128,7 @@ export function Judges({ judges, editable, onChange }: JudgesProps) {
                   ${editable
                     ? html`<${OrderField} order=${judge.order} onChange=${(order: string | null) => change({ ...judge, order })} />
                         <button type="button" onClick=${() => onChange(judges.filter((other) => other.id !== judge.id))}>심판 삭제</button>`
-                    : html`<span>${judge.order === null ? '기본 모델 순서' : `모델 순서 ${judge.order}`}</span>`}
+                    : html`<span>${judge.order === null ? '기본 모델 순서' : `모델 순서 ${orderLabel(judge.order)}`}</span>`}
                 </div>
                 ${editable
                   ? judgeInstructions(judge, change)

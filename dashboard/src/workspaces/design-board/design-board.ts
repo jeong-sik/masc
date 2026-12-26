@@ -49,7 +49,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
 type Worker =
   | { readonly kind: 'running'; readonly address: OperatorAddress }
   | { readonly kind: 'looking' }
-  | { readonly kind: 'none'; readonly say: string }
+  | { readonly kind: 'none' | 'removed'; readonly say: string }
 
 function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): Worker {
   switch (addons.kind) {
@@ -59,9 +59,20 @@ function workerOf(addons: Observed<LaneAddonsPayload>, installationId: string): 
       if (running !== undefined) {
         return { kind: 'running', address: { instance_id: running.instance_id, expected_incarnation: running.incarnation } }
       }
-      const declared = addons.data.configuration?.declarations.some(one => one.id === installationId && one.enabled)
-      if (addons.stale || declared) return { kind: 'looking' }
-      return { kind: 'none', say: '디자인 스튜디오가 켜져 있지 않습니다.' }
+      if (addons.stale) return { kind: 'looking' }
+      const configuration = addons.data.configuration
+      const declaration = configuration?.declarations.find(one => one.id === installationId)
+      if (declaration?.enabled) {
+        const application = declaration.application
+        if (application.kind === 'failed' || application.kind === 'unknown') {
+          return { kind: 'none', say: application.messages.join(' ') || '디자인 스튜디오를 시작하지 못했습니다.' }
+        }
+        return { kind: 'looking' }
+      }
+      return {
+        kind: configuration?.complete ? 'removed' : 'none',
+        say: '디자인 스튜디오가 켜져 있지 않습니다.',
+      }
     }
     case 'failed': return { kind: 'none', say: `플러그인 목록을 읽지 못했습니다. ${addons.error.message}` }
     case 'absent':
@@ -76,19 +87,20 @@ export interface DesignBoardProps {
 
 export function DesignBoard({ installationId }: DesignBoardProps) {
   const epoch = sessionEpoch.value
-  const worker = workerOf(resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value, installationId)
+  const addons = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const worker = workerOf(addons, installationId)
   const address = worker.kind === 'running' ? worker.address : null
   const instance = address?.instance_id
   const incarnation = address?.expected_incarnation
   const board = boardOf(epoch, installationId)
   if (address !== null) board.address = address
-  else if (worker.kind === 'none' && board.address !== null) {
+  else if (worker.kind === 'removed' && board.address !== null) {
     board.address = null
     opened = null
   }
 
-  const looking = worker.kind === 'looking'
-  useEffect(() => { if (looking) void readLaneAddons('mount') }, [epoch, looking])
+  const needsList = worker.kind === 'looking' || (addons.kind === 'value' && addons.stale)
+  useEffect(() => { if (needsList) void readLaneAddons('mount') }, [epoch, needsList, addons])
 
   // The studio is read again when it says that something changed, and when a notice of that may have been missed.
   useEffect(() => {
@@ -113,7 +125,7 @@ export function DesignBoard({ installationId }: DesignBoardProps) {
         ? html`<${DesignWaiting} board=${board} />`
         : html`
           <div className="db-alone">
-            ${worker.kind === 'none'
+            ${worker.kind === 'none' || worker.kind === 'removed'
               ? html`<p role="alert">${worker.say}</p><a className="db-key" href=${`#${entityPath(ROUTE.lanesAddons, installationId)}`}>플러그인 보기</a>`
               : html`<p role="status">디자인 스튜디오를 찾고 있습니다.</p>`}
           </div>`}

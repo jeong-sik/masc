@@ -11,6 +11,7 @@ import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { readLaneAddons } from '../runtime/addon-address'
+import { LANE_ADDONS_CACHE_KEY } from '../runtime/types'
 import type { Shot } from './design-answers'
 import { DesignBoard } from './design-board'
 
@@ -23,6 +24,7 @@ let board: string
 let count = 0
 let between: Between
 let installed: boolean
+let starting: boolean
 let studio: ReturnType<typeof designStudio>
 
 beforeEach(() => {
@@ -30,6 +32,7 @@ beforeEach(() => {
   board = `studio-${count += 1}`
   between = () => undefined
   installed = true
+  starting = false
   const drafts = [5, 4, 3, 2, 1].map(n => aDraft(n, shot(n)))
   const bread: KeptDesign = {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'], drafts,
@@ -39,8 +42,14 @@ beforeEach(() => {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isLaneAddonsRelayUrl(url)) {
-      const addons = installed ? studio.addons() : laneAddonsRelayData({
-        configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
+      const addons = installed && !starting ? studio.addons() : laneAddonsRelayData({
+        configuration: {
+          directory: '/ws/.masc/lane-addons', complete: true, issues: [],
+          declarations: installed ? [{
+            id: board, source_path: `/ws/.masc/lane-addons/${board}.toml`, enabled: true,
+            application: { kind: 'starting' },
+          }] : [],
+        },
       })
       return new Response(JSON.stringify(addons), { headers: { 'Content-Type': 'application/json' } })
     }
@@ -83,6 +92,26 @@ it('goes on with the worker that runs after a restart', async () => {
   studio.restart()
   openAt(designBoardPath(board))
   await screen.findByText('어느 쪽이 가게 앞 같으세요?')
+})
+
+it('finds the worker when its start invalidates the plugin list', async () => {
+  const incarnations: unknown[] = []
+  between = (path, body) => {
+    if (path.endsWith('/operator')) incarnations.push(body.expected_incarnation)
+    return undefined
+  }
+  starting = true
+  openAt(designBoardPath(board))
+  await screen.findByText('디자인 스튜디오를 찾고 있습니다.')
+  await vi.waitFor(() => {
+    expect(resourceCache.peek(LANE_ADDONS_CACHE_KEY)?.kind).toBe('value')
+  })
+  studio.restart()
+  starting = false
+  act(() => { resourceCache.invalidateTopic('lane_addon') })
+
+  await screen.findByText('어느 쪽이 가게 앞 같으세요?')
+  expect(new Set(incarnations)).toEqual(new Set(['2']))
 })
 
 it('closes the uninstalled board and reads only the new worker after reinstalling', async () => {

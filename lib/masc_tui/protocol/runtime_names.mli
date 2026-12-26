@@ -7,10 +7,10 @@ val human_provider_id_label :
   ?display_name:string ->
   string ->
   string
-(** Convert a raw provider ID (e.g. ["claude_code_a1b2c3d4"],
-    ["antigravity_e5f60718"], ["kimi_coding"]) into a clean human display name
-    without raw 8-char hex hashes (falling back to short ["#1c05"] when
-    unbound). *)
+(** The name the operator gave the account. The server sends the provider ID as
+    [display_name] when there is none, and the ID is then put in words: without
+    its 8-char hex hash, which a binding tag ([alice]) or the short ["#1c05"]
+    stands for. *)
 
 val human_provider_label :
   ?lang:Say.lang ->
@@ -18,10 +18,9 @@ val human_provider_label :
   ?all_accounts:Wire_account_usage.account_usage list ->
   Wire_account_usage.account_usage ->
   string
-(** Clean human display label for a provider usage account: resolves raw hash
-    IDs via binding tags ([alice], [bob]) or short hash ([#1c05]), collapses
-    unique CLI accounts ([Codex CLI (N계정)]),
-    and NEVER appends [(#scope_id)] when the label is already unique. *)
+(** {!human_provider_id_label} of the first provider that uses the account. When
+    another account reads the same, where the credential lives comes behind it.
+    The label is the same in every [lang]. *)
 
 val human_runtime_slot_label :
   ?runtimes:Wire_runtime_resolved.runtime_option list -> string -> string

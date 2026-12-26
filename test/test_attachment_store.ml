@@ -81,6 +81,21 @@ let minimal_webp_vp8x ~width ~height =
   Buffer.contents buf
 ;;
 
+(* A box of an MP4: its size, its name, what is in it. *)
+let mp4_box name contents =
+  let size = Bytes.create 4 in
+  Bytes.set_int32_be size 0 (Int32.of_int (8 + String.length contents));
+  String.concat "" [ Bytes.to_string size; name; contents ]
+;;
+
+(* An MP4 with one track, under a brand that can hold sound alone. *)
+let isom_mp4 ~handler =
+  mp4_box "ftyp" "isom\x00\x00\x02\x00isom"
+  ^ mp4_box
+      "moov"
+      (mp4_box "trak" (mp4_box "mdia" (mp4_box "hdlr" (String.make 8 '\x00' ^ handler))))
+;;
+
 let minimal_pdf = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
 let minimal_wav = "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00"
 let minimal_ogg = "OggS\x00\x02\x00\x00\x00\x00"
@@ -89,9 +104,9 @@ let minimal_mp3_id3 = "ID3\x03\x00\x00\x00\x00\x00\x00frame"
 let minimal_mp3_sync = "\xff\xfb\x90\x00audio-frame"
 let utf16le_bom_spaces = "\xff\xfe \x00h\x00i\x00"
 let minimal_m4a = "\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom"
-let minimal_mp4_isom_audio = "\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom\x00\x00\x00\x18hdlr\x00\x00\x00\x00\x00\x00\x00\x00soun"
+let minimal_mp4_isom_audio = isom_mp4 ~handler:"soun"
 let minimal_m4v_video = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom"
-let minimal_mp4_isom_with_vide = "\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom\x00\x00\x00\x18hdlr\x00\x00\x00\x00\x00\x00\x00\x00vide"
+let minimal_mp4_isom_with_vide = isom_mp4 ~handler:"vide"
 let minimal_qt_mov = "\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  "
 let minimal_audio_webm = "\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm\x83\x81\x02A_OPUS"
 let minimal_video_webm_vp9 = "\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webmV_VP9"

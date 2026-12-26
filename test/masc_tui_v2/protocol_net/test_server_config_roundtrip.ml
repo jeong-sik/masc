@@ -748,6 +748,8 @@ let test_keeper_instructions_keep_line_breaks () =
     let preview = patch { patch_req with dry_run = true } in
     let for_alpha = Wc.is_keeper_preview ~name:"alpha" ~target:patch_req.target in
     Alcotest.(check bool) "the Keeper can show its server diff" true (for_alpha preview);
+    Alcotest.(check bool) "an empty change list opens no preview" false
+      (for_alpha { preview with diff_hunks = [] });
     Alcotest.(check bool) "a different Keeper cannot use that file's diff" false
       (Wc.is_keeper_preview ~name:"beta" ~target:(Wc.Target_keeper "beta") preview);
     Alcotest.(check bool) "a switch away from the Keeper hides that diff" false

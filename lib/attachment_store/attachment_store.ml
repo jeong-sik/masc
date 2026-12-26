@@ -226,191 +226,24 @@ let looks_like_forbidden_active_content bytes =
   else None
 ;;
 
-let is_mpeg_audio_frame_sync bytes =
-  let len = String.length bytes in
-  if len < 4
-  then false
-  else (
-    let b0 = Char.code bytes.[0] in
-    let b1 = Char.code bytes.[1] in
-    let b2 = Char.code bytes.[2] in
-    let sync = b0 = 0xff && b1 land 0xe0 = 0xe0 in
-    let version_bits = (b1 lsr 3) land 0x03 in
-    let layer_bits = (b1 lsr 1) land 0x03 in
-    let bitrate_idx = (b2 lsr 4) land 0x0f in
-    let sample_rate_idx = (b2 lsr 2) land 0x03 in
-    (* Require MPEG Layer III (layer_bits = 0x01, i.e. MP3) and a non-free,
-       non-bad bitrate index. Rejecting Layer I/II also rejects UTF-16LE BOM
-       (\xff\xfe, where layer_bits = 0x03) followed by ASCII spaces. *)
-    sync
-    && version_bits <> 0x01
-    && layer_bits = 0x01
-    && bitrate_idx <> 0x00
-    && bitrate_idx <> 0x0f
-    && sample_rate_idx <> 0x03)
-;;
-
-let contains_sub_in_range ~needle ~haystack ~start ~stop =
-  let nlen = String.length needle in
-  let limit = min stop (String.length haystack) in
-  if nlen = 0 || start < 0 || start + nlen > limit
-  then false
-  else (
-    let rec loop i =
-      if i + nlen > limit
-      then false
-      else (
-        let rec eq j =
-          if j >= nlen
-          then true
-          else if haystack.[i + j] = needle.[j]
-          then eq (j + 1)
-          else false
-        in
-        if eq 0 then true else loop (i + 1))
-    in
-    loop start)
-;;
-
-let mp4_has_video_handler_in_range bytes ~start ~stop =
-  let limit = min stop (String.length bytes) in
-  let rec loop i =
-    if i + 16 > limit
-    then false
-    else if bytes.[i] = 'h'
-            && bytes.[i + 1] = 'd'
-            && bytes.[i + 2] = 'l'
-            && bytes.[i + 3] = 'r'
-            && bytes.[i + 12] = 'v'
-            && bytes.[i + 13] = 'i'
-            && bytes.[i + 14] = 'd'
-            && bytes.[i + 15] = 'e'
-    then true
-    else loop (i + 1)
-  in
-  loop (max 0 start)
-;;
-
-let sniff_iso_bmff bytes =
-  let len = String.length bytes in
-  if len < 12 || String.sub bytes 4 4 <> "ftyp"
-  then None
-  else (
-    let box_size =
-      (Char.code bytes.[0] lsl 24)
-      lor (Char.code bytes.[1] lsl 16)
-      lor (Char.code bytes.[2] lsl 8)
-      lor Char.code bytes.[3]
-    in
-    if box_size < 12 || box_size > len || box_size mod 4 <> 0
-    then None
-    else (
-      let is_quicktime_brand = function
-        | "qt  " -> true
-        | _ -> false
-      in
-      let is_mp4_video_brand = function
-        | "M4V " | "m4v " | "3gp4" | "3gp5" | "3gp6" | "3g2a"
-        | "avc1" | "hev1" | "hvc1" -> true
-        | _ -> false
-      in
-      let is_mp4_generic_brand = function
-        | "isom" | "mp41" | "mp42" | "iso2" | "dash" -> true
-        | _ -> false
-      in
-      let is_m4a_audio_brand = function
-        | "M4A " | "M4B " -> true
-        | _ -> false
-      in
-      let major = String.sub bytes 8 4 in
-      let compat_limit = min box_size 128 in
-      let rec scan_brands off has_qt has_vid has_generic has_m4a =
-        if off + 4 > compat_limit
-        then has_qt, has_vid, has_generic, has_m4a
-        else (
-          let brand = String.sub bytes off 4 in
-          scan_brands
-            (off + 4)
-            (has_qt || is_quicktime_brand brand)
-            (has_vid || is_mp4_video_brand brand)
-            (has_generic || is_mp4_generic_brand brand)
-            (has_m4a || is_m4a_audio_brand brand))
-      in
-      let has_qt, has_vid, has_generic, has_m4a =
-        scan_brands
-          16
-          (is_quicktime_brand major)
-          (is_mp4_video_brand major)
-          (is_mp4_generic_brand major)
-          (is_m4a_audio_brand major)
-      in
-      if is_quicktime_brand major || (has_qt && not (has_vid || has_generic || has_m4a))
-      then Some Video_quicktime
-      else if has_vid
-      then Some Video_mp4
-      else if has_generic || has_m4a
-      then (
-        let has_vide_track =
-          if len <= 512 * 1024
-          then mp4_has_video_handler_in_range bytes ~start:0 ~stop:len
-          else
-            mp4_has_video_handler_in_range bytes ~start:0 ~stop:(256 * 1024)
-            || mp4_has_video_handler_in_range
-                 bytes
-                 ~start:(len - (256 * 1024))
-                 ~stop:len
-        in
-        if has_vide_track then Some Video_mp4 else Some Audio_mp4)
-      else None))
-;;
-
-let sniff_webm bytes =
-  let len = String.length bytes in
-  if len < 16 || not (String.starts_with ~prefix:"\x1a\x45\xdf\xa3" bytes)
-  then None
-  else (
-    let header_stop = min len 128 in
-    let has_webm_doctype =
-      contains_sub_in_range ~needle:"\x42\x82\x84webm" ~haystack:bytes ~start:4 ~stop:header_stop
-    in
-    if not has_webm_doctype
-    then None
-    else (
-      let scan_stop = min len 65536 in
-      let has_video =
-        contains_sub_in_range ~needle:"V_VP8" ~haystack:bytes ~start:4 ~stop:scan_stop
-        || contains_sub_in_range ~needle:"V_VP9" ~haystack:bytes ~start:4 ~stop:scan_stop
-        || contains_sub_in_range ~needle:"V_AV1" ~haystack:bytes ~start:4 ~stop:scan_stop
-        || contains_sub_in_range ~needle:"\x83\x81\x01" ~haystack:bytes ~start:4 ~stop:scan_stop
-      in
-      if has_video then Some Video_webm else Some Audio_webm))
-;;
-
 let sniff_media bytes =
-  let len = String.length bytes in
-  let starts prefix = String.starts_with ~prefix bytes in
   match Image_format.of_bytes bytes with
   | Some Png -> Some Image_png
   | Some Jpeg -> Some Image_jpeg
   | Some Gif -> Some Image_gif
   | Some Webp -> Some Image_webp
   | None ->
-    if len >= 12 && starts "RIFF" && String.sub bytes 8 4 = "WAVE"
-    then Some Audio_wav
-    else if len >= 4 && starts "OggS"
-    then Some Audio_ogg
-    else if len >= 4 && starts "MThd"
-    then Some Audio_midi
-    else
-      match sniff_iso_bmff bytes with
-      | Some _ as m -> m
-      | None ->
-        (match sniff_webm bytes with
-         | Some _ as m -> m
-         | None ->
-           if (len >= 3 && starts "ID3") || is_mpeg_audio_frame_sync bytes
-           then Some Audio_mpeg
-           else None)
+    (match Audio_video_format.of_bytes bytes with
+     | Some Mp3 -> Some Audio_mpeg
+     | Some Wav -> Some Audio_wav
+     | Some Ogg -> Some Audio_ogg
+     | Some Midi -> Some Audio_midi
+     | Some Mp4_audio -> Some Audio_mp4
+     | Some Webm_audio -> Some Audio_webm
+     | Some Mp4_video -> Some Video_mp4
+     | Some Webm_video -> Some Video_webm
+     | Some Quicktime -> Some Video_quicktime
+     | None -> None)
 ;;
 
 type sniffed =

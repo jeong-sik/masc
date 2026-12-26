@@ -622,8 +622,11 @@ Proof.
   - discriminate E.
   - injection E as E. subst n. split; [reflexivity | exact room].
   - injection E as E. subst n.
-    split; [apply Nat.le_max_l |].
-    apply Nat.max_lub; [exact room | apply Nat.le_min_r].
+    change (1 <= Nat.max 1 (Nat.min amount most) <= most).
+    pose proof (Nat.le_min_r amount most) as bound.
+    destruct (Nat.min amount most) as [|k].
+    + split; [reflexivity | exact room].
+    + change (1 <= S k <= most). split; [apply le_n_S, Nat.le_0_l | exact bound].
 Qed.
 
 (** The page can carry a video in addition to the typed request. A

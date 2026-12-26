@@ -45,6 +45,7 @@ World에서 무엇이 바뀌었는지 묻고 그 근거를 함께 읽는다.
 2. `Tab`으로 문제 언어와 학습 시간대, 자료를 차례로 확인한다.
    언어는 TUI 설정을 따르고 시간대는 `UTC`로 시작한다.
    한국 날짜로 기록하려면 `Asia/Seoul`을 적는다.
+   서버가 시간대를 읽지 못하면 저장하지 않는다. 양식에서 시간대만 고쳐 다시 보낸다.
 3. `←`나 `→`로 필요한 자료만 `on`으로 바꾼다.
    Wiki, Board 공개 글, 게시된 공유 Artifact, Task, Goal, 공유 World Memory 중에서 고른다.
    자료와 답안은 모델로 전송될 수 있다. 처음에는 모두 `off`다.
@@ -297,6 +298,7 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 | 2 | | 두 항목의 `source_id` 가 같다 | `binding.records: records names the same source_id twice` |
 | 3 | `[binding]` 이 패키지의 스키마에 맞는가 | `timezone` 이 없다 | `"value/timezone": MISSING` |
 | 3 | | 패키지가 읽지 않는 키가 있다. `since` 도 그렇다 | `"value/since": unsupported field` |
+| 4 | 서버가 해당 시간대를 읽을 수 있는가 | `Seoul`을 적었다 | `binding.timezone must name an IANA time zone, such as Asia/Seoul` |
 
 3 번 문구는 거절 메시지의 `Errors` 아래에 칸마다 한 줄씩 나온다. `sources` 에 항목이 있거나 `records` 가 없거나 비어 있어도 3 번에서 걸린다.
 

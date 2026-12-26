@@ -20,7 +20,8 @@ export interface Tint { readonly colour: string; readonly strength: number }
 
 export function setting({ root, tenth, paint, over, hex, style, under }: Inside) {
   const NARROWER = 0.5, TURNED = 0.1, THINNEST = 0.5
-  // Beside each of these Chrome widens a justified line as it does at a space (IsCjkIdeographOrSymbol in its character_property_data.h).
+  // Beside these Chrome widens a justified line as it does at a space. Its own list knows some rare signs more and some shapes less
+  // (IsCjkIdeographOrSymbol, in character_property_data.h).
   const SIGNS = /[\p{Emoji_Presentation}\u203b\u2460-\u24ff\u25a0-\u26ff\u2e80-\u312f\u3190-\u9fff\uf900-\ufaff\ufe30-\ufe6f\uff00-\uffef]/u
   const SLIGHT = 0.5      // In px, for each space: less than that puts no letter in another place.
 

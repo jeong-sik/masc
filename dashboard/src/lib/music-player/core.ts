@@ -12,11 +12,14 @@ import {
   type Timeline,
 } from '../../../../tools/music-rules/music-rules.mjs'
 import type { Arithmetic } from './arithmetic'
+import { backingTime, mixBacking, type BackingAudio } from './backing'
 import { FULL_SPEED, MESSAGE, type Line, type Practice, type Song } from './song'
 
 export type Order =
   | { readonly kind: 'font'; readonly id: string; readonly bytes: Uint8Array }
   | { readonly kind: 'instrument'; readonly font: string; readonly bank: number; readonly program: number }
+  | { readonly kind: 'backing'; readonly audio: BackingAudio | null }
+  | { readonly kind: 'backingGain'; readonly gain: number }
   /** Plays the song from a frame on. */
   | { readonly kind: 'play'; readonly song: Song; readonly from: number }
   /** Goes on with this song in the place of the one that plays. */
@@ -28,6 +31,7 @@ export interface Where {
   readonly song: number
   readonly frame: number | null
   readonly practice?: Progress
+  readonly backing?: { readonly id: number; readonly seconds: number }
 }
 
 export interface Progress {
@@ -155,6 +159,7 @@ export class PlayerCore {
   private next: Playing | null = null
   private turns: { readonly order: Playing; readonly work: Generator<void, void> } | null = null
   private now: Now | null = null
+  private backing: BackingAudio | null = null
 
   constructor(private readonly arithmetic: Arithmetic, rate: number) {
     this.rules = accepted(musicRules.player(rate))
@@ -174,13 +179,23 @@ export class PlayerCore {
     const { song, timeline, training } = this.now
     const place = timeline.place()
     if (place.length === 0) return null
-    const [line, whole] = place
+    const [line, whole, part] = place
+    const audio = this.backing
+    const backing = line === SONG && audio && song.backing?.id === audio.id
+      ? { id: audio.id, seconds: backingTime(song.backing, audio.clip, whole + part / FULL_SPEED) } : undefined
     return { song: song.id, frame: line === SONG ? whole : null,
+      ...(backing && { backing }),
       ...(training && { practice: training.progress }) }
   }
 
   tell(order: Order): void {
     switch (order.kind) {
+      case 'backing':
+        this.backing = order.audio
+        return
+      case 'backingGain':
+        if (this.backing) this.backing = { ...this.backing, gain: order.gain }
+        return
       case 'font':
       case 'instrument':
         this.loading.push(order)
@@ -221,25 +236,38 @@ export class PlayerCore {
     let done = 0
     if (now !== null) {
       const { timeline, training } = now
+      const audio = this.backing
+      const path = audio && audio.gain > 0 && now.song.backing?.id === audio.id ? now.song.backing : null
       let start = 0
       while (start < frames) {
         let length = frames - start
         let completed = false
-        if (training && training.progress.speed !== training.plan.target) {
+        let position: number | null = null
+        const speed = training?.progress.speed ?? now.song.speed
+        const advancing = training && speed !== training.plan.target
+        if (advancing || path) {
           const place = timeline.place()
           if (place.length === 0) break
           const [lane, whole, part] = place
           // Stop the request at the first frame of the next pass. The proved
           // timeline still places every event and owns the wrap itself.
-          const end = lane === SONG ? training.asked.upto : now.song.countIn.end
-          const until = Math.ceil(((end - whole) * FULL_SPEED - part) / training.progress.speed)
+          const end = lane === SONG ? now.song.repeat?.upto ?? now.song.line.end : now.song.countIn.end
+          const until = Math.ceil(((end - whole) * FULL_SPEED - part) / speed)
           length = Math.min(length, until)
-          completed = lane === SONG && length === until
+          if (lane === SONG) {
+            position = whole + part / FULL_SPEED
+            completed = !!advancing && length === until
+          }
         }
         for (const [offset, line, first, last] of timeline.play(length)) {
           this.sound(left, right, done, start + offset)
           done = start + offset
           this.hear(now, line, first, last)
+        }
+        if (audio && path && position !== null) {
+          this.sound(left, right, done, start + length)
+          done = start + length
+          mixBacking(audio, path, left, right, start, length, position, speed)
         }
         start += length
         if (training && completed) completePass(timeline, training)

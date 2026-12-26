@@ -1,5 +1,6 @@
 // A MIDI file as the audio thread plays it: messages at frames.
 import { musicRules } from '../../../../tools/music-rules/music-rules.mjs'
+import type { BackingPath } from './backing'
 import type { Clock, Message, Meter, Smf, Tempo } from './smf'
 
 /** The timeline advances by at most one source frame per output frame. */
@@ -32,6 +33,7 @@ export interface Song {
   /** In percent. */
   readonly speed: number
   readonly practice?: Practice
+  readonly backing?: BackingPath
 }
 
 export interface TickRange {

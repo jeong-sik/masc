@@ -2,6 +2,7 @@
 // player reads the song, brings the instruments, and tells the audio thread.
 import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
+import { backingPath, checkBacking, type Backing } from './backing'
 import type { Progress, Where } from './core'
 import { PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
 import { readSmf } from './smf'
@@ -121,6 +122,10 @@ export class MusicPlayer {
   private begun = 0
   private readonly maps = new Map<number, TempoMap>()
   private basis: FrameBasis | null = null
+  private backing: Backing | null = null
+  private backingId = 0
+  private backingNode: AudioWorkletNode | null = null
+  private backingGain = 1 / LEVEL
   /** Where the next song begins, unless it goes on in the place of one that plays. */
   private start: Start | null = null
   private sounding = false
@@ -138,6 +143,41 @@ export class MusicPlayer {
     private readonly listener: Listener,
     private readonly fontWith: (instrument: Instrument) => Promise<FontFile>,
   ) {}
+
+  /** Only the local audio thread gets the recording. The next play or change
+   * builds the time mapping from the same MIDI and tempo map as the notes. */
+  setBacking(input: Omit<Backing, 'id'> | null): void {
+    const old = this.backing
+    const id = old && old.clip === input?.clip ? old.id : ++this.backingId
+    const next = input && { ...input, id }
+    if (next) checkBacking(next)
+    if (this.backingNode && next?.id !== old?.id) this.sendBacking(this.backingNode, next)
+    this.backing = next
+  }
+
+  setBackingVolume(volume: number): void {
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('반주 음량을 확인하세요.')
+    // The shared output gain compensates for the synthesizer's headroom.
+    // A recording is already at its own level.
+    this.backingGain = volume / LEVEL
+    if (this.backingNode && this.backing) this.post(this.backingNode, { kind: 'backingGain', gain: this.backingGain })
+  }
+
+  get backingTime(): number | null {
+    const place = this.heard?.backing
+    return place && place.id === this.backing?.id ? place.seconds : null
+  }
+
+  private sendBacking(node: AudioWorkletNode, track: Backing | null): void {
+    if (!track) {
+      this.post(node, { kind: 'backing', audio: null })
+      return
+    }
+    // A transfer must not detach the original used by the waveform.
+    const channels = track.clip.channels.map(channel => channel.slice())
+    const audio = { id: track.id, clip: { sampleRate: track.clip.sampleRate, channels }, gain: this.backingGain }
+    this.post(node, { kind: 'backing', audio }, channels.map(channel => channel.buffer))
+  }
 
   /** Plays the song from a tick on. */
   play(make: Make, wish: Wish, tick: number): void {
@@ -168,6 +208,7 @@ export class MusicPlayer {
   /** Nothing is heard from this player any more. */
   close(): void {
     this.stop()
+    this.backingNode = null
     const { line } = this
     this.line = null
     rest(this)
@@ -202,10 +243,16 @@ export class MusicPlayer {
       const basis: FrameBasis = timing.basis
       const changed = !this.basis || this.basis.rate !== basis.rate || this.basis.fixedBpm !== basis.fixedBpm
       const countIn = wish.countIn && (this.start?.counts ?? (!changed || this.counting))
-      const song = songOf(id, smf, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
-      await Promise.all(instrumentsOf(song).map(instrument => this.bring(line, instrument)))
+      const score = songOf(id, smf, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
+      await Promise.all(instrumentsOf(score).map(instrument => this.bring(line, instrument)))
       // The song that was to be changed can have ended meanwhile.
       if (!latest() || !this.busy) return
+      const song = this.backing
+        ? { ...score, backing: backingPath(this.backing, smf, map, context.sampleRate) } : score
+      if (this.backingNode !== line.node) {
+        if (this.backing) this.sendBacking(line.node, this.backing)
+        this.backingNode = line.node
+      }
       this.maps.set(id, map)
       if (this.start === null && !changed) this.post(line.node, { kind: 'change', song })
       else {

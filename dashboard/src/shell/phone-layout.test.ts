@@ -27,12 +27,17 @@ describe('phone layout', () => {
     resetRouterForTests()
   })
 
-  it('leaves phone mode when the screen changes after the resize event', () => {
-    const screen = { width: 390, height: 844 }
+  it('reads the new screen after the resize frame and releases both listeners on disposal', () => {
+    const screen = Object.assign(new EventTarget(), { width: 390, height: 844 })
     vi.stubGlobal('screen', screen)
     vi.stubGlobal('innerWidth', 1670)
     vi.stubGlobal('innerHeight', 950)
     const frames = new Map<number, FrameRequestCallback>()
+    const renderFrame = () => {
+      const current = [...frames.values()]
+      frames.clear()
+      current.forEach(callback => callback(0))
+    }
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       const id = frames.size + 1
       frames.set(id, callback)
@@ -42,11 +47,22 @@ describe('phone layout', () => {
     const stop = installViewportListener()
     try {
       window.dispatchEvent(new Event('resize'))
+      renderFrame()
       expect(isMobileViewport.value).toBe(true)
       Object.assign(screen, { width: 1670, height: 950 })
-      for (const callback of frames.values()) callback(0)
+      renderFrame()
       expect(isMobileViewport.value).toBe(false)
+      Object.assign(screen, { width: 844, height: 390 })
+      screen.dispatchEvent(new Event('change'))
+      expect(isPhoneOnItsSide.value).toBe(true)
+      window.dispatchEvent(new Event('resize'))
+      renderFrame()
     } finally { stop() }
+    Object.assign(screen, { width: 1670, height: 950 })
+    screen.dispatchEvent(new Event('change'))
+    window.dispatchEvent(new Event('resize'))
+    renderFrame()
+    expect(screenShortSide.value).toBe(390)
   })
 
   it('takes a phone held on its side as a phone, up to a 500px short side', () => {

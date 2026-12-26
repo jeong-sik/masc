@@ -390,8 +390,8 @@ export function toggleShortcutHelp(): void {
 export function installViewportListener(): () => void {
   if (typeof window === 'undefined') return () => {}
   let pending: number | null = null
+  const display = window.screen
   const readDisplay = () => {
-    pending = null
     screenShortSide.value = readScreenShortSide()
   }
   const onResize = () => {
@@ -399,18 +399,26 @@ export function installViewportListener(): () => void {
       viewportWidth.value = window.innerWidth
       viewportHeight.value = window.innerHeight
       // A window moved to another display takes that display's screen.
-      screenShortSide.value = readScreenShortSide()
+      readDisplay()
     })
-    // WebKit updates window.screen after delivering resize. Reconcile once at
-    // the rendering boundary, using the display itself even for a short window.
-    if (pending === null && typeof window.requestAnimationFrame === 'function') {
-      pending = window.requestAnimationFrame(readDisplay)
-    }
+    // WebKit may still report the previous screen during the resize frame.
+    // Read once after that frame has painted, including on browsers without
+    // a Screen change event. A newer resize supersedes the pending read.
+    if (typeof window.requestAnimationFrame !== 'function') return
+    if (pending !== null) window.cancelAnimationFrame(pending)
+    pending = window.requestAnimationFrame(() => {
+      pending = window.requestAnimationFrame(() => {
+        pending = null
+        readDisplay()
+      })
+    })
   }
   onResize()
   window.addEventListener('resize', onResize, { passive: true })
+  display.addEventListener?.('change', readDisplay)
   return () => {
     window.removeEventListener('resize', onResize)
+    display.removeEventListener?.('change', readDisplay)
     if (pending !== null) window.cancelAnimationFrame(pending)
   }
 }

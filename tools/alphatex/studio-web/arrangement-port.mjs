@@ -1,5 +1,5 @@
 // The installed companion uses the same workspace prefix and session as its Dashboard.
-import { checkRecipient, questionBody, readKeeperChat } from './score-chat.mjs'
+import { checkRecipient, projectKeepers, questionBody, readKeeperChat } from './score-chat.mjs'
 
 const actions = new Set(['request_arrangement', 'list_arrangements', 'get_arrangement', 'apply_arrangement', 'discard_arrangement'])
 const terminal = new Set(['Failed', 'Cancelled'])
@@ -11,7 +11,7 @@ async function operationIdFor({ project_id, request_id }) {
   return 'music-arrange-' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
 }
 
-export function bindArrangementPort(assetUrl, lifetime) {
+export function bindArrangementPort(assetUrl, lifetime, access) {
   const asset = new URL(assetUrl)
   const route = /^(.*)\/api\/v1\/music\/assets\/([a-f0-9]{64})\/studio\.mjs$/.exec(asset.pathname)
   if (!route || !globalThis.location || asset.origin !== location.origin || !lifetime) return undefined
@@ -75,6 +75,7 @@ export function bindArrangementPort(assetUrl, lifetime) {
     return reply
   }
   async function notify(proposal, signal) {
+    if (!access) throw new Error('이 곡의 Keeper 권한을 확인할 수 없습니다.')
     const { project_id, request_id } = proposal
     const current = await action('get_arrangement', { project_id, request_id }, signal)
     if (current.state !== 'requested' || current.keeper !== proposal.keeper) throw new Error('편곡 요청이 변경됐습니다. 다시 확인하세요.')
@@ -85,6 +86,10 @@ export function bindArrangementPort(assetUrl, lifetime) {
     const message = 'Music Studio 편곡 요청입니다. music_get_arrangement를 다음 인자로 호출해 선택 구간, 원본과 지시를 읽어주세요. ' +
       ids + '\n원본이 오디오 트랙이면 music_read_waveform으로 그 구간의 소리를 읽을 수 있습니다. ' +
       '요청한 파트를 music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
+    // A saved assignment can outlive its grant. Check the current roster
+    // even when retrying delivery of an already confirmed request.
+    const invited = await projectKeepers(access, project_id, bound)
+    if (!invited.has(current.keeper)) throw new Error('이 곡에 초대한 Keeper를 다시 선택하세요.')
     await chat({ name: current.keeper, request_id: operationId, message }, bound, headers, { until: 'acceptance' })
   }
   async function delivery(proposal, signal) {

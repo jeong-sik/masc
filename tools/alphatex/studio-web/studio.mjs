@@ -217,7 +217,7 @@ export function mountStudio(host, bridge) {
   let disposed = false, libraryRequest = null, initialOpen = null
   const active = () => !disposed && !bridge.signal.aborted
   const selectAccess = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
-  const arrangements = bridge.arrangements ?? bindArrangementPort(import.meta.url, bridge.signal)
+  const arrangements = bridge.arrangements ?? bindArrangementPort(import.meta.url, bridge.signal, bridge.keeperAccess)
   const samples = compositionAudition(bridge, {
     pause() { stop(false); notePlayer.stop() },
     status(text, before) { if (!before || ui.message.textContent === before) message(text) },

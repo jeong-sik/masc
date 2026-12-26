@@ -51,7 +51,17 @@ let localhost_authority () =
   | Error `Malformed -> Alcotest.fail "invalid localhost test authority"
 ;;
 
-let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?content_length ~body () =
+let response_body_offset response =
+  let rec find i =
+    if i + 4 > String.length response then None
+    else if String.sub response i 4 = "\r\n\r\n" then Some (i + 4)
+    else find (i + 1)
+  in
+  find 0
+;;
+
+let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?content_length
+    ?on_write ~body () =
   Server_request_authority.with_current (localhost_authority ()) (fun () ->
     let output = Buffer.create 1024 in
     let connection =
@@ -79,12 +89,11 @@ let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?co
     let input =
       Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
     in
-    ignore
-      (Httpun.Server_connection.read_eof
-         connection
-         input
-         ~off:0
-         ~len:(Bigstringaf.length input));
+    let done_reading, finish = Eio.Promise.create () in
+    let read () =
+      ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+      Eio.Promise.resolve finish ()
+    in
     let rec drain () =
       match Httpun.Server_connection.next_write_operation connection with
       | `Write iovecs ->
@@ -98,23 +107,30 @@ let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?co
             0
             iovecs
         in
-        Httpun.Server_connection.report_write_result connection (`Ok written);
+        (match on_write with
+         | Some peer when peer output written = `Closed ->
+           Httpun.Server_connection.report_write_result connection `Closed
+         | Some _ | None ->
+           Httpun.Server_connection.report_write_result connection (`Ok written);
+           drain ())
+      | `Yield when not (Eio.Promise.is_resolved done_reading) ->
+        let ready, wake = Eio.Promise.create () in
+        Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve wake ());
+        Eio.Fiber.first (fun () -> Eio.Promise.await ready) (fun () -> Eio.Promise.await done_reading);
         drain ()
       | `Yield | `Close _ -> ()
     in
-    drain ();
+    (* A producer can suspend inside read_eof awaiting a transport flush. *)
+    (match on_write with Some _ -> Eio.Fiber.both read drain | None -> read (); drain ());
     Buffer.contents output)
 ;;
 
 let split_response response =
-  let rec find i =
-    if i + 4 > String.length response
-    then Alcotest.failf "malformed HTTP response: %S" response
-    else if String.sub response i 4 = "\r\n\r\n"
-    then String.sub response 0 i, String.sub response (i + 4) (String.length response - i - 4)
-    else find (i + 1)
+  let head, body =
+    match response_body_offset response with
+    | None -> Alcotest.failf "malformed HTTP response: %S" response
+    | Some off -> String.sub response 0 (off - 4), String.sub response off (String.length response - off)
   in
-  let head, body = find 0 in
   let lines =
     String.split_on_char '\n' head
     |> List.map (fun l ->
@@ -1236,6 +1252,62 @@ let generate_tiny_mp4_in_eio () =
        | _ -> None)
 ;;
 
+let test_streamed_media_range () =
+  with_router (fun ~env:_ ~fx:_ ~base_path:_ ~state:_ ~router ~worker ~player:_ ->
+    let window = Masc.Http_h2_stream.Response_body.(slice_bytes * slices_in_h2) in
+    let video = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^
+      String.init (window * 3) (fun index -> Char.chr (index land 0xff)) in
+    let total = String.length video in
+    let status, _, body = dispatch_in_eio ~router ~meth:"POST" ~path:"/api/v1/attachments"
+        ~auth_headers:worker ~headers:[ "Content-Type", "video/mp4"; "X-Filename", "stream.mp4" ]
+        ~body:video () |> split_response in
+    Alcotest.(check int) "video fixture accepted" 201 status;
+    let id = Yojson.Safe.(from_string body |> Util.member "data" |> Util.member "id" |> Util.to_string) in
+    let read ~start ~length range =
+      let writes = ref [] in
+      let status, headers, received =
+        dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ id)
+          ~auth_headers:worker ~headers:[ "Range", range ] ~body:""
+          ~on_write:(fun _ n -> writes := n :: !writes; `Written) () |> split_response
+      in
+      let header field expected =
+        Alcotest.(check (option string)) field (Some expected) (List.assoc_opt field headers)
+      in
+      Alcotest.(check int) range 206 status;
+      header "content-range" (Printf.sprintf "bytes %d-%d/%d" start (start + length - 1) total);
+      header "content-length" (string_of_int length);
+      header "cache-control" "private, no-store";
+      header "accept-ranges" "bytes";
+      header "x-content-type-options" "nosniff";
+      Alcotest.(check string) "exact playback bytes" (String.sub video start length) received;
+      if length > window then
+        Alcotest.(check bool) "the transport receives bytes before the entire range is ready"
+          true (List.for_all (fun n -> n < length) !writes && !writes <> [])
+    in
+    read ~start:0 ~length:1 "bytes=0-0";
+    read ~start:0 ~length:total "bytes=0-";
+    (* A seek may close the old stream while its first body write awaits
+       acknowledgement. The dispatch joins the producer as well as the
+       peer, so a flush left waiting on a disconnected peer cannot pass. *)
+    let disconnect output _ =
+      match response_body_offset (Buffer.contents output) with
+      | Some off when Buffer.length output > off -> `Closed
+      | None | Some _ -> `Written
+    in
+    let status, _, offered =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ id)
+        ~auth_headers:worker ~headers:[ "Range", "bytes=0-" ] ~body:""
+        ~on_write:disconnect () |> split_response
+    in
+    Alcotest.(check int) "disconnected during partial content" 206 status;
+    let offered_length = String.length offered in
+    Alcotest.(check bool) "only the first window was offered" true
+      (offered_length > 0 && offered_length <= window);
+    Alcotest.(check string) "the offered prefix" (String.sub video 0 offered_length) offered;
+    let seek = window + 1 in
+    read ~start:seek ~length:(total - seek) (Printf.sprintf "bytes=%d-" seek))
+;;
+
 let test_http_range_and_video_poster () =
   with_router (fun ~env ~fx:_ ~base_path:_ ~state:_ ~router ~worker ~player:_ ->
     let png = make_png ~width:16 ~height:16 ~seed:88 in
@@ -1617,6 +1689,7 @@ let () =
     [ ( "http, gc scope, and mcp resource"
       , [ Alcotest.test_case "HTTP upload/get/head/304/download/thumb/meta/media-delegation" `Quick test_http_auth_and_upload_variants
         ; Alcotest.test_case "HTTP ?max_px and ?format=png with Process_eio.init active" `Quick test_derivatives_with_process_eio_init
+        ; Alcotest.test_case "start and seek streamed media" `Quick test_streamed_media_range
         ; Alcotest.test_case "HTTP Range 206/416 streaming and video ?poster=1" `Quick test_http_range_and_video_poster
         ; Alcotest.test_case "HTTP opaque attachment download-only and ephemeral keeper scope" `Quick test_opaque_serve_and_ephemeral_scope
         ; Alcotest.test_case "GC scope non-halt, reachability, and fail-closed sweep" `Quick test_gc_scope_non_halt_and_reachability

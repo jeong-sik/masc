@@ -886,18 +886,20 @@ let public_failure ~windowed ~typing ~native_error ~refused ~index ~method_ ~mes
     | None -> message
   in
   let kept =
-    List.filter
-      (fun (key, _) ->
+    List.filter_map
+      (fun ((key, _) as field) ->
          match key with
-         | "message" | "thrown" -> false
-         | "nativeError" -> Option.is_some native_error
-         | _ -> true)
+         | "message" -> Some (key, `String message)
+         | "thrown" -> None
+         | "nativeError" when Option.is_none native_error -> None
+         | _ -> Some field)
       failed
   in
   let shown =
     match typing with
     | Some (_, reason) ->
-      [ "index", `Int index
+      [ "message", `String message
+      ; "index", `Int index
       ; "method", `String method_
       ; "nativeInput", Raw.public_failure reason
       ]
@@ -909,7 +911,7 @@ let public_failure ~windowed ~typing ~native_error ~refused ~index ~method_ ~mes
           , `Assoc [ "kind", `String (Release.resolution_to_wire resolution) ] )
         ])
   in
-  `Assoc (("message", `String message) :: shown), message
+  `Assoc shown, message
 ;;
 
 let stopped ~windowed ~window (request : W.t) report failure =

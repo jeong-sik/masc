@@ -542,6 +542,36 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
         "a markdown diff does not attach" None
         (VS.image_media_type_of_binary_format (VS.binary_format_of_word "md")))
 
+(* A stored binary item names its bytes by their digest. A text that is no
+   digest names no bytes, so the item is refused where it is read. *)
+let test_a_stored_binary_item_reads_back_only_under_a_digest () =
+  let digest = Agent_core_sha256.digest_string "x" in
+  let item =
+    VS.Evidence_artifact_binary
+      { reference = "artifact:shot.png"
+      ; bytes = 1
+      ; sha256 = digest
+      ; format = Option.get (VS.binary_format_of_string "png")
+      ; body = None
+      }
+  in
+  let fields =
+    match VS.submitted_evidence_item_to_yojson item with
+    | `Assoc fields -> fields
+    | _ -> Alcotest.fail "a stored item is an object"
+  in
+  let read_with_sha256 text =
+    VS.submitted_evidence_item_of_yojson
+      (`Assoc (("sha256", `String text) :: List.remove_assoc "sha256" fields))
+  in
+  let hex = Agent_core_sha256.to_hex digest in
+  Alcotest.(check bool) "the digest as it is stored" true (read_with_sha256 hex = Ok item);
+  List.iter
+    (fun text ->
+      Alcotest.(check bool) (Printf.sprintf "%S is no digest" text) true
+        (Result.is_error (read_with_sha256 text)))
+    [ String.uppercase_ascii hex; String.sub hex 0 63; "" ]
+
 let test_changed_filed_binary_bodies_do_not_reach_the_judge () =
   with_temp_dir (fun base_path ->
       let original = "\x89PNG\r\n\x1a\nA" in
@@ -1042,6 +1072,8 @@ let suites =
         test_a_binary_payload_is_adopted_and_filed
       ; Alcotest.test_case "a filed body reads back and only images attach" `Quick
         test_a_filed_binary_body_reads_back_and_only_images_attach
+      ; Alcotest.test_case "a stored binary item reads back only under a digest" `Quick
+        test_a_stored_binary_item_reads_back_only_under_a_digest
       ; Alcotest.test_case "changed filed bodies do not reach the judge" `Quick
         test_changed_filed_binary_bodies_do_not_reach_the_judge
       ; Alcotest.test_case "filed binary symlinks are not read" `Quick

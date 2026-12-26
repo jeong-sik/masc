@@ -138,8 +138,37 @@ let answers ~base_path ~keeper_name checkpoint suffix ids =
         ids ([], [])
 ;;
 
+type closure =
+  { candidate : Agent_core.Checkpoint.t
+  ; tool_use_ids : string list
+  ; result_errors : string list
+  }
+
 (* Read a journal only after validating the whole history and only when
-   its last round needs answers. No writer or continuation is opened. *)
+   its last round needs answers. No execution or continuation is opened. *)
+let close_request ~base_path ~keeper_name checkpoint =
+  let open Result.Syntax in
+  let+ { Unit_.protected_suffix; _ } =
+    Unit_.partition checkpoint.Agent_core.Checkpoint.messages
+  in
+  match protected_suffix with
+  | [] -> None
+  | _ :: _ ->
+    let tool_use_ids = Unit_.unresolved_tool_use_ids protected_suffix in
+    let results, result_errors =
+      answers ~base_path ~keeper_name checkpoint protected_suffix tool_use_ids
+    in
+    let candidate = { (Link.clear checkpoint) with messages = checkpoint.messages @ results } in
+    Some { candidate; tool_use_ids; result_errors }
+;;
+
+(* The closers end the interrupted turn, so its messages become one
+   bundle and the next turn starts with no open message. *)
+let install ?keeper_name ~session_dir ~expected_source_ref candidate =
+  Store.save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref
+    ~boundary:Agent_core.Checkpoint_objects.Turn_closes candidate
+;;
+
 let close_tail_of_whole_history ~base_path ~keeper_name ~session_dir ~session_id =
   match
     history_or_outcome
@@ -147,23 +176,11 @@ let close_tail_of_whole_history ~base_path ~keeper_name ~session_dir ~session_id
   with
   | Error outcome -> outcome
   | Ok (checkpoint, expected_source_ref) ->
-    (match Unit_.partition checkpoint.Agent_core.Checkpoint.messages with
+    (match close_request ~base_path ~keeper_name checkpoint with
      | Error structural -> Unparseable structural
-     | Ok { Unit_.protected_suffix = []; _ } -> Nothing_to_close
-     | Ok { Unit_.protected_suffix; _ } ->
-       let tool_use_ids = Unit_.unresolved_tool_use_ids protected_suffix in
-       let results, result_errors =
-         answers ~base_path ~keeper_name checkpoint protected_suffix tool_use_ids
-       in
-       let candidate =
-         { (Link.clear checkpoint) with messages = checkpoint.messages @ results }
-       in
-       (* The closers end the interrupted turn, so its messages become one
-          bundle and the next turn starts with no open message. *)
-       (match
-          Store.save_agent_core_if_source ~session_dir ~expected_source_ref
-            ~boundary:Agent_core.Checkpoint_objects.Turn_closes candidate
-        with
+     | Ok None -> Nothing_to_close
+     | Ok (Some { candidate; tool_use_ids; result_errors }) ->
+       (match install ~session_dir ~expected_source_ref candidate with
         | Store.Installed _ -> Closed { tool_use_ids; result_errors }
         | Store.Not_installed { cause; _ } -> Commit_rejected cause))
 ;;
@@ -247,6 +264,48 @@ let log_outcome name outcome =
     Log.Keeper.error
       "transcript_tail_recovery: keeper=%s closed tail was not installed"
       name
+;;
+
+(* A turn can stop without a process restart. Finish a linked request before
+   hydration or an approval can put a new message after it. The next writer
+   may read the canonical head again, so a repaired prompt alone would lose
+   the settlement. A tail's own read proof binds the save to the whole head. *)
+let recover_before_turn ~base_path ~keeper_name ~session_dir ~trace_id history =
+  let module Turn = Keeper_turn_history in
+  let open Result.Syntax in
+  let checkpoint = Turn.checkpoint history in
+  match Link.read checkpoint with
+  | Ok None -> Ok history
+  | Ok (Some _) | Error _ ->
+    let unread detail = Store.Store_error ("native result recovery: " ^ detail) in
+    let* messages =
+      Turn.whole (Turn.front ~session_dir history) checkpoint.messages
+      |> Result.map_error (fun error -> unread (Store.before_base_error_to_string error))
+    in
+    let* closure =
+      close_request ~base_path ~keeper_name { checkpoint with messages }
+      |> Result.map_error (fun error -> Store.Parse_error (Unit_.show_structural_error error))
+    in
+    match closure with
+    | None -> Ok history
+    | Some { candidate; tool_use_ids; result_errors } ->
+      let* snapshot =
+        Turn.exact_snapshot ~expected_session_id:trace_id history
+        |> Result.map_error (fun error -> unread (Turn.snapshot_error_to_string error))
+      in
+      let installed =
+        install ~keeper_name ~session_dir
+          ~expected_source_ref:(Turn.snapshot_reference snapshot) candidate
+      in
+      match Store.require_confirmed_installation installed with
+      | Ok _ ->
+        log_outcome keeper_name (Closed { tool_use_ids; result_errors });
+        Ok (Turn.Full candidate)
+      | Error (Store.Not_installed { cause; _ }) ->
+        Error (unread (Store.checkpoint_cas_error_to_string cause))
+      | Error (Store.Installed { auxiliary; _ }) ->
+        let reasons = List.map Store.checkpoint_installation_auxiliary_to_string auxiliary in
+        Error (unread (String.concat ", " reasons))
 ;;
 
 let recover_open_tails config =

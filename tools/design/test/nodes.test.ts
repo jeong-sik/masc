@@ -109,3 +109,11 @@ test('a part is changed by its name, or by an element that it draws', () => {
   assert.match(why({ move: 'e1', where: 'first', of: 'day-row/e1' }), /e1 stands in the sheet and day-row\/e1 in day-row/)
   assert.match(why({ remove: 'e1/e2' }), /e1 is a h1, which is not a part/)
 })
+
+test('a page that nests deeper than a function can call itself is read and changed', () => {
+  const DEEP = 5000, deep = `${'<div>'.repeat(DEEP)}빵${'</div>'.repeat(DEEP)}`
+  assert.equal(elements(deep).at(-1)!.mark, `e${DEEP}`)
+  const r = edit(deep, [], [{ in: 'e2', old: read(deep, 'e2')!, new: read(deep, 'e2')!.replace('빵', '느린빵') }])
+  assert.ok(r.ok)
+  assert.deepEqual(r.value.edited, [`e${DEEP}`])
+})

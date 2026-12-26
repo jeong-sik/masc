@@ -27,23 +27,24 @@ type Found = Omit<Element, 'mark' | 'holder'> & { readonly parent: Found | undef
 /** Every element that somebody wrote, in the order of the text. Those of a part are marked `day-row/e3` when its name is given. */
 export function elements(source: string, part?: string): Element[] {
   const found = new Map<number, Found>()
-  const visit = (node: Tree.ParentNode, parent: Found | undefined) => {
-    for (const child of node.childNodes) {
-      if (!('tagName' in child)) continue
-      const at = child.sourceCodeLocation, start = at?.startTag
-      let here = parent
+  // A list of what is left, since some pages nest deeper than a function can call itself.
+  const left: { readonly node: Tree.Node; readonly parent: Found | undefined }[] = [{ node: parse(source, { sourceCodeLocationInfo: true, scriptingEnabled: false }), parent: undefined }]
+  for (let next = left.pop(); next; next = left.pop()) {
+    const { node } = next
+    let { parent } = next
+    if ('tagName' in node) {
+      const { tagName: tag, sourceCodeLocation: at } = node, start = at?.startTag
       // The parser adds elements that nobody wrote, such as tbody, and can
       // set one that was closed out of order twice.
-      if (at && start && !found.has(at.startOffset)) {
-        here = { tag: child.tagName, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined }
-        if (!PLAIN.has(child.tagName)) found.set(at.startOffset, here)
-        else here = parent
+      if (at && start && !PLAIN.has(tag) && !found.has(at.startOffset)) {
+        parent = { tag, parent, from: at.startOffset, to: at.endOffset, inside: at.endTag ? { from: start.endOffset, to: at.endTag.startOffset } : undefined }
+        found.set(at.startOffset, parent)
       }
       // A drawing is one thing. Its strokes are changed inside it.
-      if (child.tagName !== 'svg') visit(child, here)
+      if (tag === 'svg') continue
     }
+    if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push({ node: node.childNodes[i]!, parent })
   }
-  visit(parse(source, { sourceCodeLocationInfo: true, scriptingEnabled: false }), undefined)
   const all = [...found.values()].sort((a, b) => a.from - b.from), before = part === undefined ? '' : `${part}/`, marks = new Map(all.map((one, i) => [one, `${before}e${i + 1}`]))
   return all.map(one => ({ tag: one.tag, from: one.from, to: one.to, inside: one.inside, mark: marks.get(one)!, holder: one.parent && marks.get(one.parent) }))
 }
@@ -178,7 +179,8 @@ function applied({ part, source, left }: Version, changes: readonly Change[]): V
   // An element that was written out again is still that element.
   for (const c of changes) {
     const start = starts.get(c)!, ours = left.filter(e => !kept.has(e) && within(e, c)), theirs = fresh.filter(e => !first.has(e.mark) && within(e, { from: start, to: start + c.text.length }))
-    for (const [was, is] of matched(itemsOf(source, ours), itemsOf(text, theirs))) { kept.set(ours.find(e => e.mark === was)!, theirs.find(e => e.mark === is)!); first.set(is, was) }
+    const now = matched(itemsOf(source, ours), itemsOf(text, theirs)), byMark = new Map(theirs.map(e => [e.mark, e]))
+    for (const e of ours) { const after = byMark.get(now.get(e.mark) ?? ''); if (after) { kept.set(e, after); first.set(after.mark, e.mark) } }
   }
   return { part, source: text, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })) }
 }
@@ -209,14 +211,14 @@ export function edit(sheet: string, parts: readonly { readonly name: string; rea
   }
   const touched = [...texts].filter(([name, { source }]) => name === SHEET || source !== begun.get(name)!.source)
   const marks = touched.flatMap(([, { part, source, left }]) => { const now = new Map(elements(source, part).map(e => [e.from, e.mark])); return left.map(e => [e.mark, now.get(e.from)!] as const) })
-  const { source } = texts.get(SHEET)!, all = elements(source), wrote = own(sheet, begun.get(SHEET)!.left), writes = own(source, all), was = new Map(marks.map(([b, a]) => [a, b]))
+  const { source } = texts.get(SHEET)!, all = elements(source), wrote = own(sheet, begun.get(SHEET)!.left), writes = own(source, all), was = new Map(marks.map(([b, a]) => [a, b])), left = new Set(marks.map(([b]) => b))
   const styles = (text: string) => [...text.matchAll(/<style\b[^>]*>[^]*?<\/style\s*>/gi)].join('\n')
   return { ok: true, value: {
     sheet: source, parts: parts.map(({ name }) => ({ name, text: texts.get(name)!.source })), marks,
     edited: [
       ...(wrote.get('') === writes.get('') ? [] : ['page']), ...(styles(sheet) === styles(source) ? [] : ['<style>']),
       ...all.map(e => e.mark).filter(mark => { const first = was.get(mark); return first === undefined || moved.has(first) || wrote.get(first) !== writes.get(mark) }),
-      ...begun.get(SHEET)!.left.filter(e => !marks.some(([b]) => b === e.mark)).map(e => `was ${e.mark}`),
+      ...begun.get(SHEET)!.left.filter(e => !left.has(e.mark)).map(e => `was ${e.mark}`),
       ...touched.flatMap(([, { part }]) => (part === undefined ? [] : [`<${part}>`])),
     ],
   } }

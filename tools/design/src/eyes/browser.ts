@@ -58,7 +58,7 @@ export async function clearProfiles(): Promise<void> {
   const here = tmpdir()
   for (const name of await readdir(here)) {
     const owner = Number(PROFILE.exec(name)?.[1])
-    if (owner && !runs(owner)) await rm(join(here, name), { recursive: true, force: true, ...TRIES })
+    if (owner && !runs(owner)) await rm(join(here, name), { recursive: true, force: true, ...TRIES }).catch(() => undefined)
   }
 }
 const runs = (program: number): boolean => {

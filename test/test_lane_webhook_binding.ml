@@ -819,7 +819,8 @@ let test_installation_http_provision_and_inventory () =
                     (List.assoc_opt "test_signal" receipt_fields = Some (`Bool true));
                   check bool "a test signal names no delivery ID" true
                     (List.assoc_opt "delivery_id" receipt_fields = Some `Null);
-                  check_poke_amounts ~router ~accounts ~revision:declaration.source_revision;
+                  check_poke_amounts ~router ~accounts
+                    ~revision:(Agent_core_sha256.to_hex declaration.source_revision);
                   (* Verify personal Keeper binding refuses unauthorized poke BEFORE touching disk credentials,
                      and non-masc_v1 (github_v1) installation poke round-trips cleanly via read_evidence. *)
                   let keeper_source = source ~identity:{|{kind="keeper",keeper="private_maker"}|} ()

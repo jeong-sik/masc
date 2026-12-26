@@ -258,17 +258,20 @@ export function volumeGcWord(report: VolumeGcReport | null): Word {
   return report.reason !== null ? { ...outcome, text: `${outcome.text} · ${report.reason}` } : outcome
 }
 
-/** The volumes Keepers left, with what they take. Null when there are none. */
+/** Keep the gap visible before any measured subtotal. */
 export function leftVolumesWord(report: VolumeGcReport | null): Word | null {
   const left = report?.leftVolumes ?? null
   if (left === null) return null
   if (left.kind === 'not_read') return { text: `옛 볼륨을 읽지 못함 · ${left.reason}`, tone: 'warn', raw: null }
-  if (left.count === 0 && left.recordsNotRead === 0) return null
-  const parts = [`여기서 쓰지 않는 옛 볼륨 ${left.count}개`]
-  if (left.count > left.sizeUnknown) parts.push(formatBinaryBytes(left.sizeBytes))
-  if (left.sizeUnknown > 0) parts.push(`크기 모름 ${left.sizeUnknown}개`)
-  if (left.recordsNotRead > 0) parts.push(`기록을 읽지 못한 Keeper ${left.recordsNotRead}`)
-  return { text: parts.join(' · '), tone: left.recordsNotRead > 0 ? 'warn' : 'muted', raw: null }
+  const partial = left.kind === 'partial'
+  const parts = partial ? [`옛 볼륨 전체 수 모름 · Keeper ${left.recordsNotRead}개 기록을 읽지 못함`] : []
+  if (left.observed !== null) {
+    const { count, sizeBytes, sizeUnknown } = left.observed
+    parts.push(partial ? `확인한 옛 볼륨 ${count}개` : `여기서 쓰지 않는 옛 볼륨 ${count}개`)
+    if (count > sizeUnknown) parts.push(formatBinaryBytes(sizeBytes))
+    if (sizeUnknown > 0) parts.push(`크기 모름 ${sizeUnknown}개`)
+  }
+  return { text: parts.join(' · '), tone: partial ? 'warn' : 'muted', raw: null }
 }
 
 // ── MicroVM guests by state ───────────────────────────────────────────────

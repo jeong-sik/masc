@@ -214,19 +214,28 @@ describe('volumeGcWord', () => {
     expect(report(null).raw).toBeNull()
   })
 
-  it('says how many volumes were left and what they take, or that it was not read', () => {
-    const left = (left_volumes: unknown) =>
-      leftVolumesWord(fleetOf({
+  it('keeps an observed subtotal separate from a complete inventory', () => {
+    const left = (left_volumes: unknown) => {
+      const report = fleetOf({
         volumeGcReportJson: JSON.stringify({ observed_at: 1, outcome: 'failed', reason: 'no image', left_volumes }),
-      }).volumeGc)?.text
+      }).volumeGc
+      return { state: report?.leftVolumes, tone: leftVolumesWord(report)?.tone }
+    }
     const counted = (count: number, size_bytes: number, size_unknown = 0, records_not_read = 0) =>
       left({ count, size_bytes, size_unknown, records_not_read })
-    expect(counted(3, 42 * 1024 ** 3)).toBe('여기서 쓰지 않는 옛 볼륨 3개 · 42.0 GiB')
-    expect(counted(3, 1024 ** 3, 1)).toBe('여기서 쓰지 않는 옛 볼륨 3개 · 1.0 GiB · 크기 모름 1개')
-    expect(counted(2, 0, 2)).toBe('여기서 쓰지 않는 옛 볼륨 2개 · 크기 모름 2개')
-    expect(counted(0, 0, 0, 1)).toBe('여기서 쓰지 않는 옛 볼륨 0개 · 기록을 읽지 못한 Keeper 1')
-    expect(counted(0, 0)).toBeUndefined()
-    expect(left({ error: 'no answer' })).toBe('옛 볼륨을 읽지 못함 · no answer')
-    expect(left(undefined)).toBeUndefined()
+    const observed = { count: 3, sizeBytes: 1024 ** 3, sizeUnknown: 1 }
+    expect(counted(3, observed.sizeBytes, 1)).toEqual({ state: { kind: 'counted', observed }, tone: 'muted' })
+    expect(counted(2, 0, 2)).toEqual({
+      state: { kind: 'counted', observed: { count: 2, sizeBytes: 0, sizeUnknown: 2 } }, tone: 'muted',
+    })
+    expect(counted(0, 0, 0, 1)).toEqual({
+      state: { kind: 'partial', recordsNotRead: 1, observed: null }, tone: 'warn',
+    })
+    expect(counted(3, observed.sizeBytes, 1, 2)).toEqual({
+      state: { kind: 'partial', recordsNotRead: 2, observed }, tone: 'warn',
+    })
+    expect(counted(0, 0)).toEqual({ state: null, tone: undefined })
+    expect(left({ error: 'no answer' })).toEqual({ state: { kind: 'not_read', reason: 'no answer' }, tone: 'warn' })
+    expect(left(undefined)).toEqual({ state: null, tone: undefined })
   })
 })

@@ -731,18 +731,33 @@ let test_keeper_instructions_keep_line_breaks () =
       ; ops = [ Wc.Set_scalar { table = "keeper"; key = "instructions"; value = edited } ]
       }
     in
-    let patch_res =
-      Candle_cfg_api.config_patch_json
-        ~config
-        ~actor:"tui-test"
-        ~caller:None
-        ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request patch_req))
-        ()
-      |> ok_or_fail "POST /api/v1/config/patch (keeper.instructions)"
+    let patch request =
+      let json =
+        Candle_cfg_api.config_patch_json
+          ~config
+          ~actor:"tui-test"
+          ~caller:None
+          ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request))
+          ()
+        |> ok_or_fail "POST /api/v1/config/patch (keeper.instructions)"
+      in
+      match Wc.decode_patch_response json with
+      | Ok response -> response
+      | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
     in
-    (match Wc.decode_patch_response patch_res with
-     | Ok pr -> Alcotest.(check bool) "the patch changed the file" true pr.changed
-     | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg));
+    let preview = patch { patch_req with dry_run = true } in
+    let for_alpha = Wc.is_keeper_preview ~name:"alpha" ~target:patch_req.target in
+    Alcotest.(check bool) "the Keeper can show its server diff" true (for_alpha preview);
+    Alcotest.(check bool) "a different Keeper cannot use that file's diff" false
+      (Wc.is_keeper_preview ~name:"beta" ~target:(Wc.Target_keeper "beta") preview);
+    Alcotest.(check bool) "a switch away from the Keeper hides that diff" false
+      (Wc.is_keeper_preview ~name:"alpha" ~target:Wc.Target_runtime preview);
+    let unchanged_sha, unchanged = read_instructions () in
+    Alcotest.(check bool) "the preview did not write the role" true
+      (String.equal sha unchanged_sha && unchanged.value = before.value);
+    let saved = patch patch_req in
+    Alcotest.(check bool) "the patch changed the file" true saved.changed;
+    Alcotest.(check bool) "a save is not a preview" false (for_alpha saved);
     let _, after = read_instructions () in
     Alcotest.(check bool) "the written instructions read back unchanged" true
       (after.value = Wc.Val_string edited))

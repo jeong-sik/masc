@@ -199,7 +199,8 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
       | Keeper_microvm_backend.Apple_container, None ->
         Result.map Option.some
           (resolve_apple_volume_names
-             ~base_path:t.config.base_path ~keeper_name:t.meta.name ~timeout_sec)
+             ~base_path:t.config.base_path ~keeper_name:t.meta.name
+             ~created_at:t.meta.created_at ~timeout_sec)
       | (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata), _ ->
         Ok None
     in

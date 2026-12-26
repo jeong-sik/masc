@@ -184,6 +184,13 @@ let unchanged_bindings_are_not_parsed_again () = with_store (fun root store ->
   (* More than the 256 entries a cache holds by default. *)
   let ids = List.init 300 (Printf.sprintf "binding-%d") in
   List.iter (fun id -> write (path id) (bytes id 1)) ids;
+  (* Both caches may keep a value only if its file had settled before
+     the first read. Take each fixture's version once. *)
+  let module Version = File_version_cache.Strict in
+  let versions = List.map (fun id -> Version.version_of_stats (Unix.stat (path id))) ids in
+  while not (List.for_all (Version.settled ~now:(Unix.gettimeofday ())) versions) do
+    Unix.sleepf 0.001
+  done;
   let reading () = (unwrap (Store.read_bindings store)).readable in
   let inventory () = List.map snd (Store.binding_inventory ~root).records in
   let first = reading () and first_inventory = inventory () in

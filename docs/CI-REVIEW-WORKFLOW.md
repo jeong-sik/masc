@@ -69,7 +69,8 @@ executables in one Dune invocation, type-checks the whole tree with
 Successful non-documentation input fingerprints skip toolchain setup and build;
 the summary names the actual previously built SHA, and a skip is not compilation
 evidence for a newer SHA. Existing opam caching and a shared Dune cache reduce
-repeated work. Each main build saves the Dune cache pull requests start from.
+repeated work. Each main build saves the Dune cache that a pull request's
+type-check and selected suites start from.
 Builds are serialized without cancelling the active build.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.

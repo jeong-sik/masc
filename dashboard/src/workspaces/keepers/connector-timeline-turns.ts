@@ -6,7 +6,7 @@ import type { TimelineCall, TimelineReceipt, TimelineRow } from './connector-tim
 // many turns, and over a third of them repeated the call the same Keeper had
 // made in its previous turn. A turn is the unit the operator reads.
 
-type Calls = readonly [TimelineCall, ...TimelineCall[]]
+type Calls = [TimelineCall, ...TimelineCall[]]
 
 export interface TurnGroup {
   readonly kind: 'turn'
@@ -14,7 +14,7 @@ export interface TurnGroup {
   readonly keeper: string
   readonly turn: number
   /** The turn's calls this list shows, in its order: a turn can have more. */
-  readonly rows: Calls
+  readonly rows: Readonly<Calls>
 }
 
 export interface ChatGroup {
@@ -24,10 +24,33 @@ export interface ChatGroup {
   readonly rows: [TimelineReceipt, ...TimelineReceipt[]]
 }
 
-export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | TurnGroup | ChatGroup
+export type StreamGroup = TurnGroup | ChatGroup
+export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | StreamGroup
 
 export function streamItemId(item: StreamItem) {
   return item.kind === 'row' ? item.row.id : item.id
+}
+
+export function leadingRow(item: StreamItem) {
+  return item.kind === 'row' ? item.row : item.rows[0]
+}
+
+// A live receipt can become the first row of an existing conversation.
+// Paging can turn a single row into a group. In both cases the selected
+// row still belongs to exactly one displayed item.
+export function itemForRow(items: readonly StreamItem[], id: string) {
+  return items.findIndex(item => item.kind === 'row'
+    ? item.row.id === id
+    : item.rows.some(row => row.id === id))
+}
+
+const conversationKey = (row: TimelineReceipt) => 'chat:' + row.id
+
+// A turn can contain an already expanded call. An adjacent conversation
+// can contain several previously open runs. A named thread has its own ID.
+export function expansionKeys(group: StreamGroup) {
+  if (group.kind === 'turn') return [group.id, ...group.rows.map(row => row.id)]
+  return group.scope === 'thread' ? [group.id] : group.rows.map(conversationKey)
 }
 
 // Context is issued for one Keeper, tenant and channel on the server.
@@ -48,7 +71,8 @@ function chatGroups(rows: readonly TimelineRow[]) {
       row.receipt.tenantId, context.kind, context.id])
     const found = context.kind === 'thread' || last === key ? groups.get(key) : undefined
     const group: ChatGroup = found ?? {
-      kind: 'chat', id: 'chat:' + (context.kind === 'thread' ? key : row.id), scope: context.kind, rows: [row],
+      kind: 'chat', id: context.kind === 'thread' ? 'chat:' + key : conversationKey(row),
+      scope: context.kind, rows: [row],
     }
     if (found) found.rows.push(row)
     groups.set(key, group)
@@ -73,13 +97,14 @@ function turnOf(row: TimelineRow): TurnCall | undefined {
     : { call: row, turn, key: JSON.stringify([row.entry.keeper, row.entry.trace_id ?? null, turn]) }
 }
 
-function byTurn(rows: readonly TimelineRow[]): Map<string, { readonly turn: number; readonly calls: Calls }> {
-  const turns = new Map<string, { readonly turn: number; readonly calls: Calls }>()
+function byTurn(rows: readonly TimelineRow[]) {
+  const turns = new Map<string, { turn: number; calls: Calls }>()
   for (const row of rows) {
     const found = turnOf(row)
     if (!found) continue
     const seen = turns.get(found.key)
-    turns.set(found.key, { turn: found.turn, calls: seen ? [...seen.calls, found.call] : [found.call] })
+    if (seen) seen.calls.push(found.call)
+    else turns.set(found.key, { turn: found.turn, calls: [found.call] })
   }
   return turns
 }
@@ -119,8 +144,10 @@ export function repeatedCalls(rows: readonly TimelineRow[]): ReadonlyMap<string,
   const byKeeper = new Map<string, { readonly turn: number; readonly calls: Calls; readonly at: number }[]>()
   for (const { turn, calls } of byTurn(rows).values()) {
     const keeper = calls[0].entry.keeper
-    const at = Math.min(...calls.map(call => call.entry.ts))
-    byKeeper.set(keeper, [...byKeeper.get(keeper) ?? [], { turn, calls, at }])
+    const at = calls.reduce((first, call) => Math.min(first, call.entry.ts), calls[0].entry.ts)
+    const seen = byKeeper.get(keeper)
+    if (seen) seen.push({ turn, calls, at })
+    else byKeeper.set(keeper, [{ turn, calls, at }])
   }
   const repeated = new Map<string, number>()
   const signature = (call: TimelineCall) => call.entry.input_fingerprint === undefined ? undefined

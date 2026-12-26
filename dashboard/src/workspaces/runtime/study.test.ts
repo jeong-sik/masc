@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
-import { addonAsks, decodeLaneAddonAsksResponse } from '../../api/addon-asks'
+import { addonAsks, decodeLaneAddonAsksResponse, loadAddonAsks } from '../../api/addon-asks'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
@@ -54,6 +54,7 @@ describe('an operator in another workspace tab', () => {
   let graded: boolean
   let changed: boolean
   let reads: number
+  let nextList: Promise<Response> | null
 
   beforeEach(() => {
     resetAuthStateForTests()
@@ -65,6 +66,7 @@ describe('an operator in another workspace tab', () => {
     open = [quiz]
     sent = []
     reads = 0
+    nextList = null
     changed = false
     graded = false
     record = () => {
@@ -77,7 +79,7 @@ describe('an operator in another workspace tab', () => {
         sent.push(JSON.parse(String(init?.body)))
         return record()
       }
-      if (path === '/api/v1/lane-addons/asks') return json({ asks: open })
+      if (path === '/api/v1/lane-addons/asks') return nextList ?? json({ asks: open })
       if (path === '/api/v1/lane-addons?instance_id=live-7') {
         reads++
         return json({ instances: [changed ? { ...instance, configuration: { id: 'other' } } : instance], rows: graded ? rows : [] })
@@ -185,6 +187,37 @@ describe('an operator in another workspace tab', () => {
     expect(view.getByText('lost')).toBeTruthy()
     expect(newRound.disabled).toBe(false)
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a written answer editable during a list refresh and never submits to another installation', async () => {
+    const question = { ...quiz, questions: [quiz.questions[1]] }
+    open = [question]
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const round = within(await view.findByRole('dialog'))
+    const text = round.getByRole<HTMLTextAreaElement>('textbox')
+    text.focus()
+    fireEvent.input(text, { target: { value: '그' } })
+    const send = round.getByRole<HTMLButtonElement>('button', { name: '제출하고 풀이 보기' })
+    let finish!: (response: Response) => void
+    nextList = new Promise<Response>((resolve) => { finish = resolve })
+    act(() => { void loadAddonAsks('manual') })
+    expect(send.disabled).toBe(true)
+    expect(text.disabled).toBe(false)
+    expect(document.activeElement).toBe(text)
+    fireEvent.input(text, { target: { value: '근거' } })
+    const other = { ...question, declaration_id: 'second' }
+    finish(json({ asks: [other, question] }))
+    await waitFor(() => expect(send.disabled).toBe(false))
+    expect(text.value).toBe('근거')
+    expect(document.activeElement).toBe(text)
+    nextList = null
+    open = [other]
+    await act(async () => { await loadAddonAsks('manual') })
+    expect(text.disabled).toBe(true)
+    expect(send.disabled).toBe(true)
+    fireEvent.click(send)
+    expect(sent).toEqual([])
   })
 
   it('defers only the named installation and drops private drafts at a session change', async () => {

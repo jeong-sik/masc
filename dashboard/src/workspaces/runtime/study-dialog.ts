@@ -21,7 +21,11 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const current = currentQuestion(ask)
   const read = addonAsks.value
-  const disabled = sending || !current || !canManageWorkspaceContent(authSession.value)
+  const settled = read.kind === 'value' && !read.stale
+  // A note about another installation also refreshes this list. Disabling
+  // a focused text field mid-refresh would interrupt IME composition.
+  const editingLocked = sending || (settled && !current) || !canManageWorkspaceContent(authSession.value)
+  const disabled = editingLocked || !current
   const answer = (id: string, value: AskAnswerDraft | null) => putAnswer(ask, id, value)
   const submit = () => void sendRound(ask)
   const move = (next: number) => {
@@ -33,13 +37,12 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
   const finished = answered.kind === 'complete'
   const filled = finished ? ask.questions.length : ask.questions.length - answered.count
   const missing = ask.questions.findIndex((q) => answersOf([q], draft).kind === 'missing')
-  const settled = read.kind === 'value' && !read.stale
   const typed = question && answersOf([question], draft).kind === 'complete'
   const next = index + 1 < ask.questions.length ? index + 1 : missing
   if (!question) return html`<p role="alert">질문을 읽지 못했습니다.</p>`
   return html`
     ${error && html`<p className="study-error" role="alert">${error}</p>`}
-    ${!current && !sending && html`<div role="status" className="study-line">
+    ${!current && !sending && (settled || read.kind === 'failed') && html`<div role="status" className="study-line">
       ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
       <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
     </div>`}
@@ -60,7 +63,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
       ${ask.keeper && html`<p>${ask.keeper.called
         ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
         : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
-      <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${disabled}
+      <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${editingLocked}
         study=${true} onAnswer=${answer} />
       <div className="study-line study-actions">
         <button type="button" className="btn-ghost" disabled=${sending || index === 0}

@@ -331,11 +331,11 @@ whether a past operation was already consumed.
 
 #### Before upgrading past tool composition
 
-The replacement can read compact composition disposition witnesses, but a
-full `keeper_composition_completed` event can still block the queue reader.
-A full event can be pending, be the source of a transition in the snapshot,
-or appear in the transition journal's recovery state. A count from another
-workspace does not establish that this workspace is ready to upgrade.
+The replacement has no `keeper_composition_completed` event and refuses a
+queue that still names one. The name can be in a pending event, in the source
+or the compact witness of a transition in the snapshot, or in the transition
+journal's recovery state. A count from another workspace does not establish
+that this workspace is ready to upgrade.
 
 1. Keep the current binary and take a consistent backup of the workspace
    with writers stopped. Keep each Keeper's snapshot, transition journal and

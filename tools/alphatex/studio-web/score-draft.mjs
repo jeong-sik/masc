@@ -93,4 +93,3 @@ export function transformed(notes, kind, amount) {
     }
   })
 }
-

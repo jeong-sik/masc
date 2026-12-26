@@ -1,5 +1,6 @@
 import { barAt, barSpan, meterSegments } from '../meter-bars.mjs'
-import { describePerformance } from '../studio-performance.mjs'
+import { applySourceEdits, describePerformance } from '../studio-performance.mjs'
+import { sourceEditsFor } from './score-draft.mjs'
 import { checkedClock, clockForEdit, scoreTick } from '../studio-clock.mjs'
 import { checkedSections, emptySheet, keepStaves } from '../studio-sheet.mjs'
 import { selectionBar } from './proposal-audition.mjs'
@@ -34,7 +35,10 @@ export function scoreSong(song, draft) {
   if (song.sheet?.clock === sheet?.clock && song.sheet?.endTick === sheet?.endTick) return { ...song, sheet }
   if (sheet?.clock) return { ...song, sheet, ticks: sheet.endTick, meters: sheet.clock.meters, tempos: sheet.clock.tempos }
   if (song.sheet?.clock || song.sheet?.endTick) {
-    const { ticks, meters, tempos } = describePerformance({ kind: song.kind, sheet }, song.midi)
+    // A saved insertion may have pushed the last note past the file's
+    // original end marker. Undo the notes before measuring the restored song.
+    const source = applySourceEdits(song.kind, song.midi, sourceEditsFor(song, draft))
+    const { ticks, meters, tempos } = describePerformance({ kind: song.kind, sheet }, source)
     return { ...song, sheet, ticks, meters, tempos }
   }
   return { ...song, sheet, ticks: Math.max(song.ticks, sheet?.endTick ?? 0) }

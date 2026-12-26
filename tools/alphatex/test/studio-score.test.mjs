@@ -75,6 +75,21 @@ test('failed string, timing and section changes leave the same revision and soun
 const midi = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
 const meta = (tick, type, ...data) => ({ tick, kind: 'meta', type, data })
 const smf = tracks => exportMidiSource(midiSourceFromTracks(tracks, { ppq: 120 }))
+test('undo after saving an inserted first bar restores the end of the last source note', async t => {
+  const run = await workspace(t)
+  const raw = smf([[midi(360, 0x90, 60, 80), midi(480, 0x80, 60, 0), meta(480, 0x2f)]])
+  const song = await run({ op: 'import', name: 'one.mid', data: dataOf(raw) })
+  const original = draftOf(song)
+  const insert = editBars(song, original, measure(0, 480), { kind: 'insert', count: 1, after: false })
+  const saved = await save(run, song, insert.draft)
+  assert.equal(saved.ticks, 960)
+  const restored = scoreSong(saved, original)
+  assert.equal(writtenEnd(restored, original), 480)
+  const again = await save(run, saved, original)
+  assert.equal(again.ticks, 480)
+  assert.deepEqual(played(await read(run, song.id)), [[60, 360, 120]])
+})
+
 const clock = performance => performance.events.map(event => meterEvent(event) ?? tempoEvent(event)).filter(Boolean)
   .map(e => [e.tick, e.value ?? e.numerator + '/' + e.denominator]).sort((a, b) => a[0] - b[0])
 

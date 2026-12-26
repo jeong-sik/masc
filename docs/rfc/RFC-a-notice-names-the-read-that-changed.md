@@ -616,6 +616,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 권한 회수(`Permission_revocation`)에는 알리지 않는다. 이 기록은 grant 만 받는다(`lib/auth/authz_state.ml:1163-1221`). 목록은 Runtime 을 주인으로 읽고 grant 는 읽지 않는다(`lib/auth/authz_runtime.ml:41-43`).
   - 가르는 함수는 `Provider_accounts_view.changes_the_list` 다. 관찰 방송이 `Provider_accounts_view.subscribe_changed` 로 듣는다.
 - ATD 에 `provider_accounts` 를 더한다. 비교 기준은 두지 않는다. 쓰기 하나가 알림 하나다.
+- 사람이 만든 Keeper 목록(`personalKeepers`)도 같은 길로 알린다. 이름은 `personal_keepers` 다. 이 목록을 바꾸는 기록은 `Keeper` 하나다(`Personal_keepers_view.subscribe_changed`). 대시보드의 개인 Keepers 와 개인 연결 기록, TUI 의 개인 Keepers 가 이 이름을 따른다.
 - scope 는 §9-9 다. 이 읽기는 사람마다 다른데, 알림 scope 에는 사람이 없다(`lib/sse_event/sse_event.atd:49-54`).
 
 서버 2 — Shell:

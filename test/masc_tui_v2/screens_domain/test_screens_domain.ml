@@ -1725,6 +1725,47 @@ let test_empty_loading_and_failed_observed_states () =
   in
   assert_grid_invariants ~label:"Empty/Infra" g3
 
+(* A list that was not read has no count, in its card or in its pill. *)
+let test_a_list_that_was_not_read_is_not_counted () =
+  let unread =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let read = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
+  let text render = grid_all_text (render_into ~cols:140 ~rows:40 render) in
+  let check label expected needle text =
+    Alcotest.(check bool) (label ^ ": " ^ needle) expected
+      (Text_util.contains_ci ~needle text)
+  in
+  let sandboxes (m : Model.t) =
+    text
+      (Screen_infra.render
+         ~model:{ m with infra = Infra_store.set_tab Nav.Infra_sandboxes m.infra })
+  in
+  check "unread sandboxes" false "Keeper Sandbox Fleet (" (sandboxes unread);
+  check "read sandboxes" true "Keeper Sandbox Fleet (" (sandboxes read);
+  let board (m : Model.t) =
+    text
+      (Screen_knowledge.render
+         ~model:
+           { m with
+             knowledge = Knowledge_store.set_tab Nav.Knowledge_board m.knowledge })
+  in
+  List.iter
+    (fun pill ->
+      check "unread Board" false pill (board unread);
+      check "read Board" true pill (board read))
+    [ "All ("; "Verify ("; "Direct (" ];
+  let efficiency (m : Model.t) =
+    text
+      (Screen_runtime.render
+         ~model:
+           { m with
+             runtime = Runtime_state.set_tab Nav.Runtime_efficiency_spend m.runtime })
+  in
+  check "unread models and Keepers" true "— mdl · — kp" (efficiency unread);
+  check "read models" false "— mdl" (efficiency read)
+
 let test_p1_p2_verifier_regressions () =
   let m_base = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
   (* P1-1: Sandboxes tab render *)
@@ -2090,7 +2131,21 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
      && List.for_all (function
             | Infra_store.Declared { profile = Wire_keepers_roster.Profile_microvm; _ } -> true
             | Infra_store.Declared _ | Infra_store.Reported _ | Infra_store.Retained _ -> false)
-          view.entries)
+          view.entries);
+  let m =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let grid =
+    render_into ~cols:140 ~rows:40
+      (Screen_infra.render
+         ~model:
+           { m with fleet; infra = Infra_store.set_tab Nav.Infra_sandboxes infra })
+  in
+  Alcotest.(check bool) "the rows of the roster are counted" true
+    (Text_util.contains_ci
+       ~needle:(Printf.sprintf "Keeper Sandbox Fleet (%d)" (List.length keepers))
+       (grid_all_text grid))
 
 let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
@@ -3526,6 +3581,8 @@ let () =
       , [
           Alcotest.test_case "empty/loading/failed Observed resilience" `Quick
             test_empty_loading_and_failed_observed_states;
+          Alcotest.test_case "a list that was not read is not counted" `Quick
+            test_a_list_that_was_not_read_is_not_counted;
         ] );
       ( "verifier_regressions"
       , [

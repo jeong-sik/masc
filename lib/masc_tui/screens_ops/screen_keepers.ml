@@ -1334,16 +1334,18 @@ let render_with_history_rows
           in
           let counts = count_fleet ~model all_ks in
           let stale_roster = Observed.is_stale model.fleet.keepers in
+          let roster_read = Observed.is_value model.fleet.keepers in
           let roster_spec : Card.spec =
             {
               (Card.default_spec
                  ~title:
-                   (Int.to_string (List.length all_ks) ^ " "
+                   ((if roster_read then Int.to_string (List.length all_ks) ^ " " else "")
                     ^ Ops_common.say model ~ko:"Keeper 플릿" ~en:"Keepers Fleet"))
               with
               subtitle =
-                Some
-                  (let axis_unit =
+                Option.map
+                  (fun _ ->
+                   let axis_unit =
                      match model.fleet.group_axis with
                      | Fleet_state.Group_by_company ->
                          Ops_common.say model ~ko:"조직" ~en:"companies"
@@ -1354,9 +1356,11 @@ let render_with_history_rows
                      | Fleet_state.Group_by_runtime ->
                          Ops_common.say model ~ko:"런타임" ~en:"runtimes"
                    in
-                   Int.to_string (List.length groups) ^ " " ^ axis_unit);
+                   Int.to_string (List.length groups) ^ " " ^ axis_unit)
+                  (Observed.to_option model.fleet.keepers);
               badge =
-                (if stale_roster then
+                (if not roster_read then None
+                 else if stale_roster then
                    Some
                      {
                        Card.glyph = Some Glyph.Transport_stale;
@@ -1492,9 +1496,9 @@ let render_with_history_rows
         {
           (Card.default_spec
              ~title:
-               (Printf.sprintf "%s (%d)"
+               (Format_val.title_with_count
                   (Ops_common.say model ~ko:"Keeper 플릿" ~en:"Keepers Fleet")
-                  (List.length all_ks)))
+                  (Observed.map (fun _ -> List.length all_ks) model.fleet.keepers)))
           with
           subtitle =
             Some
@@ -1502,8 +1506,9 @@ let render_with_history_rows
                  (Nav.keepers_fleet_mode_label model.fleet.fleet_mode)
               ^ trunc_suffix);
           badge =
-            Some
-              (if stale_roster then
+            Option.map
+              (fun _ ->
+               if stale_roster then
                  {
                    Card.glyph = Some Glyph.Transport_stale;
                    text = Printf.sprintf "%d/%d" hc.active hc.total;
@@ -1522,7 +1527,8 @@ let render_with_history_rows
                        (if counts.attn + counts.failing > 0 then
                           Theme.Status_attention
                         else Theme.Status_ok);
-                 });
+                 })
+              (Observed.to_option model.fleet.keepers);
           hotkey =
             Some
               (Ops_common.say model ~ko:"[Enter/z] 확대 · [ / ] 모드"

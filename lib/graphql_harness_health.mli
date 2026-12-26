@@ -1,17 +1,12 @@
-(** The evaluation harness's health: verdicts, calibration, gate counts, and the cached read. *)
+(** What the evaluation harness judged: verdicts, calibration, and the cached
+    read. A review that ended without a verdict has no row here; the
+    verification runs keep it. *)
 
 val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
 (** Drop cached domain harness-health snapshots for [base_path], or for every
     workspace when omitted. Called from
     [Server_runtime_bootstrap] via {!Eval_calibration.install_written_observer}
     when verdict or human-label records are appended. *)
-
-type harness_rail_status =
-  | Hrs_healthy
-  | Hrs_warning
-  | Hrs_stale
-  | Hrs_idle
-[@@deriving enumerate]
 
 type harness_evaluation_gate =
   | Heg_structured_tool
@@ -45,46 +40,31 @@ type harness_model_identity_observation = {
   hmio_unobserved_causes : harness_model_identity_unobserved_causes;
 }
 
-type harness_gate_count = {
-  hgc_gate : harness_evaluation_gate;
-  hgc_count : int;
-}
-
 type harness_calibration_stats = {
   hcs_total_verdicts : int;
   hcs_approve_count : int;
   hcs_reject_count : int;
-  hcs_gate_distribution : harness_gate_count list;
   hcs_labeled_count : int;
   hcs_false_positive_count : int;
   hcs_false_negative_count : int;
   hcs_agreement_rate : float option;
-  hcs_fallback_count : int;
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
   hcs_distinct_runtime_rate : float option;
   hcs_model_identity_observation : harness_model_identity_observation;
-  hcs_recent_fallback_reasons : string list;
   hcs_unreadable_record_count : int;
 }
 
-type harness_health_overview = {
-  hho_evaluator_status : harness_rail_status;
-  hho_last_signal_at : float option;
-  hho_stale_at : float option;
-  hho_fallback_ratio : float option;
-}
+type harness_health_overview = { hho_last_signal_at : float option }
 
 type harness_verdict_row = {
   hvr_timestamp : float;
   hvr_task_id : string;
   hvr_task_title : string;
   hvr_agent_name : string;
-  hvr_gate : harness_evaluation_gate;
   hvr_decision : harness_verdict_decision;
   hvr_reason : string;
   hvr_evaluator_runtime : string;
-  hvr_fallback_reason : string option;
   hvr_notes_hash : string;
 }
 

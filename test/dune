@@ -673,7 +673,6 @@
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
-  test_keeper_noop_backoff
   test_keeper_chat_store
   test_keeper_chat_blocks
   test_keeper_chat_event_log
@@ -1039,7 +1038,6 @@
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
-  test_keeper_noop_backoff
   test_keeper_chat_store
   test_keeper_chat_blocks
   test_keeper_chat_event_log

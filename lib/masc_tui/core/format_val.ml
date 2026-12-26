@@ -133,6 +133,11 @@ let format_observed unit_kind obs ~lang =
         Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Transport_stale) formatted
       else formatted
 
+let title_with_count title = function
+  | Observed.Value { data = count; _ } -> Printf.sprintf "%s (%d)" title count
+  | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+      title
+
 let overage_active_label =
   Say.make ~ko:"추가 크레딧 사용 중" ~en:"Overage active"
 

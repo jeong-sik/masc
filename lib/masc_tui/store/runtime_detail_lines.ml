@@ -397,8 +397,9 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
       | None -> ());
       match Runtime_prompts_store.selected_async_request rt with
       | None -> (
-          match Observed.to_option rt.async_requests with
-          | Some { state = Wire_async_requests.Async_unavailable _; _ } ->
+          match rt.async_requests with
+          | Observed.Value
+              { data = { state = Wire_async_requests.Async_unavailable _; _ }; _ } ->
               push_all
                 (Detail_text.wrap_lines ~width:w
                    (Say.resolve lang
@@ -406,11 +407,17 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
                          ~ko:"비동기 브로커를 사용할 수 없습니다 — 활성 요청 수 미보고"
                          ~en:
                            "Async broker unavailable — request counts not reported")))
-          | Some { state = Wire_async_requests.Async_ready _; _ } | None ->
+          | Observed.Value
+              { data = { state = Wire_async_requests.Async_ready _; requests = [] }; _ } ->
               push
                 (Say.resolve lang
                    (Say.make ~ko:"활성 비동기 요청이 없습니다."
-                      ~en:"No active async requests.")))
+                      ~en:"No active async requests."))
+          (* The list beside this pane says why it has no row to select. *)
+          | Observed.Value
+              { data = { state = Wire_async_requests.Async_ready _; requests = _ :: _ }; _ }
+          | Observed.Loading _ | Observed.Absent | Observed.Unreported
+          | Observed.Failed _ -> ())
       | Some r ->
           push ~tone:Detail_text.Line_section "Request Detail";
           push_kv ~prefix:"Request ID: " r.request_id;

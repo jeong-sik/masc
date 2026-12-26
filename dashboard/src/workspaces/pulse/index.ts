@@ -18,7 +18,7 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
-import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, isKeeperPathResting, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
@@ -95,7 +95,6 @@ import {
   formatCompactCount,
   isKeeperActive,
   isKeeperFailing,
-  isKeeperPathResting,
   attentionEntryRows,
   groupAttentionRows,
   observeKeeperContextPct,

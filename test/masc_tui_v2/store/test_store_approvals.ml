@@ -714,6 +714,20 @@ let suites =
                     };
                 }
               in
+              let detail_lines async_requests =
+                Runtime_detail_lines.runtime_pp_detail_lines ~width:80
+                  { m_async with runtime = { m_async.runtime with async_requests } }
+              in
+              Alcotest.(check (list bool))
+                "the detail pane speaks about the requests only once they were read"
+                [ true; false; false ]
+                (List.map
+                   (fun async_requests -> detail_lines async_requests <> [])
+                   [
+                     m_async.runtime.async_requests;
+                     Observed.unreported;
+                     Observed.failed ~reason:"offline" ~retryable:true ~at:t0;
+                   ]);
               let ev_async =
                 Msg.Sse_observer_delivery
                   {

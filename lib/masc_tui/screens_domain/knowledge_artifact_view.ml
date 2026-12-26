@@ -419,9 +419,6 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let k = model.knowledge in
-  let art_n =
-    match Observed.to_option k.artifacts with Some xs -> List.length xs | None -> 0
-  in
   let { Knowledge_panes.doc_tabs; panes } = Knowledge_panes.artifacts ~bp rect model in
   let mode_lbl =
     match k.artifact_view_mode with
@@ -432,9 +429,9 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
     [
       {
         H.label =
-          Printf.sprintf "%s (%d)"
+          Format_val.title_with_count
             (Say.resolve lang (Say.make ~ko:"산출물" ~en:"Artifacts"))
-            art_n;
+            (Observed.map List.length k.artifacts);
         active = true;
         tone = Some Theme.Status_ok;
         glyph = Some Glyph.Tool_square;

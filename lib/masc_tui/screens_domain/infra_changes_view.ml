@@ -254,10 +254,11 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
   let ch_inner =
     Card.draw ~cache grid ~rect:changes_rect ~theme
       (H.card_spec ?subtitle:gap_note ~focused:ch_focused
-         (Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "Keeper 파일 변경 (%d)" (List.length changes))
-               ~en:(Printf.sprintf "Keeper File Changes (%d)" (List.length changes)))))
+         (Format_val.title_with_count
+            (Say.resolve lang (Say.make ~ko:"Keeper 파일 변경" ~en:"Keeper File Changes"))
+            (match Infra_store.selected_repo_activity inf with
+             | Some (_, activity) -> Observed.map (fun _ -> List.length changes) activity
+             | None -> Observed.unreported)))
   in
   if not (Rect.is_empty ch_inner) then begin
     if changes = [] then

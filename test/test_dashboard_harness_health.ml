@@ -101,7 +101,7 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
     { verdict = Some (Review.Reject { reason = "no evidence"; flaws = None })
     ; evaluator_runtime = "judge-alias"; generator_runtime = None
     ; evaluator_execution = None
-    ; gate = Review.Invalid_verdict; fallback_reason = Some "bad shape"
+    ; gate = Review.Structured_tool; fallback_reason = None
     ; retryable_runtimes = []; model_absent_runtimes = [] } in
   Calibration.record_verdict ~base_path:dir ~task_id:"task-listed" ~req ~result ();
   let store = Calibration.store ~base_path:dir in
@@ -125,11 +125,9 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
             calibration { totalVerdicts }
             recentVerdicts {
               taskId
-              gate
               decision
               reason
               evaluatorRuntime
-              fallbackReason
             }
             recentVerdictsUnreadableCount
           }
@@ -139,11 +137,9 @@ let test_recent_verdicts_list_only_rows_the_writer_produces () =
    | [ row ] ->
      let text name = Yojson.Safe.Util.(row |> member name |> to_string) in
      check string "task" "task-listed" (text "taskId");
-     check string "gate" "INVALID_VERDICT" (text "gate");
      check string "decision" "REJECT" (text "decision");
      check string "reason" "no evidence" (text "reason");
-     check string "evaluator" "judge-alias" (text "evaluatorRuntime");
-     check string "fallback reason" "bad shape" (text "fallbackReason")
+     check string "evaluator" "judge-alias" (text "evaluatorRuntime")
    | rows -> Alcotest.failf "expected one listed verdict, got %d" (List.length rows));
   check int "the envelope reports the passed-over row" 1
     Yojson.Safe.Util.(json |> member "recentVerdictsUnreadableCount" |> to_int);

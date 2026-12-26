@@ -329,9 +329,11 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 5. **Candle & Scorecard**: fleet Candle ledger (`Query.candleLedger`),
    policy/half-life status, Keeper balances, unattributed payout diagnostics,
    and group/fleet performance scorecard.
-6. **Harness** (Harness Health): live evaluator calibration metrics, pre-compact
-   / handoff / verdict health, and selected verdict detail (`Query.harnessHealth` via `GET /graphql`)
-   including exact 64-hex `notes_hash`. Press `y` (approve) or `n` (reject) to
+6. **Harness** (Harness Health): the recent verdicts, evaluator calibration
+   metrics with the time of the last verdict, and selected verdict detail (`Query.harnessHealth` via `GET /graphql`)
+   including exact 64-hex `notes_hash`. A review that ended without a verdict is
+   not on this tab; its request says so in the Verification pane of **Goals**.
+   Press `y` (approve) or `n` (reject) to
    open the `Harness_overrule` modal (pre-seeded only when the selected verdict
    carries a valid 64-char lowercase hex `notes_hash`; strict 64-hex validation
    enforced on submit).

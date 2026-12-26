@@ -1154,12 +1154,7 @@ let test_harness_followup_preserves_undrained_sample () =
               {
                 generated_at = 1.0;
                 scope_note = "";
-                overview =
-                  {
-                    evaluator_status = HEALTHY;
-                    fallback_ratio = Some 0.0;
-                    last_signal_at = None;
-                  };
+                overview = { last_signal_at = None };
                 calibration =
                   {
                     total_verdicts = 1;
@@ -1169,11 +1164,9 @@ let test_harness_followup_preserves_undrained_sample () =
                     false_positive_count = 0;
                     false_negative_count = 0;
                     agreement_rate = Some 0.0;
-                    fallback_count = 0;
                     distinct_runtime_count = 0;
                     verdicts_with_generator_runtime = 0;
                     distinct_runtime_rate = None;
-                    recent_fallback_reasons = [];
                     unreadable_record_count = 0;
                   };
                 recent_verdicts =
@@ -1183,11 +1176,9 @@ let test_harness_followup_preserves_undrained_sample () =
                       task_id = "first-verdict";
                       task_title = "";
                       agent_name = "";
-                      gate = STRUCTURED_TOOL;
                       decision = APPROVE;
                       reason = "";
                       evaluator_runtime = "";
-                      fallback_reason = None;
                       notes_hash = "";
                     };
                   ];

@@ -407,7 +407,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           {
             provider = "openai";
             provider_label = "OpenAI";
-            attached = true;
+            attached = Some true;
             accounts =
               Wire_keeper_oauth.Accounts_listed
                 [ Wire_keeper_oauth.Account_held
@@ -418,8 +418,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
                       shared_by = None;
                     } ];
             app_state_kind = "connected";
-            enabled = Some true;
-            switch_problem = None;
+            switch = Wire_keeper_oauth.Switch_on;
             also_on = [];
             discovered_at = None;
             tools = [ "search" ];
@@ -528,6 +527,79 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
          | Cmd.Http_post { req = Cmd.Post_oauth_identity_switch _; _ } -> true
          | _ -> false)
        cmds_sp_ent);
+
+  (* The key turns a switch to its other side. A switch that the server could
+     not read, or did not say, has none, so neither key asks for a change. *)
+  let with_switch switch =
+    {
+      m_id_dive with
+      keeper_context =
+        Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
+          ~keeper:"alpha"
+          {
+            sample_oauth_snap with
+            providers =
+              List.map
+                (fun (p : Wire_keeper_oauth.oauth_attached_provider) -> { p with switch })
+                sample_oauth_snap.providers;
+          }
+          base.keeper_context;
+    }
+  in
+  let asked_for (_, cmds) =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_oauth_identity_switch { enabled; _ }; _ } ->
+            Some enabled
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  List.iter
+    (fun (stand, switch, expected) ->
+      List.iter
+        (fun (key_name, ev) ->
+          Alcotest.(check (list bool))
+            (Printf.sprintf "[%s] on a switch that is %s" key_name stand)
+            expected
+            (asked_for (step (with_switch switch) ev)))
+        [ ("a", char_key "a"); ("Enter", mk_key Keymap.Input.Enter) ])
+    [
+      ("on", Wire_keeper_oauth.Switch_on, [ false ]);
+      ("off", Wire_keeper_oauth.Switch_off, [ true ]);
+      ("unreadable", Wire_keeper_oauth.Switch_unreadable "the file does not read", []);
+      ("without a login", Wire_keeper_oauth.Switch_not_connected, []);
+      ("unreported", Wire_keeper_oauth.Switch_unreported, []);
+    ];
+  (* A service that the server could not read is not called unattached. *)
+  let row_of attached =
+    let m =
+      {
+        m_id_dive with
+        keeper_context =
+          Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
+            ~keeper:"alpha"
+            {
+              sample_oauth_snap with
+              providers =
+                List.map
+                  (fun (p : Wire_keeper_oauth.oauth_attached_provider) ->
+                    { p with attached })
+                  sample_oauth_snap.providers;
+            }
+            base.keeper_context;
+      }
+    in
+    List.filter_map
+      (function
+        | Keeper_identity_rows.Identity_oauth { attachment; _ } -> Some attachment
+        | Keeper_identity_rows.Identity_oauth_account _
+        | Keeper_identity_rows.Identity_github -> None)
+      (Keeper_identity_rows.keeper_identity_entries m ~name:"alpha")
+  in
+  Alcotest.(check bool) "attached, unattached and not read are three rows" true
+    (row_of (Some true) = [ Keeper_identity_rows.Attached ]
+    && row_of (Some false) = [ Keeper_identity_rows.Unattached ]
+    && row_of None = [ Keeper_identity_rows.Attachment_unread ]);
 
   (* 5b. A service held under a second account lists each account on its own
      row; [U] and refresh on an account's row reach that account, and the

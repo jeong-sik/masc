@@ -47,16 +47,10 @@ val record_turn_latency_by_model_bucket :
   unit
 
 val has_substantive_tool_calls : string list -> bool
-val is_noop_cycle : has_text:bool -> tools_used:string list -> bool
-
-val visible_run_validation :
-  Keeper_agent_run.run_result -> Agent_core.Raw_trace.run_validation option
-
 val telemetry_reported_of_result : Keeper_agent_run.run_result -> bool
 val coverage_reason_of_result : Keeper_agent_run.run_result -> string option
 val coverage_stage_of_result : Keeper_agent_run.run_result -> string option
 val coverage_reason_of_no_result_outcome : Keeper_decision_outcome.t -> string
-val validated_evidence_preview : Agent_core.Raw_trace.run_validation -> string
 
 val scheduled_autonomous_outcome_of_result :
   has_text:bool ->
@@ -84,9 +78,8 @@ val select_proactive_preview :
   has_substantive_tools:bool ->
   tool_names:string list ->
   response_text:string ->
-  validated_evidence_preview:string option ->
   string
 (** scheduled-autonomous work preview, by precedence: visible model
     text (only when [is_visible_reply], so a no-output turn-limit observation
-    is not shown as output) -> substantive tool calls ->
-    validated evidence -> [previous]. Pure for unit testing. *)
+    is not shown as output) -> substantive tool calls -> [previous]. Pure for
+    unit testing. *)

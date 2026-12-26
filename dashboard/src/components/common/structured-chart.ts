@@ -1,9 +1,9 @@
 /**
- * Structured SVG chart renderer (`line`, `bar`, `area`, `pie`) and
- * ```` ```chart ```` JSON fence decoder.
+ * Structured SVG chart renderer (`line`, `bar`, `area`, `pie`).
  *
  * Used by `RichCodePreviewCard` (`src/components/common/rich-code-preview.ts`)
- * for Markdown ```` ```chart ```` fences across Chat, Board, Wiki, and Artifacts.
+ * for Markdown ```` ```chart ```` fences across Chat, Board, Wiki, and Artifacts,
+ * and by the connector timeline. `lib/chart-block.ts` reads the JSON.
  */
 
 import { html } from '../../lib/html'
@@ -13,8 +13,6 @@ import './rich-code-preview.css'
 import {
   BASE_HEIGHT, BASE_LABEL_PX, BASE_WIDTH, MIN_PLOT_PX, placeXLabels, useDrawnBox,
 } from './structured-chart-layout'
-
-export type StructuredChartType = 'line' | 'bar' | 'area' | 'pie'
 
 // A null measurement leaves its x position empty. The chat fence format
 // remains numeric. Service results can additionally represent gaps.
@@ -41,76 +39,6 @@ const CHART_PALETTE: readonly string[] = [
   'var(--chart-series-7, var(--k-7))',
   'var(--chart-series-8, var(--fg-1))',
 ]
-
-function normalizeChartType(raw: unknown): StructuredChartType {
-  if (typeof raw !== 'string') return 'line'
-  const lower = raw.trim().toLowerCase()
-  if (lower === 'bar' || lower === 'column') return 'bar'
-  if (lower === 'area') return 'area'
-  if (lower === 'pie' || lower === 'donut') return 'pie'
-  return 'line'
-}
-
-/**
- * Parse a ```` ```chart ```` fenced JSON block into a `ChatChartBlock`.
- * Returns `null` on invalid JSON or when required `series` data is missing so
- * callers cleanly fall back to a regular code block.
- */
-export function parseChartFenceJson(source: string): ChatChartBlock | null {
-  const trimmed = source.trim()
-  if (!trimmed.startsWith('{')) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return null
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const rec = parsed as Record<string, unknown>
-
-  if (!Array.isArray(rec.series) || rec.series.length === 0) return null
-  const series: Array<{ label: string; color?: string; values: number[] }> = []
-  for (const item of rec.series) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-    const s = item as Record<string, unknown>
-    const label = typeof s.label === 'string' && s.label.trim() ? s.label.trim() : `Series ${series.length + 1}`
-    if (!Array.isArray(s.values)) continue
-    const values = s.values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-    if (values.length === 0) continue
-    const color = typeof s.color === 'string' && s.color.trim() ? s.color.trim() : undefined
-    series.push({ label, color, values })
-  }
-  if (series.length === 0) return null
-
-  const title = typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : 'Chart'
-  const chartType = normalizeChartType(rec.chartType ?? rec.chart_type ?? rec.type ?? rec.kind)
-  const labels = Array.isArray(rec.labels)
-    ? rec.labels.map((l) => String(l))
-    : undefined
-  const xLabel = typeof rec.xLabel === 'string'
-    ? rec.xLabel
-    : typeof rec.x_label === 'string'
-      ? rec.x_label
-      : undefined
-  const yLabel = typeof rec.yLabel === 'string'
-    ? rec.yLabel
-    : typeof rec.y_label === 'string'
-      ? rec.y_label
-      : undefined
-  const yMaxRaw = rec.yMax ?? rec.y_max
-  const yMax = typeof yMaxRaw === 'number' && Number.isFinite(yMaxRaw) ? yMaxRaw : undefined
-
-  return {
-    t: 'chart',
-    chartType,
-    title,
-    series,
-    labels,
-    xLabel,
-    yLabel,
-    yMax,
-  }
-}
 
 function formatTickValue(value: number): string {
   if (!Number.isFinite(value)) return '0'
@@ -270,7 +198,7 @@ export function StructuredChartView({ block, tickLabels }: {
   const [hover, setHover] = useState<HoverReadout | null>(null)
   const [svg, setSvg] = useState<SVGSVGElement | null>(null)
   const box = useDrawnBox(svg)
-  const chartType = normalizeChartType(block.chartType)
+  const chartType = block.chartType ?? 'line'
 
   if (chartType === 'pie') {
     return html`

@@ -250,8 +250,7 @@ let filtered_harness_verdicts t =
             Text_util.contains_ci ~needle:q v.task_id
             || Text_util.contains_ci ~needle:q v.task_title
             || Text_util.contains_ci ~needle:q v.agent_name
-            || Text_util.contains_ci ~needle:q (Wire_verification.harness_verdict_label v)
-            || Text_util.contains_ci ~needle:q v.gate)
+            || Text_util.contains_ci ~needle:q (Wire_verification.harness_verdict_label v))
           hh.recent_verdicts
 
 let selected_harness_verdict t =

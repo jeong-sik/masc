@@ -65,12 +65,10 @@ type verdict_record = {
   task_title : string;
   agent_name : string;
   verdict : Task.Anti_rationalization.verdict;
-  gate : Task.Anti_rationalization.gate;  (** Typed gate — was stringly-typed *)
   evaluator_runtime : string;
   generator_runtime : string option;
   producer_execution : Runtime_response_identity.t option;
   evaluator_execution : Runtime_response_identity.t option;
-  fallback_reason : string option; (** Evaluator or verdict-format failure detail. *)
   timestamp : float;
 }
 
@@ -87,7 +85,6 @@ type divergence = {
   notes_hash : string;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
-  gate : Task.Anti_rationalization.gate;
   task_title : string;
 }
 
@@ -145,25 +142,19 @@ let notes_hash ~(task_title : string) ~(notes : string) : string =
 (* ================================================================ *)
 
 let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
-  let base = [
+  `Assoc [
     ("record_type", `String (record_type_to_string r.record_type));
     ("notes_hash", `String r.notes_hash);
     ("task_id", `String r.task_id);
     ("task_title", `String r.task_title);
     ("agent_name", `String r.agent_name);
     ("verdict", `String (verdict_to_string r.verdict));
-    ("gate", `String (Task.Anti_rationalization.gate_to_string r.gate));
     ("evaluator_runtime", `String r.evaluator_runtime);
     ("generator_runtime", Json_encode.string_opt r.generator_runtime);
     ("producer_execution", (match r.producer_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("evaluator_execution", (match r.evaluator_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("timestamp", `Float r.timestamp);
-  ] in
-  let extra = match r.fallback_reason with
-    | Some reason -> [("fallback_reason", `String reason)]
-    | None -> []
-  in
-  `Assoc (base @ extra)
+  ]
 
 let label_record_to_json (r : label_record) : Yojson.Safe.t =
   `Assoc [
@@ -207,14 +198,12 @@ let record_verdict
       ; task_title = req.task_title
       ; agent_name = req.agent_name
       ; verdict
-      ; gate = result.gate
       ; evaluator_runtime = result.evaluator_runtime
       ; generator_runtime = result.generator_runtime
       ; producer_execution = identity_matching
           (fun identity -> String.equal identity.Runtime_response_identity.actor req.agent_name) producer_execution
       ; evaluator_execution = identity_matching
           (fun identity -> String.equal identity.Runtime_response_identity.runtime_id result.evaluator_runtime) result.evaluator_execution
-      ; fallback_reason = result.fallback_reason
       ; timestamp = Unix.gettimeofday ()
       }
     in
@@ -244,10 +233,9 @@ let record_human_label
 
 (* [stored_record_of_json] is the inverse of [verdict_record_to_json] and
    [label_record_to_json], and the only way a stored row becomes a record. A
-   key is read the way its writer writes it: always-written keys are required,
-   [fallback_reason] is absent for [None], the nullable keys are [null] for
-   [None]. A row neither writer produces is an [Error] naming the first key
-   that does not fit. *)
+   key is read the way its writer writes it: every key is required, and the
+   nullable keys are [null] for [None]. A row that lacks a key or carries
+   another shape under it is an [Error] naming the first such key. *)
 
 open Result.Syntax
 
@@ -291,13 +279,6 @@ let nullable_identity_field fields name =
      | Ok identity -> Ok (Some identity)
      | Error detail -> Error (Printf.sprintf "%s: %s" name detail))
 
-let fallback_reason_field fields =
-  let* value = field fields "fallback_reason" in
-  match value with
-  | None -> Ok None
-  | Some (`String reason) -> Ok (Some reason)
-  | Some _ -> Error "fallback_reason: not a string"
-
 let verdict_record_of_fields fields : (verdict_record, string) result =
   let* notes_hash = string_field fields "notes_hash" in
   let* task_id = string_field fields "task_id" in
@@ -309,16 +290,10 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
     | Some verdict -> Ok verdict
     | None -> Error (Printf.sprintf "verdict: unknown value %S" raw_verdict)
   in
-  let* raw_gate = string_field fields "gate" in
-  let* gate =
-    Task.Anti_rationalization.gate_of_string raw_gate
-    |> Result.map_error (fun detail -> "gate: " ^ detail)
-  in
   let* evaluator_runtime = string_field fields "evaluator_runtime" in
   let* generator_runtime = nullable_string_field fields "generator_runtime" in
   let* producer_execution = nullable_identity_field fields "producer_execution" in
   let* evaluator_execution = nullable_identity_field fields "evaluator_execution" in
-  let* fallback_reason = fallback_reason_field fields in
   let* timestamp = timestamp_field fields in
   Ok
     { record_type = Verdict_record
@@ -327,12 +302,10 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
     ; task_title
     ; agent_name
     ; verdict
-    ; gate
     ; evaluator_runtime
     ; generator_runtime
     ; producer_execution
     ; evaluator_execution
-    ; fallback_reason
     ; timestamp
     }
 
@@ -425,7 +398,6 @@ let find_divergences ?since ?until ~base_path () : divergence_scan =
             notes_hash = hash;
             evaluator_verdict = verdict.verdict;
             human_verdict = label.human_verdict;
-            gate = verdict.gate;
             task_title = verdict.task_title;
           }
           :: acc

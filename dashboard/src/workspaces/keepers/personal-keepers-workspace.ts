@@ -1199,7 +1199,10 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
               ${tooLong
                 ? resolveCopy({ ko: '지시문을 줄여 주세요.', en: 'Shorten the instructions.' })
                 : resolveCopy({ ko: '만든 뒤에는 바꿀 수 없습니다.', en: 'Instructions are fixed at creation.' })}
-              ${resolveCopy({ ko: '개인 Keeper 대화에서 Claude Code만 개별 지시문을 사용합니다. Codex에는 적용되지 않습니다.', en: 'Only Claude Code uses these instructions in personal Keeper chats. Codex does not apply them.' })}
+              ${resolveCopy({
+                ko: '개인 대화에는 Claude Code가 필요합니다. 다른 계정을 보호하기 위해 서버가 Codex 실행을 막습니다.',
+                en: 'Personal chat requires Claude Code. The server blocks Codex here to protect other accounts.',
+              })}
               ${instructionBytes} / ${PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES} B
             </span>
           </label>

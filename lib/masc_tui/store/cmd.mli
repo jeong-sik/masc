@@ -310,7 +310,10 @@ type post_request =
       input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
-  | Post_auth_keeper_create of { keeper_id : string }
+  | Post_auth_keeper_create of {
+      keeper_id : string;
+      instructions : Wire_personal_keepers.Instructions.t option;
+    }
   | Post_auth_keeper_assign of {
       keeper_id : string;
       runtime_id : string;

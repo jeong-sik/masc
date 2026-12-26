@@ -232,8 +232,13 @@ type deleted_conversation = {
 
 (* ---- Strict Encoders ---- *)
 
-let encode_make_keeper ~keeper_id =
-  `Assoc [ ("keeper_id", `String (String.trim keeper_id)) ]
+let encode_make_keeper ~keeper_id ~instructions =
+  let fields =
+    match instructions with
+    | None -> []
+    | Some text -> [ ("instructions", `String (Instructions.to_string text)) ]
+  in
+  `Assoc (("keeper_id", `String (String.trim keeper_id)) :: fields)
 
 let encode_assign_keeper ~keeper_id ~runtime_id =
   (* Strict server key order: keeper_id first, runtime_id second. *)

@@ -183,7 +183,7 @@ let post t ~epoch (req : Cmd.post_request) =
         (Say.make ~ko:"로그인 입력 전송됨" ~en:"Login input submitted")
   | Post_setup_login_cancel { login_id } ->
       say (Reply_setup_login_cancel { login_id; result = ack () })
-  | Post_auth_keeper_create { keeper_id } ->
+  | Post_auth_keeper_create { keeper_id; instructions = _ } ->
       let result =
         read (Wire_personal_keepers.decode_made_keeper ~expected_keeper_id:keeper_id)
       in

@@ -147,8 +147,9 @@ type deleted_conversation = {
 
 (** {1 Exact Request Encoders} *)
 
-val encode_make_keeper : keeper_id:string -> Yojson.Safe.t
-(** Exact 1-key JSON object [{"keeper_id": "<name>"}]. *)
+val encode_make_keeper :
+  keeper_id:string -> instructions:Instructions.t option -> Yojson.Safe.t
+(** With [None], send only [keeper_id] so the server chooses the default. *)
 
 val encode_assign_keeper :
   keeper_id:string -> runtime_id:string -> Yojson.Safe.t

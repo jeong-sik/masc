@@ -103,22 +103,10 @@ let ask_modal_build_answers (modal : Model.ask_modal) =
   in
   loop 0 [] modal.Model.ask.questions
 
-let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
+let keeper_ask_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
   let attn_id = "ask:" ^ ask_id in
-  let installation =
-    match m.ask_modal with
-    | Some modal when String.equal modal.ask.ask_id ask_id -> modal.lane_addon_declaration_id
-    | Some _ | None -> None
-  in
-  match installation with
-  | Some id ->
-      let matches (row : Wire_lane_addons.lane_addon_ask_row) =
-        String.equal row.ask_id ask_id && String.equal row.declaration_id id
-      in
-      if List.exists matches (Runtime_addons_store.open_lane_addon_asks m.runtime)
-      then Model.Ask_live_open else Model.Ask_live_closed
-  | None when Attention.is_in_flight ~id:attn_id m.Model.attention -> Model.Ask_live_in_flight
-  | None ->
+  if Attention.is_in_flight ~id:attn_id m.Model.attention then Model.Ask_live_in_flight
+  else
     let open_in_attention =
       List.exists
         (fun (e : Attention.entry) ->
@@ -135,7 +123,22 @@ let ask_live_status (m : Model.t) (ask_id : string) : Model.ask_live_status =
               false)
         m.Model.attention.items
     in
-    if open_in_attention then Model.Ask_live_open else Model.Ask_live_closed
+    if open_in_attention then Model.Ask_live_open
+    else Model.Ask_live_closed
+
+(* Each installation chooses its own ask ids. The same id from another
+   installation or a Keeper cannot keep this sheet open for submission. *)
+let ask_live_status (m : Model.t) (modal : Model.ask_modal) =
+  match modal.lane_addon_declaration_id with
+  | None -> keeper_ask_status m modal.ask.ask_id
+  | Some declaration_id ->
+      let matches (row : Wire_lane_addons.lane_addon_ask_row) =
+        String.equal row.declaration_id declaration_id
+        && String.equal row.ask_id modal.ask.ask_id
+      in
+      if List.exists matches (Runtime_addons_store.open_lane_addon_asks m.runtime)
+      then Model.Ask_live_open
+      else Model.Ask_live_closed
 
 let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Model.ask_modal =
   let per_question, cursor =
@@ -158,6 +161,7 @@ let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Mode
   {
     ask;
     Model.lane_addon_declaration_id = None;
+    study = None;
     Model.question_idx = 0;
     cursor;
     Model.prompt_scroll = 0;
@@ -205,7 +209,9 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
       viewer_can_answer = false;
     }
   in
-  { (ask_modal_for ask) with Model.lane_addon_declaration_id = Some row.declaration_id }
+  { (ask_modal_for ask) with
+    Model.lane_addon_declaration_id = Some row.declaration_id;
+    study = row.study }
 
 let with_current_ask_draft f (modal : Model.ask_modal) : Model.ask_modal =
   match ask_modal_current_question modal with

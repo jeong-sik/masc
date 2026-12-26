@@ -242,8 +242,8 @@ let value view (value : Models_value.t) text =
     foot = note;
   }
 
-let window view store : Models_panel.t -> Screen_models_window.t = function
-  | Model choice -> Screen_models_choice.window view choice
+let window ~rows view store : Models_panel.t -> Screen_models_window.t = function
+  | Model choice -> Screen_models_choice.window ~rows view choice
   | Keepers finder -> keepers view finder
   | Orders finder -> orders view finder
   | Find finder -> find view finder

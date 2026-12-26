@@ -194,13 +194,13 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           `}
           ${used && html`<${Places} used=${used} thinks=${thinks} keeps=${draft !== null && effort === KEEP} />`}
           ${isCleared && html`
-            <p className="mdl-hint">${say('새 모델은 추론 강도를 받지 않아 비웁니다.', 'The new model takes no effort, so it is left out.')}</p>
+            <p className="mdl-hint" data-tone="rest">${say('새 모델은 추론 강도를 받지 않아 비웁니다.', 'The new model takes no effort, so it is left out.')}</p>
           `}
           ${isCleared && thinks.thinkingSwitch && places.some(({ step }) => step.effort === NO_EFFORT) && html`
-            <p className="mdl-hint">${say('생각하기를 꺼 둔 칸도 비웁니다. 바꾼 뒤에 다시 끄세요.', 'Steps with thinking off lose that too. Turn it off again afterwards.')}</p>
+            <p className="mdl-hint" data-tone="rest">${say('생각하기를 꺼 둔 칸도 비웁니다. 바꾼 뒤에 다시 끄세요.', 'Steps with thinking off lose that too. Turn it off again afterwards.')}</p>
           `}
           ${thinks && !thinks.thinkingSwitch && places.some(({ step }) => typeof step.thinking === 'boolean') && html`
-            <p className="mdl-hint">${say('새 모델은 생각하기를 켜고 끌 수 없어 그 설정을 비웁니다.', 'Thinking cannot be switched for the new model, so that setting is left out.')}</p>
+            <p className="mdl-hint" data-tone="rest">${say('새 모델은 생각하기를 켜고 끌 수 없어 그 설정을 비웁니다.', 'Thinking cannot be switched for the new model, so that setting is left out.')}</p>
           `}
           ${used && draft && !takesNone && html`
             <div className="mdl-labelled">
@@ -218,8 +218,8 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           ${merged > 0 && html`<p className="mdl-hint">${merged === 1
             ? say('똑같아지는 칸 하나가 합쳐집니다.', 'One step comes to be the same as another, so the two are made one.')
             : say(`똑같아지는 칸 ${merged}개가 합쳐집니다.`, `${merged} steps come to be the same as others, so they are made one.`)}</p>`}
-          ${accounts.length > 0 && draft && !isSameService && html`<p className="mdl-hint">${accountsLeftWords(accounts)}</p>`}
-          ${values.length > 0 && draft && !isSameService && html`<p className="mdl-hint">${leftBehindWords(values)}</p>`}
+          ${accounts.length > 0 && draft && !isSameService && html`<p className="mdl-hint" data-tone="rest">${accountsLeftWords(accounts)}</p>`}
+          ${values.length > 0 && draft && !isSameService && html`<p className="mdl-hint" data-tone="rest">${leftBehindWords(values)}</p>`}
           ${values.length > 0 && isSameService && html`
             <div className="mdl-labelled">
               <span className="mdl-label">${say('함께 보내는 값', 'Sent along')}</span>

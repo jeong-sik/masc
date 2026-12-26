@@ -1,6 +1,5 @@
 (** Both directions between the patchbay's producers and the out jacks they
-    ring ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md]
-    §7.2): every jack a producer's envelope rings is [produces], and every
+    ring. Every jack a producer's envelope rings is [produces], and every
     jack that is [produces] is rung by some producer.
 
     The engine decides what rings. One patch draws a cable from every jack

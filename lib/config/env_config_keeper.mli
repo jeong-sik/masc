@@ -307,8 +307,7 @@ end
 
 (** {1 Patch walks} *)
 
-(** How many patch walks run at once and how long their answers stay (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.4, §3.5). Each value comes from
+(** How many patch walks run at once and how long their answers stay. Each value comes from
     the runtime file alone: the [*_env_key] names are the keys the boot store
     keeps the file's values under. *)
 module KeeperPatchWalks : sig

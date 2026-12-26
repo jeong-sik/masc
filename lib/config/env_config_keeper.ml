@@ -579,15 +579,14 @@ module KeeperPatchWalks = struct
     get_int_nonneg ~default:(Shipped_runtime_toml.int toml_key) env_key |> max value_floor
   ;;
 
-  (** How many patch walks run at once in this server (RFC
-      a-patch-cable-runs-a-named-keeper-walk §3.4). At least 1. One more
+  (** How many patch walks run at once in this server. At least 1. One more
       waits for a running walk to finish instead of failing. The default is
       in the runtime.toml this build carries, under [[patch_walks]].
 
       @category Limits @ops_class operator *)
   let max_concurrent () = at_least_floor ~toml_key:max_concurrent_toml_key max_concurrent_env_key
 
-  (** How many days a walk's stored answer is kept (RFC §3.5). At least 1.
+  (** How many days a walk's stored answer is kept. At least 1.
       The default is in the runtime.toml this build carries, under
       [[patch_walks]].
 

@@ -1,8 +1,6 @@
-; Patch_walk_store — the receipt and answer store of a named Keeper walk
-; (docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md §3.5). Standalone
-; like masc.patchbay_fusion: no main masc, Keeper runtime or patchbay engine
-; deps, so its alcotest links quickly. Receipt steps ask the Rocq-extracted
-; laws in masc.patch_walk_laws.
+; The receipt and answer store for named Keeper walks links independently
+; of the Keeper runtime and Patchbay engine. Receipt steps use the laws
+; extracted from proofs/patch_walk/PatchWalkLaws.v.
 
 (include_subdirs no)
 

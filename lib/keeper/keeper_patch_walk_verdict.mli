@@ -1,5 +1,4 @@
-(** The verdict tool of a walk's review stage (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.7). A reviewer is offered it as
+(** The verdict tool of a walk's review stage. A reviewer is offered it as
     {!Patch_walk_laws.Offer_verdict}, the first tool of
     {!Patch_walk_laws.stage_tools} for [Stage_review], and no other stage is.
     It is no {!Patch_walk_laws.walk_tool}, so no [[[walks]]] table can name

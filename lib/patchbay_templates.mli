@@ -1,6 +1,4 @@
-(** Patch templates this masc build offers
-    ([RFC-patchbay-stages-first-class-modules-across-bays] §7.9,
-    [RFC-a-production-template-brings-qualified-desks-and-typed-checks] D1).
+(** Patch templates this MASC build offers.
 
     A template is shipped in the binary under [config/patch-templates/], in
     one of two forms:

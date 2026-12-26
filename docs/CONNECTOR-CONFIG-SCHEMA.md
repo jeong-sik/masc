@@ -502,7 +502,10 @@ an existing path and its rules as configured.
   In a later turn, the same text can still match a rule. The host checks
   each writer's current standing and who opened that turn. In an owner's
   turn, `Manual` requires a person. Both `Auto` and `Always allow` let the
-  Auto Judge review first. The ordinary tool policy also applies.
+  Auto Judge review first. If the rules cannot be read, an outward action
+  that needs review still requires a person in either mode. If the host
+  cannot read the session's writer record for that review, the tool stops.
+  The ordinary tool policy also applies.
 - Use [connector-path-reviewed](../config/patch-templates/connector-path-reviewed.toml)
   to review the outgoing text, blocks and attachment descriptions together.
   This review cannot authorize a tool. A rule on `answers_here` covers a

@@ -27,8 +27,8 @@ type external_speaker =
     an HTTP tool route); it carries the name the caller gave, which nothing
     verified. [Owner] is what a request without a connector speaker, a sender
     Keeper or an agent session is. Its presence alone cannot authenticate
-    the sender. When the turn opens the server checks the registered
-    [Owner_account] or the invitation held by a [Guest]. Other chat
+    the sender. At turn opening [Owner_account] identifies the registered
+    owner's chat account and [Guest] identifies an invited account. Other chat
     speakers are [External]. Messages recorded before [Owner_account]
     also label the owner's account [External]. *)
 type person =

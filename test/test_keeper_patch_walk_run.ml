@@ -1,5 +1,4 @@
-(** One run of a patch walk (RFC a-patch-cable-runs-a-named-keeper-walk §3.4,
-    §3.6, §3.7; §6 layers 1 and 2): the tools it is given, the prompt, the
+(** One run of a patch walk, including the tools it is given, the prompt, the
     owner and input that pair, the pool that makes a run wait, the run base
     that is removed, how a refusal ends, and the review of a walk that names
     a reviewer. The model run is a stand-in; the isolated base and the pool
@@ -509,7 +508,7 @@ let test_refusals_end_as_runtime_refused () =
       check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
 ;;
 
-(* ── Review (§3.7) ─────────────────────────────────────────────────── *)
+(* ── Review ───────────────────────────────────────────────────────── *)
 
 let review_host_name = "review-host"
 

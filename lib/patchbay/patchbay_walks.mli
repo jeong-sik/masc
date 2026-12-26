@@ -1,6 +1,5 @@
-(** The walks a patch declares in [[[walks]]] (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.1) and the save check that runs
-    the Rocq-extracted {!Patch_walk_laws.check} on them (§3.10, §3.11).
+(** The walks a patch declares in [[[walks]]] and the save check that runs
+    the Rocq-extracted {!Patch_walk_laws.check} on them.
 
     A cable into a walk's [in.run] runs it ({!Patchbay_engine.step_trigger}
     gives the effect, the walk host runs it). *)
@@ -16,10 +15,10 @@ type walk = {
   tools : Patch_walk_laws.walk_tool list;  (** In the order declared, each once. *)
   memory : Patch_walk_laws.memory_mode;
       (** [memory = "digest"] gives the walk a summary of its host's
-          remembered facts (§3.8); a walk without the key has none. *)
+          remembered facts. A walk without the key has none. *)
   review : Patchbay_first_class.slug option;
       (** The walk of the same patch that reviews this walk's answers
-          (§3.7); a walk without the key names none. The law refuses a
+          if present. A walk without the key names none. The law refuses a
           reviewer the patch does not declare ([Review_missing]), and holds
           the reviewer to [Reviewer_has_review], [Reviewer_sends_outside]
           and [Reviewer_wired]. *)
@@ -87,7 +86,7 @@ val declaration_hash : walk -> string
     declares is not in this hash. A receipt keeps the reviewer's own hash
     beside this one ({!Patch_walk_key.policy}). *)
 
-(** Who reviews a walk's answers (§3.7), or the answers a cable from
+(** Who reviews a walk's answers, or the answers a cable from
     [out.connector_answer] carries. *)
 type reviewer =
   | Not_reviewed  (** No reviewer is named. *)

@@ -1,5 +1,4 @@
-(** The Goal ledger producer
-    ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.3).
+(** The Goal ledger producer.
 
     It reads [goal_events.jsonl] from where it stopped
     ({!Patchbay_goal_source.read}), and hands each row that rings to the

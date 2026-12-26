@@ -3,10 +3,9 @@
  * reads that Keeper's memory, its instructions, and the same of the walk that reviews its answers. The card
  * shows the patch as the server sent it. It holds no run state and edits nothing.
  *
- * A walk is not a Keeper turn. It runs on the event a cable brings and holds only the tools its declaration
- * names (RFC a-patch-cable-runs-a-named-keeper-walk §3.2), so the card names each one and says so when there
- * is none. A walk that reads the memory digest can put a fact from the owner's talks into its answer (§3.8),
- * and the card warns of that under the memory row.
+ * A walk runs on the event a cable brings and holds only the tools its declaration names. The card lists
+ * each one and says when there are none. A walk that reads the memory digest can put a fact from
+ * the owner's conversations into its answer. The card warns of that under the memory row.
  *
  * A reviewer is run by the walk it reviews and takes no cable: the server refuses a patch that plugs one into
  * its jacks. It has no card of its own, so the card of the walk it reviews shows its declaration too.

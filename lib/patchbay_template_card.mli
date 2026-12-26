@@ -1,6 +1,5 @@
 (** The card a folder template shows in the dashboard's template menu: where
-    the menu lists the template and the words it shows for it
-    ([RFC-patchbay-stages-first-class-modules-across-bays] §7.9).
+    the menu lists the template and the words it shows for it.
 
     A folder template carries it as [<id>/card.toml]. The card is a file of its
     own: the patch file is read as a saved patch is, and a saved patch has no

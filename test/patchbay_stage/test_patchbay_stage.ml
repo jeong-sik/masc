@@ -920,7 +920,7 @@ let test_utilities_validation () =
         (String.concat "; " (List.map FC.jack_error_to_string errs)))
 
 (* ------------------------------------------------------------------------- *)
-(* 9b. walk:<id> jacks (RFC a-patch-cable-runs-a-named-keeper-walk §3.5)    *)
+(* 9b. walk:<id> jacks                                                       *)
 (* ------------------------------------------------------------------------- *)
 
 let jack_errors_to_string errs =

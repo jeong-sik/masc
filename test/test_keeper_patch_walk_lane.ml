@@ -1,8 +1,7 @@
-(** One patch walk over a real runtime lane (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.3, §3.4): the declared lookup
+(** One patch walk over a real runtime lane. The declared lookup
     reaches the model that answers, a candidate that cannot carry it is passed
     over, and the walk ends as [runtime_refused] only when every candidate
-    refused it. A review on a real lane (§3.7): a reviewer that records its
+    refused it. A reviewer on a real lane that records its
     verdict and closes its turn with nothing said passed the draft, and one
     that failed after its verdict is not followed by another candidate. A
     reviewer whose lane is Claude Code or Codex starts that client with its

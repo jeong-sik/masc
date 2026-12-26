@@ -1,5 +1,4 @@
-(* Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
-   §3.5, §3.11). Links only masc.patch_walk_store and its deps. *)
+(* Walk receipt and answer store. Links only masc.patch_walk_store and its dependencies. *)
 
 open Walk_store_support
 module P = Patch_walk_answer_prune

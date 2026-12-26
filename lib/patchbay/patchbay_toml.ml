@@ -1034,11 +1034,9 @@ let map_indexed_result fn items =
   in
   loop 0 [] items
 
-(* What only an Operator declares (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10): a walk, which runs a Keeper's persona and runtime, a judge, which
-   calls the operator's models, a cable into a port that acts on an event or
-   runs on it, a cable that wakes the Keeper for posts that call its owner, and
-   one that hands the Keeper's tool calls to a judge. *)
+(* Operator authority covers walks, judges, outside-text rules and cables
+   that run actions, wake a Keeper on an owner mention or submit a tool
+   call to a judge. *)
 let declares_operator_parts ~walks ~judges ~outside_text ~cables =
   not (List.is_empty walks) || not (List.is_empty judges)
   || not (List.is_empty outside_text)

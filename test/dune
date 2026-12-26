@@ -5777,8 +5777,7 @@
  (modules test_external_activity)
  (libraries masc_test_deps))
 
-; Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
-; §3.5). Links only the standalone store and its deps.
+; The walk receipt and answer test links only the store and its dependencies.
 (test
  (name test_patch_walk_store)
  (modules

@@ -15,6 +15,7 @@ import { type Patch, patches, type Tally, tally } from './palette.ts'
 import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
+import { largestRoom, type Room } from './room.ts'
 import { readStyles, type Written } from './styles.ts'
 import { readWorn, type Worn } from './worn.ts'
 
@@ -49,6 +50,8 @@ export interface Seen {
   readonly counts: Counts
   /** Held against what every drawing promises. */
   readonly measured: readonly Measured[]
+  /** The largest place with nothing on it. */
+  readonly room: Room | undefined
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -173,8 +176,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
-      const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
+      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
+      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

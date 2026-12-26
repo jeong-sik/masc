@@ -2,6 +2,7 @@
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
 import { cssName } from './css.ts'
+import type { Frame } from './eyes/look.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
@@ -30,8 +31,14 @@ function sayStray({ property, value, at, times, nearest }: Stray): string {
   return `${property}: ${value} (${at}${times > 1 ? `, ${times}x` : ''})${hint}`
 }
 
+const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
+
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking, stilled }: Made): string[] => [
+export const notesOn = ({ shown, between, bounds, fonts, stray, unfetched, lacking, stilled }: Made): string[] => [
+  ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
+  ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
+  ...shown.flatMap(({ seen: { frame, room } }) => (room && !frame.fixed && room.width * 3 >= frame.width && room.height * 3 >= frame.height * 2
+    ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
     .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),

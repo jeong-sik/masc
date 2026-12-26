@@ -47,9 +47,10 @@ type question_group = {
 (** Only a single live, configured worker can supply a study address. *)
 
 val installation_questions :
-  config:Workspace.config -> access:Lane_addon_sources.access -> (question_group list, string) result
-(** The operator's private question log, grouped by declaration id. Other
-    callers see no entries, including after a declaration id changes hands. *)
+  config:Workspace.config -> reader:Lane_addon_visibility.reader -> (question_group list, string) result
+(** The operator can inspect every log and resolve study addresses. Other
+    readers must be able to read both the current declaration and the
+    question's original audience. *)
 
 type study_status =
   | Installation of study_address option

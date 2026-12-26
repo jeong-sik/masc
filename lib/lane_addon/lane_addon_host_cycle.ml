@@ -470,15 +470,6 @@ type question_group = {
   study : study_address option;
 }
 
-let with_operator_questions ~config ~access ~hidden read =
-  (* A log survives removal and reuse of its declaration id. No event
-     records the audience at the time the question was posed. A replacement
-     declaration therefore cannot authorize access to the log. *)
-  match access with
-  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok hidden
-  | Operator_configuration ->
-    Eio_context.run_on_owner_domain (fun () -> read (Lane_addon_instance.manager config))
-
 let study_for ~access live declaration_id =
   let belongs (entry : Lane_addon_instance.entry) =
     match entry.configuration with
@@ -492,12 +483,40 @@ let study_for ~access live declaration_id =
     | Ready _ -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
     | Unready _ | Gone -> None
 
-let installation_questions ~config ~access =
-  with_operator_questions ~config ~access ~hidden:[] (fun m ->
-    let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows m.store) in
-    let live = Lane_addon_instance.entries m in
-    Ok (List.map (fun (declaration_id, rows) ->
-        {declaration_id; rows; study = study_for ~access live declaration_id}) groups))
+let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = Lane_addon_instance.manager config in
+    let store = m.Lane_addon_instance.store in
+    match reader.access with
+    | Lane_addon_sources.Operator_configuration ->
+        let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows store) in
+        let live = Lane_addon_instance.entries m in
+        Ok (List.map (fun (declaration_id, rows) ->
+            {declaration_id; rows; study = study_for ~access:reader.access live declaration_id}) groups)
+    | Keeper _ | Unauthenticated ->
+        (* Do not open a log for an installation the reader cannot see.
+           A public replacement may share a log with private questions. *)
+        let visible () =
+          List.fold_left (fun ids (id, visibility) ->
+              if Lane_addon_visibility.reads reader visibility then String_set.add id ids else ids)
+            String_set.empty m.configuration_visibility in
+        let ids = String_set.elements (visible ()) in
+        let* groups = Lane_addon_instance.offload (fun () ->
+            Masc_result_list.map (fun declaration_id ->
+                let* rows = Lane_addon_asks.rows store ~declaration_id
+                  |> Result.map_error (fun _ -> "could not read installation questions") in
+                Ok (declaration_id, rows)) ids) in
+        (* The configuration may have changed during I/O. No study addresses
+           or individual answer receipts leave the operator's session. *)
+        let current = visible () in
+        Ok (List.filter_map (fun (declaration_id, rows) ->
+            if not (String_set.mem declaration_id current) then None
+            else
+              let rows = List.filter (fun (_, ((ask : Lane_addon_asks.ask), _)) ->
+                  Lane_addon_visibility.reads reader ask.visibility) rows in
+              match rows with
+              | [] -> None
+              | _ :: _ -> Some {declaration_id; rows; study = None}) groups))
 
 type study_status =
   | Installation of study_address option
@@ -507,18 +526,22 @@ type study_status =
   | Answered_question of study_address option
 
 let installation_study ~config ~access ~declaration_id ~ask_id =
-  with_operator_questions ~config ~access ~hidden:Missing_question (fun m ->
-    (* Read the worker after any log I/O. A replacement may have taken
-       over while the owner domain was free to handle another request. *)
-    let current () = study_for ~access (Lane_addon_instance.entries m) declaration_id in
-    match ask_id with
-    | None -> Ok (Installation (current ()))
-    | Some id ->
-      let* question = Lane_addon_instance.offload (fun () ->
-        let* rows = Lane_addon_asks.rows m.store ~declaration_id in
-        Ok (List.assoc_opt id rows)) in
-      Ok (match question with
-        | None -> Missing_question
-        | Some (_, Keeper_ask.Open) -> Open_question
-        | Some (_, Keeper_ask.Withdrawn_because _) -> Withdrawn_question
-        | Some (_, Keeper_ask.Answered_by _) -> Answered_question (current ())))
+  match access with
+  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok Missing_question
+  | Operator_configuration ->
+    Eio_context.run_on_owner_domain (fun () ->
+      let m = Lane_addon_instance.manager config in
+      (* Read the worker after any log I/O. A replacement may have taken
+         over while the owner domain was free to handle another request. *)
+      let current () = study_for ~access (Lane_addon_instance.entries m) declaration_id in
+      match ask_id with
+      | None -> Ok (Installation (current ()))
+      | Some id ->
+        let* question = Lane_addon_instance.offload (fun () ->
+          let* rows = Lane_addon_asks.rows m.store ~declaration_id in
+          Ok (List.assoc_opt id rows)) in
+        Ok (match question with
+          | None -> Missing_question
+          | Some (_, Keeper_ask.Open) -> Open_question
+          | Some (_, Keeper_ask.Withdrawn_because _) -> Withdrawn_question
+          | Some (_, Keeper_ask.Answered_by _) -> Answered_question (current ())))

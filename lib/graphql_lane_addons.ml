@@ -2053,7 +2053,8 @@ let run_package_preview ~config ~manifest_path =
    damaged log fails both. *)
 let read_installation_questions (auth : authorized) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Lane_addon_host_cycle.installation_questions ~config:auth.request.config ~access:auth.access)
+      Lane_addon_host_cycle.installation_questions ~config:auth.request.config
+        ~reader:{ Lane_addon_visibility.access = auth.access; keeper_caller = Keeper_access.Caller auth.caller })
 
 let ask_row_view ~declaration_id ask_id
     ((ask : Lane_addon_asks.ask), resolution) =

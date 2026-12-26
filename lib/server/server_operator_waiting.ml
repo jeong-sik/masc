@@ -98,7 +98,9 @@ let questions ~base_path =
 let installation_questions ~config =
   let open Result.Syntax in
   let+ groups =
-    Lane_addon_host_cycle.installation_questions ~config ~access:Lane_addon_sources.Operator_configuration in
+    Lane_addon_host_cycle.installation_questions ~config
+      ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+                keeper_caller = Keeper_access.Unresolved_turn } in
   List.concat_map (fun (group : Lane_addon_host_cycle.question_group) ->
     List.filter_map (fun (ask_id, ((ask : Lane_addon_asks.ask), resolution)) ->
       match resolution with

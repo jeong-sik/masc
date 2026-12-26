@@ -7,6 +7,10 @@
 
 val volume_claims_marker_name : string
 
+val claim_root_entries : string list
+(** Names at the volume root used for claims, their replacement file and
+    departures. They belong to this volume and stay behind on a copy. *)
+
 val claims_guest_root : string
 
 val volume_claimant_env_var : string

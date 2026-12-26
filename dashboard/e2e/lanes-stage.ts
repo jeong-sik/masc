@@ -113,4 +113,9 @@ function measure() {
     stage: [stage.clientWidth, stage.clientHeight], viewport: [viewportWidth.peek(), viewportHeight.peek()],
     screen: [screen.width, screen.height], short: screenShortSide.peek(), mobile: isMobileViewport.peek() }
 }
-Object.assign(window, { probe: { ids: Object.keys(LOOKS), show, measure, settle } })
+async function reveal(thing: Thing) {
+  drawing?.reveal?.(thing)
+  await settle()
+  return drawing?.box(thing) ?? null
+}
+Object.assign(window, { probe: { ids: Object.keys(LOOKS), show, measure, settle, reveal } })

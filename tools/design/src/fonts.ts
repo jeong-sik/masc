@@ -74,6 +74,15 @@ export function styleFor(family: Family, { weight, italic }: Pick<Used, 'weight'
 
 export const same = (a: Style, b: Style): boolean => a.weight === b.weight && a.italic === b.italic
 
+/** A letter of another script than those that a family is known to have. */
+const NOT_LATIN = /[^\P{L}\p{Script=Latin}]/u, NOT_KOREAN = /[^\P{L}\p{Script=Latin}\p{Script=Hangul}]/u
+/** The weight that these words are drawn in when their style asks a family for this one. None where another family may draw them. */
+export function weightIn(family: Family, words: string, wanted: number): number | undefined {
+  if ((family.korean ? NOT_KOREAN : NOT_LATIN).test(words)) return undefined
+  const [low, high = low] = styleFor(family, { weight: wanted, italic: false }).weight.split(' ').map(Number)
+  return Math.min(Math.max(wanted, low!), high!)
+}
+
 const NOT_HERE = 'it is not in the font folder'
 const HANGUL = /[가-힣]/
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')

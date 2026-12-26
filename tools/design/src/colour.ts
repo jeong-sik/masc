@@ -87,7 +87,7 @@ export function mix(one: Colour, other: Colour, share: number): Colour {
   return { l, c: c < 1e-4 ? 0 : c, h: c < 1e-4 ? 0 : ((Math.atan2(y, x) * 180) / Math.PI + TURN) % TURN, a }
 }
 
-const luminance = (rgb: Rgb) => 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2])
+export const luminance = (rgb: Rgb): number => 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2])
 
 /** The colour as a screen shows it: from the digits that CSS gets, and in 8 bits. What it lets through is its ground. */
 function seen({ l, c, h, a }: Colour, ground?: Colour): Rgb {

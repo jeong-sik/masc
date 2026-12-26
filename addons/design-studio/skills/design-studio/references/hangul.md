@@ -19,7 +19,8 @@ out of a grid; give its column `minmax(0, 1fr)`.
 - Emphasis is weight, size, colour or ground. Hangul has no italics and no capitals, so a slanted word or a
   small label with spaced letters does not carry over.
 - Left aligned. Centre a title or up to three lines.
-- In a column of under ten letters, `word-break: normal` or a wider column; whole words would leave holes.
+- In a column of under ten letters, `word-break: normal` or a wider column; whole words would leave holes. The report
+  tells lines that end inside a word, so say that you mean it: `data-meant="cut: a column of eight letters"`.
 - A title breaks where its sense breaks. Wrap each phrase in `<span style="display:inline-block">`: the line then
   ends between phrases at every width, which `<br>` does at one width only.
 - A number and its unit stay together: `<span style="white-space:nowrap">14일</span>`. In a narrow column keep such a

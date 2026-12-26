@@ -53,9 +53,14 @@ var(--title-size). A page without one is drawn too, but cannot be mixed with oth
   shape   radius radius.control rule.width      motion  quick slow ease
 
 THE ANSWER says what is broken before what is there. `to fix` was measured, not judged: repair it, or
-write data-meant="overlap: why" on the element if it is on purpose. e12 is the twelfth element that you
-wrote; design_edit and design_read take it as a place. After an edit read `also, not asked for` first:
-there an edit breaks what was right. When a promise breaks, change the page, not the promise.
+write data-meant="overlap: why" on the element if it is on purpose. The kinds that can stand there are
+spill clipped covered outside margin columns overlap tight contrast cut tiny edge touch sideways loose
+control field picture figure lone uneven seam. Up to four widths that you did not ask for are measured
+too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
+widths it is so. `not looked at here` names what nothing measured: look at that yourself. e12 is the
+twelfth element that you wrote; design_edit and design_read take it as a place. After an edit read
+`also, not asked for` first: there an edit breaks what was right. When a promise breaks, change the page,
+not the promise.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on?

@@ -66,7 +66,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const job = await jobOf(draft, frames.map(frameOf), bytes), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
-        const [a, b, c, d] = await Promise.all([picture, glance, outline(seen, values), JSON.stringify(remember(shown, values))].map(bytes.put))
+        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values))].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
       return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: notesOn(made), whole: !made.unfetched.length }
@@ -79,8 +79,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const seen = await hand.look(await jobOf(draft, [], bytes), frameOf(frame), at === undefined ? undefined : `[${MARK}="${at}"]`, scale)
       if (!seen) return refuse('no_place', `there is no ${at} in the drawing at ${frame}`)
       const { picture, width, height, columns, scale: shrunk } = await fold(eyes, seen)
-      const size = `${Math.round(seen.width / scale)}x${Math.round(seen.height / scale)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
-      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * scale * 100)}% of its size`] }
+      const size = `${Math.round(seen.region.width)}x${Math.round(seen.region.height)}px`, cut = columns > 1 ? `, cut into ${columns} columns` : ''
+      return { picture: await bytes.put(picture), width, height, say: [`${at ?? 'the whole page'} at ${frame}, ${size}${cut}, shown at ${Math.round(shrunk * seen.scale * 100)}% of its size`] }
     }),
     beside: ({ cells }) => inTurn(async () => {
       const pictures = await Promise.all(cells.map(async c => ({ ...c, picture: await bytes.find(c.picture, `the picture "${c.label}"`) })))

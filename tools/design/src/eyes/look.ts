@@ -1,17 +1,29 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
+import { lengthOf } from '../frames.ts'
+import { MARK } from '../nodes.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
-import type { Measured, Unmeasured } from './checks.ts'
+import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
-import { figured } from './figures.ts'
-import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
+import { FAINT, type Figured, figured, groundAround } from './figures.ts'
+import { bothShow, type Lettered, letters, loudOn, paintLetters, showLetters } from './ink.ts'
 import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
-import { readPng } from './png.ts'
+import { ownColours, PHOTOGRAPH } from './photographs.ts'
+import { type Pixels, readPng } from './png.ts'
+import { drawAll, rest, settleAll } from './rest.ts'
+import { largestRoom, type Room } from './room.ts'
+import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { readStyles, type Written } from './styles.ts'
+import { type Unread, unreadOf } from './unread.ts'
+import { readWorn, type Worn } from './worn.ts'
+
+/** Attributes that no page has yet: the parts that draw an element, what is written at the places of these, and the address of a picture that was taken out of the page. */
+const OF = 'data-design-of'
+export const MEANT = 'data-design-meant', LOST = 'data-design-lost'
 
 export interface Frame {
   readonly width: number
@@ -33,19 +45,24 @@ export interface Seen {
   /** The lines of its words, each with what it stands on. */
   readonly lines: readonly Lettered[]
   readonly nodes: readonly Placed[]
+  /** Why each of them looks as it does. */
+  readonly worn: Worn
+  /** The colours that the page paints itself, without those of its photographs. */
   readonly tally: Tally
+  /** All that are on the picture. */
   readonly palette: readonly Patch[]
   readonly counts: Counts
   /** Held against what every drawing promises. */
   readonly measured: readonly Measured[]
-  /** Lines that a check could not measure, with count and reason. */
-  readonly unmeasured: readonly Unmeasured[]
+  /** The largest place with nothing on it, if there is one that is worth telling. */
+  readonly room: Room | undefined
+  /** What stands on it and was not measured. */
+  readonly unread: readonly Unread[]
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
 export interface Drawing {
-  run: Page['run']
   /** Lays the page out for this frame, and tells which fonts its words ask for. */
   wants(frame: Frame): Promise<Used[]>
   /** Gives the page these fonts, as the rules of a style sheet. */
@@ -54,7 +71,11 @@ export interface Drawing {
   see(frame: Frame): Promise<Seen>
   /** The picture of the frame that was seen last. */
   picture(region?: Region, scale?: number): Promise<Buffer>
-  /** Where an element of the last frame lies. */
+  /** The same, point by point. */
+  pixels(region?: Region, scale?: number): Promise<Pixels>
+  /** Runs a function in the page as it is laid out now. */
+  readonly run: Page['run']
+  /** Where an element of the last frame lies on the page. */
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
   styles(): Promise<Written[]>
@@ -63,23 +84,23 @@ export interface Drawing {
   close(): Promise<void>
 }
 
-const TALLEST = 16_000   // Beyond this Chromium draws nothing.
+export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium, and WebP has room for 16,383.
+/** All of a page, also what its own picture leaves out because it is too long. */
+export const allOf = ({ frame, whole, facts }: Pick<Seen, 'frame' | 'whole' | 'facts'>): Region => ({ ...whole, height: lengthOf(frame, facts.height) })
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
-const QUALITY = 86
-
-// Entrances are drawn as they end, and what never ends as it starts.
-function settle(): void {
-  for (const a of document.getAnimations()) {
-    try { a.finish() } catch { a.pause(); a.currentTime = 0 }
-  }
-}
+// A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
+const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
+export const QUALITY = 86
 
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
   if (!e) return null
-  const r = e.getBoundingClientRect()
-  return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
+  // Nobody can scroll to what lies before the beginning of a page, and Chromium takes no picture from there.
+  const r = e.getBoundingClientRect(), left = r.left + scrollX, right = r.right + scrollX, back = goesLeft()
+  const x = back ? left : Math.max(0, left), y = Math.max(0, r.top + scrollY), end = back ? Math.min(innerWidth, right) : right
+  return { x, y, width: Math.max(0, end - x), height: Math.max(0, r.bottom + scrollY - y) }
 }
+placed.uses = [goesLeft]
 
 /**
  * Where a page seems to come from. Nobody has this name (RFC 6761, 6.4), so
@@ -97,7 +118,7 @@ const UNASKED = new Set([HERE, `${HERE}favicon.ico`])
 const POLICY = "script-src 'none'"
 
 /** An address as it was written: without the place of the page, and with its letters. */
-function asWritten(url: string): string {
+export function asWritten(url: string): string {
   const own = url.startsWith(HERE) ? url.slice(HERE.length) : url
   try { return decodeURI(own) } catch { return own }
 }
@@ -106,13 +127,15 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
-    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, scale } })
+    const left = await page.run(holdLeft, FAR)
+    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, x: clip.x + left, scale } })
+    if (left) await page.run(letGo)
     return Buffer.from(String(data), 'base64')
   }
   const lay = async ({ width, height, dark }: Frame) => {
     await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
-    await page.run(settle)
+    await page.run(rest)
     // Another width can need letters that no earlier one did.
     await page.run(async () => { await document.fonts.ready })
   }
@@ -143,11 +166,12 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     const { loaderId, errorText } = await page.call('Page.navigate', { url: HERE })
     if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
     while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
+    await page.run(drawAll, false)
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {
-    refused,
-    run: page.run,
+    refused, run: page.run,
+    pixels: async (region = whole, scale = 1) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true })),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {
       await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
@@ -156,18 +180,43 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     },
     async see(frame) {
       await lay(frame)
-      const facts = await page.run(readPage), nodes = await page.run(readNodes)
-      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, frame.fixed ? frame.height : Math.max(frame.height, facts.height)) }
-      const pixels = async () => readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true }))
+      const read = await page.run(readPage, MARK, LOST, MEANT)
+      // What was gone for a moment, to find out what is too wide, moves from its beginning again.
+      if (read.spill) await page.run(rest)
+      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, MARK)
+      // In the words of `refused`, so that the two can be held against each other.
+      const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
+      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
+      const pixels = async (region = whole, scale = HALF) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true }))
+      const painted = async (colour: string, shadows = false) => { await page.run(paintLetters, colour, shadows); return pixels() }
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
-      await page.run(hideLetters)
-      const bare = await pixels()
+      const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
+      const bare = await painted('transparent'), figures: Figured[] = []
+      for (const f of facts.figures.filter(f => !f.behind)) {
+        const far = figured(f, bare, HALF)
+        if (!far) continue
+        if (far.strongest >= FAINT) { figures.push(far); continue }
+        const x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE), width = f.w + 2 * EDGE, height = f.h + 2 * EDGE
+        const scale = Math.min(Math.max(f.w, f.h) > ICON ? CLOSE : CLOSER, TALLEST / Math.max(width, height))
+        const near = await pixels({ x, y, width, height }, scale)
+        figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
+      }
+      // Over a picture or a gradient no style tells what is around a field.
+      const controls = facts.controls.map(c => (c.bounds && !c.bounds.on ? { ...c, bounds: { ...c.bounds, on: groundAround(c.bounds, bare, HALF) ?? null } } : c))
+      const loud = loudOn(palette), shade = [...facts.lines, ...facts.typed].some(l => l.cast && l.within) ? await painted('transparent', true) : undefined
+      const drawn = { shot, bare, shade, painted: await painted(loud), loud, scale: HALF }
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
-      await page.run(settle)
-      const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      const { measured, unmeasured } = measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame })
-      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, facts.height / frame.height), measured, unmeasured }
+      await page.run(settleAll)
+      // On a page a third of the screen across and two thirds down. A poster is seen as a whole.
+      const room = frame.fixed ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (frame.height * HALF * 2) / 3 })
+      const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
+      const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
+      return {
+        frame, whole, facts, lines, nodes, worn, tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
+        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
+      }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

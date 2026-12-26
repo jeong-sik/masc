@@ -74,6 +74,7 @@ export const isElement = (node: Tree.Node): node is Tree.Element => 'tagName' in
 /** An element of HTML, and not of a drawing or a formula in it. */
 export const isPlain = (node: Tree.Node): node is Tree.Element => isElement(node) && node.namespaceURI === NS.HTML
 export const isText = (node: Tree.Node): node is Tree.TextNode => node.nodeName === '#text'
+export const isComment = (node: Tree.Node): node is Tree.CommentNode => node.nodeName === '#comment'
 /** White space as a page has it. A space that does not break is none. */
 export const isBlank = (text: string): boolean => !/[^ \t\n\r\f]/.test(text)
 /** The text of a style sheet. It is no words, and a brace in it is no hole. */

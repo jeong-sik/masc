@@ -4,7 +4,7 @@ import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
 import type { Loss } from '../../loss.ts'
-import { attributeOf, isBlank, isElement, isText } from '../../tree.ts'
+import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
 import { attributesOf, type Components, hasHole, type Hole, partAt, piecesOf, textIn } from './part.ts'
@@ -176,7 +176,6 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     }
 
     // -- Words and white space. --
-    const isComment = (node: Tree.Node): node is Tree.CommentNode => node.nodeName === '#comment'
     const commented = (node: Tree.CommentNode) => node.data.trim().replaceAll('*/', '* /')
     const text = (words: string): string => (words === ' ' ? "{' '}" : isLiteral(words) ? words : `{${quoted(words)}}`)
     const children = (parent: Tree.ParentNode): string[] => {

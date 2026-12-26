@@ -143,8 +143,15 @@ test('a picture goes where an address stands, and not into the words', () => {
   assert.deepEqual(missing, ['crust.png'])
 })
 
-test('a few parts that ask for more than a machine holds are refused', () => {
-  const NESTED = 40, CHAIN = 12
-  assert.throws(() => made('<two-of>'.repeat(NESTED), { 'two-of': '<p><slot></slot><slot></slot></p>' }), TooMuch)
-  assert.throws(() => made('<a-0 t="빵"></a-0>', Object.fromEntries(Array.from({ length: CHAIN }, (_, i) => [`a-${i}`, `<a-${i + 1} t="${'{t}'.repeat(10)}"></a-${i + 1}>`]))), TooMuch)
+test('a few parts that ask for more than a machine holds are refused, with the one that brings the most', () => {
+  const NESTED = 40, CHAIN = 12, DEEP = 5000
+  const refused = (html: string, parts: Parts, most: RegExp) => { assert.throws(() => made(html, parts), (problem: unknown) => problem instanceof TooMuch && most.test(problem.message)) }
+  const chain = (length: number, holds: (next: string) => string) => Object.fromEntries(Array.from({ length }, (_, i) => [`a-${i}`, i + 1 < length ? holds(`a-${i + 1}`) : '<i>끝</i>']))
+  refused('<two-of>'.repeat(NESTED), { 'two-of': '<p><slot></slot><slot></slot></p>' }, /\btwo-of\b/)
+  refused('<a-0 t="빵"></a-0>', chain(CHAIN, next => `<${next} t="${'{t}'.repeat(10)}"></${next}>`), /\ba-\d/)
+  // What is handed on and drawn nowhere takes room too, and so does a text without a hole.
+  refused('<a-0><b>빵</b></a-0>', chain(NESTED, next => `<${next}><slot></slot><slot></slot></${next}>`), /\ba-\d/)
+  refused('<day-card></day-card>'.repeat(400), { 'day-card': `<p>${'빵 '.repeat(30_000)}</p>` }, /\bday-card\b/)
+  // Slots can stand in each other deeper than a function can call itself.
+  assert.equal(body('<a-b></a-b>', { 'a-b': `<c-d>${'<slot>'.repeat(DEEP)}글${'</slot>'.repeat(DEEP)}</c-d>`, 'c-d': '<i><slot></slot></i>' }), '<i>글</i>')
 })

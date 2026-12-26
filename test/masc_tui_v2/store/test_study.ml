@@ -36,6 +36,30 @@ let test_notice () =
     (Option.is_none writing.nav.overlay && Drafts.is_focused writing.drafts
      && String.equal (Drafts.current_draft writing.drafts).text "draft")
 
+let test_cycle_questions () =
+  let second = { ask with ask_id = "second" } in
+  let other = { ask with declaration_id = "other"; asked_at = 2.; study = None } in
+  let deliver m rows = fst (receive m (Msg.Reply_lane_addon_asks (Ok rows))) in
+  let step (expected : Wire_lane_addons.lane_addon_ask_row) model =
+    let next, commands = key model (Keymap.Input.Function 7) in
+    Alcotest.(check bool) "walking the queue opens the expected question without sending anything"
+      true (commands = [] && match next.ask_modal with
+        | Some modal -> modal.lane_addon_declaration_id = Some expected.declaration_id
+                       && String.equal modal.ask.ask_id expected.ask_id
+        | None -> false);
+    next
+  in
+  let first = deliver (session Nav.Knowledge) [other; second; ask] |> step ask in
+  let next = deliver first [ask; other; second] |> step second in
+  let again = next |> step other |> step ask in
+  let selected, _ = key again (Keymap.Input.Char "b") in
+  let unchanged = step ask selected in
+  match unchanged.ask_modal with
+  | Some modal ->
+      Alcotest.(check bool) "F7 leaves a draft in place" true
+        (Ask_modal_draft.ask_modal_build_answers modal = Ok ["q", Wire_approvals.Ask_chose ["b"]])
+  | None -> Alcotest.fail "lost the current answer"
+
 let test_operator_questions () =
   let open_read = Cmd.Get_lane_addon_asks { include_resolved = false } in
   let history = Cmd.Get_lane_addon_asks { include_resolved = true } in
@@ -288,6 +312,7 @@ let test_change_during_lookup () =
 let () =
   Alcotest.run "study"
     [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
+                   Alcotest.test_case "cycle waiting questions without dropping a draft" `Quick test_cycle_questions;
                    Alcotest.test_case "operator-only question reads and cache" `Quick test_operator_questions];
       "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;
                  Alcotest.test_case "recover a quiz when the answer reply gets lost" `Quick test_uncertain_answer;

@@ -5,6 +5,10 @@ open Masc_tui_protocol
 val available : Model.t -> bool
 val active : Model.t -> bool
 val announced : Model.t -> Wire_lane_addons.lane_addon_ask_row option
+val next_question : Model.t -> Wire_lane_addons.lane_addon_ask_row option
+(** The next open question in arrival order, only while switching would
+    leave no draft, refusal or in-flight submission behind. *)
+
 val show_question : Wire_lane_addons.lane_addon_ask_row -> Model.t -> Model.t * Cmd.t list
 val show : Wire_study.query -> Model.t -> Model.t * Cmd.t list
 val recorded : declaration_id:string -> ask_id:string -> Model.t -> Model.t * Cmd.t

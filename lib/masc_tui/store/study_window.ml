@@ -15,16 +15,43 @@ let active (m : Model.t) =
      | Study_session.Dormant -> false
      | Loading | No_answers | Grades _ | Failed _ -> true
 
-let announced (m : Model.t) =
-  if not (Rbac.can_admin m.auth_session) || Observed.is_stale m.runtime.lane_addon_asks then None
+let waiting (m : Model.t) =
+  if not (Rbac.can_admin m.auth_session) || Observed.is_stale m.runtime.lane_addon_asks then []
+  else Runtime_addons_store.open_lane_addon_asks m.runtime
+
+(* A refresh may reorder the snapshot. Break ties by the two parts of
+   the question id so moving forward visits every waiting question. *)
+let by_arrival (a : Wire_lane_addons.lane_addon_ask_row) (b : Wire_lane_addons.lane_addon_ask_row) =
+  let time = Float.compare a.asked_at b.asked_at in
+  if time <> 0 then time
   else
-    let choose held (ask : Wire_lane_addons.lane_addon_ask_row) =
-      match held with
-      | Some (first : Wire_lane_addons.lane_addon_ask_row) when first.asked_at <= ask.asked_at ->
-          held
-      | Some _ | None -> Some ask
-    in
-    List.fold_left choose None (Runtime_addons_store.open_lane_addon_asks m.runtime)
+    let owner = String.compare a.declaration_id b.declaration_id in
+    if owner <> 0 then owner else String.compare a.ask_id b.ask_id
+
+let earlier held ask =
+  match held with
+  | Some first when by_arrival first ask <= 0 -> held
+  | Some _ | None -> Some ask
+
+let announced m = List.fold_left earlier None (waiting m)
+
+let next_question (m : Model.t) =
+  match m.ask_modal with
+  | Some ({ lane_addon_declaration_id = Some owner; editing_free_text = false;
+            submitting = false; error = None; _ } as modal)
+    when Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Ask_answer)
+         && not (Ask_modal_draft.escape_discards_draft modal) ->
+      let rows = waiting m in
+      let here (ask : Wire_lane_addons.lane_addon_ask_row) =
+        String.equal ask.declaration_id owner && String.equal ask.ask_id modal.ask.ask_id in
+      Option.bind (List.find_opt here rows) (fun current ->
+        let after, before = List.fold_left (fun (after, before) row ->
+            let order = by_arrival row current in
+            if order > 0 then earlier after row, before
+            else if order < 0 then after, earlier before row
+            else after, before) (None, None) rows in
+        match after with Some _ -> after | None -> before)
+  | Some _ | None -> None
 
 let frame (m : Model.t) ask_modal =
   let nav =

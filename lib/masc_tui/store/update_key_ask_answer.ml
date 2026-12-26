@@ -167,11 +167,14 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
               | Some _ | None -> Some (m, []))))
   | Some modal -> (
       match norm.key with
-      | Keymap.Input.Function _ when
-          Option.equal Keymap.equal_action
-            (Keymap.dispatch ~scope_chain:[Keymap.Unfocused_nav] norm)
-            (Some Keymap.Open_study_review) ->
-          Some (Study_window.check_record m)
+      | Keymap.Input.Function _ ->
+          (match Keymap.dispatch ~scope_chain:[Keymap.Unfocused_nav] norm with
+           | Some Keymap.Open_study_review -> Some (Study_window.check_record m)
+           | Some Keymap.Open_addon_question ->
+               (match Study_window.next_question m with
+                | Some row -> Some (Study_window.show_question row m)
+                | None -> Some (m, []))
+           | Some _ | None -> None)
       | Keymap.Input.Enter when norm.mods.ctrl || norm.mods.alt ->
           Some (Attention_answers.submit_ask_modal ~now m)
       | Keymap.Input.Char _
@@ -188,8 +191,7 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
       | Keymap.Input.Home
       | Keymap.Input.End
       | Keymap.Input.Page_up
-      | Keymap.Input.Page_down
-      | Keymap.Input.Function _ -> (
+      | Keymap.Input.Page_down -> (
           let norm = Keymap.replay_ime_event norm in
           match norm.key with
           | Keymap.Input.Char "J" when Update_key_text.is_printable_key norm ->

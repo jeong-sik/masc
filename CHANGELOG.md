@@ -232,6 +232,39 @@
   under `<base-path>/.masc/lane-addons/asks/` that contain `"keeper"` away. Their
   questions and answers go with them.
 - The prompt `exec_policy.cwd_existing_siblings_hint` is gone. A saved edit of it is not applied any more: the server logs that at every start, and the dashboard lists the edit above the shared prompts until an admin clears it there (#62886).
+- Nine HTTP routes now hold a request to the check that a call over MCP passes:
+  `masc_board_post`, `masc_board_comment`, `masc_board_vote`,
+  `masc_board_comment_vote`, `masc_goal_transition` and `masc_schedule_cancel`
+  under `/api/v1/tools/`, `/api/v1/keepers/<name>/clear`,
+  `/api/v1/operator/action` and `/api/v1/operator/confirm`. They answer 400 for
+  a field the tool does not have, for a value of another type, and for a word
+  that is not spelled as the tool lists it, capital letters and spaces included.
+  Take such fields out of your scripts. `actor` is one, and so is an optional
+  field sent as `null`. The dashboard and `masc-tui` send none.
+- An operator action has to fit before it is staged. `broadcast` and
+  `keeper_message` take `message`; `task_inject` takes `title` and may take
+  `priority` (1 to 5) and `description`; `keeper_probe` and `keeper_recover`
+  take nothing. `payload` has to be there, so send `{}` for the last two. A
+  `target_id` on `broadcast` or `task_inject` is refused.
+- Confirm or deny the operator actions that wait before you update. One whose
+  payload does not fit can only be denied afterwards.
+- A number in a query string that does not read, such as `limit=1O0` or an empty
+  `limit=`, is answered with 400, and in the address of an MCP resource with
+  `invalid params`. It was taken for one that was not sent. A number is decimal
+  digits, with a minus in front if you want one: `0x10`, `1_000`, `+5` and a
+  number too large for the server are refused too.
+- Unbinding a Telegram chat answers 404 when the chat is not bound (200 or 500
+  before) and 409 when it belongs to another Keeper by now (500 before). For
+  every connector, a bind or unbind that is refused for what the request says
+  answers 400 (500 before).
+- In `recommended_actions` of `/api/v1/keepers/<name>/composite`, the
+  `suggested_payload` and the payload of `preview` are empty, which is what the
+  two recommended actions take. What was observed stands in the same answer as
+  `phase`, `turn_phase`, `execution` and `runtime_attention`.
+- An existing `runtime.toml` keeps its `[heartbeat] interval_sec`. Change 300 to 1800 by hand if idle Keepers should wake less often. A file without that line follows the shipped value, so its idle Keepers now wait 30 minutes first instead of 5. Write `interval_sec = 300` to keep the old waits.
+- An access token of an Admin whose scope covers every Keeper gets a 404 for the files of an Operator Keeper unless it also names `manage_operator_keeper`. A Keeper that the account records do not know is a name nobody has on these reads. `masc auth register-operator-keepers` records the Keepers that were there before the accounts.
+- `POST /api/v1/gate/message` is gone. A program of yours that sends messages there gets a 404. Give it an access token of the person who speaks and send with `masc_keeper_msg` over MCP, or with `POST /api/v1/keepers/chat/stream`.
+- An access token of an Admin does not list the schedules and the waiting messages of Operator Keepers unless its scope names `manage_operator_keeper`.
 
 ### Fresh state required
 
@@ -306,6 +339,14 @@
   among its incidents.
 - 대시보드에서 목표의 완료 검증을 요청할 때 Board 글과 할 일을 근거로 선택할 수 있습니다. Direct 글은 제외됩니다. 같은 기준으로 다시 요청하면 이전 근거를 유지하거나 교체하거나 제외할 수 있습니다.
 - 공유 기억의 충돌 화면에서 정리 모델이 찾아낸 충돌도 따로 읽을 수 있습니다. 「분류 읽기」를 눌렀을 때만 조회합니다.
+- The trigger wizard offers 「Google Forms 신청서」. It connects a Bearer webhook
+  and writes the script to paste into the form, so each submitted answer wakes a
+  Keeper. People who answer need no masc account. Only the questions listed in the
+  script are sent.
+- 대시보드 상단에서 유리, 촛불, 터미널, 기계, 먹 테마를 고를 수 있습니다. 다른 화면으로 옮기거나 다시 열어도 선택이 유지됩니다. 기본 테마와 Lanes의 보기 설정은 그대로 쓸 수 있습니다.
+- The OCaml radio station can now record a presenter's reply to a listener or dismiss a request. It checks the microphone assignment and the pending answer in the same transaction. Only playback can mark the song as played.
+- The OCaml station can read a channel and select the next sound from the
+  offers at that instant. The broadcast worker still controls live playback.
 
 ### Changed
 
@@ -485,6 +526,19 @@
 - 배포 전 저장소 검사(`validate-stores`)가 읽지 못한 폴더를 빈 저장소로 세지 않고, 그 폴더 이름과 이유를 적고 실패해요. Keeper 상태 파일, provider 입력, 턴 기록, 출처 기억 네 곳이 그랬어요.
 - In a Docker sandbox the shell answers for a `cd` to a folder that is not there, as it did on a microVM and over SSH. The steps in front of that `cd` have run by then, a step behind `&&` does not run, and a step behind `;` runs in the folder the shell is still in. Before, the whole line was refused with a list of the folders that are there, unless a `mkdir` stood in front. The `cwd` field of a call is checked as before (#62886).
 - In Auto Judge mode on Docker and microVM, these commands do not pass at once any more: a script behind `bash -lc`, `sh -ic` or `zsh -c`, because the shell runs a startup file of the home folder first; and a gh read whose words can name another host, `gh api --hostname` among them. A microVM runs them in the observation box, and they wait for no approval. On Docker the judge answers first (#62886).
+- The preview of an operator action shows what will run, with the priority and
+  the description that were left out filled in.
+- A whole number too large for the server is refused in every integer field of
+  MASC's own tools. In a field without a limit of its own it was taken for one
+  that was left out.
+- `/api/v1/git/log` gives one commit for a `limit` of 0 or less. It gave 50.
+- A fresh installation starts an idle Keeper's own wakes 30 minutes apart, then 1 hour, then every 2 hours. `[heartbeat] interval_sec` ships as 1800 seconds instead of 300. With 300 those waits were 5, 10 and 20 minutes, and every wake calls the model. Messages, mentions and schedules do not wait for it.
+- The dashboard's form for a new Keeper asks when it works: only when started by hand, when something comes, or also on its own. The last one stays the answer you start from. The text form of the terminal and of `masc keeper-create --edit` shows the same setting.
+- Every line of the dashboard's Models screen that says when a resting account is back says it the same way, and in English it no longer reads "at tomorrow 09:00".
+- The Models screens of the dashboard and the terminal call the same thing by the same name: 연결 테스트 (Test), 모델 선택, 이름 변경, 키 교체, 제거 for a model of an order, 삭제 for an order or a login, 요청 옵션 (Request options), 사고 모드, 로컬 (Local), 단계 for one place in an order, 제공자 for who serves a model, 출력 길이 (Output length) and 다시 불러오기 (Reload).
+- The dashboard's menu of an order now says 기본 순서로 지정, 예비 순서로 지정 and 모든 Keeper에 적용, and both screens mark those orders 기본 순서 and 예비 순서 (Spare).
+- The terminal no longer calls the accounts of a service the "default order". An account is excluded from, or included in, the account order of its service, on both screens.
+- The dashboard has no 「앱 설정」 for a service that signs in without an app, such as Figma Desktop. `POST /api/v1/keepers/oauth/client` answers 400 and names the service. It used to save an app that nothing read. For GitHub as shipped, which uses the Keeper's `gh` login, it answers the same.
 
 ### Removed
 
@@ -531,6 +585,7 @@
   `masc_keeper_memory_changes_total`, `masc_keeper_memory_facts`,
   `masc_keeper_memory_snapshot_bytes` and the seven
   `masc_keeper_memory_recall_*` metrics. They always read zero or nothing.
+- `POST /api/v1/gate/message`. It took the speaker from the body and asked only for the permission to broadcast, so whoever held that permission could give any Keeper a turn under any name. Nothing in MASC calls it: the connectors run inside the server.
 
 ### Fixed
 
@@ -1228,6 +1283,77 @@
 - A Keeper card can also connect its tool calls to its own run. The
   call reaches the judge immediately. An enabled tool cable still needs
   a judge, and a required human approval still applies.
+- A file write cancelled just after it made its temporary folder removes that folder. It used to leave an empty folder beside the file until the next recovery.
+- An operator confirmation sent over HTTP with a misspelled `decision` no longer
+  runs the action. It was read as no decision, and no decision confirms.
+- Clearing a Keeper's conversation over HTTP with a misspelled
+  `preserve_system_prompt` no longer removes the system messages too.
+- A Board post sent over HTTP with a misspelled `visibility` is no longer stored
+  for every member to read.
+- A schedule cancel or a Goal transition sent over HTTP with a misspelled
+  precondition no longer runs without it.
+- An operator Task with a priority such as `high` is refused at once. The preview
+  showed `high`, and the Task was made with priority 2. An operator broadcast
+  with a misspelled `message` is refused at once too. It failed only when it was
+  confirmed, and the confirmation was gone.
+- MASC's own tools read a whole number written as `5.0` as 5. Most took it for a
+  field that was left out: a daily schedule at second `30.0` was stored for
+  second 0, and a wiki update was told that it had sent no revision.
+- When an official client offers an unsupported `params.protocolVersion` in the
+  `initialize` body, MASC replies with a supported revision. An unsupported
+  `MCP-Protocol-Version` HTTP header still receives 400. After initialization,
+  send the agreed revision in that header.
+- The log page refuses a cursor that does not read. It gave the newest page, over
+  and over, to a script that reads backwards.
+- Unbinding a Telegram chat that is not bound no longer adds an audit row without
+  a Keeper.
+- Removing a model account that was connected with an API key removes the folder Claude Code used for it, with the transcripts Claude Code wrote there, also when the service was changed from Claude Code to an HTTP API after the account was connected. The account was shown as removed, but that folder stayed on the server. Folders that stayed behind this way are removed when the server starts, for everyone who is still a member. The conversations MASC keeps itself stay, as before.
+- A tool that an ACP client (Antigravity, Kimi Code, Mistral Vibe, Grok Build, Muse Code) runs itself keeps its reported outcome in the Keeper's conversation. The outcome could arrive before the call was shown, which appeared as a stream error, and a call that returned a picture lost it.
+- TRPG table을 등록할 때 캠페인 프리셋의 실행 그룹을 채웁니다.
+- Music Studio를 등록할 때 작업 공간의 곡 폴더와 실행 그룹을 채웁니다.
+  다른 패키지로 바꾸면 Studio의 실행 인자를 넘기지 않습니다.
+  직접 고른 그룹과 직접 편집한 TOML은 유지합니다.
+- The connector timeline now releases audio, video and their previews
+  when the session or file changes. Reading the same message again in
+  the same session preserves playback.
+- Switching accounts while a file is being read cancels the transfer.
+  A previous session's download cannot start from bytes that arrive late,
+  and its upload receipt cannot attach a file to the new session.
+- 새 Keeper를 만든 직후 보낸 첫 메시지가 다음 기동 점검 전까지 거절되던 문제를 고쳤습니다.
+  자동 시작이 켜진 서버에서 방금 저장한 Keeper만 준비합니다. 수동 시작은 그대로입니다.
+- Keeper의 기억 찾기에서 같은 낱말이 최근 대화에 나오더라도 다른 저장 기록을 함께 찾습니다.
+  결과가 여섯 개를 넘으면 다음 페이지에서 나머지도 열 수 있습니다.
+- Terminal UI: opening a wiki page or using `/score` no longer hangs on a text with links nested very deep. The page already showed such a text as written, but its outline and the search for scores still tried to read it.
+- Terminal UI: the context tab of the Keeper drawer (`Ctrl+T`) scrolls to its last row again. It stopped one row early when the Keeper had a checkpoint, a pending operator note or remembered facts to show.
+- A Keeper's working files, history and diffs open only to its owner and to an Admin session. The `/api/v1/workspace/*` and `/api/v1/git/*` reads took `?keeper=` from any signed-in caller. Anyone else now gets the 404 of a name no Keeper has. An access token needs `manage_own_keeper` for them.
+- A late approval can settle a retry after a restart only if it answered
+  the original timed-out question in time with the same tool, scope and inputs.
+  The retry has its own time limit starting when the answer arrived.
+  A time mismatch closes just that question without granting a retry.
+  A second answer to a closed question or a Slack answer missing its
+  reviewer stops recovery of the damaged approval journal. The server
+  preserves the file and reports the error. A delivery or acknowledgement
+  still closes only its own attempt.
+- The line on top of the dashboard's Models screen tells an account without a key from one whose key was refused, as the account itself does.
+- Where the terminal's list of models has no room for any warning, it says how many there are, and not how many more.
+- `masc_lane_slice` without an instance keeps the evidence of every Add-on that
+  can answer. One Add-on with too small a `[resources] max_reply_bytes`, or one
+  damaged saved record, ended the whole answer with an error. What cannot be
+  read is now a `coverage` line with `complete: false` and the reason. A call
+  that names such an instance is still refused; for a limit that is too small,
+  the refusal now says to raise it in the package's manifest.
+- A Player credential (`mplay_…`) is masked in logs, in tool records and on screens, as an access token and a Service credential already were.
+- `masc_schedule_list`, `Query.scheduledAutomation` and `masc_keeper_waiting_inventory` leave out the Keepers that the caller may not read. The words of a schedule are said to a Keeper, so they are as private as its chats. Pages and counts say nothing of the rows that are left out, and only an administrator sees what waits for an operator to confirm.
+- What waits on one Keeper (`Query.keeperTurns`, `Keeper.activeTurn`, `Query.keeperWaitingInventory`, `GET /api/v1/keepers/{keeper}/waiting-inventory`) leaves out a schedule that the Keeper made for another Keeper when the reader may not read the other one. An operator action that waits to be confirmed goes to an administrator alone. The counts, the state and the times of the Keeper say nothing of what is left out.
+- A list of schedules no longer waits while a lane is attached or detached.
+- `GET /api/v1/ide/events`, the activity feed and the failed schedules of the Inbox no longer show one person what another person's Keeper said, was told or printed. A reader gets the rows of the Keepers they may read. The activity row of an MCP call names the tool, whether it worked, how long it took and the task, and nothing of the request or the error. Rows that are already in the log with such text are not shown.
+- A server that was killed in the middle of a write no longer keeps the next one from starting. Its lock on the workspace stayed behind for up to two minutes, and a start in that time ended with `Failed to acquire distributed lock`. A lock now names the server that took it, and the next server of the workspace takes over what a server that has ended left behind. The first start after this upgrade, and a start after a reboot, can still meet a lock that has to run out first.
+- `masc-stdio` holds its workspace until the process has ended. It let go of it a moment earlier, while its workers could still write.
+- The failure categories of `Query.toolQuality` are kinds such as a timeout or an exit code. They were the error text of the failed calls, which everybody who may read the workspace could ask for. `masc_agent_timeline` and the shared row of a failed turn leave out the same kind of text. `Task.history` reads only the Task ledger.
+- Older failures say less than they did. A failed call whose row holds neither how its process ended nor a failure class counts as `unclassified`, and the shared activity feed leaves out the row of a failed turn that was written with the error's message in it. The receipt of the turn still has the message.
+- GitHub can be connected from the dashboard with an OAuth app of your own, when a copy of its declaration in `identity-overrides/github.toml` says `credential_source = "oauth_exchange"`. Its row has 「앱 설정」, and Connect opens GitHub's sign-in page. Detach GitHub first on a Keeper that is attached through `gh`. Before, the form was hidden, and Connect ran a `gh` login and ended in an error.
+- For a service that uses `gh`, Connect signs `gh` in at the host that the declaration names in `credential_source_host`, also when the Keeper is signed in there already. It used to do so only for the service with the id `github`, and always at `github.com`. `masc identity attach` uses the login that is there.
+- GitHub declared with a token on file is connected at once. Connect used to run a `gh` login first, which replaced the Keeper's own.
 
 ### Performance
 
@@ -1373,6 +1499,7 @@
   it.
 - What a server goes past in `runtime.toml` is logged by the process that comes up
   on the file, and not by each one that reads it.
+- The OCaml radio editor leaves unchanged voice routes in their original form. It syncs each edit in a private temporary file and checks the destination again before replacing it. The Python station is unchanged.
 
 ## [0.91.0] - 2026-12-25
 

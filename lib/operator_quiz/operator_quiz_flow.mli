@@ -73,16 +73,17 @@ val compose :
     without appending anything. *)
 
 val dispute :
-  ?scopes:Operator_quiz_parts.Study.scopes ->
+  scopes:Operator_quiz_parts.Study.scopes ->
   t -> action_request_id:string -> ask_id:string -> question_id:string -> note:string ->
   (string, [> error | `Dispute_refused of string ]) result
 (** The operator's words about one answered question (§6.4): a [disputed]
     line and a new grade request with the note, the verdict it disputes and
     the records this package read for each source, in one write. Names the
-    grade request. The same action again writes nothing and names the same
-    request if its two lines are complete and agree with the action. When
-    the worker stopped before the request was written, it writes the request,
-    or names the one that a later quiz wrote for the same objection.
+    grade request. Replays also check the current grants. The same action
+    writes nothing and names the same request if its two lines are complete
+    and agree with the action. When the worker stopped before the request
+    was written, it writes the request or names the one that a later quiz
+    wrote for the same objection.
     Refused before anything is written: a blank note, a question
     no answered ask of this package posed, one whose grade request
     still waits, or one no longer covered by the current record grants. *)

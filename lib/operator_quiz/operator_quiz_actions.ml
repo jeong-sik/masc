@@ -198,13 +198,13 @@ let finish_dispute store sessions ~action_request_id ~ask_id ~question_id =
       Ok (Bodies.grade_request_id session posed)
     | Session.Not_answered | Session.Grade_waiting _ -> unmatched
 
-let dispute ?scopes store ~action_request_id ~ask_id ~question_id ~note =
+let dispute ~scopes store ~action_request_id ~ask_id ~question_id ~note =
   let* events, sessions = Store.snapshot store in
   let target = List.find_opt (fun session -> Session.ask_id session = Some ask_id) sessions in
-  let* () = match scopes, target with
-    | Some active, Some session when not (Study.covers active session.study) ->
+  let* () = match target with
+    | Some session when not (Study.covers scopes session.study) ->
       Error (`Dispute_refused "the question's original record grants are not active")
-    | Some _, (Some _ | None) | None, _ -> Ok () in
+    | Some _ | None -> Ok () in
   match written_with ~action_request_id ~ask_id ~question_id ~note events with
   | Some (With_its_request request) ->
     let* () = Store.confirm store in

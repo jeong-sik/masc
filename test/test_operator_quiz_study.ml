@@ -133,6 +133,7 @@ let written_review_waits_for_judgment state =
   check_json "each attempt counts once" (fraction 1 2) (measure "score" final)
 
 let tightened = merge board [ "visibilities", strings [ "unlisted" ] ]
+let tightened_binding = ("records", `List [ tightened ]) :: List.remove_assoc "records" W.binding_json
 
 let reusing_a_source_id_cannot_reuse_its_old_grant state =
   let quiz = quiz state in
@@ -162,8 +163,7 @@ let pending_author_requires_the_original_scope state =
   let withheld () = check_bool "author not exposed" true
       (Result.is_error (W.State.host_requests reopened (`Assoc []))) in
   withheld ();
-  let binding = ("records", `List [ tightened ]) :: List.remove_assoc "records" W.binding_json in
-  ignore (W.observe ~binding reopened);
+  ignore (W.observe ~binding:tightened_binding reopened);
   withheld ();
   check_bool "cannot consume a result under a different grant" true
     (Result.is_error (W.State.host_result reopened (`Assoc [ "request_id", get "request_id" pending;
@@ -182,12 +182,11 @@ let a_revoked_grant_withholds_the_grade_not_the_answer state =
   ignore (W.act worker "write" (request "explain" 1));
   W.run_host worker host;
   let ask = one "already asked" (W.requests worker) in
-  let binding = ("records", `List [ tightened ]) :: List.remove_assoc "records" W.binding_json in
-  ignore (W.observe ~binding worker);
+  ignore (W.observe ~binding:tightened_binding worker);
   W.answer_ask host ask (R.to_json (R.Wrote "facts"));
   W.run_host worker host;
   check_bool "no prompt sent under the changed grant" true (W.requests worker = []);
-  let row = one "answer" (W.rows (W.observe ~binding worker) "quiz/questions") in
+  let row = one "answer" (W.rows (W.observe ~binding:tightened_binding worker) "quiz/questions") in
   check_json "answer retained" (R.to_json (R.Wrote "facts")) (field "response" row);
   check_json "not scored" (`String "awaiting_judgment") (field "verdict" row);
   check_json "held for permission" (`String "grants_changed") (get "state" (get "delivery" (field "grading" row)));
@@ -196,13 +195,38 @@ let a_revoked_grant_withholds_the_grade_not_the_answer state =
   check_json "same grade request" (get "request_id" (field "grading" row)) (get "request_id" grade);
   host.grade <- judging "correct";
   W.run_host worker host;
-  let completed = W.observe ~binding worker in
+  let completed = W.observe ~binding:tightened_binding worker in
   check_json "counted once" (fraction 1 1) (measure "score" completed);
   check_json "no dispute offered without the grant" `Null
     (field "dispute" (one "answer" (W.rows completed "quiz/questions")));
   let disputed = W.act worker "dispute" [ "kind", `String "dispute"; "ask_id", get "request_id" ask;
     "question_id", `String "q1"; "note", `String "review the premise" ] in
   check_json "a manual dispute cannot resend the source" (`String "failed_before_effect") (get "status" disputed)
+
+let a_grade_in_flight_needs_the_original_grants state =
+  let worker = W.start state and host = W.host_with_posts () in
+  let ask = W.asked worker host in
+  W.answer_ask host ask (R.to_json (R.Chose [ "b" ]));
+  W.run_host worker host;
+  let appeal () = W.act worker "appeal" [ "kind", `String "dispute"; "ask_id", get "request_id" ask;
+    "question_id", `String "q1"; "note", `String "plans are also recorded" ] in
+  check_json "dispute opened" (`String "confirmed") (get "status" (appeal ()));
+  let grade = one "pending grade" (W.requests worker) in
+  host.grade <- judging "correct";
+  let result = match host.produce grade with
+    | Some result -> result
+    | None -> Alcotest.fail "missing grade result" in
+  let delivery = `Assoc [ "request_id", get "request_id" grade; "result", result ] in
+  let deliver_grade () = get "accepted" (W.ok worker "lane_host_result" delivery) in
+  ignore (W.observe ~binding:tightened_binding worker);
+  check_json "no replay under changed grants" (`String "failed_before_effect") (get "status" (appeal ()));
+  check_bool "no grade listed" true (W.requests worker = []);
+  check_json "a late grade stays unconsumed" (`Bool false) (deliver_grade ());
+  ignore (W.observe worker);
+  check_json "same grade after restoration" grade (one "restored grade" (W.requests worker));
+  check_json "retained result accepted" (`Bool true) (deliver_grade ());
+  check_json "no second consumption" (`Bool false) (deliver_grade ());
+  check_json "one corrected answer" (fraction 1 1) (measure "score" (W.observe worker))
 
 let invalid_modes_never_write state =
   let worker = W.start state in
@@ -282,7 +306,7 @@ let corrupt_grant_identity_refuses_future_actions state =
   let study = merge (get "study" opening) [ "scopes", `Assoc [ "board", `String "broken" ] ] in
   let broken = Yojson.Safe.to_string (merge opening [ "study", study ]) ^ "\n" in
   write_file log broken;
-  check_bool "cannot issue a request from damaged authority" true (Result.is_error (Flow.listing quiz.flow));
+  check_bool "cannot issue a request from damaged authority" true (Result.is_error (listing_result quiz));
   check_bool "cannot replace the evidence with a fresh session" true
     (Result.is_error (Flow.compose quiz.flow ~action_request_id:"replace" ~questions:1 ~binding ~opened_at:100.));
   check_string "log untouched" broken (read_file log)
@@ -305,6 +329,7 @@ let () =
       case "changed permissions reset cursors and author history" reusing_a_source_id_cannot_reuse_its_old_grant;
       case "dispatch and delivery recheck the current grants" pending_author_requires_the_original_scope;
       case "revocation withholds grading while keeping answers" a_revoked_grant_withholds_the_grade_not_the_answer;
+      case "a pending appeal checks grants again on replay and delivery" a_grade_in_flight_needs_the_original_grants;
       case "a damaged grant identity stops the next session" corrupt_grant_identity_refuses_future_actions;
     ];
   ]

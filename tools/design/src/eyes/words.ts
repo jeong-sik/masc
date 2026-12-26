@@ -5,6 +5,8 @@ export interface Line {
   /** Page coordinates in CSS pixels. */
   readonly x: number; readonly y: number; readonly w: number; readonly h: number
   readonly block: number
+  /** The place of its block. */
+  readonly at: string
   readonly chars: number
   readonly text: string
   /** As it is drawn: a drawing that is shown at half its size halves its letters. */
@@ -27,6 +29,8 @@ export interface Line {
   /** The colour of its letters as it is written, and how much of it shows, from 0 to 1. */
   readonly colour: string
   readonly strength: number
+  /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
+  readonly filled: boolean
   /** Part of a picture of something, such as a drawn card or screen. */
   readonly drawn: boolean
   /** The line ends inside a Hangul word. */
@@ -68,6 +72,8 @@ export interface Words {
   readonly windows: readonly Rect[]
   readonly blocks: readonly Block[]
   readonly families: readonly { readonly family: string; readonly marks: readonly string[] }[]
+  /** There are more lines than are read. */
+  readonly more: boolean
 }
 
 export function readWords({ root, tenth, paint, hex, style, shown, hidden, opacity, under, viewIn, placeOf }: Inside): Words {
@@ -132,6 +138,10 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
     const [r, g, b, a] = colour.startsWith('url(') || colour === 'none' ? [0, 0, 0, 0] as const : paint(colour)
     return [r, g, b, a * Number(share)] as const
   }
+  const isFilled = (e: Element): boolean => {
+    if (e instanceof SVGElement) return style(e).fill.startsWith('url(')
+    return style(e).webkitBackgroundClip.includes('text') || (!!e.parentElement && isFilled(e.parentElement))
+  }
 
   /** The nearest box around the words whose sides can be seen, as long as nothing between them was placed freely. */
   const frames = new Map<Element, Element | null>()
@@ -153,9 +163,9 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
   const lines: Omit<Line, Again>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   const range = document.createRange()
-  let broken = false
+  let broken = false, node = walker.nextNode()
   const families = new Map<string, { plain?: Element; hangul?: Element }>()
-  for (let node = walker.nextNode(); node && lines.length < MOST_LINES; node = walker.nextNode()) {
+  for (; node && lines.length < MOST_LINES; node = walker.nextNode()) {
     if (!(node instanceof Text)) { broken ||= node.nodeName === 'BR'; continue }
     const text = node.data, e = node.parentElement
     if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || !shown(e) || hidden(e)) continue
@@ -190,7 +200,7 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
     const ink = inkOf(e, s), { shut, open } = viewIn(e), frame = frameOf(e), sides = frame?.getBoundingClientRect()
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]')
+    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = ink[3] < 1 && isFilled(e)
     runs.forEach((q, k) => {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
       const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
@@ -203,11 +213,11 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
         top: Math.max(open.top, sides.top + scrollY), bottom: Math.min(open.bottom, sides.bottom + scrollY),
       })
       lines.push({
-        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index,
+        x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, at,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(ink), strength: Math.round(ink[3] * opacity(e) * 1000) / 1000, ink: letters,
-        drawn,
+        filled, drawn,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
@@ -250,5 +260,5 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
   for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
   let marks = 0
   const mark = (e: Element): string => { const has = e.getAttribute('data-eyes'); if (has) return has; const now = `f${marks++}`; e.setAttribute('data-eyes', now); return now }
-  return { lines, settings, windows, blocks, families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })) }
+  return { lines, settings, windows, blocks, more: !!node, families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })) }
 }

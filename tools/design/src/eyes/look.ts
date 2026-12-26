@@ -17,6 +17,7 @@ import { readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
 import { largestRoom, type Room } from './room.ts'
 import { readStyles, type Written } from './styles.ts'
+import { type Unread, unreadLines } from './unread.ts'
 import { readWorn, type Worn } from './worn.ts'
 
 export interface Frame {
@@ -52,6 +53,8 @@ export interface Seen {
   readonly measured: readonly Measured[]
   /** The largest place with nothing on it. */
   readonly room: Room | undefined
+  /** What stands on it and was not measured. */
+  readonly unread: readonly Unread[]
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -187,7 +190,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, drawn))
-      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }) }
+      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }), unread: [...facts.unread, ...unreadLines(lines)] }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

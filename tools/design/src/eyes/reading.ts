@@ -25,8 +25,8 @@ export const ratio = (one: string, other: string): number => {
 const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700
 const isLarge = ({ size, weight }: Pick<Line, 'size' | 'weight'>): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
 const TOUCHES_BOX = 2.5
-// Letters filled with a picture or a gradient have no ink of their own to read.
-const FAINTEST = 0.05
+/** Letters that show less than this have no ink of their own to read. */
+export const FAINTEST = 0.05
 const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
 const alike = (one: string, other: string) => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
 const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
@@ -60,16 +60,20 @@ const times = (n: number) => (n > 1 ? `, ${n}x` : '')
 const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
 
 export function measureWords({ facts, lines, meetings }: Sight, note: Notes): void {
-  const { blocks } = facts, at = (l: Line) => blocks[l.block]!.at
-  /** Each element by its worst line, and all those where the number is 0 in one. */
-  const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number, fine: number, say: (worst: Lettered) => string) => {
+  const { blocks } = facts, at = (l: Line) => l.at
+  /** Each element by its worst line, and all those where the number is 0 in one. A line that was not measured is in neither. */
+  const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number) => string) => {
     let well = false
-    for (const [place, here] of Map.groupBy(all, at)) { const worst = most(here, of), value = inParts(of(worst), fine); if (value[0] > 0) note(check, value, say(worst), place); else well = true }
+    const known = all.flatMap(l => { const by = of(l); return by === null ? [] : [{ l, by }] })
+    for (const [place, here] of Map.groupBy(known, one => at(one.l))) {
+      const { l, by } = most(here, one => one.by), value = inParts(by, fine)
+      if (value[0] > 0) note(check, value, say(l, by), place); else well = true
+    }
     if (well) note(check, [0, 1], '', undefined)
   }
   each('clipped', lines, l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
   const seen = lines.filter(l => l.shown && !l.drawn && l.strength > FAINTEST)
-  each('covered', seen, l => l.covered ?? 0, HUNDREDTHS, l => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round((l.covered ?? 0) * 100)}% of it`)
+  each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 
   // Letters of two elements that lie on each other, and lines of one element that are set too tight.
@@ -89,9 +93,10 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     tight.set(b.block, { ...(before && before.needs >= needs ? before : { say, needs }), places, part: Math.max(before?.part ?? 0, part) })
   }
   for (const [place, { say, part }] of on) note('overlap', inParts(part, THOUSANDTHS), say, place)
-  if (lines.length) note('overlap', [0, 1], '', undefined)
+  const again = lines.filter(l => l.area > 0)
+  if (again.length) note('overlap', [0, 1], '', undefined)
   for (const [block, { say, places, part }] of tight) { const place = blocks[block]!.at; note('tight', inParts(part, THOUSANDTHS), `the lines of ${place} run into each other${times(places)}: ${say}`, place) }
-  if (blocks.some(b => b.rows.length > 1)) note('tight', [0, 1], '', undefined)
+  if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room.
   const read = seen.filter(l => !isCovered(l)), room = (l: Line) => l.size * l.size * l.chars

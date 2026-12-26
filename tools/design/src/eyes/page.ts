@@ -5,6 +5,7 @@ import { type Boxes, readBoxes } from './boxes.ts'
 import { inside, type Meant } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
+import { readUnread, type Unread } from './unread.ts'
 import { type Block, type Line, readWords, type Words } from './words.ts'
 
 export type { Box, Control, Figure } from './boxes.ts'
@@ -26,6 +27,8 @@ export interface Facts extends Boxes {
   readonly meant: Readonly<Record<string, Meant>>
   readonly blocks: readonly Block[]
   readonly families: Words['families']
+  /** What stands on the page and is in none of the above. */
+  readonly unread: readonly Unread[]
 }
 
 /** `mark` is the attribute that holds the mark of an element. */
@@ -37,7 +40,7 @@ export function readPage(mark: string): Facts {
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width),
     lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), meetings, blocks: words.blocks, families: words.families,
-    ...readBoxes(tools), meant: tools.meant,
+    ...readBoxes(tools), unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])], meant: tools.meant,
   }
 }
-readPage.uses = [inside, readWords, readMeetings, readBoxes, patternOf]
+readPage.uses = [inside, readWords, readMeetings, readBoxes, readUnread, patternOf]

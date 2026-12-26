@@ -3,6 +3,7 @@
 // says where. The add-on writes the same lines, with its own verdicts.
 import { cssName } from './css.ts'
 import type { Frame } from './eyes/look.ts'
+import { sayUnread } from './eyes/unread.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import { sayUsual } from './habits.ts'
 import type { Bound, Reading } from './protocol.ts'
@@ -51,6 +52,7 @@ export const notesOn = ({ shown, between, bounds, fonts, stray, unfetched, lacki
     ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
   ]),
   ...(bounds.some(b => b.sort !== 'house') || stray.some(s => s.nearest) ? group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))) : []),
+  ...sayUnread(shown.map(s => s.seen.unread)),
 ]
 
 /** The readings that break a promise, and those that would if its author did not want them so. */

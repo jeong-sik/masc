@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compose } from '../../src/compose.ts'
-import { startBrowser } from '../../src/eyes/browser.ts'
+import { type Browser, startBrowser } from '../../src/eyes/browser.ts'
 import { CHECKS } from '../../src/eyes/checks.ts'
-import { draw } from '../../src/eyes/look.ts'
+import { draw, type Seen } from '../../src/eyes/look.ts'
 import { verdictOf } from '../../src/verdict.ts'
 import { browser as program } from '../program.ts'
 
@@ -45,17 +45,28 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a word that was broken off by hand', [], heading('', 'Festival of the river<br>2027') + heading('white-space:pre-line', 'Festival of the river\n2027')],
 ]
 
+async function see(browser: Browser, body: string): Promise<Seen> {
+  const html = `<body style="margin:20px;background:${PALE};color:${DARK};font:16px/1.5 sans-serif">${body}</body>`
+  const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }).drawn)
+  try { return await drawing.see({ width: 390, height: 500, fixed: false, dark: false }) } finally { await drawing.close() }
+}
+
 test('each kind of damage is told by its name, and what only looks like it is not', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {
     for (const [what, told, body] of PAGES) {
-      const html = `<body style="margin:20px;background:${PALE};color:${DARK};font:16px/1.5 sans-serif">${body}</body>`
-      const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }).drawn)
-      try {
-        const { measured } = await drawing.see({ width: 390, height: 500, fixed: false, dark: false })
-        const broken = CHECKS.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
-        assert.deepEqual(broken, told, what)
-      } finally { await drawing.close() }
+      const { measured } = await see(browser, body)
+      const broken = CHECKS.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
+      assert.deepEqual(broken, told, what)
     }
+  } finally { await browser.close() }
+})
+
+test('words that cannot be measured are told as not looked at, and not as free of faults', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { measured, unread } = await see(browser, '<p style="writing-mode:vertical-rl;height:12em">Words that run down</p>')
+    assert.ok(unread.some(u => u.why === 'over'))
+    assert.ok(!measured.some(m => m.check === 'covered' || m.check === 'overlap'))
   } finally { await browser.close() }
 })

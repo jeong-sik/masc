@@ -361,12 +361,17 @@ let make_tool_bundle_for_capability_surface
      projects [meta.sandbox_profile], so every call in this turn gets the same
      answer from the [meta] captured here. *)
   let turn_sandbox_factory = Some (Keeper_sandbox_factory.create ~config ~meta ()) in
+  (* While the judges may not read what the calls gave back, it is neither masked for them
+     nor kept in the row of a waiting call. *)
   let for_judge ?tool_description context =
-    Keeper_gate_causal_context.for_judge
-      ~base_path:config.base_path
-      ~keeper_name:meta.name
-      ?tool_description
-      context
+    if File_setting.(read judge_reads_instructions_and_results)
+    then
+      Keeper_gate_causal_context.for_judge
+        ~base_path:config.base_path
+        ~keeper_name:meta.name
+        ?tool_description
+        context
+    else Keeper_gate_causal_context.snapshot context
   in
   let gate_context_provider = Option.map (fun context () -> for_judge context) gate_context in
   (* Host replay binds each source to its own execution and stops at the first

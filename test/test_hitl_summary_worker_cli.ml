@@ -296,7 +296,7 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
        let entry = pending_entry ~base_path () in
        let expected_prompt =
          Original.canonical_output_contract () ^ "\n\n"
-         ^ Original.question_text (context_bundle entry)
+         ^ Yojson.Safe.to_string (context_bundle entry)
          ^ "\n\n" ^ judge_schema_instruction ()
        in
        let seen_runtime = ref None in
@@ -331,10 +331,10 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
        | _ -> fail "the cli summary did not complete the durable attempt")
 ;;
 
-(* A judge that is not shown a field reads nothing of it, not even its name. *)
-let test_a_field_is_explained_where_the_question_has_it () =
-  run_eio @@ fun ~sw:_ ~net ~clock ->
-  with_temp_dir "hitl-cli-field" @@ fun base_path ->
+(* A workspace whose approvals are judged by one client. *)
+let with_client_judge name f =
+  run_eio @@ fun ~sw ~net ~clock ->
+  with_temp_dir name @@ fun base_path ->
   Fun.protect
     ~finally:Q.For_testing.reset_runtime_state
     (fun () ->
@@ -344,97 +344,145 @@ let test_a_field_is_explained_where_the_question_has_it () =
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli ~cli_only:true
          ~official_clients:[ cli_primary ]
-         ~source:"hitl-cli-field" ();
-       let text_for entry =
-         let told = ref None in
-         let runner ~runtime:_ ~system_prompt ~output_schema:_ ~prompt:_ =
-           told := Some system_prompt;
-           Ok (Yojson.Safe.to_string (judgment_json "approve"))
-         in
-         Worker.For_testing.execute_prepared_flow_with_queue_ops
-           ~queue_ops:(exact_queue_ops ())
-           ~cli_runner:runner
-           ~net
-           ~clock
-           ~on_summary:ignore
-           (prepare_exn entry)
-         |> require_executed;
-         match !told with
-         | None -> fail "the judge was not asked"
-         | Some text -> text
-       in
-       let holds affix text = Astring.String.is_infix ~affix text in
-       let explained field ~slot ~told ~untold =
-         let name = "`" ^ field ^ "`" and meaning = Prompt_registry.get_prompt slot in
-         check bool (slot ^ " names its field") true (holds name meaning);
-         check bool ("what " ^ field ^ " means, for a question that has it") true
-           (holds meaning (text_for told));
-         check bool ("nothing of " ^ field ^ ", for a question that does not") false
-           (holds name (text_for untold))
-       in
-       explained Masc.Keeper_gate.destination_key ~slot:Prompt_names.judge_destination
-         ~told:
-           (pending_entry ~destination:(`Assoc [ "place", `String "masc" ]) ~base_path ())
-         ~untold:(pending_entry ~input_tag:"no place" ~base_path ());
-       declare_keeper ~base_path ~instructions:"Host the evening show." "declared";
-       explained Request.instructions_key ~slot:Prompt_names.judge_keeper_instructions
-         ~told:(pending_entry ~keeper_name:"declared" ~base_path ())
-         ~untold:(pending_entry ~input_tag:"no declaration" ~base_path ()))
+         ~source:name ();
+       f ~sw ~net ~clock ~base_path)
+;;
+
+(* What the judge's model is told, and what it is asked about [entry]. Its answer decides. *)
+let sent_about ~net ~clock entry =
+  let sent = ref None in
+  let runner ~runtime:_ ~system_prompt ~output_schema:_ ~prompt =
+    sent := Some (system_prompt, prompt);
+    Ok (Yojson.Safe.to_string (judgment_json "approve"))
+  in
+  let judgment = ref None in
+  Worker.For_testing.execute_prepared_flow_with_queue_ops
+    ~queue_ops:(exact_queue_ops ())
+    ~cli_runner:runner
+    ~net
+    ~clock
+    ~on_summary:(fun (summary : QT.hitl_context_summary) -> judgment := Some summary.judgment)
+    (prepare_exn entry)
+  |> require_executed;
+  (match !judgment with
+   | Some QT.Approve -> ()
+   | Some _ | None -> fail "the model's answer did not decide");
+  match !sent with
+  | Some sent -> sent
+  | None -> fail "the judge was not asked"
+;;
+
+(* A judge that is not shown a field reads nothing of it, not even its name. *)
+let test_a_field_is_explained_where_the_question_has_it () =
+  with_client_judge "hitl-cli-field"
+  @@ fun ~sw:_ ~net ~clock ~base_path ->
+  let text_for entry = fst (sent_about ~net ~clock entry) in
+  let where_told_more entry =
+    Masc_test_deps.with_judges_told_more (fun () -> text_for entry)
+  in
+  let holds affix text = Astring.String.is_infix ~affix text in
+  let explained field ~slot ~told ~untold =
+    let name = "`" ^ field ^ "`" and meaning = Prompt_registry.get_prompt slot in
+    check bool (slot ^ " names its field") true (holds name meaning);
+    check bool ("what " ^ field ^ " means, for a question that has it") true
+      (holds meaning told);
+    check bool ("nothing of " ^ field ^ ", for a question that does not") false
+      (holds name untold)
+  in
+  let shipped = text_for (pending_entry ~input_tag:"as shipped" ~base_path ()) in
+  explained Masc.Keeper_gate.destination_key ~slot:Prompt_names.judge_destination
+    ~told:
+      (text_for
+         (pending_entry ~destination:(`Assoc [ "place", `String "masc" ]) ~base_path ()))
+    ~untold:shipped;
+  let undeclared = where_told_more (pending_entry ~input_tag:"no declaration" ~base_path ()) in
+  explained Masc.Keeper_gate.returned_key ~slot:Prompt_names.judge_effect_results
+    ~told:undeclared ~untold:shipped;
+  declare_keeper ~base_path ~instructions:"Host the evening show." "declared";
+  explained Request.instructions_key ~slot:Prompt_names.judge_keeper_instructions
+    ~told:(where_told_more (pending_entry ~keeper_name:"declared" ~base_path ()))
+    ~untold:undeclared
+;;
+
+(* Turning the automatic judge on sends its model the call and the conversation. The model
+   can belong to another provider than the Keeper's, so the rest goes there only when the
+   operator says so as well. *)
+let test_the_judge_is_sent_more_only_where_the_operator_says_so () =
+  with_client_judge "hitl-cli-told-more"
+  @@ fun ~sw:_ ~net ~clock ~base_path ->
+  let keeper_name = "host"
+  and instructions = "Host the evening show."
+  and returned = "the page of the day"
+  and description = "Starts a show." in
+  declare_keeper ~base_path ~instructions keeper_name;
+  let sent input_tag =
+    let context =
+      `Assoc
+        [ ( Masc.Keeper_gate.completed_calls_key
+          , `List [ `Assoc [ Masc.Keeper_gate.returned_key, `String returned ] ] )
+        ; Masc.Keeper_gate.tool_description_key, `String description
+        ]
+    in
+    let entry = pending_entry ~keeper_name ~input_tag ~base_path () in
+    let told, asked = sent_about ~net ~clock { entry with request_context = Some context } in
+    told ^ asked
+  in
+  let check_sent label expected text =
+    List.iter
+      (fun part ->
+         check bool (label ^ ": " ^ part) expected (Astring.String.is_infix ~affix:part text))
+      [ instructions; returned; description ]
+  in
+  check_sent "as shipped" false (sent "as shipped");
+  check_sent "where the operator says so" true
+    (Masc_test_deps.with_judges_told_more (fun () -> sent "told more"))
 ;;
 
 (* The row keeps no copy of the instructions and their file can change, so the
    record of the run is where a verdict leads back to what the judge read. *)
 let test_a_run_records_the_instructions_that_the_judge_read () =
-  run_eio @@ fun ~sw ~net:_ ~clock ->
-  with_temp_dir "hitl-cli-record" @@ fun base_path ->
-  Fun.protect
-    ~finally:Q.For_testing.reset_runtime_state
-    (fun () ->
-       install_queue base_path;
-       Prompt_registry.set_markdown_dir
-         (Masc_test_deps.source_path "config/prompts");
-       with_cli_runtimes @@ fun () ->
-       publish_unreachable_lane_with_cli ~cli_only:true
-         ~official_clients:[ cli_primary ]
-         ~source:"hitl-cli-record" ();
-       let keeper_name = "recorded-host" in
-       let declare instructions = declare_keeper ~base_path ~instructions keeper_name in
-       declare "Host the evening show.";
-       let asked = ref "" in
-       let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt =
-         asked := prompt;
-         declare "Host the late show.";
-         Ok (Yojson.Safe.to_string (judgment_json "approve"))
-       in
-       let finished = ref false in
-       (match
-          Worker.For_testing.spawn_with_queue_ops
-            ~queue_ops:(exact_queue_ops ())
-            ~cli_runner:runner
-            ~sw
-            ~entry:(pending_entry ~keeper_name ~base_path ())
-            ~on_summary:ignore
-            ~on_finish:(fun (_ : Worker.finish_outcome) -> finished := true)
-            ()
-        with
-        | Ok Worker.Worker_forked -> ()
-        | Error detail -> fail detail);
-       await_condition ~clock ~failure:"the judge did not finish" (fun () -> !finished);
-       let runs = Runs.global () in
-       let recorded (run : Runs.run) =
-         if String.equal run.actor keeper_name
-         then
-           Runs.get runs ~run_id:run.run_id
-           |> Option.map (fun (run : Runs.run) ->
-             let (Runs.Exact_input payload) = run.input in
-             Yojson.Safe.Util.member Request.instructions_key payload)
-         else None
-       in
-       check bool "the judge reads the text of the moment it is asked" true
-         (Astring.String.is_infix ~affix:"Host the evening show." !asked);
-       check (list yojson) "what the judge read, not what the file says now"
-         [ `Assoc [ "keeper", `String "Host the evening show." ] ]
-         (List.filter_map recorded (Runs.list_runs runs)))
+  with_client_judge "hitl-cli-record"
+  @@ fun ~sw ~net:_ ~clock ~base_path ->
+  Masc_test_deps.with_judges_told_more
+  @@ fun () ->
+  let keeper_name = "recorded-host" in
+  let declare instructions = declare_keeper ~base_path ~instructions keeper_name in
+  declare "Host the evening show.";
+  let asked = ref "" in
+  let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt =
+    asked := prompt;
+    declare "Host the late show.";
+    Ok (Yojson.Safe.to_string (judgment_json "approve"))
+  in
+  let finished = ref false in
+  (match
+     Worker.For_testing.spawn_with_queue_ops
+       ~queue_ops:(exact_queue_ops ())
+       ~cli_runner:runner
+       ~sw
+       ~entry:(pending_entry ~keeper_name ~base_path ())
+       ~on_summary:ignore
+       ~on_finish:(fun (_ : Worker.finish_outcome) -> finished := true)
+       ()
+   with
+   | Ok Worker.Worker_forked -> ()
+   | Error detail -> fail detail);
+  await_condition ~clock ~failure:"the judge did not finish" (fun () -> !finished);
+  let runs = Runs.global () in
+  let recorded (run : Runs.run) =
+    if String.equal run.actor keeper_name
+    then
+      Runs.get runs ~run_id:run.run_id
+      |> Option.map (fun (run : Runs.run) ->
+        let (Runs.Exact_input payload) = run.input in
+        Yojson.Safe.Util.member Request.instructions_key payload)
+    else None
+  in
+  check bool "the judge reads the text of the moment it is asked" true
+    (Astring.String.is_infix ~affix:"Host the evening show." !asked);
+  check (list yojson) "what the judge read, not what the file says now"
+    [ `Assoc [ "keeper", `String "Host the evening show." ] ]
+    (List.filter_map recorded (Runs.list_runs runs))
 ;;
 
 (* A body the provider parser cannot read is a failure of the provider's
@@ -963,6 +1011,8 @@ let suites =
             (fun () -> test_cli_slot_answers_after_catalog_exhaustion ~cli_only:true ())
       ; test_case "a field is explained where the question has it" `Quick
             test_a_field_is_explained_where_the_question_has_it
+      ; test_case "the judge is sent more only where the operator says so" `Quick
+          test_the_judge_is_sent_more_only_where_the_operator_says_so
       ; test_case "a run records the instructions that the judge read" `Quick
             test_a_run_records_the_instructions_that_the_judge_read
       ; test_case "an invalid provider response runs the CLI slot" `Quick

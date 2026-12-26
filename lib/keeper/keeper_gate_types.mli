@@ -47,6 +47,18 @@ val destination_key : string
 (** The field that holds the answer: of the turn, in the row of a waiting call,
     and of the call that a patch's judge is shown. *)
 
+(** {!Keeper_gate_causal_context} writes these fields of a snapshot, and
+    {!Hitl_summary_request.shown_to_judge} takes the last two out again. *)
+
+val completed_calls_key : string
+(** The calls of the turn that ended. *)
+
+val returned_key : string
+(** What one of these calls gave back. *)
+
+val tool_description_key : string
+(** What the tool that the Keeper calls now says of itself. *)
+
 (** Gate operation vocabulary — the strings the approval store keys on and
     the host replay engine dispatches on. The Gate owns them so the
     deferred payload's promise cannot drift from what replay actually

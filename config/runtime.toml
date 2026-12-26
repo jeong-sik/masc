@@ -126,6 +126,13 @@ judge_thinking_blocks = 0
 # Bytes of a refused trial run's error output the judge is given, from 0 to
 # 65536. The end of the output is kept.
 judge_stderr_bytes = 4096
+# Whether the automatic judge also reads the instructions of the Keeper and of its
+# group, what the tools of the turn gave back, and what a tool says of itself when the
+# server does not know what the tool does. The judge of a patch gets what the tools
+# gave back. These texts go to the provider of the judge's model, which can be another
+# than the Keeper's. Stored secrets, texts that look like tokens and values behind the
+# name of a secret are masked; a password in a sentence is not.
+judge_reads_instructions_and_results = false
 
 [supervisor]
 # Seconds between Keeper supervisor sweeps, from 10 to 120.

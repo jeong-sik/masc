@@ -1319,8 +1319,9 @@ let test_the_judge_is_told_where_a_held_call_goes () =
   is "a person" (Some (`Assoc said)) (held_call "Another plan")
 ;;
 
-(* The judge of a waiting call reads its row: what the calls before it gave back, and
-   what the tool says of itself where the host may not know what the call does. *)
+(* The judge of a waiting call reads its row. Where the operator lets the judges read more,
+   the row holds what the calls before gave back, and what the tool says of itself where the
+   host may not know what the call does. *)
 let test_the_row_holds_the_tools_own_words () =
   with_session ~persist:true ~ask:{|"runs_code", "writes_outside"|}
     ~mode:Keeper_gate_mode.Always_allow
@@ -1372,18 +1373,23 @@ let test_the_row_holds_the_tools_own_words () =
     (List.find (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name writes_outside)
        bundle.tools).schema.description
   in
-  let open Yojson.Safe.Util in
-  List.iter
-    (fun (what, tool_name, input, described) ->
-       let row = row_of ~tool_name ~input in
-       check (option string) (what ^ ": the tool's own words") described
-         (row |> member "tool_description" |> to_string_option);
-       check (list string) (what ^ ": what the call before gave back") ["the page of the day"]
-         (row |> member "completed_tool_calls" |> to_list
-          |> List.map (fun call -> call |> member "returned" |> to_string)))
-    [ "a write outside", writes_outside, `Assoc ["instance_id", `String "radio-1"], Some own_words
-    ; "a command", tool_name, input, None
-    ]
+  let check_row what ~tool_name ~input ~described ~returned =
+    let open Yojson.Safe.Util in
+    let row = row_of ~tool_name ~input in
+    check (option string) (what ^ ": the tool's own words") described
+      (row |> member "tool_description" |> to_string_option);
+    check (list (option string)) (what ^ ": what the call before gave back") [returned]
+      (row |> member "completed_tool_calls" |> to_list
+       |> List.map (fun call -> call |> member "returned" |> to_string_option))
+  in
+  let detaches instance = `Assoc ["instance_id", `String instance] in
+  check_row "as shipped" ~tool_name:writes_outside ~input:(detaches "radio-1")
+    ~described:None ~returned:None;
+  Masc_test_deps.with_judges_told_more @@ fun () ->
+  let returned = Some "the page of the day" in
+  check_row "a write outside" ~tool_name:writes_outside ~input:(detaches "radio-2")
+    ~described:(Some own_words) ~returned;
+  check_row "a command" ~tool_name ~input ~described:None ~returned
 ;;
 
 (* Approvals that arrive together open one turn. Each call finds its own among

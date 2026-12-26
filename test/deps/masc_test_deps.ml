@@ -326,6 +326,12 @@ let with_saved_value name value f =
     | None -> Config_boot_overrides.clear name)
 ;;
 
+(** Runs [f] where the operator lets the judges read the Keeper's instructions and what the
+    tools gave back. *)
+let with_judges_told_more f =
+  with_saved_value File_setting.judge_reads_instructions_and_results.store_name "true" f
+;;
+
 (** The setting [full_key] as the settings page reads it, from a new workspace
     whose runtime.toml is [runtime_toml]. *)
 let settings_field ~runtime_toml full_key : Masc.Config_schema_projection.field_spec =

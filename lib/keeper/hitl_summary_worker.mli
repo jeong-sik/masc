@@ -100,7 +100,10 @@ module For_testing : sig
       cancellation with an explicit unrecorded-judgment reason. *)
 
   val system_prompt :
-    tells_place:bool -> tells_instructions:bool -> (string, string) result
+    tells_place:bool ->
+    tells_instructions:bool ->
+    tells_results:bool ->
+    (string, string) result
 
   type prepared_flow
 

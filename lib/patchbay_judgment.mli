@@ -21,6 +21,7 @@ val ask
   -> judge:Patchbay_judges.judge
   -> call_id:string
   -> tells_place:bool
+  -> tells_results:bool
   -> turn:string
   -> call:string
   -> unit
@@ -32,6 +33,7 @@ val ask
     [call_id] names the call in the log, as the cable's passage record does.
     [turn] and [call] are JSON, with their secret values already masked.
     [tells_place]: whether [call] says where it leaves its words.
+    [tells_results]: whether [turn] holds what its finished calls gave back.
     [runner] stands in for the official clients, as it does in
     {!Exact_lane_slots.walk}. *)
 

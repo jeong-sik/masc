@@ -37,6 +37,7 @@
 .pb-plan-sheet label,
 .pb-plan-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-1);
   min-width: 0;
 }
@@ -134,14 +135,14 @@
   color: var(--pb-orange);
 }
 
-.ap-shell[data-mobile] .pb-plan-sheet {
+.ap-shell[data-mobile="true"] .pb-plan-sheet {
   padding: var(--sp-3);
 }
 
-.ap-shell[data-mobile] .pb-plan-sheet :is(button, select, input) {
+.ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input) {
   min-height: 44px;
 }
 
-.ap-shell[data-mobile] .pb-plan-sheet :is(input, select, textarea) {
+.ap-shell[data-mobile="true"] .pb-plan-sheet :is(input, select, textarea) {
   font-size: 1rem;
 }

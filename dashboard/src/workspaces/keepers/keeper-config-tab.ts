@@ -13,7 +13,7 @@
  * - The Keeper's own Slack bot, for an Admin (`KeeperSlackBot`)
  */
 
-import { KEEPER_GROUP_COPY, KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
+import { KEEPER_GROUP_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
@@ -50,7 +50,7 @@ import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
-import { keeperSettingsCategories } from './keeper-config-copy'
+import { keeperSettingsCategories, SETTINGS_CARD_TITLE } from './keeper-config-copy'
 import { KeeperConfigSections } from './keeper-config-sections'
 import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
@@ -525,13 +525,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     <div className="kp-scroll-pane" data-keeper-tab="config">
       ${!connections && html`
       ${!adminLocked && html`<${KeeperOrderCard} key=${`order-${keeperName}`} keeperName=${keeperName} />`}
-      <section className="kp-card kp-config-card" aria-label=${resolveCopy(KEEPER_SEGMENT_COPY.config)}>
+      <section className="kp-card kp-config-card" aria-label=${resolveCopy(SETTINGS_CARD_TITLE)}>
         <div className="kp-card-head">
           <h3
             title=${schema?.file_sha256 ? `리비전 ${schema.file_sha256.slice(0, 8)} (sha256: ${schema.file_sha256})` : undefined}
             data-revision=${schema?.file_sha256 ? schema.file_sha256.slice(0, 8) : undefined}
           >
-            ${resolveCopy(KEEPER_SEGMENT_COPY.config)}
+            ${resolveCopy(SETTINGS_CARD_TITLE)}
           </h3>
           ${!adminLocked && html`
             <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>

@@ -94,7 +94,7 @@ export const SETTINGS_PAGES = [
     id: 'keepers',
     group: 'keepers',
     title: { ko: 'Keeper가 일하는 때 · 한 턴', en: 'When Keepers work & turns' },
-    about: { ko: '모든 Keeper가 스스로 일을 시작하는 때와 한 턴에 담는 것을 정합니다.', en: 'Choose when Keepers start work by themselves and what a turn carries.' },
+    about: { ko: '모든 Keeper가 스스로 일을 시작하는 때, 한 턴에 담는 것, 대화가 길어질 때 남기는 것을 정합니다.', en: 'Choose when Keepers start work by themselves, what a turn carries, and what stays of a long conversation.' },
     sections: [
       { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, note: {
         ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',

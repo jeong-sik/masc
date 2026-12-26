@@ -1,5 +1,6 @@
 import type { ConfigCategorySpec, ConfigFieldSpec } from '../../api/config-schema'
 import { currentUiLang, resolveCopy } from '../../lib/copy'
+import type { SettingsPageId } from '../settings/settings-catalog'
 import { KEEPER_ORDER_FIELD } from './keeper-config-value'
 
 /** From when a Keeper reads a prompt text that was just saved. A Claude Code session keeps the text it started with
@@ -14,6 +15,8 @@ const CATEGORY_ORDER = ['keepers_autonomy', 'sandbox_infra', 'runtime_providers'
 /** Two small categories of the server are drawn at the end of the group they belong to: the approval of a Keeper's
  *  voice with its tools, and the statistics and the meter a turn carries with its context. */
 const JOINED: Readonly<Record<string, string>> = { economy_connectors: 'sandbox_infra', observability_ops: 'runtime_providers' }
+/** The card between the model order and the schedules, which stand on the same screen. */
+export const SETTINGS_CARD_TITLE = { ko: '지시문 · 동작', en: 'Instructions & Behavior' }
 export const INSTRUCTIONS_FIELD = 'keeper.instructions'
 
 const placeOf = (category: ConfigCategorySpec): number => {
@@ -66,7 +69,7 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.group', { label: '그룹', description: '그룹에 속하면 개별 지시문 뒤에 그룹 지시문이 붙습니다.' }],
   ['keeper.activation_mode', {
     label: '언제 일하나',
-    description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다.',
+    description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다. 모든 Keeper의 「스스로 일하기」가 꺼져 있으면 무엇을 골라도 스스로 깨어나지 않습니다.',
   }],
   ['keeper.instructions', { label: '개별 지시문', description: `공유 프롬프트 뒤에 붙습니다. ${LATER_IN_CLAUDE_CODE}` }],
   ['keeper.mention_targets', { label: '멘션 이름', description: '보드에서 부를 이름을 쉼표로 구분하세요.' }],
@@ -82,8 +85,8 @@ const keeperFields = new Map<string, FieldCopy>([
     label: 'microVM 백엔드',
     description: 'microVM 전용입니다. macOS에서는 비워 두면 Apple 컨테이너를 씁니다. 다른 서버에서는 골라야 합니다.',
   }],
-  ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 워크스페이스 기본값을 씁니다.' }],
-  ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 워크스페이스 기본값을 씁니다.' }],
+  ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 모든 Keeper의 크기를 씁니다.' }],
+  ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 모든 Keeper의 수를 씁니다.' }],
   ['keeper.observation_run', {
     label: '관찰 실행 상자',
     description: '승인 판정 전에 명령을 돌려 볼 상자를 고르세요. Docker에서는 쓸 수 없습니다.',
@@ -92,14 +95,14 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '도구 승인 생략',
     description: '켜면 이 Keeper의 도구 호출이 승인을 기다리지 않습니다.',
   }],
-  ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '명령을 실행할 때 쓰는 연결입니다. runtime.toml에 등록한 이름을 씁니다.' }],
+  ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '명령을 실행할 때 쓰는 연결입니다. 등록한 SSH 서버에서 고릅니다.' }],
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: 'Claude Code나 Codex가 처음부터 가진 도구입니다.' }],
   ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '워크스페이스 도구에 대한 접근을 허용합니다.' }],
   ['keeper.tools.deny', { label: '차단할 도구', description: '모델에서 숨길 도구 이름을 쉼표로 구분하세요.' }],
   ['keeper.tools.attached_allow', { label: '허용할 연동 도구', description: '연결된 서비스의 도구 이름을 쉼표로 구분하세요.' }],
   ['keeper.voice_always_allow', {
     label: '음성 출력 승인 생략',
-    description: '켜면 승인 없이 재생합니다. 끄면 공통 정책을 따릅니다. 마이크 권한은 그대로입니다.',
+    description: '켜면 승인 없이 재생합니다. 끄면 모든 Keeper의 승인 방식을 따릅니다. 마이크 권한은 그대로입니다.',
   }],
   ['keeper.telemetry_feedback_enabled', {
     label: '추론 통계를 다음 턴에 포함',
@@ -108,6 +111,20 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.telemetry_feedback_window_hours', { label: '추론 통계 집계 기간 (시간)', description: '추론 통계에 넣을 최근 시간입니다.' }],
   ['keeper.meter', { label: '사용량 표시줄', description: 'Keeper가 한 턴의 요청마다 자기 회차, 토큰, 비용을 봅니다.' }],
 ])
+
+/** Where the setting for every Keeper stands that one field here goes with: what it is added to, what it takes when it
+ *  is empty, what can hold it back, or what registers its choices. */
+export const SETTING_FOR_ALL: Readonly<Record<string, { readonly page: SettingsPageId; readonly section?: string }>> = {
+  'keeper.activation_mode': { page: 'keepers', section: 'start' },
+  'keeper.instructions': { page: 'prompts' },
+  'keeper.board_interests': { page: 'typesafeai' },
+  'keeper.skills.names': { page: 'memory', section: 'skills' },
+  'keeper.microvm_memory': { page: 'sandbox', section: 'microvm' },
+  'keeper.microvm_cpus': { page: 'sandbox', section: 'microvm' },
+  'keeper.remote_endpoint': { page: 'sandbox', section: 'ssh' },
+  'keeper.always_allow': { page: 'access', section: 'approval' },
+  'keeper.voice_always_allow': { page: 'access', section: 'approval' },
+}
 
 type NamedField = Pick<ConfigFieldSpec, 'full_key' | 'label' | 'description'>
 

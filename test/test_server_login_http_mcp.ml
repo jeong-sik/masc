@@ -369,13 +369,13 @@ let a_person_keeps_keepers_over_mcp () =
       ("false", {|{"keeper_id":"keeper-1","record":"existing","definition":"existing"}|})
       (result owner "masc_my_keeper_create" ~arguments:(keeper "keeper-1"));
     (* The definition is the file the engine starts the Keeper from. *)
-    let definition_path name =
+    let definition_path ?(owner_id = user_id) name =
       let keeper_id = get_ok (Keeper_id.of_string name) in
       let keepers =
         match Authz_zone.read t.routes.R.zone with
         | Error uncertain -> Alcotest.fail (Authz_zone.uncertain_to_string uncertain)
         | Ok trusted ->
-          Authz_keeper.owned (trusted :> Authz_zone.snapshot).Authz_zone.state user_id
+          Authz_keeper.owned (trusted :> Authz_zone.snapshot).Authz_zone.state owner_id
       in
       let engine_name =
         match List.assoc_opt keeper_id keepers with
@@ -384,8 +384,8 @@ let a_person_keeps_keepers_over_mcp () =
       in
       Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base engine_name
     in
-    let defined name =
-      match Masc.Keeper_types_profile_toml.inspect_keeper_toml (definition_path name) with
+    let defined ?owner_id name =
+      match Masc.Keeper_types_profile_toml.inspect_keeper_toml (definition_path ?owner_id name) with
       | Error error ->
         Alcotest.fail (Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
       | Ok (_, defaults) -> defaults
@@ -538,11 +538,30 @@ let a_person_keeps_keepers_over_mcp () =
       "nor puts it in the shared pool"
       ("true", error_json "No Keeper of yours has this name.")
       (result theirs "masc_my_keeper_readers" ~arguments:(readers "shared_pool"));
-    (* A Keeper name is a person's own (issue #51073). *)
+    (* The same creation request is a conflict for the first person and
+       a new Keeper for the second (issue #51073). *)
+    let original = (defined "keeper-1").Masc.Keeper_types_profile.instructions in
+    let instructions = "  첫 줄\n다음 줄  " in
+    let custom = `Assoc [ "keeper_id", `String "keeper-1"; "instructions", `String instructions ] in
+    let make browser =
+      send browser router ~meth:"POST" ~path:Masc.Auth_preview_keeper.keepers_path
+        ~headers:(("Content-Type", "application/json") :: changing ~csrf:(csrf_of t browser) ())
+        ~body:(Yojson.Safe.to_string custom)
+    in
+    Alcotest.(check int) "creation cannot change an existing definition" 409 (make admin).status;
     check
-      "they make a Keeper of the same name"
+      "another owner can use the same name with their own instructions"
       ("false", {|{"keeper_id":"keeper-1","record":"made","definition":"written"}|})
-      (result theirs "masc_my_keeper_create" ~arguments:(keeper "keeper-1"));
+      (result theirs "masc_my_keeper_create" ~arguments:custom);
+    Alcotest.(check int) "the same choice over HTTP is idempotent" 200 (make other).status;
+    Alcotest.(check (option string))
+      "the new Keeper keeps the person's lines and spaces"
+      (Some ("주인이 지은 너의 이름은 `keeper-1` 다.\n\n" ^ instructions))
+      (defined ~owner_id:(user_of t other) "keeper-1").Masc.Keeper_types_profile.instructions;
+    Alcotest.(check (option string))
+      "the first person's instructions stay unchanged"
+      original
+      (defined "keeper-1").Masc.Keeper_types_profile.instructions;
     check
       "which is theirs, with no Runtime"
       ("false", listed_keepers t (user_of t other) [ "keeper-1", None ])

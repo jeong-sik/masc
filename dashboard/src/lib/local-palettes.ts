@@ -38,23 +38,27 @@ interface MenuChoice {
   readonly keywords: readonly string[]
 }
 
+const BUILT_INS = THEME_PRESETS.map(key => ({ key, base: key, ...THEMES[key] }))
+
+function paletteChoice(p: LocalPalette): MenuChoice {
+  return { key: paletteKey(p), base: p.base, name: { ko: p.name, en: p.name }, keywords: [p.id] }
+}
+
 export function themeMenu(palettes: readonly LocalPalette[]): readonly MenuChoice[] {
-  return [
-    ...THEME_PRESETS.map(key => ({ key, base: key, ...THEMES[key] })),
-    ...palettes.map(p => ({
-      key: paletteKey(p), base: p.base, name: { ko: p.name, en: p.name }, keywords: [p.id],
-    })),
-  ]
+  return [...BUILT_INS, ...palettes.map(paletteChoice)]
 }
 
 export function selectedChoice(prefs: { theme: ThemeChoice; palettes: readonly LocalPalette[] }): MenuChoice {
-  return themeMenu(prefs.palettes).find(c => c.key === prefs.theme)
-    ?? { key: 'dark', base: 'dark', ...THEMES.dark }
+  const preset = BUILT_INS.find(c => c.key === prefs.theme)
+  if (preset) return preset
+  const local = prefs.palettes.find(p => paletteKey(p) === prefs.theme)
+  return local ? paletteChoice(local) : { key: 'dark', base: 'dark', ...THEMES.dark }
 }
 
 const HEX = /^#[0-9a-f]{6}$/i
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
-const PALETTE_KEYS = new Set<keyof LocalPalette>(['id', 'name', 'base', 'background', 'panel', 'text', 'accent', 'action'])
+const LOCAL_COLORS = ['background', 'panel', 'text', 'accent', 'action'] as const
+const PALETTE_KEYS = ['id', 'name', 'base', ...LOCAL_COLORS] as const satisfies readonly (keyof LocalPalette)[]
 const BODY_CONTRAST = 7
 const ACTION_CONTRAST = 4.5
 
@@ -73,7 +77,8 @@ function color(x: unknown): x is string {
 export type PaletteError = 'format' | 'contrast' | 'duplicate' | 'read' | 'size'
 
 export function parsePalette(raw: unknown): Result<LocalPalette, PaletteError> {
-  if (!isRecord(raw) || Object.keys(raw).length !== PALETTE_KEYS.size) return err('format')
+  if (!isRecord(raw) || Object.keys(raw).length !== PALETTE_KEYS.length
+      || !PALETTE_KEYS.every(key => Object.hasOwn(raw, key))) return err('format')
   const { id, name, background, panel, text, accent, action } = raw
   const base = BASES.find(candidate => candidate === raw.base)
   if (!base || typeof id !== 'string' || !SLUG.test(id)
@@ -104,8 +109,6 @@ export function readPalettes(raw: unknown): readonly LocalPalette[] {
   }
   return [...entries.values()]
 }
-
-const LOCAL_COLORS = ['background', 'panel', 'text', 'accent', 'action'] as const
 
 export function applyLocalPalette(root: HTMLElement, palette: LocalPalette | undefined): void {
   if (palette) root.dataset.localPalette = palette.id

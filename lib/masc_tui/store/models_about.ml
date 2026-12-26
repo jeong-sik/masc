@@ -80,14 +80,7 @@ let followers settings name =
 let order settings name =
   match List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders with
   | None -> []
-  | Some order ->
-      List.concat
-        [
-          [ users settings name ];
-          narrowest settings order;
-          followers settings name;
-          Models_reach.fusion [ order ];
-        ]
+  | Some order -> users settings name :: (narrowest settings order @ followers settings name)
 
 (* {1 A step} *)
 

@@ -54,6 +54,6 @@ test('a browser that never says a word is stopped, and nothing waits for it any 
   ending.abort()
   await assert.rejects(last, refused('browser_ended', /about to end/))
   const eyes = openEyes(program, never, () => undefined)
-  await assert.rejects(within(eyes, () => eyes.open(), { work: 1e6, megabytes: 1e6, seconds: 0.5 }), refused('too_heavy', /not drawn within 0.5 s/))
+  await assert.rejects(within(eyes, () => eyes.open(), { work: 1e6, megabytes: 1e6, seconds: 0.5 }), refused('browser_ended', /not drawn within 0.5 s/))
   await eyes.close()
 })

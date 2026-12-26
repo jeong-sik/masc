@@ -4,13 +4,14 @@ import { execFile } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { type Browser, BrowserGone } from '../eyes/browser.ts'
+import type { Why } from '../protocol.ts'
 import { Refused } from './refused.ts'
 
 export interface Limits {
   /** Of the processor's time. By the clock, a busy machine would make a common page look heavy. */
   readonly work: number
   readonly megabytes: number
-  /** By the clock, for a browser that no longer does anything. */
+  /** By the clock, for a browser that no longer does anything. On a machine that is busy enough a common page takes as long. */
   readonly seconds: number
 }
 // An essay of 14,000 px at two widths takes 5 s of work, and 28 s by the clock
@@ -33,10 +34,10 @@ async function weigh(programs: readonly number[]) {
 
 /** What the work does beside its browser, such as cutting fonts, is to end when `over` says so. */
 export async function within<T>(browser: Browser, work: (over: AbortSignal) => Promise<T>, limits: Limits = DRAWING): Promise<T> {
-  let working = true, told = false, stopped: string | undefined
+  let working = true, told = false, stopped: Refused | undefined
   const over = new AbortController()
-  const stop = (why: string) => { if (working && !stopped) { stopped = why; over.abort(); void browser.close() } }
-  const clock = setTimeout(() => stop(`the page was not drawn within ${limits.seconds} s`), limits.seconds * 1000)
+  const stop = (why: Why, say: string) => { if (working && !stopped) { stopped = new Refused(why, [say]); over.abort(); void browser.close() } }
+  const clock = setTimeout(() => stop('browser_ended', `the page was not drawn within ${limits.seconds} s; ask again when this machine is less busy`), limits.seconds * 1000)
   const watch = async () => {
     // The browser drew other pages before this one.
     let before: ReadonlyMap<string, number> | undefined
@@ -53,12 +54,12 @@ export async function within<T>(browser: Browser, work: (over: AbortSignal) => P
       const { megabytes, worked } = now
       before ??= worked
       const spent = [...worked].reduce((sum, [program, seconds]) => sum + seconds - (before!.get(program) ?? 0), 0)
-      if (megabytes > limits.megabytes) stop(`the page took ${Math.round(megabytes)} MB of memory, and a drawing may take ${limits.megabytes}`)
-      if (spent > limits.work) stop(`the page took more than ${limits.work} s of the processor's time to draw`)
+      if (megabytes > limits.megabytes) stop('too_heavy', `the page took ${Math.round(megabytes)} MB of memory, and a drawing may take ${limits.megabytes}`)
+      if (spent > limits.work) stop('too_heavy', `the page took more than ${limits.work} s of the processor's time to draw`)
     }
   }
   void watch()
   try { return await work(over.signal) }
-  catch (problem) { throw stopped ? new Refused('too_heavy', [stopped]) : problem }
+  catch (problem) { throw stopped ?? problem }
   finally { working = false; clearTimeout(clock) }
 }

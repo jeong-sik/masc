@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from '../studio-web/song-merge.mjs'
+import { fingering } from '../studio-web/score-draft.mjs'
 
 const note = (id, tick, pitch) => ({ id, tick, duration: 240, pitch, velocity: 90 })
 const bass = { id: 'track-0-0', name: 'Bass', channel: 0, notes: [note('a', 0, 40)] }
@@ -10,6 +11,19 @@ const state = (track, ...parts) => ({ tracks: [track], parts })
 const only = (item, ...notes) => ({ ...item, notes })
 const song = { id: 'song', kind: 'midi' }
 const merged = (base, mine, theirs) => takenIn(song, base, mine, theirs)
+
+test('merging never drops a new string choice when the other editor removes, retunes or moves its note', () => {
+  const file = state(bass, lead)
+  const chosen = fingering(file, lead, 'h', 1)
+  const incompatible = [state(bass), state(bass, only(lead)), state(bass, only(lead, note('h', 0, 40)))]
+  for (const other of incompatible) {
+    assert.equal(merged(file, chosen, other), undefined)
+    assert.equal(merged(file, other, chosen), undefined)
+  }
+  const lower = state(bass, only(lead, note('h', 0, 70)))
+  assert.deepEqual(merged(file, lower, chosen), { ...lower, sheet: chosen.sheet })
+  assert.deepEqual(merged(file, chosen, lower), { ...lower, sheet: chosen.sheet })
+})
 
 test('what two editors changed at once is all in the merged song', () => {
   const theirs = played(bass, note('k', 480, 41))

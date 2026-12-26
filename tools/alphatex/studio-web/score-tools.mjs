@@ -190,7 +190,7 @@ export function scoreTools(host, actions) {
     return button
   })
   return function draw(next) {
-    if (!next || state?.song.id !== next.song.id || state?.track.id !== next.track.id ||
+    if (!next || state?.song.id !== next.song.id || state?.song.revision !== next.song.revision || state?.track.id !== next.track.id ||
       state?.range?.startTick !== next.range?.startTick || state?.range?.endTick !== next.range?.endTick) close()
     state = next
     host.hidden = !next

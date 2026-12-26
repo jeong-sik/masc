@@ -222,6 +222,39 @@ it('keeps the draft unchanged on an impossible fret and inserts the next note fr
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([64]))
 })
 
+it('reloads tuning before applying a capo when a remote save arrived with the settings open', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [] }
+  const song = { id: 'tuning', title: 'Tuning', revision: 'r1', kind: 'phrase', midi,
+    ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part] }
+  const instrument = { tuning: [64, 59, 55, 50, 45, 38], clef: 'treble8', capo: 0, frets: 24 }
+  const drop = { ...song, revision: 'r2', sheet: { clock: null, endTick: 0, sections: [],
+    staves: [{ id: part.id, positions: [], instrument }] } }
+  let remote = false
+  const { host, field, command, announce } = await studio(song, 'Guitar', request => {
+    if (remote && request.op === 'open') return drop
+    if (remote && request.op === 'revision') return { revision: drop.revision }
+    return undefined
+  })
+  const settings = host.querySelector<HTMLDetailsElement>('[data-tool=settings]')!
+  const tuning = host.querySelector<HTMLInputElement>('[data-tool=open]')!
+  const capo = host.querySelector<HTMLInputElement>('[data-tool=capo]')!
+  settings.open = true
+  await vi.waitFor(() => expect(tuning.value).toBe('64 59 55 50 45 40'))
+  capo.value = '3'
+  remote = true
+  announce()
+  await vi.waitFor(() => expect(settings.open).toBe(false))
+  settings.open = true
+  await vi.waitFor(() => expect(tuning.value).toBe('64 59 55 50 45 38'))
+  capo.value = '2'
+  host.querySelector<HTMLFormElement>('[data-tool=stringsForm]')!.requestSubmit()
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', revision: 'r2', sheet: { ...drop.sheet, staves: [{ id: part.id, positions: [], instrument: { ...instrument, capo: 2 } }] },
+  })))
+})
+
 it('plays with Space wherever the last click was, but not from a text or a button that Tab went to', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { host, field, asked } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,

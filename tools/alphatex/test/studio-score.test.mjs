@@ -90,6 +90,22 @@ test('undo after saving an inserted first bar restores the end of the last sourc
   assert.deepEqual(played(await read(run, song.id)), [[60, 360, 120]])
 })
 
+test('a remote note added to the saved second bar cannot be merged onto an undone first bar', async t => {
+  const run = await workspace(t)
+  const first = await run({ op: 'new', title: 'Two editors' })
+  const original = { ...draftOf(first), parts: [{ ...first.parts[0], notes: [note('a', 0, 60, 480)] }] }
+  const song = await save(run, first, original)
+  const inserted = editBars(song, original, measure(0, 3840), { kind: 'insert', count: 1, after: false }).draft
+  const saved = await save(run, song, inserted)
+  const file = draftOf(saved)
+  const undo = stepsAfterSave({ past: [stepTo(original)], future: [] }, saved, original, file, inserted).past[0]()
+  const remote = await save(run, saved, { ...file, parts: [{ ...file.parts[0],
+    notes: [...file.parts[0].notes, note('b', 3840, 67, 480)] }] })
+  assert.equal(takenIn(remote, file, undo, draftOf(remote)), undefined)
+  assert.equal(undo.parts[0].notes[0].tick, 0)
+  assert.deepEqual(played(await read(run, song.id)), [[60, 3840, 480], [67, 3840, 480]])
+})
+
 const clock = performance => performance.events.map(event => meterEvent(event) ?? tempoEvent(event)).filter(Boolean)
   .map(e => [e.tick, e.value ?? e.numerator + '/' + e.denominator]).sort((a, b) => a[0] - b[0])
 

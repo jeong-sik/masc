@@ -79,11 +79,15 @@ function mergedItems(base, mine, theirs, merged, undone) {
   }), ...mine.filter(({ id }) => !before.has(id) && !there.has(id))]
 }
 
+function chosenSheet(base, mine, theirs, undone) {
+  return sameSheet(mine.sheet, base.sheet) || (undone && !sameSheet(theirs.sheet, base.sheet)) ? theirs.sheet : mine.sheet
+}
+
 function joined(base, mine, theirs, undone) {
   if (base.audioEdit) return { audioEdit: mergedFields(base.audioEdit, mine.audioEdit, theirs.audioEdit, audioFields, undone) }
   const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack, undone)
   const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart, undone)
-  const sheet = sameSheet(mine.sheet, base.sheet) || (undone && !sameSheet(theirs.sheet, base.sheet)) ? theirs.sheet : mine.sheet
+  const sheet = chosenSheet(base, mine, theirs, undone)
   return { tracks, parts, ...storedSheet(keepStaves(sheet, [...tracks, ...parts])) }
 }
 
@@ -129,17 +133,20 @@ function notesGoTogether(was, now, saved) {
   return !put.every(notes => someMeet(notes, gone)) || !gone.some(place => put.every(notes => isFilled(notes, place)))
 }
 
+// Joining edits to a saved change of time would put them on the wrong
+// beat. Undoing that save is also a change of time for incoming notes.
+function conflictingTime(base, mine, theirs) {
+  const changed = state => !sameScoreValue(state.sheet?.clock ?? null, base.sheet?.clock ?? null)
+  return (changed(mine) || changed(theirs)) &&
+    !isSameState(mine, base) && !isSameState(theirs, base) && !isSameState(mine, theirs)
+}
+
 // Whether edits go together with a save. Different ones of one recording do not, nor do they where
 // one editor took a track or part away and the other went on with it.
 function goTogether(base, mine, theirs) {
   if (base.audioEdit) return isSameState(mine, base) || isSameState(theirs, base)
-  // Different time maps make even edits on different tracks ambiguous.
-  // Keep both revisions for the existing Save As / Undo conflict flow.
-  if (!isSameState(mine, base) && !isSameState(theirs, base)) {
-    if (!sameScoreValue(mine.sheet?.clock ?? null, base.sheet?.clock ?? null) ||
-        !sameScoreValue(theirs.sheet?.clock ?? null, base.sheet?.clock ?? null)) return false
-    if (!sameSheet(mine.sheet, theirs.sheet) && !sameSheet(base.sheet, mine.sheet) && !sameSheet(base.sheet, theirs.sheet)) return false
-  }
+  if (conflictingTime(base, mine, theirs)) return false
+  if (!sameSheet(mine.sheet, theirs.sheet) && !sameSheet(base.sheet, mine.sheet) && !sameSheet(base.sheet, theirs.sheet)) return false
   return ['tracks', 'parts'].every(key => {
     const here = byId(mine[key]), there = byId(theirs[key])
     return base[key].every(was => {
@@ -315,9 +322,15 @@ export function takenIn(song, file, state, saved, waited) {
   const recognize = recognizing(file, saved), here = recognize(state), from = here.base ?? file
   const lacking = waited ? undefined : here.lacking, whole = ({ base = file, lacking = base }) => lacking, isEdited = editedSince(file, from, here)
   for (let undone = waited ? undoneInBoth(file, whole(here), whole(recognize(waited))) : from;;) {
+    if (conflictingTime(file, undone, saved)) return undefined
     const base = joined(file, undone, saved, isEdited), isThere = isSameState(here, base)
+    if (!sameSheet(base.sheet, chosenSheet(file, undone, saved, isEdited))) return undefined
     if (!isThere && !goTogether(from, here, base)) return undefined
-    const next = isThere ? base : joined(from, here, base), left = roomFor(song, file, isEdited, undone, base, saved, next)
+    const next = isThere ? base : joined(from, here, base)
+    // A removed, unplayable or double-booked string can invalidate an
+    // explicit choice even when neither editor changed the same note.
+    if (!sameSheet(next.sheet, chosenSheet(from, here, base))) return undefined
+    const left = roomFor(song, file, isEdited, undone, base, saved, next)
     if (left === undone) return settled({ ...next, base, lacking: lacking && joined(file, lacking, saved, nothing) }, saved)
     // What has no room is an edit.
     if (!left || isSameState(left, undone)) return undefined

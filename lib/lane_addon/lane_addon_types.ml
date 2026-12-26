@@ -280,6 +280,16 @@ let selected_rows ~instance_id selection (rows : row list) =
   | Selected_lanes lanes ->
       let identities = List.map (fun lane -> instance_id ^ "/" ^ lane) lanes in
       List.filter (fun (row : row) -> List.mem row.lane_id identities) rows
+let observation_prefix ~instance_id seq = instance_id ^ "/" ^ string_of_int seq ^ "/"
+let renumbered_rows ~instance_id ~from ~seq (rows : row list) =
+  let stored = observation_prefix ~instance_id from in
+  let prefix = observation_prefix ~instance_id seq in
+  let renumber id =
+    if String.starts_with ~prefix:stored id
+    then prefix ^ String.sub id (String.length stored) (String.length id - String.length stored)
+    else id in
+  List.map (fun (row : row) ->
+    { row with id = renumber row.id; related_ids = List.map renumber row.related_ids }) rows
 let same_row (a : row) (b : row) =
   (* Every field is named here, so a field added to [row] stops the build
      until it is compared below. [observed_at] is when the row was looked at:

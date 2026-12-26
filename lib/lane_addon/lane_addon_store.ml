@@ -1519,14 +1519,17 @@ let retained_read_limit max_bytes =
   then Error "invalid retained record byte envelope"
   (* Ingress sources and namespaced output each have the declared bound. *)
   else Ok (2 * max_bytes + envelope_bytes)
-let read_observation_with ~sync_file ~sync_parent ~instance_id ~seq ~max_bytes t =
+let read_observation_with ~sync_file ~sync_parent ~verification ~instance_id ~seq ~max_bytes t =
   if seq <= 0 then Error "observation sequence must be positive" else
   let* max_record_bytes = retained_read_limit max_bytes in
-  let* bytes = bounded_file_with ~sync_file ~sync_parent ~verification:Durable
+  let* bytes = bounded_file_with ~sync_file ~sync_parent ~verification
     ~max_bytes:max_record_bytes (record_path t instance_id seq) in
   let* _,output = decode_record bytes in
   Ok output
-let read_observation = read_observation_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
+let read_observation =
+  read_observation_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~verification:Durable
+let read_visible_observation =
+  read_observation_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~verification:Visible
 let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~lane_id =
   let* max_record_bytes = retained_read_limit max_bytes in
   (* [expected_seq] is the binding's committed sequence; a file above it is
@@ -1807,5 +1810,5 @@ module For_testing = struct
   let load_exact_request = load_exact_request_with
   let append_observation = append_observation_with
   let save_binding_staged = save_binding_staged_with
-  let read_observation = read_observation_with
+  let read_observation = read_observation_with ~verification:Durable
 end

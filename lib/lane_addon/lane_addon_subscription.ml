@@ -319,15 +319,40 @@ let observe_with ~io ~config ~keeper_name =
   Ok (`List (List.filter (fun json -> match json with
     | `Assoc fields -> List.mem_assoc "unavailable" fields || List.assoc_opt "new_observations" fields=Some (`Bool true)
     | _ -> false) notices)))))
+(* Whether the subscribed output selects other rows in the newest observation
+   than in the acknowledged one. Until the Keeper acknowledges something from
+   this worker it knows no rows, the rule a cable has for a first observation.
+   An observation that cannot be read back cannot be compared, and counts as
+   changed: one wake too many costs the Keeper a read, one too few hides a
+   change from it. *)
+let rows_changed ~store ~selection ~max_bytes (c : wake_candidate) =
+  let rows sequence =
+    Store.read_visible_observation ~instance_id:c.instance_id ~seq:sequence ~max_bytes store
+    |> Result.map (fun (output : Types.output) -> output.rows)
+    |> Result.map_error (Printf.sprintf "observation %d: %s" sequence) in
+  let acknowledged = if c.after_sequence = 0 then Ok [] else rows c.after_sequence in
+  match acknowledged, rows c.latest_sequence with
+  | Ok committed, Ok newest ->
+    let next = Types.renumbered_rows ~instance_id:c.instance_id
+      ~from:c.latest_sequence ~seq:c.after_sequence newest in
+    Types.changed_outputs ~instance_id:c.instance_id
+      [c.subscription.output_id,selection] ~committed ~next <> []
+  | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
+    Log.Misc.warn
+      "Lane subscription wakes without comparing rows keeper=%s installation=%s output=%s: %s"
+      c.subscription.keeper_name c.subscription.installation_id c.subscription.output_id detail;
+    true
 let unread_wake_candidates_with ~io ~config =
   Eio_guard.run_in_systhread ~label:"lane-subscription-wake-candidates" (fun () ->
-  protect (fun () -> Mutex.protect mutex (fun () ->
+  protect (fun () ->
+  let store = Store.of_config config in
+  let* unread = Mutex.protect mutex (fun () ->
   let* subscriptions,_ = load config in
   let wake_subs = List.filter (fun s -> s.wake) subscriptions in
   match wake_subs with
   | [] -> Ok []
   | _ ->
-    let* bindings = Store.bindings (Store.of_config config) in
+    let* bindings = Store.bindings store in
     Ok (List.filter_map (fun s ->
       let keeper_caller = Keeper_access.caller_of_keeper_turn s.keeper_name in
       match keeper_caller with
@@ -342,19 +367,23 @@ let unread_wake_candidates_with ~io ~config =
             producer ~keeper_caller ~access:(Lane_addon_sources.Keeper s.keeper_name) bindings s,
             protect (fun () -> cursor ~io ~verification:Visible config s)
           with
-          | Ok (instance_id, latest_sequence, _, _), Ok prior ->
+          | Ok (instance_id, latest_sequence, selection, max_bytes), Ok prior ->
             let after_sequence = match prior with
               | Some prior when prior.instance_id = instance_id -> prior.sequence
               | Some _ | None -> 0 in
             if latest_sequence > after_sequence then
-              Some { subscription = s; instance_id; after_sequence; latest_sequence }
+              Some ({ subscription = s; instance_id; after_sequence; latest_sequence }, selection, max_bytes)
             else None
           | Ok _, Error detail | Error _, Error detail ->
             Log.Misc.warn
               "Lane subscription wake cursor unreadable keeper=%s installation=%s output=%s: %s"
               s.keeper_name s.installation_id s.output_id detail;
             None
-          | Error _, Ok _ -> None)) wake_subs))))
+          | Error _, Ok _ -> None)) wake_subs)) in
+  (* A stored observation is never rewritten, so rows are compared after
+     [mutex] is released: the start of every Keeper turn waits for it. *)
+  Ok (List.filter_map (fun (candidate, selection, max_bytes) ->
+    if rows_changed ~store ~selection ~max_bytes candidate then Some candidate else None) unread)))
 let unread_wake_candidates ~config = unread_wake_candidates_with ~io:real_cursor_io ~config
 let active_wake_subscription_keys ~config =
   Eio_guard.run_in_systhread ~label:"lane-subscription-active-wake-keys" (fun () ->

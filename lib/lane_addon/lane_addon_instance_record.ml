@@ -186,7 +186,7 @@ let publish_resource lifecycle e resource detail =
       package_id = e.Lane_addon_instance.package.id; package_revision = e.Lane_addon_instance.package.revision;
       resource; detail }
 let namespace ~instance_id seq output =
-  let prefix value = instance_id ^ "/" ^ string_of_int seq ^ "/" ^ value in
+  let prefix value = Lane_addon_types.observation_prefix ~instance_id seq ^ value in
   { output with rows = List.map (fun (row : row) -> { row with
       id = prefix row.id; lane_id = instance_id ^ "/" ^ row.lane_id;
       related_ids = List.map prefix row.related_ids }) output.rows }
@@ -198,7 +198,7 @@ let namespace_allowance ~instance_id seq output =
   let escaped_bytes value =
     Int64.of_int (String.length (Yojson.Safe.to_string (`String value)) - 2) in
   let lane_prefix = escaped_bytes (instance_id ^ "/") in
-  let row_prefix = escaped_bytes (instance_id ^ "/" ^ string_of_int seq ^ "/") in
+  let row_prefix = escaped_bytes (Lane_addon_types.observation_prefix ~instance_id seq) in
   List.fold_left (fun total (row : row) ->
     let* total = total in
     let* total = add_output_bytes total lane_prefix in

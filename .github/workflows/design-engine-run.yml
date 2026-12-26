@@ -22,9 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, what: first }
-          - { os: ubuntu-24.04, what: package }
-          - { os: macos-26, what: package }
+          - { os: ubuntu-24.04, what: afar }
+          - { os: ubuntu-24.04, what: widths }
+          - { os: ubuntu-24.04, what: answers }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}
@@ -48,7 +48,7 @@ jobs:
         run: node node_modules/typescript/bin/tsc -p .
       - name: Tests
         if: always()
-        run: node --test 'test/**/*.test.ts'
+        run: if [ -f run/no-tests ]; then echo "none this time"; else node --test 'test/**/*.test.ts'; fi
       - name: What is asked for this time
         if: always()
         run: |

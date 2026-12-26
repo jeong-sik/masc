@@ -8,6 +8,7 @@ export interface LaneAddonFixtureDeclaration {
   readonly run_id?: string | null
   readonly source_revision?: string | null
   readonly desired_revision?: string | null
+  readonly applied_revision?: string | null
   readonly instance_id?: string | null
   readonly ui_category?: string | null
   readonly application: Record<string, unknown>
@@ -68,7 +69,7 @@ export function laneAddonsRelayData(
             runId: d.run_id ?? null,
             sourceRevision: d.source_revision ?? null,
             desiredRevision: d.desired_revision ?? null,
-            appliedRevision: null,
+            appliedRevision: d.applied_revision ?? null,
             instanceId: d.instance_id ?? null,
             uiCategory: d.ui_category ? d.ui_category.toUpperCase() : null,
             application: {

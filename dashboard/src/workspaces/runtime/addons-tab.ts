@@ -1470,10 +1470,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // Only explicit null identifies a manual attach. A missing owner may mean we cannot read it.
   const manual = selectedAttached && selectedModule?.installationId === null && selectedInstance?.configuration === null
   const owner = selectedInstance ? configurationOf(selectedInstance) : null
-  const serving = target !== null && !!inspected && inspected.enabled && selectedInstance !== null
+  const linkedWorker = target !== null && !!inspected && inspected.enabled && selectedInstance !== null
     && inspected.application.kind === 'applied' && inspected.application.instance_id === selectedInstance.instance_id
     && inspected.instance_id === selectedInstance.instance_id && inspected.applied_revision === target.desired_revision
-    && owner?.id === inspected.id && owner.revision === target.desired_revision && isServingWorker(selectedInstance)
+    && owner?.id === inspected.id && owner.revision === target.desired_revision
+  const serving = linkedWorker && isServingWorker(selectedInstance)
   const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
     ? currentPages(selectedInstance, rows) : []
   // A peer can start or stop reading this installation, including across browser runs.
@@ -1489,6 +1490,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
         || (addressedDeclared && owner?.id === props.entityId && addressedInstanceId === selectedInstance.instance_id))
   const manualLogs = manual || (historyMatches && selectedInstance.configuration === null)
   const logId = manualLogs ? selectedInstance?.instance_id : historyMatches ? owner?.id : selectedModule?.installationId
+  const selectedLogRun = selectedInstance && (manualLogs || historyMatches || linkedWorker)
+    ? selectedInstance.instance_id : null
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
@@ -1982,7 +1985,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
         <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
-          installationId=${logId} manual=${manualLogs} />
+          installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
       `}
       ${detailVisible && target && html`
         <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />

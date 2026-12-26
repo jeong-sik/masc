@@ -49,7 +49,37 @@ let impact_lines ~width ~lang (impact : Wire_addon_impact.t) =
   @ section Wire_addon_impact.Retained
       (word lang "등록 해제 후에도 남음" "Kept after uninstall") Line_accent
 
-let log_lines ~width ~lang (logs : Wire_addon_impact.logs) =
+type log_group = Selected_run of string | Run of string | No_run_id
+
+let log_groups rt (logs : Wire_addon_impact.logs) =
+  let selected =
+    Runtime_addons_store.inspected_instance rt
+    |> Option.map (fun (worker : Wire_lane_addons.addon_instance) -> worker.instance_id)
+  in
+  (* Reserve the selection first. Installation-wide rows and the other runs
+     then follow in order of their newest record, even after a worker restart. *)
+  let buckets = Hashtbl.create (List.length logs.entries) and order = ref [] in
+  let bucket group =
+    match Hashtbl.find_opt buckets group with
+    | Some rows -> rows
+    | None ->
+        let rows = ref [] in
+        Hashtbl.add buckets group rows;
+        order := (group, rows) :: !order;
+        rows
+  in
+  Option.iter (fun id -> ignore (bucket (Selected_run id))) selected;
+  List.iter (fun entry ->
+    let group = match Wire_addon_impact.log_instance_id entry with
+      | Some id when selected = Some id -> Selected_run id
+      | Some id -> Run id
+      | None -> No_run_id
+    in
+    let rows = bucket group in
+    rows := entry :: !rows) logs.entries;
+  List.rev_map (fun (group, rows) -> group, List.rev !rows) !order
+
+let log_lines ~width ~lang rt (logs : Wire_addon_impact.logs) =
   let entry (row : Wire_infra.system_log_entry) =
     let tone = match row.level with
       | Log_debug | Log_info -> Line_plain
@@ -70,14 +100,27 @@ let log_lines ~width ~lang (logs : Wire_addon_impact.logs) =
       (String.concat " · " [ row.ts; Wire_infra.log_level_to_string row.level; origin ])
     @ line ~width ~tone row.message
   in
+  let section (group, rows) =
+    let title, tone = match group with
+      | Selected_run id -> word lang "선택한 실행" "Selected run" ^ " · " ^ id, Line_ok
+      | Run id -> word lang "실행" "Run" ^ " · " ^ id, Line_accent
+      | No_run_id -> word lang "실행 ID 없음" "No run ID", Line_accent
+    in
+    line ~width ~tone (Printf.sprintf "%s  (%d)" title (List.length rows))
+    @ (match rows with
+       | [] -> line ~width (word lang "불러온 기록에 이 실행은 없습니다" "No rows for this run in this window")
+       | rows -> List.concat_map entry rows)
+  in
+  let count = List.length logs.entries in
   line ~width ~tone:Line_accent
-    (word lang "오늘과 어제 · 최근 기록부터" "Today and yesterday · newest first")
+    (word lang (Printf.sprintf "오늘과 어제 · 최근 %d건 · 실행별 최신순" count)
+       (Printf.sprintf "Today and yesterday · latest %d · newest first per run" count))
   @ (if logs.unreadable_rows = 0 then [] else
        line ~width ~tone:Line_warn
          (word lang "읽지 못한 기록 " "Unreadable rows " ^ string_of_int logs.unreadable_rows))
   @ (match logs.entries with
      | [] -> line ~width (word lang "이 기간에 읽을 수 있는 로그가 없습니다" "No readable logs in this period")
-     | rows -> List.concat_map entry rows)
+     | _ :: _ -> List.concat_map section (log_groups rt logs))
 
 type 'a display = Current of 'a | Checking | Outdated | Unavailable of string | Not_read
 
@@ -161,7 +204,7 @@ let journal_lines ~width (m : Model.t) =
         | Manual _ -> word lang "수동 실행" "Manual run"
       in
       line ~width ~tone:Line_accent (scope ^ " · " ^ Wire_addon_impact.log_id target)
-      @ observed ~width ~lang (log_lines ~width ~lang) logs
+      @ observed ~width ~lang (log_lines ~width ~lang m.runtime) logs
   | (Some (Impact _ | Journal _) | None), Some _ ->
       line ~width (word lang "로그 읽는 중" "Reading logs")
   | (Some (Impact _ | Journal _) | None), None -> []

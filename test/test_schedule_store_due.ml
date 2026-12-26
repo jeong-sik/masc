@@ -102,7 +102,13 @@ let test_a_request_the_reader_would_refuse_is_not_written () =
    | Ok _ -> fail "a timezone that becomes blank in the ledger was accepted");
   check string "invalid timing leaves the ledger alone" before
     (Workspace_core.read_text config (schedules_path config));
-  let unreadable = { scheduled with cancelled_at = Some scheduled.requested_at } in
+  (* The writer reads a row back when it had to change a character in it. *)
+  let unreadable =
+    { scheduled with
+      requested_by = human ~display_name:"\001" "requester"
+    ; cancelled_at = Some scheduled.requested_at
+    }
+  in
   (match insert_request config ~runner_tick_sec unreadable with
    | Error (Persistence_failed _) -> ()
    | Error err -> fail (store_error_to_string err)

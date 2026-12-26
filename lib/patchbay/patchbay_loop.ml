@@ -9,7 +9,7 @@ type receiver =
       action_id : string;
     }
   | Refresh of { run_id : string; installation_id : string }
-  | Deliberation of FC.slug
+  | Deliberation of { patch_id : string; preset : FC.slug }
   | Walk of { patch_id : string; walk_id : FC.slug }
 
 type turn_end =
@@ -59,6 +59,11 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Tool_input _ ->
       None
 
+let compare_local patch_a id_a patch_b id_b =
+  match String.compare patch_a patch_b with
+  | 0 -> FC.compare_slug id_a id_b
+  | order -> order
+
 let compare_receiver a b =
   match (a, b) with
   | Turn x, Turn y -> String.compare x y
@@ -73,11 +78,8 @@ let compare_receiver a b =
       match String.compare x.run_id y.run_id with
       | 0 -> String.compare x.installation_id y.installation_id
       | order -> order)
-  | Deliberation x, Deliberation y -> FC.compare_slug x y
-  | Walk x, Walk y -> (
-      match String.compare x.patch_id y.patch_id with
-      | 0 -> FC.compare_slug x.walk_id y.walk_id
-      | order -> order)
+  | Deliberation x, Deliberation y -> compare_local x.patch_id x.preset y.patch_id y.preset
+  | Walk x, Walk y -> compare_local x.patch_id x.walk_id y.patch_id y.walk_id
   | (Turn _ | Action _ | Refresh _ | Deliberation _), Walk _ -> -1
   | Walk _, (Turn _ | Action _ | Refresh _ | Deliberation _) -> 1
   | Turn _, (Action _ | Refresh _ | Deliberation _) -> -1
@@ -215,7 +217,7 @@ let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
           [])
   | Laws.S_Refresh, FC.Mod_addon { run_id; installation_id } ->
       [ Refresh { run_id; installation_id } ]
-  | Laws.S_Deliberation, FC.Mod_fusion preset -> [ Deliberation preset ]
+  | Laws.S_Deliberation, FC.Mod_fusion preset -> [ Deliberation { patch_id; preset } ]
   | Laws.S_Walk, FC.Mod_walk walk_id -> [ Walk { patch_id; walk_id } ]
   (* A port of another kind of module: [validate_in_jack] refuses the cable. *)
   | ( Laws.S_Turn,
@@ -418,6 +420,12 @@ let build ~members patches =
   let heard_at owner =
     Option.value (Owners.find_opt owner by_owner) ~default:[]
   in
+  (* The index holds the slug alone. An output in a different patch can
+     have the same address without hearing this end. *)
+  let heard_in patch_id owner =
+    heard_at owner
+    |> Patch_walk_laws.Fanout.on_patch String.equal (fun w -> w.w_patch_id) patch_id
+  in
   (* The groups a cable leaves, with their members: a turn's end is heard at
      the Keeper's address and at its groups'. *)
   let groups =
@@ -485,17 +493,14 @@ let build ~members patches =
           ~same_action:(fun (_ : wired) -> false)
           ~is_actor:nobody
           (heard_at (FC.Mod_addon { run_id; installation_id }))
-    | Deliberation preset ->
+    | Deliberation { patch_id; preset } ->
         follow Laws.W_Deliberation
           ~same_action:(fun (_ : wired) -> false)
           ~is_actor:nobody
-          (heard_at (FC.Mod_fusion preset))
+          (heard_in patch_id (FC.Mod_fusion preset))
     | Walk { patch_id; walk_id } ->
-        (* The index groups by owner, which carries the slug alone.
-           Only this patch's cables can hear this particular walk. *)
-        heard_at (FC.Mod_walk walk_id)
-        |> Patch_walk_laws.Fanout.on_patch String.equal (fun w -> w.w_patch_id) patch_id
-        |> follow Laws.W_Walk ~same_action:(fun _ -> false) ~is_actor:nobody
+        follow Laws.W_Walk ~same_action:(fun _ -> false) ~is_actor:nobody
+          (heard_in patch_id (FC.Mod_walk walk_id))
   in
   let receivers =
     Receivers.bindings ids
@@ -653,8 +658,8 @@ let receiver_to_string = function
   | Refresh { run_id; installation_id } ->
       "a new reading of "
       ^ FC.module_addr_to_string (FC.Mod_addon { run_id; installation_id })
-  | Deliberation preset ->
-      Printf.sprintf "fusion '%s'" (FC.slug_to_string preset)
+  | Deliberation { patch_id; preset } ->
+      Printf.sprintf "panel '%s' in patch '%s'" (FC.slug_to_string preset) patch_id
   | Walk { patch_id; walk_id } ->
       Printf.sprintf "walk '%s' in patch '%s'" (FC.slug_to_string walk_id) patch_id
 

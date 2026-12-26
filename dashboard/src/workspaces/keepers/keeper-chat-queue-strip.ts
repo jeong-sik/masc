@@ -35,7 +35,7 @@ export interface KeeperChatQueueStripProps {
   readonly onRefresh: () => void
   readonly onRunNext: (operationId: string) => void
   readonly onMoveToEnd: (operationId: string) => void
-  readonly onCancel: (operationId: string) => void
+  readonly onCancel: (operation: QueuedChatOperation) => void
 }
 
 export function compactSingleLineMessage(raw: string): string {
@@ -336,7 +336,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                       type="button"
                       className="kp-btn-danger kp-queue-btn"
                       disabled=${queueBusy}
-                      onClick=${() => onCancel(op.operationId)}
+                      onClick=${() => onCancel(op)}
                     >
                       취소
                     </button>

@@ -24,6 +24,7 @@ import {
   type AttachmentKind,
   type AttachmentRef,
 } from '../../api/attachments'
+import { resolveWorkspaceUrl } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import {
   ATTACHMENT_INPUT_ACCEPT,
@@ -43,7 +44,8 @@ import {
 
 export interface ComposerAttachmentItem {
   readonly localId: string
-  readonly file: File
+  /** Null for a file that this page did not pick: the server has it already. */
+  readonly file: File | null
   readonly filename: string
   readonly mimeType: string
   readonly kind: AttachmentKind
@@ -55,6 +57,29 @@ export interface ComposerAttachmentItem {
   readonly progress: number
   readonly error: string | null
   readonly ref: AttachmentRef | null
+}
+
+type PickedAttachmentItem = ComposerAttachmentItem & { readonly file: File }
+
+const isPicked = (item: ComposerAttachmentItem): item is PickedAttachmentItem => item.file !== null
+
+/** A file of a message that comes back from the server. */
+export function uploadedItem(ref: AttachmentRef): ComposerAttachmentItem {
+  return {
+    localId: randomUuid(),
+    file: null,
+    filename: ref.filename ?? ref.attachment_id,
+    mimeType: ref.mime_type,
+    kind: ref.kind,
+    bytes: ref.bytes,
+    width: ref.width ?? null,
+    height: ref.height ?? null,
+    previewUrl: ref.kind === 'image' ? resolveWorkspaceUrl(ref.url) : null,
+    status: 'ready',
+    progress: 100,
+    error: null,
+    ref,
+  }
 }
 
 export function readyAttachmentsOf(items: readonly ComposerAttachmentItem[]): readonly AttachmentRef[] {
@@ -168,7 +193,7 @@ export function AttachmentComposer({
     })
   }, [onChange])
 
-  const startUpload = useCallback((item: ComposerAttachmentItem) => {
+  const startUpload = useCallback((item: PickedAttachmentItem) => {
     controllersRef.current.get(item.localId)?.abort('retry')
     const ctrl = new AbortController()
     controllersRef.current.set(item.localId, ctrl)
@@ -231,7 +256,7 @@ export function AttachmentComposer({
       onError?.(`첨부 파일은 최대 ${maxItems}개까지 추가할 수 있습니다.`)
       return
     }
-    const accepted: ComposerAttachmentItem[] = []
+    const accepted: PickedAttachmentItem[] = []
     const errors: string[] = []
     const slice = rawFiles.slice(0, remaining)
     if (rawFiles.length > remaining) {
@@ -248,7 +273,7 @@ export function AttachmentComposer({
       const localId = `draft-${randomUuid()}`
       const filename = file.name || `clipboard-${localId.slice(-6)}.${mimeType.split('/')[1] ?? 'bin'}`
       const previewUrl = createLocalPreviewUrl(file, mimeType)
-      const draft: ComposerAttachmentItem = {
+      const draft: PickedAttachmentItem = {
         localId,
         file,
         filename,
@@ -290,7 +315,7 @@ export function AttachmentComposer({
     }
   }, [disabled, maxItems, onChange, onError, startUpload])
 
-  const handleRetry = useCallback((item: ComposerAttachmentItem) => {
+  const handleRetry = useCallback((item: PickedAttachmentItem) => {
     if (disabled) return
     onChange((prev) =>
       prev.map((cur) =>
@@ -417,7 +442,7 @@ export function AttachmentComposer({
                         : metaLine || item.mimeType}
                   </div>
                 </div>
-                ${item.status === 'error' && html`
+                ${item.status === 'error' && isPicked(item) && html`
                   <button
                     type="button"
                     className="btn-ghost btn-compact"

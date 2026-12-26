@@ -6,13 +6,13 @@ import { holdUnsaved } from '../../core/unsaved'
 import { canAccessKeeperChat, keeperOwnershipKey } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
-/** A message the server did not take, as it was written. */
+/** A message that is not on its way any more, as it was written. */
 interface UnsentMessage {
   readonly operationId: string
   readonly text: string
   readonly attachments: readonly ComposerAttachmentItem[]
-  /** Why it did not go out. */
-  readonly reason: string
+  /** Why it did not go out. Null for one that its writer cancelled. */
+  readonly reason: string | null
 }
 
 export interface KeeperChatDraft {
@@ -25,6 +25,11 @@ export interface KeeperChatDraft {
   /** The message that came back to the box, as it was put there. */
   returned: Omit<UnsentMessage, 'reason'> | null
   focusOnOpen: boolean
+  /** The question being written beside the conversation. It stays when its box closes. */
+  readonly sideQuestion: Signal<string>
+  readonly isSideOpen: Signal<boolean>
+  /** The person opened the side box, so what is typed next goes there. */
+  focusSideOnOpen: boolean
 }
 
 export function keeperChatDraftScope(keeper: KeeperRosterItem | null, session: AuthSession, epoch: number): string | null {
@@ -35,7 +40,8 @@ export function keeperChatDraftScope(keeper: KeeperRosterItem | null, session: A
 const drafts = new Map<string, KeeperChatDraft>()
 
 holdUnsaved({
-  isHeld: () => [...drafts.values()].some((draft) => !isBoxEmpty(draft) || draft.unsent.peek().length > 0),
+  isHeld: () => [...drafts.values()].some((draft) =>
+    !isBoxEmpty(draft) || draft.unsent.peek().length > 0 || draft.sideQuestion.peek().trim() !== ''),
   forget: () => {
     for (const { attachments } of drafts.values()) revokeComposerPreviews(attachments.peek())
     drafts.clear()
@@ -56,6 +62,9 @@ export function keeperChatDraft(scope: string | null): KeeperChatDraft {
     unsent: signal<readonly UnsentMessage[]>([]),
     returned: null,
     focusOnOpen: false,
+    sideQuestion: signal(''),
+    isSideOpen: signal(false),
+    focusSideOnOpen: false,
   }
   if (scope !== null) drafts.set(scope, draft)
   return draft
@@ -74,7 +83,7 @@ function isBoxEmpty({ text, attachments }: KeeperChatDraft): boolean {
 }
 
 /**
- * Takes a message that did not go out back to its box. It waits beside the box while something else is written there:
+ * Takes a message back to its box. It waits beside the box while something else is written there:
  * text that changes under the hand that types it breaks the syllable being composed.
  */
 export function returnMessage(draft: KeeperChatDraft, message: UnsentMessage): void {
@@ -90,13 +99,21 @@ export function writeAgain(draft: KeeperChatDraft, message: UnsentMessage): void
   const inBox = new Set(draft.attachments.peek().map((item) => item.ref?.attachment_id))
   const missing = message.attachments.filter((item) => item.ref === null || !inBox.has(item.ref.attachment_id))
   // Its previews were let go when it went out.
-  const files = missing.map((item) => ({ ...item, previewUrl: createLocalPreviewUrl(item.file, item.mimeType) }))
+  const files = missing.map((item) => item.file === null
+    ? item
+    : { ...item, previewUrl: createLocalPreviewUrl(item.file, item.mimeType) })
   const attachments = [...files, ...draft.attachments.peek()]
-  draft.unsent.value = draft.unsent.peek().filter((waiting) => waiting !== message)
+  discardUnsent(draft, message)
   draft.text.value = text
   draft.attachments.value = attachments
   draft.problem.value = message.reason
-  draft.returned = isAlone ? { operationId: message.operationId, text, attachments } : null
+  // The server does not run a cancelled request again, so that message goes out as another one.
+  const isSameRequest = isAlone && message.reason !== null
+  draft.returned = isSameRequest ? { operationId: message.operationId, text, attachments } : null
+}
+
+export function discardUnsent(draft: KeeperChatDraft, message: UnsentMessage): void {
+  draft.unsent.value = draft.unsent.peek().filter((waiting) => waiting !== message)
 }
 
 /**

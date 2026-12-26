@@ -10,7 +10,7 @@ import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
 import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
-import { writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
+import { discardUnsent, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
@@ -93,10 +93,14 @@ export function KeeperChatComposer(props: {
           ${unsent.map((message) => {
             const wrote = message.text || message.attachments.map((item) => item.filename).join(', ')
             return html`
-              <div key=${message.operationId} className="ap-error kp-unsent" role="alert">
+              <div
+                key=${message.operationId}
+                className=${`kp-unsent${message.reason === null ? '' : ' ap-error'}`}
+                role=${message.reason === null ? 'status' : 'alert'}
+              >
                 <div>
                   <div className="kp-unsent-text" title=${wrote}>${wrote}</div>
-                  ${message.reason}
+                  ${message.reason ?? '보내기를 취소했습니다.'}
                 </div>
                 <button
                   type="button"
@@ -106,6 +110,7 @@ export function KeeperChatComposer(props: {
                     inputRef.current?.focus()
                   }}
                 >입력칸으로 되돌리기</button>
+                <button type="button" className="btn-ghost" onClick=${() => discardUnsent(draft, message)}>지우기</button>
               </div>
             `
           })}

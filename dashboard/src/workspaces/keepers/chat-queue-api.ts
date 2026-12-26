@@ -1,5 +1,6 @@
 /** Chat messages waiting for a Keeper to take them. */
 
+import { decodeAttachmentRef } from '../../api/attachments'
 import { err, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { type ApiError, apiGet, apiMutate } from '../../core/transport'
@@ -11,6 +12,18 @@ import {
 import type { QueuedChatOperation } from './types'
 import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
+
+function writerOf(source: unknown): string | null {
+  if (!isRecord(source)) return null
+  const owner = isRecord(source.person_caller) ? source.person_caller.user_id : null
+  return asNonEmptyString(source.dashboard_sender) ?? asNonEmptyString(owner)
+}
+
+/** The message has blocks, and its writer put no words in any of them. */
+function hasNoWords(blocks: unknown): boolean {
+  return Array.isArray(blocks) && blocks.length > 0
+    && !blocks.some((block) => isRecord(block) && block.type === 'text')
+}
 
 function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
   if (!isRecord(raw) || raw.schema !== 'masc.keeper_chat_operation.v1' || raw.state !== 'Queued') {
@@ -27,7 +40,18 @@ function decodeQueuedChatOperation(raw: unknown): QueuedChatOperation {
   ) {
     throw new Error('Queued Keeper chat operation has an invalid contract')
   }
-  return { operationId, sequence, createdAt, message: input.message, state: raw.state }
+  const files = Array.isArray(input.attachments) ? input.attachments : []
+  return {
+    operationId,
+    sequence,
+    createdAt,
+    message: input.message,
+    written: hasNoWords(input.user_blocks) ? '' : input.message,
+    isSideQuestion: typeof input.turn_instructions === 'string',
+    attachments: files.flatMap((file) => decodeAttachmentRef(file) ?? []),
+    writer: writerOf(raw.source),
+    state: raw.state,
+  }
 }
 
 export function fetchQueuedChatOperations(

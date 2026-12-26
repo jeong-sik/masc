@@ -437,7 +437,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       return async () => {
         draft.text.value = ''
         if (question) await chat.btw.ask(question)
-        else chat.btw.setOpen(true)
+        else chat.btw.open()
       }
     }
     const approval = parseApprovalCommand(text)

@@ -63,13 +63,15 @@ import { KeeperChatToolbar } from './keeper-chat-toolbar'
 import { useTurnCacheHits } from './keeper-chat-turn-cache'
 import { keeperStatusSentence } from './keeper-status-sentence'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
-import {
-  cancelQueuedChatOperation,
-  moveQueuedChatOperationToEndApi,
-  runQueuedChatOperationNext,
-} from './chat-queue-api'
+import { moveQueuedChatOperationToEndApi, runQueuedChatOperationNext } from './chat-queue-api'
 import { isWaitingUnavailable } from './turn-context'
-import type { ChatToolBlock, ChatTranscriptEntry, KeeperRosterItem, KeeperWaitingInventoryData } from './types'
+import type {
+  ChatToolBlock,
+  ChatTranscriptEntry,
+  KeeperRosterItem,
+  KeeperWaitingInventoryData,
+  QueuedChatOperation,
+} from './types'
 
 const NO_CARDS: ReadonlyMap<ChatToolBlock, ConnectorPresentation> = new Map()
 
@@ -194,7 +196,7 @@ function QueuedMessages({ queue, keeperName, canAdmin, onRetry }: {
       }}
       onRunNext=${(id: string) => void queue.change(id, runQueuedChatOperationNext)}
       onMoveToEnd=${(id: string) => void queue.change(id, moveQueuedChatOperationToEndApi)}
-      onCancel=${(id: string) => void queue.change(id, cancelQueuedChatOperation)}
+      onCancel=${(operation: QueuedChatOperation) => void queue.cancel(operation)}
     />
   `
 }
@@ -224,8 +226,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const { entries } = messages
   const draftScope = keeperChatDraftScope(keeper, session, epoch)
   const draft = useMemo(() => keeperChatDraft(draftScope), [draftScope])
+  const isSideOpen = draft.isSideOpen.value
   const reads = useChatRefresh()
-  const queue = useChatQueue(keeperName, epoch, scope, reads.refresh)
+  const btw = useBtwQuery(keeper, { scope, operations, draft })
+  const queue = useChatQueue(keeperName, epoch, { scope, messages, draft, btw, composerRef, refresh: reads.refresh })
   const cacheHits = useTurnCacheHits(keeperName, epoch, canReadChat, entries)
   const discord = useDiscordReply(epoch, canAdminKeeper && 'accountId' in session, entries)
   const panel = useChatSidePanel({ keeperName, epoch, canReadPrivate, entries, composerRef })
@@ -247,7 +251,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const history = useChatHistory(keeperName, {
     scope, messages, operations, scroll, streamHost, currentPrefs: expansion.currentPrefs, report: setProblem,
   })
-  const btw = useBtwQuery(keeper, scope, operations)
   const send = useChatSend(keeper, {
     scope, messages, operations, streamHost, draft, draftScope, controlToken, btw, approvalsRef, composerRef,
     forceBottom: scroll.forceBottom, refresh: reads.refresh, onMutated,
@@ -390,8 +393,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
       isLoading=${history.isLoading}
       onLoadEarlier=${() => void history.loadEarlier()}
       mobile=${mobile}
-      isBtwOpen=${btw.isOpen}
-      onToggleBtw=${() => btw.setOpen(!btw.isOpen)}
+      isBtwOpen=${isSideOpen}
+      onToggleBtw=${() => {
+        if (isSideOpen) draft.isSideOpen.value = false
+        else btw.open()
+      }}
       isCompanionOpen=${panel.isCompanionOpen}
       onToggleCompanion=${toggleCompanion}
     />
@@ -479,7 +485,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           canAdmin=${canAdminKeeper}
           onRetry=${() => reads.restart('queue')}
         />
-        ${btw.isOpen && html`<${KeeperChatBtwBox} btw=${btw} />`}
+        ${isSideOpen && html`<${KeeperChatBtwBox} btw=${btw} draft=${draft} />`}
 
         <!-- Hermes-style Composer Footer -->
         <${KeeperChatComposer}

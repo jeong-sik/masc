@@ -475,6 +475,13 @@ export interface QueuedChatOperation {
   readonly sequence: string
   readonly createdAt: number
   readonly message: string
+  /** What its writer wrote. It is empty for files alone, where the server's `message` names the files. */
+  readonly written: string
+  /** Asked beside the conversation, with `/btw`. */
+  readonly isSideQuestion: boolean
+  readonly attachments: readonly AttachmentRef[]
+  /** The account that wrote it on a dashboard. Null for a message from elsewhere. */
+  readonly writer: string | null
   readonly state: string
 }
 

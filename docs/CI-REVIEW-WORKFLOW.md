@@ -44,7 +44,17 @@ type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file; a native stack runs it once, at its top.
-`pr-python-bin-free.yml` also runs on every pull request, and
+The `changes` job passes every changed path to the Dune suite selector,
+including deletions and both names of a move. It reads the diff once, keeps
+paths in a NUL-delimited file and shares one checkout with the radio tests.
+Only the optional `targeted-ocaml` job needs a second runner for these suites.
+At the top of a native stack the diff starts at the stack base. Lower layers
+skip selection and execution. A layer split out for independent delivery
+needs a fresh selection against its own base to obtain a standalone result.
+The Python checks in `pr-python-bin-free.yml` run for installer, script, test
+fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
+workflow inputs selected by `pr_source_changes.py`. They also support manual
+dispatch. A skipped job provides no test result.
 `alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
 other than main, or on a tag push.
@@ -123,9 +133,26 @@ when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
-When a restack starts two runs for one merge commit, the first runs those
-suites. The second shows `targeted-ocaml` skipped, and the summary of its
-`select-ocaml-suites` job links the first run.
+Run full stack regression manually when the combined changes warrant it.
+Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
+run URL. Stack size and time of day do not trigger a full run. Release
+candidates still need every stage of `release-candidate.yml` at the candidate SHA.
+After a restack, the second run can reuse the first run's active or successful
+test job only for the same merge commit and comparison base. The `changes`
+summary links the first run. It uses `actions: read` to check the earlier
+job. If the job was skipped, used a different base or cannot be verified,
+the second run tests the selected suites. When both runs select suites
+before either test job exists, both run the tests. If the first run later fails or is
+cancelled, rerun all jobs of the second run to select suites again.
+
+Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
+starts no test job. If selection fails, the optional
+`targeted-ocaml` job fails before setup. Check the checkout and selection
+steps in `changes`, then rerun all jobs. A checkout failure also fails
+`changes` when the required radio tests need that checkout. Checkout and
+selection each have a two-minute limit so a stalled step leaves the original
+five minutes for required checks.
+
 A suite is selected when its own source changed or when it uses a changed module.
 Its sources are its driver and the modules of the same Dune stanza that the driver
 reaches, so a suite split into modules is selected as one file would be.

@@ -360,8 +360,8 @@ let detach_rows (model : Model.t) instance_id =
     match model.runtime.addon_detail with
     | Some (Impact (target, Observed.Value { data; freshness = Fresh; _ }))
       when Wire_addon_impact.equal_target target (Wire_addon_impact.target d) ->
-        let count effect = List.fold_left (fun n (row : Wire_addon_impact.item) ->
-          if row.effect = effect then n + 1 else n) 0 data.items in
+        let count change = List.fold_left (fun n (row : Wire_addon_impact.item) ->
+          if row.change = change then n + 1 else n) 0 data.items in
         let provided = count Provided and dependent = count Dependent and kept = count Retained in
         [ `Hint, Printf.sprintf "%s %d · %s %d · %s %d"
             (say "사라짐" "Removed") provided (say "연결 끊김" "Disconnected") dependent

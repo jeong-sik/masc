@@ -16,9 +16,9 @@ type kind =
   | Input | Output | Action | Tool | Screen | Page | Endpoint | External
   | Patch_in | Patch_out | Patch | Consumer | Storage | Capability
 
-type effect = Provided | Dependent | Retained
+type change = Provided | Dependent | Retained
 
-type item = { kind : kind; name : string; detail : string option; effect : effect }
+type item = { kind : kind; name : string; detail : string option; change : change }
 type t = { complete : bool; items : item list }
 type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list }
 

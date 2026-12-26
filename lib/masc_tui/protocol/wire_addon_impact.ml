@@ -17,9 +17,9 @@ type kind =
   | Input | Output | Action | Tool | Screen | Page | Endpoint | External
   | Patch_in | Patch_out | Patch | Consumer | Storage | Capability
 
-type effect = Provided | Dependent | Retained
+type change = Provided | Dependent | Retained
 
-type item = { kind : kind; name : string; detail : string option; effect : effect }
+type item = { kind : kind; name : string; detail : string option; change : change }
 type t = { complete : bool; items : item list }
 type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list }
 
@@ -68,10 +68,10 @@ let effect_of_string = function
 
 let decode_item json =
   let* kind = decode_enum ~field:"kind" kind_of_string json in
-  let* effect = decode_enum ~field:"effect" effect_of_string json in
+  let* change = decode_enum ~field:"effect" effect_of_string json in
   let* name = required_nonblank_string json "name" in
   let* detail = optional_string_field json "detail" in
-  Ok { kind; name; detail; effect }
+  Ok { kind; name; detail; change }
 
 let decode json =
   let* complete = required_bool_field json "complete" in

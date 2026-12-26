@@ -200,7 +200,7 @@ let test_routes () =
   let decode key = Wire_addon_impact.decode_installation key body in
   Alcotest.(check bool) "same revision, typed disconnection and retention" true
     (match decode target with
-     | Ok impact -> not impact.complete && List.map (fun (item : Wire_addon_impact.item) -> item.effect)
+     | Ok impact -> not impact.complete && List.map (fun (item : Wire_addon_impact.item) -> item.change)
                        impact.items = [Provided; Dependent; Retained; Provided]
      | Error _ -> false);
   Alcotest.(check bool) "different desired revision fails" true

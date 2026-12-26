@@ -32,8 +32,8 @@ let impact_lines ~width ~lang (impact : Wire_addon_impact.t) =
     in
     line ~width (kind_label lang item.kind ^ "  " ^ info)
   in
-  let section effect title tone =
-    match List.filter (fun (item : Wire_addon_impact.item) -> item.effect = effect) impact.items with
+  let section change title tone =
+    match List.filter (fun (item : Wire_addon_impact.item) -> item.change = change) impact.items with
     | [] -> []
     | rows -> line ~width ~tone title @ List.concat_map describe rows
   in

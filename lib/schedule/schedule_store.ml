@@ -47,6 +47,7 @@ type store_error =
       ; wake_target : string option
       }
   | Invalid_initial_status of string
+  | Invalid_timing of string
   | Transition_refused of
       { schedule_id : string
       ; current : Schedule_domain.schedule_status
@@ -220,6 +221,7 @@ let store_error_to_string = function
        changes only the schedules it made or the ones that wake it"
       schedule_id scheduled_by_id caller
   | Invalid_initial_status reason -> "invalid initial schedule status: " ^ reason
+  | Invalid_timing reason -> "invalid schedule timing: " ^ reason
   | Transition_refused { schedule_id; current; attempted; last_wake = _ } ->
     let current = Schedule_domain.schedule_status_to_string current in
     (match attempted with
@@ -1689,6 +1691,10 @@ let validate_initial_request (request : Schedule_domain.schedule_request) =
            "new requests must start scheduled")
 ;;
 
+let check_new_timing request =
+  Schedule_domain.validate_new_timing request |> Result.map_error (fun reason -> Invalid_timing reason)
+;;
+
 let interval_fires_as_declared ~runner_tick_sec ?passes_per_run (request : schedule_request) =
   Schedule_domain.interval_fires_as_declared ~runner_tick_sec ?passes_per_run request.recurrence
   |> Result.map_error (fun below ->
@@ -1714,6 +1720,7 @@ let insert_request config ~runner_tick_sec ?passes_per_run
     | Some _ -> Error Schedule_already_exists
     | None ->
       let* () = validate_initial_request request in
+      let* () = check_new_timing request in
       let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
       let* () = expiry_reaches_first_due ~runner_tick_sec request in
       (* Notes outlive pruning. Only an edit can inherit them. A new
@@ -1839,6 +1846,11 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
         in
         let* () = validate_initial_request request in
         let* () = changed_due_not_past ~now ~current request in
+        let* () =
+          match timing_update with
+          | Keep_timing -> Ok ()
+          | Keep_recurrence | Replace_timing -> check_new_timing request
+        in
         let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
         let known_instances = current.schedule_instance_id :: current.prior_instance_ids in

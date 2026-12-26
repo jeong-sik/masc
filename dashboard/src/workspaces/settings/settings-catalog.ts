@@ -192,7 +192,10 @@ export const SETTINGS_PAGES = [
         ko: 'microVM은 Keeper마다 하나씩 띄우는 작은 가상 컴퓨터입니다. 크기는 모두 Keeper 하나의 몫입니다. microVM과 Docker 가운데 어디서 일할지는 그 Keeper의 설정에서 고릅니다.',
         en: 'A microVM is a small virtual computer, one for each Keeper, and every size here is for one Keeper. The settings of each Keeper choose between a microVM and Docker.',
       }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
-      { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
+      { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, note: {
+        ko: '크기와 한도는 모두 컨테이너 하나의 몫입니다.',
+        en: 'Every size and limit here is for one container.',
+      }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },

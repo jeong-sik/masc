@@ -197,7 +197,7 @@ librarian = true
 [vision]
 # Seconds before the next vision runtime after a failed attempt, from 0 to 5;
 # 0 tries the next one at once. The wait doubles with each attempt up to
-# candidate_backoff_max_sec, from 0 to 30 and never below the base.
+# candidate_backoff_max_sec, from 0 to 30, which holds for the first delay too.
 candidate_backoff_base_sec = 0.05
 candidate_backoff_max_sec = 0.25
 # Largest image the vision tool accepts, in bytes, from 1 to 10485760

@@ -384,15 +384,11 @@ let run_named
      the current candidate) and build the attempt's projector against that
      prefix. *)
   let attempted_runtime_ids = ref [] in
+  let projectors =
+    Keeper_vision_ingest.projectors_for_walk ~base_path ~media_store ~keeper_name ()
+  in
   let make_attempt_project_images ~exclude_runtime_ids =
-    let project =
-      Keeper_vision_ingest.fallback_projector
-        ~base_path
-        ~media_store
-        ~exclude_runtime_ids
-        ~keeper_name
-        ()
-    in
+    let project = projectors ~exclude_runtime_ids in
     fun ~mode blocks ->
       (* Exact-lane admission also owns provider selection for image evidence:
          retain unread artifacts, but never dispatch an out-of-lane vision call. *)

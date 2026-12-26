@@ -44,6 +44,20 @@ type image_projection =
   ; delegated_images : int
   }
 
+val projectors_for_walk
+  : ?base_path:string
+  -> ?complete:Keeper_vision_tool.complete_fn
+  -> media_store:Agent_core.History.media_store
+  -> keeper_name:string
+  -> unit
+  -> exclude_runtime_ids:string list
+  -> mode:mode
+  -> Agent_core.Types.content_block list
+  -> image_projection
+(** One factory for the Keeper's answer walk. Each new exclusion list starts
+    a separate attempt, including fresh artifact storage and failed reads.
+    A successful API reading may be reused after selecting its reader again. *)
+
 val fallback_projector
   : ?base_path:string
   -> ?exclude_runtime_ids:string list
@@ -61,7 +75,7 @@ val fallback_projector
     Project the current goal with [Eager] before historical [Store_only] input.
     The original blocks remain available to later image-capable candidates.
 
-    [exclude_runtime_ids] reaches {!Keeper_vision_tool.run_vision} unchanged.
+    [exclude_runtime_ids] reaches {!Keeper_vision_tool.reader_for_walk} unchanged.
     The driver excludes the current candidate and the ones already tried.
     A later candidate may still be available for vision. *)
 

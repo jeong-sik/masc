@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse as parseToml } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -4265,19 +4266,57 @@ describe('PatchbayRack DOM integration', () => {
     act(() => { resourceCache.clearAll() })
   })
 
-  it('does not speak of a patch to overwrite when the preset saves a new one', async () => {
+  it.each([
+    { before: 'approval_clear', after: null },
+    { before: null, after: 'approval_clear' },
+  ])('names the Keeper whose gate changes from $before to $after, ignoring the order of effects', async ({ before, after }) => {
+    const cable = (keeper: string, gate: string | null, whenFilter: string): PatchbayCable => ({
+      ...studio.patch.cables[0]!, id: `judged-${keeper}`, judge: 'post-check', gate, whenFilter,
+      fromJack: `keeper:${keeper}.out.tool_input`, toJack: `keeper:${keeper}.in.tool_run`,
+    })
+    const judges = [{ id: 'post-check', order: null, instructions: 'Stop a wrong post.' }]
+    const template = { ...studio, patch: { ...studio.patch, judges, cables: [...studio.patch.cables,
+      cable('host', after, 'any'), cable('editor', null, 'effect:runs_code,answers_here')] } }
+    const target = { ...studio.patch, revision: 'bound-base', judges, cables: [
+      cable('host', before, 'any'), cable('editor', null, 'effect:answers_here,runs_code')] }
+    const { selectInstallation, submit, saved } = await mountBindingSheet(
+      undefined, { ...STUDIO_SETUP, templates: [template], target },
+    )
+    selectInstallation()
+    const replacements = () => q('pb-preset-tool-cables-replaced')
+    expect(replacements()).toBeNull()
+    await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
+    const named = replacements()?.textContent
+    await act(async () => { fireEvent.click(submit()) })
+    const { cables } = parseToml(saved[0]!.toml)
+    const host = { from: 'keeper:host.out.tool_input' }
+    expect(cables).toContainEqual(expect.objectContaining(host))
+    if (after === null) {
+      expect(cables).not.toContainEqual(expect.objectContaining({ ...host, gate: expect.anything() }))
+    } else {
+      expect(cables).toContainEqual(expect.objectContaining({ ...host, gate: after }))
+    }
+    expect(named).toContain('host')
+    expect(named).not.toContain('editor')
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('creates a disabled patch with its own tool cable when no patch has the preset id', async () => {
     const toolCable: PatchbayCable = { ...studio.patch.cables[0]!, id: 'judged',
       fromJack: 'keeper:host.out.tool_input', toJack: 'keeper:host.in.tool_run', judge: 'post-check' }
     const template = { ...studio, patch: { ...studio.patch, cables: [...studio.patch.cables, toolCable],
       judges: [{ id: 'post-check', order: null, instructions: 'Stop a wrong post.' }] } }
-    const { selectInstallation, submit, saved } = await mountBindingSheet(undefined, { ...STUDIO_SETUP, templates: [template] })
+    const { selectInstallation, submit, saved, transport } = await mountBindingSheet(undefined, { ...STUDIO_SETUP, templates: [template] })
     selectInstallation()
-    const off = q('pb-preset-judges-off')?.textContent
-    expect(off).toContain('켜야')
-    expect(off).not.toContain('덮어')
+    expect(q('pb-preset-judges-off')).not.toBeNull()
     expect(q('pb-preset-tool-cables-replaced')).toBeNull()
     await act(async () => { fireEvent.click(submit()) })
-    expect(saved[0]!.toml).toContain('enabled = false')
+    const { toml } = saved[0]!
+    expect(transport.savePatch).toHaveBeenCalledWith(studio.templateId, toml, true, undefined)
+    expect(parseToml(toml)).toMatchObject({
+      patch: { enabled: false },
+      cables: expect.arrayContaining([expect.objectContaining({ from: toolCable.fromJack, judge: toolCable.judge })]),
+    })
     act(() => { resourceCache.clearAll() })
   })
 

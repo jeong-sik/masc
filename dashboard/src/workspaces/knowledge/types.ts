@@ -156,43 +156,16 @@ export interface ArtifactDocumentData {
 
 // ── 3. World Memory & Librarian Recovery Types (`#36`) ────────────────────
 
-export interface WorldClaimProposal {
-  readonly keeperId: string
-  readonly sourceFactIds: readonly string[]
-}
-
-/** Who proposed a World fact: one Keeper, or one proposal per Keeper when two or more did. */
-export type WorldClaimProvenance =
-  | ({ readonly kind: 'proposed_by' } & WorldClaimProposal)
-  | { readonly kind: 'proposed_by_keepers'; readonly proposals: readonly WorldClaimProposal[] }
-
 export interface WorldClaimRow {
   readonly claimId: string
   readonly claim: string
   readonly stage: string
   readonly supportingKeepers: readonly string[]
   readonly supportCount: number
-  readonly hasSourceBound: boolean
   readonly category: string | null
   readonly scope: string | null
   readonly facets: readonly string[]
   readonly revision: number | null
-  readonly provenance?: WorldClaimProvenance | null
-}
-
-export interface CompetingClaimItem {
-  readonly claimId: string
-  readonly supportingKeepers: readonly string[]
-  readonly claim: string | null
-  readonly category: string | null
-  readonly origin: string
-}
-
-export interface MemoryConflictRow {
-  readonly conflictId: string
-  readonly description: string
-  readonly memberCount: number
-  readonly competingClaims: readonly CompetingClaimItem[]
 }
 
 export interface LibrarianWriterRow {
@@ -203,35 +176,6 @@ export interface LibrarianWriterRow {
   readonly snapshotSha: string | null
   readonly snapshotBytes: number | null
   readonly snapshotFault: string | null
-}
-
-export interface WorldMvccSummary {
-  readonly digestRevision: number | null
-  readonly digestSha256: string | null
-  readonly edgesCount: number
-  readonly indexCount: number
-  readonly canonicalCount: number
-  readonly wikiCount: number
-  readonly artifactCount: number
-  readonly resourceCount: number
-}
-
-export interface WorldMemoryViewModel {
-  readonly ledgerState: 'available' | 'missing'
-  readonly claimsCount: number
-  readonly worldMvcc: WorldMvccSummary | null
-  readonly observedRev?: number
-  readonly claims: readonly WorldClaimRow[]
-  readonly activeConflicts: readonly MemoryConflictRow[]
-  readonly briefing: {
-    readonly status: string
-    readonly text: string | null
-    readonly sourceIdsCount: number
-  }
-  readonly writersMode: 'none_in_process' | 'running'
-  readonly writersErrorCount: number
-  readonly writersWarnCount: number
-  readonly writers: readonly LibrarianWriterRow[]
 }
 
 export { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'

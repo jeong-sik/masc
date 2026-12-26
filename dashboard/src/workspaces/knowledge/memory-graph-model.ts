@@ -8,14 +8,14 @@
  *
  * Edges come strictly from persisted provenance (`basis.derivations`,
  * `revised_from`, `merged_from`, `support_invalidations`, activity
- * `before -> event -> after`, and MVCC `world_edge` / `active_conflicts`).
+ * `before -> event -> after`, and the `edges` of World Memory).
  * Never infers relationships by claim similarity or timestamp proximity.
  */
 
 import { memoryDateKey, memoryInstant } from './memory-time'
 import type uPlot from 'uplot'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
-import type { MemoryConflictRow, WorldClaimProvenance, WorldClaimRow } from './types'
+import type { WorldClaimRow } from './types'
 
 export type ActivityEventKind =
   | 'created'
@@ -63,8 +63,6 @@ export interface WorldMemoryEdge {
   readonly kind: WorldEdgeKind
   readonly reason: string
   readonly createdSeq: number | null
-  readonly createdAt: number | null
-  readonly actor: string | null
 }
 
 export interface FactDerivationLink {
@@ -152,13 +150,10 @@ export interface GraphNode {
   readonly revision: number | null
   readonly recordedAt: number | null
   readonly retrievedCount: number | null
-  readonly basisLabel: string | null
   readonly mergedFrom: readonly string[]
   readonly revisedFrom: readonly string[]
-  readonly hasSourceBound: boolean
-  readonly evidence?:
-    | { readonly kind: 'keeper'; readonly origin: string | null; readonly basis: KeeperFactBasis }
-    | { readonly kind: 'world'; readonly provenance: WorldClaimProvenance }
+  /** What a Keeper's own memory rests on. */
+  readonly evidence?: { readonly origin: string | null; readonly basis: KeeperFactBasis }
 }
 
 export interface GraphNodeBox extends GraphNode {
@@ -670,11 +665,9 @@ export function buildKeeperCategoryGraphLayout(input: {
       revision: input.revision,
       recordedAt: memoryInstant(f.lastSeen),
       retrievedCount: f.retrievedCount,
-      basisLabel: formatBasisLabel(f.basis),
       mergedFrom: f.mergedFrom,
       revisedFrom: f.revisedFrom,
-      hasSourceBound: false,
-      evidence: { kind: 'keeper', origin: f.origin, basis: f.basis },
+      evidence: { origin: f.origin, basis: f.basis },
     }
   }
 
@@ -731,10 +724,8 @@ export function buildKeeperCategoryGraphLayout(input: {
         revision: null,
         recordedAt: null,
         retrievedCount: null,
-        basisLabel: null,
         mergedFrom: [],
         revisedFrom: [],
-        hasSourceBound: false,
       })),
     })
   }
@@ -764,10 +755,8 @@ export function buildKeeperCategoryGraphLayout(input: {
         revision: input.revision,
         recordedAt: null,
         retrievedCount: null,
-        basisLabel: '누락 전제',
         mergedFrom: [],
         revisedFrom: [],
-        hasSourceBound: false,
       })),
     })
   }
@@ -989,10 +978,8 @@ export function buildKeeperMergePipelineLayout(input: {
       revision: null,
       recordedAt: null,
       retrievedCount: null,
-      basisLabel: null,
       mergedFrom: [],
       revisedFrom: [],
-      hasSourceBound: false,
       x,
       y,
       w: MERGE_COL_W,
@@ -1041,10 +1028,8 @@ export function buildKeeperMergePipelineLayout(input: {
       revision: ev.revision,
       recordedAt: memoryInstant(ev.recordedAt),
       retrievedCount: null,
-      basisLabel: null,
       mergedFrom: ev.before.map((b) => b.memoryId),
       revisedFrom: [],
-      hasSourceBound: false,
       x: colCenterX,
       y: LAYOUT_PAD + CLUSTER_HEAD_H + i * (CARD_H + MERGE_ROW_GAP),
       w: MERGE_EVENT_W,
@@ -1162,7 +1147,6 @@ export function buildKeeperMergePipelineLayout(input: {
 export interface WorldRelationSnapshot {
   readonly claims: readonly WorldClaimRow[]
   readonly edges: readonly WorldMemoryEdge[]
-  readonly activeConflicts: readonly MemoryConflictRow[]
 }
 
 export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = normalizeCategory(c.category ?? 'fact')): GraphNode {
@@ -1181,7 +1165,7 @@ export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = nor
     category: cat,
     tag: `W${ordinal}`,
     title: worldAtlasClaimTitle(c.claim),
-    subtitle: `${c.scope ?? 'workspace'} · 지지 ${c.supportCount}${c.hasSourceBound ? ' · Source-Bound' : ''}`,
+    subtitle: `${c.scope ?? 'workspace'} · 지지 ${c.supportCount}`,
     fullClaim: c.claim,
     status,
     tone,
@@ -1190,11 +1174,8 @@ export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = nor
     revision: c.revision,
     recordedAt: null,
     retrievedCount: null,
-    basisLabel: c.hasSourceBound ? 'Source-Bound' : 'Ordinary',
     mergedFrom: [],
     revisedFrom: [],
-    hasSourceBound: c.hasSourceBound,
-    evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
   }
 }
 
@@ -1276,21 +1257,15 @@ export interface WorldAtlasPlacementTopology {
 
 type WorldAtlasClaim = Pick<WorldClaimRow, 'claimId' | 'category'> & { readonly title: string }
 type WorldRelationInput = Pick<WorldMemoryEdge, 'kind' | 'fromFactId' | 'toFactId' | 'createdSeq'>
-type WorldConflictInput = Pick<MemoryConflictRow, 'conflictId'>
 
 export interface WorldAtlasGeometrySnapshot {
   readonly claims: readonly WorldAtlasClaim[]
   readonly edges: readonly WorldRelationInput[]
-  readonly activeConflicts: readonly WorldConflictInput[]
 }
 
 function encodeWorldNodeId(claimId: string): EncodedWorldNodeId {
   const id = `wc:${claimId}`
   return { id, quoted: JSON.stringify(id) }
-}
-
-function worldConflictKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId): string {
-  return from.id < to.id ? `[${from.quoted},${to.quoted}]` : `[${to.quoted},${from.quoted}]`
 }
 
 function worldRelationKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId, kind: WorldEdgeKind): string {
@@ -1316,21 +1291,6 @@ function worldRecordedEdge(
   }
 }
 
-function worldArchivedConflict(
-  conflict: MemoryConflictRow, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string,
-): GraphEdge {
-  return {
-    id: `we-cf:${key}`,
-    fromId: from.id,
-    toId: to.id,
-    kind: 'contradicts',
-    label: '충돌',
-    reason: conflict.description || undefined,
-    dashed: true,
-    tone: 'err',
-  }
-}
-
 function relationSourceId(relation: WorldRelationInput): string {
   return relation.kind === 'contradicts' ? relation.fromFactId : relation.toFactId
 }
@@ -1339,23 +1299,17 @@ function relationTargetId(relation: WorldRelationInput): string {
   return relation.kind === 'contradicts' ? relation.toFactId : relation.fromFactId
 }
 
-function archivedConflictEndpoints(conflict: WorldConflictInput) {
-  return conflict.conflictId.split(':')
-}
-
-/** A nonnegative ordinal addresses a recorded relation. A negative one addresses a fallback conflict. */
 export function readWorldAtlasRelation(
   snapshot: WorldRelationSnapshot, ordinal: number, fromClaimId: string, toClaimId: string,
 ): GraphEdge {
   const from = encodeWorldNodeId(fromClaimId)
   const to = encodeWorldNodeId(toClaimId)
-  if (ordinal < 0) return worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, worldConflictKey(from, to))
   const relation = snapshot.edges[ordinal]!
   return worldRecordedEdge(relation, from, to, worldRelationKey(from, to, relation.kind))
 }
 
 function admitWorldRelationPlan<Relation>(
-  { claims, edges: relations, activeConflicts }: Omit<WorldAtlasGeometrySnapshot, 'claims'>
+  { claims, edges: relations }: Omit<WorldAtlasGeometrySnapshot, 'claims'>
     & { readonly claims: readonly Pick<WorldAtlasClaim, 'claimId'>[] },
   edge: (ordinal: number, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string, kind: WorldEdgeKind) => Relation,
 ) {
@@ -1364,7 +1318,6 @@ function admitWorldRelationPlan<Relation>(
   const claimsById = new Map(claims.map(({ claimId }) => [claimId, encodeWorldNodeId(claimId)]))
   const plan: Relation[] = []
   const seen = new Set<string>()
-  const declaredConflicts = new Set<string>()
   let conflictsCount = 0
 
   const sourceOrder = relations.map((_, ordinal) => ordinal)
@@ -1379,7 +1332,6 @@ function admitWorldRelationPlan<Relation>(
   })
   for (const ordinal of sourceOrder) {
     const e = relations[ordinal]!
-    const isConflict = e.kind === 'contradicts'
     // World records which fact refines or supersedes another.
     // The map points from the earlier/source fact to the resulting fact.
     const from = claimsById.get(relationSourceId(e))
@@ -1388,34 +1340,16 @@ function admitWorldRelationPlan<Relation>(
     const key = worldRelationKey(from, to, e.kind)
     if (seen.has(key)) continue
     seen.add(key)
-    if (isConflict) {
-      declaredConflicts.add(worldConflictKey(from, to))
-      conflictsCount += 1
-    }
+    if (e.kind === 'contradicts') conflictsCount += 1
     plan.push(edge(ordinal, from, to, key, e.kind))
-  }
-
-  // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
-  for (const [ordinal, conflict] of activeConflicts.entries()) {
-    const [fromId, toId] = archivedConflictEndpoints(conflict)
-    if (!fromId || !toId) continue
-    const from = claimsById.get(fromId)
-    const to = claimsById.get(toId)
-    if (!from || !to) continue
-    const key = worldConflictKey(from, to)
-    if (declaredConflicts.has(key)) continue
-    declaredConflicts.add(key)
-    conflictsCount += 1
-    plan.push(edge(-ordinal - 1, from, to, key, 'contradicts'))
   }
 
   return { plan, conflictsCount }
 }
 
 function admitWorldRelations(snapshot: WorldRelationSnapshot) {
-  const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, key) => ordinal < 0
-    ? worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, key)
-    : worldRecordedEdge(snapshot.edges[ordinal]!, from, to, key))
+  const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, key) =>
+    worldRecordedEdge(snapshot.edges[ordinal]!, from, to, key))
   return { edges, conflictsCount }
 }
 

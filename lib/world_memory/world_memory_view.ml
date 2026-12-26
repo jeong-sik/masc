@@ -1,16 +1,7 @@
-type conflict =
-  { from_fact_id : string
-  ; to_fact_id : string
-  ; reason : string
-  ; members : World_memory_types.world_fact list
-  }
-
 type available =
   { facts : World_memory_types.world_fact list
   ; edges : World_memory_types.world_edge list
-  ; conflicts : conflict list
   ; digest : World_memory_types.world_digest option
-  ; index_count : int
   ; last_committed_seq : (int, World_memory_store.store_error) result
   }
 
@@ -35,11 +26,9 @@ let shared_facts (snapshot : World_memory_store.consistent_snapshot) =
 ;;
 
 let index_facts facts =
-  let fact_tbl : (string, World_memory_types.world_fact) Hashtbl.t =
-    Hashtbl.create (max 16 (List.length facts))
-  in
+  let fact_tbl = Hashtbl.create (max 16 (List.length facts)) in
   List.iter
-    (fun (f : World_memory_types.world_fact) -> Hashtbl.replace fact_tbl f.fact_id f)
+    (fun (f : World_memory_types.world_fact) -> Hashtbl.replace fact_tbl f.fact_id ())
     facts;
   fact_tbl
 ;;
@@ -115,28 +104,9 @@ let of_snapshot ~reads_keeper (snapshot : World_memory_store.consistent_snapshot
       ~reads_keeper
       ~readable_fact_id:(Hashtbl.mem fact_tbl)
   in
-  let edges = List.filter (shared_edge fact_tbl) snapshot.edges in
-  let conflicts =
-    List.filter_map
-      (fun (e : World_memory_types.world_edge) ->
-         if contradicts e then
-           Some
-             { from_fact_id = e.from_fact_id
-             ; to_fact_id = e.to_fact_id
-             ; reason = e.reason
-             ; members =
-                 List.filter_map
-                   (Hashtbl.find_opt fact_tbl)
-                   [ e.from_fact_id; e.to_fact_id ]
-             }
-         else None)
-      edges
-  in
   { facts
-  ; edges
-  ; conflicts
+  ; edges = List.filter (shared_edge fact_tbl) snapshot.edges
   ; digest = World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot
-  ; index_count = List.length (List.filter reads_entry snapshot.entries)
   ; last_committed_seq =
       Result.map
         (fun (events, (_head : int)) ->

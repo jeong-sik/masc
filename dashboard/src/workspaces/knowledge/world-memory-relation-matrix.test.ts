@@ -14,7 +14,6 @@ function claim(claimId: string, category: string, title: string): WorldClaimRow 
     stage: 'canonical',
     supportingKeepers: [],
     supportCount: 0,
-    hasSourceBound: false,
     scope: null,
     facets: [],
     revision: null,
@@ -28,8 +27,6 @@ it('counts public directed graph relations and preserves their source when openi
     kind: 'refines',
     reason: '원래 근거를 다시 측정',
     createdSeq: 1,
-    createdAt: null,
-    actor: null,
   }
   const layout = buildWorldRelationGraphLayout({
     claims: [
@@ -44,7 +41,6 @@ it('counts public directed graph relations and preserves their source when openi
       { ...edge, kind: 'contradicts' },
       { ...edge, toFactId: 'old-source-outside-snapshot' },
     ],
-    activeConflicts: [],
   })
   const onSelectClaim = vi.fn()
   const matrix = (changedClaimIds: ReadonlySet<string> | null, selectedClaimId: string | null = null) => html`
@@ -82,13 +78,10 @@ it('opens a populated page in a sparse period and removes categories from exclud
     kind: 'refines',
     reason: '',
     createdSeq: index + 1,
-    createdAt: null,
-    actor: null,
   }))
   const layout = buildWorldRelationGraphLayout({
     claims: [...categories.map((category) => claim(category, category, category)), claim('old-golf', 'golf', 'old golf')],
     edges: [...edges, { ...edges[0]!, toFactId: 'old-golf', createdSeq: edges.length + 1 }],
-    activeConflicts: [],
   })
   const onSelectClaim = vi.fn()
   const matrix = (changedClaimIds: ReadonlySet<string>, window: TimeWindow = '24h') => html`
@@ -123,9 +116,8 @@ it('restores an explored cell page and follows a new shared selection to the act
     claims: [claim('source', 'evidence', '원본 근거'), ...results, claim('isolated', 'fact', '독립 기억')],
     edges: results.map(({ claimId }, index) => ({
       fromFactId: claimId, toFactId: 'source', kind: 'refines',
-      reason: '실제 연결', createdSeq: index + 1, createdAt: null, actor: null,
+      reason: '실제 연결', createdSeq: index + 1,
     })),
-    activeConflicts: [],
   })
   const target = layout.nodes.find(({ id }) => id === layout.edges.at(-1)?.toId)!
   const position: { current: WorldMemoryMatrixPosition | null } = { current: null }

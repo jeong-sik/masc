@@ -4,8 +4,8 @@
  * - Wired to `Query.worldMemory` via Relay GraphQL (reads `world_memory.db` answers per `#36`).
  * - The changes of the period that the shared time window names (`world-memory-diff-reads.ts`): the chronology,
  *   the flow chart and the list of changes each read their own part of that one answer.
- * - World Briefing + Claims `DataTable` (support count + Source-Bound badge).
- * - Side-by-Side Active Conflicts Inspector with honest read-only notice (`#24` A+5).
+ * - World Briefing + Claims `DataTable`.
+ * - Memories that contradict each other, side by side.
  * - Librarian Writers Status Table with direct 1-click Recovery Acts
  *   (`POST /api/v1/keepers/:k/memory/act`: `resume | adopt | restart_reading | skip_item | skip_line`).
  */
@@ -22,7 +22,6 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
-import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
@@ -96,13 +95,8 @@ import {
 import {
   buildMemoryRecoveryPayload,
   formatBytes,
-  type CompetingClaimItem,
   type LibrarianWriterRow,
-  type MemoryConflictRow,
-  type WorldClaimProposal,
-  type WorldClaimProvenance,
   type WorldClaimRow,
-  type WorldMemoryViewModel,
   type WorkspaceViewProps,
 } from './types'
 import { unixSecondsToDate } from '../../lib/format-time'
@@ -126,6 +120,7 @@ interface WorldMemorySelection {
 const EMPTY_MEMORY_SELECTION: WorldMemorySelection = { claimId: null, change: null }
 
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
+const NO_WRITERS: readonly LibrarianWriterRow[] = []
 
 const WORLD_KEY = 'kn:memory:world'
 
@@ -142,6 +137,19 @@ const diffFragment = graphql`
   }
 `
 
+interface WorldMemoryViewModel {
+  readonly ledgerState: 'available' | 'missing'
+  readonly observedRev?: number
+  readonly claims: readonly WorldClaimRow[]
+  readonly digest: RelayWorldMemory['digest']
+  /** `null` when this server runs no Librarian writer. */
+  readonly writers: {
+    readonly errorCount: number
+    readonly warnCount: number
+    readonly keepers: readonly LibrarianWriterRow[]
+  } | null
+}
+
 interface WorldMemoryBundle {
   readonly world: WorldMemoryViewModel
   readonly edges: readonly WorldMemoryEdge[]
@@ -151,16 +159,10 @@ const memoryTabWorldMemoryQuery = graphql`
   query MemoryTabWorldMemoryQuery {
     worldMemory {
       state
-      indexCount
       digest {
-        sha256
         text
         factCount
         digestRevision
-        canonicalCount
-        wikiCount
-        artifactCount
-        resourceCount
       }
       claims {
         claimId
@@ -172,10 +174,6 @@ const memoryTabWorldMemoryQuery = graphql`
         scope
         facets
         revision
-        proposals {
-          keeperId
-          sourceFactIds
-        }
       }
       edges {
         fromFactId
@@ -183,18 +181,6 @@ const memoryTabWorldMemoryQuery = graphql`
         kind
         reason
         createdSeq
-      }
-      conflicts {
-        fromFactId
-        toFactId
-        reason
-        members {
-          claimId
-          claim
-          stage
-          supportingKeepers
-          category
-        }
       }
       writers {
         errorCount
@@ -337,25 +323,6 @@ function mapWorldMemoryAct(
   }
 }
 
-function mapWorldClaimProvenance(
-  rawProposals: RelayWorldClaim['proposals'],
-): WorldClaimProvenance | null {
-  const proposals: WorldClaimProposal[] = []
-  for (const p of rawProposals) {
-    const keeperId = asNonEmptyString(p.keeperId)
-    if (!keeperId) continue
-    proposals.push({
-      keeperId,
-      sourceFactIds: p.sourceFactIds.filter((id) => id.trim().length > 0),
-    })
-  }
-  if (proposals.length === 0) return null
-  if (proposals.length === 1) {
-    return { kind: 'proposed_by', ...proposals[0]! }
-  }
-  return { kind: 'proposed_by_keepers', proposals }
-}
-
 function mapWorldMemoryData(
   data: RelayWorldMemory | null | undefined,
 ): Result<WorldMemoryBundle, ApiError> {
@@ -363,9 +330,8 @@ function mapWorldMemoryData(
     !data
     || !Array.isArray(data.claims as unknown)
     || !Array.isArray(data.edges as unknown)
-    || !Array.isArray(data.conflicts as unknown)
   ) {
-    return err(worldMemoryDecodeError('claims, edges 또는 conflicts 배열이 누락되었습니다.'))
+    return err(worldMemoryDecodeError('claims 또는 edges 배열이 누락되었습니다.'))
   }
 
   const ledgerState = mapWorldMemoryState(data.state)
@@ -408,12 +374,10 @@ function mapWorldMemoryData(
       stage,
       supportingKeepers: c.supportingKeepers.filter((k) => k.trim().length > 0),
       supportCount: c.supportCount,
-      hasSourceBound: false,
       category: asNonEmptyString(c.category),
       scope: asNonEmptyString(c.scope),
       facets: c.facets.filter((fc) => fc.trim().length > 0),
       revision: Number.isSafeInteger(c.revision) ? c.revision : null,
-      provenance: mapWorldClaimProvenance(c.proposals),
     })
   }
 
@@ -432,45 +396,9 @@ function mapWorldMemoryData(
       kind,
       reason: asNonEmptyString(e.reason) ?? '',
       createdSeq: Number.isFinite(e.createdSeq) ? e.createdSeq : null,
-      createdAt: null,
-      actor: null,
     })
   }
 
-  const activeConflicts: MemoryConflictRow[] = []
-  for (const cf of data.conflicts) {
-    const fromFactId = asNonEmptyString(cf.fromFactId)
-    const toFactId = asNonEmptyString(cf.toFactId)
-    if (!fromFactId || !toFactId || !Array.isArray(cf.members as unknown)) {
-      return err(worldMemoryDecodeError('충돌한 두 기억을 확인할 수 없습니다.'))
-    }
-    const competingClaims: CompetingClaimItem[] = []
-    for (const member of cf.members) {
-      const origin = mapWorldMemoryStage(member.stage)
-      if (origin === null) {
-        return err(worldMemoryDecodeError(`알 수 없는 conflict member stage: ${String(member.stage)}`))
-      }
-      if (!isNonBlank(member.claimId) || !isStringArray(member.supportingKeepers)) {
-        return err(worldMemoryDecodeError('충돌한 기억의 ID나 Keeper 목록을 확인할 수 없습니다.'))
-      }
-      competingClaims.push({
-        claimId: member.claimId,
-        supportingKeepers: [...new Set(member.supportingKeepers.filter(isNonBlank))],
-        claim: asNonEmptyString(member.claim),
-        category: asNonEmptyString(member.category),
-        origin,
-      })
-    }
-    activeConflicts.push({
-      conflictId: `${fromFactId}:${toFactId}`,
-      description: cf.reason,
-      memberCount: competingClaims.length,
-      competingClaims,
-    })
-  }
-
-  const writersMode: WorldMemoryViewModel['writersMode'] =
-    data.writers !== null && data.writers !== undefined ? 'running' : 'none_in_process'
   const writers: LibrarianWriterRow[] = []
   if (data.writers !== null && data.writers !== undefined) {
     for (const w of data.writers.keepers) {
@@ -529,44 +457,15 @@ function mapWorldMemoryData(
     }
   }
 
-  const digest = ledgerState === 'available' ? data.digest ?? null : null
-  const worldMvcc: WorldMemoryViewModel['worldMvcc'] =
-    ledgerState === 'available'
-      ? {
-          digestRevision: digest ? digest.digestRevision : null,
-          digestSha256: digest ? asNonEmptyString(digest.sha256) : null,
-          edgesCount: data.edges.length,
-          indexCount: data.indexCount,
-          canonicalCount: digest ? digest.canonicalCount : 0,
-          wikiCount: digest ? digest.wikiCount : 0,
-          artifactCount: digest ? digest.artifactCount : 0,
-          resourceCount: digest ? digest.resourceCount : 0,
-        }
-      : null
-
   return ok({
     world: {
       ledgerState,
-      claimsCount: claims.length,
-      worldMvcc,
       ...(observedRev !== null && { observedRev }),
       claims,
-      activeConflicts,
-      briefing: digest
-        ? {
-            status: 'current',
-            text: asNonEmptyString(digest.text),
-            sourceIdsCount: digest.factCount,
-          }
-        : {
-            status: 'missing',
-            text: null,
-            sourceIdsCount: 0,
-          },
-      writersMode,
-      writersErrorCount: data.writers?.errorCount ?? 0,
-      writersWarnCount: data.writers?.warnCount ?? 0,
-      writers,
+      digest: data.digest,
+      writers: data.writers
+        ? { errorCount: data.writers.errorCount, warnCount: data.writers.warnCount, keepers: writers }
+        : null,
     },
     edges,
   })
@@ -593,6 +492,16 @@ function loadWorld(reason: FetchReason) {
   )
 }
 
+/** What names a memory, and the way to it on the map. */
+function ClaimReference({ claim, onOpen }: { readonly claim: WorldClaimRow; readonly onOpen: (claimId: string) => void }) {
+  return html`
+    <span className="mono kn-sub-id">
+      ${claim.claimId}${claim.category ? ` · ${claim.category}` : ''}${claim.scope ? ` · ${claim.scope}` : ''}
+    </span>
+    <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => onOpen(claim.claimId)}>그래프 보기</button>
+  `
+}
+
 /** Reads again what is drawn of the log: the period on screen, and a picked change that another answer gives. */
 function readHistory(picks: readonly (WorldMemoryChangeRead | null)[], reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return []
@@ -612,7 +521,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const worldLate = useLateRead(worldObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
   const worldClaims = world?.claims
-  const worldConflicts = world?.activeConflicts
   const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : EMPTY_WORLD_EDGES
   const diffRead = worldMemoryDiffReads[activeWin]
   const diffOpening = useStoreRead(diffRead)
@@ -626,6 +534,11 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const freshWorldRevision = canReadMember && hasFreshWorld ? world?.observedRev : undefined
   const worldNow = useMemo(() => indexWorldMemoryNow(worldClaims ?? [], worldEdges, freshWorldRevision),
     [worldClaims, worldEdges, freshWorldRevision])
+  const worldConflicts = useMemo(() => worldEdges.flatMap(({ kind, fromFactId, toFactId, reason }) => {
+    const from = worldNow.claims.get(fromFactId)
+    const to = worldNow.claims.get(toFactId)
+    return kind === 'contradicts' && from && to ? [{ reason, sides: [from, to] }] : []
+  }), [worldEdges, worldNow])
   const chronology = useMemo(() => diff && buildWorldMemoryChronology(diff, worldNow), [diff, worldNow])
   const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
   const diving = canReadMember && diveEpoch === epoch
@@ -796,11 +709,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
   }, [diving, worldClaims])
 
-  const worldAtlasSnapshot = useMemo(() => worldClaims && worldConflicts ? {
-    claims: worldClaims,
-    edges: worldEdges,
-    activeConflicts: worldConflicts,
-  } : null, [worldClaims, worldConflicts, worldEdges])
+  // A shared memory that is missing has no map, which is not a map of nothing.
+  const mappedClaims = world?.ledgerState === 'available' ? world.claims : null
+  const worldAtlasSnapshot = useMemo(() => mappedClaims && { claims: mappedClaims, edges: worldEdges },
+    [mappedClaims, worldEdges])
   // The map is drawn only in the dive view; the atlas snapshot can warm off the main thread before that.
   const worldGraphSnapshot = useMemo(
     () => diving && worldAtlasSnapshot ? prepareWorldRelationGraph(worldAtlasSnapshot) : null,
@@ -852,7 +764,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
   const currentWorld = hasFreshWorld && !worldObs.refreshError ? world : null
-  const publicConflicts = currentWorld?.ledgerState === 'available' ? currentWorld.activeConflicts : null
+  const publicConflicts = currentWorld?.ledgerState === 'available' ? worldConflicts : null
   const conflictCount = publicConflicts?.length ?? null
   useEffect(() => {
     const previous = consumedLink.current
@@ -1122,16 +1034,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <div className="kn-stack-1">
           <span>${r.claim}</span>
           <div className="kn-chips">
-            <span className="mono kn-sub-id">
-              ${r.claimId}${r.category ? ` · ${r.category}` : ''}${r.scope ? ` · ${r.scope}` : ''}
-            </span>
-            <button
-              type="button"
-              className="btn-ghost kn-btn-compact"
-              onClick=${() => openGraphClaim(r.claimId)}
-            >
-              그래프 보기
-            </button>
+            <${ClaimReference} claim=${r} onOpen=${openGraphClaim} />
           </div>
         </div>
       `,
@@ -1150,13 +1053,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
       sortable: true,
       sortValue: (r) => r.supportCount,
       observed: (r) => observedValue(r.supportCount),
-    },
-    {
-      id: 'sourceBound',
-      header: '근거 유형',
-      cell: (r) => r.hasSourceBound
-        ? html`<span className="kn-badge kn-badge--ok">근거 연결</span>`
-        : html`<span className="kn-badge kn-badge--idle">일반</span>`,
     },
     {
       id: 'keepers',
@@ -1387,7 +1283,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
           ${world && html`
             <div className="ov-kpi">
               <div className="ov-kpi-k">Claims</div>
-              <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.claimsCount)}</div>
+              <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : world.claims.length}</div>
             </div>
             <div className="ov-kpi">
               <div className="ov-kpi-k">공개 기억 간 충돌</div>
@@ -1395,11 +1291,11 @@ export function MemoryTab(props: WorkspaceViewProps) {
             </div>
           `}
           <${WorldMemoryDiffTotals} diff=${diff} period=${period} status=${historyStatus} />
-          ${world?.worldMvcc && html`
+          ${world?.ledgerState === 'available' && html`
             <div className="ov-kpi">
               <div className="ov-kpi-k">판 번호 · 관계 수</div>
               <div className="ov-kpi-v kn-kpi-compact">
-                r${world.worldMvcc.digestRevision ?? '없음'} · ${world.worldMvcc.edgesCount}
+                ${world.digest ? `r${world.digest.digestRevision}` : '없음'} · ${worldEdges.length}
               </div>
             </div>
           `}
@@ -1412,12 +1308,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <section className="kn-section" aria-label="브리핑">
           <div className="kn-section-head">
             <h3 className="kn-section-title">브리핑</h3>
-            <div className="kn-chips">
-              <span className="kn-badge">출처 ${world.briefing.sourceIdsCount}</span>
-            </div>
+            ${world.digest && html`<span className="kn-badge">출처 ${world.digest.factCount}</span>`}
           </div>
-          ${world.briefing.text
-            ? html`<${MarkdownContent} class="kn-body-md" text=${world.briefing.text} />`
+          ${world.digest && world.digest.text.trim() !== ''
+            ? html`<${MarkdownContent} class="kn-body-md" text=${world.digest.text} />`
             : html`<span className="dtable-absent">브리핑이 아직 생성되지 않았습니다.</span>`}
         </section>
       `}
@@ -1425,7 +1319,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`
             <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
-              Claims <span className="kn-count">${world.claims.length}</span>
+              Claims ${world.ledgerState === 'available' && html`<span className="kn-count">${world.claims.length}</span>`}
             </button>
             <button type="button" ...${sectionTabs.tab('posts')} className="btn-ghost btn-sm" onClick=${() => setSection('posts')}>
               같은 Board 글
@@ -1438,7 +1332,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             바뀐 기억 · ${period}
           </button>
           ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
-            Librarian Writers <span className="kn-count">${world.writers.length}</span>
+            Librarian Writers ${world.writers && html`<span className="kn-count">${world.writers.keepers.length}</span>`}
           </button>`}
         </div>
 
@@ -1494,24 +1388,20 @@ export function MemoryTab(props: WorkspaceViewProps) {
                 : '현재 충돌 목록을 확인할 수 없습니다.'}</p>`
               : publicConflicts.length === 0
               ? html`<div className="kn-section"><span className="dtable-absent">현재 충돌로 연결된 공개 기억이 없습니다.</span></div>`
-              : publicConflicts.map((cf) => html`
-                  <section key=${cf.conflictId} className="kn-section">
-                    <div className="kn-section-head">
-                      <strong>${cf.description || cf.conflictId}</strong>
-                      <span className="kn-badge kn-badge--warn">경합 주장 ${cf.memberCount}건</span>
-                    </div>
+              : publicConflicts.map(({ reason, sides }) => html`
+                  <section key=${sides.map(({ claimId }) => claimId).join(':')} className="kn-section">
+                    ${reason && html`<div className="kn-section-head"><strong>${reason}</strong></div>`}
                     <div className="kn-conflict-grid">
-                      ${cf.competingClaims.map(cc => html`
-                        <article key=${cc.claimId} className="kn-conflict-card">
+                      ${sides.map((claim) => html`
+                        <article key=${claim.claimId} className="kn-conflict-card">
                           <div className="kn-row-top">
-                            ${cc.supportingKeepers.map(keeper => html`<${KeeperBadge} key=${keeper} id=${keeper} />`)}
-                            <span className="kn-badge">${cc.origin}</span>
+                            <div className="kn-chips">
+                              ${claim.supportingKeepers.map((keeper) => html`<${KeeperBadge} key=${keeper} id=${keeper} />`)}
+                            </div>
+                            <span className="kn-badge">${claim.stage}</span>
                           </div>
-                          <${MarkdownContent} class="kn-body-md" text=${cc.claim ?? '(원문 미해석)'} />
-                          <div className="kn-row-meta mono">
-                            <span>${cc.claimId}</span>
-                            ${cc.category && html`<span>${cc.category}</span>`}
-                          </div>
+                          <${MarkdownContent} class="kn-body-md" text=${claim.claim} />
+                          <div className="kn-chips"><${ClaimReference} claim=${claim} onOpen=${openGraphClaim} /></div>
                         </article>
                       `)}
                     </div>
@@ -1530,11 +1420,11 @@ export function MemoryTab(props: WorkspaceViewProps) {
             <div className="kn-section-head">
               <h3 className="kn-section-title">사서 기록기 상태 · 기억 복구</h3>
               <div className="kn-chips">
-                <span className=${`kn-badge ${world.writersMode === 'running' ? 'kn-badge--ok' : 'kn-badge--idle'}`}>
-                  ${world.writersMode === 'running' ? '도는 중' : '이 서버에서 돌지 않음'}
-                </span>
-                <span className="kn-badge kn-badge--err">오류: ${world.writersErrorCount}</span>
-                <span className="kn-badge kn-badge--warn">경고: ${world.writersWarnCount}</span>
+                ${world.writers ? html`
+                  <span className="kn-badge kn-badge--ok">도는 중</span>
+                  <span className="kn-badge kn-badge--err">오류: ${world.writers.errorCount}</span>
+                  <span className="kn-badge kn-badge--warn">경고: ${world.writers.warnCount}</span>
+                ` : html`<span className="kn-badge kn-badge--idle">이 서버에서 돌지 않음</span>`}
               </div>
             </div>
 
@@ -1543,7 +1433,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             `}
 
             <${DataTable}
-              data=${world.writers}
+              data=${world.writers?.keepers ?? NO_WRITERS}
               columns=${writerColumns}
               getRowId=${(r: LibrarianWriterRow) => r.keeper}
               caption="Librarian Writer 상태 및 복구 작업"

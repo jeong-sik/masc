@@ -1768,8 +1768,8 @@ let write_world_contradiction ~(config : Workspace.config) ~from_fact_id ~to_fac
       : Masc.World_memory_types.world_edge)
 
 (* Query.worldMemory: no database is the missing state with nothing in it, and
-   two shared facts joined by a contradicts edge arrive as two claims, the
-   edge and one conflict with a member for each fact. *)
+   two shared facts joined by a contradicts edge arrive as two claims and the
+   edge, which are one conflict between them. *)
 let test_world_memory_roundtrip () =
   with_memory_workspace (fun config ->
       (match world_memory_read ~reads_keeper:(Fun.const true) ~config () with
@@ -1805,14 +1805,10 @@ let test_world_memory_roundtrip () =
                  (Wire_world_memory.equal_world_edge_kind kind
                     Wire_world_memory.World_edge_contradicts)
            | _ -> Alcotest.fail "expected one edge");
-          match wm.active_conflicts with
-          | [ { member_count = 2; competing_claims; _ } ] ->
-              Alcotest.(check (list string)) "each member speaks for its Keeper"
-                [ "alpha"; "beta" ]
-                (List.sort String.compare
-                   (List.map
-                      (fun (c : Wire_world_memory.competing_claim) -> c.keeper_id)
-                      competing_claims))
+          match wm.conflicts with
+          | [ { from_claim; to_claim; reason = "two ports" } ] ->
+              Alcotest.(check (pair string string)) "the conflict joins the claims"
+                (first, second) (from_claim.claim_id, to_claim.claim_id)
           | _ -> Alcotest.fail "expected one conflict"))
 
 (* What changed in World Memory as the TUI reads it: the request it sends, run

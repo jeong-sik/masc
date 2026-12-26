@@ -7,13 +7,13 @@ import { indexWorldMemoryParticipation } from './world-memory-participation'
 function claim(claimId: string, supportingKeepers: readonly string[], extra: Partial<WorldClaimRow> = {}): WorldClaimRow {
   return {
     claimId, claim: claimId, supportingKeepers, supportCount: supportingKeepers.length,
-    stage: 'canonical', category: 'fact', scope: 'workspace', facets: [], revision: 1, hasSourceBound: false,
+    stage: 'canonical', category: 'fact', scope: 'workspace', facets: [], revision: 1,
     ...extra,
   }
 }
 
 function edge(fromFactId: string, toFactId: string, kind: WorldEdgeKind, createdSeq = 5, reason = 'Recorded reason'): WorldMemoryEdge {
-  return { fromFactId, toFactId, kind, reason, createdSeq, createdAt: null, actor: null }
+  return { fromFactId, toFactId, kind, reason, createdSeq }
 }
 
 describe('World Memory Keeper evidence', () => {
@@ -22,19 +22,8 @@ describe('World Memory Keeper evidence', () => {
       claim('wf-shared', ['atlas', 'beta', 'atlas', 'gamma']),
       claim('wf-shared', ['beta']),
       claim('wf-atlas', ['atlas'], { claim: 'I heard from beta', facets: ['same-facet'] }),
-      claim('wf-beta', [], {
-        provenance: { kind: 'proposed_by', keeperId: 'beta', sourceFactIds: ['private-source'] },
-        facets: ['same-facet'],
-      }),
-      claim('wf-joined', ['atlas'], {
-        provenance: {
-          kind: 'proposed_by_keepers',
-          proposals: [
-            { keeperId: 'atlas', sourceFactIds: ['beta-note'] },
-            { keeperId: 'gamma', sourceFactIds: ['wf-beta'] },
-          ],
-        },
-      }),
+      claim('wf-beta', ['beta'], { facets: ['same-facet'] }),
+      claim('wf-joined', ['atlas', 'gamma']),
     ])
 
     expect(participation.byKeeper.get('beta')).toEqual(new Set(['wf-shared', 'wf-beta']))

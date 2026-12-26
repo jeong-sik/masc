@@ -152,15 +152,11 @@ export interface PulseBoard {
   readonly unread: string | null
 }
 
-export interface PulseWorldMemoryDigest {
-  readonly source: string | null
-  readonly ledger_state: 'available' | 'missing'
-  readonly claims_count: number
-  readonly conflicts_count: number
-  readonly briefing_status: string
-  readonly briefing_text: string | null
-  readonly wiki_count: number | null
-  readonly artifact_count: number | null
+export interface PulseWorldMemory {
+  readonly claims: number
+  readonly conflicts: number
+  /** The summary of the shared memory counts the Wiki's pages. `undefined` until there is one. */
+  readonly wikiPages: number | undefined
 }
 
 export interface PulseCandleDigest {

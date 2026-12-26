@@ -29,16 +29,11 @@ let test_world_memory_query () =
     {|{
         worldMemory {
           state
-          indexCount
           digest {
-            sha256
             text
             factCount
             digestRevision
-            canonicalCount
             wikiCount
-            artifactCount
-            resourceCount
           }
           claims {
             claimId
@@ -46,10 +41,7 @@ let test_world_memory_query () =
             stage
             facets
             revision
-            proposals {
-              keeperId
-              sourceFactIds
-            }
+            supportingKeepers
           }
           edges {
             fromFactId
@@ -87,8 +79,6 @@ let test_world_memory_query () =
   let missing_wm = run_wm () in
   Alcotest.(check string) "missing state" "MISSING"
     (missing_wm |> member "state" |> to_string);
-  Alcotest.(check int) "missing indexCount" 0
-    (missing_wm |> member "indexCount" |> to_int);
   Alcotest.(check bool) "missing log is null" true
     (member "log" missing_wm = `Null);
   Alcotest.(check bool) "missing digest is null" true
@@ -148,20 +138,12 @@ let test_world_memory_query () =
   let wm = run_wm () in
   Alcotest.(check string) "available state" "AVAILABLE"
     (wm |> member "state" |> to_string);
-  Alcotest.(check int) "indexCount reflects indexed wiki entry" 1
-    (wm |> member "indexCount" |> to_int);
   let digest = member "digest" wm in
   Alcotest.(check int) "digest factCount" 2 (digest |> member "factCount" |> to_int);
   Alcotest.(check bool) "digestRevision >= 1" true
     (digest |> member "digestRevision" |> to_int >= 1);
-  Alcotest.(check int) "digest canonicalCount" 1
-    (digest |> member "canonicalCount" |> to_int);
   Alcotest.(check int) "digest wikiCount" 1
     (digest |> member "wikiCount" |> to_int);
-  Alcotest.(check int) "digest artifactCount" 0
-    (digest |> member "artifactCount" |> to_int);
-  Alcotest.(check int) "digest resourceCount" 0
-    (digest |> member "resourceCount" |> to_int);
   let claims = wm |> member "claims" |> to_list in
   let c1 =
     List.find (fun c -> member "claimId" c |> to_string = f1) claims
@@ -169,15 +151,9 @@ let test_world_memory_query () =
   Alcotest.(check (list string)) "claim facets" [ "ops"; "runtime" ]
     (c1 |> member "facets" |> to_list |> List.map to_string);
   Alcotest.(check int) "claim revision" 1 (c1 |> member "revision" |> to_int);
-  let proposals =
-    c1 |> member "proposals" |> to_list
-    |> List.map (fun p ->
-         ( p |> member "keeperId" |> to_string
-         , p |> member "sourceFactIds" |> to_list |> List.map to_string ))
-  in
-  Alcotest.(check (list (pair string (list string))))
-    "proposals preserve keeperId and scrub Keeper-local sourceFactIds"
-    [ ("wm-fixture-keeper", []) ] proposals;
+  Alcotest.(check (list string)) "a claim names the Keeper who proposed it"
+    [ "wm-fixture-keeper" ]
+    (c1 |> member "supportingKeepers" |> to_list |> List.map to_string);
   let edges = wm |> member "edges" |> to_list in
   (match edges with
    | [ edge ] ->
@@ -1391,7 +1367,7 @@ let suites =
             test_a_refused_tool_quality_is_read_once
       ] )
   ; ( "worldMemory"
-    , [ test_case "renders indexCount, log union, digest counts, claim facets/revision/scrubbed proposals, and edge createdSeq"
+    , [ test_case "renders log union, digest counts, claim facets/revision/supporting Keepers, and edge createdSeq"
             `Quick test_world_memory_query
       ; test_case "an unreadable database is an error, not an empty memory"
             `Quick test_an_unreadable_world_memory_is_an_error

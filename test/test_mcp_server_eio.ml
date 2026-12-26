@@ -5198,7 +5198,11 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
   in
   let log_page () = world_resource_body admin "log" in
   let original_newest = newest_change () and original_page = log_page () in
-  let original_count = (view personal).index_count in
+  let resources () =
+    Option.fold (view personal).digest ~none:0
+      ~some:(fun (digest : Masc.World_memory_types.world_digest) -> digest.resource_count)
+  in
+  let original_count = resources () in
   let reconcile now inputs expected_counts owner_count =
     let upserted, pruned, _, _ =
       Store.sync_index_batch ~base_path ~now ~actor:"curator" ~unread:[existing] inputs
@@ -5206,8 +5210,7 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
     in
     Alcotest.(check (pair int int)) "index rows written and pruned"
       expected_counts (upserted, pruned);
-    Alcotest.(check int) "the owner sees the changed index" owner_count
-      (view personal).index_count;
+    Alcotest.(check int) "the owner sees the changed index" owner_count (resources ());
     Alcotest.(check int) "the fleet reader keeps its newest change" original_newest
       (newest_change ());
     Alcotest.(check bool) "the Admin's MCP change page stays the same"

@@ -13,23 +13,12 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { fakeWorldLog } from '../../test-support/world-log-graphql'
+import { isWorldMemoryGraphql, type WorldMemorySaid, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import { MemoryTab } from './memory-tab'
 
-vi.mock('pele/lazy', () => ({
-  renderAsync: vi.fn(async () => ({
-    svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>world</text></svg>',
-    type: 'flowchart',
-  })),
-}))
+describe('what the Memory tab says of the shared memory', () => {
+  let answer: () => unknown
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-}
-
-describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resetRelayEnvironmentForTest()
@@ -37,6 +26,10 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     resetRouterForTests('/knowledge/memory')
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    const log = fakeWorldLog()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => isWorldMemoryGraphql(input)
+      ? new Response(JSON.stringify(answer()), { headers: { 'Content-Type': 'application/json' } })
+      : log.answer(input, init)))
   })
 
   afterEach(() => {
@@ -47,253 +40,85 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     resetAuthStateForTests()
   })
 
-  it('loads Query.worldMemory with indexCount, digest counts, claim facets/revision/proposals, edge createdSeq, writers, and WorldMemoryLogAvailable', async () => {
-    const requested: string[] = []
-    const log = fakeWorldLog()
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
-      const url = new URL(String(input), window.location.origin)
-      requested.push(String(input))
-      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'MemoryTabWorldMemoryQuery') {
-        return jsonResponse({
-          data: {
-            worldMemory: {
-              state: 'AVAILABLE',
-              indexCount: 7,
-              digest: {
-                sha256: 'abcdef1234567890',
-                text: 'World digest summary.',
-                factCount: 2,
-                digestRevision: 15,
-                canonicalCount: 1,
-                wikiCount: 3,
-                artifactCount: 2,
-                resourceCount: 1,
-              },
-              claims: [
-                {
-                  claimId: 'wf-1',
-                  claim: 'GraphQL world memory claim',
-                  stage: 'CANONICAL',
-                  supportingKeepers: ['atlas', 'beta'],
-                  supportCount: 2,
-                  category: 'constraint',
-                  scope: 'workspace',
-                  facets: ['graphql', 'relay'],
-                  revision: 5,
-                  proposals: [
-                    { keeperId: 'atlas', sourceFactIds: ['kf-1'] },
-                    { keeperId: 'beta', sourceFactIds: ['kf-2', 'kf-3'] },
-                  ],
-                },
-                {
-                  claimId: 'wf-2',
-                  claim: 'Single-keeper consolidated claim',
-                  stage: 'CONSOLIDATED',
-                  supportingKeepers: ['atlas'],
-                  supportCount: 1,
-                  category: 'fact',
-                  scope: 'workspace',
-                  facets: ['ops'],
-                  revision: 2,
-                  proposals: [{ keeperId: 'atlas', sourceFactIds: ['kf-9'] }],
-                },
-              ],
-              edges: [
-                {
-                  fromFactId: 'wf-2',
-                  toFactId: 'wf-1',
-                  kind: 'REFINES',
-                  reason: 'Adds operational detail',
-                  createdSeq: 41,
-                },
-                // Self-loop should be ignored, matching REST decoder semantics
-                {
-                  fromFactId: 'wf-1',
-                  toFactId: 'wf-1',
-                  kind: 'REFINES',
-                  reason: 'ignored self loop',
-                  createdSeq: 42,
-                },
-              ],
-              conflicts: [
-                {
-                  fromFactId: 'wf-1',
-                  toFactId: 'wf-2',
-                  reason: 'Scope disagreement',
-                  members: [
-                    {
-                      claimId: 'wf-1',
-                      claim: 'GraphQL world memory claim',
-                      stage: 'CANONICAL',
-                      supportingKeepers: ['atlas', 'beta'],
-                      category: 'constraint',
-                    },
-                    {
-                      claimId: 'wf-2',
-                      claim: 'A competing claim',
-                      stage: 'WORKING',
-                      supportingKeepers: [],
-                      category: 'constraint',
-                    },
-                  ],
-                },
-              ],
-              writers: {
-                errorCount: 1,
-                warnCount: 2,
-                keepers: [
-                  {
-                    keeper: 'atlas',
-                    state: 'STOPPED',
-                    stopReason: 'log_diverged',
-                    availableActs: ['RESUME', 'ADOPT'],
-                    snapshotFile: { kind: 'PRESENT', sha: '1122334455667788', bytes: 4096 },
-                  },
-                  {
-                    keeper: 'beta',
-                    state: 'IDLE',
-                    stopReason: null,
-                    availableActs: [],
-                    snapshotFile: { kind: 'ABSENT', sha: null, bytes: null },
-                  },
-                ],
-              },
-              log: {
-                __typename: 'WorldMemoryLogAvailable',
-                lastCommittedSeq: 42,
-              },
-            },
-          },
-        })
-      }
-      if (log.asks(input, init)) return log.answer(input, init)
-      return jsonResponse({}, 404)
-    }))
-
+  async function open(said: WorldMemorySaid) {
+    answer = () => worldMemoryGraphqlBody(said)
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const diveBtn = await view.findByRole('button', { name: '관계와 상세' })
-    fireEvent.click(diveBtn)
+    fireEvent.click(await view.findByRole('button', { name: '관계와 상세' }))
+    const briefing = within(await view.findByRole('region', { name: '브리핑' }))
+    fireEvent.click(view.getByRole('tab', { name: /^Librarian Writers/ }))
+    return { view, briefing, writers: view.getByRole('region', { name: '사서 기록기 상태 및 복구' }) }
+  }
+  const total = (view: Awaited<ReturnType<typeof open>>['view'], name: string) =>
+    view.queryByText(name, { selector: '.ov-kpi-k' })?.nextElementSibling?.textContent?.trim()
 
-    await vi.waitFor(() => {
-      expect(view.container.textContent).toContain('GraphQL world memory claim')
+  it('gives the numbers and the state that the server gave', async () => {
+    const { view, briefing, writers } = await open({
+      digest: { text: 'Two decisions stand.', factCount: 2, digestRevision: 15 },
+      claims: [{ claimId: 'wf-1', claim: 'First' }, { claimId: 'wf-2', claim: 'Second' }],
+      edges: [{ fromFactId: 'wf-2', toFactId: 'wf-1', kind: 'REFINES' }],
+      writers: { errorCount: 1, warnCount: 2, keepers: [
+        { keeper: 'beta', state: 'IDLE', stopReason: null, availableActs: [], snapshotFile: { kind: 'ABSENT', sha: null, bytes: null } },
+      ] },
     })
+    expect(total(view, 'Claims')).toBe('2')
+    expect(view.getByRole('tab', { name: '관계도' })).toBeTruthy()
+    expect(total(view, '판 번호 · 관계 수')?.replace(/\s+/g, ' ')).toBe('r15 · 1')
+    expect(briefing.getByText('Two decisions stand.')).toBeTruthy()
+    expect(briefing.getByText('출처 2')).toBeTruthy()
+    for (const said of ['오류: 1', '경고: 2', 'beta', '읽기 실패: absent']) expect(writers.textContent).toContain(said)
+  })
 
-    // Verify GraphQL read happened (and zero REST /api/v1/memory/world calls)
-    expect(requested.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
-    expect(requested.some((u) => graphqlOperation(u) === 'MemoryTabWorldMemoryQuery')).toBe(true)
+  it('leaves out a relation of a memory with itself', async () => {
+    const { view } = await open({
+      claims: [{ claimId: 'wf-1', claim: 'First' }],
+      edges: [{ fromFactId: 'wf-1', toFactId: 'wf-1', kind: 'REFINES' }],
+    })
+    expect(total(view, '판 번호 · 관계 수')?.replace(/\s+/g, ' ')).toBe('없음 · 0')
+  })
 
-    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
-    const comparison = await view.findByRole('region', { name: '활성 충돌 비교' })
-    expect(comparison.querySelectorAll('article')).toHaveLength(2)
-    expect(comparison.textContent).toContain('A competing claim')
-    expect(comparison.textContent).not.toContain('해결됨')
+  it('counts nothing where there is no shared memory, no briefing and no Librarian', async () => {
+    const { view, briefing, writers } = await open({ state: 'MISSING' })
+    expect(total(view, 'Claims')).toBe('없음')
+    expect(total(view, '공개 기억 간 충돌')).toBe('—')
+    expect(total(view, '판 번호 · 관계 수')).toBeUndefined()
+    for (const uncounted of ['Claims', '충돌']) expect(view.getByRole('tab', { name: uncounted })).toBeTruthy()
+    expect(view.queryByRole('tab', { name: '관계도' })).toBeNull()
+    expect(briefing.queryByText(/출처/)).toBeNull()
+    expect(within(writers).getByText('이 서버에서 돌지 않음')).toBeTruthy()
+    expect(writers.textContent).not.toMatch(/오류|경고/)
+  })
 
-    // Verify cached bundle preserves all MVCC, provenance, edge, conflict, log, and writer details
-    const cached = resourceCache.observe<{
-      readonly world: {
-        readonly observedRev?: number
-        readonly activeConflicts: readonly { readonly competingClaims: readonly {
-          readonly claimId: string
-          readonly supportingKeepers: readonly string[]
-        }[] }[]
-        readonly worldMvcc: {
-          readonly digestRevision: number | null
-          readonly indexCount: number
-          readonly canonicalCount: number
-          readonly wikiCount: number
-          readonly artifactCount: number
-          readonly resourceCount: number
-        } | null
-        readonly claims: readonly {
-          readonly claimId: string
-          readonly facets: readonly string[]
-          readonly revision: number | null
-          readonly provenance?: unknown
-        }[]
-        readonly writers: readonly {
-          readonly keeper: string
-          readonly state: string
-          readonly stopReason: string | null
-          readonly availableActs: readonly string[]
-          readonly snapshotSha: string | null
-          readonly snapshotBytes: number | null
-          readonly snapshotFault: string | null
-        }[]
-      }
-      readonly edges: readonly { readonly fromFactId: string; readonly toFactId: string; readonly createdSeq: number | null }[]
-    }>('kn:memory:world').value
-    expect(cached.kind).toBe('value')
-    if (cached.kind !== 'value') return
-    expect(cached.data.world.observedRev).toBe(42)
-    expect(cached.data.world.activeConflicts[0]?.competingClaims).toMatchObject([
-      { claimId: 'wf-1', supportingKeepers: ['atlas', 'beta'] },
-      { claimId: 'wf-2', supportingKeepers: [] },
-    ])
-    expect(cached.data.world.worldMvcc).toMatchObject({
-      digestRevision: 15,
-      indexCount: 7,
-      canonicalCount: 1,
-      wikiCount: 3,
-      artifactCount: 2,
-      resourceCount: 1,
-    })
-    expect(cached.data.world.claims[0]).toMatchObject({
-      claimId: 'wf-1',
-      facets: ['graphql', 'relay'],
-      revision: 5,
-      provenance: {
-        kind: 'proposed_by_keepers',
-        proposals: [
-          { keeperId: 'atlas', sourceFactIds: ['kf-1'] },
-          { keeperId: 'beta', sourceFactIds: ['kf-2', 'kf-3'] },
-        ],
-      },
-    })
-    expect(cached.data.world.claims[1]).toMatchObject({
-      claimId: 'wf-2',
-      provenance: { kind: 'proposed_by', keeperId: 'atlas', sourceFactIds: ['kf-9'] },
-    })
-    expect(cached.data.edges).toEqual([
-      expect.objectContaining({ fromFactId: 'wf-2', toFactId: 'wf-1', createdSeq: 41 }),
-    ])
-    expect(cached.data.world.writers).toEqual([
-      {
-        keeper: 'atlas',
-        state: 'stopped',
-        stopReason: 'log_diverged',
-        availableActs: ['resume', 'adopt'],
-        snapshotSha: '1122334455667788',
-        snapshotBytes: 4096,
-        snapshotFault: null,
-      },
-      {
-        keeper: 'beta',
-        state: 'idle',
-        stopReason: null,
-        availableActs: [],
-        snapshotSha: null,
-        snapshotBytes: null,
-        snapshotFault: 'absent',
-      },
-    ])
+  it('tells a list without conflicts from one that is not there and from one that could not be read', async () => {
+    const { view } = await open({ state: 'MISSING' })
+    fireEvent.click(view.getByRole('tab', { name: '충돌' }))
+    const conflicts = view.getByRole('region', { name: '활성 충돌 비교' })
+    expect(conflicts.textContent).toContain('공유 기억 저장소가 없습니다.')
+    expect(conflicts.textContent).not.toContain('0건')
+
+    answer = () => worldMemoryGraphqlBody({})
+    rereadMountedViews()
+    await vi.waitFor(() => expect(conflicts.textContent).toContain('현재 충돌로 연결된 공개 기억이 없습니다.'))
+
+    answer = () => ({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
+    rereadMountedViews()
+    await vi.waitFor(() => expect(view.container.textContent).toContain('world memory db unavailable: locked'))
+    expect(conflicts.textContent).toContain('현재 충돌 목록을 확인할 수 없습니다.')
+    expect(conflicts.textContent).not.toContain('현재 충돌로 연결된 공개 기억이 없습니다.')
   })
 
   it.each([true, false])('reads Curator conflicts on demand after the first World read fails (history available=%s)', async historyAvailable => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const entry = { id: 'conflict-1', text: 'The opening times differ.' }
-    const readLedger = vi.fn(() => jsonResponse({
+    const readLedger = vi.fn(() => Response.json({
       data: { workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [entry] } },
     }))
     const log = fakeWorldLog()
     if (!historyAvailable) log.unavailable = 'history unavailable'
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
-      const operation = graphqlOperation(input, init)
-      if (operation === 'MemoryTabWorldMemoryQuery') {
-        return jsonResponse({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
+      if (isWorldMemoryGraphql(input)) {
+        return Response.json({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
       }
-      if (operation === 'CuratorConflictsQuery') return readLedger()
-      if (log.asks(input, init)) return log.answer(input, init)
-      return jsonResponse({}, 404)
+      return graphqlOperation(input, init) === 'CuratorConflictsQuery' ? readLedger() : log.answer(input, init)
     }))
 
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -312,85 +137,5 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     expect(card.textContent).toContain(entry.text)
     expect(panel.getByText('현재 충돌 목록을 확인할 수 없습니다.')).toBeTruthy()
     expect(panel.queryByText('현재 충돌로 연결된 공개 기억이 없습니다.')).toBeNull()
-  })
-
-  it('handles MISSING ledger state, WorldMemoryLogUnavailable, and GraphQL errors honestly', async () => {
-    let mode: 'missing' | 'log_unavailable' | 'graphql_error' = 'missing'
-    const log = fakeWorldLog()
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
-      const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'MemoryTabWorldMemoryQuery') {
-        if (mode === 'graphql_error') {
-          return jsonResponse({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
-        }
-        if (mode === 'log_unavailable') {
-          return jsonResponse({
-            data: {
-              worldMemory: {
-                state: 'AVAILABLE',
-                indexCount: 0,
-                digest: null,
-                claims: [],
-                edges: [],
-                conflicts: [],
-                writers: null,
-                log: { __typename: 'WorldMemoryLogUnavailable', error: 'log table locked' },
-              },
-            },
-          })
-        }
-        return jsonResponse({
-          data: {
-            worldMemory: {
-              state: 'MISSING',
-              indexCount: 0,
-              digest: null,
-              claims: [],
-              edges: [],
-              conflicts: [],
-              writers: null,
-              log: null,
-            },
-          },
-        })
-      }
-      if (log.asks(input, init)) return log.answer(input, init)
-      return jsonResponse({}, 404)
-    }))
-
-    const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => {
-      const obs = resourceCache.observe<{ readonly world: { readonly ledgerState: string; readonly worldMvcc: unknown; readonly writersMode: string } }>('kn:memory:world').value
-      expect(obs.kind).toBe('value')
-      if (obs.kind === 'value') {
-        expect(obs.data.world.ledgerState).toBe('missing')
-        expect(obs.data.world.worldMvcc).toBeNull()
-        expect(obs.data.world.writersMode).toBe('none_in_process')
-      }
-    })
-
-    fireEvent.click(await view.findByRole('button', { name: '관계와 상세' }))
-    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
-    const missing = await view.findByText('공유 기억 저장소가 없습니다.')
-    expect(missing.closest('[role="region"]')?.textContent).not.toContain('0건')
-
-    mode = 'log_unavailable'
-    rereadMountedViews()
-    await vi.waitFor(() => {
-      const obs = resourceCache.observe<{ readonly world: { readonly ledgerState: string; readonly observedRev?: number } }>('kn:memory:world').value
-      expect(obs.kind).toBe('value')
-      if (obs.kind === 'value') {
-        expect(obs.data.world.ledgerState).toBe('available')
-        expect(obs.data.world.observedRev).toBeUndefined()
-      }
-    })
-
-    await view.findByText('현재 충돌로 연결된 공개 기억이 없습니다.')
-    mode = 'graphql_error'
-    rereadMountedViews()
-    await vi.waitFor(() => {
-      expect(view.container.textContent).toContain('world memory db unavailable: locked')
-      expect(view.queryByText('현재 충돌로 연결된 공개 기억이 없습니다.')).toBeNull()
-    })
   })
 })

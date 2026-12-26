@@ -129,12 +129,20 @@ let test_unknown_keeper_setting_refused exe () = with_workspace (fun root ->
   let output = refuses "an unknown Keeper setting is refused" (run_helper exe root []) in
   reports output "turn.temperatur:")
 
-(* The file v0.89.0 shipped, byte for byte. An installation made from it starts
-   without an edit, and the check names every line that no longer does
-   anything. *)
-let test_seed_of_0_89_passes exe () = with_workspace (fun root ->
-  write_runtime_config root (read (Sys.getenv "MASC_TEST_RUNTIME_SEED_0_89"));
-  let output = passes "the v0.89.0 seed is accepted" (run_helper exe root []) in
+(* An unowned table blocks deployment. An obsolete key that still has a
+   warning does not. Check that distinction with a shipped file. *)
+let test_unowned_table_blocks_deployment exe () = with_workspace (fun root ->
+  let shipped = read (Sys.getenv "MASC_TEST_RUNTIME_SEED_0_89") in
+  write_runtime_config root shipped;
+  ignore (refuses "the file has a table with no reader" (run_helper exe root []));
+  let current =
+    match Toml_line_editor.remove_table shipped ~path:"fusion" with
+    | Table_removed text -> text
+    | Table_absent -> fail "the fixture needs an unowned table"
+    | Table_removal_refused why -> fail (Toml_line_editor.refusal_message why)
+  in
+  write_runtime_config root current;
+  let output = passes "the remaining keys only warn" (run_helper exe root []) in
   List.iter
     (fun key -> reports output (key ^ ": no longer used; the line can be deleted"))
     [ "bootstrap.listener_retry_interval_sec"
@@ -228,22 +236,6 @@ type = "file"
 path = "/nowhere/no-such-key"
 |});
   ignore (passes "an account nobody calls is no reason to refuse" (run_helper exe root [])))
-
-(* Boot goes on with such a seat and a save finds it on disk already, but every
-   run of its preset fails. *)
-let test_fusion_seat_on_no_order_refused exe () = with_workspace (fun root ->
-  write_runtime_config root
-    (seed ()
-     ^ {|
-[fusion.presets.stray]
-panel = ["main"]
-judge = "claude-code.claude-opus-5-6"
-panel_system_prompt = "Answer."
-judge_system_prompt = "Judge."
-|});
-  let output = refuses "a Fusion seat no order answers is refused" (run_helper exe root []) in
-  reports output
-    {|[fusion.presets.stray].judge: no order is called "claude-code.claude-opus-5-6"; the orders are main|})
 
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)
@@ -501,15 +493,13 @@ let () =
         (test_relative_base_path_reads_the_file exe);
       test_case "an unknown Keeper setting is refused" `Quick
         (test_unknown_keeper_setting_refused exe);
-      test_case "the v0.89.0 seed passes with warnings" `Quick
-        (test_seed_of_0_89_passes exe);
+      test_case "an unowned table blocks deployment, keys with warnings do not" `Quick
+        (test_unowned_table_blocks_deployment exe);
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
       test_case "an account boot goes past is refused" `Quick
         (test_passed_over_account_refused exe);
-      test_case "a Fusion seat on no order is refused" `Quick
-        (test_fusion_seat_on_no_order_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick
         (test_absent_is_seeded_by_boot exe);
       test_case "an unseeded absent runtime.toml needs an empty workspace" `Quick

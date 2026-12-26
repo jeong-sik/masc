@@ -57,7 +57,7 @@ function struckNote(note) {
 // methods the pinned alphaTab keeps private. What moves a string is kept in
 // parts, in semitones, that add up: its own bends and slides, the whammy bar,
 // beat vibrato.
-function performance(score, settings) {
+function performance(score, settings, captureTab) {
   const tracks = score.tracks.map(() => ({ controls: [], notes: [], runs: [] }))
   const conductor = [], strings = new Map()
   let shift = 0, end = 0, beatNow, noteNow
@@ -81,6 +81,7 @@ function performance(score, settings) {
       // alphaTab leaves out a slide from a note with a bend or a whammy bar.
       if (isSlideTarget(note)) moves.push({ tick: start, part: 'own', bend: slid })
       noteNow = { moves, start, slid, isBarFirst: !note.hasBend && beat.hasWhammyBar }
+      if (captureTab && note.string > 0) noteNow.position = { string: note.string, fret: note.fret }
       super._generateNote(note, beatStart, beatDuration, tempo, ...args)
       // alphaTab moves the bar along with the first note of a beat, but not where
       // that note has a bend, a trill or tremolo picking.
@@ -117,6 +118,7 @@ function performance(score, settings) {
       const on = at(start)
       // A tremolo or a trill strikes the target of a slide, at the target's key.
       tracks[track].notes.push({ channel, key: clamp(key, 127), velocity: clamp(velocity, 127), on,
+        ...(noteNow?.position && { position: noteNow.position }),
         off: Math.max(on + shortestNote, at(start + length)), moves: noteNow?.moves ?? [], slid: noteNow?.slid ?? 0 })
     },
     addControlChange(track, tick, channel, controller, value) {
@@ -216,11 +218,11 @@ function selected(tracks, count) {
 export const scoreMidi = (source, options) => playScore(source, options).midi
 
 // The score with its MIDI source document, and its bars in the order they play.
-export function playScore(source, { tracks, notation } = {}) {
+export function playScore(source, { tracks, notation, onTabAttack, preserveSilentTracks = false } = {}) {
   const { score, settings } = readScore(source)
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
-  const played = performance(score, settings)
+  const played = performance(score, settings, !!onTabAttack)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
     const notes = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []
@@ -240,13 +242,21 @@ export function playScore(source, { tracks, notation } = {}) {
   }
   const ports = []
   const routes = parts.map((part, index) => part.drums ? [{ port: 0, channel: drumChannel }] : takeChannels(ports, lanes[index].length))
-  // A part without notes still names its instrument, on a channel no other part needs.
+  // Reserve sounding lanes first. Playback can stay on one port, but a
+  // Studio import needs a channel event to retain each editable staff.
   for (const [index, own] of routes.entries()) {
-    if (own.length || !ports[0].free.length) continue
-    own.push({ port: 0, channel: ports[0].free.shift() })
+    if (own.length || !preserveSilentTracks && !ports[0].free.length) continue
+    own.push(...takeChannels(ports, 1))
     lanes[index].push([])
   }
   const lists = parts.map(({ controls }, index) => trackEvents({ controls, lanes: lanes[index], routes: routes[index] }))
+  // Distinct repetitions, grace notes and overlapping unisons only get
+  // their final times, ports and MIDI channels after playback expansion.
+  if (onTabAttack) for (const [track, groups] of lanes.entries()) for (const [index, notes] of groups.entries()) {
+    for (const { on, key, position } of notes) if (position) {
+      onTabAttack({ track, ...routes[track][index], tick: on, pitch: key }, position)
+    }
+  }
   lists[0] = [...played.conductor, ...lists[0]].sort((a, b) => a.tick - b.tick)
   const end = parts.flatMap(part => part.notes).reduce((end, note) => Math.max(end, note.off), played.end)
   const midi = midiSourceFromTracks(lists.map((events, index) => {

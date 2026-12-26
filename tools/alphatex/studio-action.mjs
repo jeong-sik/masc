@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { savedArrangementRevision, studioCommand } from './studio-command.mjs'
 import { neutralSound, newPartSound, trackSounds } from './studio-performance.mjs'
+import { staffFor, stringsFor } from './studio-sheet.mjs'
 import { musicTime } from './studio-tui-layout.mjs'
 import { instrumentName } from './studio-web/instruments.mjs'
 import { editOverlaps } from './studio-web/note-edits.mjs'
@@ -33,11 +34,11 @@ function page(items, offset, describe, size = pageSize) {
 }
 // The last of the events, which are in tick order, at or before a tick. A scan
 // before a write asks this for every change while other writers wait.
-function inForce(events, tick) {
+function inForce(events, tick, field = 'tick') {
   let left = 0, right = events.length
   while (left < right) {
     const mid = Math.floor((left + right) / 2)
-    if (events[mid].tick <= tick) left = mid + 1
+    if (events[mid][field] <= tick) left = mid + 1
     else right = mid
   }
   return events[left - 1]
@@ -84,8 +85,22 @@ function timingIn(doc, start, end, offset = 0) {
   for (const events of [doc.tempos, doc.meters]) {
     for (const { tick } of events) if (start < tick && tick < end) changes.add(tick)
   }
+  const sections = doc.sheet?.sections.filter(row => row.startTick < end && row.endTick > start) ?? []
+  for (const { startTick, endTick } of sections) {
+    if (startTick > start) changes.add(startTick)
+    if (endTick < end) changes.add(endTick)
+  }
+  // Only saved choices belong to the project. An empty span after a
+  // named section must stop the preceding harmony from carrying on.
+  function sectionAt(tick) {
+    const row = inForce(sections, tick, 'startTick')
+    if (!row || row.endTick <= tick) return null
+    const { tonic, scale, chord, label } = row
+    return { tonic, scale, chord, ...(label && { label: display(label) }) }
+  }
   return page([...changes].sort((a, b) => a - b), offset, tick => ({
     tick, ...timingAt(doc, tick), meter_start_tick: inForce(doc.meters, tick).tick,
+    ...(sections.length && { section: sectionAt(tick) }),
   }))
 }
 function rangeTiming(doc, action) {
@@ -102,9 +117,12 @@ function readNotes(doc, action) {
   const selected = track.notes.filter(note => note.tick < end && (note.tick >= start || note.tick + note.duration > start))
   const ordered = selected.toSorted((a, b) => a.tick - b.tick || a.pitch - b.pitch)
   // The bar and beat are for the musician's words, "the last beat of bar 5".
-  const notes = page(ordered, action.offset ?? 0, ({ tick, duration, pitch, velocity, channel }) => {
+  const strings = stringsFor(doc.sheet, track), instrument = staffFor(doc.sheet, track)?.instrument
+  const notes = page(ordered, action.offset ?? 0, ({ id, tick, duration, pitch, velocity, channel }) => {
     const { bar, beat } = at(tick)
-    return { bar, beat: Number(beat.toFixed(3)), tick, duration, pitch, velocity, channel: channel ?? track.channel }
+    const string = strings.get(id)
+    return { bar, beat: Number(beat.toFixed(3)), tick, duration, pitch, velocity, channel: channel ?? track.channel,
+      ...(string && { fingering: { string, capo: instrument.capo, fret: pitch - instrument.tuning[string - 1] - instrument.capo } }) }
   }, notePageSize)
   return { id: doc.id, revision: doc.revision, part_id: track.id, ppq: doc.ppq,
     ...(action.kind === 'arrangement_source' ? rangeTiming(doc, action) : { timing: timingIn(doc, start, end, action.timing_offset) }), notes }

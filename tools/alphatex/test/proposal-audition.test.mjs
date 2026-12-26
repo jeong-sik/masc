@@ -117,6 +117,22 @@ test('a note is heard as long as it is written, through the tempos of its place,
     [[0xc2, 33], [0xb2, 7, 100], [0xb2, 10, 20]])
 })
 
+test('the first key lasts until its own release if the previous release falls after it at entry', async () => {
+  const { auditionMidi } = await import('../studio-audition-midi.mjs')
+  const ch = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+  const bytes = await encodeMidiFile({ division: 480, tracks: [[
+    ch(0, 0x90, 60, 80), ch(1920, 0x90, 60, 96), ch(1920, 0x80, 60, 7),
+    ch(1920, 0x90, 65, 77), ch(1920, 0x80, 65, 9), ch(2160, 0x80, 60, 42),
+    ch(2280, 0x90, 67, 80), { tick: 2400, kind: 'meta', type: 0x2f, data: [] },
+  ]] })
+  const heard = midiSourcePattern(importMidiSource(await auditionMidi(bytes, { startTick: 1920, endTick: 2280 })))
+  assert.deepEqual(heard.notes.map(n => [n.pitch, n.velocity, n.start, n.duration]), [[65, 77, 0, 0], [60, 96, 0, 240]])
+  assert.deepEqual(heard.diagnostics, [])
+  assert.deepEqual(heard.events.filter(e => e.bytes?.[0] === 0x80).map(e => e.bytes[2]), [9, 42])
+  const rest = midiSourcePattern(importMidiSource(await auditionMidi(bytes, { startTick: 2400, endTick: 2880 })))
+  assert.deepEqual([rest.notes, rest.diagnostics], [[], []])
+})
+
 test('a released pedal-held key sounds at entry, yields to a retrigger and releases on pedal-up', async () => {
   const { auditionMidi } = await import('../studio-audition-midi.mjs')
   const ch = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })

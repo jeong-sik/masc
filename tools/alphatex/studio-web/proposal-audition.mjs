@@ -31,14 +31,22 @@ export function selectionSpan(song, anchorTick, focusTick, horizon) {
 // selection; null past the song's end or across a bar line between ticks.
 // For songs without Guitar Pro score bars.
 export function barsSelection(song, first, last, horizon) {
-  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first) return null
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first) return null
   try {
     const segments = meterSegments(song.meters)
-    for (let tick = 0, bar = 1, startTick = 0; tick < horizon; bar++) {
-      const { end } = barSpan(tick, segments, song.ppq)
-      if (bar === first) startTick = tick
-      if (bar === last) return { startTick, endTick: end, firstBar: first, lastBar: last }
-      tick = end
+    let bar = 1, startTick
+    for (const [i, segment] of segments.entries()) {
+      const until = Math.min(horizon, segments[i + 1]?.tick ?? horizon)
+      if (until <= segment.tick) break
+      const size = song.ppq * 4 * segment.numerator / segment.denominator
+      const count = Math.ceil((until - segment.tick) / size)
+      if (!Number.isSafeInteger(size) && (count > 1 || !segments[i + 1])) return null
+      if (bar <= first && first < bar + count) startTick = segment.tick + (first - bar) * size
+      if (last < bar + count) {
+        const { end } = barSpan(segment.tick + (last - bar) * size, segments, song.ppq)
+        return { startTick, endTick: end, firstBar: first, lastBar: last }
+      }
+      bar += count
     }
   } catch { return null }
   return null

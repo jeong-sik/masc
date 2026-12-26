@@ -1,3 +1,8 @@
+@import './score-surface.css';
+@import './score-tools.css';
+@import './composition.css';
+@import './score-coach.css';
+
 .wk-music > div:last-child { display:flex; flex:1 0 auto; min-height:0; min-width:0 }
 .music-studio {
   --track-width:clamp(166px,17vw,232px);
@@ -21,6 +26,7 @@
 .music-studio button.ms-primary {background:var(--button-primary-bg);border-color:var(--button-primary-bg);color:var(--button-primary-fg);font-weight:650}
 .music-studio button.ms-primary:hover:not(:disabled){background:var(--button-primary-bg-hover)}
 .ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
+.ms-appbar,.ms-transport {flex:none;flex-wrap:wrap}
 .ms-appbar {gap:7px;min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
 .ms-appbar h2 {font-size:15px;font-weight:650;white-space:nowrap}
 .ms-appbar h3 {font-size:14px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -44,7 +50,7 @@
 .ms-keeper-actions {justify-content:flex-end}
 .ms-keeper [role=status]:empty {display:none}
 .ms-library label,.ms-add label {display:grid;gap:4px}
-.ms-library form {display:flex;gap:4px}
+.ms-library form {display:flex;gap:4px;flex-wrap:wrap}
 .ms-library form input {width:9rem}
 .ms-files button {text-align:left;border-color:transparent;background:transparent}
 .ms-message:not(:empty){padding:8px 12px;color:var(--warn-fg);background:var(--warn-soft);border-bottom:1px solid var(--warn-border);font-size:13px}
@@ -61,7 +67,7 @@
 .ms-start-library {max-height:22rem;overflow:auto}
 .ms-start-library > div {color:var(--fg-3);font-size:13px;gap:3px}
 .ms-start-library button {border:0;text-align:left;background:transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ms-document {display:flex;flex:1;min-height:0;flex-direction:column}
+.ms-document {display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
 .ms-transport {min-height:49px;gap:12px;padding:6px 12px;background:var(--bg-2);border-bottom:1px solid var(--line-2)}
 .ms-controls,.ms-group,.ms-view-tabs {gap:1px}
 .ms-controls button {background:var(--bg-1);height:30px}
@@ -104,7 +110,10 @@
 .ms-arr-head,.ms-lane-head {left:var(--song-position,0%);top:0;bottom:0}
 .ms-arr-head::before {content:'';display:block;border-top:7px solid var(--fg-1);border-left:4px solid transparent;border-right:4px solid transparent;transform:translateX(-4px)}
 .ms-arr-loop {position:absolute;top:0;height:4px;background:var(--brass-1);pointer-events:none}
-.ms-edit-zone {flex:1 0 15rem;min-height:0;display:flex;flex-direction:column}
+/* Reserve the actual height of wrapped toolbars and note controls. Only
+   the score paper scrolls inside the editor, never across the next panel. */
+.ms-edit-zone,.ms-editor {flex:1 0 auto;min-height:0;display:flex;flex-direction:column}
+.ms-editor-bar,.ms-inspector {flex:none}
 .ms-editor-bar {flex-wrap:wrap;gap:4px 10px;min-height:39px;background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:4px 9px}
 .ms-editor-bar h3 {display:flex;align-items:center;gap:7px;font-size:13px;flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-editor-bar h3::before {content:'';width:3px;height:16px;background:var(--track);flex:none}
@@ -120,7 +129,6 @@
 .ms-tools :is(select,input) {padding-block:2px}
 .ms-tools label {font-size:11px}
 .ms-tools .ms-group button {padding-inline:7px}
-.ms-editor {display:flex;flex:1;flex-direction:column;min-height:0}
 .ms-roll {flex:1 0 16rem;min-height:0;position:relative;overflow:hidden}
 .ms-roll canvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none}
 .ms-entry-cursor {position:absolute;box-sizing:border-box;border:2px dashed var(--fg-1);pointer-events:none}
@@ -132,7 +140,7 @@
 .ms-inspector button {min-height:23px;font-size:11px}
 .ms-note-name {min-width:3rem;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
 .ms-inspector [data-el=insert] {margin-left:auto}
-.ms-score {flex:1 0 15rem;min-height:0;overflow:auto;background:var(--bg-1);position:relative}
+.ms-score {flex:1 0 15rem;contain:size;min-height:0;overflow:auto;background:var(--bg-1);position:relative}
 /* The score bridge reads these roles for staff lines and measure numbers. */
 .ms-score {--line-2:var(--fg-3);--accent-brass-bright:var(--brass-1)}
 .ms-score svg {display:block}
@@ -175,7 +183,6 @@
 .ms-cpr .ms-primary {justify-self:start}
 @media(max-width:780px){
   .music-studio {--track-width:145px}
-  .ms-appbar,.ms-transport {flex-wrap:wrap}
   .ms-transport {gap:5px}
   .ms-practice {margin-left:0}
   .ms-tools {gap:5px}
@@ -211,8 +218,7 @@
 }
 @media(max-height:740px){
   .ms-arr-rows {max-height:min(20dvh,120px)}
-  .ms-edit-zone {flex:1 1 12rem}
-  .ms-score,.ms-roll {flex:1 1 8rem}
+  .ms-score,.ms-roll {flex-basis:12rem}
   .ms-transport {min-height:39px}
   .ms-start {min-height:0}
 }
@@ -276,6 +282,7 @@
 .ms-proposal-body form label {display:grid;gap:3px}
 .ms-proposal-body output {padding-block:6px;color:var(--fg-1)}
 .ms-phrase-prompt {flex:1;min-width:min(100%,16rem)}
+.ms-phrase-prompt textarea {font:inherit;border:1px solid var(--line-2);border-radius:3px;background:var(--bg-1);padding:5px 8px;color:var(--fg-1);resize:vertical}
 .ms-proposal-list select {max-width:min(26rem,60vw)}
 .ms-proposal-body [data-k=detail]{margin-bottom:5px;overflow-wrap:anywhere}
 .ms-proposal-body [role=status]:empty{display:none}

@@ -2,19 +2,23 @@
 // what came from elsewhere, on the machine that runs the server.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { drawing, start } from './program.ts'
+import { startBrowser } from '../src/eyes/browser.ts'
+import { draw } from '../src/eyes/look.ts'
+import { browser, drawing, start } from './program.ts'
 
 const run = promisify(execFile), PLENTY = 1 << 28
 
 /** Every way out of a page that this test knows, all to addresses under `at`. */
 const ways = (at: string) => `
-<link rel="preconnect" href="${at}/1"><link rel="dns-prefetch" href="${at}/2"><link rel="prefetch" href="${at}/3"><link rel="preload" as="image" href="${at}/red.svg?4"><link rel="stylesheet" href="${at}/word.css"><link rel="icon" href="${at}/red.svg?5"><link rel="modulepreload" href="${at}/6"><link rel="manifest" href="${at}/7">
+<link rel="preconnect" href="${at}/1"><link rel="dns-prefetch" href="${at}/2"><link rel="prefetch" href="${at}/3"><link rel="preload" as="image" href="${at}/red.svg?4"><link rel="stylesheet" href="${at}/word.css"><link rel="icon" href="${at}/red.svg?5"><link rel="modulepreload" href="${at}/6"><link rel="manifest" href="${at}/7"><link rel="prerender" href="${at}/word.html">
 <style>@import url("${at}/word.css?8"); @font-face{font-family:z;src:url("${at}/9")} .z{font-family:z;background:url("${at}/red.svg?10");border-image:url("${at}/red.svg?11") 30;list-style-image:url("${at}/red.svg?12");cursor:url("${at}/red.svg?13"),auto;mask-image:url("${at}/red.svg?14")} .z::after{content:url("${at}/red.svg?15")} .y{background:image-set(url("${at}/red.svg?16") 1x)}</style>
 <img src="${at}/red.svg?17" width="300" height="300"><img srcset="${at}/red.svg?18 1x"><picture><source srcset="${at}/red.svg?19"><img></picture><input type="image" src="${at}/red.svg?20">
 <iframe src="${at}/word.html" width="300" height="300"></iframe><iframe srcdoc="<img src='${at}/red.svg?21'><meta http-equiv=refresh content='0;url=${at}/word.html'>"></iframe><object data="${at}/word.html" width="300" height="300"></object><embed src="${at}/word.html" width="300" height="300">
@@ -23,11 +27,28 @@ const ways = (at: string) => `
 <table background="${at}/red.svg?34" onclick="x" onload="new Image().src='${at}/35'"><tr><td class="z">글</td><td class="y">자</td></tr></table><form action="${at}/36"><button autofocus>x</button></form>
 <meta http-equiv="refresh" content="0;url=${at}/word.html"><base href="${at}/">`
 
+/** Counts who calls at a port, over TCP or UDP. */
 async function heard() {
   let calls = 0
   const ear = createServer(socket => { calls++; socket.on('error', () => undefined); socket.end('HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\n\r\n') })
   await new Promise<void>(resolve => { ear.listen(0, '127.0.0.1', resolve) })
-  return { port: (ear.address() as { port: number }).port, calls: () => calls, close: () => { ear.close() } }
+  const { port } = ear.address() as { port: number }, other = createSocket('udp4').on('message', () => { calls++ })
+  await new Promise<void>(resolve => { other.bind(port, '127.0.0.1', resolve) })
+  return { port, calls: () => calls, close: () => { ear.close(); other.close() } }
+}
+
+/** Colours the frame that it runs in, and calls at a port in the two ways that a page has. */
+const calling = (port: number) => `document.documentElement.style.background='#f00';new Image().src='http://127.0.0.1:${port}/';` +
+  `const c=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${port}'}]});c.createDataChannel('x');c.createOffer().then(o=>c.setLocalDescription(o));void 0`
+
+/** A page with this script in every kind of frame that can hold one. */
+function framed(script: string): string {
+  const page = `<p>글</p><script>${script}</script>`, picture = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="90"><script>${script}</script></svg>`
+  const addresses = [`data:text/html;charset=utf-8,${encodeURIComponent(page)}`, `data:image/svg+xml,${encodeURIComponent(picture)}`]
+  const from = [...addresses.map(a => `src="${a}"`), `srcdoc="${page}"`, `src="javascript:${script}"`]
+  const frames = ['', 'sandbox', 'sandbox="allow-scripts"', 'sandbox="allow-scripts allow-same-origin"'].flatMap(rules => from.map(what => `<iframe width="200" height="90" ${rules} ${what}></iframe>`))
+  const others = addresses.flatMap(a => [`<object width="200" height="90" data="${a}"></object>`, `<embed width="200" height="90" src="${a}">`])
+  return `<!doctype html><p>안녕</p>${[...frames, ...others].join('\n')}`
 }
 
 test('a page reaches no address and no file, and runs no script', { ...drawing, timeout: 300_000 }, async t => {
@@ -49,7 +70,18 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
   assert.equal(ear.calls(), 0)
 })
 
-test('the browser runs in its sandbox and gets nothing of what the server was given', { ...drawing, timeout: 300_000 }, async t => {
+test('no frame of a page runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
+  const ear = await heard(), eyes = await startBrowser(browser!), SOON = 2000
+  t.after(async () => { ear.close(); await eyes.close() })
+  const page = await draw(eyes, framed(calling(ear.port))), { palette } = await page.see({ width: 390, height: 844, fixed: false, dark: false })
+  // A call over UDP is not made at once.
+  await setTimeout(SOON)
+  await page.close()
+  assert.ok(!palette.some(p => p.hex === '#ff0000'), 'a script ran and coloured its frame')
+  assert.equal(ear.calls(), 0)
+})
+
+test('the browser runs in its sandbox and gets nothing of what the server was given',{ ...drawing, timeout: 300_000 }, async t => {
   const { hello, told, draft, pid } = await start(t, undefined, { ...process.env, GIVEN_TO_THE_SERVER: 'never-tell-4711' })
   await hello()
   await told({ ask: 'draw', draft: await draft('<p>안녕'), frames: ['390'], brief: '' })

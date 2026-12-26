@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../../lib/html'
 import { isDismissEscape, isSubmitEnter } from '../../../lib/keyboard'
-import { matchesSearchQuery } from '../lanes-keyboard'
+import { matchesSearchQuery } from '../../../lib/shortcut-search'
 import { ACTIVITY_WORD } from '../../../lib/keeper-activity'
 import { Face } from './look-parts'
 import type { Faces } from '../../../flow-views/open-stage'

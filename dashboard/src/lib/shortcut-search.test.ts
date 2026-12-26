@@ -2,7 +2,14 @@ import { html } from './html'
 import { act, render } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { focusShortcutSearchInput, useShortcutSearchInput, useShortcutSearchTarget } from './shortcut-search'
+import { focusShortcutSearchInput, matchesSearchQuery, useShortcutSearchInput, useShortcutSearchTarget } from './shortcut-search'
+
+it('filters by the supplied fields and treats an empty search as unfiltered', () => {
+  expect(matchesSearchQuery('  Press ', ['ada', undefined, 'night-press'])).toBe(true)
+  expect(matchesSearchQuery('   ', [null])).toBe(true)
+  expect(matchesSearchQuery('null', [null, undefined])).toBe(false)
+  expect(matchesSearchQuery('adapress', ['ada', 'press'])).toBe(false)
+})
 
 function SearchFixture(props: {
   readonly children?: unknown

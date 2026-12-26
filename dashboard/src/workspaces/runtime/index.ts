@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { AddonRoute } from '../lanes/addon-route'
+import { AddonRoute } from './addon-route'
 import { JobRunsTab } from './job-runs-tab'
 import { QuotasTab } from './quotas-tab'
 import { ToolsTab } from './tools-tab'

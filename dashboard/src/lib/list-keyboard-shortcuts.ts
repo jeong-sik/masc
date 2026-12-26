@@ -82,3 +82,14 @@ export function nextNavIndex(currentIndex: number, count: number, delta: -1 | 1)
   if (currentIndex < 0) return delta === 1 ? 0 : count - 1
   return Math.max(0, Math.min(count - 1, currentIndex + delta))
 }
+
+/** Move through results with physical J/K, or open one on the first Enter. */
+export function listStepOrOpen(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  const action = listNavDelta(event, {
+    arrows: 'never',
+    homeEnd: 'never',
+    acceptLowercaseJK: false,
+    ignoreEnterRepeat: true,
+  })
+  return action === 'home' || action === 'end' ? null : action
+}

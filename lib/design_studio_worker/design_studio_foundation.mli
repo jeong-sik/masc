@@ -59,6 +59,15 @@ val order : t option -> (string list, flaw) result
 (** The names that have a value, each after those that it needs. A draft whose
     foundation has a flaw is kept and cannot be drawn. *)
 
+(** A line to send for one that is at fault. *)
+type mending =
+  | Write of string  (** ["paper = "], of which only its author knows the rest. *)
+  | Drop of string
+
+val mending : t -> flaw -> mending list
+(** What puts this foundation in order, once the lines are written to their end.
+    A flaw that lies behind this one can show then. *)
+
 (** {1 Another foundation out of this one} *)
 
 type change = (string, sort, said) Laws.change

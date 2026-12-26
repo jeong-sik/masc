@@ -36,21 +36,23 @@ let of_a_flaw = function
   | Lacks { who; what } -> Printf.sprintf "%s needs %s, and no line of its foundation decides that" who what, []
   | Runs_in_a_circle names -> "these names need each other in a circle: " ^ String.concat ", " names, []
 
-let any_line = "name = value"
+let to_amend address lines =
+  Reply.call Tools.edit_name [ "draft", `String address; "foundation", `String (String.concat "\n" lines) ]
 
-(* A line that says no name is known by all that it says. *)
-let line_to_send = function
-  | Foundation.Cannot_be_read lines ->
-    let says_no_name (line : Foundation.line) = String.equal line.key line.text.written in
-    (match List.find_opt says_no_name lines with
-     | Some line -> "drop " ^ line.key
-     | None -> any_line)
-  | One_in_css { first = _; later } -> "drop " ^ later
-  | Decided_twice _ | Lacks _ | Runs_in_a_circle _ -> any_line
-
-let mend address line =
-  "Send only the lines that change: "
-  ^ Reply.call Tools.edit_name [ "draft", `String address; "foundation", `String line ]
+(* The call can be sent as it stands, or says where something has to be written. *)
+let mend address mending =
+  let line = function
+    | Foundation.Write begun -> begun ^ "…"
+    | Drop key -> "drop " ^ key in
+  let is_to_write = function
+    | Foundation.Write (_ : string) -> true
+    | Drop (_ : string) -> false in
+  let call = to_amend address (List.map line mending) in
+  match mending with
+  | [] -> []
+  | _ :: _ when List.exists is_to_write mending -> [ "Fill in each … and send " ^ call ]
+  | [ _ ] -> [ call ^ " leaves it out" ]
+  | _ :: _ :: _ -> [ call ^ " leaves them out" ]
 
 (* The same page comes out the same, so that nobody is sent to draw it again. *)
 let what_to_do address trouble =
@@ -58,7 +60,7 @@ let what_to_do address trouble =
   match Kit.remedy trouble with
   | Another_text no ->
     (match no.why with
-     | Protocol.Unsettled -> [ mend address any_line ]
+     | Protocol.Unsettled -> [ "Send only the lines that change: " ^ to_amend address [ "name = value" ] ]
      | Bad_question | Unreadable | Not_applied | No_browser | Browser_ended | Too_heavy | No_place | Bytes_differ
      | Fault -> [])
   | Another_try -> [ look ^ " tries again" ]
@@ -66,9 +68,9 @@ let what_to_do address trouble =
 
 let not_drawn address = function
   | Drawings.Records why -> why, [ Reply.for_the_operator ]
-  | Flawed flaw ->
+  | Flawed { flaw; mending } ->
     let why, lines = of_a_flaw flaw in
-    why, lines @ [ mend address (line_to_send flaw) ]
+    why, lines @ mend address mending
   | Unanswered trouble -> Engine.words_of trouble, what_to_do address trouble
   | Goes_on ->
     "its drawing is still being made",

@@ -54,7 +54,7 @@ let of_the_engine = function
 
 let why_not = function
   | Drawings.Records _ -> "저장된 글을 읽지 못했습니다."
-  | Flawed flaw -> of_a_flaw flaw
+  | Flawed { flaw; mending = _ } -> of_a_flaw flaw
   | Unanswered trouble -> of_the_engine trouble
   | Goes_on -> "아직 그리고 있습니다."
 

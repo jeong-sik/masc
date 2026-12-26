@@ -75,13 +75,13 @@ let take (kit : Kit.t) shot ~scale =
   | (None | Some _), _ -> drawn_anew kit shot ~scale
 
 (* A line for each of them, since several can be missing. *)
-let missed called trouble =
+let missed called trouble ~says_how =
   let is_not_drawn way =
     let why, (_ : string list) = Account.not_drawn called trouble in
     String.concat " " (Reply.clipped (Printf.sprintf "%s is not drawn: %s." called why) :: way) in
   match trouble with
   | Drawings.Goes_on -> called ^ " is still being drawn. The same call shows it later."
-  | Flawed _ -> is_not_drawn []
+  | Flawed _ -> is_not_drawn says_how
   | Records _ -> is_not_drawn [ Reply.for_the_operator ]
   | Unanswered trouble ->
     is_not_drawn (match Kit.remedy trouble with
@@ -92,9 +92,10 @@ let missed called trouble =
 let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
   let* shots = Masc_result_list.map (shot kit ~keeper ~frame ~at) subjects in
   let taken, lost = List.partition_map (fun shot ->
+      let says_how = [ Tools.to_read (Kit.address shot.draft) ~what:Tools.Report ^ " says how to mend that." ] in
       match take kit shot ~scale with
       | Ok taken -> Either.Left (called shot, taken)
-      | Error trouble -> Right (missed (called shot) trouble)) shots in
+      | Error trouble -> Right (missed (called shot) trouble ~says_how)) shots in
   let says = List.concat_map (fun (_, { picture; _ }) -> picture.says) taken @ lost in
   let show ?(more = []) name =
     let+ webp = Result.map_error (fun why -> Reply.Down (Printf.sprintf "The picture %s." why))
@@ -108,4 +109,4 @@ let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
     let cells = List.map (fun (called, { picture; _ }) -> called, picture) taken in
     (match asked kit (Protocol.beside cells) with
      | Ok picture -> show picture.bytes
-     | Error trouble -> Ok (Reply.lines (missed "The picture of all of them" trouble :: lost)))
+     | Error trouble -> Ok (Reply.lines (missed "The picture of all of them" trouble ~says_how:[] :: lost)))

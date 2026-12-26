@@ -46,7 +46,7 @@ let said = function
   | Error Drawings.Goes_on -> "it goes on"
   | Error (Unanswered trouble) -> Engine.words_of trouble
   | Error (Records why) -> why
-  | Error (Flawed (_ : Foundation.flaw)) -> "a flaw"
+  | Error (Flawed { flaw = _; mending = _ }) -> "a flaw"
 
 let make ?(fetch = false) ?(until = for_ever) run asked = said (Drawings.make run.drawings asked ~fetch ~until:(lazy until))
 

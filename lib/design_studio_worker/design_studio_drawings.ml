@@ -25,7 +25,7 @@ let create ~sw store ~kept ~drawn engine ~now =
 
 type trouble =
   | Records of string
-  | Flawed of Foundation.flaw
+  | Flawed of { flaw : Foundation.flaw; mending : Foundation.mending list }
   | Unanswered of Engine.trouble
   | Goes_on
 
@@ -37,7 +37,10 @@ let file studio name = Bytes.get studio.drawn name
 
 let to_draw studio (draft : Drafts.t) =
   let* words = Result.map_error (fun why -> Records why) (Words.get studio.kept draft.words) in
-  let+ order = Result.map_error (fun flaw -> Flawed flaw) (Foundation.order words.foundation) in
+  let flawed flaw =
+    let mending = Option.fold words.foundation ~none:[] ~some:(fun foundation -> Foundation.mending foundation flaw) in
+    Flawed { flaw; mending } in
+  let+ order = Result.map_error flawed (Foundation.order words.foundation) in
   { Protocol.words; order }
 
 (* A drawing is found again by all that was said to the engine. *)

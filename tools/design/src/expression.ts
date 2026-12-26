@@ -170,9 +170,13 @@ class Reader {
   }
 }
 
+// Every bracket and every minus is read by a call within a call, and thousands of those have no room.
+const MOST_TOKENS = 1000
+
 /** Reads one whole value. */
 export const readValue = (text: string): Expression => {
-  const reader = new Reader(tokens(text))
+  const words = tokens(text), reader = new Reader(words)
+  if (words.length > MOST_TOKENS) return refuse(`a value is made of ${MOST_TOKENS} numbers, words and marks at most`)
   if (reader.done) return refuse('there is no value')
   const value = reader.range()
   return reader.done ? value : refuse('something is left over after the value')

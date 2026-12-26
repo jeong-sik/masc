@@ -7,8 +7,7 @@
     [before_write_authorization_key], [before_edit_snapshot_key] and
     [before_result_manifest_key] carry a hook that runs before a write is
     authorized, before an edit snapshot is stored, and before the artifact
-    manifest of a successful write is attached.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    manifest of a successful write is attached. *)
 open Keeper_tool_filesystem_runtime_write_types
 
 type created_directory_dispatch_fault =

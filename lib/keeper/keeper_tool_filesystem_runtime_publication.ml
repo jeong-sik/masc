@@ -121,27 +121,14 @@ let finish_recovery_guarded_write
   | Fs_compat.Publication_recovery.Lane_release_failed
       { value; release_failure } ->
     let observation = observe_result value in
-    let publication_result =
-      match finish value with
-      | Ok _ -> observation.publication_result
-      | Error message ->
-        Log.Keeper.error
-          ~keeper_name
-          "WRITE_AUDIT: publication callback result projection failed before lane release evidence path=%s error=%s"
-          target
-          message;
-        `Assoc
-          [ "outcome", `String "projection_failure"
-          ; "callback_result", observation.publication_result
-          ]
-    in
-    Ok
-      (publication_recovery_cleanup_failed_attempt
-         ~keeper_name
-         ~target
-         ~execution:observation.execution
-         ~publication_result
-         release_failure)
+    (* The answer is about the lane. What the write did still goes to the log. *)
+    let (_ : file_write_attempt) = finish value in
+    publication_recovery_cleanup_failed_attempt
+      ~keeper_name
+      ~target
+      ~execution:observation.execution
+      ~publication_result:observation.publication_result
+      release_failure
 ;;
 
 type publication_effect_observation =

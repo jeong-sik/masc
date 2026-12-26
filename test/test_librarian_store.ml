@@ -1661,7 +1661,10 @@ let with_balance_store run =
   start_turn_log place;
   let read ?(now = 400.) range =
     let module Route = Server_dashboard_http_memory_v2 in
-    match Route.diff_json ~now ~config ~scope:(Scope_keeper keeper_id) ~range () with
+    match
+      Route.diff_json ~now ~reads_keeper:(Fun.const true) ~config
+        ~scope:(Scope_keeper keeper_id) ~range ()
+    with
     | Error (_, json) -> fail (Yojson.Safe.to_string json)
     | Ok json -> Yojson.Safe.Util.member "data" json
   in

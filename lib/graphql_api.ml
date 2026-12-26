@@ -1177,23 +1177,18 @@ let execution =
             Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"workspaceMemoryLedger"
           with
           | Error msg -> Error msg
-          | Ok live -> (
+          | Ok live ->
               let base_path = live.Graphql_request_context.workspace_config.base_path in
               let now = Time_compat.now () in
               let state = Atomic.get Graphql_workspace_memory.workspace_memory_ledger_cache in
-              match StringMap.find_opt base_path state.Graphql_workspace_memory.wmc_entries with
-              | Some entry when Graphql_workspace_memory.is_workspace_memory_entry_live ~now entry ->
-                  Graphql_request_context.record_backing_stamp live
-                    (Graphql_request_context.Stamp_workspace_memory_ledger
-                       {
-                         base_path;
-                         gen = state.Graphql_workspace_memory.wmc_gen;
-                         entry_id = entry.Graphql_workspace_memory.wm_entry_id;
-                       });
-                  Ok entry.Graphql_workspace_memory.wm_value
-              | Some _ | None -> (
-                  (* Reads the ledger file and every Keeper memory store. *)
-                  let loaded =
+              (* The cache keeps the ledger as it is for everybody, and each
+                 answer is cut for the caller it goes to. *)
+              let whole =
+                match StringMap.find_opt base_path state.Graphql_workspace_memory.wmc_entries with
+                | Some entry when Graphql_workspace_memory.is_workspace_memory_entry_live ~now entry ->
+                    Ok entry.Graphql_workspace_memory.wm_value
+                | Some _ | None ->
+                    (* Reads the ledger file and every Keeper memory store. *)
                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                       (fun () ->
                         let start_gen =
@@ -1235,11 +1230,10 @@ let execution =
                                   } ->
                                   false
                             in
-                            let stamp =
-                              if should_cache then (
-                                let entry_id = Graphql_request_context.next_backing_entry_id () in
-                                let sweep_now = Time_compat.now () in
-                                let committed =
+                            if should_cache then (
+                              let entry_id = Graphql_request_context.next_backing_entry_id () in
+                              let sweep_now = Time_compat.now () in
+                              let (_ : bool) =
                                   Graphql_workspace_memory.atomic_update_workspace_memory_cache_committed
                                     Graphql_workspace_memory.workspace_memory_ledger_cache (fun cur ->
                                       if cur.Graphql_workspace_memory.wmc_gen <> start_gen then None
@@ -1269,26 +1263,15 @@ let execution =
                                                     }
                                                     cur.Graphql_workspace_memory.wmc_entries;
                                               })
-                                in
-                                if committed then
-                                  Some
-                                    (Graphql_request_context.Stamp_workspace_memory_ledger
-                                       { base_path; gen = start_gen; entry_id })
-                                else None)
-                              else None
-                            in
-                            Ok (view, stamp))
-                  in
-                  match loaded with
-                  | Error err ->
-                      Graphql_request_context.taint_response_cache live;
-                      Error (Gql_field_error.Failed err)
-                  | Ok (view, Some stamp) ->
-                      Graphql_request_context.record_backing_stamp live stamp;
-                      Ok view
-                  | Ok (view, None) ->
-                      Graphql_request_context.taint_response_cache live;
-                      Ok view)))
+                              in
+                              ());
+                            Ok view)
+              in
+              whole
+              |> Result.map
+                   (Workspace_memory_ledger_view.for_reader
+                      ~reads_keeper:live.Graphql_request_context.sources.reads_keeper)
+              |> Result.map_error Gql_field_error.failed)
     ; keeper_tool_approvals_query_field
     ; Schema.io_field "keeperLateApprovalAttempts"
         ~typ:(Schema.non_null Graphql_tool_approvals.keeper_late_approval_result_typ)
@@ -1824,7 +1807,8 @@ module ValidatedDocCacheMap = Map.Make (Validated_doc_cache_key)
 
 (* Static AST eligibility check for the generation-stamped response cache.
    Only read-only Query operations whose reachable root fields are strictly in
-   the verified pure [CanReadState]-only backing-cache set qualify. For
+   the verified pure [CanReadState]-only backing-cache set qualify. A field of
+   that set gives every caller who may read it the same answer. For
    [planning], any selection on [Goal] is additionally restricted to pure
    snapshot fields (excluding live-lookup fields like [criterionReview],
    [verification], [measurement], [tasks], [activity], [verificationRuns]). *)
@@ -1842,7 +1826,7 @@ let prepare_operation ~cacheable doc op =
   let cacheable_field (f : Graphql_parser.field) =
     cacheable &&
     match f.name with
-    | "workspaceMemoryLedger" | "workspaceMemoryContext" | "harnessHealth" ->
+    | "workspaceMemoryContext" | "harnessHealth" ->
         is_can_read_state_query_field f.name
     | "planning" ->
         is_can_read_state_query_field f.name

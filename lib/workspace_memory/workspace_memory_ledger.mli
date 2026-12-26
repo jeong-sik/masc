@@ -28,6 +28,9 @@ val fact_ref_of_json : Yojson.Safe.t -> (fact_ref, string) result
 (** Reads back what {!fact_ref_to_json} wrote, such as the fact an entry of the
     curator's log names. Unknown, missing and repeated fields are rejected. *)
 
+val fact_keeper_id : fact_ref -> string
+(** The Keeper whose memory holds the fact. *)
+
 val compare_fact_ref : fact_ref -> fact_ref -> int
 (** Total order: Keeper, then store (ordinary before source-bound), then path,
     then claim hash. Two refs compare equal only when they are the same fact,
@@ -66,6 +69,12 @@ val conflict_description : t -> string -> string option
 val disposition : t -> fact_ref -> disposition option
 (** What the ledger decided about one fact, without listing every
     disposition. *)
+
+val for_reader : reads_keeper:(string -> bool) -> t -> t
+(** What of the ledger a reader is shown. A fact goes when its Keeper is one
+    the reader may not read, and a claim or a conflict goes when one of its
+    members does, with its other members. [reads_keeper] gets the [keeper_id]
+    of a fact. *)
 
 val to_json : t -> Yojson.Safe.t
 
@@ -109,7 +118,6 @@ type observation =
       ; claim_count : int
       ; conflict_count : int
       ; classified_count : int
-      ; excluded_count : int
       ; briefing : string option
             (** The text of the World Memory digest. [None] before the World
                 store has rendered one, and from the Curator ledger, which

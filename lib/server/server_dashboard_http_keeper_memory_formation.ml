@@ -522,14 +522,29 @@ let world_history_event_json ~can_read_source ~captured_claim (event : World_sto
 ;;
 
 let read_world_history ~config ~turn_ref ~index ~can_read_source (fact : World_store.captured_fact_version) =
+  let base_path = config.Workspace.base_path in
   let* histories =
-    World_store.read_fact_histories_for_reply ~base_path:config.Workspace.base_path [ fact ]
+    World_store.read_fact_histories_for_reply ~base_path [ fact ]
     |> Result.map_error (fun _ -> Unavailable)
+  in
+  (* The captured words stand in this Keeper's own record. Other words can be
+     those of a Keeper that proposed the fact later, so a version with other
+     words goes to a reader of every Keeper the fact came from. *)
+  let* readable =
+    World_store.read_fact_with_edges ~include_inactive:true
+      ~reads_fact:(World_memory_types.fact_readable ~reads_keeper:can_read_source)
+      ~base_path ~fact_id:fact.fact_id ()
+    |> Result.map_error (fun _ -> Unavailable)
+  in
+  let shown (event : World_store.fact_history_event) =
+    Option.is_some readable || String.equal event.claim fact.claim
   in
   let* status, events =
     match histories with
     | [ Some history ] ->
-      Ok ((if history.complete then "complete" else "partial"), history.events)
+      let events = List.filter shown history.events in
+      let whole = history.complete && List.compare_lengths events history.events = 0 in
+      Ok ((if whole then "complete" else "partial"), events)
     | [ None ] -> Ok ("unavailable", [])
     | [] | _ :: _ :: _ -> Error Unavailable
   in

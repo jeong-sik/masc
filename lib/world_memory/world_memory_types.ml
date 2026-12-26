@@ -292,6 +292,11 @@ let is_private_scope scope = Option.is_some (private_scope_owner scope)
 
 let is_world_fact_id id = String.starts_with ~prefix:"wf-" id
 
+let fact_readable ~reads_keeper (fact : world_fact) =
+  List.for_all reads_keeper (keepers_of_provenance fact.provenance)
+  && Option.for_all reads_keeper (private_scope_owner fact.scope)
+;;
+
 let scrub_provenance ~reads_keeper provenance =
   let scrub (p : proposal) =
     if reads_keeper p.keeper_id then p else { p with source_fact_ids = [] }
@@ -456,6 +461,50 @@ type index_entry =
   ; sha256 : string option
   ; updated_seq : int
   }
+
+let strip_query_and_fragment raw =
+  let cut sep s =
+    match String.index_opt s sep with
+    | Some idx -> String.sub s 0 idx
+    | None -> s
+  in
+  raw |> cut '?' |> cut '#'
+;;
+
+let index_entry_readable ~reads_keeper ~readable_fact_id (entry : index_entry) =
+  let uri = String.trim entry.uri in
+  let lower = String.lowercase_ascii uri in
+  let keeper_prefix = "masc://keepers/" in
+  let fact_prefix = "masc://world-memory/facts/" in
+  let first_segment prefix =
+    let prefix_len = String.length prefix in
+    let rest = String.sub uri prefix_len (String.length uri - prefix_len) in
+    match String.split_on_char '/' rest with
+    | raw :: _ ->
+      let cleaned = strip_query_and_fragment raw |> Uri.pct_decode in
+      if String.equal cleaned "" then None else Some cleaned
+    | [] -> None
+  in
+  let uri_readable =
+    if String.starts_with ~prefix:keeper_prefix lower then
+      match first_segment keeper_prefix with
+      | Some keeper -> reads_keeper keeper
+      | None -> false
+    else if String.starts_with ~prefix:fact_prefix lower then
+      match first_segment fact_prefix with
+      | Some fact_id -> readable_fact_id fact_id
+      | None -> false
+    else true
+  in
+  let scope_readable value =
+    match scope_of_stored value with
+    | Ok (Private owner) -> reads_keeper owner
+    | Ok (Shared _) | Error _ -> true
+  in
+  uri_readable
+  && scope_readable entry.entry_id
+  && List.for_all scope_readable entry.facets
+;;
 
 let index_entry_to_json (e : index_entry) =
   `Assoc

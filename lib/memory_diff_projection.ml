@@ -141,12 +141,15 @@ module World_balance = struct
   module Public = Memory_balance_laws.World
   module Window = Memory_balance_laws.Window
   module Facts = Map.Make (String)
+  module Ids = Set.Make (String)
 
   open Option.Syntax
   let require valid = if valid then Some () else None
 
-  let visibility (version : T.fact_version) : Public.visibility =
-    if T.is_private_scope version.version_scope then Private
+  (* A fact this reader may not read is [Private] in every version, as a fact in
+     a private scope is for everybody. *)
+  let visibility ~hidden id (version : T.fact_version) : Public.visibility =
+    if Ids.mem id hidden || T.is_private_scope version.version_scope then Private
     else if T.is_active_lifecycle version.version_lifecycle then Active
     else Retired
   ;;
@@ -225,7 +228,7 @@ module World_balance = struct
     ; version : T.fact_version
     }
 
-  let previous_version facts (event : T.change_event) previous current =
+  let previous_version ~hidden facts (event : T.change_event) previous current =
     let id = event.target_id in
     let* expected = Facts.find_opt id facts in
     let* () =
@@ -249,16 +252,18 @@ module World_balance = struct
            && version.version_revision > 0
            && version.version_revision = current.version_revision - 1)
       in
-      Some (Facts.add id { expected with latest = None; version } facts, visibility version)
+      Some
+        ( Facts.add id { expected with latest = None; version } facts
+        , visibility ~hidden id version )
   ;;
 
-  let step facts ((event : T.change_event), kind) =
+  let step ~hidden facts ((event : T.change_event), kind) =
     let op = operation kind in
     let* facts, amount =
       match event.kind, event.evidence with
       | (Fact_upserted | Fact_lifecycle_changed), Some (Fact_written { previous; current }) ->
-        let* facts, old = previous_version facts event previous current in
-        Some (facts, Public.contribution op old (visibility current))
+        let* facts, old = previous_version ~hidden facts event previous current in
+        Some (facts, Public.contribution op old (visibility ~hidden event.target_id current))
       | (Edge_added | Index_upserted | Digest_committed), _ ->
         let op = if op = Hidden then Public.Auxiliary else op in
         Some (facts, Public.contribution op Absent Absent)
@@ -275,21 +280,29 @@ module World_balance = struct
     Some (facts, row)
   ;;
 
-  let transitions facts rows =
+  let transitions ~hidden facts rows =
     let rec loop facts acc = function
       | [] -> Some (facts, List.rev acc)
       | pair :: rest ->
-        let* facts, delta = step facts pair in
+        let* facts, delta = step ~hidden facts pair in
         loop facts (delta :: acc) rest
     in
     loop facts [] rows
   ;;
 
-  let counts ~(snapshot : Store.consistent_snapshot) ~verified ~head ~range changes =
+  let counts ~reads_fact ~(snapshot : Store.consistent_snapshot) ~verified ~head ~range changes =
+    let hidden =
+      List.fold_left
+        (fun ids (fact : T.world_fact) ->
+           if reads_fact fact then ids else Ids.add fact.fact_id ids)
+        Ids.empty
+        snapshot.facts
+    in
     let current =
       List.fold_left
         (fun n (fact : T.world_fact) ->
-           if T.is_active_lifecycle fact.lifecycle && not (T.is_private_scope fact.scope)
+           if T.is_active_lifecycle fact.lifecycle
+              && not (T.is_private_scope fact.scope || Ids.mem fact.fact_id hidden)
            then n + 1
            else n)
         0
@@ -318,8 +331,8 @@ module World_balance = struct
           Some (Facts.add fact.fact_id entry facts))
       in
       let* captured = List.fold_left capture (Some Facts.empty) snapshot.facts in
-      let* at_end, newer = transitions captured future in
-      let* opening, inside = transitions at_end selected in
+      let* at_end, newer = transitions ~hidden captured future in
+      let* opening, inside = transitions ~hidden at_end selected in
       let anchored =
         Facts.for_all (fun _ f -> f.created < first && Option.is_none f.latest) opening
       in
@@ -1579,9 +1592,10 @@ let read_keeper_diff ~now ~config ~keeper_id ~range =
             }))
 ;;
 
-let read_world_diff_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
+let read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range =
   let module Store = World_memory_store in
-  match Store.read_balance_snapshot ~base_path with
+  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
+  match Store.read_balance_snapshot ~reads_fact ~base_path with
   | Error err -> Error ("world memory history unavailable: " ^ Store.error_to_string err)
   | Ok { inventory = snapshot; changes; observed_rev = max_seq; verified } ->
     let retained_from_seq =
@@ -1612,7 +1626,7 @@ let read_world_diff_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq)
     in
     let active_public_count, end_total =
-      world_balance_counts ~snapshot ~verified ~head:max_seq ~range:filter changes
+      world_balance_counts ~reads_fact ~snapshot ~verified ~head:max_seq ~range:filter changes
     in
     let undated = ref 0 in
     let added : world_change_entry list ref = ref [] in
@@ -1760,19 +1774,20 @@ let read_world_diff_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
          })
 ;;
 
-let read_world_diff ~now ~config ~range =
+let read_world_diff ~now ~reads_keeper ~config ~range =
   let base_path = config.Workspace.base_path in
   let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
   match World_memory_store.presence ~base_path with
-  | Present | Absent -> read_world_diff_from_mvcc_db ~now ~base_path ~keepers_dir ~range
+  | Present | Absent ->
+    read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range
   | Unreadable detail ->
     Error
       ("world memory db unavailable: "
        ^ World_memory_store.error_to_string (Db_unavailable detail))
 ;;
 
-let read_diff ?(now = Time_compat.now ()) ~config ~scope ~range () =
+let read_diff ?(now = Time_compat.now ()) ~reads_keeper ~config ~scope ~range () =
   match scope with
-  | Scope_world -> read_world_diff ~now ~config ~range
+  | Scope_world -> read_world_diff ~now ~reads_keeper ~config ~range
   | Scope_keeper keeper_id -> read_keeper_diff ~now ~config ~keeper_id ~range
 ;;

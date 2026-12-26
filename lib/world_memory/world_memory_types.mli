@@ -133,6 +133,12 @@ val is_private_scope : scope -> bool
     a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool
 
+(** Whether a reader gets the fact. Its text is what every proposing Keeper
+    remembers, and a [Private] fact is its owner's alone, so the reader has to
+    read each of these Keepers. [reads_keeper] answers for one Keeper by name
+    ([Keeper_access.check] with [Private_read]). *)
+val fact_readable : reads_keeper:(string -> bool) -> world_fact -> bool
+
 (** Every proposing Keeper stays. The [source_fact_ids] of a proposal name facts
     in that Keeper's own memory, so they stay only where the reader reads the
     Keeper: [reads_keeper keeper_id]. *)
@@ -207,6 +213,17 @@ type index_entry =
   ; sha256 : string option
   ; updated_seq : int
   }
+
+val index_entry_readable
+  :  reads_keeper:(string -> bool)
+  -> readable_fact_id:(string -> bool)
+  -> index_entry
+  -> bool
+(** Whether a reader gets [entry]. Workspace-wide entries (Wiki pages,
+    published artifacts, and workspace MCP resources) stay visible; entries
+    whose URI targets a Keeper ([masc://keepers/<keeper>/...]) or a World fact
+    ([masc://world-memory/facts/<fact_id>]), or whose [entry_id] or [facets]
+    name a private Keeper scope, require the corresponding reader access. *)
 
 val index_entry_to_json : index_entry -> Yojson.Safe.t
 

@@ -36,4 +36,5 @@ val make_bundle :
     - [CanAdmin] for [goalConfirmation] and [configSchema]
     and supply the caller's principal actor as [operator_id]. For
     [memoryDiff(scope: KEEPER, ...)], [reads_keeper] decides whether
-    the Keeper's memory is read. *)
+    the Keeper's memory is read. For [memoryDiff(scope: WORLD, ...)] it decides
+    which changes the diff holds and counts ({!Memory_diff_projection.read_diff}). *)

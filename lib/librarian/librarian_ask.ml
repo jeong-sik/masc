@@ -325,7 +325,9 @@ let compose (input : input) ~width ~shows tail =
   let world_index =
     match shows with
     | Librarian_question.With_memory _ ->
-      World_memory.read_index_snapshot_for_librarian ~base_path:input.stores.base_path
+      World_memory.read_index_snapshot_for_librarian
+        ~reads_keeper:(Keeper_access.reads_in_turn_of input.place.keeper_id)
+        ~base_path:input.stores.base_path
     | Librarian_question.Item_alone -> None
   in
   match
@@ -357,7 +359,9 @@ let compose_room env (input : room_input) ~memory tail =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
   @@ fun () ->
   let world_index =
-    World_memory.read_index_snapshot_for_librarian ~base_path:env.base_dir
+    World_memory.read_index_snapshot_for_librarian
+      ~reads_keeper:(Keeper_access.reads_in_turn_of input.place.keeper_id)
+      ~base_path:env.base_dir
   in
   Librarian_question.make_room
     ?world_index

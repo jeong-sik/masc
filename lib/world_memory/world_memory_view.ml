@@ -44,17 +44,25 @@ let support_count (fact : World_memory_types.world_fact) =
   List.length (World_memory_types.proposals_of_provenance fact.provenance)
 ;;
 
-let visible_change = function
-  | World_memory_store.Private_change | Missing_change_evidence -> false
-  | Claim_added _ | Claim_updated _ | Claim_retracted _
-  | Shared_edge _ | Shared_index | Shared_digest -> true
-;;
-
-;;
-
-let log_of_events snapshot events max_seq =
-  let classify = World_memory_store.shared_change_of_snapshot snapshot in
-  let visible = List.filter (fun event -> visible_change (classify event)) events in
+let log_of_events ~reads_fact ~readable_entry_ids snapshot events =
+  let classify = World_memory_store.shared_change_of_snapshot ~reads_fact snapshot in
+  let visible_event (event : World_memory_types.change_event) =
+    match classify event with
+    | World_memory_store.Private_change
+    | Missing_change_evidence
+    | Shared_digest -> false
+    | Shared_index ->
+      World_memory_store.index_change_readable
+        ~reads_entry_id:(Hashtbl.mem readable_entry_ids) event.target_id
+    | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ -> true
+  in
+  let visible = List.filter visible_event events in
+  let last_committed_seq =
+    List.fold_left
+      (fun acc (ev : World_memory_types.change_event) -> max acc ev.seq)
+      0
+      visible
+  in
   let recent =
     visible
     |> List.rev
@@ -68,7 +76,7 @@ let log_of_events snapshot events max_seq =
       })
   in
   Log_available
-    { last_committed_seq = max_seq
+    { last_committed_seq
     ; committed_changes_count = List.length visible
     ; recent
     }
@@ -103,8 +111,8 @@ let contradicts (e : World_memory_types.world_edge) =
   | Supersedes | Refines -> false
 ;;
 
-let fold_shared_conflicts snapshot ~init ~f =
-  let facts = shared_facts snapshot in
+let fold_shared_conflicts ~reads_fact snapshot ~init ~f =
+  let facts = List.filter reads_fact (shared_facts snapshot) in
   (* A turn only needs a count, while the index needs both IDs. Neither
      needs a fact index until the first contradiction. *)
   let fact_tbl = lazy (index_facts facts) in
@@ -117,22 +125,45 @@ let fold_shared_conflicts snapshot ~init ~f =
   facts, conflicts
 ;;
 
-let shared_facts_and_conflict_count snapshot =
-  fold_shared_conflicts snapshot ~init:0 ~f:(fun count _ -> count + 1)
+let shared_facts_and_conflict_count ~reads_fact snapshot =
+  fold_shared_conflicts ~reads_fact snapshot ~init:0 ~f:(fun count _ -> count + 1)
 ;;
 
-let shared_facts_and_conflict_endpoints snapshot =
+let shared_facts_and_conflict_endpoints ~reads_fact snapshot =
   let facts, reversed =
-    fold_shared_conflicts snapshot ~init:[]
+    fold_shared_conflicts ~reads_fact snapshot ~init:[]
       ~f:(fun pairs (edge : World_memory_types.world_edge) ->
         (edge.from_fact_id, edge.to_fact_id) :: pairs)
   in
   facts, List.rev reversed
 ;;
 
-let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
-  let facts = shared_facts snapshot in
+let index_entry_readable_for_facts ~reads_keeper ~facts =
+  let fact_tbl = lazy (index_facts facts) in
+  let readable_fact_id id = Hashtbl.mem (Lazy.force fact_tbl) id in
+  World_memory_types.index_entry_readable ~reads_keeper ~readable_fact_id
+;;
+
+let readable_index_entries ~reads_keeper ~facts (snapshot : World_memory_store.consistent_snapshot) =
+  let reads_entry = index_entry_readable_for_facts ~reads_keeper ~facts in
+  List.filter reads_entry snapshot.entries
+;;
+
+let of_snapshot ~reads_keeper (snapshot : World_memory_store.consistent_snapshot) change_log =
+  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
+  let facts = List.filter reads_fact (shared_facts snapshot) in
   let fact_tbl = index_facts facts in
+  let reads_entry =
+    World_memory_types.index_entry_readable
+      ~reads_keeper
+      ~readable_fact_id:(Hashtbl.mem fact_tbl)
+  in
+  let visible_entries = List.filter reads_entry snapshot.entries in
+  let readable_entry_ids = Hashtbl.create (max 16 (List.length visible_entries)) in
+  List.iter
+    (fun (entry : World_memory_types.index_entry) ->
+       Hashtbl.replace readable_entry_ids entry.entry_id ())
+    visible_entries;
   let edges = List.filter (shared_edge fact_tbl) snapshot.edges in
   let conflicts =
     List.filter_map
@@ -153,22 +184,27 @@ let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
   let log =
     match change_log with
     | Error err -> Log_unavailable err
-    | Ok (events, max_seq) -> log_of_events snapshot events max_seq
+    | Ok (events, (_max_seq : int)) ->
+      log_of_events ~reads_fact ~readable_entry_ids snapshot events
   in
   { facts
   ; edges
   ; conflicts
-  ; digest = snapshot.digest
-  ; index_count = List.length snapshot.entries
+  ; digest = World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot
+  ; index_count = List.length visible_entries
   ; log
   }
 ;;
 
-let read_available =
-  World_memory_store.history_reader ~page:Tail ~limit:200 ~project:of_snapshot
+(* The whole retained log: the newest page of it could hold only changes that
+   this reader does not get. *)
+let read_whole =
+  World_memory_store.history_reader ~page:Tail ~limit:World_memory_store.max_change_log_rows
 ;;
 
-let read ~base_path =
-  read_available ~base_path
-  |> Result.map (function None -> Missing | Some view -> Available view)
+let read ~reads_keeper ~base_path =
+  read_whole ~base_path
+  |> Result.map (function
+    | None -> Missing
+    | Some (snapshot, change_log) -> Available (of_snapshot ~reads_keeper snapshot change_log))
 ;;

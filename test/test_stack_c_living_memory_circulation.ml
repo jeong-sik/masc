@@ -28,6 +28,10 @@ module WM_curator = Masc.World_memory_curator
 module Resource = Masc.Mcp_server_eio_resource
 module Mcp_eio = Masc.Mcp_server_eio
 
+(* For the parts that test the store and not who reads it. *)
+let reads_keeper (_ : string) = true
+let reads_fact (_ : WM_types.world_fact) = true
+
 let with_temp_dir f =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -573,10 +577,10 @@ let test_full_living_memory_circulation () =
      fail "expected Available from lock-free world_memory.db despite stale legacy ledger.json");
 
   (* Mixed + short (<3 char) FTS5 token search check ("C3" and "C3 WAL"). *)
-  (match WM_store.search_fts ~base_path:root ~query:"C3" ~limit:5 with
+  (match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"C3" ~limit:5 with
    | Ok hits -> check bool "short (<3 char) FTS5 query matches C3 fact" true (List.length hits >= 1)
    | Error err -> fail (WM_store.error_to_string err));
-  (match WM_store.search_fts ~base_path:root ~query:"C3 WAL" ~limit:5 with
+  (match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"C3 WAL" ~limit:5 with
    | Ok hits -> check bool "mixed short+trigram FTS5 query matches" true (List.length hits >= 1)
    | Error err -> fail (WM_store.error_to_string err));
 
@@ -593,7 +597,7 @@ let test_full_living_memory_circulation () =
         done)
     ; (fun () ->
         for _ = 1 to 10 do
-          match WM_store.search_fts ~base_path:root ~query:"SQLite WAL" ~limit:5 with
+          match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"SQLite WAL" ~limit:5 with
           | Ok (_ :: _) -> Atomic.incr concurrent_ok
           | _ -> fail "concurrent search_fts failed"
         done)
@@ -670,7 +674,7 @@ let test_full_living_memory_circulation () =
      P0-3 invariant: an uncorroborated Working fact is NOT injected into sibling
      Librarians until it is Canonical, and Canonical snapshots carry explicit
      untrusted workspace notes framing. *)
-  (match WM.read_index_snapshot_for_librarian ~base_path:root with
+  (match WM.read_index_snapshot_for_librarian ~reads_keeper:(Fun.const true) ~base_path:root with
    | None -> ()
    | Some s ->
      check bool "a Working fact is NOT injected into sibling index snapshot" false
@@ -683,7 +687,7 @@ let test_full_living_memory_circulation () =
    | Ok _ -> ()
    | Error err -> fail (WM_store.error_to_string err));
   let world_snapshot_for_librarian =
-    match WM.read_index_snapshot_for_librarian ~base_path:root with
+    match WM.read_index_snapshot_for_librarian ~reads_keeper:(Fun.const true) ~base_path:root with
     | Some s -> s
     | None -> fail "expected read-only world index snapshot for Librarian after Canonical promotion"
   in
@@ -877,11 +881,13 @@ let test_world_memory_red_team_security_hardening () =
   check bool "0-byte list_facts returns Ok []" true
     (WM_store.list_facts ~base_path:root () = Ok []);
   check bool "0-byte search_fts returns Ok []" true
-    (WM_store.search_fts ~base_path:root ~query:"anything" ~limit:10 = Ok []);
-  check bool "0-byte latest_digest returns Ok None" true
-    (WM_store.latest_digest ~base_path:root = Ok None);
+    (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"anything" ~limit:10 = Ok []);
+  check bool "0-byte read_snapshot has no digest" true
+    (match WM_store.read_snapshot ~base_path:root () with
+     | Ok { digest; _ } -> Option.is_none digest
+     | Error _ -> false);
   check bool "0-byte read_change_log returns Ok ([], 0)" true
-    (WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
+    (WM_store.read_change_log ~reads_keeper ~reads_fact ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
   Unix.unlink db_file;
 
   (* 4. P0-3: max promotion batch size cap & secret redaction on promoted claims. *)
@@ -1011,7 +1017,7 @@ let test_world_memory_red_team_security_hardening () =
     [ "keeper-b" ] (WM_types.keepers_of_provenance unrelated_b_fact.provenance);
   check int "a shared facet adds no edge" 0 (List.length unrelated_b_report.edges_added);
   let snap_text =
-    match WM_store.read_index_snapshot ~base_path:root with
+    match WM_store.read_index_snapshot ~reads_keeper ~reads_fact ~base_path:root with
     | Ok (Some s) -> s
     | Ok None -> fail "expected Canonical corroborated fact in index snapshot"
     | Error err -> fail (WM_store.error_to_string err)
@@ -1133,14 +1139,16 @@ let test_world_memory_red_team_security_hardening () =
     String.concat " " (List.init 500 (fun _ -> "a"))
   in
   check bool "1000-byte repeated short-token FTS5 query succeeds cleanly" true
-    (Result.is_ok (WM_store.search_fts ~base_path:root ~query:repeated_short ~limit:10_000));
+    (Result.is_ok
+       (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:repeated_short ~limit:10_000));
   let nested_ops =
     String.concat " OR "
       (List.init 80 (fun i -> Printf.sprintf "(title:\"tok%d\" NEAR/0 NOT *^)" i))
     ^ "\000trailing"
   in
   check bool "adversarial nested FTS5 operator query succeeds cleanly" true
-    (Result.is_ok (WM_store.search_fts ~base_path:root ~query:nested_ops ~limit:10_000));
+    (Result.is_ok
+       (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:nested_ops ~limit:10_000));
 
   (* 8. P1-9: bounded change_log summary, idempotent edges, and no-op sync_index_batch. *)
   let replace_redacted ~now =
@@ -1151,28 +1159,23 @@ let test_world_memory_red_team_security_hardening () =
        |> Result.get_ok)
   in
   replace_redacted ~now:19.0;
-  let events_before, last_seq_before =
-    WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
+  let read_log () =
+    WM_store.read_change_log ~reads_keeper ~reads_fact ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
   in
+  let events_before, last_seq_before = read_log () in
   List.iter
     (fun (ev : WM_types.change_event) ->
        check bool "change_log summary bounded <= max_change_log_summary_bytes" true
          (String.length ev.summary <= WM_types.max_change_log_summary_bytes))
     events_before;
   replace_redacted ~now:21.0;
-  let _events_after_edge, last_seq_after_edge =
-    WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
-  in
+  let _events_after_edge, last_seq_after_edge = read_log () in
   check int "idempotent add_edge does not bump next_seq or append duplicate change_log"
     last_seq_before last_seq_after_edge;
   ignore (WM_store.sync_index_batch ~base_path:root ~now:22.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
-  let _, seq_after_sync_1 =
-    WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
-  in
+  let _, seq_after_sync_1 = read_log () in
   ignore (WM_store.sync_index_batch ~base_path:root ~now:23.0 ~actor:"test" ~unread:[] [] |> Result.get_ok);
-  let _, seq_after_sync_2 =
-    WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
-  in
+  let _, seq_after_sync_2 = read_log () in
   check int "no-op sync_index_batch does not advance next_seq"
     seq_after_sync_1 seq_after_sync_2
 ;;
@@ -1213,9 +1216,9 @@ let test_world_digest_lists_recent_facts_first () =
   promote ~now:100.0 ~facet:"digest_order_a" earlier;
   promote ~now:200.0 ~facet:"digest_order_b" later;
   let rendered =
-    match WM_store.latest_digest ~base_path:root with
-    | Ok (Some digest) -> digest.rendered
-    | Ok None -> fail "no digest after two promotions"
+    match WM_store.read_snapshot ~base_path:root () with
+    | Ok { digest = Some digest; _ } -> digest.rendered
+    | Ok { digest = None; _ } -> fail "no digest after two promotions"
     | Error err -> fail (WM_store.error_to_string err)
   in
   let position claim =
@@ -1528,7 +1531,7 @@ let test_world_reader_selection () =
     check bool "host recall reports the store failure" true
       (Result.is_error
          (Masc.Keeper_workspace_memory_host_recall.For_testing.collect_from_store
-            ~base_path ~is_excluded:(Fun.const false) ~evaluate ~purpose:(`String "test")));
+            ~reads_keeper:(Fun.const true) ~base_path ~is_excluded:(Fun.const false) ~evaluate ~purpose:(`String "test")));
     List.iter (fun uri ->
       let open Yojson.Safe.Util in
       check int uri (-32603) (resource uri |> member "error" |> member "code" |> to_int))
@@ -1562,6 +1565,277 @@ let test_world_reader_selection () =
      = Tool_result.Failed Tool_result.Policy_rejection)
 ;;
 
+(* A turn asks as its own Keeper: an Operator Keeper's turn reads what the other
+   Operator Keepers remember, and the turn of a person's Keeper does not. *)
+let test_a_turn_reads_what_its_keeper_may_read () =
+  Eio_main.run @@ fun env ->
+  let old_fs = Fs_compat.get_fs_opt () in
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:(fun () ->
+    match old_fs with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs)
+  @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "fleet-scribe"; "fleet-reader" ]
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+    ~keeper_id:"personal" ~engine_name:"personal";
+  with_temp_dir @@ fun base_path ->
+  let remember ~keeper_id claim =
+    let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+    match
+      WM_store.upsert_fact ~base_path ~now:1.0 ~actor:"curator" ~fact_id ~claim
+        ~category:Types.Fact ~facets:[] ~scope:"workspace"
+        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
+        ~lifecycle:Canonical
+    with
+    | Ok (_ : WM_types.world_fact) -> fact_id
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let fleets = "Basalt ledgers sleep under the pier." in
+  let fleets_id = remember ~keeper_id:"fleet-scribe" fleets in
+  (match WM_store.commit_digest ~base_path ~now:2.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let tells ~keeper_name args sentence =
+    let answer =
+      Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
+    in
+    match answer.disposition with
+    | Tool_result.Completed () -> String_util.contains_substring answer.raw_output sentence
+    | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
+  in
+  List.iter
+    (fun (selector, args) ->
+       check (pair bool bool)
+         (selector ^ " tells the fleet's sentence to the fleet alone")
+         (true, false)
+         (tells ~keeper_name:"fleet-reader" args fleets, tells ~keeper_name:"personal" args fleets))
+    [ "the inventory", []
+    ; "the index", [ "view", `String "index" ]
+    ; "the briefing", [ "view", `String "briefing" ]
+    ; "a search", [ "query", `String "Basalt" ]
+    ; "a fact read by its id", [ "id", `String fleets_id ]
+    ];
+  let own = "Gantry seven opens at dawn." in
+  let own_id = remember ~keeper_id:"personal" own in
+  List.iter
+    (fun view ->
+       let args = [ "view", `String view ] in
+       check (pair bool bool) (view ^ ": a person's Keeper reads what it remembered itself")
+         (true, false)
+         (tells ~keeper_name:"personal" args own, tells ~keeper_name:"personal" args fleets);
+       (* One sentence of a person's Keeper takes nothing from the fleet. *)
+       check (pair bool bool) (view ^ ": the fleet still reads its own") (true, false)
+         (tells ~keeper_name:"fleet-reader" args fleets, tells ~keeper_name:"fleet-reader" args own))
+    [ "index"; "briefing" ];
+  (* Two ways in which nobody asks: the facts the host offers the turn, and the
+     index the Keeper's Librarian learns from. *)
+  let offered ~keeper_name =
+    let evaluate ~state:_ ~questions:_ =
+      Error (Masc.Keeper_workspace_memory_selection.Unavailable "nothing is judged here")
+    in
+    match
+      Masc.Keeper_workspace_memory_host_recall.For_testing.collect_from_store
+        ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of keeper_name)
+        ~base_path ~is_excluded:(Fun.const false) ~evaluate ~purpose:(`String "the harbour")
+    with
+    | Error detail -> fail detail
+    | Ok payload ->
+      let open Yojson.Safe.Util in
+      payload |> member "unresolved" |> to_list
+      |> List.map (fun row -> row |> member "id" |> to_string)
+  in
+  check (pair (list string) (list string)) "the host offers a turn what its Keeper may read"
+    ([ fleets_id ], [ own_id ])
+    (offered ~keeper_name:"fleet-reader", offered ~keeper_name:"personal");
+  let index_tells ~keeper_name sentence =
+    WM.read_index_snapshot_for_librarian
+      ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of keeper_name)
+      ~base_path
+    |> Option.fold ~none:false ~some:(fun index -> String_util.contains_substring index sentence)
+  in
+  check (list (pair bool bool)) "a Librarian learns what its Keeper may read"
+    [ true, false; false, true ]
+    [ index_tells ~keeper_name:"fleet-reader" fleets, index_tells ~keeper_name:"fleet-reader" own
+    ; index_tells ~keeper_name:"personal" fleets, index_tells ~keeper_name:"personal" own
+    ];
+  (* A contradiction names two facts, so it is for who may read both. *)
+  let conflicts ~keeper_name =
+    let open Yojson.Safe.Util in
+    let memory args =
+      let answer =
+        Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
+      in
+      match answer.disposition with
+      | Tool_result.Completed () ->
+        Yojson.Safe.from_string answer.raw_output |> member "workspace_memory"
+      | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
+    in
+    let ends row =
+      row |> member "from_fact_id" |> to_string, row |> member "to_fact_id" |> to_string
+    in
+    ( memory [] |> member "conflict_count" |> to_int
+    , memory [ "view", `String "index" ] |> member "conflicts" |> to_list |> List.map ends )
+  in
+  let contradict from_fact_id to_fact_id =
+    match
+      WM_store.add_edge ~base_path ~now:2.5 ~actor:"curator" ~from_fact_id ~to_fact_id
+        ~kind:Contradicts ~reason:"both cannot hold"
+    with
+    | Ok (_ : WM_types.world_edge) -> ()
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let fleets_other_id = remember ~keeper_id:"fleet-scribe" "Basalt ledgers stand in the loft." in
+  contradict fleets_id own_id;
+  contradict fleets_id fleets_other_id;
+  let told = pair int (list (pair string string)) in
+  check (pair told told) "a contradiction is told to who may read both sides"
+    ((1, [ fleets_id, fleets_other_id ]), (0, []))
+    (conflicts ~keeper_name:"fleet-reader", conflicts ~keeper_name:"personal");
+  (* The fleet then writes more facts than a search compares, and each matches
+     better than the Keeper's own. *)
+  let better_match n : Masc.Librarian_lifecycle.world_promotion =
+    { source_fact_ids = []
+    ; claim = Printf.sprintf "Gantry Gantry Gantry %d" n
+    ; category = Types.Fact
+    ; facets = []
+    ; scope = "workspace"
+    ; receipt = None
+    }
+  in
+  let size = WM_types.max_promotion_batch_size in
+  for batch = 0 to 6 do
+    match
+      WM_curator.process_promotions_sync ~base_path ~now:3.0 ~keeper_id:"fleet-scribe"
+        (List.init size (fun n -> better_match ((batch * size) + n)))
+    with
+    | Ok (_ : WM_curator.batch_report) -> ()
+    | Error err -> fail (WM_store.error_to_string err)
+  done;
+  List.iter
+    (fun query ->
+       check bool (query ^ " finds the Keeper's own fact among the fleet's") true
+         (tells ~keeper_name:"personal" [ "query", `String query ] own))
+    [ "Gantry"; "Gantry at" ]
+;;
+
+(* Adding and retracting unreadable facts, edges, unreadable index entries, and
+   store-wide digest commits must leave Keeper_workspace_memory_read responses
+   (Inventory counts, Index entries, Briefing digest) and Librarian snapshots
+   identical for an unauthorized Keeper. *)
+let test_unreadable_records_leave_keeper_memory_read_unchanged () =
+  Eio_main.run @@ fun env ->
+  let old_fs = Fs_compat.get_fs_opt () in
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:(fun () ->
+    match old_fs with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs)
+  @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "fleet-scribe"; "fleet-reader" ]
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+    ~keeper_id:"personal" ~engine_name:"personal";
+  with_temp_dir @@ fun base_path ->
+  let remember ~now ~keeper_id claim =
+    let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+    match
+      WM_store.upsert_fact ~base_path ~now ~actor:"curator" ~fact_id ~claim
+        ~category:Types.Fact ~facets:[] ~scope:"workspace"
+        ~provenance:(Proposed_by { keeper_id; source_fact_ids = [] })
+        ~lifecycle:Canonical
+    with
+    | Ok (_ : WM_types.world_fact) -> fact_id
+    | Error err -> fail (WM_store.error_to_string err)
+  in
+  let own = "Gantry seven opens at dawn." in
+  let own_id = remember ~now:1.0 ~keeper_id:"personal" own in
+  (match
+     WM_store.upsert_index_entry ~base_path ~now:2.0 ~actor:"curator"
+       ~entry_id:"wiki:dock" ~kind:WM_types.Wiki_page ~title:"Dock Schedule"
+       ~uri:"masc://wiki/dock" ~summary:"Public dock guide" ~facets:[ "wiki" ] ~sha256:None
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match WM_store.commit_digest ~base_path ~now:3.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let read_raw ~keeper_name args =
+    let answer =
+      Masc.Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:(`Assoc args)
+    in
+    match answer.disposition with
+    | Tool_result.Completed () -> answer.raw_output
+    | Tool_result.Deferred () | Tool_result.Failed _ -> fail answer.raw_output
+  in
+  let capture_personal () =
+    ( read_raw ~keeper_name:"personal" []
+    , read_raw ~keeper_name:"personal" [ "view", `String "index" ]
+    , read_raw ~keeper_name:"personal" [ "view", `String "briefing" ]
+    , WM.read_index_snapshot_for_librarian
+        ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of "personal")
+        ~base_path )
+  in
+  let inv_before, idx_before, brief_before, lib_before = capture_personal () in
+  let open Yojson.Safe.Util in
+  let index_count_of raw =
+    Yojson.Safe.from_string raw |> member "workspace_memory" |> member "index_count" |> to_int
+  in
+  check int "personal baseline index_count includes public wiki entry" 1 (index_count_of inv_before);
+  (* Add unreadable fleet fact, edge, unreadable index entries, and digest commit. *)
+  let hidden_claim = "Basalt ledgers sleep under the pier." in
+  let hidden_id = remember ~now:4.0 ~keeper_id:"fleet-scribe" hidden_claim in
+  (match
+     WM_store.add_edge ~base_path ~now:5.0 ~actor:"curator"
+       ~from_fact_id:hidden_id ~to_fact_id:own_id ~kind:Contradicts ~reason:"hidden conflict"
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match
+     WM_store.upsert_index_entry ~base_path ~now:6.0 ~actor:"curator"
+       ~entry_id:"resource:fleet-memory" ~kind:WM_types.Mcp_resource
+       ~title:"Fleet Scribe Memory" ~uri:"masc://keepers/fleet-scribe/memory"
+       ~summary:"Operator keeper memory" ~facets:[ "keeper:fleet-scribe" ] ~sha256:None
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match
+     WM_store.upsert_index_entry ~base_path ~now:7.0 ~actor:"curator"
+       ~entry_id:"resource:hidden-fact" ~kind:WM_types.Mcp_resource
+       ~title:"Hidden Fleet Fact" ~uri:("masc://world-memory/facts/" ^ hidden_id)
+       ~summary:"Link to hidden fleet fact" ~facets:[] ~sha256:None
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match WM_store.commit_digest ~base_path ~now:8.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let inv_after_add, idx_after_add, brief_after_add, lib_after_add = capture_personal () in
+  let fleet_inv = read_raw ~keeper_name:"fleet-reader" [] in
+  check int "fleet-reader sees all 3 readable index entries" 3 (index_count_of fleet_inv);
+  check string "personal inventory unchanged after unreadable add" inv_before inv_after_add;
+  check string "personal index unchanged after unreadable add" idx_before idx_after_add;
+  check string "personal briefing unchanged after unreadable add" brief_before brief_after_add;
+  check (option string) "personal Librarian snapshot unchanged after unreadable add"
+    lib_before lib_after_add;
+  (* Retract the unreadable fleet fact and commit another digest. *)
+  (match
+     WM_store.transition_fact_lifecycle ~base_path ~now:9.0 ~actor:"curator"
+       ~fact_id:hidden_id ~to_lifecycle:Molted ~reason:"fleet retired"
+   with
+   | Ok _ -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  (match WM_store.commit_digest ~base_path ~now:10.0 ~actor:"curator" () with
+   | Ok (_ : WM_types.world_digest * bool) -> ()
+   | Error err -> fail (WM_store.error_to_string err));
+  let inv_after_retract, idx_after_retract, brief_after_retract, lib_after_retract =
+    capture_personal ()
+  in
+  check string "personal inventory unchanged after unreadable retract" inv_before inv_after_retract;
+  check string "personal index unchanged after unreadable retract" idx_before idx_after_retract;
+  check string "personal briefing unchanged after unreadable retract"
+    brief_before brief_after_retract;
+  check (option string) "personal Librarian snapshot unchanged after unreadable retract"
+    lib_before lib_after_retract
+;;
+
 let () =
   run "stack_c_living_memory_circulation"
     [ ( "e2e"
@@ -1581,6 +1855,10 @@ let () =
             test_world_provenance_keeps_one_proposal_per_keeper
         ; test_case "unavailable World cannot silently select the Curator" `Quick
             test_world_reader_selection
+        ; test_case "a turn reads what its Keeper may read" `Quick
+            test_a_turn_reads_what_its_keeper_may_read
+        ; test_case "unreadable add/retract leaves keeper workspace memory read unchanged" `Quick
+            test_unreadable_records_leave_keeper_memory_read_unchanged
         ] )
     ]
 ;;

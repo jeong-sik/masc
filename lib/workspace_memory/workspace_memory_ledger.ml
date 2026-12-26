@@ -170,6 +170,27 @@ let named_entries dispositions =
     dispositions
     (String_set.empty, String_set.empty)
 
+(* The curator writes one sentence over all the members of an entry, so one
+   member the reader may not read takes the entry away. The entry's other
+   members go with it, because a disposition names an entry the ledger holds. *)
+let for_reader ~reads_keeper t =
+  let readable, hidden =
+    Fact_map.partition (fun fact _ -> reads_keeper (fact_keeper_id fact)) t.dispositions
+  in
+  let withheld_claims, withheld_conflicts = named_entries hidden in
+  let claim_stays id = not (String_set.mem id withheld_claims) in
+  let conflict_stays id = not (String_set.mem id withheld_conflicts) in
+  { claims = String_map.filter (fun id _ -> claim_stays id) t.claims
+  ; conflicts = String_map.filter (fun id _ -> conflict_stays id) t.conflicts
+  ; dispositions =
+      Fact_map.filter
+        (fun _ -> function
+           | Claim_member id -> claim_stays id
+           | Conflict_member id -> conflict_stays id
+           | Excluded _ -> true)
+        readable
+  }
+
 (* Remove only the vanished facts themselves. A multi-Keeper shared claim
    survives as long as at least one corroborating member remains, so updating
    or dropping one Keeper's fact shrinks provenance without wiping out
@@ -529,7 +550,6 @@ type observation =
       ; claim_count : int
       ; conflict_count : int
       ; classified_count : int
-      ; excluded_count : int
       ; briefing : string option
       }
 
@@ -553,7 +573,9 @@ let observe_world_memory ~base_path =
        DEFERRED transaction. *)
     (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
      | Ok snapshot ->
-       let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count snapshot in
+       let facts, conflict_count =
+         World_memory_view.shared_facts_and_conflict_count ~reads_fact:(Fun.const true) snapshot
+       in
        let claim_count = List.length facts in
        let ledger_sha256, briefing =
          match snapshot.digest with
@@ -565,7 +587,6 @@ let observe_world_memory ~base_path =
          ; claim_count
          ; conflict_count
          ; classified_count = claim_count
-         ; excluded_count = 0
          ; briefing
          }
      | Error err -> Unavailable (World_memory_store.error_to_string err))
@@ -577,18 +598,9 @@ let observe_curator ~base_path =
      | Error detail -> Unavailable detail
      | Ok ledger ->
        let ledger_sha256 = sha256 ledger in
-       let excluded_count =
-         Fact_map.fold
-           (fun _ disposition count ->
-             match disposition with
-             | Excluded _ -> count + 1
-             | Claim_member _ | Conflict_member _ -> count)
-           ledger.dispositions 0
-       in
        Available { ledger_sha256; claim_count = List.length (claims ledger);
                    conflict_count = List.length (conflicts ledger);
                    classified_count = List.length (dispositions ledger);
-                   excluded_count;
                    briefing = None }
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) ->

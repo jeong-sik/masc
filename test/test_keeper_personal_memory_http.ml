@@ -2000,16 +2000,16 @@ let test_automatic_world_recall () =
     { fact_id = World_memory_types.fact_id_of_claim ~scope:(World_memory_types.Shared "workspace") ~claim
     ; claim; revision = 2; updated_seq = 3
     ; selection_use = Some Keeper_workspace_memory_selection.For_current_decision } in
-  let system_text = "Host state with the captured selection. " ^ claim in
-  let message = Agent_core.Agent_turn.make_system_context_message system_text in
-  let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
-  let messages = [ caller; message ] in
   let wire : Llm_provider.Request_wire_observer.observation =
     { phase = Pre_dispatch_serialization; capture_id = Some "world-recall-capture"
     ; provider = "openai-compatible"; model = "fixture"; http_codec = "chat"
     ; stream = true; body_bytes = 128; body_sha256 = String.make 64 'c'
     ; message_rows = None } in
-  let write turn fact reply_request_node_id =
+  let write turn (fact : Keeper_workspace_memory_host_recall.delivered_fact) reply_request_node_id =
+    let system_text = "Host state with the captured selection. " ^ fact.claim in
+    let message = Agent_core.Agent_turn.make_system_context_message system_text in
+    let caller = Agent_core.Types.text_message User "Read the rotor tolerance" in
+    let messages = [ caller; message ] in
     let recall = Snapshot.bind_world_recall ~system_text [ fact ] messages in
     ignore (Snapshot.write_best_effort ~config ~keeper:keeper_name ~trace_id ~absolute_turn:turn
       ~runtime_profile:"local" ~wire ~reply_request_node_id ~automatic_memory_digest:None
@@ -2188,7 +2188,46 @@ let test_automatic_world_recall () =
   check string "the sequence of a different revision cannot supply the timeline" "unavailable"
     (mismatched |> member "status" |> to_string);
   check bool "the mismatched capture discloses no events" true
-    (Yojson.Safe.equal (`List []) (member "events" mismatched))
+    (Yojson.Safe.equal (`List []) (member "events" mismatched));
+  (* Two Keepers' facts were classified into one shared claim, and the later
+     promotion put its own words in the place of the first ones. *)
+  let promote_shared keeper_id claim now =
+    let facts, _, _, _ =
+      require_ok Store.error_to_string
+        (Store.apply_promotion_batch ~base_path ~now ~keeper_id
+           ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ ->
+             Some { World_memory_types.claim_id = "claim-shaft"; corroborated = false })
+           [ { promotion with claim; receipt = None } ])
+    in
+    match facts with
+    | [ world ] -> world
+    | [] | _ :: _ :: _ -> fail "expected one version from the shared promotion"
+  in
+  let captured_words = "The shaft was measured at dawn" in
+  let captured = promote_shared contributor captured_words 105. in
+  let persons_words = "The shaft was measured at dusk" in
+  let (_ : World_memory_types.world_fact) = promote_shared person persons_words 106. in
+  write 11
+    { fact with fact_id = captured.fact_id; claim = captured_words; revision = captured.revision
+    ; updated_seq = captured.updated_seq }
+    (Some "native-world-recall-shared-reply");
+  let read_shared () =
+    let status, raw = get ~router ~headers:admin (history 11 captured.fact_id) in
+    check int "the timeline of a shared claim" 200 status;
+    let timeline = json_body raw in
+    ( timeline |> member "status" |> to_string
+    , contains ~needle:persons_words (Yojson.Safe.to_string timeline) )
+  in
+  check (pair string bool) "the words of a Keeper the reader may not read are left out"
+    ("partial", false) (read_shared ());
+  require_ok Authz_keeper.error_detail
+    (Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id
+       ~keeper_id:
+         (require_ok Authz_id.error_to_string
+            (Authz_types.Keeper_id.of_string "person-world-source-id"))
+       Authz_keeper_event.Shared_pool);
+  check (pair string bool) "and are told once its owner shares that Keeper"
+    ("complete", true) (read_shared ())
 ;;
 
 let test_exact_reply_request_evidence () =

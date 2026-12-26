@@ -176,9 +176,9 @@ type value =
       (** An array of basic strings, written on one line: [key = []] or
           [key = ["a", "b"]]. A grant's [visibilities] and [paths] are such
           arrays. *)
-  | Inline_table of (string * string) list
-      (** A one-line inline table of string values:
-          [key = { kind = "keeper", keeper = "maker" }]. *)
+  | Inline_table of (string * value) list
+      (** A one-line table that preserves nested values and their types:
+          [key = { "/amount" = { gte = 50000 } }]. *)
 (** A typed entry field. One [\[\[a.b\]\]] entry mixes types — a voice endpoint
     carries [id] and [kind] strings, an [enabled] bool and a [timeout_seconds]
     float in the same table — so a writer that rendered every field as a string

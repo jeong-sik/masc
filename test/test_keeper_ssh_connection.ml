@@ -10,6 +10,7 @@
 open Alcotest
 module Plan = Masc.Keeper_ssh_connection_plan
 module Ssh = Masc.Keeper_ssh_connection
+module Session_check = Masc.Keeper_ssh_session_check
 
 let self = ref ""
 let shim = ref ""
@@ -552,6 +553,28 @@ let test_connection_breaks () =
     (sh server "echo next");
   expect_not_run server
 
+(* ── How many sessions a machine takes ─────────────────────────────────── *)
+
+let sessions_text server sessions =
+  match Session_check.ask server.connections ~sessions with
+  | Session_check.Enough -> "enough"
+  | Session_check.Only taken -> Printf.sprintf "only %d" taken
+  | Session_check.Unanswered _ -> "unanswered"
+
+let test_sessions () =
+  with_machine ~sshd_options:[ "MaxSessions 4" ] @@ fun machine ->
+  with_server machine @@ fun server ->
+  check string "one more than it allows" "only 4" (sessions_text server 5);
+  check string "as many as it allows" "enough" (sessions_text server 4);
+  expect_changes server
+    [ "opened"; "opened"; "ended with 0 commands: session refused" ]
+
+let test_sessions_without_a_login () =
+  with_machine @@ fun machine ->
+  save (authorized_keys machine) "";
+  with_server machine @@ fun server ->
+  check string "nothing is known" "unanswered" (sessions_text server 4)
+
 (* ── A machine that does not answer for a while ────────────────────────── *)
 
 let with_machine_stopped use =
@@ -932,6 +955,10 @@ let () =
           ; case "breaks under its commands" test_connection_breaks
           ; case "survives a machine that stops for a moment" test_short_stop
           ; case "ends when the machine stays silent" test_long_stop
+          ] )
+      ; ( "the sessions of a machine"
+        , [ case "are counted" test_sessions
+          ; case "are not known without a login" test_sessions_without_a_login
           ] )
       ; ( "a command that is given up"
         , [ case "ends" (test_cancelled "echo started; sleep 20")

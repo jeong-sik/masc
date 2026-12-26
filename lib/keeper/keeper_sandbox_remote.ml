@@ -436,12 +436,13 @@ let of_docker_exec
 
 (* ── Transport argv ──────────────────────────────────────────────────── *)
 
-let openssh_prefix (o : openssh) =
+(* For a command that opens a connection of its own, which checks the key and
+   the pinned host key again. *)
+let own_connection = [ "-o"; "ControlMaster=no"; "-o"; "ControlPath=none" ]
+
+let openssh_prefix ?(control = own_connection) (o : openssh) =
   let endpoint = o.endpoint in
-  (* Reusing an authenticated master skips new identity/pin checks after a
-     credential file replacement. Independent connections also avoid the
-     ControlPath Unix-socket path limit. Only the endpoint's dedicated hosts
-     file supplies host trust. *)
+  (* Only the endpoint's dedicated hosts file supplies host trust. *)
   [ o.ssh_bin
   ; "-T"
   ; "-F"
@@ -468,18 +469,27 @@ let openssh_prefix (o : openssh) =
   ; "GlobalKnownHostsFile=none"
   ; "-o"
   ; Printf.sprintf "ConnectTimeout=%d" endpoint.connect_timeout_sec
-  ; "-o"
-  ; "ControlMaster=no"
-  ; "-o"
-  ; "ControlPath=none"
-  ; "-o"
-  ; "ServerAliveInterval=15"
-  ; "-o"
-  ; "ServerAliveCountMax=2"
-  ; "-p"
-  ; string_of_int endpoint.port
-  ; endpoint.user ^ "@" ^ endpoint.host
   ]
+  @ control
+  @ [ "-o"
+    ; "ServerAliveInterval=15"
+    ; "-o"
+    ; "ServerAliveCountMax=2"
+    ; "-p"
+    ; string_of_int endpoint.port
+    ; endpoint.user ^ "@" ^ endpoint.host
+    ]
+;;
+
+(* The shim's command on an OpenSSH endpoint, for its login shell. *)
+let openssh_shim (endpoint : Exec_ssh_endpoint.t) =
+  match endpoint.tenant with
+  | None -> shim_command
+  | Some tenant ->
+    Printf.sprintf "env %s=%s %s"
+      Exec_ssh_protocol.shim_config_env_var
+      (Filename.quote tenant.shim_config)
+      (Filename.quote tenant.shim_path)
 ;;
 
 (* [c.prefix] ends at the guest name (and, on a runtime that needs one, its
@@ -509,15 +519,7 @@ let carrier t =
   match t.transport with
   | Openssh o ->
     let prefix = openssh_prefix o in
-    let command =
-      match o.endpoint.tenant with
-      | None -> shim_command
-      | Some tenant ->
-        Printf.sprintf "env %s=%s %s"
-          Exec_ssh_protocol.shim_config_env_var
-          (Filename.quote tenant.shim_config)
-          (Filename.quote tenant.shim_path)
-    in
+    let command = openssh_shim o.endpoint in
     Ssh_client
       { request = prefix @ [ Printf.sprintf "echo %s && exec %s" ready_line command ]
       ; probe = prefix @ [ command ^ " " ^ probe_flag ]
@@ -649,7 +651,26 @@ let local_wall_budget t timeout_sec =
 
 (* How long an endpoint's first answer may take: ssh's own limit for
    connecting, then the login and the start of the remote command. *)
-let preflight_timeout_sec t = float_of_int t.connect_timeout_sec +. 5.0
+let first_answer_sec ~connect_timeout_sec = float_of_int connect_timeout_sec +. 5.0
+let preflight_timeout_sec t = first_answer_sec ~connect_timeout_sec:t.connect_timeout_sec
+
+let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : openssh) =
+  Keeper_ssh_connection.create ~sw ~clock ~cwd ~on_change
+    ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+    ~limits:
+      (Keeper_ssh_connection.limits
+         ~opens_within_sec:(first_answer_sec ~connect_timeout_sec:endpoint.connect_timeout_sec))
+    { Keeper_ssh_connection.ssh = (fun ~control -> openssh_prefix ~control o)
+    ; open_command = Printf.sprintf "%s %s && exec cat" (openssh_shim endpoint) probe_flag
+    ; identity_file = o.identity_file
+    ; known_hosts_file = o.known_hosts_file
+    }
+;;
+
+let sessions_on_one_connection (endpoint : Exec_ssh_endpoint.t) =
+  let connection = 1 and probe = 1 in
+  endpoint.max_concurrent_sessions + probe + connection
+;;
 
 let dispatch_overhead_sec t =
   match t.transport with

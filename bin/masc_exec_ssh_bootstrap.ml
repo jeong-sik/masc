@@ -724,6 +724,34 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
       run_inherited install
 ;;
 
+(* The server's requests to an endpoint share one connection, and sshd refuses
+   a session above its MaxSessions. *)
+let check_sessions ~clock ~cwd ~base_path (endpoint : Exec_ssh_endpoint.t) =
+  let sessions = Keeper_sandbox_remote.sessions_on_one_connection endpoint in
+  let answer =
+    Eio.Switch.run @@ fun sw ->
+    Keeper_sandbox_ssh.openssh_configuration ~base_path ~endpoint ()
+    |> Keeper_sandbox_remote.create_ssh_connections ~sw ~clock ~cwd ~on_change:ignore
+    |> Keeper_ssh_session_check.ask ~sessions
+  in
+  match answer with
+  | Keeper_ssh_session_check.Enough -> Ok ()
+  | Keeper_ssh_session_check.Only taken ->
+    Error
+      (Printf.sprintf
+         "endpoint %s takes %d SSH sessions at once on one connection and needs %d for \
+          max_concurrent_sessions = %d. Set MaxSessions to %d or more in the sshd_config of \
+          %s and reload sshd, or lower max_concurrent_sessions of [exec.ssh.endpoints.%s] in \
+          runtime.toml. Then run this again."
+         endpoint.name taken sessions endpoint.max_concurrent_sessions sessions endpoint.host
+         endpoint.name)
+  | Keeper_ssh_session_check.Unanswered detail ->
+    Error
+      (Printf.sprintf
+         "could not see how many SSH sessions endpoint %s takes at once on one connection: %s"
+         endpoint.name detail)
+;;
+
 let validate_keeper_name ~tenancy endpoint keeper =
   let* name =
     Keeper_id.Keeper_name.of_string (String.trim keeper)
@@ -836,8 +864,8 @@ let validate_optional_slug ~label = function
     Sandbox_tenancy.validate_slug ~label raw |> Result.map Option.some
 ;;
 
-let run base_path endpoint_name shim_path replace_host_key tenant corporation
-    keepers keeper_tokens =
+let run ~clock ~cwd base_path endpoint_name shim_path replace_host_key tenant
+    corporation keepers keeper_tokens =
   let result =
     let* tenant = validate_optional_slug ~label:"--tenant" tenant in
     let* corporation = validate_optional_slug ~label:"--corporation" corporation in
@@ -935,6 +963,9 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
         in
         let* () = Keeper_sandbox_remote.check_endpoint_preflight runtime in
         Ok (Some configured)
+    in
+    let* () =
+      check_sessions ~clock ~cwd ~base_path { endpoint with tenant = provisioned_tenant }
     in
     let* () =
       List.fold_left
@@ -1035,13 +1066,13 @@ let keepers =
   Arg.(value & opt_all string [] & info [ "keeper" ] ~docv:"NAME" ~doc)
 ;;
 
-let command =
+let command ~clock ~cwd =
   let doc = "Provision a pinned MASC SSH execution endpoint." in
   let info = Cmd.info "masc-exec-ssh-bootstrap" ~doc in
   Cmd.v info
     Term.(
       ret
-        (const run
+        (const (run ~clock ~cwd)
          $ base_path
          $ endpoint
          $ shim
@@ -1056,11 +1087,10 @@ let () =
   Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
   let status =
     Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    let cwd = Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ()) in
     Fs_compat.set_fs (Eio.Stdenv.fs env);
-    Process_eio.init
-      ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
-      ~proc_mgr:(Eio.Stdenv.process_mgr env)
-      ~clock:(Eio.Stdenv.clock env);
-    Cmd.eval command
+    Process_eio.init ~cwd_default:cwd ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock;
+    Cmd.eval (command ~clock ~cwd)
   in
   exit status

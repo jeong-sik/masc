@@ -41,6 +41,29 @@ type change =
       ; commands : int
       }
 
+let let_go_to_string = function
+  | Plan.Files_changed -> "the key file or the host key file changed"
+  | Plan.Files_unreadable -> "the key file or the host key file could not be read"
+  | Plan.Served_long_enough -> "it had taken commands for as long as a connection does"
+  | Plan.Silent -> "it was up, and one command's end of it said nothing"
+  | Plan.Session_refused -> "it was up, and the machine ran no more commands on it"
+;;
+
+let cause_to_string = function
+  | Host_failure detail -> "this host failed: " ^ detail
+  | No_answer -> "the machine's shim did not answer in time"
+  | Not_a_shim line -> Printf.sprintf "the machine answered %S, which is not a shim's answer" line
+  | Ssh_exited status -> "ssh " ^ Process_exit_text.of_status status
+  | Let_go why -> let_go_to_string why
+  | Cut_off -> "this host ended it"
+;;
+
+let ended_to_string { cause; said } =
+  match String.trim said with
+  | "" -> cause_to_string cause
+  | said -> Printf.sprintf "%s: %s" (cause_to_string cause) said
+;;
+
 type opened =
   { socket : string
   ; since : Monotonic_deadline.stopwatch
@@ -321,6 +344,11 @@ type no_lease =
   | Files_unreadable of string
   | No_connection of ended
 
+let no_lease_to_string = function
+  | Files_unreadable detail -> "the key file or the host key file could not be read: " ^ detail
+  | No_connection ended -> "no connection: " ^ ended_to_string ended
+;;
+
 let read_files t =
   match
     let identity = Fs_compat.load_file t.machine.identity_file in
@@ -409,6 +437,21 @@ let ssh_failed_exit_code = 255
 let failed_in_ssh = function
   | Unix.WEXITED code -> code = ssh_failed_exit_code
   | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false
+;;
+
+let refused = function
+  | Not_ready { cause = Process_eio.Ended_before_ready (Some status); connection; stderr = _ } ->
+    failed_in_ssh status && Option.is_none connection
+  | Not_ready
+      { cause =
+          ( Process_eio.Ended_before_ready None
+          | Process_eio.Ready_line_late
+          | Process_eio.Other_first_line _
+          | Process_eio.Failed_before_ready _ )
+      ; connection = _
+      ; stderr = _
+      }
+  | Exited _ | Timed_out _ | Broken _ -> false
 ;;
 
 (* The end of [ssh -M] ends each [ssh -S], so both arrive together and in

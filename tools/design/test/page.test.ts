@@ -33,3 +33,31 @@ test('a page that is too long for twice its size is shown as large as a picture 
   const { say } = await told({ ask: 'look', draft: await draft('<style>body,p{margin:0}</style><p style="height:12000px">느린빵</p>'), frame: '390', scale: 2 })
   assert.match(say[0]!, /^the whole page at 390, 390x12000px, /)
 })
+
+const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
+const LOAF = '#b5532a'
+
+test('a page that begins at its right side is pictured like one that begins at its left', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  // One box is wider than a phone. The other tells how far a picture was moved.
+  const WIDE = 600, SLIM = 200, HIGH = 200, END = 2 * DESK.height
+  const pictures = async (begins: string) => {
+    const page = await draw(eyes, `<!doctype html><html ${begins}><style>body{margin:0} b{position:absolute;right:0;height:${HIGH}px;background:${LOAF}}</style>
+      <b style="top:0;width:${WIDE}px"></b><b style="top:${END - HIGH}px;width:${SLIM}px"></b>`), all = new Map<string, string>()
+    for (const frame of [PHONE, DESK]) {
+      const { width, height } = frame, { palette } = await page.see(frame), covered = palette.find(p => p.hex === LOAF)?.share ?? 0
+      assert.ok(Math.abs(covered - HIGH * (Math.min(WIDE, width) + SLIM) / (END * width)) < 0.01, `with "${begins}" the boxes cover ${covered} at ${width}`)
+      all.set(`all of it at ${width}`, (await page.picture()).toString('base64'))
+      // Chromium takes a picture that is as large as the screen in another way than all others.
+      all.set(`the second screen at ${width}`, (await page.picture({ x: 0, y: height, width, height })).toString('base64'))
+    }
+    await page.close()
+    return all
+  }
+  const usual = await pictures('')
+  for (const begins of ['dir="rtl"', 'style="writing-mode:vertical-rl"']) {
+    const other = await pictures(begins)
+    assert.deepEqual([...usual].filter(([name, picture]) => other.get(name) !== picture).map(([name]) => name), [], begins)
+  }
+})

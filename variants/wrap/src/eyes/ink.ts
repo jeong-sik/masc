@@ -184,7 +184,8 @@ interface Cover extends Pick<Read, 'covered' | 'hidden' | 'over' | 'sunk'> { rea
 function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cover {
   const isLetter = letterIn(drawn), isOwn = ownOf(line, drawn, true), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
-  if (line.rolls || own.length < FEWEST) return { ...UNKNOWN, seen: inked, gone: null }
+  // A small dot has less ink than one pixel of the picture holds, and blur leaves of it now more and now less.
+  if (line.rolls || own.length < FEWEST || line.area * drawn.scale ** 2 < 1) return { ...UNKNOWN, seen: inked, gone: null }
   // What cannot be told apart from another line is as its surroundings are.
   const away = (some: readonly Spot[], [x, y]: Spot) => Math.min(...some.map(([a, b]) => Math.hypot(a - x, b - y)))
   const share = (seen: readonly Spot[]) => {

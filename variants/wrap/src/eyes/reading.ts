@@ -1,5 +1,5 @@
 // What can keep somebody from reading the words of a drawing.
-import { fromHex, type Rgb, toRgb } from '../colour.ts'
+import { fromHex, luminance, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
 import type { Broken } from './breaks.ts'
 import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
@@ -7,10 +7,6 @@ import type { Lettered, Read } from './ink.ts'
 import type { Facts, Line, Writing } from './page.ts'
 import { alike, thingOver, thingUnder } from './whose.ts'
 
-const luminance = ([r, g, b]: Rgb) => {
-  const one = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
-  return 0.2126 * one(r) + 0.7152 * one(g) + 0.0722 * one(b)
-}
 const known = new Map<string, number>()
 const lightOf = (hex: string) => {
   let l = known.get(hex)

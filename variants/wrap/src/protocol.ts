@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -123,7 +123,18 @@ export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabl
 /** What a page looks like with content that its author did not think of. */
 export type Stress = 'long' | 'short' | 'empty' | 'many' | 'large'
 
-/** A drawing, or a part of it at its own size or larger. */
+/**
+ * A page that something has happened to. `at` names the element that is in the
+ * state or holds the other content; without it, that is all of what is shown.
+ * There every box is checked, every field wrong, every button and field
+ * disabled. The pointer, the focus or a press is on one element of each kind,
+ * and of all that can open the first does.
+ */
+export type Case =
+  | { readonly state: State; readonly at?: string }
+  | { readonly stress: Stress; readonly at?: string }
+
+/** A drawing, or a part of it at its own size or larger. Of `state`, `stress`, `moments` and `cases` one at a time. */
 export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
@@ -131,14 +142,32 @@ export interface Look {
   /** An element such as e12. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
+  /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */
   readonly state?: State
+  /** Puts other content into the element, or into the whole page. */
   readonly stress?: Stress
-  /** Milliseconds after the page has opened. Several make a strip. Left out for the page at rest. */
+  /** Up to 12 instants, in ms after the page has opened: how it stands at each of them, or how the element does. */
   readonly moments?: readonly number[]
+  /** Up to 6: the drawing at rest, or the element, and beside it the same in each of these cases, all at one size. */
+  readonly cases?: readonly Case[]
 }
 
-/** Drawings beside each other in one picture. */
-export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
+/**
+ * Drawings beside each other in one picture. From `far` each is there twice: what a
+ * screen shows of it, small, and the same blurred until only its masses are left.
+ */
+export interface Beside {
+  readonly ask: 'beside'
+  readonly cells: readonly {
+    readonly label: string
+    readonly picture: Sha
+    readonly width: number
+    readonly height: number
+    /** What it was drawn at, such as "390". `far` needs it, since a screen shows only so much of a page. */
+    readonly frame?: string
+  }[]
+  readonly far?: boolean
+}
 
 /** The files of a release, in one tar. */
 export interface Carry {
@@ -218,6 +247,10 @@ export interface Drawn {
   readonly lacking: readonly string[]
   /** What is worth knowing and breaks nothing: fonts, values written out instead of named, what was not looked at. */
   readonly notes: readonly string[]
+  /** What it looks like in a few words that can be counted among designs, such as a cream ground. */
+  readonly habits: readonly { readonly key: string; /** Reads after "it has". */ readonly say: string }[]
+  /** Those of them that models draw when nobody asks, in a line. Null where there are none, or where the foundation says why. */
+  readonly usual: string | null
   /** False when something that can come later was missing, such as a font. The add-on does not keep such an answer. */
   readonly whole: boolean
 }
@@ -247,7 +280,12 @@ export interface Answers {
   readonly frames: { readonly frames: readonly string[] }
   /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
   readonly element: { readonly text: string; readonly in?: string }
-  /** `marks` are those of every element that is in both texts, as [before, after]; `edited` are the keys that `differ` will call what was written. */
+  /**
+   * `marks` are those of every element that is both in the text before and in
+   * the one after, as [before, after]: of the sheet, and of each part that was
+   * changed. In the other parts every mark stands for itself. `edited` are the
+   * keys that `differ` will call what was written.
+   */
   readonly edit: {
     readonly sheet: string
     readonly parts: readonly { readonly name: string; readonly text: string }[]

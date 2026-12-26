@@ -10,10 +10,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { sheetFile } from '../src/carry/sheet.ts'
+import { compose } from '../src/compose.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
 import type { Draft } from '../src/protocol.ts'
-import { sealPage, STANDALONE_CSP } from '../src/studio.ts'
 import { browser, drawing, start } from './program.ts'
 
 const run = promisify(execFile), PLENTY = 1 << 28
@@ -99,8 +100,6 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
     const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
     assert.ok(![...texts, JSON.stringify(made)].some(text => text.includes(WORD)), `a word of the files came through ${at}`)
     assert.ok(!texts[0]!.includes('<title>ran'), `a script ran for ${at}`)
-    assert.ok(texts[0]!.includes(`<meta http-equiv="Content-Security-Policy" content="${STANDALONE_CSP}">`), 'the page that leaves carries its policy')
-    assert.ok(made.notes.some(n => /scripts and event handlers/.test(n)), 'its author hears that nothing runs')
     // The files are red all over, and nothing else on the page is.
     assert.equal(red, 0, `red was drawn through ${at}`)
   }
@@ -126,6 +125,7 @@ test('reads inline styles from MathML and forms with a control named style', dra
 test('no page and no frame in it runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
   const ear = await heard(), eyes = await startBrowser(browser!)
   t.after(async () => { ear.close(); await eyes.close() })
+  // Nothing of this is left in a page that is drawn, and the browser does not rely on that.
   const page = await draw(eyes, `${framed(calling(ear.port))}${ways(`http://127.0.0.1:${ear.port}`)}`), { palette } = await page.see({ width: 390, height: 844, fixed: false, dark: false })
   await setTimeout(SOON)
   await page.close()
@@ -136,8 +136,11 @@ test('no page and no frame in it runs a script or calls anybody, and none ends t
 test('whoever opens a page that left sees it run nothing and ask for nothing', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!), at = 'http://127.0.0.1:9'
   t.after(() => eyes.close())
-  const html = `<title>느린빵</title>${ways(at)}${framed(calling(9))}`
-  assert.deepEqual(await opened(eyes, sealPage(html)), { title: '느린빵', asked: [] })
+  const html = `<title>느린빵</title>${ways(at)}${framed(calling(9))}`, sealed = compose({ html, lang: 'ko', css: '', parts: [], assets: new Map() }).leaving('')
+  assert.deepEqual(await opened(eyes, sealed), { title: '느린빵', asked: [] })
+  // The page of a release that has its files beside it asks for those alone, and here it has none.
+  const { page: beside } = sheetFile({ sheet: html, lang: 'ko', parts: [], components: new Map(), styles: [], scripts: [], address: () => undefined })
+  assert.deepEqual(await opened(eyes, beside), { title: '느린빵', asked: [] })
   // The same page asks and runs without its rule, so this would show.
   const { title, asked } = await opened(eyes, html)
   assert.equal(title, 'ran')

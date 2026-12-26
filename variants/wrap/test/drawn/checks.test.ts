@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compose } from '../../src/compose.ts'
+import type { Part } from '../../src/expand.ts'
 import { type Browser, startBrowser } from '../../src/eyes/browser.ts'
 import { CHECKS } from '../../src/eyes/checks.ts'
 import { draw, type Seen } from '../../src/eyes/look.ts'
@@ -34,6 +35,7 @@ const letterStack = capitals('header', `position:relative;z-index:1;margin:0 -20
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
+const specks = [0, 1, 2, 3, 4, 5, 6, 7].map(i => `<span style="position:absolute;left:${20 + i * 30.25}px;top:${10 + i * 0.25}px">·</span>`).join('')
 const envelope = (size: number, stroke: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24"
   fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
 const icons = [14, 16, 20, 24].flatMap(size => [envelope(size, 1), `<img alt="mail" src="data:image/svg+xml,${encodeURIComponent(envelope(size, 1.5))}">`]).join(' ')
@@ -128,6 +130,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['emoji beside a price, in a colour that would be too pale for letters', [], '<p style="color:#ccc">\u{1f35e}\u{1f950}</p>'],
   ['things of which hardly two are as far apart', [], row(0, 24, 10)],
   ['one space of a row that is wider than the others', ['uneven'], row(8, 26, 8)],
+  ['a row in which each third thing is turned', [],
+    `<div style="display:flex;gap:12px">${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<b style="width:30px;height:30px;background:${DARK};rotate:${i % 3 === 2 ? 8 : 0}deg"></b>`).join('')}</div>`],
   ['things that are no row of equals: dots on a line, a menu with one link at the far side, code among words', [],
     `<div style="position:relative;height:30px">${dots}</div><nav style="display:flex;gap:16px">${menu}</nav><p>${codes}</p>`],
   ['two columns with less between them, beside the longest price and its unit, than between two words', ['columns'],
@@ -152,6 +156,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a title on the border of its box, with a ground of its own', [], `<div style="margin-top:30px;padding:0 20px 20px;border:1px solid ${DARK}">
     <h3 style="display:table;margin:-14px 0 12px;padding:0 8px;background:${PALE};font-size:18px;line-height:1.5">On the line</h3>${TEXT}</div>`],
   ['a word that fell off the end of a heading', ['lone'], heading('width:min-content', 'Seven&nbsp;years&nbsp;of&nbsp;burning less')],
+  ['dots between words, of which each has less ink than one pixel of the picture', [], `<div style="position:relative;height:60px;background:#231c15;color:#d9925a;font-size:15px">${specks}</div>`],
+  ['a justified line that is widened at the brackets of a title as well as between its words', ['loose'],
+    '<p style="width:17em;text-align:justify;word-break:keep-all">잡지 『샘이깊은물』의 제호는 누구에게나익숙하지않은글자였다</p>'],
   ['small Hangul that runs down in two columns', ['tiny.hangul'], '<p style="writing-mode:vertical-rl;height:90px;font-size:7px">세로로 쓴 아주 작은 글입니다. 아무도 읽지 못합니다.</p>'],
   ['words on a card that is turned away and stretched in depth', [], `<p style="rotate:y 20deg;scale:1.1 1.1 1.2;margin:30px">${TEXT}</p>`],
   ['a line of Hangul that is turned a little', [], `<p style="width:16em;margin:30px 0;font-size:20px;white-space:nowrap;transform:rotate(-4deg)">오늘의 빵은 호밀빵입니다 · 내일은 쉽니다</p>`],
@@ -161,9 +168,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a word that was broken off by hand', [], heading('', 'Festival of the river<br>2027') + heading('white-space:pre-line', 'Festival of the river\n2027')],
 ]
 
-async function see(browser: Browser, body: string): Promise<Seen> {
+async function see(browser: Browser, body: string, parts: readonly Part[] = []): Promise<Seen> {
   const html = `<body style="margin:20px;background:${PALE};color:${DARK};font:16px/1.5 sans-serif">${body}</body>`
-  const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }))
+  const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts, assets: new Map() }).drawn)
   try { return await drawing.see({ width: 390, height: 500, fixed: false, dark: false }) } finally { await drawing.close() }
 }
 
@@ -241,6 +248,12 @@ test('what an author means holds for a part of a line too, and beside what a box
     const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     assert.deepEqual(broken.map(m => m.meant).toSorted(), ['a stamp', 'as if from far away', 'pale ink'])
     assert.ok(unread.some(u => u.why === 'meant'))
+    // At the place of a part it holds for all that the part draws there, and nowhere else.
+    const PALE_INK = '<p style="color:#d8d0c4">Bread</p><p style="color:#d8d0c4"><slot></slot></p>', lines = '<pale-lines data-meant="contrast: pale ink">at ten</pale-lines><pale-lines>at noon</pale-lines><pale-lines data-meant="pale ink">at six</pale-lines>'
+    const placed = await see(browser, lines, [{ name: 'pale-lines', html: PALE_INK }]), pale = placed.measured.filter(m => m.check === 'contrast' && m.at)
+    // The four lines of the other two places have the same colours, so they are told together.
+    assert.deepEqual(pale.map(m => [m.at, m.meant, m.say.match(/and (\d) more/)?.[1]]), [['e1', 'pale ink', '1'], ['e2', undefined, '3']])
+    assert.deepEqual(placed.unread.filter(u => u.why === 'meant').map(u => u.at), ['e3'])
   } finally { await browser.close() }
 })
 

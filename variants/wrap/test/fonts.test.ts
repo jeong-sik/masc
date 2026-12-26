@@ -11,6 +11,7 @@ import { lettersOf } from '../src/letters.ts'
 import { levelled } from '../src/level.ts'
 import { openFont } from '../src/sfnt.ts'
 import { wantedBy } from '../src/wanted.ts'
+import { letterless } from './letterless.ts'
 
 test('a weight that a family lacks becomes the one that a browser takes', () => {
   // The order of CSS Fonts 4, 5.2: 400 and 500 first try each other.
@@ -67,14 +68,6 @@ test('a folder whose index was damaged is filled again', async t => {
     assert.deepEqual(await fonts.find(family, style), data, index)
   }
 })
-
-/** The least that is a font: a list of one table, and that table, which knows no letters. */
-function letterless(): Buffer {
-  const HEAD = 12, ROW = 16, EMPTY = 4, font = Buffer.alloc(HEAD + ROW + EMPTY)
-  font.writeUInt16BE(1, 4); font.write('cmap', HEAD, 'latin1')
-  font.writeUInt32BE(HEAD + ROW, HEAD + 8); font.writeUInt32BE(EMPTY, HEAD + 12)
-  return font
-}
 
 test('an error page stored under its own digest is replaced once and the next read stays local', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))

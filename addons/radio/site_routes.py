@@ -18,6 +18,8 @@ _SCRIPTS = (
     "spotify.js",
     "apple_music.js",
     "apple_player.js",
+    "youtube_frame.js",
+    "youtube_player.js",
     "mini.js",
     "player.js",
     "report.js",

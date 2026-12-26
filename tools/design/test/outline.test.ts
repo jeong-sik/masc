@@ -87,6 +87,9 @@ const STYLES: readonly (readonly [words: string, style: string, is: RegExp])[] =
   ['Rye', 'background:rgba(42,26,16,.05)', /\b5%.*\bink\b/],
   ['Oats', 'background:color-mix(in oklab, var(--accent) 60%, transparent)', /\b60%.*\baccent\b/],
   ['Salt', 'background:#fff', /#ffffff/],
+  // Both come out at 40px.
+  ['Flour', 'font-size:20px;zoom:2', /\btitle\.size\b/],
+  ['Water', 'font-size:160px;scale:.5;transform:rotate(9deg) scale(.5)', /\btitle\.size\b/],
 ]
 
 test('what a browser draws is told in the names of the foundation', { ...drawing, timeout: 300_000 }, async t => {

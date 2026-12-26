@@ -18,6 +18,7 @@ export interface Placed {
   readonly words: string
   /** The lines that its own words were set in. */
   readonly rows: number
+  /** Of its letters as they come out, zoomed and scaled by all that is around them. */
   readonly size: number
   readonly weight: number
   readonly family: string
@@ -58,6 +59,19 @@ export function readNodes(MARK: string): Placed[] {
     }
     return undefined
   }
+  /** By how much its own scale and those around it enlarge the area of an element. */
+  const areas = new Map<Element, number>()
+  const areaOf = (e: Element | null): number => {
+    if (!e) return 1
+    let area = areas.get(e)
+    if (area === undefined) {
+      const { scale, transform } = getComputedStyle(e), [x = 1, y = x] = scale === 'none' ? [] : scale.split(' ').map(Number), { a, b, c, d } = new DOMMatrix(transform)
+      area = Math.abs(x * y * (a * d - b * c)) * areaOf(e.parentElement)
+      areas.set(e, area)
+    }
+    return area
+  }
+  const sizeOf = (e: Element) => Math.round(parseFloat(getComputedStyle(e).fontSize) * (e.currentCSSZoom ?? 1) * Math.sqrt(areaOf(e)) * 100) / 100
   const range = document.createRange(), placed = new Map<string, Placed>()
   for (const e of document.body.querySelectorAll(`[${MARK}]`)) {
     const mark = e.getAttribute(MARK)!, s = getComputedStyle(e), r = e.getBoundingClientRect()
@@ -81,7 +95,7 @@ export function readNodes(MARK: string): Placed[] {
     const one: Placed = {
       mark, tag: e.localName, within: around === mark ? undefined : around,
       x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
-      words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: parseFloat(s.fontSize), weight: Number(s.fontWeight),
+      words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: sizeOf(e), weight: Number(s.fontWeight),
       family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: inkOf(e), outlined: parseFloat(s.webkitTextStrokeWidth) > 0 ? hex(s.webkitTextStrokeColor) : undefined,
       fill: isCut(s) ? undefined : hex(s.backgroundColor), behind: isCut(s) ? undefined : patternOf(s.backgroundImage), shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
     }

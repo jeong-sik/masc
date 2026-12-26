@@ -125,21 +125,56 @@ function PinInHand({ shot, scale, at, onMove }: {
     ><i aria-hidden="true" /></button>`
 }
 
-/** The pins in the page of one draft, in the order in which the page is read. */
+/** The words at places of one draft in one frame, in the order in which its page is read. */
+export const wordsOn = (words: readonly Left[], draft: number, frame: string): readonly Left[] =>
+  words.filter(at => at.draft === draft && at.frame === frame).sort((one, other) => one.y - other.y || one.x - other.x)
+
+const turned = ({ x }: Place, shot: Shot, scale: number) => (shot.width - x) * scale < TAG_ROOM || undefined
+
+/** What a control does for as long as it is held, by a finger, a button of the mouse or a key. */
+export const holding = (start: () => void, stop: () => void) => ({
+  onPointerDown(event: PointerEvent<HTMLElement>) {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    start()
+  },
+  onLostPointerCapture: stop,
+  onKeyDown(event: KeyboardEvent) {
+    if (event.key !== ' ' && event.key !== 'Enter') return
+    event.preventDefault()
+    if (!event.repeat) start()
+  },
+  onKeyUp: stop,
+  onBlur: stop,
+})
+
+/** What was said of the draft before, at the same places of this one. Held, a word shows that draft there. */
+export function EarlierWords({ words, shot, scale, onHold }: {
+  words: readonly Left[]; shot: Shot; scale: number; onHold: (key: string | null) => void
+}) {
+  return html`${words.map(word => html`
+    <button
+      key=${word.key} type="button" className="db-pin db-was" data-turned=${turned(word, shot, scale)}
+      aria-label=${`앞 시안에 남긴 말: ${word.say}. 누르고 있으면 앞 시안이 보입니다`} title="누르고 있으면 앞 시안이 보입니다"
+      style=${{ left: word.x * scale, top: Math.min(word.y, shot.height - 1) * scale }}
+      ...${holding(() => onHold(word.key), () => onHold(null))}
+    ><span>${word.say}</span></button>`)}`
+}
+
+/** The pins in the page of one draft. */
 export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; draft: number; shot: Shot; scale: number }) {
   const { words, pointed, point } = pinning
-  const here = (at: Place) => at.draft === draft && at.frame === shot.frame
   const open = pointed?.kind === 'word' ? pointed.word.key : undefined
   return html`
-    ${words.filter(here).sort((one, other) => one.y - other.y || one.x - other.x).map(word => html`
+    ${wordsOn(words, draft, shot.frame).map(word => html`
       <button
         key=${word.key} type="button" className="db-pin" data-glass=${glassOf(word.say)} data-way=${word.way.kind}
-        data-turned=${(shot.width - word.x) * scale < TAG_ROOM || undefined}
+        data-turned=${turned(word, shot, scale)}
         aria-label=${`남긴 말: ${word.say}`} aria-expanded=${word.key === open}
         style=${{ left: word.x * scale, top: word.y * scale }}
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
       ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
-    ${pointed?.kind === 'place' && here(pointed.place) && html`
+    ${pointed?.kind === 'place' && pointed.place.draft === draft && pointed.place.frame === shot.frame && html`
       <${PinInHand}
         shot=${shot} scale=${scale} at=${pointed.place}
         onMove=${(to: { x: number; y: number }) => point({ kind: 'place', place: { draft, frame: shot.frame, ...to } })}

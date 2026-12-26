@@ -1,12 +1,13 @@
 /** The drafts as they stand before the person. One box scrolls them all, so each is at the same place of its page. */
 
-import { useEffect, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import { scaleFor } from './design-lie'
 import type { Shelf } from './design-pictures'
-import { DesignPins, placeOn, type Pinning } from './design-pinning'
+import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './design-pinning'
+import type { Left } from './design-pins'
 import type { Stand } from './design-stand'
 
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
@@ -15,9 +16,13 @@ const UNDER_THE_END = 88
 /** One draft on the stage. */
 export interface Sheet {
   readonly draft: number
+  /** How it is called here, and the number that stands for that where there is little room. */
   readonly name: string
+  readonly number: number
   /** Its page in the frame on display. */
   readonly shot: Shot | undefined
+  /** What was said of the draft that it was made from, and the page of that one in the same frame. */
+  readonly before: { readonly words: readonly Left[]; readonly shot: Shot } | undefined
 }
 
 function Page({ shelf, shot, name, onTouch }: {
@@ -44,10 +49,21 @@ function Page({ shelf, shot, name, onTouch }: {
   }
 }
 
+/** The draft before, over the one that was made from it. */
+function Earlier({ shelf, shot, scale }: { shelf: Shelf; shot: Shot; scale: number }) {
+  const picture = shelf.picture(shot.picture).value
+  return picture.kind === 'here' && html`
+    <img
+      className="db-earlier" src=${picture.url} alt="앞 시안" decoding="sync" draggable=${false}
+      style=${{ width: shot.width * scale, height: shot.height * scale }}
+    />`
+}
+
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
-function Pane({ shelf, sheet: { draft, name, shot }, place, stand, pinning, children }: {
+function Pane({ shelf, sheet: { draft, name, shot, before }, place, stand, pinning, children }: {
   shelf: Shelf; sheet: Sheet; place: number; stand: Stand; pinning: Pinning; children: ReactNode
 }) {
+  const [held, hold] = useState<string | null>(null)
   const { seats, pane, width, height } = stand
   const scale = shot === undefined ? 1 : scaleFor(pane, shot.width)
   const drawn = shot === undefined ? null : { width: shot.width * scale, height: shot.height * scale }
@@ -69,6 +85,9 @@ function Pane({ shelf, sheet: { draft, name, shot }, place, stand, pinning, chil
                 if (at !== null) pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
               }}
             />
+            ${before !== undefined && html`
+              ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
+              <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
             <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
           </div>`}
       <div className="db-foot">${children}</div>
@@ -77,21 +96,11 @@ function Pane({ shelf, sheet: { draft, name, shot }, place, stand, pinning, chil
 
 /** Pressed, it shows the drafts at both its sides each in the other's place. */
 function Seam({ stand, place, names }: { stand: Stand; place: number; names: string }) {
-  const press = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    stand.trade(place)
-  }
-  const key = (event: KeyboardEvent) => {
-    if (event.key !== ' ' && event.key !== 'Enter') return
-    event.preventDefault()
-    if (!event.repeat) stand.trade(place)
-  }
   return html`
     <button
       type="button" className="db-seam" aria-label=${`누르고 있는 동안 ${names} 자리 바꾸기`} title="누르고 있으면 서로 바뀝니다 (스페이스)"
       style=${{ left: (stand.width - stand.seats * stand.pane) / 2 + (place + 1) * stand.pane }}
-      onPointerDown=${press} onLostPointerCapture=${stand.letGo} onKeyDown=${key} onKeyUp=${stand.letGo} onBlur=${stand.letGo}
+      ...${holding(() => stand.trade(place), stand.letGo)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h14m0 0-4-4m4 4-4 4M20 15.5H6m0 0 4-4m-4 4 4 4" /></svg>
     </button>`

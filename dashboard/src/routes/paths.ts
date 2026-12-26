@@ -215,6 +215,11 @@ export function designStoryLink(installationId: string, design: string): string 
   return `${designBoardPath(installationId)}?${new URLSearchParams({ design })}`
 }
 
+/** One draft of that story, beside the one that it was made from. */
+export function designDraftLink(installationId: string, design: string, draft: number): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ design, draft: String(draft) })}`
+}
+
 /** The same question, for a caller that knows only the id under which the host asks it. */
 export function designAskLink(installationId: string, ask: string): string {
   return `${designBoardPath(installationId)}?${new URLSearchParams({ ask })}`

@@ -107,6 +107,40 @@
   background: var(--db-metal);
 }
 
+/* A word that was left on the draft before: the pin is out. Its tag and the hole that it made are where they were. */
+.db-was {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.db-pin.db-was::before {
+  top: 37px;
+  left: 7px;
+  width: 6px;
+  height: 6px;
+  rotate: none;
+  border-radius: 50%;
+  background: #2a1d0e;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.7);
+  filter: none;
+}
+
+.db-pin.db-was[data-turned]::before {
+  left: 31px;
+}
+
+.db-pin.db-was > span {
+  padding-left: 26px;
+  color: #3a2a16;
+  background: radial-gradient(circle at 13px 50%, #6d5a3c 0 3.5px, #dfb878 4px);
+  font-weight: 500;
+}
+
+.db-pin.db-was[data-turned] > span {
+  padding: 0 26px 0 10px;
+  background-image: radial-gradient(circle at calc(100% - 13px) 50%, #6d5a3c 0 3.5px, #dfb878 4px);
+}
+
 /* On its way to the studio. */
 .db-pin[data-way="sending"] > span {
   color: #5d5a52;

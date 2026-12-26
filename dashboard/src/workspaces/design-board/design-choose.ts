@@ -5,13 +5,13 @@ import { html } from '../../lib/html'
 import { designBoardPath, designQuestionLink, designStoryLink } from '../../routes/paths'
 import type { Facet, Round } from './design-answers'
 import type { Board } from './design-board'
-import { frameLike, framesOf, nameOf, picturesIn, shotOf } from './design-frames'
+import { nameOf } from './design-frames'
 import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
 import { forgetMarks, mark, marksOn, sayingOf, saysSomething, type Which } from './design-marks'
-import { DesignWord, usePinning } from './design-pinning'
-import { DesignStage, type Sheet } from './design-stage'
-import { useStand } from './design-stand'
+import { DesignWord } from './design-pinning'
+import { useSheets } from './design-sheets'
+import { DesignStage } from './design-stage'
 import { roundOf, troubleIn } from './design-store'
 
 const same = (one: Which | null, other: Which) =>
@@ -20,10 +20,6 @@ const same = (one: Which | null, other: Which) =>
 function Question({ board, round }: { board: Board; round: Round }) {
   const { installationId, marksScope, shelf, counter } = board
   const front = board.store.front.value
-  const frames = framesOf(round)
-  const [frame, setFrame] = useState(() => frameLike(frames, window.innerWidth)?.name ?? '')
-  const sheets: readonly Sheet[] = round.order.map((draft, index) => ({ draft, name: nameOf(index), shot: shotOf(round, draft, frame) }))
-  const shots = sheets.flatMap(({ shot }) => shot ?? [])
   const single = round.order.length === 1
 
   const marks = marksOn(marksScope, round)
@@ -33,17 +29,12 @@ function Question({ board, round }: { board: Board; round: Round }) {
   const { which } = said ?? marks
   const chosen = which?.kind === 'this' ? round.order.indexOf(which.draft) : null
 
-  const tall = Math.max(1, ...shots.map(shot => shot.height))
-  const stand = useStand({ count: round.order.length, chosen, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
-  const pinning = usePinning(board, round.design)
+  const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
+    board, round, chosen, (_, index) => ({ name: nameOf(index), number: index + 1 }),
+  )
   const pointing = pinning.pointed !== null
   const [hand, setHand] = useState<'folded' | 'open' | 'writes'>(() => (saysSomething(marks) ? 'open' : 'folded'))
 
-  // The pictures of the frame on display come first. The rest are there before anybody turns to them.
-  useEffect(() => {
-    const first = frames.find(({ name }) => name === frame)
-    return shelf.want(picturesIn(round, [first, ...frames.filter(one => one !== first)]))
-  }, [shelf, round.ask, frame])
   // An answer is shown with the draft that it chose, whoever gave it.
   useEffect(() => { if (!open && chosen !== null) stand.bring(chosen) }, [open, chosen])
   // What is marked on a closed question can become nothing any more. It goes when the person does.
@@ -101,7 +92,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
         ${!single && html`<${DesignThumbs}
-          shelf=${shelf} round=${round} frame=${frame} stand=${stand} chosen=${chosen}
+          shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${chosen}
           tied=${which?.kind === 'alike' || which?.kind === 'none' ? which.kind : undefined}
         />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />

@@ -102,6 +102,15 @@
   user-select: none;
 }
 
+/* From the same top, whatever the length of the two. */
+.db-earlier {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  pointer-events: none;
+}
+
 .db-none,
 .db-lost {
   display: grid;
@@ -202,11 +211,11 @@
   background: linear-gradient(#63c9a8 0 2px, #13926f 2px, var(--db-tied) 40%, var(--db-tied-edge));
 }
 
-.db-clip[data-shut] {
+span.db-clip {
   cursor: default;
 }
 
-.db-clip:not([data-shut], :disabled):active {
+button.db-clip:not(:disabled):active {
   transform: translateY(2px) scale(0.98);
 }
 

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designQuestionLink, designStoryLink } from '../../routes/paths'
+import { designDraftLink, designQuestionLink, designStoryLink } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio, type Between, type KeptDesign } from '../../test-support/design-worker'
@@ -103,4 +103,36 @@ it('says of a question that the answer was handed in, until the studio has it', 
   const story = await openStory()
   expect(story.textContent).toContain('답을 맡겼습니다.')
   expect(screen.queryByRole('link', { name: '고르러 가기' })).toBeNull()
+})
+
+it('has what was said of a draft at the same place of the one that was made from it', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  bread.pins = [{ id: 1, draft: 1, frame: '390', x: 120, y: 340, say: '더 크게', at: START + 30 }]
+  openAt(designDraftLink(board, 'slow-bread', 2))
+
+  const word = await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
+  expect(word.closest('figure')?.getAttribute('aria-label')).toBe('시안 2')
+  expect([word.style.left, word.style.top]).toEqual(['120px', '340px'])
+})
+
+it('takes to the next draft only the words that the studio has', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 900))
+  between = (_, body) => (JSON.stringify(body).includes('빼 주세요')
+    ? Promise.resolve(Response.json({ status: 'failed_before_effect', result: { code: 'refused', message: '여기에는 남길 수 없습니다.' } }))
+    : undefined)
+  openAt(designDraftLink(board, 'slow-bread', 1))
+  for (const say of ['빼 주세요', '더 크게']) {
+    await press('그림에 말 남기기')
+    await press(say)
+    await screen.findByRole('button', { name: `남긴 말: ${say}` })
+  }
+  await press('남긴 말: 빼 주세요')
+  await screen.findByText(/여기에는 남길 수 없습니다/)
+  cleanup()
+
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
+  expect(screen.queryByRole('button', { name: /^앞 시안에 남긴 말: 빼 주세요/ })).toBeNull()
+  expect(screen.getByRole('button', { name: '남긴 말: 빼 주세요' }).dataset.way).toBe('refused')
 })

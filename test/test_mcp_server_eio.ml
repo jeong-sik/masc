@@ -5150,7 +5150,12 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
   let visible_log () =
     match (view "fleet").log with
     | View.Log_unavailable err -> Alcotest.fail (Store.error_to_string err)
-    | View.Log_available log -> log.last_committed_seq, log.committed_changes_count
+    | View.Log_available log ->
+      let recent =
+        List.map (fun (change : View.change) -> change.seq, change.fact_id, change.summary)
+          log.recent
+      in
+      log.last_committed_seq, log.committed_changes_count, recent
   in
   let log_page () =
     let response = admin "log" in
@@ -5169,7 +5174,8 @@ let check_private_index_batch ~base_path ~personal ~admin ~existing =
       expected_counts (upserted, pruned);
     Alcotest.(check int) "the owner sees the changed index" owner_count
       (view personal).index_count;
-    Alcotest.(check (pair int int)) "the fleet reader keeps its cursor and change count"
+    Alcotest.(check (triple int int (list (triple int string string))))
+      "the fleet reader keeps its cursor, change count and recent entries"
       original_log (visible_log ());
     Alcotest.(check bool) "the Admin's MCP change page stays the same"
       true (Yojson.Safe.equal original_page (log_page ()))

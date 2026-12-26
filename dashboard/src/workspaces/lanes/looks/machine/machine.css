@@ -80,10 +80,9 @@
 .half { border-radius: 9px; }
 .half .name { letter-spacing: -.04em; }
 .plate { background: none; box-shadow: none; }
-.plate .name { left: 31px; top: 50%; translate: 0 -50%; color: var(--ink-2); font-weight: 700; }
-.plate .number { color: color-mix(in oklab, var(--deep), black 20%); right: 18px; top: 50%; translate: 0 -50%; font-size: 15px; }
+.plate .name { top: 50%; translate: 0 -50%; color: var(--ink-2); font-weight: 700; }
+.plate .number { color: color-mix(in oklab, var(--deep), black 20%); top: 50%; translate: 0 -50%; font-variant-numeric: normal; }
 .number.unknown { font: 700 15px/1 var(--korean); color: var(--ink-2); }
-.plate .number.unknown { font-size: 12.5px; }
 .half .owed { font-size: 12.5px; line-height: 16px; }
 
 /* Switched off: it has sunk into the rack, and its light is out. */
@@ -126,6 +125,9 @@
 .key .name.two > * { display: block; }
 .key .count { right: 6px; bottom: 21px; font: 700 21px/1 var(--figures); }
 .key .count:empty { display: none; }
+.key .compact-row { inset: auto 0 0; display: flex; align-items: center; justify-content: center; gap: 4px; overflow: hidden; }
+.compact-row .count { font: 600 14px/1 var(--figures); }
+.compact .asks { left: auto; right: -2px; top: -4px; width: 16px; height: 16px; font-size: 13px; }
 .still { left: 0; right: 0; display: grid; justify-items: center; }
 .bare .count { bottom: 20px; right: 5px; padding: 2px 6px; border-radius: 9px; background: var(--ink); color: #fff; font-size: 14px; }
 .bare:has(.two) .count { bottom: 35px; }

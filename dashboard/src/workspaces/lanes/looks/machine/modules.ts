@@ -7,7 +7,7 @@ import { amount, fitLines, spanOf, type Measure } from '../kit/words'
 import { DAY_SLOTS, type DayCounts, type SceneFlow } from '../scene'
 import type { Module, ModuleSize, Rack } from './rack'
 import { UNLIT, hueOf, type Hue } from './tints'
-import { clamp, figureFont, flowFont, textFont } from './type'
+import { clamp, figureFont, flowFont, keeperFont, textFont } from './type'
 
 interface Look { readonly name: number; readonly figure: number; readonly head: number }
 const LOOKS: Readonly<Record<ModuleSize, Look>> = {
@@ -82,7 +82,8 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
 
   const plates = keyed<Module>(layer, ({ flow }) => flow.id, () => el('div', 'mod'), (module, plate) => {
     const { flow, size, x, y, w, h, jack, lever } = module, hue = flow.on ? hueOf(flow.tint) : UNLIT, others = flow.owner === 'other'
-    const made = JSON.stringify([size, Math.round(w), Math.round(h), flow.name, flow.on, flow.tint, flow.canChange, others, flow.lost === null, figureOf(flow, size).length, dpr, flow.lines[0]?.from.title])
+    const figure = figureOf(flow, size)
+    const made = JSON.stringify([size, w, h, flow.name, flow.on, flow.tint, flow.canChange, others, flow.lost === null, size === 'plate' ? figure : figure.length, dpr, flow.lines[0]?.from.title])
     if (plate.dataset.made !== made) {
       plate.dataset.made = made
       plate.className = ['mod', size, flow.on ? '' : 'dead', others ? 'others' : '', flow.canChange ? '' : 'locked', flow.lost === null ? '' : 'torn'].join(' ')
@@ -92,7 +93,7 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       if (toggle !== null) toggle.style.cssText = `left:${lever.x - x}px;top:${lever.y - y}px;width:${lever.w}px;height:${lever.h}px`
       if (hole !== null) hole.style.cssText = `left:${jack.x - jack.r - x}px;top:${jack.y - jack.r - y}px;width:${jack.r * 2}px;height:${jack.r * 2}px`
     } else if (plate.style.top !== `${y}px` || plate.style.left !== `${x}px`) { plate.style.left = `${x}px`; plate.style.top = `${y}px` }
-    put(plate.querySelector('.number'), figureOf(flow, size))
+    if (size !== 'plate') put(plate.querySelector('.number'), figure)
     const meter = plate.querySelector('canvas'), said = JSON.stringify(flow.day)
     if (meter !== null && meter.dataset.said !== said) {
       meter.dataset.said = said
@@ -106,9 +107,24 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
     const { flow, size, w, h, jack, lever, x } = module, look = LOOKS[size], tools = [el('i', 'switch'), el('i', 'jack')], text = figureOf(flow, size)
     const name = el('span', 'name'), number = el('span', text === UNKNOWN ? 'number unknown' : 'number', text)
     if (size === 'plate') {
-      const wide = text === '' ? 0 : measure(text, text === UNKNOWN ? textFont(12.5) : figureFont(15)) + 5, fitted = fitLines(flow.name, w - 32 - 17 - wide, { from: look.name, to: 12 }, 1, textFont, measure)
-      name.textContent = fitted.lines[0] ?? ''
-      name.style.fontSize = `${fitted.size}px`
+      // A five-column rack has little space between the switch and socket.
+      // Use the real edges of both controls. Never crop a number to a prefix.
+      const left = lever.x + lever.w + 3, right = jack.x - jack.r - 2, room = right - left
+      const fonts = text === UNKNOWN ? [textFont(12.5)] : [figureFont(15), keeperFont(14), keeperFont(12)]
+      const font = fonts.find(f => measure(text, f) <= room)
+      const wide = text === '' || font === undefined ? 0 : measure(text, font)
+      if (font === undefined) number.hidden = true
+      else {
+        number.style.font = font
+        number.style.right = `${x + w - right}px`
+      }
+      const free = room - (wide > 0 ? wide + 3 : 0)
+      if (free >= measure('…', textFont(12))) {
+        const fitted = fitLines(flow.name, free, { from: look.name, to: 12 }, 1, textFont, measure)
+        name.textContent = fitted.lines[0] ?? ''
+        name.style.left = `${left - x}px`
+        name.style.fontSize = `${fitted.size}px`
+      }
       return [name, number, ...tools]
     }
     const [from] = flow.lines.map((l) => l.from), senders = from?.keepers ?? []
@@ -137,11 +153,14 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       if (free > 34) { const words = fitLines(from.title, free, { from: small, to: 12 }, 1, textFont, measure), said = el('small', '', words.lines[0] ?? ''); said.style.fontSize = `${words.size}px`; head.append(said) }
     }
     number.style.cssText = `right:${size === 'xl' ? 14 : w - (jack.x - jack.r - x) + 7}px;top:${look.head + 2}px;font-size:${figure}px`
-    const top = look.head + (size === 'xl' ? 38 : 28), under = size === 'xl' ? lever.x - x - left - 18 - Math.max(wide - (w - 14 - (lever.x - x)), w > 440 ? OWED_WHOLE : OWED_SHORT) : w * 0.58, rows = Math.max(3, Math.round((h - top - 10) / clamp(5, under / DAY_SLOTS * (paired(under, 5) ? 2 : 1), 7)))
+    const top = look.head + (size === 'xl' ? 38 : 28), under = size === 'xl' ? lever.x - x - left - 18 - Math.max(wide - (w - 14 - (lever.x - x)), w > 440 ? OWED_WHOLE : OWED_SHORT) : w * 0.58
     const owed = el('span', 'owed')
     owed.dataset.room = String(lever.x - x - 10 - left - under - 8)
     owed.style.cssText = `right:${w - (lever.x - x) + 10}px;top:${jack.y - module.y - 9}px`
-    return [head, number, meterOf(left, top, under, h - top - 10, rows), owed, ...tools]
+    const available = h - top - 10
+    const rows = Math.max(3, Math.round(available / clamp(5, under / DAY_SLOTS * (paired(under, 5) ? 2 : 1), 7)))
+    const meter = under > 0 && available > 0 ? [meterOf(left, top, under, available, rows)] : []
+    return [head, number, ...meter, owed, ...tools]
   }
 
   function meterOf(x: number, y: number, w: number, h: number, rows: number): HTMLElement {

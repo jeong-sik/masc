@@ -9,7 +9,7 @@ import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
 import { LOW_KEY, tagRoom } from './cables'
 import { hueOf } from './tints'
-import { clamp, drawn, keeperFont, textFont } from './type'
+import { clamp, drawn, figureFont, keeperFont, textFont } from './type'
 
 /** Minutes after which a turn is long, and the lamps of its dial turn red. */
 const LONG_MIN = 30
@@ -18,7 +18,7 @@ interface Left { readonly tint: number; readonly count: number; readonly oldestA
 interface Key { readonly cell: Cell; readonly keeper: SceneKeeper | null; /** How far its plugs reach from its left edge. 0 without any. */ readonly plugs: number; readonly left: readonly Left[]; readonly asks: boolean; readonly index: number }
 
 /** `under`: a large key with a number too wide to stand beside the dial. */
-type Side = 'side' | 'under' | 'stack' | 'tall' | 'bare'
+type Side = 'side' | 'under' | 'stack' | 'tall' | 'bare' | 'compact'
 interface Dress {
   readonly side: Side
   readonly dial: number
@@ -44,6 +44,13 @@ const nameSize = ({ w, h, big }: Cell): number => big ? clamp(18, h * 0.085, 30)
 /** How a key of this size is filled. `side`: the dial at the left, words beside it. `stack`: words under it. */
 function dressOf({ cell, plugs, keeper }: Key, measure: Measure): Dress {
   const { w, h, big } = cell, top = plugs === 0 ? 0 : h < LOW_KEY ? 14 : 21, figures = Math.max(2, String(keeper?.backlog ?? 0).length), name = nameSize(cell)
+  // A dial and a separate line of type no longer fit. Keep the cable row
+  // free and lay the portrait and waiting count on a single line.
+  if (h < top + 24 + name * 1.1 + 6) {
+    const count = keeper?.backlog == null ? '–' : keeper.backlog === 0 ? '' : String(keeper.backlog)
+    const room = w - 8 - (count === '' ? 0 : measure(count, figureFont(14)) + 4)
+    return { side: 'compact', dial: Math.max(0, Math.min(h - top - 4, room)), top, discs: 0, flap: 0, two: false, aside: false }
+  }
   const longer = (room: number) => keeper !== null && tailStart(keeper.name) > 0 && measure(keeper.name, keeperFont(12.5)) > room
   if (big) {
     const from = h >= HIGH_FOR_HEAD ? name + 17 : top === 0 ? 8 : top + 1, foot = h >= HIGH_FOR_HEAD ? 28 : name + 11
@@ -117,7 +124,7 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
     const { cell, keeper } = key
     cap.style.cssText = `left:${cell.x}px;top:${cell.y}px;width:${cell.w}px;height:${cell.h}px`
     const dress = dressOf(key, measure), kind = keeper === null ? 'blank' : [dress.side, cell.big ? 'big' : '', keeper.activity, (keeper.backlog ?? 0) >= MUCH_BACKLOG ? 'hot' : '', key.plugs > 0 ? 'fed' : '', cell.h < LOW_KEY ? 'low' : '', key.asks ? 'waits' : ''].join(' ')
-    const made = `${kind}|${keeper?.name}|${Math.round(cell.w)}x${Math.round(cell.h)}|${dress.flap > 0 ? String(keeper?.backlog ?? 0).length : ''}|${cell.big ? Math.round(key.plugs) : ''}|${dress.two}|${dress.aside ? Math.round(key.plugs) : ''}`
+    const made = `${kind}|${keeper?.name}|${Math.round(cell.w)}x${Math.round(cell.h)}|${dress.flap > 0 ? String(keeper?.backlog ?? 0).length : ''}|${cell.big ? Math.round(key.plugs) : ''}|${dress.two}|${dress.aside ? Math.round(key.plugs) : ''}|${dress.side === 'compact' ? dress.dial : ''}`
     if (cap.dataset.made !== made) {
       cap.dataset.made = made
       cap.className = `key ${kind}`
@@ -127,6 +134,13 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
   })
 
   function partsOf(key: Key, keeper: SceneKeeper, { side, dial, top, flap, two, aside }: Dress): readonly HTMLElement[] {
+    if (side === 'compact') {
+      const row = el('span', 'compact-row')
+      row.style.top = `${top}px`
+      if (dial > 0) row.append(faces.make(keeper.name, dial))
+      row.append(el('b', 'count'))
+      return [row, ...key.asks ? [el('span', 'asks', '?')] : []]
+    }
     const { cell, plugs, asks } = key, works = side !== 'bare', face = el('span', works ? 'dial' : 'still')
     face.style.cssText = `--d:${dial}px;top:${top}px;padding-left:${aside ? plugs + 1 : 0}px`
     face.append(...works ? [el('i', 'ring')] : [], faces.make(keeper.name, works ? dial * 0.8 : dial))

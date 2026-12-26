@@ -101,6 +101,7 @@ function sayFitting(dots: Dots, text: string, x: number, y: number, room: number
   const whole = before + text + after, size = sizes.find((s) => wordDots(whole, s, font).w <= room)
   if (size !== undefined) return dots.say(whole, x, y, size, font)
   const last = sizes.at(-1) ?? 14, letters = [...text], cut = (most: number) => `${before}${letters.slice(0, most).join('').trimEnd()}…${after}`
+  if (wordDots(cut(0), last, font).w > room) return 0
   let low = 0, high = letters.length
   while (low < high) { const mid = Math.ceil((low + high) / 2); if (wordDots(cut(mid), last, font).w <= room) low = mid; else high = mid - 1 }
   return dots.say(cut(low), x, y, last, font)

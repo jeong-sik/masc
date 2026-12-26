@@ -248,7 +248,7 @@ let next_turn config =
   | Error error -> fail (Agent_core.Error.to_string error)
 ;;
 
-let test_restart ?(fault=Available) boundary () =
+let with_stopped_run boundary f =
   let root = Filename.temp_dir "autonomous-results-" "" in
   Fun.protect ~finally:(fun () ->
     Eio_main.run (fun env -> Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root)))
@@ -259,6 +259,37 @@ let test_restart ?(fault=Available) boundary () =
   with_runtime @@ fun env sw ->
   let config = Workspace.default_config root in
   let session_dir = Keeper_fs.keeper_session_dir config session_id in
+  f ~root ~config ~session_dir env sw
+;;
+
+let test_two_readers () =
+  with_stopped_run Cancel_batch @@ fun ~root ~config ~session_dir _env _sw ->
+  (* Both readers have already observed the same open head. Neither gets
+     to reload the other reader's result before it tries to install. *)
+  let original = Keeper_turn_history.Full (load session_dir) in
+  let trace_id = Keeper_id.Trace_id.of_string session_id |> get in
+  let recover () =
+    Eio.Fiber.yield ();
+    match Recovery.recover_before_turn ~base_path:root ~keeper_name ~session_dir
+            ~trace_id original with
+    | Ok history -> Some (Keeper_turn_history.checkpoint history)
+    | Error (Keeper_checkpoint_store.Store_error _) -> None
+    | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+  in
+  let left, right = Eio.Fiber.pair recover recover in
+  let winner = match left, right with
+    | Some saved, None | None, Some saved -> saved
+    | None, None -> fail "neither reader installed the closed transcript"
+    | Some _, Some _ -> fail "two readers installed from the same open head" in
+  check bool "the saved checkpoint matches the only successful installation" true
+    ((load session_dir).messages = winner.messages);
+  check bool "a fresh turn reads the winning result once" true
+    ((next_turn config).messages = winner.messages);
+  check int "neither reader re-executed the tools" 2 (effect_count root)
+;;
+
+let test_restart ?(fault=Available) boundary () =
+  with_stopped_run boundary @@ fun ~root ~config ~session_dir env sw ->
   let call_id = In_channel.with_open_bin (Filename.concat root "call") In_channel.input_all in
   let projection = Journal.reopen ~base_path:root ~keeper_name ~call_id |> get
     |> Journal.projection |> get in
@@ -360,6 +391,7 @@ let () =
         ; test_case "a batch interrupted inside its second effect" `Quick (test_restart In_batch)
         ; test_case "a cancelled second effect keeps the first result without a boot" `Quick
             (test_restart Cancel_batch)
+        ; test_case "concurrent readers of one open head install once" `Quick test_two_readers
         ; test_case "missing locator" `Quick (test_restart ~fault:Missing Deferred)
         ; test_case "corrupt locator" `Quick (test_restart ~fault:Broken Deferred)
         ; test_case "a locator with a missing journal" `Quick (test_restart ~fault:Journal_gone Deferred)

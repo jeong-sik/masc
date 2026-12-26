@@ -62,7 +62,16 @@ type classification =
 
 val equal : t -> t -> bool
 val to_json : t -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (t, string) result
+
+(** An unrecognized tag leaves the speaker unknown. A malformed object,
+    including a broken known answer alongside an unrecognized answer, is
+    corrupt. Neither case supplies a person or authorizes an action. *)
+type decode_error =
+  | Unknown_kind of string
+  | Malformed of string
+
+val decode_error_to_string : decode_error -> string
+val of_json : Yojson.Safe.t -> (t, decode_error) result
 
 (** The one-entry metadata to stamp on a message when it is created. *)
 val metadata : t -> Agent_core.Types.metadata

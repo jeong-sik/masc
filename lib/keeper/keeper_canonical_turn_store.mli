@@ -56,9 +56,10 @@ type canonical_turn =
   ; created_at : float
   ; input_speaker : Keeper_input_speaker.t option
       (** Who said [user_input], as the turn's input message carried it
-          ({!Keeper_input_speaker}). [None] when that message had no readable
-          speaker. {!messages_of_canonical_turn} stamps it back, so a rebuilt
-          input says who said it as the original did. *)
+          ({!Keeper_input_speaker}). [None] if the column is NULL or carries
+          an unrecognized speaker kind. Reads leave the stored value intact.
+          Malformed speaker data still fails the read. Only a known speaker
+          is stamped on the rebuilt message by {!messages_of_canonical_turn}. *)
   }
 
 (** Provider-neutral handoff projection combining the latest compaction anchor

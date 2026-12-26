@@ -57,8 +57,6 @@ let equal left right =
   | Person _, Host_prompt _ | Host_prompt _, Person _ -> false
 ;;
 
-;;
-
 let external_speaker_to_json ~kind { channel; user_id; user_name } =
   `Assoc
     [ "kind", `String kind
@@ -96,35 +94,20 @@ let to_json = function
 
 open Result.Syntax
 
-(* Exact field sets: a field this module does not write is a broken writer. *)
-let fields_exactly expected = function
-  | `Assoc fields ->
-    let names = List.map fst fields |> List.sort String.compare in
-    if List.equal String.equal names (List.sort String.compare expected)
-    then Ok fields
-    else
-      Error
-        (Printf.sprintf
-           "input speaker fields [%s], expected [%s]"
-           (String.concat "," names)
-           (String.concat "," expected))
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "input speaker must be a JSON object"
+type decode_error =
+  | Unknown_kind of string
+  | Malformed of string
+
+let decode_error_to_string = function
+  | Unknown_kind detail | Malformed detail -> detail
 ;;
 
-let kind_of = function
-  | `Assoc fields ->
-    (match List.assoc_opt "kind" fields with
-     | Some (`String kind) -> Ok kind
-     | Some _ | None -> Error "input speaker kind must be a string")
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "input speaker must be a JSON object"
-;;
+let malformed format = Printf.ksprintf (fun detail -> Error (Malformed detail)) format
 
 let field name fields =
   match List.assoc_opt name fields with
   | Some value -> Ok value
-  | None -> Error (Printf.sprintf "input speaker %s is missing" name)
+  | None -> malformed "input speaker %s is missing" name
 ;;
 
 let string_field name fields =
@@ -132,7 +115,35 @@ let string_field name fields =
   match value with
   | `String value -> Ok value
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-    Error (Printf.sprintf "input speaker %s must be a string" name)
+    malformed "input speaker %s must be a string" name
+;;
+
+let tag name fields =
+  Json_util.require_field_string ~surface:"input speaker" name fields
+  |> Result.map_error (fun detail -> Malformed detail)
+;;
+
+let tagged_object = function
+  | `Assoc fields ->
+    let* kind = tag "kind" fields in
+    Ok (kind, fields)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    malformed "input speaker must be a JSON object"
+;;
+
+(* Known tags go through [check_fields]. For an unrecognized tag we do not
+   know the field set, but a duplicate key is still a broken record. *)
+let unknown_kind fields detail =
+  let names = List.map fst fields in
+  if List.compare_lengths names (List.sort_uniq String.compare names) <> 0
+  then malformed "input speaker has duplicate fields"
+  else Error (Unknown_kind detail)
+;;
+
+(* Every required field is read by its decoder. Reject any additional ones. *)
+let check_fields allowed fields =
+  Json_util.reject_unknown_fields ~surface:"input speaker" ~allowed fields
+  |> Result.map_error (fun detail -> Malformed detail)
 ;;
 
 let string_option_field name fields =
@@ -141,83 +152,80 @@ let string_option_field name fields =
   | `Null -> Ok None
   | `String value -> Ok (Some value)
   | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-    Error (Printf.sprintf "input speaker %s must be a string or null" name)
+    malformed "input speaker %s must be a string or null" name
 ;;
 
-let list_field name fields =
-  let* value = field name fields in
-  match value with
-  | `List values -> Ok values
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-    Error (Printf.sprintf "input speaker %s must be a list" name)
-;;
-
-let external_speaker_of_json json =
-  let* fields = fields_exactly [ "kind"; "channel"; "user_id"; "user_name" ] json in
+let external_speaker_of_fields fields =
+  let* () = check_fields [ "kind"; "channel"; "user_id"; "user_name" ] fields in
   let* channel = string_field "channel" fields in
   let* user_id = string_option_field "user_id" fields in
   let* user_name = string_option_field "user_name" fields in
   Ok { channel; user_id; user_name }
 ;;
 
-let person_of_json json =
-  let* kind = kind_of json in
+let person_of_fields kind fields =
   match kind with
   | "owner" ->
-    let* _ = fields_exactly [ "kind" ] json in
+    let* () = check_fields [ "kind" ] fields in
     Ok Owner
   | "keeper" ->
-    let* fields = fields_exactly [ "kind"; "keeper_id" ] json in
+    let* () = check_fields [ "kind"; "keeper_id" ] fields in
     let* raw = string_field "keeper_id" fields in
     (match Keeper_identity.Keeper_id.of_string raw with
      | Some keeper_id when String.equal (Keeper_identity.Keeper_id.to_string keeper_id) raw ->
        Ok (Keeper keeper_id)
-     | Some _ | None -> Error "input speaker keeper_id is not a canonical Keeper id")
+     | Some _ | None -> malformed "input speaker keeper_id is not a canonical Keeper id")
   | "external" ->
-    let* speaker = external_speaker_of_json json in
+    let* speaker = external_speaker_of_fields fields in
     Ok (External speaker)
   | "guest" ->
-    let* speaker = external_speaker_of_json json in
+    let* speaker = external_speaker_of_fields fields in
     Ok (Guest speaker)
   | "agent_session" ->
-    let* fields = fields_exactly [ "kind"; "name" ] json in
+    let* () = check_fields [ "kind"; "name" ] fields in
     let* name = string_field "name" fields in
     Ok (Agent_session name)
-  | other -> Error (Printf.sprintf "input speaker person kind %S is unknown" other)
+  | "host_prompt" -> malformed "a host prompt cannot answer an Ask"
+  | other -> unknown_kind fields (Printf.sprintf "input speaker kind %S is unknown" other)
+;;
+
+let answered_asks_of_fields fields =
+  let* value = field "answered_asks" fields in
+  (* An unrecognized answer makes the whole attribution unavailable. Still
+     validate the remaining answers so corruption wins in either order. *)
+  let rec loop acc = function
+    | [] -> Result.map List.rev acc
+    | json :: rest ->
+      let* kind, fields = tagged_object json in
+      (match person_of_fields kind fields with
+       | Ok person -> loop (Result.map (List.cons person) acc) rest
+       | Error (Unknown_kind _ as err) -> loop (Error err) rest
+       | Error (Malformed _ as err) -> Error err)
+  in
+  match value with
+  | `List answers -> loop (Ok []) answers
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+    malformed "input speaker answered_asks must be a list"
 ;;
 
 let of_json json =
-  let* kind = kind_of json in
+  let* kind, fields = tagged_object json in
   match kind with
   | "host_prompt" ->
-    let* host_prompt =
-      match json with
-      | `Assoc fields -> string_field "host_prompt" fields
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        Error "input speaker must be a JSON object"
-    in
+    let* host_prompt = tag "host_prompt" fields in
     (match host_prompt with
      | "official_client_resume" ->
-       let* _ = fields_exactly [ "kind"; "host_prompt" ] json in
+       let* () = check_fields [ "kind"; "host_prompt" ] fields in
        Ok (Host_prompt Official_client_resume)
      | "autonomous_wake" ->
-       let* fields = fields_exactly [ "kind"; "host_prompt"; "answered_asks" ] json in
-       let* answered_asks = list_field "answered_asks" fields in
-       let* answered_asks =
-         let rec loop acc = function
-           | [] -> Ok (List.rev acc)
-           | json :: rest ->
-             let* person = person_of_json json in
-             loop (person :: acc) rest
-         in
-         loop [] answered_asks
-       in
+       let* () = check_fields [ "kind"; "host_prompt"; "answered_asks" ] fields in
+       let* answered_asks = answered_asks_of_fields fields in
        Ok (Host_prompt (Autonomous_wake { answered_asks }))
-     | other -> Error (Printf.sprintf "input speaker host prompt %S is unknown" other))
-  | "owner" | "keeper" | "external" | "guest" | "agent_session" ->
-    let* person = person_of_json json in
+     | other ->
+       unknown_kind fields (Printf.sprintf "input speaker host prompt %S is unknown" other))
+  | person_kind ->
+    let* person = person_of_fields person_kind fields in
     Ok (Person person)
-  | other -> Error (Printf.sprintf "input speaker kind %S is unknown" other)
 ;;
 
 let metadata speaker = [ Agent_core.Types.Input_speaker.entry (to_json speaker) ]
@@ -229,7 +237,7 @@ let classify metadata =
   | Agent_core.Types.Input_speaker.Present json ->
     (match of_json json with
      | Ok speaker -> Present speaker
-     | Error detail -> Invalid detail)
+     | Error error -> Invalid (decode_error_to_string error))
 ;;
 
 let of_ask_responder (responder : Keeper_ask.responder) =

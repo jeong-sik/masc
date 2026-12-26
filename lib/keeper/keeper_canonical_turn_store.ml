@@ -498,16 +498,22 @@ let inspect_stats ~keepers_dir ~keeper_id =
       }
 ;;
 
-(* NULL is a turn whose input carried no readable speaker; anything else is
-   the speaker [Keeper_input_speaker.to_json] wrote. *)
-let decode_input_speaker_column stmt index =
+(* Unknown kinds can come from a newer writer. Keep the turn unattributed
+   in memory and leave its original metadata in the journal. *)
+let decode_input_speaker_column ~turn_id stmt index =
   match Sqlite3.column stmt index with
   | Sqlite3.Data.NULL -> Ok None
   | Sqlite3.Data.TEXT raw ->
     let* json = decode_json_column ~context:"input_speaker_json" raw in
-    Keeper_input_speaker.of_json json
-    |> Result.map Option.some
-    |> Result.map_error (fun detail -> Corrupt_record { context = "input_speaker_json"; detail })
+    (match Keeper_input_speaker.of_json json with
+     | Ok speaker -> Ok (Some speaker)
+     | Error (Keeper_input_speaker.Unknown_kind _) ->
+       Log.Keeper.warn
+         "canonical turn %S has an unknown speaker kind and was read without attribution"
+         (Turn_id.to_string turn_id);
+       Ok None
+     | Error (Keeper_input_speaker.Malformed detail) ->
+       Error (Corrupt_record { context = "input_speaker_json"; detail }))
   | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _ ->
     Error
       (Corrupt_record
@@ -575,7 +581,7 @@ let decode_row stmt =
            })
   in
   let created_at = Sqlite3.column_double stmt 9 in
-  let* input_speaker = decode_input_speaker_column stmt 10 in
+  let* input_speaker = decode_input_speaker_column ~turn_id stmt 10 in
   Ok
     { turn_id
     ; parent_turn_id
@@ -594,7 +600,7 @@ let decode_row stmt =
 let select_columns =
   "turn_id, parent_turn_id, runtime_kind, runtime_id, user_input, \
    tool_calls_json, assistant_output, usage_json, compaction_epoch_id, created_at, \
-   input_speaker_json"
+   input_speaker_json, seq"
 ;;
 
 let lookup_history_reset_in_tx db =
@@ -935,35 +941,38 @@ let commit_turn
            }))
 ;;
 
-let step_all_turns db operation stmt =
-  let rec loop acc =
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW
-    then (
-      let* row = decode_row stmt in
-      loop (row :: acc))
-    else if rc = Sqlite3.Rc.DONE
-    then Ok (List.rev acc)
-    else Error (Sql.failure db operation rc)
-  in
-  loop []
+(* Both the public listing and handoff must read exactly the same rows
+   and apply the same corruption policy. Only handoff needs their sequence. *)
+let read_turns_in_tx db ~operation ~project =
+  let* ready = Sql.table_exists db "canonical_turns" in
+  if not ready
+  then Ok []
+  else
+    Sql.with_statement
+      db
+      operation
+      ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq ASC")
+      (fun stmt ->
+         let rec loop acc =
+           let rc = Sqlite3.step stmt in
+           if rc = Sqlite3.Rc.ROW
+           then (
+             let* row = decode_row stmt in
+             let* seq = decode_int64_column ~context:"canonical_turns.seq" stmt 11 in
+             loop (project seq row :: acc))
+           else if rc = Sqlite3.Rc.DONE
+           then Ok (List.rev acc)
+           else Error (Sql.failure db operation rc)
+         in
+         loop [])
 ;;
 
 let list_turns ~keepers_dir ~keeper_id =
   let* res =
     with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
       with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
-        let* ready = Sql.table_exists db "canonical_turns" in
-        if not ready
-        then Ok (Some [])
-        else
-          Sql.with_statement
-            db
-            "list_turns"
-            ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq ASC")
-            (fun stmt ->
-               let* rows = step_all_turns db "list_turns" stmt in
-               Ok (Some rows))))
+        let* rows = read_turns_in_tx db ~operation:"list_turns" ~project:(fun _ row -> row) in
+        Ok (Some rows)))
   in
   Ok (Option.value ~default:[] res)
 ;;
@@ -1017,103 +1026,6 @@ let messages_of_canonical_turn (turn : canonical_turn) =
       ]
   in
   user_msgs @ assistant_msgs
-;;
-
-let list_turns_with_seq_in_tx db =
-  let* ready = Sql.table_exists db "canonical_turns" in
-  if not ready
-  then Ok []
-  else
-    Sql.with_statement
-      db
-      "list_turns_with_seq"
-      ("SELECT seq, " ^ select_columns ^ " FROM canonical_turns ORDER BY seq ASC")
-      (fun stmt ->
-         let rec loop acc =
-           let rc = Sqlite3.step stmt in
-           if rc = Sqlite3.Rc.ROW
-           then (
-             let* seq = decode_int64_column ~context:"canonical_turns.seq" stmt 0 in
-             let* turn_id =
-               match Sqlite3.column stmt 1 with
-               | Sqlite3.Data.TEXT s when not (String.equal (String.trim s) "") ->
-                 Ok (Turn_id.of_string s)
-               | Sqlite3.Data.NONE
-               | Sqlite3.Data.NULL
-               | Sqlite3.Data.INT _
-               | Sqlite3.Data.FLOAT _
-               | Sqlite3.Data.TEXT _
-               | Sqlite3.Data.BLOB _ ->
-                 Error
-                   (Corrupt_record
-                      { context = "turn_id"; detail = "expected non-blank TEXT for turn_id" })
-             in
-             let* parent_turn_id =
-               match Sqlite3.column stmt 2 with
-               | Sqlite3.Data.NULL -> Ok None
-               | Sqlite3.Data.TEXT s when not (String.equal (String.trim s) "") ->
-                 Ok (Some (Turn_id.of_string s))
-               | Sqlite3.Data.NONE
-               | Sqlite3.Data.INT _
-               | Sqlite3.Data.FLOAT _
-               | Sqlite3.Data.TEXT _
-               | Sqlite3.Data.BLOB _ ->
-                 Error
-                   (Corrupt_record
-                      { context = "parent_turn_id"
-                      ; detail = "expected NULL or non-blank TEXT for parent_turn_id"
-                      })
-             in
-             let* runtime_kind =
-               runtime_kind_of_string (Sqlite3.column_text stmt 3)
-               |> Result.map_error (fun detail ->
-                 Corrupt_record { context = "runtime_kind"; detail })
-             in
-             let runtime_id = Sqlite3.column_text stmt 4 in
-             let user_input = Sqlite3.column_text stmt 5 in
-             let* tool_calls_json =
-               decode_json_column ~context:"tool_calls_json" (Sqlite3.column_text stmt 6)
-             in
-             let assistant_output = Sqlite3.column_text stmt 7 in
-             let* usage_json =
-               decode_json_column ~context:"usage_json" (Sqlite3.column_text stmt 8)
-             in
-             let* compaction_epoch_id =
-               match Sqlite3.column stmt 9 with
-               | Sqlite3.Data.NULL -> Ok None
-               | Sqlite3.Data.INT i -> Ok (Some (Int64.to_int i))
-               | Sqlite3.Data.NONE
-               | Sqlite3.Data.FLOAT _
-               | Sqlite3.Data.TEXT _
-               | Sqlite3.Data.BLOB _ ->
-                 Error
-                   (Corrupt_record
-                      { context = "compaction_epoch_id"
-                      ; detail = "expected INTEGER or NULL for compaction_epoch_id"
-                      })
-             in
-             let created_at = Sqlite3.column_double stmt 10 in
-             let* input_speaker = decode_input_speaker_column stmt 11 in
-             let row =
-               { turn_id
-               ; parent_turn_id
-               ; runtime_kind
-               ; runtime_id
-               ; user_input
-               ; tool_calls_json
-               ; assistant_output
-               ; usage_json
-               ; compaction_epoch_id
-               ; created_at
-               ; input_speaker
-               }
-             in
-             loop ((seq, row) :: acc))
-           else if rc = Sqlite3.Rc.DONE
-           then Ok (List.rev acc)
-           else Error (Sql.failure db "list_turns_with_seq" rc)
-         in
-         loop [])
 ;;
 
 let lookup_turn_seq_in_tx db turn_id =
@@ -1323,7 +1235,9 @@ let load_handoff_context ~keepers_dir ~keeper_id =
           | Some a when a.Keeper_compaction.epoch_id > reset_after_anchor_epoch -> Some a
           | Some _ | None -> None
         in
-        let* all_rows = list_turns_with_seq_in_tx db in
+        let* all_rows =
+          read_turns_in_tx db ~operation:"list_turns_with_seq" ~project:(fun seq row -> seq, row)
+        in
         let post_reset_rows = List.filter (fun (seq, _) -> seq > reset_after_seq) all_rows in
         match effective_anchor with
         | None -> Ok (Some (None, List.map snd post_reset_rows))

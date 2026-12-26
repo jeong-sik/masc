@@ -5,6 +5,7 @@
 
 module Http = Http_server_eio
 module Execute = Server_dashboard_http_keeper_event_queue_operator_execute
+module Operator = Server_dashboard_http_keeper_event_queue_operator
 
 module Fields = Server_request_fields
 
@@ -46,6 +47,7 @@ type row_result =
   { row : row
   ; status : row_status
   ; response : Yojson.Safe.t option
+  ; audit : Yojson.Safe.t
   }
 
 let optional_strings name fields =
@@ -282,22 +284,26 @@ let write_backup ~base_path ~operation_id backup =
     |> Result.map (fun () -> path)
 ;;
 
-let cancel_row ~config ~operation_id ~reason (row : row) =
+let cancel_row ~config ~actor ~operation_id ~reason (row : row) =
   let operator_operation_id =
     Printf.sprintf "bulk:%s:%s:%s:%s" operation_id row.keeper_name row.source_ref
       (Int64.to_string row.source_incarnation)
   in
-  match Execute.run ~config ~keeper_name:row.keeper_name
-          (Execute.Cancel { source_ref = row.source_ref
-                          ; source_incarnation = row.source_incarnation
-                          ; operator_operation_id; reason }) with
-  | Error detail -> { row; status = Failed detail; response = None }
+  let result, audit =
+    Operator.run_recorded ~config ~actor ~keeper_name:row.keeper_name
+      (Execute.Cancel { source_ref = row.source_ref
+                      ; source_incarnation = row.source_incarnation
+                      ; operator_operation_id; reason })
+  in
+  match result with
+  | Error detail -> { row; status = Failed detail; response = None; audit }
   | Ok outcome ->
     { row
     ; status = (match outcome.Execute.completion with
                 | Execute.Complete -> Cancelled
                 | Execute.Committed_followup_failed -> Committed_followup_failed)
     ; response = Some outcome.response
+    ; audit
     }
 ;;
 
@@ -315,7 +321,8 @@ let row_result_json result =
   `Assoc
     ([ "row", row_json result.row; "status", `String status ]
      @ error
-     @ (match result.response with None -> [] | Some response -> [ "result", response ]))
+     @ (match result.response with None -> [] | Some response -> [ "result", response ])
+     @ [ "audit", result.audit ])
 ;;
 
 let preview_json ~workspace rows =
@@ -330,7 +337,7 @@ let preview_json ~workspace rows =
     ]
 ;;
 
-let handle_post state ~actor:_ req reqd body =
+let handle_post state ~actor req reqd body =
   let respond ?(status = `OK) json =
     Http.Response.json_value ~status ~request:req json reqd
   in
@@ -370,7 +377,7 @@ let handle_post state ~actor:_ req reqd body =
            match write_backup ~base_path:config.Workspace.base_path ~operation_id backup with
            | Error detail -> reject `Internal_server_error ("backup write failed: " ^ detail)
            | Ok path ->
-             let results = execute_rows ~cancel:(cancel_row ~config) ~operation_id ~reason rows in
+             let results = execute_rows ~cancel:(cancel_row ~config ~actor) ~operation_id ~reason rows in
              let cancelled, followup_failed, failed =
                List.fold_left (fun (cancelled, followup, failed) result ->
                  match result.status with

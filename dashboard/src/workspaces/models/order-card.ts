@@ -13,7 +13,7 @@ import { OrderKeepers, useMoveKeeper } from './order-keepers'
 import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
 import { CardNote } from './save-note'
 import { OrderWindow } from './window-choice'
-import { backWords, fusionPresets, say } from './words'
+import { backWords, say } from './words'
 
 /** What the server says of an order nobody can answer. Its steps, right above, say why. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
@@ -113,7 +113,7 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
       <${StuckLine} order=${order} />
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
-      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} fusions=${fusionPresets(order).length} onNewOrder=${onNewOrder} />
+      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
     </article>
   `
 }

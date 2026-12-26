@@ -405,7 +405,7 @@ export function buildAttentionQueue(params: {
   if (notLoaded) {
     items.push({
       id: 'model-settings',
-      kind: 'keeper_failure',
+      kind: 'model_settings',
       severity: 'critical',
       keeper: null,
       title: '쓸 수 있는 모델 설정 없음',

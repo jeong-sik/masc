@@ -221,7 +221,7 @@ interface PulseAttentionRow {
 export type PulseAttentionItem = PulseAttentionRow & (
   | { readonly kind: 'keeper_failure'; readonly raw: PulseKeeperRow }
   | {
-      readonly kind: 'approval' | 'ask' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection'
+      readonly kind: 'approval' | 'ask' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection' | 'model_settings'
       readonly raw: unknown
     }
 )

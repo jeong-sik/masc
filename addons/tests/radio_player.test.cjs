@@ -2634,40 +2634,79 @@ test("a listener who heard the introduction hears the song from its first note",
   assert.equal(ended, 1);
 });
 
-for (const [name, following] of [
-  ["a pause", { state: "waiting", playing: null }],
-  ["a presenter", { state: "live", playing: { ...voice(10, 0), id: "next-line", started_at: 292, ends_at: 302, remaining: 10 } }],
-]) {
+// A song that began `late` seconds after the station and is `left` seconds
+// from its ending when the station's cut arrives.
+async function lateSong(t, late, left) {
+  const waits = [];
+  const r = viewReceiver(t, { timers: {
+    setTimeout: (fn, ms) => { waits.push({ fn, ms }); return waits.length; }, clearTimeout() {},
+  } });
+  r.radio.sync(introducedAt(105));
+  await flush();
+  r.radio.sync(songAt(113));
+  await flush();
+  r.advance(late - 1);
+  r.playing(0);
+  r.advance(180 - left);
+  r.position(180 - left);
+  waits.length = 0;
+  async function heardLine(duration) {
+    await flush();
+    const before = r.starts.length;
+    r.decodes.at(-1)(speech(duration));
+    await flush();
+    assert.equal(r.radio.listeningState().source, "voice");
+    assert.equal(r.starts.length, before + 1);
+    assert.ok(r.starts.at(-1).offset <= 1, "the line starts at its first syllable");
+  }
+  return { ...r, waits, heardLine };
+}
+const nextLine = (now, duration, startedAt = now) => ({
+  state: "live", channel: { id: "main" }, now, up_next: [],
+  playing: { ...voice(duration, now - startedAt), id: "next-line", started_at: startedAt,
+    ends_at: startedAt + duration, remaining: startedAt + duration - now },
+});
+const pauseAt = now => ({ state: "waiting", channel: { id: "main" }, now, playing: null, up_next: [] });
+
+for (const [name, next] of [["a pause", pauseAt], ["a presenter", now => nextLine(now, 10, 292)]]) {
   test(`a song that began late reaches its ending before ${name}`, async t => {
-    const waits = [];
-    const r = viewReceiver(t, { timers: {
-      setTimeout: (fn, ms) => { waits.push({ fn, ms }); return waits.length; }, clearTimeout() {},
-    } });
-    r.radio.sync(introducedAt(105));
-    await flush();
-    r.radio.sync(songAt(113));
-    await flush();
-    r.advance(4);
-    r.playing(0);
-    r.advance(175);
-    r.position(175);
-    const next = { ...following, channel: { id: "main" }, now: 292, up_next: [] };
-    waits.length = 0;
-    assert.equal(r.radio.sync(next), "deferred");
-    assert.deepEqual(waits.map(w => w.ms), [5060]);
+    const r = await lateSong(t, 5, 5);
+    assert.equal(r.radio.sync(next(292)), "deferred");
+    assert.deepEqual(r.waits.map(w => w.ms), [5060]);
     assert.deepEqual(r.stops, []);
     // Another poll neither cuts the song nor gives it more time.
     r.advance(3);
     r.position(178);
-    assert.equal(r.radio.sync({ ...next, now: 295 }), "deferred");
-    assert.equal(waits.length, 1);
+    assert.equal(r.radio.sync(next(295)), "deferred");
+    assert.equal(r.waits.length, 1);
     r.advance(2.06);
     r.position(180);
-    waits[0].fn();
-    await flush();
-    assert.notEqual(r.radio.listeningState().source, "youtube");
+    r.waits[0].fn();
+    if (name === "a presenter") await r.heardLine(10);
+    else assert.equal(r.radio.listeningState().source, "idle");
   });
 }
+
+test("a line shorter than the song's ending is not lost to it", async t => {
+  const r = await lateSong(t, 13, 13);
+  assert.equal(r.radio.sync(pauseAt(292)), "deferred");
+  r.advance(2);
+  r.position(169);
+  // It is on air for four seconds, and the first poll left six.
+  assert.equal(r.radio.sync(nextLine(294, 4)), "deferred");
+  assert.deepEqual(r.waits.map(w => w.ms), [8060, 3060]);
+  r.advance(3.06);
+  r.waits[1].fn();
+  await r.heardLine(4);
+});
+
+test("leaving the tab while a song ends moves on to the line that waits", async t => {
+  const r = await lateSong(t, 5, 5);
+  assert.equal(r.radio.sync(nextLine(292, 10)), "deferred");
+  r.advance(1);
+  r.hide();
+  await r.heardLine(10);
+});
 
 test("a song that a presenter cuts short does not play on", async t => {
   const r = viewReceiver(t);
@@ -12884,7 +12923,7 @@ function appleBrowser(t) {
       grant();
     });
   }
-  const locks = {
+  const shared = {
     request(name, options, run) {
       return new Promise((done, fail) => {
         const ask = { run, done, fail };
@@ -12913,7 +12952,7 @@ function appleBrowser(t) {
   }
   return {
     displace,
-    async open({ preferred, tune = true, supported = true } = {}) {
+    async open({ preferred, tune = true, locks = shared } = {}) {
       const heard = {}, calls = [];
       const tab = { calls, primary: true, tell: name => heard[name]?.(), kit: {
         isAuthorized: true, isPlaying: false, playbackState: 0,
@@ -12930,7 +12969,7 @@ function appleBrowser(t) {
         stop() { this.playbackState = 4; this.isPlaying = false; },
       } };
       const r = viewReceiver(t, { tune, timers: {
-        navigator: supported ? { locks } : {},
+        navigator: { locks },
         ...(preferred && { localStorage: { getItem: key => key === "masc.radio.player.v1" ? preferred : null, setItem() {} } }),
         fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
         MusicKit: { configure: async () => tab.kit },
@@ -12953,6 +12992,7 @@ const appleSongAt = (elapsed, details = {
   data.channel = { id: "main" };
   return data;
 };
+const onlyApple = at => appleSongAt(at, { source: "apple_music", apple_song: "111" });
 const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
 
 test("only opening the radio in another tab does not silence the song in this one", async t => {
@@ -13014,7 +13054,6 @@ test("a tab that chose Apple Music says that another tab has it and can take it 
 
 test("a song that only Apple Music has waits for its tab without starting over and over", async t => {
   const browser = appleBrowser(t);
-  const onlyApple = at => appleSongAt(at, { source: "apple_music", apple_song: "111" });
   const first = await browser.open();
   first.radio.sync(onlyApple(40));
   await settle();
@@ -13033,15 +13072,81 @@ test("a song that only Apple Music has waits for its tab without starting over a
 
 test("without locks two tabs do not take Apple Music from each other forever", async t => {
   const browser = appleBrowser(t);
-  const first = await browser.open({ supported: false });
+  const first = await browser.open({ locks: null });
   first.radio.sync(appleSongAt(40));
   await settle();
-  const second = await browser.open({ supported: false });
+  const second = await browser.open({ locks: null });
   second.radio.sync(appleSongAt(45));
   await settle();
   assert.equal(second.playing(), true);
   assert.equal(first.radio.appleStopped(), "paused");
   assert.equal(first.elements.hear.hidden, false);
+});
+
+test("a listener who prefers YouTube keeps a song that only Apple Music has", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open({ preferred: "youtube" });
+  first.radio.sync(onlyApple(40));
+  await settle();
+  assert.equal(first.playing(), true);
+  await browser.open({ tune: false });
+  await settle();
+  assert.equal(first.playing(), true);
+});
+
+test("a tab that never pressed for Apple Music waits for the one that did", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  first.radio.sync(onlyApple(40));
+  await settle();
+  const second = await browser.open({ preferred: "youtube" });
+  second.radio.sync(onlyApple(45));
+  await settle();
+  assert.equal(first.playing(), true);
+  assert.equal(second.radio.appleStopped(), "elsewhere");
+  first.radio.toggleTune();
+  await settle();
+  assert.equal(second.playing(), true);
+  assert.equal(second.radio.appleStopped(), null);
+});
+
+test("a tab tuned earlier does not take the next song from the tab tuned last", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  const second = await browser.open();
+  second.radio.sync(appleSongAt(40));
+  await settle();
+  first.radio.sync(appleSongAt(41));
+  await settle();
+  assert.equal(second.playing(), true);
+  assert.equal(first.radio.listeningState().source, "youtube");
+});
+
+test("another tab that opens while a song is still starting does not leave it silent", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  const seek = first.kit.seekToTime;
+  let arrive;
+  first.kit.seekToTime = at => new Promise(resolve => {
+    first.kit.seekToTime = seek;
+    first.calls.push(at);
+    arrive = resolve;
+  });
+  first.radio.sync(appleSongAt(40));
+  await settle();
+  await browser.open({ tune: false });
+  assert.equal(first.playing(), false);
+  arrive();
+  await settle();
+  assert.equal(first.playing(), true);
+  assert.deepEqual(first.calls, ["111", 40, "111", 40]);
+});
+
+test("a browser that refuses locks still plays Apple Music", async t => {
+  const tab = await appleBrowser(t).open({ locks: { request: async () => { throw new Error("SecurityError"); } } });
+  tab.radio.sync(appleSongAt(40));
+  await settle();
+  assert.equal(tab.playing(), true);
 });
 
 test("Apple Music that breaks in the middle of a song hands over to the video", async t => {
@@ -13062,10 +13167,15 @@ test("a pause from the keyboard shows the button and a resume hides it", async t
   tab.tell("playbackStateDidChange");
   assert.equal(tab.radio.appleStopped(), "paused");
   assert.equal(tab.elements.hear.hidden, false);
+  tab.tell("primaryPlayerDidChange");
   Object.assign(tab.kit, { playbackState: 2, isPlaying: true });
   tab.tell("playbackStateDidChange");
   assert.equal(tab.radio.appleStopped(), null);
   assert.equal(tab.elements.hear.hidden, true);
+  // A second pause is the listener's own, whatever other tabs did before it.
+  Object.assign(tab.kit, { playbackState: 3, isPlaying: false });
+  tab.tell("playbackStateDidChange");
+  assert.equal(tab.radio.appleStopped(), "paused");
 });
 
 test("a reopened browser that waits for a press shows the button instead of a silent card", async t => {

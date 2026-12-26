@@ -32,6 +32,7 @@
   // How long the next item may wait for the ending of a song that began late.
   // The rest of the opening lag is left for the next song to load.
   const SONG_ENDING_SECONDS = 8;
+  const SPOKEN_FETCH_SECONDS = 1;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -85,6 +86,7 @@
   let voiceChannelId = null;
   let pendingAfterVoice = null;
   let voiceTailTimer = null;
+  let voiceTailDue = 0;
   const voiceBufferCache = Object.create(null);
   const voiceCacheOrder = [];
   // The standalone player has no RadioListening selector. Give it the
@@ -433,26 +435,48 @@
 
   // Whether this tab may start Apple's player, now or once the browser answers.
   function takeAppleTurn() {
-    if (!appleLocks || appleTurn?.held) return true;
     const steal = claimApple;
     claimApple = false;
-    if (appleElsewhere && !steal) return false;
-    return new Promise(resolve => askForApple(steal ? { steal } : { ifAvailable: true }, held => {
+    if (!appleLocks || appleTurn?.held) return true;
+    // Asking twice would find this tab's own first request in the way.
+    if (!steal && appleTurn?.answer) return appleTurn.answer;
+    if (!steal && appleElsewhere) return false;
+    appleElsewhere = false;
+    const replaced = appleTurn?.settle;
+    let settle;
+    const answer = new Promise(resolve => { settle = resolve; });
+    askForApple(steal ? { steal } : { ifAvailable: true }, held => {
       if (!held) waitForApple();
-      resolve(held);
-    }));
+      settle(held);
+    });
+    Object.assign(appleTurn, { answer, settle });
+    replaced?.(answer);
+    return answer;
   }
 
   function releaseAppleTurn() {
     const turn = appleTurn;
+    claimApple = false;
     appleTurn = null;
     appleElsewhere = false;
+    turn?.settle?.(false);
     turn?.release?.();
   }
 
+  const prefersApple = () => listening?.preferred === "auto" || listening?.preferred === "apple_music";
+
+  // The listener pressed something here. Take the player at the press: a
+  // claim kept for the next song could rob a tab that was tuned after it.
+  function claimAppleTurn(wanted = !listening || prefersApple() || mkStoppedSeq === seq) {
+    if (!tuned || !wanted) return;
+    claimApple = true;
+    if (isAppleMusicReady()) takeAppleTurn();
+  }
+
   function resyncApple() {
-    if (!tuned || !lastSyncOnAir || awaitingFirstSnapshot
-        || ytBufferPause?.seq === seq || listening?.preferred === "youtube") return;
+    if (claimApple && isAppleMusicReady()) takeAppleTurn();
+    if (!tuned || !lastSyncOnAir || awaitingFirstSnapshot || ytBufferPause?.seq === seq
+        || (listening?.preferred === "youtube" && activeSource !== "apple_music")) return;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
   }
@@ -471,7 +495,9 @@
     if (!mkPlaying) {
       // The listener resumed it from the keyboard or their headphones.
       if (state !== APPLE_STATE.playing || mkStoppedSeq !== seq) return;
+      claimAppleTurn();
       mkPlaying = true;
+      mkDisplaced = false;
       mkStoppedSeq = null;
       gestureSeq = null;
       if (hearBtn) hearBtn.hidden = true;
@@ -488,7 +514,10 @@
       flushPendingAfterVoice(seq);
       return;
     }
-    if (state !== APPLE_STATE.paused) return;
+    if (state === APPLE_STATE.paused) applePaused();
+  }
+
+  function applePaused() {
     const displaced = mkDisplaced;
     mkDisplaced = false;
     // Without the lock two tabs would take the player from each other forever.
@@ -557,6 +586,7 @@
         || !["live", "waiting", "off_schedule"].includes(onAir.state) || onAir.channel?.id !== activeChannelId
         || song?.kind !== "track" || song.id !== activeSegId || onAir.playing?.id === song.id
         || musicSilent()) return null;
+    const next = onAir.playing;
     const over = onAir.now + drift - song.ends_at;
     if (!(over >= 0)) return null;
     let position = NaN;
@@ -564,7 +594,9 @@
       if (activeSource === "youtube" && ytPlaying) position = ytPlayer.getCurrentTime();
       if (activeSource === "apple_music" && mkPlaying && mkNaturalEndSeq !== seq) position = mkInstance.currentPlaybackTime;
     } catch (_) { return null; }
-    const left = Math.min(song.duration - position, SONG_ENDING_SECONDS - over);
+    let left = Math.min(song.duration - position, SONG_ENDING_SECONDS - over);
+    // A spoken line can be fetched only while it is on air.
+    if (next && next.kind !== "track") left = Math.min(left, next.remaining - drift - SPOKEN_FETCH_SECONDS);
     return left > 0.15 ? left : null;
   }
 
@@ -1440,6 +1472,7 @@
   }
 
   function finishYouTubeSlot() {
+    if (flushPendingAfterVoice(seq)) return;
     retireAudio(awaitingHandoff(lastSyncOnAir, true));
     onTrackEndedCb?.();
   }
@@ -1467,7 +1500,11 @@
   // airtime. Only startup and a fresh return may move the listener.
   function catchUpYouTube() {
     if (!ytClock || !ytPlaying || !ytPlayer || ytLoadSeq !== seq || activeSource !== "youtube") return;
-    if (ytClock.position() >= ytClock.end) return finishYouTubeSlot();
+    if (ytClock.position() >= ytClock.end) {
+      // A song that is allowed its ending can still buffer on the way there.
+      if (!pendingAfterVoice) finishYouTubeSlot();
+      return;
+    }
     if (!ytJoining) return;
     ytJoining = false;
     try {
@@ -2382,6 +2419,7 @@
         await providerReady(change);
         if (superseded()) return;
         applyVolume();
+        mkDisplaced = false;
         const playing = Promise.resolve(mkInstance.play());
         try {
           await providerReady(playing);
@@ -2402,14 +2440,22 @@
             if (superseded()) return;
           }
         }
+        // Another tab can pause this one while the song is still starting.
+        if (mkInstance.playbackState === APPLE_STATE.paused) {
+          appleSettled();
+          return applePaused();
+        }
         pausedInterval = null;
         mkPlaying = true;
-        mkDisplaced = false;
         mkFailedSeq = null;
         appleSettled();
         return;
       } catch (err) {
         if (superseded()) return;
+        if (mkDisplaced) {
+          appleSettled();
+          return applePaused();
+        }
         // A reopened browser plays nothing until the listener presses something.
         if (err?.errorCode === "USER_INTERACTION_REQUIRED") {
           appleSettled();
@@ -4558,11 +4604,14 @@
       return syncDesktop(spSoloist, true);
     },
     reselect(chosen = false) {
-      if (chosen) claimApple = true;
-      if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
-      acceptYouTubeClick();
-      const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-      window.RadioPlayer.sync(lastSyncOnAir, drift, { force: chosen && mkStoppedSeq === seq });
+      if (chosen) claimAppleTurn(prefersApple());
+      if (tuned && listening?.slot(lastSyncOnAir)?.track && activeKind === "track") {
+        acceptYouTubeClick();
+        const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+        window.RadioPlayer.sync(lastSyncOnAir, drift, { force: chosen && mkStoppedSeq === seq });
+      }
+      // Another tab may have the player when this one no longer wants it.
+      if (chosen && !prefersApple() && activeSource !== "apple_music") releaseAppleTurn();
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -4609,7 +4658,7 @@
       }
     },
     async connectAppleMusic() {
-      claimApple = true;
+      claimAppleTurn(true);
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;
@@ -4695,7 +4744,7 @@
       if (tuned) {
         // An absent or expired card delays the first sync until a fresh poll.
         endedSoloist = null;
-        claimApple = true;
+        claimAppleTurn();
         awaitingTuneAt = performance.now();
         if (spApiFailure) {
           spApiFailure = null;
@@ -4775,7 +4824,7 @@
       reportPause = null;
       expireOfflineInterval();
       muted = false;
-      claimApple = true;
+      claimAppleTurn();
       rememberListening();
       const ctx = ensureAudioContext();
       applyVolume();
@@ -4858,6 +4907,12 @@
   function syncImpl(onAir, extraDriftSec, opts) {
       if (window.RadioReport?.session?.active()) return;
       if (expiredSongCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
+      // The next item already waits for this song's ending. Whatever asks to
+      // start the song again, such as a hidden tab, gets that item instead.
+      if (pendingAfterVoice && activeKind === "track" && onAir === lastSyncOnAir) {
+        flushPendingAfterVoice(seq);
+        return;
+      }
       observeProgramme(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       // Finishing the previous voice ages the playback clock, but the listener
@@ -4875,14 +4930,21 @@
       }
       const previous = observation;
       const receivedAt = performance.now();
-      const tail = remainingVoiceTailSec(onAir) ?? remainingSongTailSec(onAir, extraDrift);
+      const tail = remainingVoiceTailSec(onAir) ?? (opts?.force ? null : remainingSongTailSec(onAir, extraDrift));
       if (tail !== null) {
         if (onAir.finished_voice_ids?.[0] === activeSegId) mixer?.finishCue(activeSegId);
         else mixer?.stopCue();
         // Keep the current stage and audio together. New polls can refresh the
         // next song, but cannot extend the timeout when Web Audio is suspended.
         pendingAfterVoice = { onAir, receivedAt, extraDrift, observedDrift };
+        const due = receivedAt + tail * 1000;
+        // A short line after a song can leave less time than the first poll did.
+        if (voiceTailTimer && activeKind === "track" && due < voiceTailDue - 1) {
+          window.clearTimeout(voiceTailTimer);
+          voiceTailTimer = null;
+        }
         if (!voiceTailTimer) {
+          voiceTailDue = due;
           const deferSeq = seq;
           voiceTailTimer = window.setTimeout(() => {
             voiceTailTimer = null;
@@ -5062,13 +5124,12 @@
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
-        apple: isAppleMusicReady()
-          && (!appleElsewhere || claimApple || listening?.preferred === "apple_music"),
+        apple: isAppleMusicReady() && (!appleElsewhere || listening?.preferred === "apple_music"),
         checkApple: Boolean(capabilities.apple_music && !mkInstance && (mkInitPromise || appleCheckedFor !== seg?.id)),
         soloist: canUseDesktop(),
       });
       if (isAppleMusicReady() && effectiveSeg?.kind === "track" && !hasAppleSong(effectiveSeg)
-          && (listening?.preferred === "auto" || listening?.preferred === "apple_music")) {
+          && (listening?.preferred === "apple_music" || (prefersApple() && !appleElsewhere))) {
         resolveBrowserAppleSong(seg).then(resolvedId => {
           if (resolvedId && tuned && activeSegId === seg.id && lastSyncOnAir && !awaitingFirstSnapshot) {
             const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;

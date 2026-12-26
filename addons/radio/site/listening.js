@@ -681,8 +681,8 @@
       note = language ? "YouTube 영상이 화면에 보이면 현재 방송 시점부터 재생합니다."
         : "Bring the YouTube player into view to join the song at its live position.";
     } else if (apple === "elsewhere") {
-      note = language ? "다른 탭에서 Apple Music을 재생하고 있습니다. ‘소리 켜기’를 누르면 이 탭에서 듣습니다."
-        : "Another tab is playing Apple Music. Press Unmute Audio to listen in this one.";
+      note = language ? "다른 탭에서 Apple Music을 쓰고 있습니다. ‘소리 켜기’를 누르면 이 탭에서 듣습니다."
+        : "Another tab has Apple Music. Press Unmute Audio to listen in this one.";
     } else if (apple === "paused") {
       note = language ? "재생이 멈췄습니다. ‘소리 켜기’를 누르면 지금 방송 시점부터 이어집니다."
         : "Playback stopped. Press Unmute Audio to rejoin the song live.";

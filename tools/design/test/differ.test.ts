@@ -195,10 +195,14 @@ test('a line that speaks for several elements tells what each of them did', PATI
   const html = `<style>
 i{display:block;width:90px;height:60px;background:#b3401a} .tall{height:var(--day)} .wide{width:var(--day)}
 .flat{width:calc(var(--day)*2);height:calc(200px - var(--day))} .slim{width:calc(200px - var(--day));height:var(--day)}
-</style><main><i class="tall"></i><i class="wide"></i><i class="flat"></i><i class="slim"></i></main>`
+</style><main><i class="tall"></i><i class="wide"></i><i class="flat"></i><i class="slim"></i><p>Rye</p></main>`
   const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
   const { followed } = await after({ foundation: SPACES.replace('day = 60px', 'day = 90px') }), sizes = followed.filter(c => c.key.endsWith(' size'))
   assert.deepEqual(sizes.map(({ say }) => [/wide/.test(say), /tall/.test(say)]), [[true, true]])
+  /** The marks that are named when these are taken out. Those in a row are told by its ends. */
+  const named = async (...gone: readonly string[]) => (await after({ edits: gone.map(remove => ({ remove })) })).asked.flatMap(({ say }) => say.match(/e\d+/g) ?? [])
+  assert.deepEqual(await named('e2', 'e4', 'e6'), ['e2', 'e4', 'e6'])
+  assert.deepEqual(await named('e3', 'e4', 'e5'), ['e3', 'e5'])
 })
 
 test('the facts of a drawing, which are kept for good, hold no picture and no style sheet', PATIENT, async t => {

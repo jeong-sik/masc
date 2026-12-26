@@ -94,11 +94,13 @@ recovery paths exist:
 2. **Quarantine refused boot stores once** with `--accept-store-quarantine` (or
    `masc restart --accept-store-quarantine` while a server is running). Each
    refused `Refuse_boot` file moves to `<path>.rejected-<timestamp>` (kept as
-   bytes) and that Keeper starts with an empty store (Memory OS snapshots also
-   append a `quarantined` journal line). This flag is strictly one-shot — do not
-   put it in a launcher. It never moves `Preflight_only` stores or Lane Add-on
-   records (run `validate-stores` first to find those), and it is refused if a
-   store is left in an unrecoverable publication state.
+   bytes) and that Keeper starts with an empty store. For a Memory snapshot the
+   refusal also says whether that Keeper's Memory reads on from where it was,
+   has a model read its whole turn log again, or stays stopped (see
+   [Keeper Memory recovery](KEEPER-MEMORY-RECOVERY.md)). This flag is strictly
+   one-shot — do not put it in a launcher. It never moves `Preflight_only`
+   stores or Lane Add-on records (run `validate-stores` first to find those),
+   and it is refused if a store is left in an unrecoverable publication state.
 
 For an event queue, snapshot and transition WAL move together: quarantine first
 writes `event-queue-quarantine-v1.json` in the Keeper's runtime directory with

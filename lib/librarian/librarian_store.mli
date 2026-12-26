@@ -296,3 +296,39 @@ val adopt
   -> by:string
   -> observed:Digest.digest
   -> (t * tip option, adoption_refusal) result
+
+(** What a Keeper's Memory does once {!quarantine} has emptied it. *)
+type after_quarantine =
+  | Reads_on (** From where the journal's last line says. *)
+  | Reads_again
+  (** From the first line of its turn log: there is no journal, or its last
+      line does not decode. A model reads all of it. *)
+  | Stays_stopped
+  (** The journal took no line. The empty snapshot is there to {!adopt} once
+      the journal can take one. *)
+
+(** What {!quarantine} would answer if the journal, as it stands now, takes
+    its line. It only reads. *)
+val after_quarantine
+  :  memory_dir:string
+  -> turns_dir:string
+  -> keeper_id:string
+  -> after_quarantine
+
+(** An operator gives up a snapshot this build cannot read: a snapshot with no
+    facts takes its place, and [by] adopts it in the journal as {!adopt} does.
+    Boot calls this for an accepted quarantine, before any writer runs.
+    [rejected_path] is a free name in the same directory; the file keeps its
+    bytes under it. With no journal the first boot names the empty snapshot.
+
+    [Ok] leaves a snapshot that decodes, whatever the journal took. [Error]
+    says why the replacement could not be confirmed. Boot refuses then, and the
+    next start examines the file again. *)
+val quarantine
+  :  memory_dir:string
+  -> turns_dir:string
+  -> keeper_id:string
+  -> at:float
+  -> by:string
+  -> rejected_path:string
+  -> (after_quarantine, string) result

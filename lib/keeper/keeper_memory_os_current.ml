@@ -217,8 +217,10 @@ let inspect_for_boot ~keepers_dir ~keeper_id =
 let move_aside_for_keepers_dir
       ?clock
       ~keepers_dir
+      ~turns_dir
       ~keeper_id
       ~now
+      ~by
       ~rejection
       ~expected_snapshot_sha256
       ()
@@ -243,16 +245,23 @@ let move_aside_for_keepers_dir
     in
     let* () = quarantine_regular_path snapshot_path in
     let rejected_path = unused_rejected_path ~snapshot_path ~now in
-    match Fs_compat.rename_noreplace snapshot_path rejected_path with
-    | () -> Ok rejected_path
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception exn ->
+    match
+      Librarian_store.quarantine
+        ~memory_dir:keepers_dir
+        ~turns_dir
+        ~keeper_id
+        ~at:now
+        ~by
+        ~rejected_path
+    with
+    | Ok after -> Ok (rejected_path, after)
+    | Error detail ->
       Error
         (Printf.sprintf
-           "current Memory OS file could not be moved aside path=%s rejected_path=%s: %s (rejected: %s)"
+           "moving the current Memory OS file aside did not finish path=%s rejected_path=%s: %s (rejected: %s)"
            snapshot_path
            rejected_path
-           (Printexc.to_string exn)
+           detail
            rejection))
 ;;
 

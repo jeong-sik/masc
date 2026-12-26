@@ -9,12 +9,17 @@ let store_to_string : D.Refusing.t -> string = function
 
 ;;
 
+type unread_memory =
+  { snapshot_sha256 : string
+  ; after : Librarian_store.after_quarantine
+  }
+
 type undecodable =
   { store : D.Refusing.t
   ; keeper : string
   ; path : string
   ; rejection : string
-  ; memory_snapshot_sha256 : string option
+  ; memory : unread_memory option
   }
 
 type discovery_failure =
@@ -75,7 +80,7 @@ let examine_keeper_meta ~base_path examination =
            { examination with
              undecodable =
                { store = D.Refusing.Keeper_meta; keeper; path; rejection;
-                 memory_snapshot_sha256 = None } :: examination.undecodable
+                 memory = None } :: examination.undecodable
            })
       examination
       names
@@ -96,6 +101,7 @@ let snapshot_entry_exists ~keepers_dir ~path =
 
 let examine_memory_current ~base_path examination =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let turns_dir = Common.keepers_runtime_dir_of_base ~base_path in
   match M.list_keeper_ids_with_suffix ~keepers_dir ~suffix:M.suffix with
   | Error rejection ->
     { examination with discovery_failures =
@@ -113,10 +119,13 @@ let examine_memory_current ~base_path examination =
           | M.Boot_absent -> examination
           | M.Boot_readable -> { examination with readable = examination.readable + 1 }
           | M.Boot_undecodable {rejection; snapshot_sha256} ->
+            let after =
+              Librarian_store.after_quarantine ~memory_dir:keepers_dir ~turns_dir ~keeper_id:keeper
+            in
             { examination with
               undecodable =
                 { store = D.Refusing.Memory_current; keeper; path; rejection;
-                  memory_snapshot_sha256 = Some snapshot_sha256 } :: examination.undecodable
+                  memory = Some { snapshot_sha256; after } } :: examination.undecodable
             }
           | M.Boot_unreadable {detail} ->
             { examination with
@@ -165,7 +174,7 @@ let examine_official_client_session ~base_path examination =
                ; keeper = binding.keeper_name
                ; path = binding.path
                ; rejection
-               ; memory_snapshot_sha256 = None
+               ; memory = None
                }
                :: examination.undecodable
            })
@@ -195,7 +204,7 @@ let record_event_queue_failure ~keeper failure examination =
     { examination with
       undecodable =
         { store = D.Refusing.Event_queue; keeper; path; rejection = detail;
-          memory_snapshot_sha256 = None }
+          memory = None }
         :: examination.undecodable
     }
 ;;
@@ -346,8 +355,27 @@ let quarantine_reach =
   ]
 ;;
 
+(* The rows of a refusal name what the flag costs each Keeper. A schema cut can
+   leave every journal unread at once, and then every turn log is read again. *)
+let memory_after : Librarian_store.after_quarantine -> string = function
+  | Reads_on -> "this Keeper starts with no Memory and reads on from where it was"
+  | Reads_again ->
+    "this Keeper starts with no Memory, and a model reads its whole turn log again"
+  | Stays_stopped ->
+    "this Keeper's Memory stays stopped until its journal is repaired and an operator adopts \
+     the empty snapshot"
+;;
+
 let undecodable_line (u : undecodable) =
-  Printf.sprintf "  %s keeper=%s path=%s: %s" (store_to_string u.store) u.keeper u.path u.rejection
+  Printf.sprintf
+    "  %s keeper=%s path=%s: %s%s"
+    (store_to_string u.store)
+    u.keeper
+    u.path
+    u.rejection
+    (match u.memory with
+     | None -> ""
+     | Some { after; _ } -> "; once the file is moved aside, " ^ memory_after after)
 ;;
 
 (* What gets an operator past a refusal. An unavailable store, an unread
@@ -436,6 +464,7 @@ type quarantined =
   ; path : string
   ; rejected_path : string
   ; moved_with : (string * string) option
+  ; memory : Librarian_store.after_quarantine option
   ; rejection : string
   }
 
@@ -460,20 +489,33 @@ let unused_rejected_path ~path ~now =
     next 2)
 ;;
 
-let quarantine_log ~store ~keeper ~path ~rejected_path ~moved_with ~rejection =
+let quarantine_log (q : quarantined) =
   Log.Keeper.warn
-    ~keeper_name:keeper
-    "boot reconcile: %s moved aside path=%s rejected_path=%s%s rejection=%s"
-    (store_to_string store)
-    path
-    rejected_path
-    (match moved_with with
+    ~keeper_name:q.keeper
+    "boot reconcile: %s moved aside path=%s rejected_path=%s%s%s rejection=%s"
+    (store_to_string q.store)
+    q.path
+    q.rejected_path
+    (match q.moved_with with
      | None -> ""
      | Some (moved, rejected) -> Printf.sprintf " moved_with=%s rejected_with=%s" moved rejected)
-    rejection
+    (match q.memory with
+     | None -> ""
+     | Some after -> Printf.sprintf " (%s)" (memory_after after))
+    q.rejection
 ;;
 
-let move_aside ~now ~base_path ~keepers_dir (u : undecodable) =
+let move_aside ~now ~base_path ~keepers_dir ~turns_dir (u : undecodable) =
+  let moved ?(path = u.path) ?moved_with ?memory rejected_path =
+    { store = u.store
+    ; keeper = u.keeper
+    ; path
+    ; rejected_path
+    ; moved_with
+    ; memory
+    ; rejection = u.rejection
+    }
+  in
   match u.store with
   | D.Refusing.Keeper_meta ->
     let rejected_path = unused_rejected_path ~path:u.path ~now in
@@ -482,22 +524,24 @@ let move_aside ~now ~base_path ~keepers_dir (u : undecodable) =
        (* The Keeper left the stored metas, which name the Keepers the runtime
           document lists. *)
        Keeper_row_broadcast.roster_changed ();
-       Ok (u.path, rejected_path, None)
+       Ok (moved rejected_path)
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn ->
        Error (Printexc.to_string exn ^ " (rejected: " ^ u.rejection ^ ")"))
   | D.Refusing.Memory_current ->
-    (match u.memory_snapshot_sha256 with
+    (match u.memory with
      | None -> Error "rejected snapshot has no observed digest; quarantine refused"
-     | Some expected_snapshot_sha256 ->
+     | Some { snapshot_sha256; _ } ->
        Keeper_memory_os_current.move_aside_for_keepers_dir
          ~keepers_dir
+         ~turns_dir
          ~keeper_id:u.keeper
          ~now
+         ~by:accept_quarantine_argument
          ~rejection:u.rejection
-         ~expected_snapshot_sha256
+         ~expected_snapshot_sha256:snapshot_sha256
          ()
-       |> Result.map (fun rejected_path -> u.path, rejected_path, None))
+       |> Result.map (fun (rejected_path, memory) -> moved ~memory rejected_path))
   | D.Refusing.Official_client_session ->
     let rejected_path = unused_rejected_path ~path:u.path ~now in
     Keeper_official_client_session_store.move_aside
@@ -505,7 +549,7 @@ let move_aside ~now ~base_path ~keepers_dir (u : undecodable) =
       ~keeper_name:u.keeper
       ~binding_path:u.path
       ~rejected_path
-    |> Result.map (fun () -> u.path, rejected_path, None)
+    |> Result.map (fun () -> moved rejected_path)
     |> Result.map_error (fun error ->
       Keeper_official_client_session_store.move_error_to_string error
       ^ " (rejected: " ^ u.rejection ^ ")")
@@ -514,10 +558,10 @@ let move_aside ~now ~base_path ~keepers_dir (u : undecodable) =
       ~base_path
       ~keeper_name:u.keeper
       ~rejected_path_of:(fun path -> unused_rejected_path ~path ~now)
-    |> Result.map (fun (moved : Keeper_event_queue_persistence.moved_aside) ->
+    |> Result.map (fun (aside : Keeper_event_queue_persistence.moved_aside) ->
       (* The read under the lock names the file it rejected; that, not the
          row from [examine], is what moved. *)
-      moved.path, moved.rejected_path, moved.moved_with)
+      moved ~path:aside.path ?moved_with:aside.moved_with aside.rejected_path)
     |> Result.map_error (fun error -> error ^ " (rejected: " ^ u.rejection ^ ")")
 ;;
 
@@ -525,29 +569,14 @@ let quarantine ~now (config : Workspace.config) (examination : examination) =
   let keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
   in
+  let turns_dir = Workspace.keepers_runtime_dir config in
   let report =
     List.fold_left
       (fun report (u : undecodable) ->
-         match move_aside ~now ~base_path:config.Workspace.base_path ~keepers_dir u with
-         | Ok (path, rejected_path, moved_with) ->
-           quarantine_log
-             ~store:u.store
-             ~keeper:u.keeper
-             ~path
-             ~rejected_path
-             ~moved_with
-             ~rejection:u.rejection;
-           { report with
-             quarantined =
-               { store = u.store
-               ; keeper = u.keeper
-               ; path
-               ; rejected_path
-               ; moved_with
-               ; rejection = u.rejection
-               }
-               :: report.quarantined
-           }
+         match move_aside ~now ~base_path:config.Workspace.base_path ~keepers_dir ~turns_dir u with
+         | Ok moved ->
+           quarantine_log moved;
+           { report with quarantined = moved :: report.quarantined }
          | Error error ->
            Log.Keeper.error
              ~keeper_name:u.keeper

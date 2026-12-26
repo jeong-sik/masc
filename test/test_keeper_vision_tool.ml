@@ -1920,6 +1920,9 @@ let row_top_string row key =
   | `String s -> s
   | _ -> failwith ("vision_candidate row missing " ^ key)
 
+let row_duration_ms row =
+  Yojson.Safe.Util.(member "duration_ms" row |> to_number)
+
 let with_candidate_row_ledger f =
   with_temp_base (fun base ->
     Masc.Keeper_tool_call_log.reset_for_testing ();
@@ -1988,7 +1991,10 @@ let test_candidate_rows_join_parent_tool_call () =
           assert (row_int_field "attempt_index" (row_input_fields start_b) = 1);
           assert
             (row_string_field "runtime_id" (row_input_fields ok_b)
-             = "p2.vision-b")
+             = "p2.vision-b");
+          (* The row that ends an arm says how long the arm took. *)
+          assert (row_duration_ms error_a > 0.0);
+          assert (row_duration_ms ok_b > 0.0)
         | _ -> failwith "unexpected vision_candidate row shape")))
 
 (* The repro's exact shape: the parent cancels the in-flight provider call.
@@ -2042,6 +2048,7 @@ let test_cancelled_candidate_leaves_start_and_cancelled_rows () =
       let fields = row_input_fields cancelled_row in
       assert (row_string_field "runtime_id" fields = "p1.vision-a");
       assert (row_string_field "reason" fields = "parent_cancelled");
+      assert (row_duration_ms cancelled_row > 0.0);
       assert (row_top_string cancelled_row "tool_use_id" = "call-vision-cancel")))
 
 let test_fallback_reference_projection_is_explicitly_unread () =

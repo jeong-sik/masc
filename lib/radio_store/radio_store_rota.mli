@@ -29,3 +29,10 @@ val answer :
     is invited over their output [mic]: they have the shift when they accept it.
     [returns] gives the return line of an output. [now] returns Unix seconds
     and is sampled once. A booking or a change takes the write lock first. *)
+
+val invoke :
+  Radio_store_database.t -> load:(unit -> (Radio_station.Config.t, string) result) ->
+  by:string option -> mic:(string -> string) -> returns:(string -> string option) ->
+  now:(unit -> float) -> request -> (Yojson.Safe.t, trouble) result
+(** The worker entry point. Establish membership in the live roster before
+    reading or changing any shift, inside the same transaction. *)

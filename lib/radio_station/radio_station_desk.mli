@@ -8,12 +8,29 @@ val request : Yojson.Safe.t -> (request, string) result
     and the new [values]: each a [key] with one of [boolean], [integer] and
     [text]. *)
 
+val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
 
-val answer : Addon_records.Writes.t option -> string -> request -> (Yojson.Safe.t, string) result
+type problem = Invalid of string | Private of string
+(** Only [Invalid] may go to the caller. A file operation, the station's
+    own configuration and voice service failures can name private data. *)
+
+val input : ('a, string) result -> ('a, problem) result
+val internal : ('a, string) result -> ('a, problem) result
+val diagnostic : problem -> string
+(** For local diagnostics only. *)
+
+val perform :
+  fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
+  (Yojson.Safe.t, problem) result
+
+val answer :
+  ?fits:(Yojson.Safe.t -> bool) -> Addon_records.Writes.t option -> string -> request ->
+  (Yojson.Safe.t, string) result
 (** From the [station.toml] at this path: its revision, and every setting that
     {!Radio_station_edit.settings} gives. Nothing is saved when the file has
-    another revision than the page showed. *)
+    another revision than the page showed, or when the saved page would
+    exceed the worker's reply limit. *)
 
 val stale : string
 (** What the operator is told then. *)

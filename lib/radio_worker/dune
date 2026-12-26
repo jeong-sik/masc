@@ -1,0 +1,27 @@
+(include_subdirs no)
+
+;; The radio's private MCP requests and replies (RFC #60381, layer 3).
+;; This library never opens a listener or chooses the running worker.
+(library
+ (name radio_worker)
+ (public_name masc.radio_worker)
+ (libraries
+  eio
+  eio.unix
+  masc.addon_records
+  masc.json_field
+  masc.lane_action_laws
+  masc.lane_action_wire
+  masc.lane_addon_call_context
+  masc.lane_addon_tool_result
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  masc.masc_log
+  masc.radio_station
+  masc.radio_store
+  masc.radio_voices
+  masc.radio_voices_laws
+  masc.radio_worker_laws
+  masc.tool_types
+  mcp_protocol
+  yojson))

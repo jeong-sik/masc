@@ -1,7 +1,7 @@
 (** A [radio_listeners] read. The station and channel share the same UTC
     hours even when their printed local hour repeats. *)
 
-type trouble =
+type trouble = Radio_store_command.trouble =
   | Refused of { code : string; reason : string }
   | Failed of string
 

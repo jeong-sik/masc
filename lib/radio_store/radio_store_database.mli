@@ -1,6 +1,10 @@
 (** The station's file, [radio.sqlite3] in its state folder. *)
 
 type t
+(** While a transaction is suspended, another fiber or thread using this
+    connection waits for commit or rollback. Only the caller that entered
+    the transaction can read inside it or use its write handle. Do not
+    wait inside a transaction for a child that needs this connection. *)
 
 type writing
 (** An open transaction, which {!change} needs, so that a change that belongs with

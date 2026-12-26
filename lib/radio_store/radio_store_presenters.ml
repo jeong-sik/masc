@@ -157,6 +157,12 @@ let require_participant station ~by =
     else Radio_store_command.refused "unauthorized_participant"
         (Printf.sprintf "'%s' is not in the station participant roster" who)
 
+let for_participant db ~load ~by =
+  let* base = Radio_store_command.failed (load ()) in
+  let* station = Radio_store_command.failed (Radio_store_channels.on_air db base) in
+  let+ () = require_participant station ~by in
+  station
+
 let position db (station : Config.t) (channel : Config.channel) ~at who =
   let* here = now db station channel ~at in
   let* there = other_places db station ~channel:channel.id ~at in

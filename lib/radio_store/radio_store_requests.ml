@@ -1,4 +1,3 @@
-module Channels = Radio_store_channels
 module Column = Radio_store_column
 module Command = Radio_store_command
 module Config = Radio_station.Config
@@ -213,11 +212,10 @@ let reply value =
     | Some Pending | None -> Command.refused "invalid_input" "status must be played, replied or dismissed" in
   { request_id; claim }
 
-let answer db station ~by ~now ~mark_effect { request_id; claim } =
+let invoke db ~load ~by ~now ~mark_effect { request_id; claim } =
   Command.in_one_piece db ~now (fun writing ~now ->
     let reading = Database.reading writing in
-    let* station = Command.failed (Channels.on_air reading station) in
-    let* () = Presenters.require_participant station ~by in
+    let* station = Presenters.for_participant reading ~load ~by in
     let* found = Command.failed (find reading request_id) in
     match found with
     | None -> Command.refused "not_found" "Listener request not found"
@@ -231,6 +229,8 @@ let answer db station ~by ~now ~mark_effect { request_id; claim } =
       let+ _changed = resolve writing kept claim ~by ~at:now ~mark_effect in
       `Assoc [ "request_id", `String request_id; "channel", `String id;
                "status", `String (state_to_string (Laws.claimed claim)) ])
+
+let answer db station = invoke db ~load:(fun () -> Ok station)
 
 let plays_a_song (piece : Piece.kept) =
   match piece.piece.pc_sort with

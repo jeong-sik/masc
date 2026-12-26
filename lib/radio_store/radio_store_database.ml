@@ -1,7 +1,14 @@
 module Db = Addon_database
 
-type t = Db.db
-type writing = { file : Db.db; mutable over : bool }
+type owner = Fiber of Eio.Private.Fiber_context.t | Thread of int
+
+type t = {
+  sql : Db.db;
+  serial : Cross_context_mutex.t;
+  owner : owner option Atomic.t;
+}
+
+type writing = { file : t; mutable over : bool }
 
 open Result.Syntax
 
@@ -101,7 +108,31 @@ let prepare db =
     let* () = if made then Ok () else Db.run db Radio_store_ddl.text in
     Db.run db first_rows)
 
-let close db = ignore (Sqlite3.db_close db : bool)
+(* A settings read can suspend after BEGIN. Other operations on this
+   connection must wait until COMMIT or ROLLBACK, including ordinary
+   reads outside a transaction. Queries made by the transaction itself
+   already hold the connection. A fiber-local binding would be inherited
+   by children and could let them see their parent's uncommitted rows. *)
+let caller () =
+  match Effect.perform Eio.Private.Effects.Get_context with
+  | context -> Fiber context
+  | exception Effect.Unhandled Eio.Private.Effects.Get_context -> Thread (Thread.id (Thread.self ()))
+
+let owns who db = match who, Atomic.get db.owner with
+  | Fiber current, Some (Fiber active) -> current == active
+  | Thread current, Some (Thread active) -> Int.equal current active
+  | Fiber _, (Some (Thread _) | None) | Thread _, (Some (Fiber _) | None) -> false
+
+let using db work =
+  let who = caller () in
+  if owns who db then work db.sql
+  else
+    Cross_context_mutex.with_lock db.serial (fun () ->
+      Atomic.set db.owner (Some who);
+      Fun.protect ~finally:(fun () -> Atomic.set db.owner None) (fun () -> work db.sql))
+
+let close_file db = ignore (Sqlite3.db_close db : bool)
+let close db = using db close_file
 
 let open_ ~state =
   Db.caught (fun () ->
@@ -111,22 +142,25 @@ let open_ ~state =
     Unix.close (Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_CLOEXEC ] file_only_for_us);
     let db = Sqlite3.db_open path in
     match Db.caught (fun () -> prepare db) with
-    | Ok () -> Ok db
-    | Error _ as error -> close db; error)
+    | Ok () -> Ok { sql = db; serial = Cross_context_mutex.create (); owner = Atomic.make None }
+    | Error _ as error -> close_file db; error)
 
-let snapshot db act = Db.caught (fun () -> Db.within db "BEGIN" act)
+let snapshot db act =
+  using db (fun sql -> Db.caught (fun () -> Db.within sql "BEGIN" (fun _ -> act db)))
 
 let transaction db act =
-  let writing = { file = db; over = false } in
-  Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->
-    Db.caught (fun () -> Db.within db "BEGIN IMMEDIATE" (fun _ -> act writing)))
+  using db (fun sql ->
+    let writing = { file = db; over = false } in
+    Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->
+      Db.caught (fun () -> Db.within sql "BEGIN IMMEDIATE" (fun _ -> act writing))))
 
 let reading writing = writing.file
-let rows db sql values read = Db.caught (fun () -> Db.rows db sql values read)
+let rows db sql values read = using db (fun file -> Db.caught (fun () -> Db.rows file sql values read))
 
 let change writing sql values =
-  if writing.over then Error "the transaction of this change is over"
-  else Db.caught (fun () -> Db.change writing.file sql values)
+  if not (owns (caller ()) writing.file) then Error "a change belongs to the caller that opened its transaction"
+  else if writing.over then Error "the transaction of this change is over"
+  else Db.caught (fun () -> Db.change writing.file.sql sql values)
 
 let fresh_id writing =
   Result.bind (rows (reading writing) "SELECT lower(hex(randomblob(32)))" [] (fun row -> Db.text_at row 0)) Db.only

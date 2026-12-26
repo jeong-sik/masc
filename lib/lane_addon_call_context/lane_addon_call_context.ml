@@ -21,6 +21,7 @@ let webhook_input_schema = function
   | _ -> Ok None
 
 let tool_name = "lane_call"
+let operator_tool = "lane_operator"
 let principal_to_json = function
   | Keeper name -> `Assoc ["kind", `String "keeper"; "name", `String name]
   | Authenticated_agent name -> `Assoc ["kind", `String "agent"; "name", `String name]
@@ -109,8 +110,11 @@ let observation_effect_of_json = function
 
 (* An operator port multiplexes reads and mutations. Its worker, never
    the caller's input, declares the effect of this particular reply. *)
+let operator_effect_key = "io.github.jeong-sik/masc.observation-effect"
+let operator_effect observation = operator_effect_key, observation_effect_to_json observation
+
 let inspect_operator_reply reply =
-  let marked (key, _) = String.equal key "io.github.jeong-sik/masc.observation-effect" in
+  let marked (key, _) = String.equal key operator_effect_key in
   match reply with
   | `Assoc fields ->
       (match List.filter marked fields with

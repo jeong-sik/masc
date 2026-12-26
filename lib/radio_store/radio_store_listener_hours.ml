@@ -11,7 +11,7 @@ module Text = Radio_station.Text
 
 open Result.Syntax
 
-type trouble =
+type trouble = Radio_store_command.trouble =
   | Refused of { code : string; reason : string }
   | Failed of string
 

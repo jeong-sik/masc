@@ -1,0 +1,58 @@
+(** What every tool works with, and what each of them asks first: who comes in,
+    and what an address stands for. *)
+
+module Bytes = Design_studio_bytes
+module Designs = Design_studio_designs
+module Drafts = Design_studio_drafts
+module Drawings = Design_studio_drawings
+module Engine = Design_studio_engine
+module Foundation = Design_studio_foundation
+module Jobs = Design_studio_jobs
+module Names = Design_studio_names
+module Protocol = Design_studio_protocol
+module Reply = Design_studio_reply
+module Store = Design_studio_store
+module Tools = Design_studio_tools
+module Words = Design_studio_words
+
+type t = private {
+  store : Store.t;
+  names : Names.t;
+  kept : Bytes.t;
+  engine : Engine.t;
+  drawings : Drawings.t;
+  looks : (Protocol.picture, Engine.trouble) result Jobs.t;
+      (** Pictures of a part of a page, or of several beside each other. *)
+  folder : string option;  (** Where the files of a caller are. *)
+  now : unit -> float;
+  until : unit Eio.Promise.t Lazy.t;
+      (** When this call has waited for long enough, counted from when it first
+          waits: for the start of the engine, its answers and its drawings
+          together. What it waited for goes on. *)
+}
+
+val create :
+  sw:Eio.Switch.t -> state:string -> folder:string option -> browser:string option ->
+  start:(unit -> (Line_program.t, string) result) -> now:(unit -> float) -> sleep:(float -> unit) -> unit -> t
+(** One for each call, all of them of the same studio. *)
+
+val records : t -> (Store.db -> ('a, string) result) -> ('a, Reply.refusal) result
+val down : ('a, string) result -> ('a, Reply.refusal) result
+(** Of the records, or of the disk. *)
+
+val entered : t -> keeper:string -> string -> (Designs.t, Reply.refusal) result
+val not_let_in : Designs.t -> Reply.refusal
+
+val draft : t -> keeper:string -> Tools.at_draft -> (Designs.t * Drafts.t, Reply.refusal) result
+val address : Drafts.t -> string
+val words : t -> Drafts.t -> (Words.t, Reply.refusal) result
+
+val worn : t -> keeper:string -> Tools.at_draft -> (string * Foundation.t, Reply.refusal) result
+(** The foundation of a draft, and its address. *)
+
+val ask : t -> 'a Protocol.question -> ('a, Reply.refusal) result
+
+val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result
+(** As a drawing names them. Those that are known are named so already. *)
+
+val frame : t -> known:string list -> string -> (string, Reply.refusal) result

@@ -723,17 +723,27 @@ memory_bytes=67108864
 pids=16
 max_reply_bytes=4096
 |} title
+(* It runs on the host and names no image, so its preview asks no engine. *)
+let host_package_manifest title = Printf.sprintf {|id="host-fixture"
+revision="1"
+title=%S
+runtime="host_process"
+command=["/bin/echo","ok"]
+contributions=["observe"]
+[resources]
+max_reply_bytes=4096
+|} title
 let write_file path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 (* Packages live under the workspace packages folder, one folder per package;
    the catalog never lists the workspace root itself (#56655). *)
-let install_package ~base_path id title =
+let install_package ?(contents = package_manifest) ~base_path id title =
   let packages = Config_dir_resolver.packages_dir ~base_path in
   (try Unix.mkdir (Filename.dirname packages) 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   (try Unix.mkdir packages 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   let folder = Filename.concat packages id in
   Unix.mkdir folder 0o700;
   let manifest = Filename.concat folder "lane.toml" in
-  write_file manifest (package_manifest title);
+  write_file manifest (contents title);
   manifest
 
 let test_auth_refusals_preserve_next_authenticated_post () =
@@ -1049,7 +1059,8 @@ let test_package_active_worktree_payloads () =
       (has_image Yojson.Safe.Util.(member "entries" checked |> to_list |> List.hd));
     check bool "a caller-chosen folder is refused before any read" true
       (Result.is_error (Server_routes_http_routes_lane_addons.package_catalog_payload state ["directory", base_path]));
-    let preview fields = Server_routes_http_routes_lane_addons.package_preview_payload state fields in
+    let preview fields = Server_routes_http_routes_lane_addons.package_preview_payload
+      ~access:(Masc.Lane_addon_sources.Keeper "member") state fields in
     let installed_manifest = Yojson.Safe.Util.(member "manifest_path" installed |> to_string) in
     let installed_preview = preview ["manifest_path", installed_manifest] |> Result.get_ok in
     check string "the catalog's shared package opens in preview" "Main checkout package"
@@ -1078,6 +1089,45 @@ let test_package_active_worktree_payloads () =
     check string "H2 active preview title" "Active branch package"
       Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "package" |> member "title" |> to_string))
 
+(* A preview shows the file it opens. The folders of the Keepers stand under
+   .masc, and a link there can have a plain name. *)
+let test_package_preview_opens_private_files_for_the_operator_alone () =
+  with_gateway (fun ~fx ~base_path ~clock handler ->
+    let secret = "The ferryman counts nine lanterns" in
+    let checkout = "Package of the checkout" and installed = "Installed package" in
+    let private_file = Filename.concat base_path ".masc/notes.toml" in
+    Fs_compat.mkdir_p (Filename.dirname private_file);
+    write_file private_file (host_package_manifest secret);
+    Unix.symlink private_file (Filename.concat base_path "plain.toml");
+    write_file (Filename.concat base_path "checkout.toml") (host_package_manifest checkout);
+    let installed_file = install_package ~contents:host_package_manifest ~base_path "installed" installed in
+    let outside = Filename.temp_file "outside-package" ".toml" in
+    Fun.protect ~finally:(fun () -> Sys.remove outside) @@ fun () ->
+    write_file outside (host_package_manifest secret);
+    let query_text = "query Preview($path: String!) { laneAddonPackagePreview(manifestPath: $path) { \
+      ... on LaneAddonPackagePreviewReady { title } ... on LaneAddonPackagePreviewUnavailable { detail } } }" in
+    (* Whether REST and GraphQL show [title] to who sends [headers]. *)
+    let shows title headers path =
+      let rest = exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close
+        (query preview_path "manifest_path" path) in
+      let graphql = exchange ~clock ~handler ~headers:(("content-type", "application/json") :: headers)
+        ~send:(send_whole (Yojson.Safe.to_string
+          (`Assoc [ "query", `String query_text; "variables", `Assoc [ "path", `String path ] ])))
+        "/graphql" in
+      check int ("GraphQL answers for " ^ path) 200 graphql.status;
+      List.map (fun (reply : reply) -> String_util.contains_substring reply.body title) [ rest; graphql ] in
+    let operator = Masc_test_rbac_fixture.admin_headers ~origin:("http://" ^ authority) ~unsafe:true fx in
+    let member = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    List.iter (fun path ->
+      check (list bool) ("the operator previews " ^ path) [ true; true ] (shows secret operator path);
+      check (list bool) ("a member does not preview " ^ path) [ false; false ] (shows secret member path))
+      [ ".masc/notes.toml"; private_file; "plain.toml" ];
+    check (list bool) "a member previews a manifest of the checkout" [ true; true ]
+      (shows checkout member "checkout.toml");
+    check (list bool) "and an installed package" [ true; true ] (shows installed member installed_file);
+    check (list bool) "nobody previews a file outside the workspace" [ false; false ]
+      (shows secret operator outside))
+
 let with_request_scope test () =
   Eio_main.run (fun env ->
     let clock = Eio.Stdenv.clock env in
@@ -1096,7 +1146,9 @@ let () =
         test_case "a declaration owns its addresses and their visibility" `Quick test_installation_impact;
         test_case "listings, connections and jacks follow the same person's Keeper" `Quick test_installation_owner_reads;
         test_case "H2 read auth and payload parity" `Quick test_package_h2_read_auth_and_payloads;
-        test_case "active linked worktree controls discovery and preview" `Quick test_package_active_worktree_payloads])
+        test_case "active linked worktree controls discovery and preview" `Quick test_package_active_worktree_payloads;
+        test_case "a preview opens private files for the operator alone" `Quick
+          test_package_preview_opens_private_files_for_the_operator_alone])
     ; ( "body ceiling"
       , [ test_case "a declared length over the ceiling is refused before any byte"
             `Quick

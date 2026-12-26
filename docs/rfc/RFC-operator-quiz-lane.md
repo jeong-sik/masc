@@ -703,7 +703,7 @@ New host state is limited to the first three rows. Each one holds a fact that wo
 
 ### 6.4 Disputes
 
-- The operator sends `dispute {ask_id, question_id, note}`. In the TUI this is the add-on action command `A` with `act {…}`, because `note` is free text. A Keeper can send the same action with `masc_lane_act`.
+- The operator sends `dispute {ask_id, question_id, note}`. In the TUI this is the add-on action command `A` with `act {…}`, because `note` is free text. A Keeper cannot send it: an installation that holds record grants is read and operated by the operator alone.
 - The package lists a `grade` request with the note, the prior verdict and the retained source bytes. The result is a new `Judged`: correct, incorrect, or void when the question or key was wrong.
 - A `Judged` also overrides a key-based choice grade. Deterministic grading is the default, not a lock.
 - The reveal row shows the whole chain of judgments.

@@ -43,7 +43,8 @@ let binding_visibility m ~access ?resolve_visibility binding =
               | Some visibility -> Ok visibility
               | None -> Error "upstream installation is unavailable to this caller")
           | _ -> Error "upstream installation identity is ambiguous") in
-  binding_visibility_with ~access ~resolve_visibility ~shared_storage:false binding
+  let* visibility = binding_visibility_with ~access ~resolve_visibility ~shared_storage:false binding in
+  Lane_addon_visibility.narrow_by_records ~binding visibility
 
 let installation_visibility (d:Lane_addon_config.declaration) inherited =
   (* A worker may include what it reads in its observation, state or output.
@@ -53,6 +54,8 @@ let installation_visibility (d:Lane_addon_config.declaration) inherited =
     | true, (Lane_addon_visibility.Shared | Lane_addon_visibility.Operator_only) -> Ok Lane_addon_visibility.Operator_only
     | true, Lane_addon_visibility.Keeper_only _ -> Error Lane_addon_visibility.storage_input_error
   in
+  (* What the binding's record grants read is such an input too. *)
+  let* inherited = Lane_addon_visibility.narrow_by_records ~binding:d.binding inherited in
   let* owner = Lane_webhook_config.keeper_owner d.webhooks in
   match owner,inherited with
   | None,visibility -> Ok visibility
@@ -112,7 +115,7 @@ let preserve_state_owner ~configuration ~visibility ~(package : package) binding
               let* previous_runtime = Lane_addon_retained_binding.retained_runtime previous_package in
               (* A package can retain bytes from its folders or from another
                  private producer. The durable state outlives this revision. *)
-              let* previous_visibility = Lane_addon_visibility.visibility_of_fields fields in
+              let* previous_visibility = Lane_addon_visibility.effective_visibility fields in
               if previous_runtime <> Lane_addon_types.container_runtime package then
                 Error "Persistent state belongs to a different runtime; use a new installation id"
               else if not (Lane_addon_visibility.visibility_covers visibility previous_visibility) then

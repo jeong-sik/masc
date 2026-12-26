@@ -72,6 +72,7 @@ let write_producer ?(visibility = `Assoc ["kind", `String "shared"]) config inst
       ; "instance_id", `String instance_id
       ; "run_id", `String "study"
       ; "configuration", `Assoc ["id", `String "documents"]
+      ; "binding", `Assoc ["sources", `List []]
       ; "phase", T.phase_to_json T.Attached
       ; "observation_seq", `Int seq
       ; "package", `Assoc

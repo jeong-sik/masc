@@ -2118,7 +2118,13 @@ let test_schedule_create_roundtrip () =
     let recurrence = ok (Masc.Tool_schedule.recurrence_of_arg args) in
     Alcotest.(check bool) (label ^ ": server read the chosen rule") true
       (recurrence = repeat);
-    match Masc.Tool_schedule.resolve_due_at ~dispatched_at recurrence args with
+    let due =
+      let open Result.Syntax in
+      let* supplied_kind = Masc.Tool_schedule.strict_string args "recurrence_kind" in
+      let* inputs = Masc.Tool_schedule.due_inputs_of_args args in
+      Masc.Tool_schedule.resolve_due_at ~dispatched_at ~supplied_kind recurrence inputs
+    in
+    match due with
     | Ok due_at ->
         Alcotest.(check (float 0.001)) (label ^ ": first wake") (timestamp expected)
           due_at

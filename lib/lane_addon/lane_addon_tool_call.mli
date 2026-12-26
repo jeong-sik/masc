@@ -13,7 +13,11 @@ val call_operator : config:Workspace.config -> access:Lane_addon_sources.access 
     authority. Neither entrypoint starts or adopts a worker.
     A successful call requests a new observation unless the worker's reply
     explicitly declares [Reads_only] via
-    {!Lane_addon_call_context.inspect_operator_reply}. *)
+    {!Lane_addon_call_context.inspect_operator_reply}.
+    A caller that is cancelled while it waits, as when a screen closes over
+    HTTP/2, ends neither the call nor the installation. The call runs to its
+    end, also when it still waits behind another one, and its reply is handled
+    as usual. The caller gets its cancellation and no answer. *)
 
 val retain_tool_request_owner : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export:Lane_addon_exports.tool_export -> scope:string -> request_id:string -> summary:Yojson.Safe.t ->

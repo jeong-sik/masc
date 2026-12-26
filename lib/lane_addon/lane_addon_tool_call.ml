@@ -125,19 +125,19 @@ let call_operator ~config ~access ~instance_id ~expected_incarnation ~arguments 
         end_after_unknown_effect ~sw m e "private operator call outcome unknown" in
       e.Lane_addon_instance.active_tool_calls <- e.Lane_addon_instance.active_tool_calls + 1;
       Fun.protect ~finally:(fun () -> Lane_addon_instance_inputs.finish_tool_call m e 1) (fun () ->
-        try
-          match connection.Lane_addon_instance.call_operator ~admit ~arguments with
-          | Ok reply ->
-              let declared, payload = Lane_addon_call_context.inspect_operator_reply reply in
-              (match declared with
-               | Some Lane_addon_call_context.Reads_only -> ()
-               | Some Lane_addon_call_context.May_change | None -> if not e.Lane_addon_instance.stopping then Lane_addon_instance.wake e);
-              Ok payload
-          | Error (Lane_addon_instance.Operator_unavailable | Lane_addon_instance.Operator_rejected) as error -> error
-          | Error Lane_addon_instance.Operator_outcome_unknown as error -> Eio.Cancel.protect retire; error
-        with Eio.Cancel.Cancelled _ as exn ->
-          Eio.Cancel.protect retire;
-          raise exn))
+        (* The caller can leave before the worker answers: a screen that closes
+           over HTTP/2 cancels its request. That says nothing about the worker,
+           which others use too. So the call runs to its end and its reply is
+           handled as if the caller had stayed. Only the answer is lost. *)
+        match Eio.Cancel.protect (fun () -> connection.Lane_addon_instance.call_operator ~admit ~arguments) with
+        | Ok reply ->
+            let declared, payload = Lane_addon_call_context.inspect_operator_reply reply in
+            (match declared with
+             | Some Lane_addon_call_context.Reads_only -> ()
+             | Some Lane_addon_call_context.May_change | None -> if not e.Lane_addon_instance.stopping then Lane_addon_instance.wake e);
+            Ok payload
+        | Error (Lane_addon_instance.Operator_unavailable | Lane_addon_instance.Operator_rejected) as error -> error
+        | Error Lane_addon_instance.Operator_outcome_unknown as error -> Eio.Cancel.protect retire; error))
 
 let retain_tool_request_owner ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~scope ~request_id ~summary ~request =
   with_tool_call_owner (fun () ->

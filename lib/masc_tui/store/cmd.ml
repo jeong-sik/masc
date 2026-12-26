@@ -127,6 +127,7 @@ type get_request =
   | Get_addon_history
   | Get_addon_impact of Wire_addon_impact.target
   | Get_addon_logs of Wire_addon_impact.log_target
+  | Get_study of Wire_study.request
   | Get_mcp_clients
   | Get_sandboxes
   | Get_keeper_sandbox of { keeper : string }
@@ -869,6 +870,7 @@ let get_request_path = function
   | Get_addon_history -> Wire_lane_addons.lane_addon_history_path
   | Get_addon_impact target -> Wire_addon_impact.path target
   | Get_addon_logs target -> Wire_addon_impact.logs_path target
+  | Get_study request -> Wire_study.path request.query
   | Get_mcp_clients -> Wire_mcp_clients.mcp_clients_path
   | Get_sandboxes -> Wire_infra.infra_sandboxes_path
   | Get_keeper_sandbox { keeper } ->
@@ -1633,6 +1635,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_addon_history
   | Get_addon_impact _
   | Get_addon_logs _
+  | Get_study _
   | Get_sandboxes
   | Get_keeper_sandbox _
   | Get_repositories

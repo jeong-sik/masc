@@ -3,6 +3,7 @@
 .pb-cable-passages {
   order: 1;
   flex-basis: 100%;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -106,15 +107,15 @@ button.pb-cable-passage-subject {
   flex-basis: 100%;
 }
 
-.ap-shell[data-mobile] .pb-cable-passage {
+.ap-shell[data-mobile="true"] .pb-cable-passage {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-1);
 }
 
-.ap-shell[data-mobile] .pb-cable-passage-keeper {
+.ap-shell[data-mobile="true"] .pb-cable-passage-keeper {
   grid-row: 2;
 }
 
-.ap-shell[data-mobile] button.pb-cable-passage-subject {
+.ap-shell[data-mobile="true"] button.pb-cable-passage-subject {
   min-height: 44px;
 }

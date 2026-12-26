@@ -289,15 +289,15 @@ let value_past text header ~stop ~open_quotes ~bare_past =
   then (
     let sign = String.sub text header.value (quote + 1 - header.value) in
     longest_quoted_past text (quote + 1) ~stop ~sign ~around:open_quotes)
-  else (
-    let stop = bare_past () in
+  else
+    (* A sign is looked for up to where the value ends without it. Else one that nothing
+       closes is looked for in all the rest of a long line, and again at every name. *)
     List.fold_left
       (fun past sign ->
          let sign = String.make 1 sign in
-         min past
-           (longest_quoted_past text header.value ~stop ~sign ~around:(around sign open_quotes)))
-      stop
-      open_quotes)
+         longest_quoted_past text header.value ~stop:past ~sign ~around:(around sign open_quotes))
+      (bare_past ())
+      open_quotes
 ;;
 
 (* The quote signs that are open at [stop]. None is open at the start of a line. A single
@@ -479,20 +479,24 @@ let header_words text =
 (* {1 Values behind a name} *)
 
 (* [DB_PASSWORD=x], [password: x], ["password": "x"], [token => x] and [--password x]. The
-   sign that closes the name can be one of printed JSON, as in [{\\"password\\":\\"x\\"}]. *)
+   sign that closes the name can be one of printed JSON, as in [{\\"password\\":\\"x\\"}].
+   Slack and Markdown can make the name stand out: [*password*: x], [**password:** x]. *)
 let named_value =
   let open Re in
-  let name_char = alt [ rg 'a' 'z'; rg 'A' 'Z'; digit; char '_' ] in
-  let name = seq [ name_char; rep (alt [ name_char; char '-' ]) ] in
+  let word = rep1 (alt [ rg 'a' 'z'; rg 'A' 'Z'; digit ]) in
+  let name = group (seq [ word; rep (seq [ rep1 (set "_-"); word ]) ]) in
+  let emphasis = set "*~_" in
   alt
     [ seq
-        [ group name
+        [ group (seq [ rep emphasis; name ])
+        ; rep (set "*~_-")
         ; group (opt (seq [ rep (char '\\'); set "\"'`" ]))
+        ; rep emphasis
         ; rep blank
         ; alt [ str "=>"; str ":="; char ':'; rep1 (char '=') ]
-        ; rep blank
+        ; alt [ seq [ emphasis; opt emphasis; rep1 blank ]; rep blank ]
         ]
-    ; seq [ str "--"; group name; rep1 blank ]
+    ; seq [ str "--"; group (seq [ rep (char '_'); name ]); rep (set "_-"); rep1 blank ]
     ]
   |> compile
 ;;
@@ -502,16 +506,17 @@ let named_value =
 let named_values ~names_secret line =
   Re.all named_value line
   |> List.filter_map (fun found ->
-    let name, sign =
-      if Re.Group.test found 1 then 1, Re.Group.get found 2 else 3, ""
+    let whole, name, name_stop, sign =
+      if Re.Group.test found 1
+      then 1, 2, Re.Group.stop found 3, Re.Group.get found 3
+      else 4, 5, Re.Group.stop found 5, ""
     in
     if not (names_secret (Re.Group.get found name))
     then None
     else (
-      let first, past = Re.Group.offset found name in
+      let first = Re.Group.start found whole in
       let opening = first - String.length sign in
       let name = if starts_at line opening sign then opening else first in
-      let name_stop = past + String.length sign in
       Some ({ name; name_stop; value = Re.Group.stop found 0 }, sign)))
 ;;
 
@@ -552,34 +557,55 @@ let bare_value_past line { name; value; _ } ~takes_the_line =
   else fst (word_at line value ~stop)
 ;;
 
-(* A value can hold the next name, as in [password: "my token: x"]. *)
+(* Where a value stands, and whether a quote sign says where it ends. *)
+type place =
+  { first : int
+  ; past : int
+  ; closed : bool
+  }
+
+(* A value can hold the next name, as in [password: "my token: x"]. A word can also hold it
+   with the start of its value, as in [{"token":null,"password":"x y"]. The word then goes
+   on to the sign that closes that one. *)
 let named_words ~names_secret line =
   let stop = String.length line in
-  let rec read seen ~past ~open_quotes spans = function
-    | [] -> List.concat (List.rev spans)
-    | (header, _) :: later when header.name < past -> read seen ~past ~open_quotes spans later
+  let rec read seen ~open_quotes places = function
+    | [] -> List.rev places
     | (header, sign) :: later ->
-      let open_quotes = quotes_open_at line seen ~stop:header.name_stop open_quotes in
-      let bare_past () =
-        let takes_the_line =
-          seen = 0 && String.equal sign "" && is_first_word line header.name
-        in
-        bare_value_past line header ~takes_the_line
-      in
       let quote = skip line header.value ~stop is_slash in
-      let past =
-        (* In a text that is cut in front it is not known which signs are open, so one in
-           front of the value opens it. *)
-        if quote < stop && is_quote line.[quote]
-        then (
-          let sign = String.sub line header.value (quote + 1 - header.value) in
-          longest_quoted_past line (quote + 1) ~stop ~sign ~around:(around sign open_quotes))
-        else value_past line header ~stop ~open_quotes ~bare_past
-      in
-      let words = secret_words line header.value ~stop:past in
-      read header.name_stop ~past ~open_quotes (words :: spans) later
+      let opens = quote < stop && is_quote line.[quote] in
+      let closed = opens || (header.name > 0 && is_quote line.[header.name - 1]) in
+      (match places with
+       | last :: _
+         when header.value < last.past && (last.closed || last.past = stop || not closed) ->
+         read seen ~open_quotes places later
+       | [] | _ :: _ ->
+         let open_quotes = quotes_open_at line seen ~stop:header.name_stop open_quotes in
+         let bare_past () =
+           let takes_the_line =
+             seen = 0 && String.equal sign "" && is_first_word line header.name
+           in
+           bare_value_past line header ~takes_the_line
+         in
+         let past =
+           (* In a text that is cut in front it is not known which signs are open, so one in
+              front of the value opens it. *)
+           if opens
+           then (
+             let sign = String.sub line header.value (quote + 1 - header.value) in
+             longest_quoted_past line (quote + 1) ~stop ~sign ~around:(around sign open_quotes))
+           else value_past line header ~stop ~open_quotes ~bare_past
+         in
+         let places =
+           match places with
+           | last :: earlier when header.value < last.past ->
+             { last with past = Int.max last.past past; closed } :: earlier
+           | [] | _ :: _ -> { first = header.value; past; closed } :: places
+         in
+         read header.name_stop ~open_quotes places later)
   in
-  read 0 ~past:0 ~open_quotes:[] [] (named_values ~names_secret line)
+  read 0 ~open_quotes:[] [] (named_values ~names_secret line)
+  |> List.concat_map (fun { first; past; closed = _ } -> secret_words line first ~stop:past)
 ;;
 
 let redact_named ~names_secret text =

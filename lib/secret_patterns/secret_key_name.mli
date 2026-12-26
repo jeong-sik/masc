@@ -39,8 +39,10 @@ val mask_read_text : redact:(string -> string) -> string -> string
     {!Prose_text_mask.redact_named}.
 
     Not found is a value that stands apart from its name: on the next line, as in a block of
-    YAML, in another field ([{"name":"DB_PASSWORD","value":"x"}]), or with no sign between
-    them ([password x], [<password>x</password>]). So is one whose name a cut took away.
+    YAML, in another field ([{"name":"DB_PASSWORD","value":"x"}]) or cell of a table
+    ([| password | x |]), or with no sign between them ([password x],
+    [<password>x</password>]). So is one whose name a cut took away, or whose name is none
+    of {!is_secret} ([accessToken: x], [API key: x]).
 
     JSON nested too deep to read is masked whole, and so is JSON that holds a secret and a
     NaN or an infinity, for that cannot be printed again. *)

@@ -33,13 +33,16 @@ val redact_named : names_secret:(string -> bool) -> string -> string
 (** The text with [[REDACTED]] for each value behind a name that [names_secret] says is one
     of a secret, on the line of that name: [DB_PASSWORD=x], [password: x], ["password": "x"],
     [token => x], [--password x], and the same in JSON that was printed once more
-    ([\\"password\\":\\"x\\"]).
+    ([\\"password\\":\\"x\\"]). The name can stand out as Slack and Markdown write it
+    ([*password*: x], [**password:** x]).
 
     A value in quote signs goes up to the one that closes it, or else to the end of its line.
     One without is a word, and in a query it ends with the parameter ([?token=x&page=2]). It
     goes on to the end of the line where it can hold blanks: on a line that begins with the
-    name, as in [.env] and in YAML, and as an object or a list. Of the value the same stay as
-    in {!redact}: a word of another script, the name of a scheme and what only names a value.
+    name, as in [.env] and in YAML, and as an object or a list. Where the word holds the next
+    such name, it goes on to the end of that value, as in [{"token":null,"password":"x y"].
+    Of the value the same stay as in {!redact}: a word of another script, the name of a
+    scheme and what only names a value.
 
     A key of many lines goes only as far as the line of its name, and a secret that is known
     by its value can go in part. So {!redact} and that value come first. *)

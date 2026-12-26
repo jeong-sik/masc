@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceInspectPayload } from '../types'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -46,7 +47,7 @@ import { KeeperChatComposer } from './keeper-chat-composer'
 import { useDiscordReply } from './keeper-chat-discord-reply'
 import { keeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
 import { useTranscriptExpansion } from './keeper-chat-expansion'
-import { useChatHistory } from './keeper-chat-history'
+import { useChatHistory, type ChatReadProblem } from './keeper-chat-history'
 import { useChatLive, useChatRefresh } from './keeper-chat-live'
 import { LiveTurnCard, useLiveTurn } from './keeper-chat-live-turn'
 import { KeeperChatMessage } from './keeper-chat-message'
@@ -74,6 +75,11 @@ import type {
 } from './types'
 
 const NO_CARDS: ReadonlyMap<ChatToolBlock, ConnectorPresentation> = new Map()
+
+const UNREAD: Readonly<Record<ChatReadProblem['read'], { readonly name: string; readonly says: string }>> = {
+  latest: { name: '대화 기록', says: '대화 기록을 읽지 못했습니다' },
+  earlier: { name: '이전 대화', says: '이전 대화를 읽지 못했습니다' },
+}
 
 export interface KeeperChatTabProps {
   readonly keeper: KeeperRosterItem
@@ -217,7 +223,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const shellRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const approvalsRef = useRef<KeeperChatApprovalsHandle>(null)
-  const [problem, setProblem] = useState<string | null>(null)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [operations] = useState(createChatOperations)
 
@@ -249,7 +254,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     toolResults,
   }), [messages.updateEntry, expansion.setCard, toolResults.request])
   const history = useChatHistory(keeperName, {
-    scope, messages, operations, scroll, streamHost, currentPrefs: expansion.currentPrefs, report: setProblem,
+    scope, messages, operations, scroll, streamHost, currentPrefs: expansion.currentPrefs,
   })
   const send = useChatSend(keeper, {
     scope, messages, operations, streamHost, draft, draftScope, controlToken, btw, approvalsRef, composerRef,
@@ -297,7 +302,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   const waiting = useChatLive(keeperName, keeper.ownership, {
     scope, messages, history, queue, liveTurn, operations, streamHost, send, btw,
-    follow: reads.follow, report: setProblem, rereadAutonomous: autonomous.reread,
+    follow: reads.follow, rereadAutonomous: autonomous.reread,
   })
 
   const isStripShown = needsWaitingStrip(waiting.inventory, keeper.waiting_summary, mobile)
@@ -324,7 +329,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   // The render window counts direct rows only. Autonomous turns join inside
   // its span, so up to 200 retained turns never push the conversation off screen.
-  const { renderWindow, hasMore } = history
+  const { renderWindow, hasMore, problem } = history
   const autonomousEntries = autonomous.turns?.entries
   const transcript = useMemo(() => {
     const direct = entries.slice(-renderWindow)
@@ -405,7 +410,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const rows = () => {
     if (isLoading && entries.length === 0) return html`<div className="kp-empty">대화 기록 불러오는 중…</div>`
     if (shown.items.length === 0 && !isTurnCardShown) {
-      return html`<div className="kp-empty">${entries.length > 0 ? '현재 블록 필터에 표시할 메시지가 없습니다.' : `${keeperName}과(와) 대화를 시작하세요.`}</div>`
+      if (entries.length === 0 && problem !== null) return null
+      return html`
+        <div className="kp-empty">
+          ${entries.length > 0 ? '현재 블록 필터에 표시할 메시지가 없습니다.'
+            : hasMore ? '최근 메시지는 모두 숨긴 방송입니다.'
+            : `${keeperName}과(와) 대화를 시작하세요.`}
+        </div>
+      `
     }
     return shown.items.map((item) => {
       if (item.kind === 'tool_group') return html`<${ToolActivityGroup} key=${item.id} item=${item} cards=${cards} />`
@@ -441,7 +453,21 @@ function KeeperChatView(props: KeeperChatTabProps) {
       <div className="kp-chat-main">
         ${!mobile && toolbar}
 
-        ${problem && html`<div className="ap-error" role="alert">${problem}</div>`}
+        ${problem && html`
+          <div className="read-state read-state--err" role="alert">
+            <div className="read-state-words"><p>${UNREAD[problem.read].says}: ${problem.message}</p></div>
+            <${RefreshButton}
+              label="다시 읽기"
+              targetLabel=${UNREAD[problem.read].name}
+              reading=${history.isLoading}
+              onRefresh=${async () => {
+                if (problem.read === 'earlier') return history.loadEarlier()
+                history.markLoading()
+                reads.restart('history')
+              }}
+            />
+          </div>
+        `}
         ${autonomous.turns?.error && html`<div className="ap-error" role="alert">자율 턴 기록을 읽지 못했습니다: ${autonomous.turns.error}</div>`}
 
         <div className="kp-chat-stage">

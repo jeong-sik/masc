@@ -18,6 +18,14 @@ const PAGE_ROWS = 40
 const INITIAL_RENDER_WINDOW = 120
 const MAX_RENDER_WINDOW = 1000
 
+/** A page that could not be read: the newest one, or the one before the loaded rows. */
+export interface ChatReadProblem {
+  readonly read: 'latest' | 'earlier'
+  readonly message: string
+}
+
+const NO_PROBLEMS: Readonly<Record<ChatReadProblem['read'], string | null>> = { latest: null, earlier: null }
+
 /** The recorded pages of the conversation: the newest one, and older ones on request. */
 export interface ChatHistory {
   readonly isLoading: boolean
@@ -26,6 +34,9 @@ export interface ChatHistory {
   readonly renderWindow: number
   /** Broadcasts the server left out of the loaded pages. */
   readonly omittedBroadcasts: number
+  /** It stays until that same page is read. */
+  readonly problem: ChatReadProblem | null
+  readonly forgetProblems: () => void
   readonly loadLatest: (run: ChatReadRun) => Promise<void>
   readonly loadEarlier: () => Promise<void>
   /** Ignores the answer of an older page still being read. */
@@ -46,10 +57,8 @@ export function useChatHistory(keeperName: string, host: {
   readonly scroll: Pick<TranscriptScroll, 'holdPlace' | 'releasePlace'>
   readonly streamHost: AssistantStreamHost
   readonly currentPrefs: () => ChatBlockPrefs
-  /** Shows why a page could not be read; `null` takes the message away. */
-  readonly report: (problem: string | null) => void
 }): ChatHistory {
-  const { scope, operations, currentPrefs, report } = host
+  const { scope, operations, currentPrefs } = host
   const { write, updateEntry } = host.messages
   // Changes with the Keeper's owner, whose rights decide what may be read. The roster's own copy changes with every read.
   const { ownership } = host.streamHost
@@ -58,6 +67,7 @@ export function useChatHistory(keeperName: string, host: {
   const [hasMore, setHasMore] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [renderWindow, setRenderWindow] = useState(INITIAL_RENDER_WINDOW)
+  const [problems, setProblems] = useState(NO_PROBLEMS)
   // The newest page's count, replaced on each read of it, plus every older page's count.
   const [omitted, setOmitted] = useState<{
     readonly keeperName: string
@@ -83,16 +93,23 @@ export function useChatHistory(keeperName: string, host: {
     dropEarlierRead()
   }, [dropEarlierRead])
 
+  const report = useCallback((read: ChatReadProblem['read'], message: string | null) => {
+    setProblems((before) => before[read] === message ? before : { ...before, [read]: message })
+  }, [])
+  const forgetProblems = useCallback(() => setProblems(NO_PROBLEMS), [])
+
   const markLoading = useCallback(() => setIsLoading(true), [])
   const clearCursor = useCallback(() => {
     setHasMore(false)
     setCursor(null)
-  }, [])
+    report('earlier', null)
+  }, [report])
   const reset = useCallback(() => {
     setRenderWindow(INITIAL_RENDER_WINDOW)
     forgetEarlier()
     clearCursor()
-  }, [forgetEarlier, clearCursor])
+    forgetProblems()
+  }, [forgetEarlier, clearCursor, forgetProblems])
 
   const startOver = useCallback(() => {
     const before = putAside.current
@@ -139,7 +156,7 @@ export function useChatHistory(keeperName: string, host: {
     // A broadcast toggle during this read queued a read in the new mode.
     if (broadcast !== currentPrefs().broadcast) return
     setIsLoading(false)
-    report(result.ok ? null : result.error.message)
+    report('latest', result.ok ? null : result.error.message)
     if (!result.ok) return
     const page = result.value
     // With broadcasts hidden, an empty page that has more rows only
@@ -185,9 +202,10 @@ export function useChatHistory(keeperName: string, host: {
     earlierRead.current = null
     setIsLoading(false)
     if (!res.ok) {
-      if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') report(res.error.message)
+      if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') report('earlier', res.error.message)
       return
     }
+    report('earlier', null)
     const page = res.value
     holdPlace()
     setRenderWindow((cur) => Math.min(MAX_RENDER_WINDOW, cur + page.messages.length))
@@ -209,6 +227,10 @@ export function useChatHistory(keeperName: string, host: {
     hasMore,
     renderWindow,
     omittedBroadcasts: omitted.keeperName === keeperName ? omitted.head + omitted.earlier : 0,
+    problem: problems.latest !== null ? { read: 'latest', message: problems.latest }
+      : problems.earlier !== null ? { read: 'earlier', message: problems.earlier }
+      : null,
+    forgetProblems,
     loadLatest,
     loadEarlier,
     dropEarlierRead,

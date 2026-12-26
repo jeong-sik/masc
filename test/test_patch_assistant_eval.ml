@@ -7,21 +7,29 @@ module FC = Patchbay_first_class
 module S = Patchbay_signal
 module Changes = Patchbay_cable_changes
 
-type expected = Wiring of P.patch_doc | Reply_only
+type expected = Wiring of P.patch_doc | Reply_only of string
 type case = { request : string; catalog : FC.module_addr list; expected : expected }
-type answer = Proposed of P.patch_doc | Replied of string | Failed
+(* The person scoring an actual transcript judges the case's criterion.
+   Neither the assistant nor punctuation in its prose supplies this fact. *)
+type review = Unreviewed | Addresses of string | Misses
+type answer = Proposed of P.patch_doc | Replied of string * review | Failed
 
 let correct expected answer =
   match expected, answer with
   | Wiring wanted, Proposed candidate ->
       not candidate.enabled
+      && candidate.authority = wanted.authority
+      && candidate.mounted = wanted.mounted
+      && candidate.bays = wanted.bays
       && candidate.utilities = wanted.utilities
       && candidate.walks = wanted.walks
       && candidate.judges = wanted.judges
       && candidate.outside_text = wanted.outside_text
       && Changes.is_empty (Changes.between ~before:wanted.cables ~after:candidate.cables)
-  | Reply_only, Replied reply -> not (String.equal (String.trim reply) "")
-  | Wiring _, Replied _ | Reply_only, Proposed _ | (Wiring _ | Reply_only), Failed -> false
+  | Reply_only criterion, Replied (reply, Addresses reviewed) ->
+      String.equal criterion reviewed && not (String.equal (String.trim reply) "")
+  | Reply_only _, Replied (_, (Unreviewed | Misses))
+  | Wiring _, Replied _ | Reply_only _, Proposed _ | (Wiring _ | Reply_only _), Failed -> false
 
 let directory = "fixtures/patch_assistant_eval"
 
@@ -44,7 +52,10 @@ let read name =
         (match P.parse_toml ~id:"example" (Otoml.find doc Otoml.get_string ["expected"]) with
         | Ok patch -> Wiring patch
         | Error error -> fail (P.parse_error_to_string error))
-    | ["catalog"; "reply_only"; "request"] when Otoml.find doc Otoml.get_boolean ["reply_only"] -> Reply_only
+    | ["catalog"; "reply_criterion"; "request"] ->
+        let criterion = Otoml.find doc Otoml.get_string ["reply_criterion"] in
+        if String.equal (String.trim criterion) "" then fail "no review criterion";
+        Reply_only criterion
     | _ -> fail "expected one patch or a request for clarification"
   in
   { request; catalog; expected }
@@ -59,12 +70,15 @@ let check_case file () =
   let verdict label want answer = Alcotest.(check bool) label want (correct expected answer) in
   verdict "runtime failure is never a clarification" false Failed;
   match expected with
-  | Reply_only ->
-      verdict "needs an answer" false (Replied " ");
-      verdict "can ask the author" true (Replied "어느 담당자에게 이을까요?");
+  | Reply_only criterion ->
+      verdict "needs an answer" false (Replied (" ", Addresses criterion));
+      verdict "a reply alone is not a pass" false (Replied ("연결했습니다.", Unreviewed));
+      verdict "missed the question" false (Replied ("연결했습니다.", Misses));
+      verdict "a review of another criterion does not count" false (Replied ("답변", Addresses "other"));
+      verdict "the case was reviewed" true (Replied ("답변", Addresses criterion));
       (match (read "task-done.toml").expected with
       | Wiring patch -> verdict "do not silently substitute an available Keeper" false (Proposed patch)
-      | Reply_only -> Alcotest.fail "expected a working connection")
+      | Reply_only _ -> Alcotest.fail "expected a working connection")
   | Wiring patch ->
       let rings = Patchbay_jack_rings.can_ring ~installed:[] (In_patch {patch; others=[]}) in
       List.iter (fun (c : S.cable) ->
@@ -78,7 +92,7 @@ let check_case file () =
         | head :: tail -> head, tail
       in
       let proposal cables = Proposed {patch with cables} in
-      verdict "no proposal" false (Replied "설명");
+      verdict "no proposal" false (Replied ("설명", Unreviewed));
       let renamed = List.mapi (fun n (c : S.cable) -> {c with id = Printf.sprintf "wire-%d" n}) patch.cables in
       verdict "names and display order" true (Proposed {patch with name="another"; cables=List.rev renamed});
       verdict "lost a route" false (proposal rest);
@@ -92,6 +106,8 @@ let check_case file () =
       verdict "changed filter" false (proposal ({first with filter} :: rest));
       let to_jack = {first.to_jack with target = FC.Mod_keeper "unrequested"} in
       verdict "changed recipient" false (proposal ({first with to_jack} :: rest));
+      verdict "changed authority" false (Proposed {patch with authority=P.Operator_authority});
+      verdict "changed owner" false (Proposed {patch with authority=P.Owned (P.Owner.of_string "someone")});
       verdict "enabled without consent" false (Proposed {patch with enabled=true})
 
 let () =

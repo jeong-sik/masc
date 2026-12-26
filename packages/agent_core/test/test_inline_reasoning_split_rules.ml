@@ -14,14 +14,13 @@ let typed_bytes segments =
 ;;
 
 let split pieces =
-  let state = create () in
-  let fed = List.concat_map (feed_segments state) pieces in
-  fed @ flush_segments state
+  let t, fed = List.fold_left_map feed start pieces in
+  List.concat fed @ snd (flush t)
 ;;
 
 let rules =
   [ holds "ordered segments preserve text reasoning text within one delta" (fun () ->
-      feed_segments (create ()) "A<think>B</think>C<think>D</think>E"
+      segments "A<think>B</think>C<think>D</think>E"
       = [Text "A"; Reasoning "B"; Text "C"; Reasoning "D"; Text "E"])
   ; holds "every two-cut partition preserves typed bytes including partial tags" (fun () ->
       let cases =
@@ -51,16 +50,12 @@ let rules =
         cases)
   ; holds "one-byte fragments preserve UTF-8 bytes and flush only once" (fun () ->
       let input = "앞<think>생각</think>뒤" in
-      let state = create () in
-      let fed =
-        List.concat_map
-          (fun byte -> feed_segments state (String.make 1 byte))
-          (List.of_seq (String.to_seq input))
-      in
-      let flushed = flush_segments state in
-      typed_bytes (fed @ flushed)
+      let bytes = List.map (String.make 1) (List.of_seq (String.to_seq input)) in
+      let t, fed = List.fold_left_map feed start bytes in
+      let flushed, held = flush t in
+      typed_bytes (List.concat fed @ held)
       = typed_bytes [ Text "앞"; Reasoning "생각"; Text "뒤" ]
-      && flush_segments state = [])
+      && snd (flush flushed) = [])
   ]
 ;;
 

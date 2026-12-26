@@ -1089,11 +1089,6 @@ module Inline_content_replay = struct
   let metadata_key = "chat.inline_content_replay"
   let remove_metadata metadata = List.filter (fun (key, _) -> key <> metadata_key) metadata
 
-  let segments raw_content =
-    let split = Inline_reasoning_split.create () in
-    let head = Inline_reasoning_split.feed_segments split raw_content in
-    head @ Inline_reasoning_split.flush_segments split
-
   (* Join each same-channel run once. Empty segments and channel boundaries
      remain significant even when the concatenated bytes are equal. *)
   let normalize pieces =
@@ -1125,7 +1120,7 @@ module Inline_content_replay = struct
     let blocks = Array.of_list content in
     let rec collect previous pieces = function
       | [] ->
-        if normalize (List.rev pieces) = normalize (segments raw_content)
+        if normalize (List.rev pieces) = normalize (Inline_reasoning_split.segments raw_content)
         then Ok {raw_content; block_indices}
         else Error "inline_content_replay:carrier_mismatch"
       | index :: rest ->

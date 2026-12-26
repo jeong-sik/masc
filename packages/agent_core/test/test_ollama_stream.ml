@@ -309,9 +309,8 @@ let rules =
             ; tool_name = Some "search"
             }
         ; ContentBlockDelta { index = 0; delta = InputJsonSnapshot args }
-          (* [openai_open_block_stops] closes every block this state opened once the
-             terminal chunk arrives, so the tool block's stop belongs between the
-             arguments and the message end. *)
+          (* The terminal chunk stops every open block, so the tool block's stop
+             belongs between the arguments and the message end. *)
         ; ContentBlockStop { index = 0 }
         ; MessageDelta { stop_reason = Some StopToolUse; _ }
         ; MessageStop
@@ -509,6 +508,51 @@ let rules =
       List.filter_map test_thinking_text events = [ "more" ]
       && List.filter_map test_reply_text events = [ "answer "; " tail" ]
       && starts = [ 0, "text"; 1, "thinking"; 2, "text" ])
+  ; holds "ollama_chunk_to_events: a refused chunk leaves nothing behind" (fun () ->
+      let state = create_openai_stream_state () in
+      let chunk text tool_calls =
+        { oll_model = "qwen3:8b"
+        ; oll_delta_content = Some text
+        ; oll_delta_thinking = None
+        ; oll_tool_calls = tool_calls
+        ; oll_done_reason = None
+        ; oll_is_done = false
+        ; oll_usage = None
+        ; oll_timings = None
+        }
+      in
+      let call index =
+        { oll_tc_index = index
+        ; oll_tc_id = Some "call-a"
+        ; oll_tc_name = Some "search"
+        ; oll_tc_arguments = Some (Args_complete "{}")
+        }
+      in
+      (* The second call names the first one's id at another index. *)
+      let refused, _ =
+        ollama_chunk_to_events state (chunk "discarded" [ call 0; call 1 ])
+      in
+      let next, _ = ollama_chunk_to_events state (chunk "kept" [ call 1 ]) in
+      refused
+      = [ SSEParseFailed
+            { raw = "ollama tool_call index 1"
+            ; reason =
+                "provider_tool_call_id_route_conflict: one provider identity used multiple \
+                 wire routes"
+            }
+        ]
+      && next
+         = [ ContentBlockStart
+               { index = 0; content_type = "text"; tool_id = None; tool_name = None }
+           ; ContentBlockDelta { index = 0; delta = TextDelta "kept" }
+           ; ContentBlockStart
+               { index = 1
+               ; content_type = "tool_use"
+               ; tool_id = Some "call-a"
+               ; tool_name = Some "search"
+               }
+           ; ContentBlockDelta { index = 1; delta = InputJsonSnapshot "{}" }
+           ])
   ]
 ;;
 

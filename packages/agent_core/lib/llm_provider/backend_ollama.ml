@@ -446,13 +446,10 @@ let parse_finished_response ~content_inline_reasoning json =
            | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks ->
                if Api_common.string_is_blank text_content then [] else [ Text text_content ]
            | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay ->
-               let split = Inline_reasoning_split.create () in
-               let head = Inline_reasoning_split.feed_segments split text_content in
-               let tail = Inline_reasoning_split.flush_segments split in
-               let pieces = head @ tail in
                List.map (function
                  | Inline_reasoning_split.Text text -> Text text
-                 | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content }) pieces)
+                 | Inline_reasoning_split.Reasoning content -> Thinking { signature = None; content })
+                 (Inline_reasoning_split.segments text_content))
         @ tool_blocks
     ; usage
     ; telemetry =

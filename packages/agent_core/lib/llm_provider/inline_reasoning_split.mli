@@ -11,24 +11,26 @@
     applied to text on suspicion. A model that does not declare it keeps every
     byte of its content channel. *)
 
-type state
-type snapshot
+(** Nonempty text of one channel. *)
+type segment =
+  | Text of string
+  | Reasoning of string
 
-val snapshot : state -> snapshot
-(** Immutable capture of the current channel and held tag-prefix bytes. *)
+(** The segments of a whole text, in order. *)
+val segments : string -> segment list
 
-val restore : state -> snapshot -> unit
-(** Restore a captured parser state after its projected chunk is rejected.
-    Snapshots may be reused and are not mutated by subsequent feeds. *)
+(** {1 Text that arrives in pieces} *)
 
-val create : unit -> state
+(** How far the text was read: the channel it is in, and the last bytes when
+    they may be the start of a tag. *)
+type t
 
-type segment = Text of string | Reasoning of string
+val start : t
 
-val feed_segments : state -> string -> segment list
-(** Ordered, nonempty typed segments. Tag fragments are retained across calls.
-    Adjacent same-channel segments may span transport deltas; their bytes and
-    channel order do not depend on delta partitioning. *)
+(** The segments that a piece adds. How the text was cut into pieces changes
+    neither the bytes nor the order of the channels. *)
+val feed : t -> string -> t * segment list
 
-val flush_segments : state -> segment list
-(** Release pending bytes in their current channel, exactly once. *)
+(** Gives up the bytes held for a tag that never came, in the channel they
+    arrived in. *)
+val flush : t -> t * segment list

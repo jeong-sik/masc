@@ -28,12 +28,15 @@ type scheduled_act_refusal =
           had this one and could not record its start. *)
   | Request_id_reused
       (** A receipt with this request id holds another requester or action. *)
+  | Scheduler_not_allowed of string
+      (** Whom the action is asked for may not use the Add-on now. *)
   | Action_refused of string
-      (** The worker's action port, its schema or the caller's access refused it. *)
+      (** The worker's action port or its schema refused it. *)
 
 type scheduled_act_error =
   | Scheduled_act_refused of scheduled_act_refusal
-  | Scheduled_act_failed of string  (** A store read or write failed. *)
+  | Scheduled_act_failed of string
+      (** A store could not be read or written, so nothing was decided. *)
 
 val scheduled_act_refusal_label : scheduled_act_refusal -> string
 

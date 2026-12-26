@@ -30,6 +30,24 @@ masc가 만든 인증서로 켜져서, 접속하던 프로그램이 인증서 �
 | `MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH` | `[transport]` `channel_gate_max_content_bytes` |
 | `MASC_BOARD_FLUSHER_INBOX_CAPACITY` | `[board]` `flusher_inbox_capacity` |
 
+## 예약한 Add-on 동작과 Add-on 기록
+
+**예약한 Add-on 동작은, 예약한 사람이 그때 할 수 있는 일만 합니다.** 모두가 쓰는 Add-on의 예약은 전처럼 돕니다.
+운영자만 쓰는 Add-on이나 Keeper 하나만 쓰는 Add-on이면, 아래 예약은 `scheduler_not_allowed`로 거절됩니다. 반복
+예약은 회차마다 거절됩니다.
+
+- 예약한 사람의 계정이 꺼졌습니다.
+- 운영자만 쓰는 Add-on인데, 예약한 사람이 이제 관리자가 아닙니다.
+- 그 Add-on을 다른 사람의 Keeper가 씁니다.
+- 계정이 없는 이름으로 예약했습니다.
+
+올리기 전에 `masc_schedule_list`로 예약을 봅니다. `scheduled_by`가 예약한 사람입니다. 거절될 예약은 그 Add-on을 쓸 수
+있는 사람이 `masc_schedule_lane_act_create`로 새로 만들고, 옛 예약은 취소합니다. 예약을 고쳐도 예약한 사람은 바뀌지
+않습니다.
+
+**공유 풀에 있는 Keeper가 쓰는 Add-on은 모든 회원에게 보입니다.** 0.91.0 때 쌓인 기록도 함께 보입니다. 모두에게 보일
+기록이 아니면 올리기 전에 그 Keeper를 공유 풀에서 뺍니다.
+
 ## 더 받지 않는 Keeper 이름
 
 0.92.0은 Keeper 이름으로 다음을 더 거절합니다. 그 이름의 폴더에 다른 Keeper의 파일도 있거나, 그 이름으로는

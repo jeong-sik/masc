@@ -187,7 +187,7 @@ request:
   Keeper's as that Keeper. On an installation that not everyone may read, the
   schedule of a person whose account was disabled, or who is no longer an
   administrator where only the operator may act, is refused with
-  `action_refused`. While the server cannot read its authorization records, an
+  `scheduler_not_allowed`. While the server cannot read its authorization records, an
   occurrence for such an installation stays due. Removing a Keeper cancels the
   Lane action schedules it created.
 - The occurrence stays due until its action has started. Then it succeeds, and
@@ -224,8 +224,9 @@ request:
 An occurrence fails with a reason, and a later recurrence tries again, when the
 declaration is missing (`declaration_missing`) or disabled
 (`declaration_disabled`), when the worker could not record the start
-(`start_not_recorded`), or when the worker's action port, its schema or the
-scheduler's access refuses the action (`action_refused`).
+(`start_not_recorded`), when the scheduler may not use the Add-on now
+(`scheduler_not_allowed`), or when the worker's action port or its schema
+refuses the action (`action_refused`).
 
 ## Artifact output
 

@@ -614,13 +614,18 @@ let dispatch_keeper_wake config ~now signal request ~commit_acceptance _payload 
    receipt the act gets, so asking again finds them. The occurrence stays due
    until a receipt says that the act started, and then succeeds; what came of
    the act is the receipt's to say. *)
-let lane_act_dispatch_error = function
+let lane_act_dispatch_error ~scheduler = function
   | Lane_addon_action_dispatch.Scheduled_act_failed detail ->
-    Schedule_runner.Retryable_dispatch_failure ("lane_act store failure: " ^ detail)
+    Schedule_runner.Retryable_dispatch_failure ("lane_act not started yet: " ^ detail)
   | Lane_addon_action_dispatch.Scheduled_act_refused reason ->
     let label = Lane_addon_action_dispatch.scheduled_act_refusal_label reason in
     Schedule_runner.Occurrence_dispatch_rejection
       (match reason with
+       | Lane_addon_action_dispatch.Scheduler_not_allowed detail ->
+         Printf.sprintf
+           "lane_act %s: %s made this schedule and may not use the Add-on now (%s). Somebody \
+            who may use it has to make the schedule again; then cancel this one."
+           label scheduler detail
        | Lane_addon_action_dispatch.Action_refused detail -> Printf.sprintf "lane_act %s: %s" label detail
        | Lane_addon_action_dispatch.Given_up _ | Lane_addon_action_dispatch.Request_id_reused ->
          "lane_act " ^ label)
@@ -640,7 +645,7 @@ let scheduled_lane_act config ~occurrence_id (request : Schedule_domain.schedule
     Lane_addon_action_dispatch.scheduled_act ~config ~access ~keeper_caller
       ~requester ~declaration_id:installation_id
       ~request_id:(Schedule_occurrence_id.to_string occurrence_id) ~action
-    |> Result.map_error lane_act_dispatch_error
+    |> Result.map_error (lane_act_dispatch_error ~scheduler:request.scheduled_by.id)
   in
   Ok (installation_id, answer)
 ;;

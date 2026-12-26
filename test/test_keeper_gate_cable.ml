@@ -585,13 +585,19 @@ let test_what_the_judge_is_shown () =
     let snapshot =
       `Assoc
         [ "user_message", `String "tell the others"
+        ; "db_password", `String "plain snapshot fixture value"
         ; "completed_tool_calls", `List [ `Assoc [ "input", `String ("login " ^ token) ] ]
         ; token, `Int 1
         ]
     in
     let call =
       { (post ~base_path "") with
-        input = `Assoc [ "text", `String ("done with " ^ token); token, `Int 1 ]
+        input =
+          `Assoc
+            [ "text", `String ("done with " ^ token)
+            ; token, `Int 1
+            ; "db_password", `String "plain call fixture value"
+            ]
       ; causal_context =
           Some { Gate.turn_id = Some 3; origin = Keeper_approval_origin.unavailable; snapshot }
       }
@@ -606,6 +612,11 @@ let test_what_the_judge_is_shown () =
         let contains = String_util.contains_substring in
         check bool "the turn" true (contains turn "tell the others" && contains turn "login");
         check json "a call of no turn" `Null (Yojson.Safe.from_string without_turn);
+        let field name json = Yojson.Safe.Util.member name json in
+        check json "the turn follows display masking" (`String "[REDACTED]")
+          (field "db_password" (Yojson.Safe.from_string turn));
+        check json "the call follows display masking" (`String "[REDACTED]")
+          (field "db_password" (member "arguments"));
         check json "the tool" (`String call.operation) (member "tool");
         check json "what the call does"
           (`String (Outside_text_vocabulary.effect_name call.effect_kind))

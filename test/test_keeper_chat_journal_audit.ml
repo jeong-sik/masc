@@ -586,23 +586,23 @@ let test_sweep_reads_by_registry_liveness_not_file_age () =
        let operation_id = "op-live" in
        write_journal ~base_dir ~keeper_name ~operation_id in_flight_events;
        (* Fresh on disk and, per the registry, still running: left alone. *)
-       let results, audited = sweep ~liveness:running base_dir in
-       Alcotest.(check int) "a running turn's journal is not read" 0 (List.length results);
-       Alcotest.(check bool) "nor marked audited" true (Audit.Audited.is_empty audited);
+       let pass = sweep ~liveness:running base_dir in
+       Alcotest.(check int) "a running turn's journal is not read" 0 (List.length pass.verdicts);
+       Alcotest.(check bool) "nor marked audited" true (Audit.Audited.is_empty pass.audited);
        (* Same fresh file, registry says the turn ended: the missing terminal
           event is a truncated journal, whatever the file's age. *)
        (match sweep ~liveness:settled base_dir with
-        | [ (keeper, op, Audit.Journal_truncated) ], audited ->
+        | { verdicts = [ (keeper, op, Audit.Journal_truncated) ]; audited; _ } ->
           Alcotest.(check string) "keeper" keeper_name keeper;
           Alcotest.(check string) "operation id" operation_id op;
           Alcotest.(check bool)
             "the settled operation is marked audited"
             true
             (Audit.Audited.mem (keeper_name, operation_id) audited)
-        | other, _ ->
+        | other ->
           Alcotest.failf
             "expected one Journal_truncated, got %d verdicts"
-            (List.length other)))
+            (List.length other.verdicts)))
 
 (* Pool jobs whose name ends with [suffix], over every lane: [Pool_wait]
    records a job when a worker takes it, so work run in place is not counted. *)
@@ -649,8 +649,9 @@ let test_sweep_walks_on_the_pool_and_asks_liveness_here () =
        let suffix = "Keeper_chat_journal_audit.sweep" in
        let jobs_before = pool_jobs_named suffix in
        (match sweep ~liveness base_dir with
-        | [ (_, _, Audit.Match) ], _ -> ()
-        | other, _ -> Alcotest.failf "expected one Match, got %d verdicts" (List.length other));
+        | { verdicts = [ (_, _, Audit.Match) ]; _ } -> ()
+        | other ->
+          Alcotest.failf "expected one Match, got %d verdicts" (List.length other.verdicts));
        Alcotest.(check int) "the registry was asked once" 1 (List.length !asked_on);
        Alcotest.(check bool)
          "on the caller's domain"
@@ -670,17 +671,17 @@ let test_sweep_audits_each_operation_once () =
        let operation_id = "op-once" in
        write_journal ~base_dir ~keeper_name ~operation_id match_events;
        write_store_rows ~base_dir ~keeper_name ~delivery_key:(delivery_key_of operation_id);
-       let first, audited = sweep ~liveness:settled base_dir in
-       Alcotest.(check int) "first pass reports the operation" 1 (List.length first);
-       (match first with
+       let first = sweep ~liveness:settled base_dir in
+       (match first.verdicts with
         | [ (_, _, Audit.Match) ] -> ()
-        | _ -> Alcotest.fail "expected Match on the first pass");
-       let second, audited = sweep ~audited ~liveness:settled base_dir in
-       Alcotest.(check int) "second pass with the same set reports nothing" 0 (List.length second);
+        | _ -> Alcotest.fail "expected one Match on the first pass");
+       let second = sweep ~audited:first.audited ~liveness:settled base_dir in
+       Alcotest.(check int) "second pass with the same set reports nothing" 0
+         (List.length second.verdicts);
        Alcotest.(check bool)
          "the set carries the operation forward"
          true
-         (Audit.Audited.mem (keeper_name, operation_id) audited))
+         (Audit.Audited.mem (keeper_name, operation_id) second.audited))
 
 let test_sweep_reports_unanswered_registry_and_retries () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-unanswered" in
@@ -694,16 +695,17 @@ let test_sweep_reports_unanswered_registry_and_retries () =
          Audit.Registry_unanswered "owner fenced"
        in
        (match sweep ~liveness:unanswered base_dir with
-        | [ (_, _, Audit.Liveness_unknown "owner fenced") ], audited ->
+        | { verdicts = [ (_, _, Audit.Liveness_unknown "owner fenced") ]; audited; _ } ->
           Alcotest.(check bool)
             "an unanswered operation is not marked audited"
             true
             (Audit.Audited.is_empty audited)
-        | other, _ ->
-          Alcotest.failf "expected one Liveness_unknown, got %d verdicts" (List.length other));
+        | other ->
+          Alcotest.failf "expected one Liveness_unknown, got %d verdicts"
+            (List.length other.verdicts));
        (* Once the registry answers, the same file is audited. *)
        match sweep ~liveness:settled base_dir with
-       | [ (_, _, verdict) ], _ ->
+       | { verdicts = [ (_, _, verdict) ]; _ } ->
          Alcotest.(check bool)
            "a later pass reads the journal"
            true
@@ -712,8 +714,8 @@ let test_sweep_reports_unanswered_registry_and_retries () =
             | Audit.Match | Audit.Results_cut_by_stop _ | Audit.Mismatch _ | Audit.Journal_missing
             | Audit.Journal_unreadable _ | Audit.Journal_truncated
             | Audit.Journal_corrupt _ | Audit.Journal_unsupported_version _ | Audit.Store_unreadable _ -> true)
-       | other, _ ->
-         Alcotest.failf "expected one verdict, got %d" (List.length other))
+       | other ->
+         Alcotest.failf "expected one verdict, got %d" (List.length other.verdicts))
 
 let test_sweep_reports_unreadable_journal () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-unreadable" in
@@ -738,24 +740,54 @@ let test_sweep_reports_unreadable_journal () =
                    "audit_operation: expected Journal_unreadable, got %s"
                    (Audit.show_verdict other));
               match sweep ~liveness:settled base_dir with
-              | [ (_, op, Audit.Journal_unreadable _) ], _ ->
+              | { verdicts = [ (_, op, Audit.Journal_unreadable _) ]; _ } ->
                 Alcotest.(check string) "sweep names the operation" operation_id op
-              | other, _ ->
+              | other ->
                 Alcotest.failf
                   "sweep: expected one Journal_unreadable, got %d verdicts"
-                  (List.length other));
-         let folder = Filename.dirname path in
-         Unix.chmod folder 0o000;
-         Fun.protect
-           ~finally:(fun () -> Unix.chmod folder 0o700)
-           (fun () ->
-              match sweep ~liveness:settled base_dir with
-              | exception Sys_error _ -> ()
-              | verdicts, _ ->
-                Alcotest.failf
-                  "a folder that cannot be listed read as a clean pass of %d journals"
-                  (List.length verdicts))
+                  (List.length other.verdicts))
        end)
+
+(* One Keeper's folder that cannot be listed is reported, and a broken journal
+   of another Keeper is still found in the same pass. *)
+let test_sweep_audits_past_a_folder_it_cannot_list () =
+  let base_dir = temp_base_path "keeper-chat-journal-audit-unlisted" in
+  Fun.protect
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
+    (fun () ->
+       let write keeper_name events =
+         write_journal ~base_dir ~keeper_name ~operation_id:"op-1" events;
+         Filename.dirname (L.journal_path ~base_dir ~keeper_name ~operation_id:"op-1")
+       in
+       let locked = write "locked-keeper" match_events in
+       let (_ : string) = write "broken-keeper" in_flight_events in
+       let broken = "broken-keeper", "op-1", Audit.Journal_truncated in
+       let check label ~unlisted =
+         let pass = sweep ~liveness:settled base_dir in
+         Alcotest.(check (list string)) label unlisted
+           (List.map (fun (unlisted : Audit.unlisted_folder) -> unlisted.folder) pass.unlisted);
+         pass
+       in
+       (* root lists a 0o000 folder, so the refusal cannot be observed there. *)
+       if Unix.geteuid () <> 0
+       then begin
+         let with_mode mode folder f =
+           Unix.chmod folder mode;
+           Fun.protect ~finally:(fun () -> Unix.chmod folder 0o700) f
+         in
+         with_mode 0o000 locked (fun () ->
+           let pass = check "the folder that cannot be listed" ~unlisted:[ locked ] in
+           Alcotest.(check (list (triple string string verdict)))
+             "the other Keeper was audited" [ broken ] pass.verdicts);
+         let root = L.events_dir ~base_dir in
+         with_mode 0o000 root (fun () ->
+           let pass = check "the folder above every Keeper" ~unlisted:[ root ] in
+           Alcotest.(check int) "nothing was audited" 0 (List.length pass.verdicts))
+       end;
+       Fs_compat.remove_tree locked;
+       let pass = check "a removed Keeper's folder is not a failure" ~unlisted:[] in
+       Alcotest.(check (list (triple string string verdict)))
+         "and the rest is audited" [ broken ] pass.verdicts)
 
 let test_sweep_skips_non_canonical_stem () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-noncanonical" in
@@ -782,8 +814,9 @@ let test_sweep_skips_non_canonical_stem () =
        let before = sorted_dir_entries dir in
        (* Settled per the registry: only the non-canonical stem can keep it
           out of the verdicts. *)
-       let results, _ = sweep ~liveness:settled base_dir in
-       Alcotest.(check int) "a non-canonical stem is outside the audit" 0 (List.length results);
+       let pass = sweep ~liveness:settled base_dir in
+       Alcotest.(check int) "a non-canonical stem is outside the audit" 0
+         (List.length pass.verdicts);
        Alcotest.(check (list string))
          "the sweep created no junk directory or file"
          before
@@ -869,6 +902,10 @@ let () =
             "reports an unreadable journal"
             `Quick
             test_sweep_reports_unreadable_journal
+        ; Alcotest.test_case
+            "a folder that cannot be listed does not stop the pass"
+            `Quick
+            test_sweep_audits_past_a_folder_it_cannot_list
         ; Alcotest.test_case
             "non-canonical stems are skipped without side effects"
             `Quick

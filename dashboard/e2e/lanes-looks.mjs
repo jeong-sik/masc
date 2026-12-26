@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright'
 import { build, preview } from 'vite'
 import tailwind from '@tailwindcss/vite'
+import { checkFlowFrames } from './flow-frames.mjs'
 
 const out = resolve(process.argv[2])
 await mkdir(out, { recursive: true })
@@ -237,6 +238,7 @@ async function checkList(page) {
 
 async function keyboard(page, ids) {
   await page.setViewportSize({ width: 1380, height: 780 })
+  const prevSheets = await page.evaluate(() => document.adoptedStyleSheets.length)
   await page.getByTestId('lanes-look-glass').click()
   const frame = page.getByTestId('lanes-look')
   const chooser = page.getByTestId('lanes-looks')
@@ -251,6 +253,7 @@ async function keyboard(page, ids) {
       return window.tabProbe.chosen() === id && root?.getAttribute('aria-label') === name &&
         root.querySelector('.lk-stage')?.firstElementChild?.shadowRoot?.querySelector('canvas')
     }, { id, name })
+    if (id === 'glass' || id === 'ink') await frame.locator('.lk-stage canvas').first().waitFor({state:'visible'})
     const walk = frame.getByRole('listbox')
     await walk.locator('[role="option"]').first().waitFor({ state: 'attached' })
     await walk.focus()
@@ -264,12 +267,20 @@ async function keyboard(page, ids) {
     await card.waitFor()
     const actual = await card.getAttribute('aria-label')
     assert.ok(actual && selected?.includes(actual))
+    await card.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
     const bounds = await card.boundingBox()
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 1380 && bounds.y + bounds.height <= 780)
+    const edge = await card.evaluate(el => {
+      const style = getComputedStyle(el)
+      return { border: style.borderLeft, radius: style.borderTopLeftRadius, overflow: el.scrollWidth - el.clientWidth }
+    })
+    assert.equal(edge.overflow, 0)
+    assert.equal(await page.evaluate(() => document.adoptedStyleSheets.length), prevSheets + 1)
+    await page.screenshot({ path: join(out, id + '-keeper-card.png') })
     await page.keyboard.press('Escape')
     await card.waitFor({ state: 'detached' })
     assert.ok(await walk.evaluate(node => document.activeElement === node))
-    record({ label: id + '-keyboard', actual, bounds })
+    record({ label: id + '-keyboard', actual, bounds, edge })
   }
 }
 
@@ -278,6 +289,7 @@ async function changeReceiver(page) {
   await page.getByTestId('lanes-look-glass').click()
   const frame = page.getByTestId('lanes-look')
   const walk = frame.getByRole('listbox')
+  await frame.locator('.lk-stage canvas').first().waitFor({ state: 'visible' })
   await walk.getByRole('option', { name: /편집부 새 소식/ }).waitFor({ state: 'attached' })
   await walk.focus()
   await page.keyboard.press('Home')
@@ -344,16 +356,25 @@ async function checkCards(page, engine) {
     return { fill: css.backgroundImage, color: css.backgroundColor, radius: css.borderTopLeftRadius,
       edge: css.borderLeftWidth, family: css.fontFamily, width: node.clientWidth, height: node.clientHeight }
   })
-  const screenshot = suffix => page.screenshot({ path: join(out, engine + '-csp-' + suffix + '.png') })
+  // Playwright WebKit inserts a temporary <style> while capturing a screenshot.
+  // Keep this context free of both the capture and its policy violation.
+  const screenshot = async suffix => {
+    if (engine === 'chromium') await page.screenshot({ path: join(out, engine + '-csp-' + suffix + '.png') })
+  }
+  const settled = locator => locator.evaluate(async node => {
+    await Promise.all(node.getAnimations().map(animation => animation.finished))
+  })
   const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length)
   await page.getByTestId('lanes-look-glass').click()
   await page.waitForFunction(n => document.adoptedStyleSheets.length === n + 1, initial)
+  await frame.locator('.lk-stage canvas').first().waitFor({ state: 'visible' })
   const glass = await open()
   const older = glass.locator('.lk-bars i:nth-last-child(2)')
   const last = glass.locator('.lk-bars i:last-child b')
   await older.waitFor()
   const before = await style(older.locator('b')), now = await style(last), windowCard = await style(glass)
   await older.hover()
+  await settled(older.locator('b'))
   const after = await style(older.locator('b'))
   record({ label: engine + '-glass-csp', windowCard, before, now, after, sheets: await sheets() - initial })
   await screenshot('glass')
@@ -375,6 +396,7 @@ async function checkCards(page, engine) {
   await page.mouse.move(1, 1)
   const regular = await style(change), machineCard = await style(machine)
   await change.hover()
+  await settled(change)
   const hover = await style(change)
   record({ label: engine + '-machine-csp', machineCard, regular, hover, sheets: await sheets() - initial })
   await screenshot('machine')
@@ -476,6 +498,10 @@ async function run(engine, url, tab) {
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     if (engine !== chromium) return
+    try {
+      await checkFlowFrames(browser, new URL('../', url))
+      record({label: 'first-frame', visibleAtMount: false, clickedAfterResize: true})
+    } catch (error) { report.failures.push('initial frames: ' + error.message); console.error(error) }
     try { await isolated(browser, tab, checkList) }
     catch (error) { report.failures.push('tab: ' + error.message); console.error(error) }
     try { await isolated(browser, tab, page => keyboard(page, ids)) }
@@ -508,7 +534,7 @@ try {
   for (const name of ['keeper-portrait', 'keeper-activity', 'flow-view-ids', 'type-guards']) {
     await cp('src/lib/' + name + '.ts', join(isolatedRoot, 'src/lib/' + name + '.ts'))
   }
-  for (const name of ['lanes-stage.ts', 'lanes-stage.html']) await cp('e2e/' + name, join(isolatedRoot, 'e2e', name))
+  for (const name of ['lanes-stage.ts', 'lanes-stage.html', 'flow-frames.html']) await cp('e2e/' + name, join(isolatedRoot, 'e2e', name))
   await writeFile(join(isolatedRoot, 'tsconfig.json'), JSON.stringify({
     extends: '../tsconfig.json', include: ['src'], compilerOptions: { types: ['vite/client', 'node'] },
   }))
@@ -517,7 +543,7 @@ try {
     report.standaloneTypes = true
   } catch { report.failures.push('Type check of isolated drawings failed') }
   await build({ root: isolatedRoot, configFile: false, base: '/viewer/', build: {
-    outDir: join(dist, 'viewer'), minify: false, rollupOptions: { input: join(isolatedRoot, 'e2e/lanes-stage.html') },
+    outDir: join(dist, 'viewer'), minify: false, rollupOptions: { input: ['lanes-stage.html', 'flow-frames.html'].map(f => join(isolatedRoot, 'e2e', f)) },
     assetsInlineLimit: 0, target: 'es2022',
   } })
   server = await preview({ configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0, headers: { 'Content-Security-Policy': policy } } })

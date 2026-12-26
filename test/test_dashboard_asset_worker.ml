@@ -13,10 +13,7 @@ let with_assets ~asset_body f =
   let root = Filename.temp_file "masc-asset-worker" "" in
   Sys.remove root;
   Unix.mkdir root 0o700;
-  let previous_fs = Fs_compat.get_fs_opt () in
-  Fun.protect ~finally:(fun () ->
-    (match previous_fs with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs);
-    Fs_compat.remove_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let dashboard = Filename.concat root "dashboard" in
     let assets = Filename.concat dashboard "assets" in
     Unix.mkdir dashboard 0o700;
@@ -26,15 +23,19 @@ let with_assets ~asset_body f =
         (fun ch -> Out_channel.output_string ch body))
       ["slow.js", asset_body; "identity.js", asset_body;
        "image.png", asset_body; "tiny.js", tiny_body];
-    (* Inline reads of this small local fixture make route admission a
-       deterministic boundary: only compression can suspend before the
-       responder writes. File I/O scheduling is outside this regression. *)
-    Fs_compat.clear_fs ();
     Masc_test_deps.with_process_env "MASC_ASSETS_DIR" (Some root) f)
 
-(* The pool's one worker is held until [release ()]. [hold_next ()] puts a
-   second hold in the pool's queue, behind what was submitted before it and
-   ahead of what comes after; it lasts until the end of the case. *)
+(* The file read runs on a system thread. Entering the handler no longer
+   implies that the compression job has reached the pool. Count entries into
+   this case's single worker between holds, across both submission lanes. *)
+let worker_entries () =
+  let open Yojson.Safe.Util in
+  let stats = Pool_wait.to_json () in
+  let entries lane =
+    stats |> member (Pool_lane.to_string lane) |> member "wait" |> member "count" |> to_int
+  in
+  entries Pool_lane.Read + entries Pool_lane.Background
+
 let with_occupied_pool f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 @@ fun () ->
@@ -61,7 +62,9 @@ let with_occupied_pool f =
   Fun.protect ~finally:(fun () -> List.iter (fun release -> release ()) !releases) (fun () ->
     let occupied, release = hold () in
     Eio.Promise.await occupied;
-    let hold_next () = ignore (hold () : unit Eio.Promise.t * (unit -> unit)) in
+    let hold_next () =
+      let occupied, _ = hold () in
+      Eio.Promise.await occupied in
     f ~sw ~release ~hold_next)
 
 let gunzip payload =
@@ -102,18 +105,14 @@ let check_response ~encoding ~content_type expected response =
   check string "exact decoded asset" expected decoded
 
 let exercise ~asset_body ~encoding ~send ~progress ~started ~finished ~release ~hold_next =
+  let before = worker_entries () in
   let slow = send slow_path encoding in
-  Eio.Promise.await started;
-  (* The route has no earlier suspension (see with_assets). A direct codec
-     would already have returned; a CPU submit waits for our held worker. *)
-  check bool "asset compression waits off the request domain" false
-    (Eio.Promise.is_resolved finished);
+  Eio.Semaphore.acquire started;
   progress ();
-  (* A second request of the same asset, behind a hold that queued after the
-     first one's compression. It is answered by that one compression; one of
-     its own would wait behind the hold until the case's timeout. *)
-  hold_next ();
+  (* Both handlers must have entered while the worker is held. Either file
+     read can finish first. The bypass requests must still complete. *)
   let second = send slow_path encoding in
+  Eio.Semaphore.acquire started;
   List.iter (fun (name, accept, body, content_type, vary) ->
     let response = Eio.Promise.await_exn (send ("/dashboard/assets/" ^ name) accept) in
     check_response ~encoding:None ~content_type body response;
@@ -134,8 +133,10 @@ let exercise ~asset_body ~encoding ~send ~progress ~started ~finished ~release ~
   check_response ~encoding:(Some encoding)
     ~content_type:"application/javascript; charset=utf-8" asset_body
     (Eio.Promise.await_exn second);
-  (* The worker is held again by now, so a request after the compression is
-     answered from what it left. *)
+  check int "both requests share one compression job" 1 (worker_entries () - before);
+  (* Occupy the worker again only after both responses. A cache hit must
+     complete while it is unavailable. *)
+  hold_next ();
   check_response ~encoding:(Some encoding)
     ~content_type:"application/javascript; charset=utf-8" asset_body
     (Eio.Promise.await_exn (send slow_path encoding))
@@ -144,7 +145,7 @@ let test_h1 encoding () =
   let asset_body = asset_body_of ("HTTP/1 " ^ encoding) in
   with_assets ~asset_body @@ fun () ->
   with_occupied_pool @@ fun ~sw ~release ~hold_next ->
-  let started, start = Eio.Promise.create () in
+  let started = Eio.Semaphore.make 0 in
   let finished, finish = Eio.Promise.create () in
   let send path encoding = Eio.Fiber.fork_promise ~sw (fun () ->
     Eio.Switch.run @@ fun conn_sw ->
@@ -154,7 +155,7 @@ let test_h1 encoding () =
         ~request_handler:(fun _ wrapped ->
           let request = Httpun.Reqd.request wrapped.Gluten.Reqd.reqd in
           let reqd = Masc.Http_reqd.of_gluten wrapped in
-          if String.equal path slow_path then ignore (Eio.Promise.try_resolve start () : bool);
+          if String.equal path slow_path then Eio.Semaphore.release started;
           Server_routes_http_pages.serve_dashboard_static
             ("assets/" ^ Filename.basename path) request reqd;
           if String.equal path slow_path then ignore (Eio.Promise.try_resolve finish () : bool))
@@ -186,11 +187,11 @@ let test_h2 encoding () =
   let asset_body = asset_body_of ("HTTP/2 " ^ encoding) in
   with_assets ~asset_body @@ fun () ->
   with_occupied_pool @@ fun ~sw ~release ~hold_next ->
-  let started, start = Eio.Promise.create () in
+  let started = Eio.Semaphore.make 0 in
   let finished, finish = Eio.Promise.create () in
   let handler ~stream_end _ h2_reqd =
     let path = (H2.Reqd.request h2_reqd).target in
-    if String.equal path slow_path then ignore (Eio.Promise.try_resolve start () : bool);
+    if String.equal path slow_path then Eio.Semaphore.release started;
     let reqd = Masc.Http_reqd.of_h2 ~stream_end
       ~ledger:(Masc.Http_h2_response_ledger.current_exn ()) h2_reqd in
     Server_routes_http_pages.serve_dashboard_static

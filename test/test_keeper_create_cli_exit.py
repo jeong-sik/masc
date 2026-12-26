@@ -26,7 +26,7 @@ SESSION_COOKIE_VALUE = 'sess-fixture-1.' + ('a' * 64)
 
 
 @contextlib.contextmanager
-def fixture_server(status, body):
+def fixture_server(status, body, *, drop_response: bool = False):
     received = []
     login_requests = []
 
@@ -60,6 +60,9 @@ def fixture_server(status, body):
                     json.loads(request),
                 )
             )
+            if drop_response:
+                self.close_connection = True
+                return
             payload = json.dumps(body).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
@@ -166,6 +169,16 @@ class KeeperCreateExitTest(unittest.TestCase):
                 self.assertIs(payload['create_only'], True)
                 self.assertEqual(payload['network_mode'], 'none')
                 self.assertEqual(payload['instructions'], 'Read the fixture.')
+
+    def test_disconnect_after_receiving_the_declaration_does_not_repeat_it(self) -> None:
+        for flags in ((), ('--create-only',)):
+            with self.subTest(flags=flags), fixture_server(200, {}, drop_response=True) as server:
+                port, received, _ = server
+                with tempfile.TemporaryDirectory() as base:
+                    self.seed_local_operator(base)
+                    result = keeper_create(base, port, '--sandbox-profile', 'docker', *flags)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual([path for path, *_ in received], ['/api/v1/keepers/fixture/up'])
 
     def test_backend_flag_conflicts_with_editor(self):
         with tempfile.TemporaryDirectory() as base:

@@ -394,6 +394,7 @@ type outcome =
       ; network_mode : string
       }
   | Reconfigured of { name : string }
+  | Name_taken
   | Revision_conflict
   | Unauthorized of string
   | Refused of string
@@ -455,17 +456,23 @@ let creation_receipt request json =
   | _ -> invalid
 ;;
 
-let rejected_outcome ~body json =
-  let conflict =
-    match Json_util.assoc_object_opt "detail" json with
-    | None -> false
-    | Some detail ->
-      (match Json_util.assoc_string_opt "code" detail with
-       | None -> false
-       | Some code ->
-         String.equal code Masc.Keeper_turn_up_update.config_revision_conflict_code)
-  in
-  if conflict then Revision_conflict else Refused (server_message body)
+let rejected_outcome request ~body json =
+  let refused () = Refused (server_message body) in
+  match json with
+  | `Assoc fields ->
+    (match values "detail" fields, values "keeper_config_write" fields with
+     | [`Assoc detail], [] ->
+       (match values "code" detail with
+        | [`String code] when String.equal code Masc.Keeper_turn_up_update.config_revision_conflict_code ->
+          Revision_conflict
+        | [`String code] when request.create_only && String.equal code Masc.Keeper_turn_up.name_conflict_code
+                              && values "ok" fields = [`Bool false]
+                              && values "action" fields = [`String "up"]
+                              && values "name" fields = [`String request.keeper_name] ->
+          Name_taken
+        | _ -> refused ())
+     | _ -> refused ())
+  | _ -> refused ()
 ;;
 
 let http_unauthorized = 401
@@ -488,7 +495,7 @@ let outcome_of_response request ~status ~body =
   else (
     match parsed_body body with
     | None -> Refused body
-    | Some json -> rejected_outcome ~body json)
+    | Some json -> rejected_outcome request ~body json)
 ;;
 
 let render request outcome =
@@ -523,6 +530,10 @@ let render request outcome =
            answer; read them from the Keeper's TOML."
         ]
     , 0 )
+  | Name_taken ->
+    ( Printf.sprintf "%s already exists. This request left it unchanged. Choose a new name."
+        request.keeper_name
+    , 1 )
   | Revision_conflict ->
     ( String.concat
         "\n"

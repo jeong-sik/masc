@@ -355,13 +355,33 @@ let test_revision_conflict_is_matched_on_the_exported_code () =
        ~body:(body Masc.Keeper_turn_up_update.config_revision_conflict_code)
    with
    | C.Revision_conflict -> ()
-   | C.Created _ | C.Reconfigured _ | C.Unauthorized _ | C.Refused _
+   | C.Created _ | C.Reconfigured _ | C.Name_taken | C.Unauthorized _ | C.Refused _
    | C.Unreachable _ -> failf "the exported conflict code must classify as a conflict");
   match C.outcome_of_response (flag_request ~create_only:true) ~status:400
           ~body:(body "keeper_sandbox_unreachable") with
   | C.Refused _ -> ()
-  | C.Created _ | C.Reconfigured _ | C.Revision_conflict | C.Unauthorized _
+  | C.Created _ | C.Reconfigured _ | C.Name_taken | C.Revision_conflict | C.Unauthorized _
   | C.Unreachable _ -> failf "another code must not classify as a conflict"
+;;
+
+let test_name_conflict_is_bound_to_the_request () =
+  let detail = Tool_result.data (Masc.Keeper_turn_up.name_conflict ()) in
+  let read ?(create_only = true) ?(target = "scout") ?(extra = []) status =
+    let body = Yojson.Safe.to_string
+        (`Assoc (extra @ [ "ok", `Bool false; "action", `String "up"
+                        ; "name", `String target; "detail", detail ])) in
+    C.outcome_of_response (flag_request ~create_only) ~status ~body
+  in
+  List.iter (fun status ->
+    check bool "name refused without a write" true (read status = C.Name_taken))
+    [400; 409];
+  List.iter (function
+    | C.Refused _ -> ()
+    | _ -> fail "a mismatched refusal cannot prove that the name was taken")
+    [ read ~create_only:false 409
+    ; read ~target:"someone-else" 409
+    ; read ~extra:[ "detail", detail ] 409
+    ; read ~extra:[ "keeper_config_write", `Assoc [ "applied", `Bool true ] ] 409 ]
 ;;
 
 (* A [--edit] that blocks in a pipe, a CI step or a subagent. The refusal
@@ -391,6 +411,7 @@ let test_render_pairs_text_with_an_exit_code () =
     (code (C.Created { name = "scout"; sandbox_profile = "docker"; network_mode = "inherit" }));
   check int "a reconfiguration exits zero" 0 (code (C.Reconfigured { name = "scout" }));
   check int "a revision conflict exits four" 4 (code C.Revision_conflict);
+  check int "a taken name exits one" 1 (code C.Name_taken);
   check int "a refusal exits one" 1 (code (C.Refused "no"));
   check int "an unauthorized call exits one" 1 (code (C.Unauthorized "no"));
   check int "an unreachable server exits one" 1 (code (C.Unreachable "no"))
@@ -523,6 +544,8 @@ let () =
             "a revision conflict is matched on the exported code"
             `Quick
             test_revision_conflict_is_matched_on_the_exported_code
+        ; test_case "a name conflict must match the request" `Quick
+            test_name_conflict_is_bound_to_the_request
         ; test_case
             "each outcome pairs with its exit code"
             `Quick

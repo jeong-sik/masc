@@ -136,6 +136,7 @@ type outcome =
       ; network_mode : string
       }
   | Reconfigured of { name : string }
+  | Name_taken
   | Revision_conflict
   | Unauthorized of string
   | Refused of string
@@ -148,7 +149,8 @@ val outcome_of_response : request -> status:int -> body:string -> outcome
     successful for a create-only request. A missing, ambiguous or mismatched
     receipt returns [Refused].
 
-    A revision conflict is identified by
+    [Name_taken] requires the create-only request's name, a matching up
+    refusal and {!Masc.Keeper_turn_up.name_conflict_code}. A revision conflict is identified by
     {!Masc.Keeper_turn_up_update.config_revision_conflict_code}. HTTP 401 and
     403 yield [Unauthorized]. The transport produces [Unreachable]. *)
 

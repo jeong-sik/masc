@@ -149,6 +149,9 @@ type live_ctx = {
   verification_page :
     Verification_requests_page.question -> (Verification_requests_page.page, string) result;
   runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
+  tool_quality :
+    Dashboard_http_tool_quality.sampling ->
+    (Dashboard_http_tool_quality.Summary.t, Gql_field_error.t) result;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;

@@ -17,3 +17,9 @@
  (name test_radio_heard_programmes)
  (modules test_radio_heard_programmes)
  (libraries alcotest masc.radio_heard masc.voice_runtime_overlay))
+
+(test
+ (name test_radio_heard_listens)
+ (modules test_radio_heard_listens)
+ (libraries alcotest eio eio.unix eio_main unix yojson masc.radio_heard masc.radio_heard_laws
+  masc.voice_runtime_overlay))

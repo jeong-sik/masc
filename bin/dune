@@ -415,3 +415,10 @@
  (public_name masc-radio-recording)
  (package masc)
  (libraries masc.radio_recording masc.radio_recording_wire))
+
+(executable
+ (name masc_radio_heard)
+ (modules masc_radio_heard)
+ (public_name masc-radio-heard)
+ (package masc)
+ (libraries masc.http_client masc.radio_heard cmdliner eio eio_main))

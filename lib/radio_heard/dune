@@ -9,10 +9,13 @@
  (public_name masc.radio_heard)
  (flags (:standard -open Masc_sqlite3))
  (libraries
+  cstruct
   eio
+  eio.unix
   masc.addon_database
   masc.addon_records
   masc.http_client
+  masc.json_field
   masc.masc_eio_context
   masc.otoml_strings
   masc.outbound_address
@@ -25,4 +28,5 @@
   masc.storage_locking
   masc.voice_runtime_overlay
   unix
-  uri))
+  uri
+  yojson))

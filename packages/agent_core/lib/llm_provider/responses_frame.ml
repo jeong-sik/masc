@@ -26,25 +26,28 @@ let incomplete_reason response =
   Option.bind (object_field "incomplete_details" response) (string "reason")
 ;;
 
-let has_tool_call response =
+let has_custom_tool_call response =
   match member "output" response with
   | `List items ->
-    List.exists
-      (fun item ->
-         match string "type" item with
-         | Some "function_call" -> Responses_function_call.is_complete item
-         | Some "custom_tool_call" -> true
-         | Some _ | None -> false)
-      items
+    List.exists (fun item -> string "type" item = Some "custom_tool_call") items
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> false
 ;;
 
-let stop_reason ~refusal_seen response =
+let stop_reason ~refusal_seen ~output_items response =
+  (* A terminal echo may omit an item's status or the entire output array.
+     The assembled items have already seen output_item.done. *)
+  let has_function_call =
+    List.exists
+      (function
+        | Types.Replay_item (Types.Response_replay.Function_call, _ :: _) -> true
+        | Types.Replay_item _ | Types.Incomplete_function_call _ -> false)
+      output_items
+  in
   Responses_stop_reason.of_status
     ~status:(string "status" response)
     ~incomplete_reason:(incomplete_reason response)
     ~failed_message:(Option.bind (object_field "error" response) (string "message"))
-    ~has_tool_calls:(has_tool_call response)
+    ~has_tool_calls:(has_function_call || has_custom_tool_call response)
   |> Option.map
        (Stop_reason_wire.with_refusal
           ~has_refusal:(refusal_seen || Responses_stop_reason.has_refusal response))

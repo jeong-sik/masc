@@ -77,6 +77,8 @@ val image : state -> emit -> raw:string -> int -> image -> outcome
 (** The item as the provider finished it. *)
 val item_done : state -> emit -> int -> Yojson.Safe.t -> outcome
 
-(** The items of the finished response, then which blocks each of them holds. A
-    refused item is an event like the others. *)
-val response_done : state -> emit -> Yojson.Safe.t -> unit
+(** Emit the items of the finished response and return their block identities
+    for the stop reason. [response_cut_off] means the stream itself ended
+    early and [StreamIncomplete] will withdraw all calls. *)
+val response_done :
+  state -> emit -> response_cut_off:bool -> Yojson.Safe.t -> Types.response_output_item list

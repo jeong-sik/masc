@@ -88,11 +88,11 @@ let ending t status =
     | Some _ -> Error (refused t "malformed_responses_lifecycle:unidentified_shared_terminal"))
 ;;
 
-let stop t response =
+let stop t response ~output_items =
   observe_usage t response;
   t.emit
     (MessageDelta
-       { stop_reason = Frame.stop_reason ~refusal_seen:t.state.refusal_seen response
+       { stop_reason = Frame.stop_reason ~refusal_seen:t.state.refusal_seen ~output_items response
        ; usage = Responses_usage.reported response
        });
   t.emit MessageStop
@@ -100,16 +100,16 @@ let stop t response =
 
 let completed t =
   let+ response = ending t Responses_stop_reason.Completed in
-  Output.response_done t.state t.emit response;
-  stop t response
+  let output_items = Output.response_done t.state t.emit ~response_cut_off:false response in
+  stop t response ~output_items
 ;;
 
 let incomplete t =
   let+ response = ending t Responses_stop_reason.Incomplete in
-  Output.response_done t.state t.emit response;
+  let output_items = Output.response_done t.state t.emit ~response_cut_off:true response in
   let reason = Option.value (Frame.incomplete_reason response) ~default:"incomplete" in
   t.emit (StreamIncomplete { reason });
-  stop t response
+  stop t response ~output_items
 ;;
 
 let provider_error t json =

@@ -456,29 +456,31 @@ let take_items state emit ~response_cut_off items =
     Result.iter_error emit (take_item state emit output_index ~response_cut_off item))
 ;;
 
-let terminal_item (state : state) emit (output_index, (item : Responses_item.t)) =
+let terminal_item (state : state) emit ~response_cut_off (output_index, (item : Responses_item.t)) =
   match item.disposition with
   | Pending -> None
   | Replay (kind, indices) -> Some (Replay_item (kind, indices))
   | Unfinished_call ->
     (match Hashtbl.find_opt state.tool_block_indices output_index with
      | None -> None
+     | Some (Tool_index_single index) when response_cut_off ->
+       (* StreamIncomplete already withdraws every call for the whole response. *)
+       Some (Replay_item (Response_replay.Function_call, [ index ]))
      | Some (Tool_index_single index) -> Some (Incomplete_function_call index)
      | Some (Tool_index_ambiguous _) ->
        emit (refusal ~raw:"" "responses_replay:invalid_block_identity");
        None)
 ;;
 
-let response_done (state : state) emit response =
+let response_done (state : state) emit ~response_cut_off response =
   let output =
     match Yojson.Safe.Util.member "output" response with
     | `List items -> Some items
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> None
   in
-  let response_cut_off = Frame.string "status" response = Some "incomplete" in
   Option.iter (take_items state emit ~response_cut_off) output;
   let items = Index_map.bindings state.responses_items in
-  let terminal = List.filter_map (terminal_item state emit) items in
+  let terminal = List.filter_map (terminal_item state emit ~response_cut_off) items in
   let needs_empty_grouping =
     List.exists
       (fun (_, (item : Responses_item.t)) ->
@@ -488,5 +490,6 @@ let response_done (state : state) emit response =
       items
   in
   if not (List.is_empty terminal) || needs_empty_grouping
-  then emit (ResponsesOutputItems terminal)
+  then emit (ResponsesOutputItems terminal);
+  terminal
 ;;

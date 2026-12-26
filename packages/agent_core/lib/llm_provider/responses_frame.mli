@@ -17,9 +17,13 @@ val index : string -> Yojson.Safe.t -> int
 
 val incomplete_reason : Yojson.Safe.t -> string option
 
-(** [None] when the object has no status. [refusal_seen] says that the stream
-    carried a refusal, which the object may leave out. *)
-val stop_reason : refusal_seen:bool -> Yojson.Safe.t -> Types.stop_reason option
+(** [None] when the object has no status. [refusal_seen] and [output_items]
+    retain refusals and call dispositions that the object may leave out. *)
+val stop_reason :
+  refusal_seen:bool ->
+  output_items:Types.response_output_item list ->
+  Yojson.Safe.t ->
+  Types.stop_reason option
 
 (** {1 Errors} *)
 

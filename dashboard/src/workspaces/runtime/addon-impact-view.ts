@@ -5,6 +5,7 @@ import { useFollowedReads } from '../../core/followed-reads'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
 import { useKeeperRead } from '../keepers/keeper-read'
+import { AddonPage, type AddonPageReading } from './addon-page'
 import {
   IMPACT_EFFECTS, IMPACT_KINDS, decodeInstallationImpact,
   type AddonImpact, type ImpactItem, type ImpactTarget,
@@ -14,7 +15,7 @@ import './addon-impact.css'
 const kinds: Record<ImpactItem['kind'], string> = {
   input: '입력', output: '출력', action: '명령', tool: '도구',
   patch_in: '패치 입력', patch_out: '패치 출력', patch: '패치', consumer: '사용처',
-  screen: '화면', endpoint: '서버 주소', external: '외부 주소', storage: '저장소', capability: '권한과 기능',
+  screen: '화면', page: '페이지', endpoint: '서버 주소', external: '외부 주소', storage: '저장소', capability: '권한과 기능',
 }
 
 type Mode = 'preview' | 'installed' | 'remove'
@@ -24,7 +25,11 @@ const headings: Record<Mode, Record<ImpactItem['effect'], string>> = {
   remove: { provided: '사라지는 기능', dependent: '연결이 끊기는 항목 · 설정은 남음', retained: '남는 항목' },
 }
 
-export function ImpactChanges({ impact, mode }: { readonly impact: AddonImpact; readonly mode: Mode }) {
+export function ImpactChanges({ impact, mode, pages = [] }: {
+  readonly impact: AddonImpact
+  readonly mode: Mode
+  readonly pages?: readonly AddonPageReading[]
+}) {
   return html`
     <div className="la-changes" data-mode=${mode}>
       ${mode === 'preview' && impact.items.some(item => item.kind === 'patch_in' || item.kind === 'patch_out')
@@ -52,7 +57,11 @@ export function ImpactChanges({ impact, mode }: { readonly impact: AddonImpact; 
                         <span key=${index}>
                           ${kind === 'patch'
                             ? html`<a href=${`#${patchbayPath(name)}`}><bdi>${name}</bdi></a>`
-                            : html`<bdi>${name}</bdi>`}
+                            : kind === 'page'
+                              ? html`<${AddonPage} label=${detail ?? kinds.page} address=${name}
+                                  current=${mode === 'installed' && effect === 'provided'
+                                    && pages.some(page => page.label === detail && page.address === name)} />`
+                              : html`<bdi>${name}</bdi>`}
                           ${detail && html`<small>${detail}</small>`}
                         </span>
                       `)}
@@ -79,9 +88,10 @@ export function readInstallationImpact(target: ImpactTarget, signal?: AbortSigna
 interface InstalledProps {
   readonly target: ImpactTarget
   readonly serving: boolean
+  readonly pages: readonly AddonPageReading[]
 }
 
-export function InstalledChanges({ target, serving }: InstalledProps) {
+export function InstalledChanges({ target, serving, pages }: InstalledProps) {
   const { installation_id, source_revision, desired_revision } = target
   const fetcher = useCallback((signal: AbortSignal) =>
     readInstallationImpact({ installation_id, source_revision, desired_revision }, signal),
@@ -97,7 +107,7 @@ export function InstalledChanges({ target, serving }: InstalledProps) {
       ${!serving && html`<p>저장된 설정 기준입니다. 현재 실행 중인 기능은 확인되지 않았습니다.</p>`}
       ${read.error !== null
         ? html`<p role="status" className="la-notice">기능과 연결을 읽지 못했습니다. ${read.error}</p>`
-        : read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} />`}
+        : read.data && html`<${ImpactChanges} mode="installed" impact=${read.data} pages=${serving ? pages : []} />`}
     </section>
   `
 }

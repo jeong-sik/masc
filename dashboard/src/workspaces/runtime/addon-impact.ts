@@ -3,7 +3,7 @@ import type { LaneAddonDeclaration } from './types'
 
 export const IMPACT_KINDS = [
   'input', 'output', 'action', 'tool', 'patch_in', 'patch_out', 'patch',
-  'consumer', 'screen', 'endpoint', 'external', 'storage', 'capability',
+  'consumer', 'screen', 'page', 'endpoint', 'external', 'storage', 'capability',
 ] as const
 export const IMPACT_EFFECTS = ['provided', 'dependent', 'retained'] as const
 

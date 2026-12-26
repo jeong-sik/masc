@@ -71,7 +71,7 @@ function highlights(module: RackModule, rows: readonly Record<string, unknown>[]
   const result: { title: string; value: string; at: number }[] = []
   for (const spec of instance.package?.presentation?.readings ?? []) {
     if (result.length === 3) break
-    if (spec.format === 'json') continue
+    if (spec.format === 'json' || spec.format === 'url') continue
     let latest: Record<string, unknown> | null = null
     let at = -Infinity
     for (const row of rows) {

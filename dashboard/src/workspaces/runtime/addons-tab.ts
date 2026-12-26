@@ -108,7 +108,8 @@ import {
   type LaneSubscription,
   type SubscriptionConfig,
 } from './addon-subscriptions'
-import { actionSchemaOf, actionTitle, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
 import { AddonWorkshop } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
@@ -1448,14 +1449,22 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? configuration?.declarations.find(declaration => declaration.id === selectedModule.installationId)
     : undefined
   const target = inspected ? impactTarget(inspected) : null
-  // A peer can start or stop reading this installation, including across browser runs.
-  // Worker observations change none of these identities.
-  const impactKey = target && configuration && JSON.stringify([
-    epoch, target, impactRead, configuration.complete,
-    configuration.declarations.map(item => [item.id, item.source_revision, item.desired_revision]),
-  ])
   // Only explicit null identifies a manual attach. A missing owner may mean we cannot read it.
   const manual = selectedAttached && selectedModule?.installationId === null && selectedInstance?.configuration === null
+  const owner = selectedInstance ? configurationOf(selectedInstance) : null
+  const serving = target !== null && !!inspected && inspected.enabled && selectedInstance !== null
+    && inspected.application.kind === 'applied' && inspected.application.instance_id === selectedInstance.instance_id
+    && inspected.instance_id === selectedInstance.instance_id && inspected.applied_revision === target.desired_revision
+    && owner?.id === inspected.id && owner.revision === target.desired_revision && isServingWorker(selectedInstance)
+  const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
+    ? currentPages(selectedInstance, rows) : []
+  // A peer can start or stop reading this installation, including across browser runs.
+  // An observation matters only when it changes the advertised page.
+  const impactKey = target && configuration && JSON.stringify([
+    epoch, target, impactRead, configuration.complete,
+    inspected?.instance_id, inspected?.applied_revision, selectedInstance?.incarnation, pages,
+    configuration.declarations.map(item => [item.id, item.source_revision, item.desired_revision]),
+  ])
   const logId = manual ? selectedInstance.instance_id : selectedModule?.installationId
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
@@ -1950,15 +1959,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <${AddonInstallationLogs} key=${JSON.stringify([epoch, manual, logId])} installationId=${logId} manual=${manual} />
       `}
       ${detailVisible && target && html`
-        <${InstalledChanges} key=${impactKey} target=${target}
-          serving=${selectedModule?.enabled === true && selectedModule.application === 'applied'
-            && selectedInstance !== null && isServingWorker(selectedInstance)} />
+        <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
       `}
       ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
       ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
         <p className="la-instructions">${manual
           ? '등록 없이 실행한 워커입니다. 등록 메뉴에 추가되지 않으며 실행 ID로 로그를 읽습니다.'
           : '이 워커의 설치 정보를 확인할 수 없습니다.'}</p>
+        ${manual && pages.map(({ label, address }, index) => html`
+          <p key=${index} className="la-instructions">${label} · <${AddonPage} label=${label} address=${address} current /></p>
+        `)}
         ${moduleFacts}
       `}
       ${!rackError && selectedInstance && html`
@@ -2102,7 +2112,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               || selectedInstance.package?.presentation?.readings?.length) && html`
             <${AddonSection} key=${`readings:${selectedInstance.instance_id}`} title="상태 자세히 보기"
               hint="플러그인이 마지막으로 보고한 수치와 시각을 확인합니다." opened=${showPast}>
-              <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
+              <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} pages=${pages} />
             <//>
           `}
           ${canAdminAddons && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`

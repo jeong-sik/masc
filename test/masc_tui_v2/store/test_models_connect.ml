@@ -954,10 +954,13 @@ let test_only_what_was_read_goes_along () =
   Alcotest.check requests "the list that was read is still agreed to when it is the same"
     asks_anew (enter_after newer);
   let another_model =
+    let to_53 (step : step) =
+      if String.equal step.spec.model "glm-5.4" then
+        { step with spec = { step.spec with model = "glm-5.3" } }
+      else step
+    in
     let in_main (o : order) =
-      if String.equal o.name "main" then
-        { o with steps = [ Fixture.sol; Fixture.opus; Fixture.glm_53 ] }
-      else o
+      if String.equal o.name "main" then { o with steps = List.map to_53 o.steps } else o
     in
     { newer with orders = List.map in_main newer.orders }
   in

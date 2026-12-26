@@ -3039,6 +3039,58 @@ let test_multi_entry_fifo_transition_outbox_has_no_hol_deadlock () =
       (List.length (State.transition_outbox settled)))
 ;;
 
+(* The snapshot keeps a control character as a space. A server that stops after
+   it saved the snapshot and before it emptied the journal reads both. *)
+let test_a_reason_with_control_characters_survives_a_stop_between_the_files () =
+  with_temp_dir "keeper-reason-journal" (fun base_path ->
+    let keeper_name = "reason-journal-keeper" in
+    Persistence.update_result ~base_path ~keeper_name (fun _ ->
+      queue [ stimulus "withdrawn" 10.0 ])
+    |> require_ok "seed one pending source";
+    let selection =
+      match
+        Persistence.pending_selections_result ~base_path ~keeper_name
+        |> require_ok "load the selection"
+      with
+      | [ selection ] -> selection
+      | other -> Alcotest.failf "expected 1 selection, got %d" (List.length other)
+    in
+    let cancellation : State.accepted_cancellation =
+      { source = selection.source
+      ; source_incarnation = selection.admitted_revision
+      ; operator_operation_id = "cancel-withdrawn"
+      ; reason = "printed \027[31mred\027[0m text"
+      }
+    in
+    (match
+       Persistence.cancel_pending_accepted_result
+         ~base_path ~keeper_name ~applied_at:20.0 ~cancellation ()
+       |> require_ok "commit the cancellation"
+     with
+     | Persistence.Transition_applied _ -> ()
+     | Persistence.Transition_already_applied _
+     | Persistence.Transition_committed_followup_failed _ ->
+       Alcotest.fail "expected a fresh cancellation");
+    let journal =
+      Filename.concat
+        (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
+        Persistence.transition_wal_filename
+    in
+    let line = Fs_compat.load_file journal in
+    Persistence.project_transition_outbox_result
+      ~append_before_retire:(fun _ _ -> Ok ())
+      ~retain_previous:(fun _ -> true)
+      ~base_path ~keeper_name
+    |> require_ok "save the snapshot and empty the journal";
+    Fs_compat.save_file journal line;
+    let reopened =
+      Persistence.load_state_result ~base_path ~keeper_name
+      |> require_ok "open the queue with its old journal line"
+    in
+    Alcotest.(check int) "the cancellation is not applied again" 0
+      (List.length (State.transition_outbox reopened)))
+;;
+
 (* Red-Team P0-6: multi-entry WAL crash/reload after [retain_previous = false]
    projection must NEVER trigger [Invalid_content -> Start_quarantine], the
    state-change observer must fire strictly AFTER WAL compaction, fairness
@@ -3675,6 +3727,10 @@ let () =
             "multi-entry FIFO transition outbox has no HoL deadlock"
             `Quick
             test_multi_entry_fifo_transition_outbox_has_no_hol_deadlock
+        ; Alcotest.test_case
+            "a reason with control characters survives a stop between the files"
+            `Quick
+            test_a_reason_with_control_characters_survives_a_stop_between_the_files
         ; Alcotest.test_case
             "multi-entry WAL after evicted receipt and observer compaction never quarantines"
             `Quick

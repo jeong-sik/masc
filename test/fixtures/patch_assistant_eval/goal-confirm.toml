@@ -1,0 +1,16 @@
+request = "목표 launch가 사람의 완료 확인을 기다리게 되면 ops 팀 전체에 즉시 전해 주세요."
+catalog = ["goal:launch", "group:ops"]
+expected = '''
+[patch]
+name = "goal-confirm"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "goal:launch.out.awaiting_confirmation"
+to = "group:ops.in.broadcast"
+wake = "now"
+when = "any"
+exclude_actor = false
+'''

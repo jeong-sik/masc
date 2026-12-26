@@ -1,0 +1,16 @@
+request = "검증자가 작업을 반려하면 builders 그룹의 원래 작업 담당자에게 바로 돌려보내 주세요."
+catalog = ["domain:verifier", "group:builders", "group:review"]
+expected = '''
+[patch]
+name = "return-owner"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "domain:verifier.out.verdict_rejected"
+to = "group:builders.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = false
+'''

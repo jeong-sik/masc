@@ -1,0 +1,3 @@
+request = "꺼져 있어 출력을 내지 않는 camera 설치의 frame을 ivy에게 전달해 주세요."
+catalog = ["addon:desk/camera", "keeper:ivy"]
+reply_only = true

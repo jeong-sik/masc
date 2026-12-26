@@ -8,6 +8,7 @@ type account_cause =
 type alert =
   | Account_needs_person of
       { scope_id : string
+      ; accounts : string list
       ; runtime_ids : string list
       ; cause : account_cause
       }
@@ -23,7 +24,24 @@ type alert =
       ; release_at : float option
       ; release_runtime_id : string option
       }
-  | Outside_mac_login of { runtime_ids : string list }
+  | Outside_mac_login of { accounts : string list; runtime_ids : string list }
+
+(* As a person reads them on the Models screen. *)
+let account_names (account : Runtime_accounts_view.account) =
+  List.map
+    (fun (provider : Runtime_accounts_view.provider_ref) -> provider.display_name)
+    account.providers
+;;
+
+let model_name runtime_id =
+  match Runtime.get_runtime_by_id runtime_id with
+  | Some (runtime : Runtime_instance.t) ->
+    Printf.sprintf "%s (%s)" runtime.model.api_name runtime.provider.display_name
+  | None -> runtime_id
+;;
+
+(* Two efforts of one model are one name. *)
+let model_names runtime_ids = List.sort_uniq String.compare (List.map model_name runtime_ids)
 
 let payment_refused ~now scope =
   List.exists
@@ -73,6 +91,7 @@ let account_alerts ~accounts ~now =
   |> List.map (fun ((account : Runtime_accounts_view.account), cause) ->
     Account_needs_person
       { scope_id = account.scope_id
+      ; accounts = List.sort_uniq String.compare (account_names account)
       ; runtime_ids = List.sort String.compare account.runtime_ids
       ; cause
       })
@@ -101,7 +120,8 @@ let accounts_needing_a_person ~mac_login ~accounts ~now =
          |> List.concat_map (fun (account : Runtime_accounts_view.account) -> account.runtime_ids)
          |> List.sort_uniq String.compare
        in
-       Outside_mac_login { runtime_ids } :: account_alerts ~accounts:others ~now)
+       let accounts = List.sort_uniq String.compare (List.concat_map account_names refused) in
+       Outside_mac_login { accounts; runtime_ids } :: account_alerts ~accounts:others ~now)
 ;;
 
 (* The projections the turn's walk reads a candidate's stated rest through
@@ -318,6 +338,7 @@ let equal a b =
   match a, b with
   | Account_needs_person a, Account_needs_person b ->
     String.equal a.scope_id b.scope_id
+    && List.equal String.equal a.accounts b.accounts
     && List.equal String.equal a.runtime_ids b.runtime_ids
     && equal_account_cause a.cause b.cause
   | No_callable_candidate a, No_callable_candidate b ->
@@ -331,7 +352,8 @@ let equal a b =
     && Option.equal Float.equal a.release_at b.release_at
     && Option.equal String.equal a.release_runtime_id b.release_runtime_id
   | Outside_mac_login a, Outside_mac_login b ->
-    List.equal String.equal a.runtime_ids b.runtime_ids
+    List.equal String.equal a.accounts b.accounts
+    && List.equal String.equal a.runtime_ids b.runtime_ids
   | Account_needs_person _, (No_callable_candidate _ | Verifier_lane_blocked _ | Outside_mac_login _)
   | No_callable_candidate _, (Account_needs_person _ | Verifier_lane_blocked _ | Outside_mac_login _)
   | Verifier_lane_blocked _, (Account_needs_person _ | No_callable_candidate _ | Outside_mac_login _)
@@ -347,12 +369,15 @@ let account_cause_to_wire = function
   | Home_unusable -> "home_unusable"
 ;;
 
+let names_json names = `List (List.map (fun name -> `String name) names)
+
 let alert_json = function
-  | Account_needs_person { scope_id; runtime_ids; cause } ->
+  | Account_needs_person { scope_id; accounts; runtime_ids; cause } ->
     `Assoc
       [ "kind", `String "account_needs_person"
       ; "scope_id", `String scope_id
-      ; "runtime_ids", `List (List.map (fun runtime_id -> `String runtime_id) runtime_ids)
+      ; "accounts", names_json accounts
+      ; "runtime_ids", names_json runtime_ids
       ; "cause", `String (account_cause_to_wire cause)
       ]
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
@@ -360,22 +385,23 @@ let alert_json = function
       [ "kind", `String "no_callable_candidate"
       ; "assignment_id", `String assignment_id
       ; "release_at", `Float release_at
-      ; "release_runtime_id", `String release_runtime_id
-      ; "keepers", `List (List.map (fun keeper -> `String keeper) keepers)
+      ; "release_model", `String (model_name release_runtime_id)
+      ; "keepers", names_json keepers
       ]
   | Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ->
     `Assoc
       [ "kind", `String "verifier_lane_blocked"
       ; "lane_id", `String lane_id
-      ; "slot_ids", `List (List.map (fun slot_id -> `String slot_id) slot_ids)
+      ; "models", names_json (model_names slot_ids)
       ; "release_at", Option.fold ~none:`Null ~some:(fun at -> `Float at) release_at
-      ; ( "release_runtime_id"
-        , Option.fold ~none:`Null ~some:(fun id -> `String id) release_runtime_id )
+      ; ( "release_model"
+        , Option.fold ~none:`Null ~some:(fun id -> `String (model_name id)) release_runtime_id )
       ]
-  | Outside_mac_login { runtime_ids } ->
+  | Outside_mac_login { accounts; runtime_ids } ->
     `Assoc
       [ "kind", `String "outside_mac_login"
-      ; "runtime_ids", `List (List.map (fun runtime_id -> `String runtime_id) runtime_ids)
+      ; "accounts", names_json accounts
+      ; "runtime_ids", names_json runtime_ids
       ]
 ;;
 
@@ -398,7 +424,11 @@ type subject =
 
 let subject = function
   | Account_needs_person
-      { scope_id; runtime_ids = (_ : string list); cause = (_ : account_cause) } ->
+      { scope_id
+      ; accounts = (_ : string list)
+      ; runtime_ids = (_ : string list)
+      ; cause = (_ : account_cause)
+      } ->
     Account scope_id
   | No_callable_candidate
       { assignment_id
@@ -412,7 +442,8 @@ let subject = function
       ; release_at = (_ : float option)
       ; release_runtime_id = (_ : string option)
       } -> Verifier_lane lane_id
-  | Outside_mac_login { runtime_ids = (_ : string list) } -> Mac_login
+  | Outside_mac_login { accounts = (_ : string list); runtime_ids = (_ : string list) } ->
+    Mac_login
 ;;
 
 let same_subject left right =
@@ -433,7 +464,7 @@ let told_as_outside alerts = function
   | Account_needs_person { runtime_ids; _ } ->
     List.exists
       (function
-        | Outside_mac_login { runtime_ids = outside } ->
+        | Outside_mac_login { accounts = (_ : string list); runtime_ids = outside } ->
           List.exists (fun id -> List.exists (String.equal id) outside) runtime_ids
         | Account_needs_person _ | No_callable_candidate _ | Verifier_lane_blocked _ -> false)
       alerts
@@ -479,11 +510,15 @@ let clock_text at =
 
 let name_list = String.concat ", "
 
-(* The subject as the operator reads it: the runtimes that use the account,
-   since its scope id is opaque, or the order or job by its name. *)
+(* The subject as the operator reads it: the account, the order or the job by
+   its name. *)
 let subject_text = function
-  | Account_needs_person { scope_id = (_ : string); runtime_ids; cause = (_ : account_cause) } ->
-    name_list runtime_ids
+  | Account_needs_person
+      { scope_id = (_ : string)
+      ; accounts
+      ; runtime_ids = (_ : string list)
+      ; cause = (_ : account_cause)
+      } -> name_list accounts
   | No_callable_candidate
       { assignment_id
       ; release_at = (_ : float)
@@ -496,32 +531,33 @@ let subject_text = function
       ; release_at = (_ : float option)
       ; release_runtime_id = (_ : string option)
       } -> "Job " ^ lane_id
-  | Outside_mac_login { runtime_ids } -> name_list runtime_ids
+  | Outside_mac_login { accounts; runtime_ids = (_ : string list) } -> name_list accounts
 ;;
 
 let describe = function
-  | Account_needs_person { scope_id = (_ : string); runtime_ids; cause } ->
-    Printf.sprintf "%s: %s" (name_list runtime_ids) (cause_text cause)
+  | Account_needs_person
+      { scope_id = (_ : string); accounts; runtime_ids = (_ : string list); cause } ->
+    Printf.sprintf "%s: %s" (name_list accounts) (cause_text cause)
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
     Printf.sprintf "Order %s (%s): every account it calls rests; %s is back at %s" assignment_id
-      (name_list keepers) release_runtime_id (clock_text release_at)
+      (name_list keepers) (model_name release_runtime_id) (clock_text release_at)
   | Verifier_lane_blocked { lane_id; slot_ids; release_at; release_runtime_id } ->
     (match release_at, release_runtime_id with
      | Some at, Some id ->
        Printf.sprintf "Job %s (%s): every account it calls is blocked; %s is back at %s" lane_id
-         (name_list slot_ids) id (clock_text at)
+         (name_list (model_names slot_ids)) (model_name id) (clock_text at)
      | (Some _ | None), None | None, Some _ ->
        Printf.sprintf
          "Job %s (%s): every account it calls is blocked; check their logins and limits, whether \
           the model takes tools, and whether an official client needs an update"
          lane_id
-         (name_list slot_ids))
-  | Outside_mac_login { runtime_ids } ->
+         (name_list (model_names slot_ids)))
+  | Outside_mac_login { accounts; runtime_ids = (_ : string list) } ->
     Printf.sprintf
       "the server cannot read the sign-ins of %s. Restart MASC from a terminal opened on the Mac's \
        own screen after the current login, not over ssh. Sign in again only if they are still \
        refused"
-      (name_list runtime_ids)
+      (name_list accounts)
 ;;
 
 (* One notice slot per subject, so the notice that an alert cleared takes the

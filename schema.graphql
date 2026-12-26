@@ -4801,6 +4801,7 @@ type LaneAddonAsk implements Node {
   askId: String!
   askedAt: Float!
   context: String
+  keeper: LaneAddonAskKeeper
   questions: [LaneAddonAskQuestion!]!
   resolution: LaneAddonAskResolution!
 }
@@ -4820,6 +4821,12 @@ type LaneAddonAskChoice {
 type LaneAddonAskFreeText {
   allowed: Boolean!
   hint: String
+}
+
+type LaneAddonAskKeeper {
+  name: String!
+  called: Boolean!
+  detail: String
 }
 
 enum LaneAddonAskMode {

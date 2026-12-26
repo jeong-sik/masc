@@ -363,7 +363,7 @@ let open_addon_ask_modal ~now (m : Model.t) =
           m
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } } ] )
   | Some ask_row ->
-      let ask_modal = Ask_modal_draft.ask_modal_for_lane_addon ask_row in
+      let ask_modal = Ask_modal_draft.ask_modal_for_lane_addon ~lang:m.lang ask_row in
       let nav =
         {
           m.nav with

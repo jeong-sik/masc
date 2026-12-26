@@ -267,6 +267,7 @@ type ask_row_view =
   ; arv_ask_id : string
   ; arv_asked_at : float
   ; arv_context : string option
+  ; arv_asked_for : Lane_addon_asks.asked_for option
   ; arv_questions : Keeper_ask.question list
   ; arv_resolution : Keeper_ask.resolution
   }
@@ -1236,6 +1237,23 @@ let make_types () =
             ~resolve:(fun _ (q : Keeper_ask.question) -> q.choices)
         ]
   in
+  let ask_keeper_typ =
+    Schema.obj "LaneAddonAskKeeper"
+      ~fields:
+        [ Schema.field "name"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : Lane_addon_asks.asked_for) ->
+              Keeper_id.Keeper_name.to_string k.keeper)
+        ; Schema.field "called"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (k : Lane_addon_asks.asked_for) -> k.called)
+        ; Schema.field "detail" ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ (k : Lane_addon_asks.asked_for) ->
+              if k.called then None else Some Lane_addon_asks.not_called)
+        ]
+  in
   let ask_open_typ =
     Schema.obj "LaneAddonAskOpen"
       ~fields:
@@ -1315,6 +1333,8 @@ let make_types () =
             ~resolve:(fun _ (r : ask_row_view) -> r.arv_asked_at)
         ; Schema.field "context" ~typ:Schema.string ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.arv_context)
+        ; Schema.field "keeper" ~typ:ask_keeper_typ ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) -> r.arv_asked_for)
         ; Schema.field "questions"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null ask_question_typ)))
@@ -2042,6 +2062,7 @@ let ask_row_view ~declaration_id ask_id
   ; arv_ask_id = ask_id
   ; arv_asked_at = ask.asked_at
   ; arv_context = ask.context
+  ; arv_asked_for = ask.asked_for
   ; arv_questions = ask.questions
   ; arv_resolution = resolution
   }

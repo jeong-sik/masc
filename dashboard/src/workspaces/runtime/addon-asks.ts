@@ -49,6 +49,25 @@ function decodeQuestion(raw: unknown, context: string): AskQuestionItem {
   }
 }
 
+/** Absent or null when the Add-on asks for nobody in particular. */
+function decodeKeeper(raw: unknown, context: string): LaneAddonAskRow['keeper'] {
+  if (raw === undefined || raw === null) return null
+  const keeper = expectWireRecord(raw, context)
+  const { called } = keeper
+  if (typeof called !== 'boolean') throw new Error(`${context}: "called" 필드는 참이나 거짓이어야 합니다.`)
+  return { name: expectRequiredStringField(keeper, 'name', context), called }
+}
+
+/** The Keeper that a recorded answer was also meant for and did not reach, as `told_json` writes it. */
+export function decodeUntoldKeeper(raw: unknown): { readonly keeper: string; readonly detail: string } | null {
+  const context = 'POST /api/v1/lane-addons/ask-answer told'
+  const { told } = expectWireRecord(raw, context)
+  if (told === undefined || told === null) return null
+  const outcome = expectWireRecord(told, context)
+  if (outcome.delivered === true) return null
+  return { keeper: expectRequiredStringField(outcome, 'keeper', context), detail: expectRequiredStringField(outcome, 'detail', context) }
+}
+
 export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const route = 'GET /api/v1/lane-addons/asks'
   const asks = expectRequiredArrayField<unknown>(expectWireRecord(raw, route), 'asks', route)
@@ -61,6 +80,7 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
         title: expectRequiredStringField(ask, 'title', context),
         ask_id: expectRequiredStringField(ask, 'ask_id', context),
         context: expectNullableStringField(ask, 'context', context),
+        keeper: decodeKeeper(ask.keeper, `${context}.keeper`),
         questions: expectRequiredArrayField<unknown>(ask, 'questions', context)
           .map((question, at) => decodeQuestion(question, `${context}.questions[${at}]`)),
       }
@@ -89,6 +109,13 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer
         declaration=${ask.declaration_id} · ask=${ask.ask_id}
       </div>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+      ${ask.keeper && html`
+        <div data-testid="lane-addon-ask-keeper" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+          ${ask.keeper.called
+            ? `답하면 Keeper ${ask.keeper.name} 에게도 전합니다.`
+            : `Keeper ${ask.keeper.name} 대신 묻지만, 이 Keeper 가 Add-on 의 도구를 부른 것을 서버가 보지 못했습니다. 답은 Add-on 에만 갑니다.`}
+        </div>
+      `}
       <${AskQuestionEditor} questions=${ask.questions} draft=${draft} locked=${!canAnswer || sending} onAnswer=${onAnswer} />
       ${canAnswer && html`
         <div style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}>

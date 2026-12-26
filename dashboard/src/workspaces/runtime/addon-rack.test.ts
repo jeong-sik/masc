@@ -217,7 +217,7 @@ describe('rackOf', () => {
 
   it('keeps the installation name and asks of a running worker whose declaration is no longer listed', () => {
     const rack = rackOf(payload([], [worker({ instanceId: 'i-quiz', declarationId: 'quiz', run: 'quiz' })]), [
-      { declaration_id: 'quiz', title: 'Q', ask_id: 'ask-1', context: null, questions: [] },
+      { declaration_id: 'quiz', title: 'Q', ask_id: 'ask-1', context: null, keeper: null, questions: [] },
     ])
     const module = find(rack, 'i-quiz')
     expect(module.declared).toBe(false)
@@ -260,7 +260,7 @@ describe('rackOf', () => {
   it('keeps the reason of a declaration that did not attach and counts its open questions', () => {
     const refused = declaration('wkbl', { application: { kind: 'failed', messages: ['host_process execution requires operator configuration'] } })
     const rack = rackOf(payload([refused], []), [
-      { declaration_id: 'wkbl', title: 'W', ask_id: 'ask-1', context: null, questions: [] },
+      { declaration_id: 'wkbl', title: 'W', ask_id: 'ask-1', context: null, keeper: null, questions: [] },
     ])
     const module = find(rack, 'wkbl')
     expect(module.lamp).toBe('trouble')

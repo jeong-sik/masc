@@ -427,6 +427,8 @@ export interface LaneAddonAskRow {
   readonly title: string
   readonly ask_id: string
   readonly context: string | null
+  /** The Keeper the Add-on asks for. The answer reaches it only when the server had seen it call the Add-on. */
+  readonly keeper: { readonly name: string; readonly called: boolean } | null
   readonly questions: readonly AskQuestionItem[]
 }
 

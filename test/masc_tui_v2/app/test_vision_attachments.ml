@@ -2435,27 +2435,27 @@ let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
   (* Cmarkit-exact standalone_image_targets excludes multi-inline, fenced, and callout-header images. *)
   check (list string) "standalone_image_targets detects standalone paragraph & list item"
     [ att_base; att_base ]
-    (Markdown.standalone_image_targets
+    (Markdown_source.standalone_image_targets
        (Printf.sprintf "![spec](%s)\n\n- ![item](%s)" att_base att_base));
   check (list string) "standalone_image_targets excludes adjacent text line without blank"
     []
-    (Markdown.standalone_image_targets
+    (Markdown_source.standalone_image_targets
        (Printf.sprintf "See attached:\n![spec](%s)" att_base));
   check (list string) "standalone_image_targets excludes two images on one line"
     []
-    (Markdown.standalone_image_targets
+    (Markdown_source.standalone_image_targets
        (Printf.sprintf "![a](%s) ![b](%s)" att_base "/api/v1/attachments/att_other"));
   check (list string) "standalone_image_targets excludes fenced code block"
     []
-    (Markdown.standalone_image_targets
+    (Markdown_source.standalone_image_targets
        (Printf.sprintf "```md\n![spec](%s)\n```" att_base));
   check (list string) "standalone_image_targets excludes callout first paragraph"
     []
-    (Markdown.standalone_image_targets
+    (Markdown_source.standalone_image_targets
        (Printf.sprintf "> [!NOTE]\n> ![spec](%s)" att_base));
   check (list string) "standalone_image_targets includes callout subsequent paragraph"
     [ att_base ]
-    (Markdown.standalone_image_targets
+    (Markdown_source.standalone_image_targets
        (Printf.sprintf "> [!NOTE]\n>\n> ![spec](%s)" att_base));
   (* Strict rendition JSON decoders: rendered (from_pdf & prerendered), refused, unavailable. *)
   let sha64 c = String.make 64 c in

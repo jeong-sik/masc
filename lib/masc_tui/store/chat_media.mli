@@ -15,7 +15,7 @@ val document_embeds_for_message :
   Markdown.embed list * Wire_chat_history.retained_image list
 (** Partition rendition-capable [/api/v1/attachments/<id>] document attachments
     referenced as standalone CommonMark image paragraphs in [content]
-    ({!Markdown.standalone_image_targets}) into {!Markdown.Embed_document}
+    ({!Markdown_source.standalone_image_targets}) into {!Markdown.Embed_document}
     descriptors and remaining attachments to draw below the body, preventing
     both double previews and dropped previews. *)
 

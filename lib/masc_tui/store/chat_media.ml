@@ -97,7 +97,7 @@ let document_embeds_for_message ~lang ~height ~document_pages ~content images =
   if height <= 1 || String.equal (String.trim content) "" || images = [] then
     ([], images)
   else
-    let standalone_targets = Markdown.standalone_image_targets content in
+    let standalone_targets = Markdown_source.standalone_image_targets content in
     if standalone_targets = [] then ([], images)
     else
       let rev_embeds = ref [] in

@@ -22,6 +22,7 @@ module Code_lexer = Masc_tui_ui.Code_lexer
 module Diff = Masc_tui_ui.Diff
 module Json_tree = Masc_tui_ui.Json_tree
 module Markdown = Masc_tui_ui.Markdown
+module Markdown_source = Masc_tui_ui.Markdown_source
 module Form = Masc_tui_ui.Form
 module Composer = Masc_tui_ui.Composer
 
@@ -1890,8 +1891,24 @@ let test_markdown_headings () =
     "headings outside code, setext included, inline marks dropped"
     [ (1, "Title"); (2, "Setext two"); (4, "Deep em code"); (3, "Quoted") ]
     (List.map
-       (fun ({ level; text } : Markdown.heading) -> (level, text))
-       (Markdown.headings source))
+       (fun ({ level; text } : Markdown_source.heading) -> (level, text))
+       (Markdown_source.headings source))
+
+(* The parser's time grows exponentially with the depth, so a reader that does
+   not refuse this text never answers. *)
+let test_markdown_too_deep_to_read () =
+  let depth = 60 in
+  let score = "```alphatex\n:4 0.6\n```" in
+  let source =
+    String.concat "\n\n"
+      [ "# Title"; score; String.make depth '[' ^ "x" ^ String.make depth ']' ]
+  in
+  Alcotest.(check int) "no outline" 0 (List.length (Markdown_source.headings source));
+  Alcotest.(check (list string)) "no score" [] (Markdown_source.alphatex_code_blocks source);
+  match Markdown.render_lines ~theme:Theme.default ~width:80 source with
+  | { Markdown.spans = [ { Markdown.text; _ } ]; _ } :: _ ->
+      Alcotest.(check string) "shown as it was written" "# Title" text
+  | _ -> Alcotest.fail "the first line is missing"
 
 let test_markdown_link_first_lines_and_selected_link () =
   let theme = Theme.default in
@@ -1999,27 +2016,18 @@ let test_density_and_say_common_invariants () =
     (String.length (Form.masked_display_localized ~lang:Say.Lang_ko "") > 0
      && String.length (Form.masked_display_localized ~lang:Say.Lang_en "") > 0)
 
-let test_rich_media_callouts_code_blocks_and_json_copy () =
+let test_rich_media_callouts_and_json_copy () =
   let check_callout label expected raw =
     Alcotest.(check bool) label true
-      (Option.equal Markdown.equal_callout_kind expected
-         (Markdown.parse_callout_marker raw))
+      (Markdown_source.callout_marker raw = expected)
   in
-  check_callout "NOTE marker" (Some Markdown.Callout_note) "[!NOTE]";
-  check_callout "tip lowercase" (Some Markdown.Callout_tip) "  [!tip]  ";
-  check_callout "IMPORTANT marker" (Some Markdown.Callout_important) "[!IMPORTANT]";
-  check_callout "WARNING marker" (Some Markdown.Callout_warning) "[!WARNING]";
-  check_callout "CAUTION marker" (Some Markdown.Callout_caution) "[!CAUTION]";
+  check_callout "NOTE marker" (Some Markdown_source.Callout_note) "[!NOTE]";
+  check_callout "tip lowercase" (Some Markdown_source.Callout_tip) "  [!tip]  ";
+  check_callout "IMPORTANT marker" (Some Markdown_source.Callout_important) "[!IMPORTANT]";
+  check_callout "WARNING marker" (Some Markdown_source.Callout_warning) "[!WARNING]";
+  check_callout "CAUTION marker" (Some Markdown_source.Callout_caution) "[!CAUTION]";
   check_callout "reject unknown marker" None "[!UNKNOWN]";
   check_callout "reject plain text" None "normal quote";
-  let md =
-    "Intro\n\n```ocaml\nlet x = 1\n```\n\n```json\n{\"ok\":true}\n```\n\n    indented\n"
-  in
-  let blocks = Markdown.code_blocks md in
-  Alcotest.(check (list (pair string string)))
-    "code_blocks extracts closed fenced blocks in reading order"
-    [ ("ocaml", "let x = 1"); ("json", "{\"ok\":true}") ]
-    blocks;
   (* Verify YouTube embed emits watch hyperlink *)
   let yt_embed : Markdown.embed =
     {
@@ -2131,8 +2139,10 @@ let () =
             `Quick test_markdown_link_first_lines_and_selected_link;
           Alcotest.test_case "Markdown headings are the heading blocks" `Quick
             test_markdown_headings;
-          Alcotest.test_case "Markdown callouts, code_blocks, YouTube embeds & Json_tree copy payload"
-            `Quick test_rich_media_callouts_code_blocks_and_json_copy;
+          Alcotest.test_case "Markdown: a text too deep to read is shown as written" `Quick
+            test_markdown_too_deep_to_read;
+          Alcotest.test_case "Markdown callouts, YouTube embeds & Json_tree copy payload"
+            `Quick test_rich_media_callouts_and_json_copy;
           Alcotest.test_case "Wave 2: Html_doc strips script/style/hidden & finds search matches"
             `Quick test_wave2_html_doc_renderer;
           Alcotest.test_case

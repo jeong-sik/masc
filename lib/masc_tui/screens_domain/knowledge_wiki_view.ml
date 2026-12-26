@@ -160,8 +160,8 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                 if not (Rect.is_empty rail_rect) then begin
                   let ry = ref rail_rect.y and rbot = Rect.bottom rail_rect in
                   let headings =
-                    Markdown.headings d.body_markdown
-                    |> List.filter (fun (heading : Markdown.heading) ->
+                    Markdown_source.headings d.body_markdown
+                    |> List.filter (fun (heading : Markdown_source.heading) ->
                            heading.level <= wiki_rail_heading_depth)
                   in
                   if !ry < rbot then begin
@@ -184,7 +184,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                   end
                   else
                     List.iter
-                      (fun ({ level = lvl; text = htxt } : Markdown.heading) ->
+                      (fun ({ level = lvl; text = htxt } : Markdown_source.heading) ->
                         if !ry < rbot then begin
                           let indent = if lvl >= 3 then "  " else if lvl = 2 then " " else "" in
                           ignore

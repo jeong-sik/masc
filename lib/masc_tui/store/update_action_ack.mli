@@ -14,3 +14,15 @@ val board_create :
   now:Clock.Mono.t -> modal_submission_id:int -> (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 (** Only the form that issued this POST can close or display its retry error. *)
+
+val mcp_action_refused :
+  now:Clock.Mono.t ->
+  for_modal:Nav.inline_action_kind option ->
+  reason:string ->
+  Model.t ->
+  Model.t * Cmd.t list
+
+val task_create :
+  now:Clock.Mono.t -> modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_goals.mcp_tool_ack, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list

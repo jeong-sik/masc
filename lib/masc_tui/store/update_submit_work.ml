@@ -64,15 +64,44 @@ let overrule_harness form ~notes_hash =
 
 let default_task_priority = 3
 
+(* Match String.trim() in the dashboard for pasted requirements, including
+   the full-width space. ECMAScript adds BOM and omits NEXT LINE. *)
+let task_item text =
+  let rec scan pos first stop =
+    if pos = String.length text then
+      Option.map (fun start -> String.sub text start (stop - start)) first
+    else
+      let decoded = String.get_utf_8_uchar text pos in
+      let next = pos + Uchar.utf_decode_length decoded in
+      let scalar = Uchar.utf_decode_uchar decoded in
+      let blank =
+        match Uchar.to_int scalar with
+        | 0xfeff -> true
+        | 0x85 -> false
+        | _ -> Uucp.White.is_white_space scalar
+      in
+      if blank then scan next first stop
+      else scan next (match first with None -> Some pos | Some _ -> first) next
+  in
+  scan 0 None 0
+
 let create_task (form : Form.t) =
   let* priority = Form.priority form "task_priority" in
-  Form.post form
-    (Cmd.Post_task_create
+  let items key =
+    Form.raw_text form key
+    |> String.split_on_char '\n'
+    |> List.filter_map task_item
+  in
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_task_create
        {
+         modal_submission_id;
          title = Form.text form "task_title";
          priority = Option.value priority ~default:default_task_priority;
          description = Form.optional_text form "task_description";
          goal_id = Form.optional_text form "task_goal_id";
+         completion_contract = items "task_completion_contract";
+         required_evidence = items "task_required_evidence";
          expected_workspace = Model.expected_workspace_of form.m;
        })
 

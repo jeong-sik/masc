@@ -255,6 +255,7 @@ let sample_tasks : Wire_tasks.task list =
             verification_id = "verif-901";
           };
       goal_link = Wire_tasks.Linked "goal-overhaul";
+      contract = None;
       created_at = Some "2026-11-20T09:00:00Z";
       updated_at = Some "2026-11-21T18:45:00Z";
       unanswered_rejection = None;
@@ -272,6 +273,7 @@ let sample_tasks : Wire_tasks.task list =
             notes = Some "All Alcotests green";
           };
       goal_link = Wire_tasks.Linked "goal-overhaul";
+      contract = None;
       created_at = Some "2026-11-19T08:00:00Z";
       updated_at = Some "2026-11-21T12:00:00Z";
       unanswered_rejection = None;
@@ -285,6 +287,7 @@ let sample_tasks : Wire_tasks.task list =
         Wire_tasks.InProgress
           { assignee = "wkbl-growth"; started_at = "2026-11-21T11:30:00Z" };
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = Some "2026-11-21T11:00:00Z";
       updated_at = Some "2026-11-21T18:00:00Z";
       unanswered_rejection = None;
@@ -296,6 +299,7 @@ let sample_tasks : Wire_tasks.task list =
       priority = 3;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;

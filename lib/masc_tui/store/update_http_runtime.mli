@@ -76,13 +76,6 @@ val mcp_clients :
   Model.t ->
   Model.t * Cmd.t list
 
-val mcp_action_refused :
-  now:Clock.Mono.t ->
-  modal:Nav.inline_action_kind ->
-  reason:string ->
-  Model.t ->
-  Model.t * Cmd.t list
-
 val gate_tool_events :
   now:Clock.Mono.t ->
   (Wire_gate.gate_tool_events_snapshot, Msg.http_error) result ->

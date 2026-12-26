@@ -194,14 +194,45 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
       in
       (Model.with_toast ~now ~level:Model.Toast_error toast_msg next, cmds)
 
-let board_create ~now ~modal_submission_id result (m : Model.t) =
+let mcp_action_refused ~now ~for_modal ~reason (m : Model.t) =
+  let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
+  let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
+  let summary = Say.make ~ko:("요청 거절: " ^ short) ~en:("Request refused: " ^ short) in
+  let inline_modal = Option.map (fun (current : Model.inline_modal_state) ->
+      if ack_matches_modal ~for_modal current
+      then { current with submitting = false; error = Some detail }
+      else current) m.inline_modal in
+  let incidents, _ =
+    Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix ~source:Health.Source_client_http
+      ~summary ~detail ~status:Health.Resolved m.incidents
+  in
+  Model.with_toast ~now ~level:Model.Toast_error summary { m with inline_modal; incidents }, []
+
+let submitted_modal ~modal_submission_id ~accept (m : Model.t) =
+  Option.bind m.inline_modal (fun (modal : Model.inline_modal_state) ->
+    if modal.submitting && Int.equal modal.submission_id modal_submission_id && accept modal.kind
+    then Some modal.kind
+    else None)
+
+let board_create ~now ~modal_submission_id result m =
   let for_modal =
-    Option.bind m.inline_modal (fun (modal : Model.inline_modal_state) ->
-      if modal.submitting && Int.equal modal.submission_id modal_submission_id
-         && (Nav.equal_inline_action_kind modal.kind Nav.Board_new_post
-             || Nav.equal_inline_action_kind modal.kind Nav.Board_goal_proposal)
-      then Some modal.kind
-      else None)
+    submitted_modal ~modal_submission_id m ~accept:(fun kind ->
+      Nav.equal_inline_action_kind kind Nav.Board_new_post
+      || Nav.equal_inline_action_kind kind Nav.Board_goal_proposal)
   in
   apply ~now ~label:(Say.make ~ko:"게시글 작성 완료" ~en:"Board post created")
     ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m
+
+let task_create ~now ~modal_submission_id result m =
+  let for_modal =
+    submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind Nav.Task_create_form) m
+  in
+  let acknowledge result =
+    apply ~now ~label:(Say.make ~ko:"작업 생성 완료" ~en:"Task created")
+      ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m
+  in
+  match result with
+  | Ok Masc_tui_protocol.Wire_goals.Accepted -> acknowledge (Ok ())
+  | Ok (Masc_tui_protocol.Wire_goals.Refused reason) ->
+      mcp_action_refused ~now ~for_modal ~reason m
+  | Error err -> acknowledge (Error err)

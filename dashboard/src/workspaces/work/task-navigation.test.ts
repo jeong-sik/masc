@@ -42,6 +42,7 @@ function gqlTaskRow(id: string, title: string, status: 'todo' | 'in_progress') {
   return {
     id: btoa(`Task:${id}`),
     taskId: id,
+    contract: null,
     title,
     description: '',
     priority: 2,

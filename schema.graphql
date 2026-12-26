@@ -8033,6 +8033,7 @@ type Task implements Node {
   lastTransitionAt: String!
   goalId: String
   lifecycle: TaskLifecycle!
+  contract: TaskContract
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
   flawRejections: [TaskFlawRejection!]!
@@ -8068,6 +8069,11 @@ type TaskClaimed {
   assignee: Keeper
   assigneeName: String!
   claimedAt: String!
+}
+
+type TaskContract {
+  completionContract: [String!]!
+  requiredEvidence: [String!]!
 }
 
 enum TaskDeletionCleanupState {

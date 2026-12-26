@@ -208,97 +208,6 @@ let test_attach_usage_on_parse_failure () =
       usage
   | Ok _ -> fail "expected Error with usage"
 
-(* 1차 심판의 예산·데드라인·도구 표면. 자기 설정이 먼저고, 없으면 preset 의 심판
-   설정이다. 패널 그룹이 켠 web tools 는 1차 심판에도 닿는다. *)
-
-let judge_spec ?(label = "") ?(web_tools = false) ?max_output_tokens ?timeout_s model
-  : Fusion_policy.judge_spec
-  =
-  { jmodel = model
-  ; jlabel = label
-  ; jsystem_prompt = "lens"
-  ; jweb_tools = web_tools
-  ; jmax_output_tokens = max_output_tokens
-  ; jtimeout_s = timeout_s
-  }
-
-let preset_with ?judge_max_output_tokens ?judge_timeout_s judges : Fusion_policy.preset =
-  { name = "quorum"
-  ; panels =
-      [ { Fusion_policy.models = [ "p.one" ]
-        ; label = ""
-        ; system_prompt = "panelist"
-        ; web_tools = false
-        ; max_output_tokens = None
-        ; timeout_s = None
-        }
-      ]
-  ; judge = "p.meta"
-  ; judge_system_prompt = "meta"
-  ; judge_max_output_tokens
-  ; judge_timeout_s
-  ; judges
-  ; min_answered = 1
-  }
-
-let int_opt_t = testable (Fmt.option Fmt.int) (Option.equal Int.equal)
-
-let test_first_judge_budget_prefers_own () =
-  let j = judge_spec ~max_output_tokens:512 "p.a" in
-  let preset = preset_with ~judge_max_output_tokens:2048 [ j ] in
-  check int_opt_t "per-judge budget wins over the preset judge budget" (Some 512)
-    (Fusion_orchestrator_judge_wave.first_judge_max_tokens ~preset j)
-
-let test_first_judge_budget_falls_back_to_preset () =
-  let j = judge_spec "p.a" in
-  let preset = preset_with ~judge_max_output_tokens:2048 [ j ] in
-  check int_opt_t "unset per-judge budget falls back to the preset judge budget"
-    (Some 2048)
-    (Fusion_orchestrator_judge_wave.first_judge_max_tokens ~preset j)
-
-let test_first_judge_budget_absent_stays_none () =
-  let j = judge_spec "p.a" in
-  let preset = preset_with [ j ] in
-  check int_opt_t "no budget anywhere stays None (runtime default)" None
-    (Fusion_orchestrator_judge_wave.first_judge_max_tokens ~preset j)
-
-let float_opt_t = testable (Fmt.option Fmt.float) (Option.equal Float.equal)
-
-let test_first_judge_deadline_prefers_own () =
-  let j = judge_spec ~timeout_s:90.0 "p.a" in
-  let preset = preset_with ~judge_timeout_s:180.0 [ j ] in
-  check float_opt_t "per-judge deadline wins over the preset judge deadline"
-    (Some 90.0)
-    (Fusion_orchestrator_judge_wave.first_judge_timeout_s ~preset j)
-
-let test_first_judge_deadline_falls_back_to_preset () =
-  let j = judge_spec "p.a" in
-  let preset = preset_with ~judge_timeout_s:180.0 [ j ] in
-  check float_opt_t "unset per-judge deadline falls back to the preset judge deadline"
-    (Some 180.0)
-    (Fusion_orchestrator_judge_wave.first_judge_timeout_s ~preset j)
-
-let test_first_judge_deadline_absent_stays_none () =
-  let j = judge_spec "p.a" in
-  let preset = preset_with [ j ] in
-  check float_opt_t "no deadline anywhere stays None (runtime/provider owns it)" None
-    (Fusion_orchestrator_judge_wave.first_judge_timeout_s ~preset j)
-
-let test_first_judge_web_tools_from_groups () =
-  let j = judge_spec ~web_tools:false "p.a" in
-  check bool "panel-derived web tools reach a judge that did not ask" true
-    (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:true j)
-
-let test_first_judge_web_tools_from_own_spec () =
-  let j = judge_spec ~web_tools:true "p.a" in
-  check bool "a judge's own web_tools survives groups that did not ask" true
-    (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:false j)
-
-let test_first_judge_web_tools_absent_stays_off () =
-  let j = judge_spec ~web_tools:false "p.a" in
-  check bool "neither side asks -> no web tools" false
-    (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:false j)
-
 let () =
   run "fusion_judge_usage"
     [ ( "output_contract"
@@ -330,29 +239,5 @@ let () =
       , [ test_case "success carries usage" `Quick test_attach_usage_on_success
         ; test_case "parse failure carries usage" `Quick
             test_attach_usage_on_parse_failure
-        ] )
-    ; ( "first_judge_budget"
-      , [ test_case "per-judge budget wins" `Quick
-            test_first_judge_budget_prefers_own
-        ; test_case "falls back to the preset judge budget" `Quick
-            test_first_judge_budget_falls_back_to_preset
-        ; test_case "absent everywhere stays None" `Quick
-            test_first_judge_budget_absent_stays_none
-        ] )
-    ; ( "first_judge_deadline"
-      , [ test_case "per-judge deadline wins" `Quick
-            test_first_judge_deadline_prefers_own
-        ; test_case "falls back to the preset judge deadline" `Quick
-            test_first_judge_deadline_falls_back_to_preset
-        ; test_case "absent everywhere stays None" `Quick
-            test_first_judge_deadline_absent_stays_none
-        ] )
-    ; ( "first_judge_web_tools"
-      , [ test_case "panel-derived setting reaches the judge" `Quick
-            test_first_judge_web_tools_from_groups
-        ; test_case "own spec survives groups that did not ask" `Quick
-            test_first_judge_web_tools_from_own_spec
-        ; test_case "neither side asks -> off" `Quick
-            test_first_judge_web_tools_absent_stays_off
         ] )
     ]

@@ -5060,7 +5060,7 @@
 (test
  (name test_lane_addon_store_query)
  (modules test_lane_addon_store_query)
- (libraries alcotest yojson unix masc masc.masc_core masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest masc.fs_compat))
+ (libraries alcotest yojson unix mtime mtime.clock.os masc masc.masc_core masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest masc.fs_compat))
 
 (test
  (name test_lane_addon_resource_events)

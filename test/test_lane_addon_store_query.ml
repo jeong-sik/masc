@@ -187,10 +187,21 @@ let unchanged_bindings_are_not_parsed_again () = with_store (fun root store ->
   (* Both caches may keep a value only if its file had settled before
      the first read. Take each fixture's version once. *)
   let module Version = File_version_cache.Strict in
-  let versions = List.map (fun id -> Version.version_of_stats (Unix.stat (path id))) ids in
-  while not (List.for_all (Version.settled ~now:(Unix.gettimeofday ())) versions) do
-    Unix.sleepf 0.001
-  done;
+  let versions = List.map (fun id -> id, Version.version_of_stats (Unix.stat (path id))) ids in
+  let started = Mtime_clock.counter () in
+  let rec wait_until_settled () =
+    let now = Unix.gettimeofday () in
+    let unsettled = List.filter (fun (_, version) -> not (Version.settled ~now version)) versions in
+    match unsettled with
+    | [] -> ()
+    | (id, _) :: _ ->
+        if Mtime.Span.to_float_ns (Mtime_clock.count started) >= 5e9 then
+          Alcotest.failf "%d of %d binding fixtures are still unsettled (first: %s, wall clock: %.6f)"
+            (List.length unsettled) (List.length versions) (path id) now;
+        Unix.sleepf 0.001;
+        wait_until_settled ()
+  in
+  wait_until_settled ();
   let reading () = (unwrap (Store.read_bindings store)).readable in
   let inventory () = List.map snd (Store.binding_inventory ~root).records in
   let first = reading () and first_inventory = inventory () in

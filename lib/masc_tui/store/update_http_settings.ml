@@ -84,6 +84,25 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
           ~en:"Config schema fetch" err m
       else (m, [])
 
+(* A save may finish while more edits are being made. Only move the cursor
+   when the operator still has the submitted creation form on screen. *)
+let focus_creation_error (patch : Wire_config.patch_request) err (m : Model.t) =
+  match err with
+  | Msg.Http_error
+      { status = 422;
+        api_error = Some { code = Wire_common.Validation_failed; field = Some full_key; _ };
+        _ }
+    when Config_store.equal_config_target patch.target Target_keeper_create
+         && Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Settings m.config.active_tab))
+         && not m.nav.filter_focused
+         && Config_store.build_patch_request ~dry_run:patch.dry_run m.config = Ok patch -> (
+      match Config_store.focus_correction ~full_key m.config with
+      | None -> m
+      | Some config ->
+          let nav = { m.nav with overlay = Some (Nav.Settings config.active_tab) } in
+          { m with nav; config })
+  | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> m
+
 let config_patch ~now ~(submission : Cmd.config_submission)
     (result : (Wire_config.patch_response, Msg.http_error) result) (m : Model.t) =
   let { Wire_config.target; keeper_name; dry_run; ops; _ } = submission.patch in
@@ -147,7 +166,7 @@ let config_patch ~now ~(submission : Cmd.config_submission)
           ~context:(label
               (if dry_run then Say.make ~ko:"설정 미리보기" ~en:"Config dry-run"
                else Say.make ~ko:"설정 저장" ~en:"Config save"))
-          err { m with config }
+          err (focus_creation_error submission.patch err { m with config })
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
           (label (Msg.http_error_summary err)) next

@@ -117,6 +117,19 @@ let check_role_at_boot ~config name expected =
       (Some expected) profile.instructions
 ;;
 
+let test_correct_creation_from_the_keyboard () =
+  with_fixture (fun ~config fx ->
+    let name = "tui-create" and instructions = "Read the changes" in
+    let check_unwritten () =
+      Alcotest.(check string) "no owner before saving" "none" (owner_label fx name);
+      Alcotest.(check bool) "no definition before saving" false (definition_exists ~config name)
+    in
+    Keeper_create_correction.run ~config ~base_path:config.Workspace.base_path
+      ~caller:(Some (admin_caller fx)) ~name ~instructions ~check_unwritten;
+    Alcotest.(check string) "the corrected Keeper has an owner" "operator" (owner_label fx name);
+    check_role_at_boot ~config name instructions)
+;;
+
 let test_a_created_keeper_is_an_operator_keeper () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-made" in
@@ -882,6 +895,10 @@ let () =
             "a created Keeper is an operator Keeper"
             `Quick
             test_a_created_keeper_is_an_operator_keeper
+        ; Alcotest.test_case
+            "keyboard input corrects each missing field before the Keeper is written"
+            `Quick
+            test_correct_creation_from_the_keyboard
         ; Alcotest.test_case
             "a created Keeper works when the person chose"
             `Quick

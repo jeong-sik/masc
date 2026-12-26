@@ -26,6 +26,7 @@ import {
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
 import { pushShellToast } from '../../shell/shell-state'
+import { keepScreenForSignIn } from '../../shell/sign-in-return'
 import type { WorkspaceViewProps } from '../types'
 import { AllowlistTab } from './allowlist-tab'
 import { ChangesTab } from './changes-tab'
@@ -155,6 +156,7 @@ function SignInGate({
             className="btn-primary ap-signin-btn"
             data-testid="account-oauth-signin-link"
             data-oauth-providers=${[google ? 'google' : '', github ? 'github' : ''].filter(Boolean).join(',')}
+            onClick=${keepScreenForSignIn}
           >
             ${google && github
               ? '로그인하러 가기 (Google / GitHub)'
@@ -162,9 +164,6 @@ function SignInGate({
                 ? 'Google OIDC 로 로그인하러 가기'
                 : 'GitHub OAuth 로 로그인하러 가기'}
           </a>
-          <p className="ap-muted">
-            서버 로그인 페이지(<code>/</code>)로 이동합니다. 엄격한 CSP 때문에 OAuth 폼은 그 페이지에서만 보낼 수 있고, 로그인하면 <code>/dashboard#/account</code> 로 돌아옵니다.
-          </p>
         `}
 
         ${localOperator && html`
@@ -252,7 +251,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
           <h2 className="ap-card-title">다른 탭에서 계정이 변경되었습니다</h2>
           <p className="ap-card-sub">
             이전 계정(<code className="mono">${session.previousAccountId ?? '없음'}</code>)에서
-            새 계정(<code className="mono">${session.nextAccountId ?? '로그아웃'}</code>)(으)로 세션이 바뀌었습니다.
+            새 계정(<code className="mono">${session.nextAccountId}</code>)(으)로 세션이 바뀌었습니다.
             오동작 방지를 위해 이 탭의 모든 변경 요청이 중단되었습니다.
           </p>
           <button

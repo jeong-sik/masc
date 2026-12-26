@@ -89,6 +89,7 @@ import {
   toggleNotificationsOverlay,
   unreadIncidentCount,
 } from './shell-state'
+import { keepScreenForSignIn } from './sign-in-return'
 import { formatNotificationBadge } from './notifications/model'
 import { unreadNotificationCount } from './notifications/store'
 
@@ -297,7 +298,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
 
             ${session.kind === 'signed_out' && (session.authMethods.google || session.authMethods.github) && html`
               <div className="ap-switcher-oauth">
-                <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link">
+                <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link" onClick=${keepScreenForSignIn}>
                   Sign In (${[
                     session.authMethods.google ? 'Google' : '',
                     session.authMethods.github ? 'GitHub' : '',
@@ -312,7 +313,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   type="button"
                   className="btn-ghost ap-w-full"
                   data-testid="switcher-local-login-btn"
-                  onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
+                  onClick=${() => { setOpen(false); keepScreenForSignIn(); navigate(ROUTE.account) }}
                 >
                   Local Operator Sign-In →
                 </button>
@@ -368,7 +369,11 @@ function AccountWorkspaceSwitcher(): ReactElement {
               <button
                 type="button"
                 className="ap-popover-item ap-popover-foot-action"
-                onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
+                onClick=${() => {
+                  setOpen(false)
+                  if (session.kind === 'signed_out') keepScreenForSignIn()
+                  navigate(ROUTE.account)
+                }}
               >
                 ${session.kind === 'signed_out'
                   ? 'Open Sign-In Gate →'

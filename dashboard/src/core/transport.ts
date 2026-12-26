@@ -22,9 +22,9 @@ import {
   currentSessionEpoch,
   getActiveCsrfToken,
   isEpochCurrent,
+  recheckSession,
   refreshSessionCsrf,
   resolveWorkspaceUrl,
-  scheduleForbiddenRoleRecheck,
   sessionEpoch,
   workspaceTargets,
   type AuthSession,
@@ -848,13 +848,13 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
     }
     if (
       !first.ok
-      && first.error.kind === 'forbidden'
+      && (first.error.kind === 'unauthorized' || first.error.kind === 'forbidden')
       && authSession.peek().kind === 'signed_in'
       && isEpochCurrent(startEpoch)
       && opts.path !== '/auth/session'
       && opts.path !== '/api/v1/auth/whoami'
     ) {
-      scheduleForbiddenRoleRecheck(fetchImpl)
+      recheckSession(fetchImpl)
     }
     return first
   } finally {

@@ -637,6 +637,15 @@ describe('core/observer Lane Add-on dataset invalidation (#56892)', () => {
     resourceCache.clearAll()
   })
 
+  it('ends the session when the stream is refused because its login has ended', async () => {
+    setMemberSession()
+    await startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => Response.json({ error: 'the route needs a credential' }, { status: 401 }),
+    })
+    await vi.waitFor(() => expect(authSession.value.kind).toBe('signed_out'))
+  })
+
   it('refetches a fresh lane_addon entry after the server announces lane_addons', async () => {
     const loader = vi.fn(async () => ok({ seq: loader.mock.calls.length }))
     const read = () => resourceCache.fetch('lane-addon-observe-test', loader, {

@@ -68,6 +68,7 @@ import { NavRail } from './shell/nav-rail'
 import { ServerBootCard } from './shell/server-boot-view'
 import { ShellPart } from './shell/shell-part'
 import { TopBar } from './shell/top-bar'
+import { keepScreenForSignIn, returnAfterSignIn } from './shell/sign-in-return'
 import {
   closeActiveOverlay,
   commandPaletteMounted,
@@ -571,12 +572,13 @@ function drawWorkspace(
         <div className="ap-card">
           <span className="ap-eyebrow">AUTHENTICATION REQUIRED</span>
           <h1 className="ap-card-title">로그인이 필요합니다</h1>
-          <p className="ap-muted">
-            인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. 계정 화면에서 로그인하세요.
-          </p>
           <div className="ap-placeholder-actions">
-            <button type="button" className="btn-primary" onClick=${() => navigate(ROUTE.account)}>
-              계정 열기
+            <button
+              type="button"
+              className="btn-primary"
+              onClick=${() => { keepScreenForSignIn(); navigate(ROUTE.account) }}
+            >
+              로그인
             </button>
           </div>
         </div>
@@ -757,6 +759,10 @@ export function App(): ReactElement {
       }
     })
 
+    const unsubSignIn = authSession.subscribe((session) => {
+      if (session.kind === 'signed_in') returnAfterSignIn()
+    })
+
     void bootstrapAuthSession().then((session) => {
       if (disposed) return
       bootstrapped = true
@@ -772,6 +778,7 @@ export function App(): ReactElement {
     return () => {
       disposed = true
       unsubEpochObserver()
+      unsubSignIn()
       stopViewport()
       stopRouter()
       stopAuthGuards()

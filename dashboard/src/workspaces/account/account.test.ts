@@ -883,7 +883,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(container.querySelector('[data-testid="account-profile-tab"]')).toBeNull()
   })
 
-  it('transitions to account_changed on 401 whoami and reconciles same-account admin demotion', async () => {
+  it('asks for a sign-in on a 401 whoami and reconciles same-account admin demotion', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'admin-alice-0001',
       displayName: 'admin-alice-0001',
@@ -898,13 +898,9 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     await waitFor(() => {
-      expect(authSession.value).toMatchObject({
-        kind: 'account_changed',
-        previousAccountId: 'admin-alice-0001',
-        nextAccountId: null,
-      })
+      expect(container.querySelector('[data-testid="account-signin-gate"]')).not.toBeNull()
     })
-    expect(container.querySelector('[data-testid="account-changed-banner"]')).not.toBeNull()
+    expect(authSession.value.kind).toBe('signed_out')
 
     // Same-account demotion: updates role and bumps epoch without looping
     await act(async () => { render(null, { container }) })

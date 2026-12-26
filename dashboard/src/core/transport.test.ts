@@ -15,6 +15,7 @@ import {
   unwrapOkData,
   unwrapV2Envelope,
 } from './transport'
+import { makeSignedInSession } from '../test-support/auth-session'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -349,6 +350,21 @@ describe('core/transport', () => {
     await apiGet('/api/v1/dashboard/logs', { fetchImpl: fetchMock as unknown as typeof fetch })
     await new Promise((r) => setTimeout(r, 10))
     expect(whoamiFetches).toBe(2)
+  })
+
+  it.each([
+    ['ends a session whose login has ended', 401, 'signed_out'],
+    ['keeps a session that the server still knows', 200, 'signed_in'],
+  ] as const)('%s once a request is refused for want of one', async (_label, status, kind) => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/v1/auth/whoami'
+      ? jsonResponse({ principal: { kind: 'human', id: session.accountId }, role: session.role }, status)
+      : jsonResponse({ error: 'the route needs a credential' }, 401))
+    await apiGet('/api/v1/dashboard/logs', { fetchImpl })
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(authSession.value.kind).toBe(kind)
   })
 
   it('coalesces simultaneous GET requests while preserving independent caller AbortSignals', async () => {

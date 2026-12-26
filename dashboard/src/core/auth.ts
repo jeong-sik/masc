@@ -55,7 +55,7 @@ export type AuthSession =
   | {
       readonly kind: 'account_changed'
       readonly previousAccountId: string | null
-      readonly nextAccountId: string | null
+      readonly nextAccountId: string
       readonly authMethods: AuthMethods
     }
   | {
@@ -65,7 +65,7 @@ export type AuthSession =
 
 const ACCOUNT_MARKER_STORAGE_KEY = 'masc.core.account_marker'
 const DEFAULT_BOOTSTRAP_TIMEOUT_MS = 12_000
-const FORBIDDEN_RECHECK_COOLDOWN_MS = 5_000
+const RECHECK_COOLDOWN_MS = 5_000
 const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
   google: false,
   github: false,
@@ -74,8 +74,8 @@ const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
 
 // Volatile in-memory CSRF secret — wiped on pagehide / sign-out / epoch change.
 let activeCsrfToken: string | null = null
-let lastForbiddenRecheckAt = 0
-let forbiddenRecheckInFlight: Promise<void> | null = null
+let lastRecheckAt = 0
+let recheckInFlight: Promise<void> | null = null
 
 export const authSession = signal<AuthSession>({ kind: 'probing' })
 export const sessionEpoch = signal<number>(1)
@@ -408,14 +408,6 @@ async function readBrowserSession(
     if (res.status === 401 || res.status === 403) {
       activeCsrfToken = null
       writeAccountMarker(null)
-      if (previousAccountId !== null) {
-        return {
-          kind: 'account_changed',
-          previousAccountId,
-          nextAccountId: null,
-          authMethods,
-        }
-      }
       return { kind: 'signed_out', authMethods }
     }
     if (!res.ok) {
@@ -467,14 +459,6 @@ async function readBrowserSession(
     if (whoRes.status === 401 || whoRes.status === 403) {
       activeCsrfToken = null
       writeAccountMarker(null)
-      if (previousAccountId !== null) {
-        return {
-          kind: 'account_changed',
-          previousAccountId,
-          nextAccountId: null,
-          authMethods,
-        }
-      }
       return { kind: 'signed_out', authMethods }
     }
     if (!whoRes.ok) {
@@ -845,14 +829,28 @@ export async function refreshSessionCsrf(
   return next.kind === 'signed_in' ? next.csrfToken : null
 }
 
+/** The browser is signed in as another account now, or as nobody. */
+function leaveSession(
+  { accountId, authMethods }: Extract<AuthSession, { readonly kind: 'signed_in' }>,
+  nextAccountId: string | null,
+): void {
+  activeCsrfToken = null
+  batch(() => {
+    bumpSessionEpoch()
+    authSession.value = nextAccountId === null
+      ? { kind: 'signed_out', authMethods }
+      : { kind: 'account_changed', previousAccountId: accountId, nextAccountId, authMethods }
+  })
+}
+
 /**
  * Reconciles an already-fetched `/api/v1/auth/whoami` observation against the
  * active `signed_in` session (fenced by `expectedEpoch`).
  *
- * - Account switch (`observedAccountId !== cur.accountId`) or lost session
- *   (`observedAccountId === null`) wipes transient CSRF state, updates the
+ * - Account switch (`observedAccountId !== cur.accountId`) or a login that has
+ *   ended (`observedAccountId === null`) wipes transient CSRF state, updates the
  *   cross-tab account marker, bumps `sessionEpoch`, and transitions
- *   `authSession` to `account_changed`.
+ *   `authSession` to `account_changed` or `signed_out`.
  * - Same-account privilege change (`observedRole` differs from `cur.role`)
  *   updates `authSession` and bumps `sessionEpoch` immediately.
  *
@@ -868,18 +866,9 @@ export function reconcileSessionWhoami(
   const cur = authSession.peek()
   if (cur.kind !== 'signed_in') return false
 
-  if (observedAccountId === null || observedAccountId !== cur.accountId) {
-    activeCsrfToken = null
+  if (observedAccountId !== cur.accountId) {
     writeAccountMarker(observedAccountId)
-    batch(() => {
-      bumpSessionEpoch()
-      authSession.value = {
-        kind: 'account_changed',
-        previousAccountId: cur.accountId,
-        nextAccountId: observedAccountId,
-        authMethods: cur.authMethods,
-      }
-    })
+    leaveSession(cur, observedAccountId)
     return false
   }
 
@@ -906,22 +895,16 @@ export function reconcileSessionWhoami(
 }
 
 /**
- * Triggers a throttled background `GET /api/v1/auth/whoami` recheck after a non-CSRF
- * HTTP 403 in `signed_in` state so freshly demoted admins transition promptly and bump
- * `sessionEpoch` without touching `/auth/session`.
+ * Asks the server who is signed in once it refused a request, at most every few seconds. A login that has ended and a
+ * role that was taken away show at once, and not only when the tab is looked at again.
  */
-export function scheduleForbiddenRoleRecheck(
-  fetchImpl: typeof fetch = globalThis.fetch,
-): void {
-  const cur = authSession.peek()
-  if (cur.kind !== 'signed_in') return
+export function recheckSession(fetchImpl: typeof fetch = globalThis.fetch): void {
+  if (authSession.peek().kind !== 'signed_in') return
   const now = Date.now()
-  if (forbiddenRecheckInFlight !== null || now - lastForbiddenRecheckAt < FORBIDDEN_RECHECK_COOLDOWN_MS) {
-    return
-  }
-  lastForbiddenRecheckAt = now
+  if (recheckInFlight !== null || now - lastRecheckAt < RECHECK_COOLDOWN_MS) return
+  lastRecheckAt = now
   const startEpoch = currentSessionEpoch()
-  forbiddenRecheckInFlight = fetchWithBootstrapTimeout(
+  recheckInFlight = fetchWithBootstrapTimeout(
     fetchImpl,
     '/api/v1/auth/whoami',
     {
@@ -931,61 +914,20 @@ export function scheduleForbiddenRoleRecheck(
     },
     DEFAULT_BOOTSTRAP_TIMEOUT_MS,
   ).then(async (whoRes) => {
-    if (!isEpochCurrent(startEpoch)) return
     if (whoRes.status === 401) {
-      activeCsrfToken = null
-      writeAccountMarker(null)
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'signed_out',
-          authMethods: cur.authMethods,
-        }
-      })
+      reconcileSessionWhoami(startEpoch, null)
       return
     }
     if (!whoRes.ok) return
     const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
-    if (!isEpochCurrent(startEpoch) || whoBody === null) return
-    const principalKind = whoBody.principal?.kind
-    const principalId = asNonEmptyString(whoBody.principal?.id)
-    if (principalKind !== 'human' || principalId === null) return
-    if (principalId !== cur.accountId) {
-      activeCsrfToken = null
-      writeAccountMarker(principalId)
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'account_changed',
-          previousAccountId: cur.accountId,
-          nextAccountId: principalId,
-          authMethods: cur.authMethods,
-        }
-      })
-      return
-    }
-    const nextRole = parseRole(whoBody.role)
-    if (nextRole === null) {
-      activeCsrfToken = null
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'unavailable',
-          reason: 'GET /api/v1/auth/whoami returned unsupported role',
-        }
-      })
-      return
-    }
-    if (nextRole !== cur.role) {
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = { ...cur, role: nextRole }
-      })
-    }
+    if (whoBody?.principal?.kind !== 'human') return
+    const principalId = asNonEmptyString(whoBody.principal.id)
+    if (principalId === null) return
+    reconcileSessionWhoami(startEpoch, principalId, parseRole(whoBody.role) ?? 'unrecognised')
   }).catch(() => {
-    // Transient network error while probing role; keep current session state.
+    // The server could not be asked. The session stays as it is.
   }).finally(() => {
-    forbiddenRecheckInFlight = null
+    recheckInFlight = null
   })
 }
 
@@ -1008,19 +950,7 @@ export function installAuthLifecycleGuards(
     if (event.key !== ACCOUNT_MARKER_STORAGE_KEY) return
     const cur = authSession.peek()
     if (cur.kind !== 'signed_in') return
-    const nextAccountId = event.newValue
-    if (nextAccountId !== cur.accountId) {
-      activeCsrfToken = null
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'account_changed',
-          previousAccountId: cur.accountId,
-          nextAccountId,
-          authMethods: cur.authMethods,
-        }
-      })
-    }
+    if (event.newValue !== cur.accountId) leaveSession(cur, event.newValue)
   }
 
   const onVisibilityChange = () => {
@@ -1056,8 +986,8 @@ export function installAuthLifecycleGuards(
 export function resetAuthStateForTests(): void {
   clearBootstrapHandoffs()
   wipeTransientSecrets()
-  lastForbiddenRecheckAt = 0
-  forbiddenRecheckInFlight = null
+  lastRecheckAt = 0
+  recheckInFlight = null
   batch(() => {
     authSession.value = { kind: 'probing' }
     sessionEpoch.value = 1

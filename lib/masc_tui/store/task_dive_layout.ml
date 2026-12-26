@@ -38,7 +38,10 @@ let verification_for_display (task : Wire_tasks.task)
   match task.contract with
   | None -> request
   | Some criteria ->
-      let additional shown = List.filter (fun item -> not (List.mem item shown)) in
+      let additional shown items =
+        let requested = Work_store.String_set.of_list shown in
+        List.filter (fun item -> not (Work_store.String_set.mem item requested)) items
+      in
       { request with
         completion_contract = additional criteria.completion_contract request.completion_contract;
         required_artifacts = additional criteria.required_evidence request.required_artifacts;
@@ -75,7 +78,8 @@ let of_task ~lang ~bp inner work (task : Wire_tasks.task) =
   in
   let verification =
     match request with
-    | Some v when below.h > 0 -> Some (verification_in work below (verification_for_display task v))
+    | Some v when below.h > 0 ->
+        Some (verification_in work below (verification_for_display task v))
     | Some _ | None -> None
   in
   {

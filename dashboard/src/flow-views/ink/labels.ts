@@ -72,7 +72,7 @@ export function labelsIn(layer: HTMLElement): Labels {
     const said = t.lines.join('\n')
     if (element.textContent !== said) element.textContent = said
   })
-  const stones = keyed<Stone>(layer, (s) => s.flow.id, () => el('div', 'stone'), (s, element) => { at(element, s.x + 24, s.y - 5); css(element, 'font', FONT.pen(13)); put(element, s.name) })
+  const stones = keyed<Stone>(layer, (s) => s.flow.id, () => el('div', 'stone'), (s, element) => { at(element, s.x + 24, s.y - 5); css(element, 'font', FONT.pen(13)); put(element, s.name ?? '') })
   const works = el('div', 'works', '명이 일합니다'), day = el('div', 'day'), empty = el('div', 'empty'), words = el('div', 'words')
   layer.append(works, day, empty, words)
 
@@ -112,7 +112,7 @@ export function labelsIn(layer: HTMLElement): Labels {
       turns.sync(stands.filter((s) => s.lot.row !== 'boat' && s.keeper.activity === 'turning'))
       lefts.sync(next.marks)
       titles.sync(next.titles.filter((t) => !t.inked))
-      stones.sync(next.stones.filter((s) => s.name !== ''))
+      stones.sync(next.stones.filter((s) => s.name !== null))
       const { head } = next
       works.hidden = next.empty
       at(works, head.area.x + 4, head.area.y + head.size * 1.08)

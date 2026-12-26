@@ -144,9 +144,9 @@ function nameOf(plan: Plan, lit: Thing | null): { readonly text: string; readonl
   if (box === null) return null
   if (lit.kind === 'keeper') {
     const stand = plan.stands.get(lit.id), name = plan.names.get(lit.id)
-    return stand === undefined || (name !== undefined && `${name.head?.head ?? ''}${name.head?.tail ?? ''}${name.own.head}${name.own.tail}` === lit.id) ? null : { text: lit.id, x: box.x, y: stand.lot.row === 'boat' ? box.y - 34 : box.y + box.height + 26, refused: false }
+    return stand === undefined || (name !== undefined && !name.own.clipped && !name.head?.clipped) ? null : { text: lit.id, x: box.x, y: stand.lot.row === 'boat' ? box.y - 34 : box.y + box.height + 26, refused: false }
   }
-  if (plan.titles.some((t) => t.peak.flow.id === lit.id && !t.lines.join('').includes('…')) || plan.stones.some((s) => s.flow.id === lit.id && s.name !== '')) return null
+  if (plan.titles.some((t) => t.peak.flow.id === lit.id && !t.clipped) || plan.stones.some((s) => s.flow.id === lit.id && s.name !== null)) return null
   const flow = plan.peaks.find((p) => p.flow.id === lit.id)?.flow ?? plan.stones.find((s) => s.flow.id === lit.id)?.flow
   return flow === undefined ? null : { text: flow.delivered === null ? flow.name : `${flow.name} ${flow.delivered.toLocaleString('ko-KR')}`, x: box.x, y: box.y - 36, refused: false }
 }

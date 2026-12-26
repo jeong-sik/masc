@@ -4,7 +4,7 @@ import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { fitName, type Measure } from '../kit/words'
-import { isGone } from '../scene'
+import { directKeeper, isGone } from '../scene'
 import type { Folded, Sleeper } from './beams'
 import { facesOf, faceStep, LINE } from './beside'
 import type { Sleeping } from './crowd'
@@ -17,7 +17,7 @@ export interface StandLabels {
   readonly shine: (plan: Plan, shine: Lighting) => void
 }
 
-export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure): StandLabels {
+export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure, completeNames: Set<string>): StandLabels {
   const sleepers = keyed<Sleeper>(layer, (s) => `${s.flow}>${s.receiver.end.key} ${Math.round(s.size)} ${facesOf(s).join()}`, (s) => {
     const shown = facesOf(s), made = el('div', 'sleeper', ...shown.map((name) => faces.make(name, s.size)))
     if (shown.length === 0) made.append(el('span', 'gem'))
@@ -29,6 +29,8 @@ export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure):
     at(element, s.x, s.y - s.size / 2)
     const name = element.querySelector<HTMLElement>('.name')
     if (name !== null) {
+      const keeper = directKeeper(s.receiver.end)
+      if (keeper !== undefined && !s.name.clipped) completeNames.add(keeper)
       name.style.fontSize = `${s.name.size}px`
       put(name.firstElementChild, s.name.head)
       if (name.lastChild !== null) name.lastChild.textContent = s.name.tail
@@ -41,7 +43,7 @@ export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure):
     at(element, f.x, f.y - LINE / 2)
     put(element, `외 ${f.count}`)
   })
-  const crowd = keyed<Sleeping & { readonly size: number; readonly room: number | null; readonly known: boolean }>(layer, (s) => `${s.keeper} ${Math.round(s.size)}`, (s) => {
+  const crowd = keyed<Sleeping & { readonly size: number; readonly room: number | null; readonly known: boolean }>(layer, (s) => JSON.stringify([s.keeper, Math.round(s.size), s.room !== null]), (s) => {
     const made = el('div', 'asleep', faces.make(s.keeper, s.size))
     if (s.room !== null) made.append(el('span', 'name', el('span', ''), ''))
     return made
@@ -51,6 +53,7 @@ export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure):
     const name = element.querySelector<HTMLElement>('.name')
     if (s.room === null || name === null) return
     const fitted = fitName(s.keeper, s.room, { from: 15, to: 12 }, (size) => `600 ${size}px ${FACE.name}`, measure)
+    if (!fitted.clipped) completeNames.add(s.keeper)
     name.style.fontSize = `${fitted.size}px`
     put(name.firstElementChild, fitted.head)
     if (name.lastChild !== null) name.lastChild.textContent = fitted.tail

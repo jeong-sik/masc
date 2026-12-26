@@ -5,7 +5,7 @@ import { flowOf, handOn, type Pull } from '../kit/hand'
 import { lightingOf } from '../kit/lighting'
 import { measuring } from '../kit/words'
 import { openGl, type Drawing, type LookStage, type StageSize, type Thing } from '../look'
-import { directKeeper, type FlowScene } from '../scene'
+import type { FlowScene } from '../scene'
 import type { Beam } from './beams'
 import { cartoonOf } from './cartoon'
 import { etchFoot, etchPane, type Etching } from './etch'
@@ -147,11 +147,11 @@ export function mount(stage: LookStage): Drawing {
   function speak(at: Plan, facts: FlowScene): void {
     if (pull !== null) {
       const { over, refusal, x, y } = pull
-      const text = refusal ?? (over === null || showsName(at, over) ? null : over)
+      const text = refusal ?? (over === null || labels.showsName(over) ? null : over)
       labels.say(text === null ? null : { text, x: x + 16, y: y + 14, refused: refusal !== null })
       return
     }
-    labels.say(nameOf(at, facts, lit))
+    labels.say(nameOf(at, facts, lit, labels.showsName))
   }
 
   return {
@@ -199,14 +199,8 @@ export function mount(stage: LookStage): Drawing {
   }
 }
 
-/** Whether the name of this Keeper stands in the picture. */
-function showsName({ rows, crowd, light: { sleepers } }: Plan, keeper: string): boolean {
-  return rows.some((r) => r.keeper === keeper) || crowd?.named === true
-    || sleepers.some(({ receiver: { end } }) => directKeeper(end) === keeper)
-}
-
 /** The name of a lit thing that does not show all of it: a folded question, a flow at the foot or with a long name, a Keeper that is only a face or a flame. */
-function nameOf(plan: Plan, scene: FlowScene, lit: Thing | null): { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null {
+function nameOf(plan: Plan, scene: FlowScene, lit: Thing | null, showsName: (keeper: string) => boolean): { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null {
   if (lit === null) return null
   const box = boxOf(plan, lit)
   if (box === null) return null
@@ -215,10 +209,10 @@ function nameOf(plan: Plan, scene: FlowScene, lit: Thing | null): { readonly tex
     return ask === undefined ? null : { text: `${ask.keeper}: ${askText(ask)}`, x: box.x, y: box.y + box.height + 8, refused: false }
   }
   if (lit.kind === 'flow') {
-    const flow = [...(plan.window.foot?.quarries ?? []), ...plan.window.panes.filter(({ word }) => word.lines.at(-1)?.endsWith('…'))].find((q) => q.flow.id === lit.id)?.flow
+    const flow = [...(plan.window.foot?.quarries ?? []), ...plan.window.panes.filter(({ word }) => word.clipped)].find((q) => q.flow.id === lit.id)?.flow
     return flow === undefined ? null : { text: flow.name, x: plan.window.x + plan.window.w + 14, y: box.y - 4, refused: false }
   }
-  if (showsName(plan, lit.id)) return null
+  if (showsName(lit.id)) return null
   const low = box.y + box.height + 40 > plan.height
   return { text: lit.id, x: Math.min(box.x, plan.width - 260), y: low ? box.y - 36 : box.y + box.height + 6, refused: false }
 }

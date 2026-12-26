@@ -186,12 +186,13 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const near = await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, scale)
         figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
-      await page.run(paintLetters, loudOn(palette))
-      const drawn = { shot, bare, painted: await pixels(), scale: HALF }
+      const loud = loudOn(palette)
+      await page.run(paintLetters, loud)
+      const drawn = { shot, bare, painted: await pixels(), loud, scale: HALF }
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
-      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, drawn))
+      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
       return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }), unread: [...facts.unread, ...unreadLines(lines)] }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),

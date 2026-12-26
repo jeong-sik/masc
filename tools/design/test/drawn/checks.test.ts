@@ -35,6 +35,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a word that stands with a third to a half of its strokes on a bar of its own colour', ['contrast.large'],
     `<div style="height:30px;background:${DARK}"></div><b style="display:block;margin-top:-11px;font-size:24px;line-height:1">Bean</b>`],
   ['a veil in the colour of the page over a text', ['contrast'], under(`<i style="position:absolute;inset:0;background:${PALE};opacity:.8"></i>`)],
+  ['a line under tall letters of another colour that run down', ['covered'], `<div style="position:relative;padding:20px;height:120px;background:#b5532a;font:700 24px/1 sans-serif">
+    Bread for sale<b style="position:absolute;left:40px;top:4px;writing-mode:vertical-rl;color:#fff;font:60px/1 sans-serif">██</b></div>`],
   ['a line that ends in an ellipsis beside a price', [],
     `<div style="display:flex;width:260px"><p style="flex:1;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${TEXT}</p><b>12,000</b></div>`],
   ['a text that ends in an ellipsis after two lines', [],

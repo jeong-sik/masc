@@ -35,6 +35,8 @@ export interface Line {
   readonly tints: readonly [Tint, ...Tint[]]
   /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
   readonly filled: boolean
+  /** They cast a shadow. */
+  readonly cast: boolean
   /** Part of a picture of something, such as a drawn card or screen. */
   readonly drawn: boolean
   /** Part of a control that cannot be used. */
@@ -155,7 +157,7 @@ export function readWords(tools: Inside): Words {
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
         view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
-        filled, drawn, idle,
+        filled, cast: s.textShadow !== 'none', drawn, idle,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),

@@ -518,7 +518,7 @@ type http_reply =
   | Reply_lane_addon_ask_answer of {
       declaration_id : string;
       ask_id : string;
-      result : (unit, http_error) result;
+      result : (Wire_lane_addons.untold_keeper option, http_error) result;
     }
   | Reply_keeper_purge of {
       keeper : string;

@@ -135,6 +135,18 @@ val encode_lane_addon_ask_answer :
   unit ->
   Yojson.Safe.t
 
+type untold_keeper = {
+  keeper_name : string;
+  detail : string;
+}
+(** The Keeper that a recorded answer was also meant for and did not reach, and
+    why. *)
+
+val decode_lane_addon_ask_answer :
+  Yojson.Safe.t -> (untold_keeper option, string) result
+(** What the server says once it has recorded the answer. [None] when nobody
+    missed it, also from a server that does not say. *)
+
 type addon_declaration_document = {
   file_name : string;
   source_path : string;

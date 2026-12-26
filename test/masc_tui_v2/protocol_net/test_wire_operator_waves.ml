@@ -989,6 +989,21 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check bool) "answers reject unknown response kinds" true
     (Result.is_error (Wire_approvals.decode_ask_answers
         (parse_json {|[{"question_id":"q-1","response":{"kind":"choose"}}]|})));
+  let missed_by body =
+    Wire_lane_addons.decode_lane_addon_ask_answer (parse_json body)
+    |> Result.map (Option.map (fun (untold : Wire_lane_addons.untold_keeper) ->
+         untold.keeper_name, untold.detail))
+  in
+  List.iter (fun (label, body, expected) ->
+      Alcotest.(check (option (pair string string))) label expected (expect_ok label (missed_by body)))
+    [ "a server that does not say who was told", {|{"recorded":true}|}, None
+    ; "an answer for nobody in particular", {|{"recorded":true,"told":null}|}, None
+    ; "an answer that reached the Keeper", {|{"recorded":true,"told":{"keeper":"alpha","delivered":true}}|}, None
+    ; "an answer that did not reach the Keeper",
+      {|{"recorded":true,"told":{"keeper":"alpha","delivered":false,"detail":"its queue is closed"}}|},
+      Some ("alpha", "its queue is closed") ];
+  Alcotest.(check bool) "an answer that did not reach the Keeper says why" true
+    (Result.is_error (missed_by {|{"recorded":true,"told":{"keeper":"alpha","delivered":false}}|}));
   (* 4. Browser operator codecs *)
   let sc_req =
     Wire_browser_lane.encode_browser_scene_request ~client_id:"cl-1" ~tab_id:7

@@ -46,7 +46,7 @@ val lane_addon_ask_answer :
   now:Clock.Mono.t ->
   declaration_id:string ->
   ask_id:string ->
-  (unit, Msg.http_error) result ->
+  (Wire_lane_addons.untold_keeper option, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

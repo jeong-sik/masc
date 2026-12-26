@@ -1438,7 +1438,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          {
            epoch = m_ask_sub.epoch;
            reply = Msg.Reply_lane_addon_ask_answer
-             { declaration_id = "different-addon"; ask_id = "ask-addon-1"; result = Ok () };
+             { declaration_id = "different-addon"; ask_id = "ask-addon-1"; result = Ok None };
          })
   in
   Alcotest.(check bool) "another declaration's receipt preserves the pending ask" true
@@ -1451,7 +1451,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            epoch = m_ask_sub.epoch;
            reply =
              Msg.Reply_lane_addon_ask_answer
-               { declaration_id = "decl-browser"; ask_id = "ask-addon-1"; result = Ok () };
+               { declaration_id = "decl-browser"; ask_id = "ask-addon-1"; result = Ok None };
          })
   in
   Alcotest.(check bool) "Reply_lane_addon_ask_answer Ok closes ask_modal and refreshes asks" true
@@ -1461,7 +1461,45 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          (function
            | Cmd.Http_get { req = Cmd.Get_lane_addon_asks _; _ } -> true
            | _ -> false)
-         (Cmd.flatten ask_done_cmds))
+         (Cmd.flatten ask_done_cmds));
+  (* The server has recorded the answer in these two as well, and would refuse
+     a second one. *)
+  let recorded_with_a_warning label result ~incident =
+    let m, cmds =
+      Update.step ~now:t1 m_ask_sub
+        (Msg.Http_reply
+           {
+             epoch = m_ask_sub.epoch;
+             reply =
+               Msg.Reply_lane_addon_ask_answer
+                 { declaration_id = "decl-browser"; ask_id = "ask-addon-1"; result };
+           })
+    in
+    let check what = Alcotest.(check bool) (label ^ ": " ^ what) true in
+    check "the question closes"
+      (Option.is_none m.ask_modal && Option.is_none m.nav.overlay);
+    check "the open questions are read again"
+      (List.exists
+         (function
+           | Cmd.Http_get { req = Cmd.Get_lane_addon_asks _; _ } -> true
+           | _ -> false)
+         (Cmd.flatten cmds));
+    check "the person is warned"
+      (match m.toast with
+      | Some { level = Model.Toast_warning; _ } -> true
+      | Some _ | None -> false);
+    check "the reason stays among the incidents" (List.exists incident m.incidents.entries)
+  in
+  recorded_with_a_warning "an answer that did not reach the Keeper"
+    (Ok (Some { Wire_lane_addons.keeper_name = "alpha"; detail = "its queue is closed" }))
+    ~incident:(fun (incident : Health.incident) ->
+      incident.source = Health.Source_keeper "alpha"
+      && String.equal incident.detail "its queue is closed");
+  recorded_with_a_warning "an answer whose reply cannot be read"
+    (Error (Msg.Decode_error "told has no detail"))
+    ~incident:(fun (incident : Health.incident) ->
+      incident.source = Health.Source_runtime "lane_addon_asks"
+      && String.ends_with ~suffix:"told has no detail" incident.detail)
 
 (* #42667: how long a keeper has been failing, beside its last failure.
    [failing_since] counts only while the roster still calls it unhealthy. *)

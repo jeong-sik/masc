@@ -328,7 +328,8 @@ let post t ~epoch (req : Cmd.post_request) =
            ~ko:("Add-on 액션 호출됨: " ^ instance_id)
            ~en:("Lane addon action queued: " ^ instance_id))
   | Post_lane_addon_ask_answer { declaration_id; ask_id; _ } ->
-      say (Reply_lane_addon_ask_answer { declaration_id; ask_id; result = ack () })
+      let result = read Wire_lane_addons.decode_lane_addon_ask_answer in
+      say (Reply_lane_addon_ask_answer { declaration_id; ask_id; result })
   | Post_keeper_control_lifecycle { keeper; action; _ } -> (
       let controlled = keeper_controlled keeper in
       match action with

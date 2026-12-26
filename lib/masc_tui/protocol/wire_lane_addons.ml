@@ -445,6 +445,24 @@ let encode_lane_addon_ask_answer ~declaration_id ~ask_id ?session_id ~answers ()
      ]
     @ session_field)
 
+type untold_keeper = {
+  keeper_name : string;
+  detail : string;
+}
+
+let decode_lane_addon_ask_answer json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* told = optional_object_field body "told" in
+  match told with
+  | None -> Ok None
+  | Some told ->
+      let* delivered = required_bool_field told "delivered" in
+      if delivered then Ok None
+      else
+        let* keeper_name = required_nonblank_string told "keeper" in
+        let* detail = required_nonblank_string told "detail" in
+        Ok (Some { keeper_name; detail })
+
 type addon_declaration_document = {
   file_name : string;
   source_path : string;

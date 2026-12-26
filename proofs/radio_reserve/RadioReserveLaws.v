@@ -81,14 +81,20 @@ Theorem no_immediate_repeat :
   forall latest songs song,
     oldest latest songs = Some song -> In song songs /\ heard song < latest.
 Proof.
-  intros latest songs. induction songs as [|head rest IH]; intros song H; cbn in H.
+  intros latest songs. induction songs as [|head rest IH]; intros song H.
   - discriminate.
-  - destruct (heard head <? since latest (oldest latest rest)) eqn:E.
-    + inversion H; subst. apply Nat.ltb_lt in E. split; [left; reflexivity|].
-      destruct (oldest latest rest) as [other|] eqn:O; cbn in E.
-      * exact (Nat.lt_trans _ _ _ E (proj2 (IH other eq_refl))).
-      * exact E.
-    + destruct (IH song H). split; [now right|assumption].
+  - cbn [oldest] in H.
+    remember (oldest latest rest) as best eqn:B in *.
+    assert (bound : since latest best <= latest).
+    { destruct best as [chosen|].
+      - exact (Nat.lt_le_incl _ _ (proj2 (IH chosen eq_refl))).
+      - apply Nat.le_refl. }
+    destruct (heard head <? since latest best) eqn:E; rewrite ?E in H.
+    + replace song with head by (inversion H; reflexivity).
+      apply Nat.ltb_lt in E. split; [left; reflexivity|].
+      exact (Nat.lt_le_trans _ _ _ E bound).
+    + destruct (IH song H) as [member earlier].
+      split; [now right|exact earlier].
 Qed.
 
 Theorem longest_rest :
@@ -97,8 +103,8 @@ Theorem longest_rest :
 Proof.
   intros latest songs. induction songs as [|head rest IH]; intros other H.
   - inversion H.
-  - cbn. destruct (heard head <? since latest (oldest latest rest)) eqn:E.
-    + apply Nat.ltb_lt in E. cbn. destruct H as [<-|H].
+  - cbn [oldest]. destruct (heard head <? since latest (oldest latest rest)) eqn:E.
+    + apply Nat.ltb_lt in E. cbn [since]. destruct H as [<-|H].
       * apply Nat.le_refl.
       * exact (Nat.le_trans _ _ _ (Nat.lt_le_incl _ _ E) (IH other H)).
     + apply Nat.ltb_ge in E. destruct H as [<-|H].
@@ -136,7 +142,10 @@ Proof. reflexivity. Qed.
 Theorem changed_history_cancels_an_early_return :
   forall now before after,
     still_free now (Some before) (Some after) = true -> before = after.
-Proof. intros now before after. destruct now; cbn; [discriminate|apply Nat.eqb_eq|apply Nat.eqb_eq]. Qed.
+Proof.
+  intros now before after H. destruct now; cbn in H; try discriminate;
+    now apply Nat.eqb_eq in H.
+Qed.
 
 (** The deadline saved at the first word survives a restart. A delayed
     tick at the last note is allowed, a partial song is not. *)

@@ -180,6 +180,30 @@ let network_read_effect = function
   | Replay_web_fetch (_ : Yojson.Safe.t) -> Keeper_tool_effect_vocabulary.(kind web_fetch)
 ;;
 
+(* A network request already records Unknown before it runs. Its answer
+   can add sources that were unknowable then, even on a cache hit or
+   after a Gate approval. Keep both on the record that receives the text. *)
+let finish_web_read ~config ~meta ~tool_name (result, sources) =
+  match sources with
+  | [] -> Keeper_tool_execution.of_tool_result result
+  | _ :: _ ->
+    let domains =
+      List.filter_map
+        (fun url ->
+           Tool_misc_web_fetch.source_host url
+           |> Option.map (fun host -> Outside_text_laws.Web_domain host))
+        sources
+    in
+    let place = Keeper_tool_entry.place ~config ~meta in
+    (match Keeper_session_record.enter place (Outside_text_laws.Unknown_writer :: domains) with
+     | Ok () -> Keeper_tool_execution.of_tool_result result
+     | Error detail ->
+       Keeper_tool_execution.session_record_unwritten
+         ~tool_name
+         ~effect_disposition:Tool_result.Proven_post_effect
+         (Keeper_tool_entry.withheld detail))
+;;
+
 let handle_web_search_with_outcome
       ~fits_ceiling
       ~config
@@ -202,9 +226,9 @@ let handle_web_search_with_outcome
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
-  let tool_name = "masc_web_search" in
+  let tool_name = Tool_schemas_misc.web_search_schema.name in
   let start_time = Tool_timing.start () in
-  Tool_misc_web_enrichment.handle
+  Tool_misc_web_enrichment.handle_with_sources
     ~base_path:config.Workspace_utils.base_path
     ~fits_ceiling
     ~host:
@@ -214,7 +238,7 @@ let handle_web_search_with_outcome
     ~tool_name
     ~start_time
     args
-  |> Keeper_tool_execution.of_tool_result
+  |> finish_web_read ~config ~meta ~tool_name
 ;;
 
 let handle_web_fetch_with_outcome
@@ -239,13 +263,14 @@ let handle_web_fetch_with_outcome
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
-  Tool_misc_web_fetch.handle
+  let tool_name = Tool_schemas_misc.web_fetch_schema.name in
+  Tool_misc_web_fetch.handle_with_sources
     ~base_path:config.Workspace_utils.base_path
     ~fits_ceiling
-    ~tool_name:"masc_web_fetch"
+    ~tool_name
     ~start_time:(Tool_timing.start ())
     args
-  |> Keeper_tool_execution.of_tool_result
+  |> finish_web_read ~config ~meta ~tool_name
 ;;
 
 let handle_context_status_with_outcome ~config ~(meta : keeper_meta) ~ctx_work ~args:_ =

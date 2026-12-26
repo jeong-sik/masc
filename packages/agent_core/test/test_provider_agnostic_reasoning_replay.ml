@@ -2503,12 +2503,12 @@ let test_clear_thinking_gate_is_capability_not_identity () =
      = Reasoning_replay_contract.No_replay)
 ;;
 
-let test_glm_clear_thinking_retains_active_tool_exchange () =
+let check_glm_clear_thinking_retains_active_tool_exchange ~has_off_switch model_id =
   let config =
     Provider_config.make
       ~kind:Provider_config.Glm
       ~provider_id:"glm-coding"
-      ~model_id:"glm-5.3-flash"
+      ~model_id
       ~base_url:"https://api.z.ai/api/coding/paas/v4"
       ~enable_thinking:true
       ~preserve_thinking:false
@@ -2571,8 +2571,10 @@ let test_glm_clear_thinking_retains_active_tool_exchange () =
   check_reasoning "undeclared retention keeps completed user turns as sent"
     ("OLD_REASONING" :: active) { config with preserve_thinking = None }
     messages;
-  check_reasoning "disabled thinking does not replay reasoning"
-    [] { config with enable_thinking = Some false } messages;
+  if has_off_switch
+  then
+    check_reasoning "disabled thinking does not replay reasoning"
+      [] { config with enable_thinking = Some false } messages;
   check_reasoning "plain assistant reasoning is not an active tool exchange"
     [] config
     [ message User [ Text "Current question" ]
@@ -2591,6 +2593,13 @@ let test_glm_clear_thinking_retains_active_tool_exchange () =
   Alcotest.(check (list string)) "tool results retain their call identities"
     [ "old-call"; "current-call" ]
     (List.map (fun item -> item |> member "tool_call_id" |> to_string) results)
+;;
+
+let test_glm_clear_thinking_retains_active_tool_exchange () =
+  check_glm_clear_thinking_retains_active_tool_exchange ~has_off_switch:true "glm-5.2";
+  (* GLM-5.3 and later always think: a request that turns it off is refused. *)
+  check_glm_clear_thinking_retains_active_tool_exchange ~has_off_switch:false
+    "glm-5.3-flash"
 ;;
 
 (* ── Agent Core contract S3.1: the rotation drop is a declared policy ── *)

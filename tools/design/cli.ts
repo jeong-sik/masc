@@ -1,6 +1,7 @@
 // The studio without masc, from the command line.
 //
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
+//   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
@@ -11,8 +12,10 @@
 // It ends with 1 when it could not do what was asked. A promise that a drawing
 // breaks is told, and is no failure.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
+import { tar } from './src/carry/tar.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -69,9 +72,9 @@ async function partsIn(folder: string): Promise<Part[]> {
   return Promise.all(files.map(async f => ({ name: basename(f, '.html'), html: await readFile(join(folder, f), 'utf8') })))
 }
 
-async function picturesIn(folder: string): Promise<Map<string, Asset>> {
-  const found = new Map<string, Asset>()
-  for (const f of await readdir(folder)) {
+async function pictures(): Promise<Map<string, Asset>> {
+  const folder = values.assets, found = new Map<string, Asset>()
+  if (folder) for (const f of await readdir(folder)) {
     const type = TYPES[extname(f).toLowerCase()]
     if (type) found.set(f, { name: f, type, data: await readFile(join(folder, f)) })
   }
@@ -98,7 +101,7 @@ const draftAt = async (sheet: string): Promise<Draft> =>
 async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>) => Promise<T>): Promise<T> {
   const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
   const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
-  const assets = values.assets ? await picturesIn(values.assets) : new Map<string, Asset>(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
+  const assets = await pictures(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
   const browser = await startBrowser(program)
   try {
     const hand = openHand(browser, fonts)
@@ -109,7 +112,7 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>) => Promi
   } finally { await browser.close() }
 }
 
-async function draw(sheet: string): Promise<void> {
+async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
   const started = performance.now(), draft = await draftAt(sheet), made = await drawing(make => make(draft))
   await mkdir(values.out, { recursive: true })
   const stem = join(values.out, basename(sheet, extname(sheet)))
@@ -122,6 +125,16 @@ async function draw(sheet: string): Promise<void> {
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline(seen, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
+  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
+}
+
+/** Writes a release: a folder, and the same as one file. */
+async function pack(release: Release): Promise<void> {
+  const { name, version } = release, { files, lost } = await carry(release, openFonts(values.fonts))
+  for (const { name: path, data } of files) { await mkdir(dirname(join(values.out, path)), { recursive: true }); await writeFile(join(values.out, path), data) }
+  await writeFile(join(values.out, `${name}-${version}.tar`), tar(files))
+  for (const { in: where, what, outcome, say: why } of lost) say(`${outcome} in ${where}: ${what}. ${why}`)
+  say(`${files.length} files in ${join(values.out, name)}, and as one in ${name}-${version}.tar`)
 }
 
 /** A draft after a change, and the keys of what was written in it. Without marks the page was typed anew. */
@@ -150,9 +163,14 @@ async function compare(sheet: string, change: string): Promise<void> {
 }
 
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
+  case 'carry': {
+    const [, name = '', version = ''] = /^(.*)@(.*)$/.exec(more ?? '') ?? []
+    await (NAME.test(name) && VERSION.test(version) ? draw(file, { name, version }) : stop('say what the release is called and which version it is, such as slow-bread@1.0.0'))
+    break
+  }
   case 'differ': await compare(file, more ?? '[]'); break
   case 'values':
     for (const [name, { light, dark }] of valued(await foundationAt(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)

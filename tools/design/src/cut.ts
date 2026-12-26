@@ -1,7 +1,8 @@
 // Cuts a font down to the letters a sheet can show, on this machine. What a
 // sheet says never leaves it: only the name of a family is asked for outside.
 import { readFile } from 'node:fs/promises'
-import { brotliCompressSync, constants } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliCompress, brotliCompressSync, constants } from 'node:zlib'
 import { subsetter } from './assets.ts'
 import { axesOf, openFont } from './sfnt.ts'
 
@@ -84,6 +85,7 @@ const OTHER = 63
 const AS_IT_IS = 3
 // The last two steps of packing save a tenth and take thirty times as long.
 const PACKED_WELL = 9
+const PACKING = { params: { [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_FONT, [constants.BROTLI_PARAM_QUALITY]: PACKED_WELL } }
 
 function base128(value: number): number[] {
   const bytes = [value & 0x7f]
@@ -92,7 +94,8 @@ function base128(value: number): number[] {
 }
 const fours = (n: number) => (n + 3) & ~3
 
-export function toWoff2(font: Buffer): Buffer {
+/** The tables of a font in one piece, and the file around them once they are packed. */
+function inWoff2(font: Buffer): { readonly content: Buffer; readonly file: (packed: Buffer) => Buffer } {
   const count = font.readUInt16BE(4)
   const tables = Array.from({ length: count }, (_, i) => {
     const at = 12 + i * 16, tag = font.toString('latin1', at, at + 4), from = font.readUInt32BE(at + 8)
@@ -105,13 +108,25 @@ export function toWoff2(font: Buffer): Buffer {
     const known = KNOWN.indexOf(tag), way = tag === 'glyf' || tag === 'loca' ? AS_IT_IS : 0
     return [((known < 0 ? OTHER : known) | (way << 6)), ...(known < 0 ? [...Buffer.from(tag, 'latin1')] : []), ...base128(data.length)]
   })
-  const packed = brotliCompressSync(Buffer.concat(tables.map(t => t.data)), { params: { [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_FONT, [constants.BROTLI_PARAM_QUALITY]: PACKED_WELL } })
-  const HEADER = 48, size = fours(HEADER + listed.length + packed.length), out = Buffer.alloc(size)
-  out.write('wOF2', 0, 'latin1')
-  font.copy(out, 4, 0, 4)
-  out.writeUInt32BE(size, 8); out.writeUInt16BE(count, 12)
-  out.writeUInt32BE(12 + 16 * count + tables.reduce((n, t) => n + fours(t.data.length), 0), 16)
-  out.writeUInt32BE(packed.length, 20); out.writeUInt16BE(1, 24)
-  out.set(listed, HEADER); packed.copy(out, HEADER + listed.length)
-  return out
+  return { content: Buffer.concat(tables.map(t => t.data)), file: packed => {
+    const HEADER = 48, size = fours(HEADER + listed.length + packed.length), out = Buffer.alloc(size)
+    out.write('wOF2', 0, 'latin1')
+    font.copy(out, 4, 0, 4)
+    out.writeUInt32BE(size, 8); out.writeUInt16BE(count, 12)
+    out.writeUInt32BE(12 + 16 * count + tables.reduce((n, t) => n + fours(t.data.length), 0), 16)
+    out.writeUInt32BE(packed.length, 20); out.writeUInt16BE(1, 24)
+    out.set(listed, HEADER); packed.copy(out, HEADER + listed.length)
+    return out
+  } }
+}
+
+export function toWoff2(font: Buffer): Buffer {
+  const { content, file } = inWoff2(font)
+  return file(brotliCompressSync(content, PACKING))
+}
+
+/** The same while this program does other things: a whole font with Hangul takes seconds. */
+export async function toWoff2Aside(font: Buffer): Promise<Buffer> {
+  const { content, file } = inWoff2(font)
+  return file(await promisify(brotliCompress)(content, PACKING))
 }

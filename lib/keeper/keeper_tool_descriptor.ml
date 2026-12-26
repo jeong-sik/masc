@@ -2329,16 +2329,13 @@ let internal_descriptors : t list =
          existed the only way back was shutting the keeper down. *)
       ~readonly:false
   (* ── masc_task_* cluster (7 entries) ─────────────────────────── *)
-  (* Zero keeper dispatches in the live window (tool_usage 2026-07..08):
-     keepers create and move tasks through the keeper_task_* surface, so the
-     masc_* twins stay on the transport surface only. Transport_alias names
-     the keeper tool that already covers the capability. *)
   ; masc_task_descriptor
        ~keeper_model_projection:(Transport_alias { projected_by = Keeper_tooling.Name.(to_string Task_create) })
        "add" "masc_add_task"
+  (* A series of individual creates cannot reject a whole list before the
+     first write. The batch operation has its own deferrable schema. *)
   ; masc_task_descriptor
-       ~keeper_model_projection:(Transport_alias { projected_by = Keeper_tooling.Name.(to_string Task_create) })
-       "batch_add" "masc_batch_add_tasks"
+       "batch_add" Tool_name.Task_name.(to_string Batch_add_tasks)
   ; masc_task_descriptor ~ordinary_execution_mode:Concurrent
        "task_history" "masc_task_history"
   ; masc_task_transport_descriptor ~ordinary_execution_mode:Concurrent

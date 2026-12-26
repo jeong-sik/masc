@@ -132,6 +132,13 @@ let create_with_descriptors_policy
      the tool is absent; a row is not an invocation, and
      [candidate_invocation_name] answers only for an active candidate. A deny
      entry that names nothing is refused where the profile loads. *)
+  (* A one-item batch can perform a single create. An existing profile
+     that forbids creation must not gain that ability through the loader. *)
+  let creation_denied =
+    List.exists
+      (Keeper_tool_deny.matches ~lane_addon:false ~name:Keeper_tooling.Name.(to_string Task_create))
+      tool_deny
+  in
   let denied descriptor =
     tool_deny <> []
     && List.exists
@@ -140,7 +147,9 @@ let create_with_descriptors_policy
              Option.is_some
                (Keeper_tool_descriptor.lane_addon_export
                   descriptor.Keeper_tool_descriptor.runtime_handler) in
-           List.exists (Keeper_tool_deny.matches ~lane_addon ~name) tool_deny)
+           List.exists (Keeper_tool_deny.matches ~lane_addon ~name) tool_deny
+           || (creation_denied && not lane_addon
+               && Tool_name.Task_name.(of_string name = Some Batch_add_tasks)))
          (Keeper_tool_descriptor.keeper_model_names descriptor)
   in
   let in_masc_tools descriptor =

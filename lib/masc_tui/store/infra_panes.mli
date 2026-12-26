@@ -19,6 +19,14 @@ type sandboxes = {
 val sandboxes :
   bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> sandboxes
 
+type repos = {
+  repositories : Rect.t;
+  changes : Rect.t;
+  change : Rect.t;  (** What the selected change did. *)
+}
+
+val repos : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> repos
+
 val code : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Pane_split.t
 
 val code_text : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Rect.t * Rect.t

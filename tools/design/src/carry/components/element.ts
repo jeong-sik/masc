@@ -74,12 +74,15 @@ export function elementFile(component: Component, components: Components, design
   const { name, css, tree, holes, slots, needs } = component, markup = markupOf(component, pictures), named = [...slots].filter(Boolean)
   const nodes = [...nodesOf(tree)], filled = nodes.flatMap(n => (isElement(n) ? n.attrs.filter(a => hasHole(a.value)) : [])), anyPicture = filled.some(a => ANY_PICTURE.test(a.value))
   const inner = new Set(nodes.flatMap(n => (slotOf(n) !== undefined && 'parentNode' in n && n.parentNode && partAt(components, n.parentNode)?.name) || []))
-  const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name)
+  const takers = [...components.values()].filter(c => c.element && c.slots.size).map(c => c.name), hasPictures = markup.includes('${pictures}') || anyPicture
   return `// ${onOneLine(`${elementOf(component)} is a part of ${design}.`)}${named.length ? `
 // ${onOneLine(`What stands inside it goes where the part has a place for it: ${named.map(s => `slot="${s}"`).join(', ')}${slots.has('') ? ', and the rest without a word' : ''}.`)}` : ''}
-// A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}
-{${markup.includes('${pictures}') || anyPicture ? `
-  const pictures = new URL('../pictures/', document.currentScript?.src || document.baseURI).href.replace(/['()&]/g, c => \`%\${c.charCodeAt(0).toString(16)}\`)` : ''}${anyPicture ? `
+// A page loads components/${name}.js with "defer"${css ? ` and links components/${name}.css` : ''}.${needs.size ? ` It needs ${[...needs].join(', ')} as well.` : ''}${hasPictures ? `
+// Its pictures are in ../pictures/ from here. Where another module imports it, they are looked for from the page.` : ''}
+{${hasPictures ? `
+  // A module is not told which script it is.
+  const script = document.currentScript ?? document.querySelector('script[src$="/${name}.js"]')
+  const pictures = new URL('../pictures/', script?.src || document.baseURI).href.replace(/['()&]/g, c => \`%\${c.charCodeAt(0).toString(16)}\`)` : ''}${anyPicture ? `
   const files = new Map(${JSON.stringify([...pictures])})` : ''}
   const template = document.createElement('template')
   template.innerHTML = \`${markup}\`

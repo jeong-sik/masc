@@ -134,3 +134,12 @@ test('a picture is found by the name that a component is given', () => {
   const { react } = made({ 'loaf-pic': '<img src="asset:{file=loaf.svg}" alt="">' }, { pictures: new Map([['loaf.svg', 'loaf.svg'], ['a/crust', 'a-crust.png']]) })
   assert.deepEqual([{}, { file: 'a/crust' }].map(props => run(react, 'LoafPic', props).props['src']), ['file:///release/pictures/loaf.svg', 'file:///release/pictures/a-crust.png'])
 })
+
+test('an element finds its pictures beside its own file, where that is a module too', () => {
+  const code = made({ 'loaf-pic': '<img src="asset:loaf.svg" alt="">' }, { pictures: new Map([['loaf.svg', 'loaf.svg']]) }).elements.get('loaf-pic')!, script = { src: 'https://a.site/design/components/loaf-pic.js' }
+  for (const currentScript of [script, null]) {
+    const page: { innerHTML?: string } = {}, querySelector = (selector: string) => (script.src.endsWith(/\$="([^"]+)"/.exec(selector)?.[1] ?? '?') ? script : null)
+    new Function('document', 'customElements', 'HTMLElement', code)({ createElement: () => page, currentScript, querySelector, baseURI: 'https://a.site/menu/today.html' }, { define: () => undefined }, class {})
+    assert.match(page.innerHTML!, /src="https:\/\/a\.site\/design\/pictures\/loaf\.svg"/)
+  }
+})

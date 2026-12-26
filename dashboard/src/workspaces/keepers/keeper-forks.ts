@@ -5,11 +5,11 @@ import {
   extractObserverTopics, observerSseInstanceId, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
 } from '../../core/observer'
 import { html } from '../../lib/html'
-import { isRecord } from '../../lib/type-guards'
 import { canAdminOperatorKeeper } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { readKeeperForks, type ForkSnapshot, type ForkView } from './keeper-forks-api'
 import { elapsed, ForkDetail, ForkTimeline, showAt } from './keeper-fork-timeline'
+import { keeperEvent } from './keeper-observer-events'
 import type { KeeperOwnership } from './types'
 import './keeper-forks.css'
 
@@ -81,9 +81,7 @@ function useChanges(keeper: string, refresh: () => Promise<unknown>) {
       if (topics.includes('keeper_roster_changed')) { request(); return }
       if (!topics.some(t => t === 'keeper_forks_changed' || t === 'keeper_turn_changed'
           || t === 'keeper_turn_succeeded' || t === 'keeper_row_changed')) return
-      const data = isRecord(frame.data) ? frame.data : null
-      const payload = isRecord(data?.params) ? data.params : data
-      if (payload?.name === keeper) request()
+      if (keeperEvent(frame.data)?.keeper === keeper) request()
     })
     const reconnect = subscribeObserverReconnect(request)
     const resync = subscribeObserverResync(request)

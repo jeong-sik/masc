@@ -25,11 +25,6 @@ val path : base_path:string -> string
     file is an explicit error; callers must not silently coerce it. *)
 val read : base_path:string -> (t, string) result
 
-(** Dashboard projection. Invalid state exposes the read error and an explicit
-    manual effective mode, so the Gate can defer to a human without hiding the
-    configuration failure. *)
-val status_json : base_path:string -> Yojson.Safe.t
-
 val set :
   Workspace.config -> actor:string -> t -> (change, string) result
 
@@ -45,7 +40,6 @@ val set :
 
 val default_external : t
 val read_external : base_path:string -> (t, string) result
-val status_json_external : base_path:string -> Yojson.Safe.t
 
 val set_external :
   Workspace.config -> actor:string -> t -> (change, string) result

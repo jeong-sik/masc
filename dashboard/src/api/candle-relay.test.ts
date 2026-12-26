@@ -135,10 +135,10 @@ describe('Candle Relay GraphQL readers (Query.candleLedger + Query.goalCandle)',
     })
     expect(tabRes.ok).toBe(true)
     if (tabRes.ok) {
-      expect(tabRes.value.supply.issuedMilliRaw).toBe(bigIssued)
-      expect(tabRes.value.supply.circulatingMilliRaw).toBe(bigDecayed)
-      expect(tabRes.value.balances[0]?.balanceMilliRaw).toBe(bigBalance)
-      expect(tabRes.value.balances[0]?.decayedMilliRaw).toBe(bigDecayed)
+      expect(tabRes.value.supply.issuedMilli).toBe(bigIssued)
+      expect(tabRes.value.supply.circulatingMilli).toBe(bigDecayed)
+      expect(tabRes.value.balances[0]?.balanceMilli).toBe(bigBalance)
+      expect(tabRes.value.balances[0]?.decayedMilli).toBe(bigDecayed)
     }
 
     const pulseRes = mapRelayPulseCandleDigest({

@@ -58,14 +58,7 @@ describe('mapVerificationReview', () => {
     }
   })
 
-  it('preserves future enum members as unrecognized and handles absent/empty reviews', () => {
-    expect(mapVerificationReview(null)).toEqual({ kind: 'absent' })
-    expect(mapVerificationReview(undefined)).toEqual({ kind: 'absent' })
-    expect(mapVerificationReview({
-      state: '   ' as unknown as RelayTaskVerificationReview['state'],
-      detail: '',
-      actor: '',
-    })).toEqual({ kind: 'absent' })
+  it('preserves future enum members as unrecognized', () => {
     expect(mapVerificationReview({
       state: 'FUTURE_STATE' as RelayTaskVerificationReview['state'],
       detail: 'new backend state',
@@ -92,9 +85,7 @@ describe('mapTaskVerificationsResponse', () => {
       },
     }, 'task-1')
 
-    expect(res.ok).toBe(true)
-    if (!res.ok) return
-    expect(res.value.coverage).toEqual({
+    expect(res.coverage).toEqual({
       backlogError: null,
       backlogRecovery: 'retry',
       unreadableTotal: 3,
@@ -102,9 +93,9 @@ describe('mapTaskVerificationsResponse', () => {
       total: 12,
       truncated: true,
     })
-    expect(res.value.malformedRows).toBe(2)
-    expect(res.value.rows).toHaveLength(1)
-    expect(res.value.rows[0]).toEqual({
+    expect(res.malformedRows).toBe(2)
+    expect(res.rows).toHaveLength(1)
+    expect(res.rows[0]).toEqual({
       requestId: 'vr-1',
       taskId: 'task-1',
       taskTitle: 'Standalone fix',
@@ -139,47 +130,16 @@ describe('mapTaskVerificationsResponse', () => {
       },
     }, 'task-1')
 
-    expect(res.ok).toBe(true)
-    if (!res.ok) return
-    expect(res.value.rows[0]?.requiredArtifacts).toEqual({
+    expect(res.rows[0]?.requiredArtifacts).toEqual({
       kind: 'unavailable',
       reason: 'artifact index unreadable',
     })
-    expect(res.value.rows[0]?.submittedEvidence).toEqual({ kind: 'reported', lines: [] })
-    expect(res.value.rows[0]?.evidenceProjectionError).toBeNull()
+    expect(res.rows[0]?.submittedEvidence).toEqual({ kind: 'reported', lines: [] })
+    expect(res.rows[0]?.evidenceProjectionError).toBeNull()
   })
 
-  it('falls back to aggregate evidenceProjectionError when per-field errors are omitted', () => {
-    const row = makeRow({
-      requiredArtifacts: [],
-      submittedEvidence: ['artifact:report.txt'],
-      evidenceProjectionError: 'legacy projection error',
-    })
-    const legacyRow = { ...row } as Record<string, unknown>
-    delete legacyRow.requiredArtifactsError
-    delete legacyRow.submittedEvidenceError
-
-    const res = mapTaskVerificationsResponse({
-      verificationRequests: {
-        total: 1,
-        truncated: false,
-        backlogError: null,
-        backlogRecovery: null,
-        awaitingUnresolvedTotal: null,
-        unreadableTotal: 0,
-        requests: [legacyRow as unknown as RelayTaskVerificationRow],
-      },
-    }, 'task-1')
-
-    expect(res.ok).toBe(true)
-    if (!res.ok) return
-    expect(res.value.rows[0]?.requiredArtifacts).toEqual({ kind: 'unavailable', reason: null })
-    expect(res.value.rows[0]?.submittedEvidence).toEqual({ kind: 'reported', lines: ['artifact:report.txt'] })
-    expect(res.value.rows[0]?.evidenceProjectionError).toBe('legacy projection error')
-  })
-
-  it('normalizes negative/non-integer counts to null and rejects missing verificationRequests', () => {
-    const negRes = mapTaskVerificationsResponse({
+  it('normalizes negative/non-integer counts to null', () => {
+    const { coverage } = mapTaskVerificationsResponse({
       verificationRequests: {
         total: -1,
         truncated: false,
@@ -190,19 +150,7 @@ describe('mapTaskVerificationsResponse', () => {
         requests: [],
       },
     }, 'task-1')
-    expect(negRes.ok).toBe(true)
-    if (negRes.ok) {
-      expect(negRes.value.coverage.total).toBeNull()
-      expect(negRes.value.coverage.unresolvedTotal).toBeNull()
-      expect(negRes.value.coverage.unreadableTotal).toBeNull()
-    }
-
-    const missingRes = mapTaskVerificationsResponse(null, 'task-1')
-    expect(missingRes.ok).toBe(false)
-    if (!missingRes.ok) {
-      expect(missingRes.error.kind).toBe('decode')
-      expect(missingRes.error.message).toBe('응답에 검증 이력이 없습니다')
-    }
+    expect(coverage).toMatchObject({ total: null, unresolvedTotal: null, unreadableTotal: null })
   })
 })
 

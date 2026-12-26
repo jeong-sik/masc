@@ -173,46 +173,6 @@ let read_external ~base_path =
   read_lane ~file:(external_path ~base_path) ~absent:default_external
 ;;
 
-let status_json_lane ~file read_result =
-  match read_result with
-  | Ok Auto_judge ->
-    (match Hitl_summary_worker.snapshot_topology_readiness () with
-     | Ok () ->
-       `Assoc
-         [ "mode", `String (to_string Auto_judge)
-         ; "configured", `Bool (Sys.file_exists file)
-         ; "state", `String "ready"
-         ]
-     | Error detail ->
-       `Assoc
-         [ "mode", `String (to_string Auto_judge)
-         ; "configured", `Bool (Sys.file_exists file)
-         ; "state", `String "unavailable"
-         ; "read_error", `String detail
-         ])
-  | Ok ((Manual | Always_allow) as mode) ->
-    `Assoc
-      [ "mode", `String (to_string mode)
-      ; "configured", `Bool (Sys.file_exists file)
-      ; "state", `String "ready"
-      ]
-  | Error detail ->
-    `Assoc
-      [ "mode", `String (to_string Manual)
-      ; "configured", `Bool true
-      ; "state", `String "invalid"
-      ; "read_error", `String detail
-      ]
-;;
-
-let status_json ~base_path =
-  status_json_lane ~file:(path ~base_path) (read ~base_path)
-;;
-
-let status_json_external ~base_path =
-  status_json_lane ~file:(external_path ~base_path) (read_external ~base_path)
-;;
-
 type lane =
   { read_mode : base_path:string -> (t, string) result
   ; file : base_path:string -> string

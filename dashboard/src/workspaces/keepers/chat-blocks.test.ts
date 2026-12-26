@@ -1016,7 +1016,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
 
   it('parses real OCaml Observer SSE envelopes (observation.preview + owner_key + turn_complete) strictly scoped to active Keeper', () => {
     const previewSig = parseKeeperLiveObserverEvent(
-      'message',
       {
         type: 'keeper_turn_preview_changed',
         name: 'code-reviewer-sister',
@@ -1046,7 +1045,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     // Outer envelope missing `observation.preview` must NOT synthesize a blank ghost preview
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_turn_preview_changed',
         { type: 'keeper_turn_preview_changed', name: 'code-reviewer-sister', ts_unix: 1_700_000_501 },
         'code-reviewer-sister',
       ),
@@ -1054,13 +1052,12 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
 
     // Unscoped keeper events (missing keeper_name/name) must NOT bleed into an active keeper
     expect(
-      parseKeeperLiveObserverEvent('keeper_chat_appended', { type: 'keeper_chat_appended' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent({ type: 'keeper_chat_appended' }, 'code-reviewer-sister'),
     ).toBeNull()
 
     // An agent-core iteration can finish before the Keeper's work settles.
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_turn_complete',
         { type: 'keeper_turn_complete', name: 'code-reviewer-sister' },
         'code-reviewer-sister',
       ),
@@ -1069,15 +1066,15 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const receipt = {
       type: 'keeper_turn_succeeded', name: 'code-reviewer-sister', elapsed_ms: 75_123, ts_unix: 1_700_000_502,
     }
-    expect(parseKeeperLiveObserverEvent('message', receipt, 'code-reviewer-sister')).toEqual({
+    expect(parseKeeperLiveObserverEvent(receipt, 'code-reviewer-sister')).toEqual({
       kind: 'turn_succeeded', elapsedMs: 75_123, atUnix: 1_700_000_502,
     })
-    expect(parseKeeperLiveObserverEvent('message', receipt, 'another-keeper')).toBeNull()
-    expect(parseKeeperLiveObserverEvent('message', { ...receipt, elapsed_ms: -1 }, 'code-reviewer-sister')).toBeNull()
+    expect(parseKeeperLiveObserverEvent(receipt, 'another-keeper')).toBeNull()
+    expect(parseKeeperLiveObserverEvent({ ...receipt, elapsed_ms: -1 }, 'code-reviewer-sister')).toBeNull()
 
     const otherKeeperSig = parseKeeperLiveObserverEvent(
-      'keeper_turn_preview_changed',
       {
+        type: 'keeper_turn_preview_changed',
         name: 'unrelated-keeper',
         observation: {
           owner_key: 'b'.repeat(64),
@@ -1089,9 +1086,9 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     expect(otherKeeperSig).toBeNull()
 
     const pulseSig = parseKeeperLiveObserverEvent(
-      'keeper_tool_call',
       {
-        keeper_name: 'code-reviewer-sister',
+        type: 'keeper_tool_call',
+        name: 'code-reviewer-sister',
         tool_name: 'Read',
         execution_mode: 'concurrent',
         batch_size: 4,
@@ -1100,40 +1097,38 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       'code-reviewer-sister',
     )
     expect(pulseSig).toBeNull()
-    expect(parseKeeperLiveObserverEvent('message',
+    expect(parseKeeperLiveObserverEvent(
       { type: 'keeper_turn_changed', name: 'code-reviewer-sister' }, 'code-reviewer-sister'))
       .toEqual({ kind: 'turn_changed' })
 
     expect(
-      parseKeeperLiveObserverEvent('keeper_chat_appended', { keeper_name: 'code-reviewer-sister' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent({ type: 'keeper_chat_appended', name: 'code-reviewer-sister' }, 'code-reviewer-sister'),
     ).toEqual({ kind: 'chat_appended' })
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_chat_appended',
-        { keeper_name: 'code-reviewer-sister', connector: 'discord', server_name: '연구실', channel_name: 'general' },
+        { type: 'keeper_chat_appended', name: 'code-reviewer-sister', connector: 'discord', server_name: '연구실', channel_name: 'general' },
         'code-reviewer-sister',
       ),
     ).toEqual({ kind: 'chat_appended' })
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_chat_appended',
-        { keeper_name: 'code-reviewer-sister', server_name: 123 },
+        { type: 'keeper_chat_appended', name: 'code-reviewer-sister', server_name: 123 },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_chat_appended',
-        { keeper_name: 'code-reviewer-sister', channel_name: { bad: true } },
+        { type: 'keeper_chat_appended', name: 'code-reviewer-sister', channel_name: { bad: true } },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
-      parseKeeperLiveObserverEvent('keeper_waiting_inventory_changed', { queue_kind: 'event_queue' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent({ type: 'keeper_waiting_inventory_changed', queue_kind: 'event_queue' }, 'code-reviewer-sister'),
     ).toBeNull()
     expect(
-      parseKeeperLiveObserverEvent('keeper_waiting_inventory_changed',
-        { keeper_name: 'code-reviewer-sister', queue_kind: 'chat_operation' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent(
+        { type: 'keeper_waiting_inventory_changed', keeper_name: 'code-reviewer-sister', queue_kind: 'chat_operation' },
+        'code-reviewer-sister'),
     ).toEqual({ kind: 'waiting_changed', queueChanged: true })
   })
 
@@ -1141,7 +1136,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const agUiEvent = { type: 'TEXT_MESSAGE_CONTENT', delta: 'hello' }
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         {
           type: 'keeper_chat_operation_event',
           name: 'code-reviewer-sister',
@@ -1160,17 +1154,14 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       agUiEvent,
     })
 
-    // A frame without `seq` and `frame_index` has no position; JSON-RPC `params` envelope is supported
+    // A frame without `seq` and `frame_index` has no position
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         {
-          params: {
-            type: 'keeper_chat_operation_event',
-            name: 'code-reviewer-sister',
-            operation_id: 'op-tui-2',
-            ag_ui_event: runFinished(),
-          },
+          type: 'keeper_chat_operation_event',
+          name: 'code-reviewer-sister',
+          operation_id: 'op-tui-2',
+          ag_ui_event: runFinished(),
         },
         'code-reviewer-sister',
       ),
@@ -1186,7 +1177,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     for (const fields of [{ seq: 1 }, { frame_index: 0 }, { seq: 1, frame_index: -1 }, { seq: 1, frame_index: '0' }]) {
       expect(
         parseKeeperLiveObserverEvent(
-          'message',
           { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', ...fields, ag_ui_event: agUiEvent },
           'code-reviewer-sister',
         ),
@@ -1194,49 +1184,42 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     }
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'other-keeper', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: '   ', seq: 1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: {} },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: 'bad' },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: -1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1.5, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: '2', frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),

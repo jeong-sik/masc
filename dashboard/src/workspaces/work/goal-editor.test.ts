@@ -85,15 +85,34 @@ describe('Goal editor', () => {
     })
   })
 
-  it('clears a deadline without resending a suspended Goal’s condition or changing its phase', async () => {
-    const editor = openEditor({ kind: 'edit', goal })
+  it.each([
+    goal.measure,
+    { ...goal.measure, unit: ' ms ' },
+    { kind: 'count', noun: ' requests ', total: 12 },
+    { kind: 'done_when', condition: ' Published ' },
+  ] as const)('clears only the deadline and keeps the suspended Goal’s measure %j', async measure => {
+    const editor = openEditor({ kind: 'edit', goal: { ...goal, measure } })
     editor.submit()
     expect(readWorkspacePrecondition).not.toHaveBeenCalled()
+    expect(callMcpToolViaCore).not.toHaveBeenCalled()
     editor.input(/마감일/, '')
     editor.submit()
     await waitFor(() => expect(editor.saved).toHaveBeenCalledWith(goal.id, goal.title))
     expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
       id: goal.id, expected_workspace: paths, expected_goal: expected, due_date: null,
+    })
+  })
+
+  it.each([
+    ['목표 수치', '2', { ...goal.measure, unit: ' ms ', target: 2 }],
+    ['단위', ' seconds ', { ...goal.measure, unit: 'seconds' }],
+  ] as const)('normalizes only the edited quantity field (%s)', async (field, value, measure) => {
+    const editor = openEditor({ kind: 'edit', goal: { ...goal, measure: { ...goal.measure, unit: ' ms ' } } })
+    editor.input(field, value)
+    editor.submit()
+    await waitFor(() => expect(editor.saved).toHaveBeenCalledTimes(1))
+    expect(callMcpToolViaCore).toHaveBeenCalledWith('masc_goal_upsert', {
+      id: goal.id, expected_workspace: paths, expected_goal: expected, measure,
     })
   })
 

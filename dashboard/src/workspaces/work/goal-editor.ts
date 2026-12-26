@@ -6,7 +6,7 @@ import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { useOneWrite } from '../../lib/use-request'
 import {
-  callMcpToolViaCore, readWorkspacePrecondition, toExpectedWorkspaceBody, validateGoalInput,
+  callMcpToolViaCore, readWorkspacePrecondition, toExpectedWorkspaceBody, validateGoalInput, type GoalMeasure,
 } from './types'
 import {
   compareEdits, expectedGoal, initialDraft, sameMeasure,
@@ -20,6 +20,19 @@ interface Props {
   onClose: () => void
   onSaved: (id: string, title: string) => void
   onRefresh: () => void
+}
+
+// Validation trims labels. The store compares their exact text when deciding
+// whether a saved proof still applies, so keep labels the editor did not change.
+function editedMeasure(previous: GoalMeasure, draft: Draft, valid: GoalMeasure): GoalMeasure {
+  switch (valid.kind) {
+    case 'done_when':
+      return previous.kind === 'done_when' && draft.condition === previous.condition ? previous : valid
+    case 'count':
+      return previous.kind === 'count' && draft.noun === previous.noun ? { ...valid, noun: previous.noun } : valid
+    case 'quantity':
+      return previous.kind === 'quantity' && draft.unit === previous.unit ? { ...valid, unit: previous.unit } : valid
+  }
 }
 
 export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh }: Props) {
@@ -40,11 +53,12 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
       patch({ [key]: event.currentTarget.value }),
   })
   const valid = validateGoalInput({ ...draft, priority: Number(draft.priority) })
+  const measure = valid.ok && goal ? editedMeasure(goal.measure, draft, valid.value.measure) : null
   const changes = valid.ok && goal ? {
     ...(draft.title !== goal.title && valid.value.title !== goal.title ? { title: valid.value.title } : {}),
     ...(draft.procedure !== goal.procedure && valid.value.procedure !== goal.procedure
       ? { procedure: valid.value.procedure } : {}),
-    ...(!sameMeasure(valid.value.measure, goal.measure) ? { measure: valid.value.measure } : {}),
+    ...(measure && !sameMeasure(measure, goal.measure) ? { measure } : {}),
     ...(valid.value.priority !== goal.priority ? { priority: valid.value.priority } : {}),
     ...(draft.dueDate !== (goal.dueDate ?? '') ? { due_date: draft.dueDate || null } : {}),
   } : {}

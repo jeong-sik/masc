@@ -474,7 +474,7 @@ let schedule_targets config ~reader =
   let open Result.Syntax in
   let* state =
     Schedule_store.read_state_result config
-    |> Result.map_error (fun (_ : Schedule_store.read_error) -> ())
+    |> Result.map_error Schedule_store.read_error_to_string
   in
   let* readable =
     List.filter
@@ -489,7 +489,6 @@ let schedule_targets config ~reader =
         | Error _ -> false)
       state.schedules
     |> Tool_schedule.readable_schedules ~config ~caller:reader
-    |> Result.map_error (fun (_ : Tool_schedule.refusal) -> ())
   in
   Ok
     (List.map

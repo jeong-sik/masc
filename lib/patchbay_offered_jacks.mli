@@ -154,10 +154,11 @@ val addon_port_views :
 val patchbay_schedules :
   Workspace_utils.config ->
   reader:Keeper_access.caller ->
-  (string list, Schedule_store.read_error) result
+  (string list, string) result
 (** The ids of the schedules a cable may start from, sorted: [reader] may read
     the schedule, it has not ended, and each time it is due it sends a tick to
-    [out.tick] ([Keeper_wake_to_patchbay]). *)
+    [out.tick] ([Keeper_wake_to_patchbay]). [Error] when the ledger cannot be
+    read, or nobody's access can be judged. *)
 
 (** A store {!load} reads modules from and could not read, so [modules] lacks
     what the store holds. *)

@@ -256,8 +256,8 @@ let schedule_readable_by ~config ~caller request =
 ;;
 
 (* The schedules [caller] may read. A Keeper's own turn asks also while nobody's
-   access can be judged. That is an error: the list without the rows would say
-   that there are none. *)
+   access can be judged. That is an error, the sentence that says why: the list
+   without the rows would say that there are none. *)
 let rec readable_schedules ~config ~caller = function
   | [] -> Ok []
   | (request : Schedule_domain.schedule_request) :: rest ->
@@ -265,7 +265,7 @@ let rec readable_schedules ~config ~caller = function
       match authorize_schedule_read ~config ~caller request with
       | Ok () -> Ok true
       | Error (Refusal (_ : string) | Policy_refusal (_ : string) | Typed_refusal _) -> Ok false
-      | Error (Authorization_unread (_ : string) as unread) -> Error unread
+      | Error (Authorization_unread message) -> Error message
     in
     let* rest = readable_schedules ~config ~caller rest in
     Ok (if readable then request :: rest else rest)
@@ -1027,7 +1027,7 @@ let id_begins_others_refusal ~config ~caller state ~schedule_id =
          { state with Schedule_store.schedules }
          ~prefix:schedule_id)
   with
-  | Error unread -> Some unread
+  | Error message -> Some (Authorization_unread message)
   | Ok Schedule_store.Begins_no_schedule -> None
   | Ok (Schedule_store.Begins_one_schedule request) ->
     Some
@@ -1874,7 +1874,8 @@ let handle_list ~keeper_caller ~tool_name ~start_time ctx args =
            state.Schedule_store.schedules
        in
        (match readable_schedules ~config:ctx.config ~caller:keeper_caller selected with
-        | Error unread -> refusal_result ~tool_name ~start_time unread
+        | Error message ->
+          refusal_result ~tool_name ~start_time (Authorization_unread message)
         | Ok readable ->
           let remaining =
             List.sort

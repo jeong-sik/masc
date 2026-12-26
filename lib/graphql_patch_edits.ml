@@ -190,7 +190,8 @@ let save_patch ~(config : Workspace_utils.config)
       in
       Save_patch_ok view
 
-(* Catalog entries populate the dock's selectable suggestions. *)
+(* Catalog entries populate the dock's selectable suggestions. Goals and
+   schedules are read only for the card that asks for one ({!dock_patch}). *)
 let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
     Patchbay_dock.catalog =
   let rings = Offered_jacks.rings_outside_patch ~installed in
@@ -225,10 +226,7 @@ let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
           | Ok (_ : Keeper_group_config.t) -> Some group_id
           | Error (_ : Keeper_group_config.read_error) -> None)
         group_scan.groups;
-    goals =
-      (match Goal_store.list_goals_result config () with
-       | Ok goals -> List.map (fun (goal : Goal_store.goal) -> goal.id) goals
-       | Error _ -> []);
+    goals = [];
     sub_boards = [];
     schedules = [];
     tools =
@@ -374,16 +372,27 @@ let dock_patch ~(config : Workspace_utils.config)
       let open Result.Syntax in
       let+ catalog =
         let open Patchbay_drop_board in
+        let unread what detail =
+          Log.Misc.warn "graphql patchbayDock: %s" detail;
+          Gql_field_error.Failed (what ^ " could not be read")
+        in
         match drop.subject with
-        | Drag_module_template Tpl_schedule -> (
-            match Offered_jacks.patchbay_schedules config ~reader:reader.keeper_caller with
-            | Ok schedules -> Ok { ground.dock_catalog with schedules }
-            | Error error ->
-                Log.Misc.warn "graphql patchbayDock: %s"
-                  (Schedule_store.read_error_to_string error);
-                Error (Gql_field_error.Failed "schedule store ledger could not be read"))
+        | Drag_module_template Tpl_schedule ->
+            let+ schedules =
+              Offered_jacks.patchbay_schedules config ~reader:reader.keeper_caller
+              |> Result.map_error (unread "the schedules")
+            in
+            { ground.dock_catalog with schedules }
+        | Drag_module_template Tpl_goal ->
+            let+ goals =
+              Goal_store.list_goals_result config ()
+              |> Result.map_error (fun error ->
+                unread "the Goals" (Goal_store.unavailable_to_string error))
+            in
+            { ground.dock_catalog with
+              goals = List.map (fun (goal : Goal_store.goal) -> goal.id) goals }
         | Drag_module_template
-            (Tpl_keeper | Tpl_group | Tpl_goal | Tpl_fusion | Tpl_board
+            (Tpl_keeper | Tpl_group | Tpl_fusion | Tpl_board
             | Tpl_addon | Tpl_tool | Tpl_utility_gate | Tpl_utility_switch)
         | Drag_module_bound _ | Drag_cable_from_jack _ | Drag_cable_from_card _ ->
             Ok ground.dock_catalog

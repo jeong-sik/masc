@@ -173,7 +173,7 @@ it('gives each reason of a refused change once, and saves it without the model t
   expect(notes()).toEqual([])
   expect(server.sent[1]?.changes).toMatchObject([{ change: 'set_job', steps: [{ model: 'terra' }, { model: 'sol' }] }])
   // Taken back, it is told as the one that was added.
-  expect(modelsLine.undo.value?.edit.deed).toEqual(addSteps({ kind: 'job', name: 'librarian_memory' }, [draftOf(first, sol)]).deed)
+  expect(modelsLine.told.value?.edit.deed).toEqual(addSteps({ kind: 'job', name: 'librarian_memory' }, [draftOf(first, sol)]).deed)
 })
 
 it('takes back an order that was made without the refused model as making it, not as adding to it', () => {
@@ -457,6 +457,24 @@ it('keeps the way back in the head of the screen once the line about the save is
   server.saves(at('r5'))
   await press(button)
   expect([server.sent.at(-1)?.changes, back()]).toEqual([['back again'], null])
+})
+
+it('goes further back with the same button, which keeps the focus, and again with Shift+U', async () => {
+  open()
+  for (const [revision, cap, undo] of [['r2', 20_000, 'to 400k'], ['r3', 30_000, 'to 20k']] as const) {
+    server.saves(at(revision, { contextCap: cap }), [undo])
+    await act(() => modelsLine.save(setContextCap(cap)))
+  }
+  const back = within(screen.getByTestId('models-undo')).getByRole('button', { name: /^되돌리기/ })
+  back.focus()
+  server.saves(at('r4', { contextCap: 20_000 }), ['to 30k'])
+  await press(back)
+  server.saves(at('r5'), ['again to 20k'])
+  await press(back)
+  expect([server.sent.slice(2).map(({ changes }) => changes), document.activeElement]).toEqual([[['to 20k'], ['to 400k']], back])
+  server.saves(at('r6', { contextCap: 20_000 }), ['to 400k'])
+  await act(async () => { fireEvent.keyDown(document.body, { key: 'ㅕ', code: 'KeyU', shiftKey: true }) })
+  expect(server.sent.at(-1)?.changes).toEqual(['again to 20k'])
 })
 
 it('takes a save back over what somebody else has changed only with the button that says so', async () => {

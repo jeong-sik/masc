@@ -1,7 +1,7 @@
 /* The Models screen: where a step is chosen, and what is said about a change. */
 
 /* While a change is out nothing else can be changed. Most are over before that could be seen, so it shows late. */
-:is(.mdl, .mdl-dialog) button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; transition: opacity 0s 0.3s; }
+:is(.mdl, .mdl-dialog, .mdl-undo) button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; transition: opacity 0s 0.3s; }
 /* Both words of the button lie in one place, so that it keeps its size while it says the other one. */
 .btn-primary.mdl-save { display: inline-grid; place-items: center; }
 .mdl-save > span { grid-area: 1 / 1; }
@@ -173,7 +173,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   pointer-events: none;
 }
 .mdl-foot-lines { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); inline-size: min(560px, 100%); }
-.mdl-foot-lines > form { inline-size: 100%; }
+.mdl-foot-lines > :is(form, [role="status"]) { inline-size: 100%; }
 .mdl-foot .mdl-note {
   border-color: var(--line-2);
   border-radius: var(--radius-lg);
@@ -194,9 +194,11 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   line-height: 1.45;
   pointer-events: auto;
 }
+/* What it says changes with every step back. The buttons keep their place at the end all the same. */
+.mdl-undo > div { flex: 1; }
 .mdl-undo .btn-ghost { flex: none; }
 /* Most saves are over before anybody could read this. It waits by a delay and not by a duration, which the dashboard takes away from whoever wants less motion. */
-.mdl-undo--late { padding-inline: var(--sp-4); animation: mdl-late 1ms 0.3s backwards; }
+.mdl-undo--late { inline-size: fit-content; margin-inline: auto; padding-inline: var(--sp-4); animation: mdl-late 1ms 0.3s backwards; }
 @keyframes mdl-late { from, to { visibility: hidden; } }
 
 /* ── Replacing a model ── */
@@ -220,6 +222,8 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   .mdl-replace { grid-template-columns: minmax(0, 1fr); }
   .mdl-replace > .mdl-then { justify-self: center; padding: 0; transform: none; }
   .mdl-dialog .mdl-options { max-block-size: 180px; }
+  .mdl-undo { flex-wrap: wrap; justify-content: flex-end; }
+  .mdl-undo > div { flex: 1 0 100%; }
 }
 
 :where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-option, .mdl-toggle, .mdl-picked-name, .mdl-value-drop) { min-block-size: var(--mobile-touch-target-min); }

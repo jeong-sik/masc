@@ -37,7 +37,7 @@ import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { shellToasts, viewportWidth } from '../../shell/shell-state'
+import { lastInboxRequest, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, type SignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -371,6 +371,7 @@ describe('workspaces/work', () => {
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
+    lastInboxRequest.value = null
     // The Goals tab reads the Relay store, so no test starts on another's.
     resetRelayEnvironmentForTest()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
@@ -1980,6 +1981,7 @@ describe('workspaces/work', () => {
       message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
     },
   ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, terminal, noReload }) => {
+    const clock = stillClock()
     let submitted = false
     let askReads = 0
     const ask = {
@@ -2024,6 +2026,7 @@ describe('workspaces/work', () => {
     const submit = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('답변 제출 (Submit Answer)'))!
     const beforeSubmit = askReads
+    clock.pass(500)
     submit.click()
     await flushUi()
 
@@ -2972,6 +2975,7 @@ describe('workspaces/work', () => {
       b.textContent?.includes('답변 제출 (Submit Answer)'),
     ) as HTMLButtonElement
     expect(submitAskBtn).toBeDefined()
+    clock.pass(500)
     submitAskBtn.click()
     await flushUi(2)
     expect(container.textContent).toContain('미응답 질문이 2개 있습니다.')
@@ -3925,6 +3929,111 @@ describe('workspaces/work', () => {
     clock.pass(1)
     decide()!.click()
     await vi.waitFor(() => expect(answered).toEqual([first, next]))
+  })
+
+  it('a second press does not send the answer picked for the next question', async () => {
+    const clock = stillClock()
+    const answered: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/keepers/ask-answer' && init?.method === 'POST') {
+        const id = String((JSON.parse(String(init.body)) as Record<string, unknown>).ask_id)
+        answered.push(id)
+        return jsonResponse({ ask_id: id, state: 'answered', recorded: true })
+      }
+      if (isKeeperAsksOpenRead(url)) {
+        return jsonResponse({
+          data: gqlKeeperAsksListData(['ask-a', 'ask-b'].filter((id) => !answered.includes(id)).map((id, index) => gqlKeeperAskFromRest({
+            ask_id: id, keeper: 'sangsu', revision: `rev-${id}`, asked_at: `2026-11-24T05:3${index}:00Z`, resolution: { state: 'open' },
+            questions: [{
+              question_id: 'pick', header: `Header ${id}`, prompt: 'Which?', mode: 'single',
+              choices: [{ choice_id: 'yes', label: `Yes ${id}`, description: null }], free_text: { allowed: false, hint: null },
+            }],
+          }))),
+        })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const press = async (selector: string, text: string) => {
+      const target = () => [...container.querySelectorAll<HTMLButtonElement>(selector)].find((button) => button.textContent?.includes(text))
+      await vi.waitFor(() => expect(target()).toBeDefined())
+      target()!.click()
+      await flushUi()
+    }
+    const shownAsk = () => container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')
+    for (const id of ['ask-b', 'ask-a']) {
+      await press('.wk-row-btn', `Header ${id}`)
+      await press('.md-detail button', `Yes ${id}`)
+    }
+    clock.pass(500)
+
+    await press('.md-detail button', '답변 제출')
+    await vi.waitFor(() => expect(shownAsk()).toBe('ask-b'))
+    await press('.md-detail button', '답변 제출')
+    expect(answered).toEqual(['ask-a'])
+
+    clock.pass(500)
+    await press('.md-detail button', '답변 제출')
+    await vi.waitFor(() => expect(answered).toEqual(['ask-a', 'ask-b']))
+  })
+
+  it('opens the request the viewer left, and puts no other in place of one answered elsewhere', async () => {
+    let waiting = ['tool-a', 'tool-b', 'tool-c']
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        return jsonResponse({
+          data: keeperToolApprovalsData(waiting.map((id) => ({
+            approvalId: id, toolCallId: `call-${id}`, keeperName: 'sangsu', tool: id, askedAt: 1_700_000_000 + id.charCodeAt(5),
+          }))),
+        })
+      }
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    const open = async () => {
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+    }
+    const reread = async (left: string[]) => {
+      waiting = left
+      await rereadScreen()
+    }
+    const pick = async (id: string) => {
+      ;[...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')].find((button) => button.textContent?.includes(id))!.click()
+      await flushUi()
+    }
+    const heading = () => container.querySelector('.md-detail .wk-heading')?.textContent ?? null
+    const gone = () => container.querySelector('[data-testid="inbox-request-gone"]')?.textContent ?? null
+    const approve = () => [...container.querySelectorAll('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
+
+    await open()
+    expect(heading()).toBe('tool-a')
+    await pick('tool-b')
+    render(null, { container })
+    await open()
+    expect(heading()).toBe('tool-b')
+
+    // Somebody else answers it while it is open.
+    await reread(['tool-a', 'tool-c'])
+    expect(heading()).toBeNull()
+    expect(approve()).toBeUndefined()
+    expect(gone()).toContain('다음에 볼 요청을 목록에서 고르세요')
+    await pick('tool-c')
+    expect(gone()).toBeNull()
+    expect(heading()).toBe('tool-c')
+
+    // The same while the Inbox is closed.
+    render(null, { container })
+    waiting = ['tool-a']
+    resourceCache.clearAll()
+    await open()
+    expect(heading()).toBeNull()
+    expect(gone()).not.toBeNull()
   })
 
   it('lists an ask\'s short choices as rows on a phone and as chips on a wide screen', async () => {

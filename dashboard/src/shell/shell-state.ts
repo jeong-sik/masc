@@ -1112,6 +1112,8 @@ export const pendingApprovals = signal<readonly PendingApprovalItem[]>([])
 export const pendingAsks = signal<readonly PendingAskItem[]>([])
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
+/** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
+export const lastInboxRequest = signal<{ readonly key: string; readonly epoch: number } | null>(null)
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
@@ -1942,6 +1944,7 @@ export function resetShellStateForTests(): void {
     pendingApprovals.value = []
     pendingAsks.value = []
     visibleInboxAsk.value = null
+    lastInboxRequest.value = null
     pendingGateApprovals.value = []
     pendingGoalConfirmations.value = []
     pendingVerifications.value = []

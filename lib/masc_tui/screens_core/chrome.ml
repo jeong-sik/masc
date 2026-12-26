@@ -1397,38 +1397,6 @@ let footer_right_status_hint ~(model : Model.t) =
         Say.resolve lang (Say.make ~ko:"Esc 돌아가기" ~en:"Esc return")
     | None -> ""
 
-let addon_notice (model : Model.t) ~compact =
-  let say ko en = Say.resolve model.lang (Say.make ~ko ~en) in
-  if Option.is_some model.nav.overlay || Option.is_some (Model.active_machine_view model)
-     || not (Rbac.can_admin model.auth_session)
-  then None
-  else
-    let available = Study_window.available model in
-    let key = if available then "[" ^ Keymap.question_key ^ "] " else "" in
-    let review = "[" ^ Keymap.review_key ^ "] " ^ say "복습" "Review" in
-    match Study_window.announced model with
-    | Some ask ->
-        let count = List.length ask.questions in
-        let tag, tone =
-          match ask.study with
-          | Some _ -> say "퀴즈" "Quiz", Theme.Status_ai
-          | None -> say "질문" "Ask", Theme.Status_attention
-        in
-        let short = Printf.sprintf "%s%s %d" key tag count in
-        let text =
-          if compact then short
-          else
-            let title = Grapheme.truncate_to_width ~max_width:20 ask.title in
-            let more = if available && Option.is_some ask.study then "   " ^ review else "" in
-            short ^ "  " ^ title ^ more
-        in
-        Some (tone, text)
-    | None -> (
-        match model.runtime.study_session.page with
-        | Study_session.Loading | Grades _ | Failed _ when available ->
-            Some (Theme.Status_ai, review)
-        | Dormant | Loading | Grades _ | Failed _ | No_answers -> None)
-
 let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     ~breakpoint ~composer_folded =
   if Rect.is_empty rect then ()
@@ -1501,13 +1469,6 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
       in
       x := !x + f_adv + (if compact then 1 else 2)
     end;
-    (match addon_notice model ~compact with
-     | None -> ()
-     | Some (tone, text) ->
-         let style = Typography.status ~bg ~bold:true theme tone in
-         let fitted = Grapheme.truncate_to_width ~max_width:(Int.max 0 (right_edge - !x)) text in
-         let advance = Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style fitted in
-         x := !x + advance + (if compact then 1 else 2));
     (* On Compact idle (when no overlay is open), fold composer cleanly into left side *)
     if composer_folded && Option.is_none model.nav.overlay && avail_w >= 16 then
       begin
@@ -1976,34 +1937,24 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                   false))
         candidates
     in
-    let rec draw_keycaps count = function
-      | [] -> ()
-      | _ when count >= max_pairs -> ()
-      | (h : Keymap.footer_hint) :: rest ->
-          let key_w = Grapheme.display_width h.key_display in
-          let pair_w = key_w + 3 + Grapheme.display_width h.label in
-          let need_gap = if count > 0 then pair_gap else 0 in
-          if !x + need_gap + pair_w <= hints_right_limit then begin
-            x := !x + need_gap;
-            Cell_grid.put_ascii ~clip:rect grid ~x:!x ~y:rect.y
-              ~style:keycap_st ' ';
-            let k_adv =
-              Cell_grid.put_text ~clip:rect grid ~x:(!x + 1) ~y:rect.y
-                ~style:keycap_st h.key_display
-            in
-            Cell_grid.put_ascii ~clip:rect grid ~x:(!x + 1 + k_adv) ~y:rect.y
-              ~style:keycap_st ' ';
-            x := !x + k_adv + 3;
-            let l_adv =
-              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style:lbl_st
-                h.label
-            in
-            x := !x + l_adv;
-            draw_keycaps (count + 1) rest
-          end
-          else draw_keycaps count rest
+    let notice_gap = if compact then 1 else 2 in
+    let controls =
+      Footer_controls.fit ~model ~compact ~width:remaining_w ~notice_gap ~pair_gap ~max_pairs candidates
     in
-    draw_keycaps 0 candidates;
+    Option.iter (fun (tone, text) ->
+      let style = Typography.status ~bg ~bold:true theme tone in
+      let advance = Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style text in
+      x := !x + advance + notice_gap) controls.notice;
+    List.iteri (fun count (hint : Keymap.footer_hint) ->
+      if count > 0 then x := !x + pair_gap;
+      Cell_grid.put_ascii ~clip:rect grid ~x:!x ~y:rect.y ~style:keycap_st ' ';
+      let k_adv =
+        Cell_grid.put_text ~clip:rect grid ~x:(!x + 1) ~y:rect.y ~style:keycap_st hint.key_display
+      in
+      Cell_grid.put_ascii ~clip:rect grid ~x:(!x + 1 + k_adv) ~y:rect.y ~style:keycap_st ' ';
+      x := !x + k_adv + 3;
+      let l_adv = Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style:lbl_st hint.label in
+      x := !x + l_adv) controls.hints;
     if right_hint_w > 0 then begin
       let fitted_hint =
         Grapheme.truncate_to_width ~max_width:right_hint_w right_hint

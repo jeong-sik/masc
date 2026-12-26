@@ -2692,6 +2692,8 @@ let () =
             `Quick test_layer2_pulse_honesty_degradation_and_waiting_verifications;
           Alcotest.test_case "compact 3-row auto-fold and expand triggers" `Quick
             test_compact_chrome_auto_fold;
+          Alcotest.test_case "quiz notices fit around the active controls" `Quick
+            Test_footer_controls.test_notice_fits;
           Alcotest.test_case "short account overlay draws the selected account" `Quick
             test_short_account_overlay_draws_the_selected_account;
           Alcotest.test_case "the Keeper drawer scrolls to its last row" `Quick

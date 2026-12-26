@@ -2,7 +2,9 @@
 // line, each way. A question has an id of its own and answers come in any
 // order. The program remembers nothing between two questions. A question names
 // every text that it needs by the SHA-256 of its bytes, so asking again after a
-// lost answer or a killed process is harmless.
+// lost answer or a killed process is harmless. No answer names a file or a
+// folder of this machine. What went wrong with one is written to stderr, for
+// whoever runs this program.
 //
 // This side measures and never decides. It hands over every number that it
 // found with the bound it is held to, also where all is well. Whether a promise
@@ -273,14 +275,15 @@ export type Why =
   /** Names have values that do not go together, such as the mix of a colour and a length. */
   | 'unsettled'
   | 'no_browser'
+  /** It went away, or was ended when a page had not been drawn for minutes, or this program ends. The same question may have an answer the next time. */
   | 'browser_ended'
-  /** The page needs more time or memory than a drawing may take. */
+  /** The page needs more work or memory than a drawing may take, and would need it again. */
   | 'too_heavy'
   /** No such element in the drawing. */
   | 'no_place'
   /** Kept bytes are gone or are not what their name says. */
   | 'bytes_differ'
-  /** Something in this program is wrong. The words are for whoever mends it. */
+  /** Something in this program is wrong. Its log says where. */
   | 'fault'
 
 export interface No { readonly why: Why; /** For whoever asked, a line each. */ readonly say: readonly string[] }

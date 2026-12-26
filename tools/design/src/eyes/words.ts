@@ -19,6 +19,8 @@ export interface Line {
   readonly upper: boolean
   /** The box of its letters alone. The box of the line is taller and can be wider. */
   readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+  /** The part of it where they can be seen: in the box that they stand in, and before anything is scrolled. */
+  readonly view: Line['ink']
   /** Points that its letters cover, where they can be seen. None where the line cannot be set again. */
   readonly points: readonly Point[]
   /** The same, where letters of another line stand so near that a picture does not tell whose they are. */
@@ -69,7 +71,7 @@ export interface Words {
   readonly lines: readonly Omit<Line, Again>[]
   /** One for each line; undefined where it runs downwards, along a path or in another way that a canvas cannot set. */
   readonly settings: readonly (Setting | undefined)[]
-  /** Where the letters of each line should be seen: in its box, and before anything is scrolled. */
+  /** Where the letters of each line can be seen at all before anything is scrolled. */
   readonly windows: readonly Rect[]
   readonly blocks: readonly Block[]
   readonly families: readonly { readonly family: string; readonly marks: readonly string[] }[]
@@ -78,7 +80,7 @@ export interface Words {
 }
 
 export function readWords(tools: Inside): Words {
-  const { tenth, paint, hex, style, shown, hidden, under, viewIn, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const { tenth, paint, hex, style, shown, hidden, under, onPage, both, extent, viewIn, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
 
@@ -136,7 +138,7 @@ export function readWords(tools: Inside): Words {
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
-    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open } = viewIn(e), frame = frameOf(e), sides = frame?.getBoundingClientRect()
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open } = viewIn(e), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
@@ -144,23 +146,20 @@ export function readWords(tools: Inside): Words {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to)
       const h = q.bottom - q.top, { ink: letters, setting } = layOf(e, s, words, q)
       const right = letters.x + letters.w, left = letters.x, top = letters.y, bottom = top + letters.h
-      const seenWide = Math.min(right, open.right) - Math.max(left, open.left), seenHigh = Math.min(bottom, open.bottom) - Math.max(top, open.top)
-      const past = sides ? Math.max(right - scrollX - sides.right, sides.left - left + scrollX, (bottom - scrollY - sides.bottom), (sides.top - top + scrollY)) : 0
-      settings.push(setting)
-      windows.push(!sides ? open : {
-        left: Math.max(open.left, sides.left + scrollX), right: Math.min(open.right, sides.right + scrollX),
-        top: Math.max(open.top, sides.top + scrollY), bottom: Math.min(open.bottom, sides.bottom + scrollY),
-      })
+      const seen = both({ left, top, right, bottom }, open), framed = sides ? both(seen, sides) : seen, view = extent(framed) ? framed : seen
+      const past = sides ? Math.max(right - sides.right, sides.left - left, bottom - sides.bottom, sides.top - top) : 0
+      settings.push(setting); windows.push(open)
       lines.push({
         x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, at,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
+        view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
         filled, drawn, idle,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
-        within: seenWide > 0 && seenHigh > 0 ? Math.round((seenWide * seenHigh) / Math.max(1, letters.w * letters.h) * 100) / 100 : 0,
+        within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
       })
       // A raised figure or a smaller word belongs to the row it overlaps, and the next line of a text never to an earlier one.

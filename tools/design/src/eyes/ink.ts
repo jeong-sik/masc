@@ -82,7 +82,7 @@ export function bothShow({ ofUpper, ofLower }: Meeting, drawn: Thrice): boolean 
 }
 
 export function letters(line: Line, drawn: Thrice): Lettered {
-  const box = pixelsIn(line.ink, drawn)
+  const box = pixelsIn(line.view, drawn)
   if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null, veiled: false }
   const { seen, covered } = coverOf(line, drawn), whole = spotsOf(line.points, drawn).length === line.points.length
   // An outline changes the picture too, beside the letters that were counted.
@@ -112,7 +112,7 @@ function coverOf(line: Line, drawn: Thrice): { readonly seen: readonly Spot[]; r
 function comesOut(line: Line, seen: readonly Spot[], covered: number, drawn: Thrice): number {
   const { shot, bare, scale } = drawn, [{ colour, strength }] = line.tints, ink = toRgb(fromHex(colour)!)
   const written = (strength * seen.reduce((sum, s) => sum + apart(ink, colourAt(bare, s)), 0)) / seen.length
-  const came = pixelsIn(line.ink, drawn, BLUR).reduce((sum, s) => sum + apart(colourAt(shot, s), colourAt(bare, s)), 0)
+  const came = pixelsIn(line.view, drawn, BLUR).reduce((sum, s) => sum + apart(colourAt(shot, s), colourAt(bare, s)), 0)
   return came / (line.area * scale ** 2 * (1 - covered) * written)
 }
 

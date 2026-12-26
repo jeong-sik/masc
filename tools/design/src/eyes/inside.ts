@@ -69,24 +69,30 @@ export function inside(mark: string) {
   }
 
   // -- What of the page an element can show in. --
+  const onPage = (r: DOMRect): Rect => ({ left: r.left + scrollX, top: r.top + scrollY, right: r.right + scrollX, bottom: r.bottom + scrollY })
+  /** What two boxes share, and how much that is. */
+  const both = (a: Rect, b: Rect): Rect => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) })
+  const extent = (r: Rect) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
   interface View { /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something has to be scrolled first. */ readonly open: Rect }
   const stays = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowX))
   const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: Infinity }, open: { left: 0, top: 0, right: width, bottom: Infinity } }
   const views = new Map<Element, View>()
-  const cutTo = (view: Rect, r: DOMRect, wide: boolean, high: boolean): Rect => ({
-    left: wide ? Math.max(view.left, r.left + scrollX) : view.left, right: wide ? Math.min(view.right, r.right + scrollX) : view.right,
-    top: high ? Math.max(view.top, r.top + scrollY) : view.top, bottom: high ? Math.min(view.bottom, r.bottom + scrollY) : view.bottom,
-  })
+  const cutTo = (view: Rect, r: Rect, wide: boolean, high: boolean): Rect =>
+    both(view, { left: wide ? r.left : -Infinity, right: wide ? r.right : Infinity, top: high ? r.top : -Infinity, bottom: high ? r.bottom : Infinity })
   /** For what stands inside this element. */
   const viewIn = (e: Element | null): View => {
     if (!e || e === document.body || e === root) return all
     let is = views.get(e)
     if (!is) {
-      const s = style(e), around = viewOf(e), r = e.getBoundingClientRect(), cuts = /hidden|clip|auto|scroll/, scrolls = /auto|scroll/
-      const wide = cuts.test(s.overflowX), high = cuts.test(s.overflowY), shut = cutTo(around.shut, r, wide, high)
+      const s = style(e), around = viewOf(e), r = onPage(e.getBoundingClientRect()), cuts = /hidden|clip|auto|scroll/, scrolls = /auto|scroll/
+      const wide = cuts.test(s.overflowX), high = cuts.test(s.overflowY), dots = wide && s.textOverflow !== 'clip', clamped = high && s.webkitLineClamp !== 'none'
+      // An ellipsis tells that there is more. It stands in the place of the last letters, two at most.
+      const more = (dots && e.scrollWidth > e.clientWidth) || (clamped && e.scrollHeight > e.clientHeight), LETTERS = 2
+      const end = more ? r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight) - LETTERS * parseFloat(s.fontSize) : Infinity
+      const cut = cutTo(around.shut, r, wide, high), shut = { ...cut, right: dots ? Infinity : cut.right, bottom: clamped ? Infinity : cut.bottom }, open = cutTo(around.open, r, wide, high)
       // What can be scrolled comes into view from as far away as there is something to scroll, in a conversation from above.
       const x = scrolls.test(s.overflowX) ? e.scrollWidth - e.clientWidth : 0, y = scrolls.test(s.overflowY) ? e.scrollHeight - e.clientHeight : 0
-      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: cutTo(around.open, r, wide, high) }
+      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: { ...open, right: Math.min(open.right, end) } }
       views.set(e, is)
     }
     return is
@@ -121,5 +127,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, ground, under, viewIn, kids, meant, placeOf }
+  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, kids, meant, placeOf }
 }

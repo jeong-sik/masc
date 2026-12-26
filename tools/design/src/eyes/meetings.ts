@@ -1,6 +1,7 @@
 // Where the letters of each line lie, and which run into those of another.
 // Boxes say little here: a line of small letters can stand inside the box of a
 // tall one. So the lines are set again on a canvas. Runs inside the page.
+import type { Rect } from './inside.ts'
 import type { Setting } from './setting.ts'
 import type { Again, Line, Point, Words } from './words.ts'
 
@@ -13,7 +14,7 @@ export interface Meeting {
   readonly deep: number
   /** How much of the letters of the smaller one lies on the other, from 0 to 1. */
   readonly part: number
-  /** Points that belong to the letters of one alone, to see whether both show. */
+  /** Points around the place that belong to the letters of one alone, to see whether both show there. */
   readonly ofUpper: readonly Point[]
   readonly ofLower: readonly Point[]
 }
@@ -23,10 +24,14 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
   const MOST_PIXELS = 250_000, FINE = 28, INKED = 128, CLEAR = 0.03, SOME = 24, PER_LETTER = 6
   // One letter has few strokes, which can slip between those of the word it lies on.
   const SPREAD = 0.08
+  const AROUND = 0.25     // How far around the place where two lines meet, in em of the smaller one.
   const sheet = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
-  const setAgain = ({ words, font, spacing, gap, place }: Setting, area: Line['ink'], scale: number, spread = 0): Uint8Array => {
+  /** The letters of a line as far as its window shows them, each with so many px around it. */
+  const setAgain = ({ words, font, spacing, gap, place }: Setting, { left, top, right, bottom }: Rect, area: Line['ink'], scale: number, spread = 0): Uint8Array => {
     sheet.canvas.width = Math.ceil(area.w * scale); sheet.canvas.height = Math.ceil(area.h * scale)
     sheet.setTransform(scale, 0, 0, scale, -area.x * scale, -area.y * scale)
+    const x = Math.max(left, area.x), y = Math.max(top, area.y)
+    sheet.beginPath(); sheet.rect(x, y, Math.max(0, Math.min(right, area.x + area.w) - x), Math.max(0, Math.min(bottom, area.y + area.h) - y)); sheet.clip()
     sheet.transform(...place)
     sheet.font = font; sheet.letterSpacing = spacing; sheet.wordSpacing = gap
     sheet.fillText(words, 0, 0)
@@ -52,19 +57,19 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
   // A blank keeps clear of any letter by this many px, half a pixel of the picture being blur, and stands
   // near one, in em: letters of another shape would lie there.
   const CLEAR_OF = 3, NEAR = 0.08
-  const again = lines.map(({ ink, size, within, chars }, i) => {
+  const again = lines.map(({ view, size, chars }, i) => {
     const setting = settings[i], open = windows[i]!
-    if (!setting || !within || ink.w < 1 || ink.h < 1) return { points: [], mixed: [], blanks: [], area: 0 }
-    const scale = scaleOf(ink, size), shows = ([x, y]: Point) => x >= open.left && x < open.right && y >= open.top && y < open.bottom
-    const letters = setAgain(setting, ink, scale), close = setAgain(setting, ink, scale, CLEAR_OF), wide = setAgain(setting, ink, scale, CLEAR_OF + 1 + size * NEAR)
+    if (!setting || view.w < 1 || view.h < 1) return { points: [], mixed: [], blanks: [], area: 0 }
+    const scale = scaleOf(view, size), set = (spread: number) => setAgain(setting, open, view, scale, spread)
+    const letters = set(0), close = set(CLEAR_OF), wide = set(CLEAR_OF + 1 + size * NEAR)
     // Letters of other lines that stand here, each with the blur around it.
-    const others = settings.flatMap((its, k) => (its && k !== i && cross(ink, lines[k]!.ink) ? [setAgain(its, ink, scale, CLEAR_OF)] : []))
-    const alone = (k: number) => others.every(o => !o[k]), at = pointOf(ink, scale)
+    const others = settings.flatMap((its, k) => (its && k !== i && cross(view, lines[k]!.ink) ? [setAgain(its, windows[k]!, view, scale, CLEAR_OF)] : []))
+    const alone = (k: number) => others.every(o => !o[k]), at = pointOf(view, scale)
     const all = some(letters, k => !!letters[k], Math.max(SOME, chars * PER_LETTER))
     return {
-      points: all.filter(alone).map(at).filter(shows), mixed: all.filter(k => !alone(k)).map(at).filter(shows),
-      area: letters.reduce((n, is, k) => (is && shows(at(k)) ? n + 1 : n), 0) / scale ** 2,
-      blanks: some(close, k => !close[k] && !!wide[k] && alone(k)).map(at).filter(shows),
+      points: all.filter(alone).map(at), mixed: all.filter(k => !alone(k)).map(at),
+      area: letters.reduce((n, is) => n + is, 0) / scale ** 2,
+      blanks: some(close, k => !close[k] && !!wide[k] && alone(k)).map(at),
     }
   })
 
@@ -75,24 +80,28 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
     const y = Math.min(a.ink.y, b.ink.y), bottom = Math.max(a.ink.y + a.ink.h, b.ink.y + b.ink.h)
     if (!one || !other || right - x < 1) return
     const small = Math.min(a.size, b.size), area = { x, y, w: right - x, h: bottom - y }, scale = scaleOf(area, small)
-    const first = setAgain(one, area, scale), second = setAgain(other, area, scale)
-    const near = a.chars === 1 || b.chars === 1 ? setAgain(b.chars === 1 ? other : one, area, scale, small * SPREAD) : undefined
-    const w = Math.ceil(area.w * scale), h = Math.ceil(area.h * scale), clear = small * CLEAR * scale
+    const first = setAgain(one, windows[upper]!, area, scale), second = setAgain(other, windows[lower]!, area, scale)
+    const near = a.chars === 1 || b.chars === 1 ? setAgain(b.chars === 1 ? other : one, windows[b.chars === 1 ? lower : upper]!, area, scale, small * SPREAD) : undefined
+    const w = Math.ceil(area.w * scale), h = Math.ceil(area.h * scale), clear = small * CLEAR * scale, about = small * AROUND * scale
     let deep = 0, shared = 0, ofFirst = 0, ofSecond = 0
+    const place = { left: w, top: h, right: 0, bottom: 0 }
     for (let c = 0; c < w; c++) {
       let low = -1, high = -1
       for (let r = 0; r < h; r++) {
         const i = r * w + c
         if (first[i]) { low = r; ofFirst++ }
         if (second[i]) { ofSecond++; if (high < 0) high = r }
-        if (near ? near[i] && (b.chars === 1 ? first[i] : second[i]) : first[i] && second[i]) shared++
+        if (!(near ? near[i] && (b.chars === 1 ? first[i] : second[i]) : first[i] && second[i])) continue
+        shared++
+        place.left = Math.min(place.left, c); place.right = Math.max(place.right, c); place.top = Math.min(place.top, r); place.bottom = Math.max(place.bottom, r)
       }
       if (low >= 0 && high >= 0) deep = Math.max(deep, low - high + 1 + clear)
     }
     if (!shared) return
+    const isThere = (i: number) => { const c = i % w, r = Math.floor(i / w); return c >= place.left - about && c <= place.right + about && r >= place.top - about && r <= place.bottom + about }
     meetings.push({
       upper, lower, deep: Math.round((deep / scale) * 10) / 10, part: Math.min(1, Math.round((shared / Math.max(1, Math.min(ofFirst, ofSecond))) * 1000) / 1000),
-      ofUpper: some(first, i => !!first[i] && !second[i]).map(pointOf(area, scale)), ofLower: some(second, i => !!second[i] && !first[i]).map(pointOf(area, scale)),
+      ofUpper: some(first, i => !!first[i] && !second[i] && isThere(i)).map(pointOf(area, scale)), ofLower: some(second, i => !!second[i] && !first[i] && isThere(i)).map(pointOf(area, scale)),
     })
   }
   const down = lines.map((_, i) => i).sort((p, q) => lines[p]!.ink.y - lines[q]!.ink.y)

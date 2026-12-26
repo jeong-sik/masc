@@ -60,12 +60,12 @@ val start_response : content_generation:int -> stream_scope:int -> t -> t
 val stop_response : Wire_chat_journal.response_owner -> t -> t
 val note_content : Wire_chat_stream.model_content_activity -> t -> t
 
-val append_text : owner:Wire_chat_journal.text_owner -> string -> t -> t
-(** Bytes of a response that a later one replaced are dropped, here and for
-    thinking. *)
+val append_text : owner:Wire_chat_journal.text_owner -> string -> t -> t option
+(** [None] rejects the whole frame, including its operation id, if a newer
+    response replaced this one. The same applies to thinking. *)
 
-val append_thinking : owner:Wire_chat_journal.response_owner -> string -> t -> t
-val replace_thinking : owner:Wire_chat_journal.response_owner -> string -> t -> t
+val append_thinking : owner:Wire_chat_journal.response_owner -> string -> t -> t option
+val replace_thinking : owner:Wire_chat_journal.response_owner -> string -> t -> t option
 
 val take_reply :
   reply:string -> turn_ref:string option -> turn_outcome:string option -> t -> t
@@ -83,7 +83,8 @@ val start_tool :
   tool_name:string ->
   args_preview:string option ->
   t ->
-  t
+  t option
+(** [None] rejects a tool start from an earlier response scope. *)
 
 val take_arguments : tool_use_id:string -> Wire_chat_stream.tool_arguments -> t -> t
 

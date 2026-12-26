@@ -21,9 +21,10 @@ type t =
       operation_id : string option;
       run : run;
       control_token : string option;
-      update : update;
+      update : Chat_stream_buffer.t -> Chat_stream_buffer.t option;
     }
-      (** Carries the run on, and may open a buffer for it. *)
+      (** Carries the run on, and may open a buffer for it. An update that
+          returns [None] cannot name the buffer's operation. *)
 
 val of_chunk : request_id:string -> Wire_chat_stream.chat_stream_chunk -> t
 (** [request_id] is what the stream was opened for. *)

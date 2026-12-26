@@ -132,7 +132,11 @@ let apply source ~allow_takeover (step : Chat_stream_step.t) t =
       let t = take_control_token source control_token t in
       match stream_for source ~allow_takeover run t with
       | Some before when not before.ended ->
-          let after = update (Buffer.name_operation operation_id before) in
+          let after =
+            match update before with
+            | None -> before
+            | Some updated -> Buffer.name_operation operation_id updated
+          in
           hold_scroll ~keeper:source.keeper ~before ~after t
           |> put_stream ~keeper:source.keeper after
       | Some _ | None -> t)

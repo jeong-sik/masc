@@ -17,13 +17,16 @@ type t =
       operation_id : string option;
       run : run;
       control_token : string option;
-      update : update;
+      update : B.t -> B.t option;
     }
 
 let note operation_id update = Note { operation_id; update }
 
 let move ?control_token run operation_id update =
-  Move { operation_id; run; control_token; update }
+  Move { operation_id; run; control_token; update = (fun b -> Some (update b)) }
+
+let from_response operation_id update =
+  Move { operation_id; run = Under_way; control_token = None; update }
 
 let run_of_state : Keeper_chat_operation.State_name.t -> run = function
   | Queued -> Queued
@@ -76,11 +79,11 @@ let of_chunk ~request_id (chunk : Wire_chat_stream.chat_stream_chunk) =
   | Chunk_error { operation_id; message; _ } -> move Over operation_id (B.fail message)
   (* What the model sends *)
   | Chunk_text_delta { operation_id; delta; owner } ->
-      move Under_way operation_id (B.append_text ~owner delta)
+      from_response operation_id (B.append_text ~owner delta)
   | Chunk_thinking_delta { operation_id; delta; owner } ->
-      move Under_way operation_id (B.append_thinking ~owner delta)
+      from_response operation_id (B.append_thinking ~owner delta)
   | Chunk_thinking_snapshot { operation_id; snapshot; owner } ->
-      move Under_way operation_id (B.replace_thinking ~owner snapshot)
+      from_response operation_id (B.replace_thinking ~owner snapshot)
   | Chunk_model_content { operation_id; activity } ->
       note operation_id (B.note_content activity)
   | Chunk_model_response_start { operation_id; content_generation; stream_scope } ->
@@ -98,7 +101,7 @@ let of_chunk ~request_id (chunk : Wire_chat_stream.chat_stream_chunk) =
       { operation_id; tool_use_id; provider_tool_call_id; stream_scope; tool_name; args_preview }
     ->
       B.start_tool ~tool_use_id ~provider_tool_call_id ~stream_scope ~tool_name ~args_preview
-      |> move Under_way operation_id
+      |> from_response operation_id
   | Chunk_tool_args { operation_id; tool_use_id; arguments } ->
       move Under_way operation_id (B.take_arguments ~tool_use_id arguments)
   | Chunk_tool_block_end { operation_id; tool_use_id } ->

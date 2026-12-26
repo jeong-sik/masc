@@ -263,15 +263,16 @@ let tools_during_bytes ~bytes (owner : Wire_chat_journal.text_owner) tools =
 
 let take_output ~owner ~channel bytes (write : t -> t) (b : t) =
   match admit owner b with
-  | Cut_reply.Drop -> b
+  | Cut_reply.Drop -> None
   | Append text_ownership ->
-      {
-        (write (running b)) with
-        text_ownership;
-        model_activity = Model_activity.note_delta b.model_activity channel bytes;
-        tools = tools_during_bytes ~bytes owner b.tools;
-        retry_notice = None;
-      }
+      Some
+        {
+          (write (running b)) with
+          text_ownership;
+          model_activity = Model_activity.note_delta b.model_activity channel bytes;
+          tools = tools_during_bytes ~bytes owner b.tools;
+          retry_notice = None;
+        }
 
 let append_text ~owner delta =
   take_output delta ~owner ~channel:Content_text (fun (b : t) ->
@@ -344,7 +345,7 @@ let start_tool ~tool_use_id ~provider_tool_call_id ~stream_scope ~tool_name
     | Some scope, Some current -> scope < current.stream_scope
     | Some _, None | None, (Some _ | None) -> false
   in
-  if replaced then b
+  if replaced then None
   else
     let others = List.filter (fun tool -> not (has_id tool_use_id tool)) b.tools in
     let others =
@@ -356,12 +357,13 @@ let start_tool ~tool_use_id ~provider_tool_call_id ~stream_scope ~tool_name
       { (new_tool ~tool_use_id ~tool_name) with
         provider_tool_call_id; stream_scope; args_preview }
     in
-    {
-      (running b) with
-      model_activity = Model_activity.end_unowned b.model_activity;
-      tools = others @ [ tool ];
-      retry_notice = None;
-    }
+    Some
+      {
+        (running b) with
+        model_activity = Model_activity.end_unowned b.model_activity;
+        tools = others @ [ tool ];
+        retry_notice = None;
+      }
 
 let take_arguments ~tool_use_id (arguments : Wire_chat_stream.tool_arguments) b =
   running b

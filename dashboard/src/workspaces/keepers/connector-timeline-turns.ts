@@ -26,6 +26,10 @@ export interface ChatGroup {
 
 export type StreamItem = { readonly kind: 'row'; readonly row: TimelineRow } | TurnGroup | ChatGroup
 
+export function streamItemId(item: StreamItem) {
+  return item.kind === 'row' ? item.row.id : item.id
+}
+
 // Context is issued for one Keeper, tenant and channel on the server.
 // A named thread can survive intervening events. For unthreaded channels,
 // keep unrelated events in timeline order and group only adjacent receipts.

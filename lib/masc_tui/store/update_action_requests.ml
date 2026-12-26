@@ -1254,9 +1254,9 @@ let delete_selected ~now (m : Model.t) =
                Nav.Runtime_addons_browser
           && m.runtime.addon_view = Installations
         then
-          match Runtime_addons_store.selected_addon_instance m.runtime with
-          | Some inst -> open_addon_detach_modal m ~instance_id:inst.instance_id
-          | None -> (m, [])
+          match Rbac.decide m.auth_session Rbac.Admin_only with
+          | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+          | Rbac.Allowed -> open_selected_addon_removal m
         else if Pane_focus.is_memory_explorer_surface m then
           let knowledge =
             Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff

@@ -297,18 +297,25 @@ let open_keeper_lifecycle_modal (m : Model.t) ~keeper ~default_action =
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
-let open_addon_detach_modal (m : Model.t) ~instance_id =
-  match Runtime_addons_store.selected_addon_instance m.runtime with
-  | Some inst when String.equal instance_id inst.instance_id && Addon_inspector_reads.visible m ->
-      let next, cmds = Nav_forms.open_inline_modal m (Addon_inspector_reads.detach_kind inst) in
+let open_selected_addon_removal (m : Model.t) =
+  match Addon_inspector_reads.selected_removal m.runtime with
+  | Some (target, title) when Addon_inspector_reads.visible m ->
+      let next, cmds = Nav_forms.open_inline_modal m (Nav.Addon_detach_confirm {target; title}) in
       (* A patch or a consumer can move without changing the selected file. *)
       (match next.inline_modal, Runtime_addon_rows.target m.runtime with
        | Some _, Some target ->
            let runtime = { next.runtime with addon_detail = None } in
            { next with runtime }, Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_addon_impact target} :: cmds
        | None, _ | Some _, None -> next, cmds)
+  | Some _ | None -> m, []
+
+let open_addon_detach_modal (m : Model.t) ~instance_id =
+  let target = Nav.Detach_worker instance_id in
+  match Addon_inspector_reads.selected_removal m.runtime with
+  | Some (selected, _) when selected = target && Addon_inspector_reads.visible m ->
+      open_selected_addon_removal m
   | Some _ | None ->
-      Nav_forms.open_inline_modal m (Nav.Addon_detach_confirm { instance_id; title = instance_id })
+      Nav_forms.open_inline_modal m (Nav.Addon_detach_confirm { target; title = instance_id })
 
 let open_addon_attach_modal source (m : Model.t) =
   let kind = Nav.Addon_attach_form in

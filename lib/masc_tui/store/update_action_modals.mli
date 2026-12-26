@@ -41,6 +41,7 @@ val open_keeper_lifecycle_modal :
   Model.t -> keeper:string -> default_action:string -> Model.t * Cmd.t list
 
 val open_addon_detach_modal : Model.t -> instance_id:string -> Model.t * Cmd.t list
+val open_selected_addon_removal : Model.t -> Model.t * Cmd.t list
 
 val open_addon_attach_modal :
   [ `Manual | `Path of string * string

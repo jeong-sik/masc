@@ -8,15 +8,28 @@ let visible (m : Model.t) =
   && Option.is_none m.runtime.machine_view
   && Rbac.is_allowed m.auth_session Rbac.Workspace_read
 
-let detach_kind (inst : Wire_lane_addons.addon_instance) =
-  Nav.Addon_detach_confirm { instance_id = inst.instance_id; title = inst.title }
+let selected_removal (rt : Runtime_state.t) =
+  match Runtime_addons_store.selected_addon_instance rt with
+  | Some inst -> Some (Nav.Detach_worker inst.instance_id, inst.title)
+  | None when rt.addon_view <> Installations -> None
+  | None ->
+      (* A mismatched or restarting worker is not a disabled installation. *)
+      match Runtime_addon_rows.selected rt with
+      | Some (Installation (d, None))
+        when not d.enabled && d.application_kind = Inactive && Option.is_none d.instance_id
+             && Wire_common.is_lowercase_sha256_hex d.source_revision ->
+          Some (Nav.Remove_inactive { installation_id = d.id; source_path = d.source_path;
+                                     source_revision = d.source_revision; desired_revision = d.desired_revision },
+                d.title)
+      | Some (Installation _ | Worker _ | Record _ | Issue _) | None -> None
 
 let shows_detail (m : Model.t) =
   match m.nav.overlay with
   | None -> true
   | Some overlay ->
-      Option.exists (fun inst -> Nav.equal_overlay overlay (Nav.Inline_action (detach_kind inst)))
-        (Runtime_addons_store.selected_addon_instance m.runtime)
+      Option.exists (fun (target, title) ->
+        Nav.equal_overlay overlay (Nav.Inline_action (Nav.Addon_detach_confirm {target; title})))
+        (selected_removal m.runtime)
 
 let requested ~force (m : Model.t) =
   let rt = m.runtime in

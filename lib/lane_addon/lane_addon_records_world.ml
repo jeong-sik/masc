@@ -198,6 +198,25 @@ let report ~base_path ~id ~audience (expected : Published_artifact.revision) () 
       "format", `String (Published_artifact.format_name row.format);
       "title", `String row.title; "body", `String body ])
 
+(* A report outside the grant has no effect on its cursor, even when
+   every revision predates the first window. Check before opening a
+   history. Selecting a body still checks access under the writer's lock. *)
+let pending_revisions ~base_path ~id ~after ~audience (latest : Published_artifact.revision) =
+  let* eligible = match audience with
+    | Both -> Ok true
+    | Shared | Private ->
+      let* state = Reports.read_share ~base_path ~id
+        |> Result.map_error Reports.share_error_message in
+      Ok (visible audience state.shared) in
+  if not eligible then Ok []
+  else if after + 1 = latest.revision then Ok [latest]
+  else
+    let* state, history = Reports.revisions_with_share ~base_path ~id
+      |> Result.map_error Reports.share_error_message in
+    if not (visible audience state.shared) then Ok []
+    else Ok (List.rev (List.take_while (fun (row : Published_artifact.revision) ->
+      row.revision > after) history))
+
 let publications ~base_path ~since ~seen audience =
   let* listing = Reports.list_latest ~base_path |> Result.map_error Reports.error_message in
   let* () = match listing.latest_diagnostics with
@@ -211,32 +230,21 @@ let publications ~base_path ~since ~seen audience =
       | Some (Snapshot _ | Revision _) -> Error "artifact is older than its record cursor" in
     if after = latest.revision then Ok (positions, items)
     else
-      let* latest_at = timestamp latest.created_at in
-      (* The latest timestamp bounds the whole history only for a single
-         revision. A later publication can carry an earlier wall clock. *)
-      if latest.revision = 1 && earlier since latest_at then
-        Ok (Ids.add id (Revision latest.revision) positions, items)
-      else
-        let* state, history = Reports.revisions_with_share ~base_path ~id
-          |> Result.map_error Reports.share_error_message in
-        if not (visible audience state.shared) then Ok (positions, items)
+      let* history = pending_revisions ~base_path ~id ~after ~audience latest in
+      let add acc (revision : Published_artifact.revision) =
+        let* positions, items, previous_time = acc in
+        let* written = timestamp revision.created_at in
+        (* Keep one report's revisions in publication order even
+           when its clock moved back. The record keeps its real time. *)
+        let at = Float.max previous_time written in
+        let mark = Revision revision.revision in
+        if earlier since at then Ok (Ids.add id mark positions, items, at)
         else
-          let add acc (revision : Published_artifact.revision) =
-            let* positions, items, previous_time = acc in
-            if revision.revision <= after then Ok (positions, items, previous_time)
-            else
-              let* written = timestamp revision.created_at in
-              (* Keep one report's revisions in publication order even
-                 when its clock moved back. The record keeps its real time. *)
-              let at = Float.max previous_time written in
-              let mark = Revision revision.revision in
-              if earlier since at then Ok (Ids.add id mark positions, items, at)
-              else
-                let load = report ~base_path ~id ~audience revision in
-                Ok (positions, { id; at; mark; load } :: items, at) in
-          let* positions, items, _ =
-            List.fold_left add (Ok (positions, items, Float.neg_infinity)) (List.rev history) in
-          Ok (positions, items) in
+          let load = report ~base_path ~id ~audience revision in
+          Ok (positions, { id; at; mark; load } :: items, at) in
+      let* positions, items, _ =
+        List.fold_left add (Ok (positions, items, Float.neg_infinity)) history in
+      Ok (positions, items) in
   List.fold_left collect (Ok (seen, [])) listing.latest_revisions
 
 let compare_item a b =

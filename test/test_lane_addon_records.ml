@@ -104,6 +104,66 @@ let artifact_revisions (config : Masc.Workspace.config) =
   let _, _, rows = page config shared after in
   check string "only the new revision" (id ^ "@3") (Pin.to_text (only rows).pin)
 
+let publications_enter_grant (config : Masc.Workspace.config) =
+  let base_path = config.base_path in
+  let single, solo = publish ~base_path "old single" in
+  let many, first = publish ~base_path "old first" in
+  let _, second = publish ~base_path ~previous:(many.id, first.revision) "old second" in
+  let latest at (revision : Masc.Published_artifact.revision) =
+    match Time_codec.parse_rfc3339 revision.created_at with
+    | Ok written -> Float.max at written | Error _ -> fail "publication time" in
+  let start = Records.Since (List.fold_left latest Float.neg_infinity [solo; first; second] +. 1.) in
+  let before grant =
+    let ((cursor, _, _) as empty) = page config grant start in
+    no_changes empty;
+    cursor in
+  let share shared =
+    List.iter (fun id -> ignore (published (Reports.set_shared ~base_path ~id ~shared)))
+      [single.id; many.id] in
+  let newly_visible grant cursor =
+    let after, complete, rows = page config grant cursor in
+    check bool "read every newly visible publication" true complete;
+    check (list string) "both histories enter the grant together"
+      ["old first"; "old second"; "old single"]
+      (List.map (fun (row : Material.t) -> row.text) rows |> List.sort String.compare);
+    no_changes (page config grant after) in
+  let hidden = before shared in
+  let already_visible = before private_reports in
+  share true;
+  newly_visible shared hidden;
+  let outside_private = before private_reports in
+  share false;
+  newly_visible private_reports outside_private;
+  no_changes (page config private_reports already_visible)
+
+let publication_selection (config : Masc.Workspace.config) =
+  Fs_compat.Systhread_host.run @@ fun () ->
+  let module World = Masc.Lane_addon_records_world in
+  let base_path = config.base_path in
+  let hidden, first = publish ~base_path "private first" in
+  ignore (publish ~base_path ~previous:(hidden.id, first.revision) "private second");
+  let visible, _ = publish ~base_path "previously shared" in
+  let share shared =
+    ignore (published (Reports.set_shared ~base_path ~id:visible.id ~shared)) in
+  share true;
+  (* Locks leave a sidecar when acquired. Move the writers' sidecars
+     aside so a read that takes a fresh lock is observable. *)
+  let dir = Filename.concat (Masc.Workspace.masc_dir config) "published_artifacts" in
+  let lock id = Filename.concat dir (id ^ ".lock") in
+  List.iter (fun id -> Sys.rename (lock id) (lock id ^ ".saved")) [hidden.id; visible.id];
+  let reading = match World.read ~config ~store:(Store.of_config config)
+      ~source_id:(grant_id shared) ~source:(Artifacts Shared) ~start:From_beginning with
+    | Ok reading -> reading
+    | Error (Unreadable detail) -> fail detail
+    | Error Invalid_cursor -> fail "unexpected cursor" in
+  check bool "hidden history needed no lock" false (Sys.file_exists (lock hidden.id));
+  check bool "the catalog held the pending revision" false (Sys.file_exists (lock visible.id));
+  share false;
+  match Seq.uncons reading.items with
+  | Some ((_, Error _), rest) -> check bool "the private history was excluded" true (Seq.is_empty rest)
+  | Some ((_, Ok _), _) -> fail "a grant revoked after listing still returned the body"
+  | None -> fail "the shared revision was not selected"
+
 let publication_clock_rollback (config : Masc.Workspace.config) =
   let base_path = config.base_path in
   let report, first = publish ~base_path "inside the window" in
@@ -200,6 +260,8 @@ let () =
         ; test_case "world record permissions are explicit" `Quick world_permissions ] )
     ; ( "study"
       , [ test_case "publication visibility, paging and exact citations" `Quick (workspace artifact_revisions)
+        ; test_case "the first window only consumes granted revisions" `Quick (workspace publications_enter_grant)
+        ; test_case "publication selection defers locking and rechecks sharing" `Quick (workspace publication_selection)
         ; test_case "a clock rollback cannot hide an earlier publication" `Quick (workspace publication_clock_rollback)
         ; test_case "an unreadable publication remains pending" `Quick (workspace missing_publication)
         ; test_case "a Task release restores its creation clock" `Quick (workspace task_changes)

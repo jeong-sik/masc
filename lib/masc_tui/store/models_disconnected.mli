@@ -12,6 +12,10 @@ val emptied : Wire_models.t -> Wire_models_write.lone_step list -> string list
 
 val spec_of : Wire_models.t -> Wire_models_write.lone_step -> Wire_models.spec option
 
+val is_same_model :
+  before:Wire_models.t -> after:Wire_models.t -> Wire_models_write.lone_step -> bool
+(** Whether what stands at the step says the same in both. *)
+
 val by_list :
   Wire_models.t ->
   Wire_models_write.lone_step list ->

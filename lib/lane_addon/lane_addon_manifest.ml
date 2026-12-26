@@ -475,6 +475,9 @@ let inspect ~path =
     let* presentation = match presentation with None -> Ok Lane_addon_presentation.empty
       | Some value -> Lane_addon_presentation.of_json value in
     let* () = check_row_actions ~action_tool presentation in
+    let* () = match presentation.study, operator_asks with
+      | Some _, false -> Error "presentation.study requires world.asks.operator"
+      | None, _ | Some _, true -> Ok () in
     let* id = text ["id"] in
     let* revision = text ["revision"] in
     let* title = text ["title"] in

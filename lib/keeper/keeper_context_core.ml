@@ -28,7 +28,7 @@ let resume_checkpoint_of_context (ctx : working_context) : Agent_core.Checkpoint
   }
 
 let context_of_turn_history (history : Keeper_turn_history.t) : working_context =
-  let cp = Keeper_turn_history.checkpoint history in
+  let cp = Keeper_turn_history.checkpoint history |> Keeper_native_result_link.clear in
   let system_prompt = Option.value ~default:"" cp.system_prompt in
   let messages = cp.messages in
   let context = Agent_core.Context.copy ~eio:true cp.context in

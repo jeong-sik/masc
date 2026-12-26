@@ -15,6 +15,8 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import type { WorkspaceInspectPayload } from '../types'
 import { SettingsWorkspace } from './index'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { SETTINGS_PAGES, settingsPagePath } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
@@ -644,6 +646,38 @@ describe('workspaces/settings', () => {
 
     expect(schemaFetches).toBe(2)
     expect(container.querySelector('[data-testid="settings-cas-conflict"]')).toBeNull()
+  })
+
+  it('shows a value somebody else saved while the screen is open', async () => {
+    let logLevel = 'info'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).startsWith('/api/v1/config/schema')) return jsonResponse({})
+      const [records, connectors] = SAMPLE_SCHEMA.categories
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+        data: {
+          ...SAMPLE_SCHEMA,
+          file_sha256: `sha256-${logLevel}`,
+          categories: [{ ...records!, fields: [{ ...records!.fields[0]!, current_value: logLevel }] }, connectors],
+        },
+      })
+    }) as typeof fetch
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = startObserverStream({ autoReconnect: false, fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c } }), { headers: observerHeaders }) })
+    try {
+      await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+      render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      const shown = () => container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')?.value
+      await vi.waitFor(() => expect(shown()).toBe('info'), { timeout: 3000 })
+
+      logLevel = 'error'
+      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'runtime_config_changed', ts_unix: 1_700_000_100 })}\n\n`))
+      await vi.waitFor(() => expect(shown()).toBe('error'), { timeout: 3000 })
+    } finally {
+      stopObserverStream()
+      await stream
+    }
   })
 
   // Another admin can change the same value while an edit waits. The hash of the file read last would let the save

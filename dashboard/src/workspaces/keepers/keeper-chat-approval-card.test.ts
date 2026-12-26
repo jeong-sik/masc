@@ -1,0 +1,91 @@
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ConfigFieldSpec } from '../../api/config-schema'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { ok } from '../../lib/result'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { KeeperChatApprovalCard } from './keeper-chat-approval-card'
+import { KeeperConfigSections } from './keeper-config-sections'
+import { loadKeeperToolApprovalModes } from './keeper-tool-approval-modes'
+
+vi.mock(import('../../core/relay-environment'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchRelayQuery: vi.fn(),
+}))
+
+describe('whether a Keeper asks in its chat', () => {
+  /** What the server holds. */
+  let overrides: { keeper: string; mode: 'YOLO' }[]
+  let posted: unknown[]
+  let answer: () => Response
+
+  beforeEach(async () => {
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf' })
+    overrides = []
+    posted = []
+    vi.mocked(fetchRelayQuery).mockImplementation(async () =>
+      ok({ keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [...overrides], restoreError: null } }) as never)
+    vi.stubGlobal('fetch', async (_input: RequestInfo | URL, init?: RequestInit) => {
+      posted.push(JSON.parse(String(init?.body)))
+      return answer()
+    })
+    await loadKeeperToolApprovalModes('mount')
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    vi.mocked(fetchRelayQuery).mockReset()
+    resourceCache.clearAll()
+  })
+
+  const select = (view: ReturnType<typeof render>) => view.getByRole('combobox') as HTMLSelectElement
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+  it('saves the choice at once and shows what the server holds then', async () => {
+    answer = () => {
+      overrides = [{ keeper: 'alpha', mode: 'YOLO' }]
+      return json({ keeper: 'alpha', mode: 'yolo' })
+    }
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" />`)
+    expect(select(view).value).toBe('auto')
+    fireEvent.change(select(view), { target: { value: 'yolo' } })
+    await waitFor(() => expect(select(view).value).toBe('yolo'))
+    expect(posted).toEqual([{ name: 'alpha', mode: 'yolo' }])
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the choice in force and says why when the server refuses', async () => {
+    answer = () => json({ error: { code: 'not_found', message: 'keeper not registered' } }, 404)
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" />`)
+    fireEvent.change(select(view), { target: { value: 'yolo' } })
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    expect(select(view).value).toBe('auto')
+    expect(select(view).disabled).toBe(false)
+  })
+
+  it.each([
+    { chosen: 'full', asksInChat: true, held: true },
+    { chosen: 'full', asksInChat: false, held: false },
+    { chosen: 'read', asksInChat: true, held: false },
+  ])('says that the tools of the client are held back: $chosen, asks $asksInChat', ({ chosen, asksInChat, held }) => {
+    const field: ConfigFieldSpec = {
+      table: 'keeper.tools', key: 'native', full_key: 'keeper.tools.native', env: null,
+      kind: { type: 'enum', values: ['none', 'read', 'full'] }, current_value: chosen, default_value: null,
+      provenance: 'keeper', value_state: 'written_unshipped', shipped_value: null, reload_scope: 'next_turn',
+      secret: false, writable: true, description: '', entity: null,
+    }
+    const view = render(html`<${KeeperConfigSections}
+      categories=${[{ id: 'sandbox_infra', title: '', field_count: 1, fields: [field] }]}
+      askedFor=${null} broughtTo=${{ current: null }} disabled=${false} showKeys=${false}
+      asksInChat=${asksInChat} drafts=${{}} problems=${[]} onEdit=${vi.fn()}
+    />`)
+    expect(view.queryByTestId('keeper-native-held-back') !== null).toBe(held)
+  })
+})

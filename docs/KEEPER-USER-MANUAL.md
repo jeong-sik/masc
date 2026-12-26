@@ -1171,7 +1171,7 @@ is asking you for approval:
 |---|---|---|
 | Mode | `gate/mode.json` | The whole runtime |
 | Keeper flag | `always_allow` in the Keeper TOML | One Keeper |
-| Keeper approval stance | `.masc/gate/` (`yolo` / `auto`, persisted across restarts) | One Keeper; held calls surface in TUI **2 Work → Inbox** and the Approval Strip |
+| Keeper approval stance | `.masc/gate/` (`yolo` / `auto`, persisted across restarts), chosen under **대화 중 승인** in the Keeper's settings | One Keeper; held calls surface in TUI **2 Work → Inbox** and the Approval Strip |
 | Standing rule | `gate/always-allowed.json` | One Keeper, one tool, one request shape |
 
 A standing rule records the approval it came from (including rule renewal and expiry updates in the v12 approval store), so a rule that surprises you

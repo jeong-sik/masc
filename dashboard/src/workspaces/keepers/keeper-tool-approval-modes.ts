@@ -1,4 +1,4 @@
-/** How each Keeper's tool calls are approved. */
+/** Whether each Keeper asks in its chat before it uses a tool. */
 
 import { graphql } from 'relay-runtime'
 import type {
@@ -8,11 +8,12 @@ import type {
 import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { decodeFailed } from '../../core/transport'
+import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { followReads } from '../../core/observer-notice'
 import { type FetchReason, type Observed, observedAbsent, resourceCache } from '../../core/resource-cache'
 import type { KeeperToolApprovalMode, KeeperToolApprovalModesData } from './types'
 import { asNonEmptyString } from '../../lib/json-coerce'
+import { isRecord } from '../../lib/type-guards'
 
 const keeperToolApprovalModesQuery = graphql`
   query KeeperToolApprovalModesQuery {
@@ -108,4 +109,31 @@ export function followKeeperToolApprovalModes(): () => void {
     resourceCache.invalidateKey(TOOL_APPROVAL_MODES_KEY)
     void loadKeeperToolApprovalModes('sse')
   })
+}
+
+/** What the two choices are called on every screen. */
+export const APPROVAL_WORDS = { auto: '규칙에 따라 묻기', yolo: '묻지 않음 (YOLO)' } as const satisfies Record<KeeperToolApprovalMode, string>
+
+/** The choice of one Keeper, as read last. Null until it is read. */
+export function toolApprovalModeOf(keeper: string): KeeperToolApprovalMode | null {
+  const modes = resourceCache.observe<KeeperToolApprovalModesData>(TOOL_APPROVAL_MODES_KEY).value
+  return modes.kind === 'value' ? modes.data.overrides[keeper] ?? modes.data.defaultMode : null
+}
+
+/** Saves the choice and reads it back. The answer says why the change is not in the audit log, when it is not. */
+export async function setKeeperToolApprovalMode(
+  keeper: string,
+  mode: KeeperToolApprovalMode,
+): Promise<Result<{ readonly unlogged: string | null }, ApiError>> {
+  const saved = await apiMutate<{ readonly unlogged: string | null }>(
+    'POST',
+    '/api/v1/keepers/tool-approval-mode',
+    { name: keeper, mode },
+    { decode: (raw) => ({ unlogged: isRecord(raw) ? asNonEmptyString(raw.audit_error) : null }) },
+  )
+  if (saved.ok) {
+    resourceCache.invalidateKey(TOOL_APPROVAL_MODES_KEY)
+    await loadKeeperToolApprovalModes('manual')
+  }
+  return saved
 }

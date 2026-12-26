@@ -55,7 +55,9 @@ import { KeeperConfigSections } from './keeper-config-sections'
 import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
+import { KeeperChatApprovalCard } from './keeper-chat-approval-card'
 import { KeeperOrderCard } from './keeper-order-card'
+import { toolApprovalModeOf } from './keeper-tool-approval-modes'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperSecretsCard } from './keeper-secrets-card'
 import { KeeperSlackBot, KeeperSlackCards, KeeperSlackPeople } from './keeper-slack-cards'
@@ -569,6 +571,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             drafts=${drafts}
             problems=${problems}
             showKeys=${showKeys}
+            asksInChat=${toolApprovalModeOf(keeperName) === 'auto'}
             disabled=${editLocked}
             onEdit=${(key: string, value: KeeperFieldDraft) => {
               if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
@@ -624,6 +627,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </div>
         `}
       </section>
+      ${!adminLocked && html`<${KeeperChatApprovalCard} key=${`approval-${keeperName}`} keeperName=${keeperName} />`}
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       `}
 

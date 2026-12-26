@@ -1,8 +1,6 @@
 import { checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { comparisonPanel } from './song-comparison.mjs'
-import { fingersFor } from './score-layout.mjs'
-import { staffFor } from '../studio-sheet.mjs'
 
 const chordBasis = { given: '지정', held: '동시에 울리는 음', collection: '구간의 음 모음' }
 const kindLabel = { chord: '코드톤', scale: '음계음', tension: '어보이드 후보', other: '다른 음' }
@@ -155,7 +153,6 @@ export function compositionPanel(host, actions) {
   ui.genre.append(...Array.from(styles, ([value, { name }]) => new Option(name, value)))
   ui.ask.hidden = !actions.ask
   let state, analysis, formKey, pending, writing = false, ahead = false
-  let fretting
 
   function setWriting(enabled) {
     writing = enabled
@@ -184,6 +181,7 @@ export function compositionPanel(host, actions) {
   function drawIdeas() {
     const { ideas, borrowed, current, next, destination } = analysis
     const { nextBar, writable, busy } = state
+    const fretting = state.fretboard.stringed
     ui.next.textContent = (nextBar ? nextBar.bar + '마디' : '새 마디') + ' 첫 음'
     ui.nextHarmony.textContent = borrowed ? '앞 음계로 제안 · ' + scaleText(current) :
       next ? [scaleText(next), chordText(next)].join(' · ') : ''
@@ -250,12 +248,8 @@ export function compositionPanel(host, actions) {
   function draw() {
     if (!state || !panel.open) return
     const { track, instrument, picked, entry, busy, writable } = state
-    const staff = staffFor(state.song.sheet, track)
-    if (!staff && !['bass8', 'treble8'].includes(instrument.clef)) fretting = undefined
-    else if (fretting?.track !== track || fretting.staff !== staff) {
-      fretting = { track, staff, fingers: fingersFor(track.notes, instrument, state.strings) }
-    }
-    analysis = composition({ ...state, fingers: fretting?.fingers }, ui.genre.value)
+    const fingers = state.fretboard.stringed ? state.fretboard.positions() : undefined
+    analysis = composition({ ...state, fingers }, ui.genre.value)
     const { current, target, borrowed } = analysis
     drawForm()
     if (!target) ahead = false
@@ -275,7 +269,7 @@ export function compositionPanel(host, actions) {
       new Set(track.notes.filter(note => picked.has(note.id)).map(note => note.pitch))
     if (!ahead && !pitches.size && entry) pitches.add(entry.pitch)
     ui.mark.textContent = !pitches.size ? '' : ahead ? '◎ 추천 음높이' : '◎ 선택 음높이'
-    const suggested = ahead && fretting ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
+    const suggested = ahead && fingers ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null
     drawNeck(instrument, displayed, pitches, suggested)
     drawIdeas()
     compare(state)
@@ -330,7 +324,6 @@ export function compositionPanel(host, actions) {
     panel.hidden = !state
     if (!state || !previous || state.song.id !== previous.song.id || state.track.id !== previous.track.id) {
       if (previous) actions.stopSample()
-      fretting = undefined
       setWriting(false)
       ahead = false
       pending = undefined

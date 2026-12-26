@@ -3,16 +3,21 @@ import assert from 'node:assert/strict'
 import { atTick } from '../studio-web/score-engraving.mjs'
 import { degreeOf, fingersFor, fretAt, pitchAt, scoreLayout, staffY, stringY, xAt } from '../studio-web/score-layout.mjs'
 import { scoreMove, scorePoint } from '../studio-web/score-surface.mjs'
+import { scoreFretboard } from '../studio-web/score-fingering.mjs'
+import { pageOf } from '../studio-web/score-bars.mjs'
 import { selectionBar } from '../studio-web/proposal-audition.mjs'
 
 const guitar = { tuning: [64, 59, 55, 50, 45, 40], frets: 24, capo: 0, clef: 'treble8' }
 const note = (id, tick, pitch, duration = 480) => ({ id, tick, pitch, duration, velocity: 100 })
 function score(notes, input = {}) {
   const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }, { tick: 1920, numerator: 3, denominator: 8 }] }
+  const { track = { id: 'solo', channel: 0, program: 27, notes }, strings, ...options } = input
+  const sheet = strings && { staves: [{ id: track.id, instrument: guitar, positions: Array.from(strings, ([id, string]) => ({ id, string })) }] }
+  const fretboard = scoreFretboard(sheet, track)
   return {
-    song, track: { id: 'solo', channel: 0, program: 27, notes }, strings: new Map(), instrument: guitar,
+    song, track, instrument: fretboard.instrument, fretboard,
     bars: [0, 1920, 2640].map(tick => selectionBar(song, tick, 3360)),
-    profile: 'score-tab', step: 120, ...input,
+    profile: 'score-tab', step: 120, ...options,
   }
 }
 
@@ -66,6 +71,40 @@ test('automatic positions fit every playable combination of four overlapping not
       ends.set(f.string, n.tick + n.duration)
     }
   }
+})
+
+test('page turns, zoom and the fretboard share positions until the track, pins or tuning change', t => {
+  const barTicks = 1920, count = 120, perPage = 12
+  const notes = Array.from({ length: count }, (_, i) => [45, 46, 40].map((pitch, j) =>
+    note(i + '-' + j, i * barTicks + j * 240, pitch))).flat()
+  const track = { id: 'lead', channel: 0, program: 27, notes }
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
+  const pages = Array.from({ length: count / perPage }, (_, i) => pageOf(song, i * perPage * barTicks, count * barTicks, perPage))
+  const layout = (bars, fretboard, width) =>
+    scoreLayout({ song, track, bars, profile: 'score-tab', instrument: fretboard.instrument, fretboard }, width)
+  const separate = pages.map(bars => layout(bars, scoreFretboard(undefined, track), 1400).fingers)
+  let board = scoreFretboard(undefined, track)
+  const shared = pages.map((bars, index) => {
+    board = scoreFretboard(undefined, track, board)
+    const { fingers } = layout(bars, board, index % 2 ? 700 : 1400)
+    assert.equal(fingers, board.positions())
+    assert.deepEqual(fingers, separate[index])
+    assert.equal(fingers.size, notes.length)
+    return fingers
+  })
+  t.diagnostic('Distinct fingering maps for ' + notes.length + ' notes over ' + pages.length + ' pages, fresh ' +
+    new Set(separate).size + ', shared ' + new Set(shared).size)
+  assert.equal(new Set(shared).size, 1)
+  const edited = { ...track, notes: [note('lead', 0, 64)] }
+  const newNotes = scoreFretboard(undefined, edited, board)
+  assert.deepEqual([...newNotes.positions()], [['lead', { string: 1, fret: 0 }]])
+  const staff = { id: edited.id, instrument: guitar, positions: [{ id: 'lead', string: 2 }] }
+  const pinned = scoreFretboard({ staves: [staff] }, edited, newNotes)
+  assert.deepEqual(pinned.positions().get('lead'), { string: 2, fret: 5 })
+  const capo = { ...staff, instrument: { ...guitar, capo: 2 } }
+  const retuned = scoreFretboard({ staves: [capo] }, edited, pinned)
+  assert.deepEqual(retuned.positions().get('lead'), { string: 2, fret: 3 })
+  assert.equal(scoreFretboard({ staves: [capo] }, edited, retuned).positions(), retuned.positions())
 })
 
 test('a pinned fingering reserves its whole duration, with the capo reducing the available frets', () => {

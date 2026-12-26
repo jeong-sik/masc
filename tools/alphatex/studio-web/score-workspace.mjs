@@ -1,4 +1,4 @@
-import { instrumentFor, stringsFor } from '../studio-sheet.mjs'
+import { scoreFretboard } from './score-fingering.mjs'
 import { selectionBar } from './proposal-audition.mjs'
 import { pageOf } from './score-bars.mjs'
 import { scoreSurface } from './score-surface.mjs'
@@ -56,8 +56,9 @@ export function scoreWorkspace(ui, bridge, actions) {
     const { sheet } = song
     const canSetSection = !song.id.startsWith('native-') && (song.kind !== 'cubase' || state.isPart)
     const canStructure = canSetSection && ['phrase', 'midi', 'dawproject'].includes(song.kind)
-    current = { ...state, canSetSection, canStructure, instrument: instrumentFor(sheet, track),
-      strings: stringsFor(sheet, track), sections: sheet?.sections ?? [], values: [...ui.snap.options] }
+    const fretboard = scoreFretboard(sheet, track, current?.fretboard)
+    current = { ...state, canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
+      sections: sheet?.sections ?? [], values: [...ui.snap.options] }
     tools(current)
     ui.paper.hidden = view !== 'score'
     ui.unavailable.hidden = true

@@ -1,7 +1,6 @@
 // The score is a view of sounding notes. A head on each side of a bar
 // line, the TAB number and the note in the roll all address the same ID.
 import { rhythmTicks } from './piano-roll.mjs'
-import { fingersFor } from './score-fingering.mjs'
 import { accidentalsFor, drumChannel } from './harmony.mjs'
 export { fingersFor, fretAt } from './score-fingering.mjs'
 
@@ -205,11 +204,11 @@ export const staffY = (row, degree) => row.bottomLine - degree * staffSpace / 2
 export const stringY = (row, string) => row.tabTop + (string - 1) * stringSpace
 
 export function scoreLayout(state, width) {
-  const { profile, instrument, track, strings } = state
+  const { profile, instrument, track, fretboard } = state
   const clef = track.channel === drumChannel ? percussion : clefs[instrument.clef]
   const written = spelling(clef, state.sections ?? [])
   const staff = clef.drum || profile !== 'tab', tab = !clef.drum && profile !== 'score'
-  const fingers = tab ? fingersFor(track.notes, instrument, strings) : new Map()
+  const fingers = tab ? fretboard.positions() : new Map()
   const rows = [], available = width - margin * 2 - clefSpace
   let bars = [], occupied = 0, top = margin
   function finish() {

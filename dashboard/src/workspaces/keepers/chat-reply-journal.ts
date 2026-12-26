@@ -205,8 +205,11 @@ export async function recoverCutReplyFromJournal(
   options?: {
     readonly signal?: AbortSignal
     readonly ownership?: KeeperOwnership
-    /** Reads the words of a request only once it has ended, or only while its turn runs. Its state is read either way. */
-    readonly wordsWhen?: 'ended' | 'running'
+    /**
+     * Reads the words of a request only once it has ended, or only when it has an answer or one on its way. Its state
+     * is read either way.
+     */
+    readonly wordsWhen?: 'ended' | 'running_or_succeeded'
   },
 ): Promise<Result<RecoveredReply, ApiError>> {
   const curSession = authSession.peek()
@@ -235,14 +238,15 @@ export async function recoverCutReplyFromJournal(
   )
   if (!operation.ok) return operation
   const { state } = operation.value
+  const hasEnded = state !== 'Queued' && state !== 'Running'
   const isAskedFor = options?.wordsWhen === undefined
-    || (options.wordsWhen === 'running' ? state === 'Running' : state !== 'Queued' && state !== 'Running')
+    || (options.wordsWhen === 'ended' ? hasEnded : state === 'Running' || state === 'Succeeded')
   if (!isAskedFor) {
     return ok({
       ...reconstructJournalReply([]), ...operation.value, journalProblem: null, lastSeq: null, attempt: null,
     })
   }
-  const isStateEnough = options?.wordsWhen === 'ended'
+  const isStateEnough = options?.wordsWhen !== undefined && hasEnded
   const allEvents: ChatJournalEvent[] = []
   let lastSeq: number | null = null
   let attempt: ChatJournalAttempt | null = null

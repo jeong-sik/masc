@@ -5,6 +5,9 @@ import { currentRoute, navigate, routeAddress } from '../routes/router'
 /** Signing in with Google or GitHub leaves the page, so the tab keeps the address and not the page. */
 const RETURN_ADDRESS_KEY = 'masc.shell.sign_in_return'
 
+/** The account that was signed in last in this tab. The screen that it left is not for another one. */
+const LAST_ACCOUNT_KEY = 'masc.shell.last_account'
+
 /** Called by everything that leads to a sign-in, before it does. */
 export function keepScreenForSignIn(): void {
   const route = currentRoute.peek()
@@ -18,11 +21,13 @@ export function keepScreenForSignIn(): void {
 }
 
 /** Somebody has signed in. Leaves the account screen for the screen they came from, if there is one. */
-export function returnAfterSignIn(): void {
+export function returnAfterSignIn(accountId: string): void {
   let address: string | null = null
   try {
-    address = window.sessionStorage.getItem(RETURN_ADDRESS_KEY)
+    const lastAccount = window.sessionStorage.getItem(LAST_ACCOUNT_KEY)
+    if (lastAccount === null || lastAccount === accountId) address = window.sessionStorage.getItem(RETURN_ADDRESS_KEY)
     window.sessionStorage.removeItem(RETURN_ADDRESS_KEY)
+    window.sessionStorage.setItem(LAST_ACCOUNT_KEY, accountId)
   } catch {
     return
   }

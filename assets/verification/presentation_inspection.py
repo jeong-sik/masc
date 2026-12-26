@@ -1,9 +1,11 @@
-(* python-pptx is the document parser, not a producer-supplied manifest.
-   Public APIs: https://python-pptx.readthedocs.io/en/latest/api/slides.html
-   and https://python-pptx.readthedocs.io/en/latest/api/shapes.html
-   XML preflight only constrains external input to the renderer:
-   https://lxml.de/parsing.html (no_network, resolve_entities, load_dtd). *)
-let source = {python|
+# Reads one PowerPoint file and writes what is on its slides as JSON:
+#   python -I -B -c <this program> PRESENTATION ENVIRONMENT OUTPUT
+#
+# python-pptx is the document parser, not a producer-supplied manifest.
+# Public APIs: https://python-pptx.readthedocs.io/en/latest/api/slides.html
+# and https://python-pptx.readthedocs.io/en/latest/api/shapes.html
+# XML preflight only constrains external input to the renderer:
+# https://lxml.de/parsing.html (no_network, resolve_entities, load_dtd).
 import hashlib, io, json, pathlib, posixpath, sys, urllib.parse, zipfile
 
 class PolicyError(Exception):
@@ -194,5 +196,5 @@ def main():
     with pathlib.Path(sys.argv[3]).open("x", encoding="utf-8") as output:
         json.dump(result, output, ensure_ascii=True, allow_nan=False)
 
-main()
-|python}
+if __name__ == "__main__":
+    main()

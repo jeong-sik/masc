@@ -1799,6 +1799,8 @@ export function ArtifactDraftEditor({
                 const anchorSource = renderDraftBlockAnchorSource(block.body)
                 const value = dirtyTextByBlock[block.id]?.text ?? serverText
                 const isDirty = dirtyTextByBlock[block.id] !== undefined
+                // A text that was cleared here and not saved is still on the server.
+                const isEmpty = block.body.kind === 'divider' || (value.trim() === '' && serverText.trim() === '')
                 const hasRemoteBanner = remoteChangedDirtyIds.includes(block.id)
                 const isNested = block.parent !== null
                 return html`
@@ -1839,7 +1841,7 @@ export function ArtifactDraftEditor({
                         </button>
                         <${ConfirmButton}
                           label="블록 삭제"
-                          question=${block.body.kind === 'divider' || value.trim() === '' ? null : '지우면 되돌릴 수 없습니다.'}
+                          question=${isEmpty ? null : '지우면 되돌릴 수 없습니다.'}
                           className="btn-ghost kn-btn-compact"
                           onConfirm=${() => void deleteBlock(block.id)}
                         >삭제<//>

@@ -2550,6 +2550,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     await waitFor(() => expect(view.queryByTestId(`draft-block-${empty}`)).toBeNull())
     expect(deleted).toEqual([empty])
 
+    // Clearing it here does not clear it on the server until it is saved.
+    fireEvent.input(view.getByTestId(`draft-block-input-${written}`), { target: { value: '' } })
     fireEvent.click(await deleteOf(written))
     expect(deleted).toEqual([empty])
     await sayYes(view.container, '삭제')

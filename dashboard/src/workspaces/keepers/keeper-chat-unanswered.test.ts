@@ -96,7 +96,16 @@ function serve(server: {
     if (pathname === '/api/v1/keepers/chat/stream') {
       const { request_id } = JSON.parse(String(init?.body)) as { request_id: string }
       sent = request_id
-      return frames([runStarted({ operationId: request_id, state: 'Running', queuedCount: 0 }), ...server.run!], server.end)
+      const { executionId } = server
+      return frames([
+        runStarted({ operationId: request_id, state: 'Running', queuedCount: 0 }),
+        ...executionId === undefined ? [] : [{
+          type: 'CUSTOM',
+          name: 'masc.KEEPER_CHAT_BATCH_BOUND',
+          value: { operation_id: request_id, execution_id: executionId },
+        }],
+        ...server.run!,
+      ], server.end)
     }
     if (pathname.endsWith('/chat/history/page')) {
       historyReads += 1
@@ -285,6 +294,29 @@ describe('what a turn without an answer had said', () => {
     await waitFor(() => expect(new Set(journalReads)).toEqual(new Set([OPERATION, 'op-2'])))
     await settled()
     expect(screen.getAllByText(SAID)).toHaveLength(1)
+  })
+
+  it('stays when the turn was answering several messages and their ends were read before the run ended here', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    let end!: (event: object) => void
+    const { historyReads } = serve({
+      history: (sent) => sent === null ? [] : [
+        asked(), asked(sent), ended('server_unavailable'), ended('server_unavailable', 'terminal_result', sent),
+      ],
+      executionId: OPERATION,
+      run: [says(SAID)],
+      end: new Promise((resolve) => { end = resolve }),
+    })
+    open()
+    send('What is the plan?')
+    await rowOf(SAID)
+    await readAgain(historyReads)
+    await screen.findByText(FAILURE)
+    const before = historyReads()
+    await act(async () => end(RUN_FAILED))
+    await waitFor(() => expect(historyReads()).toBeGreaterThan(before))
+    await settled()
+    expect((await rowOf(SAID)).textContent).toContain(FAILURE)
   })
 
   it('is not repeated under an answer that is there and could not be delivered', async () => {

@@ -7,9 +7,7 @@ const vm = require('node:vm');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const nativeSource = fs.readFileSync(path.join(root, 'lib/browser_page_script.ml'), 'utf8');
-const nativeScript = nativeSource.match(/let elements = \{\|([\s\S]*?)\|\}/)?.[1];
-assert.ok(nativeScript, 'native elements script exists');
+const nativeScript = fs.readFileSync(path.join(root, 'assets/browser/page-elements.js'), 'utf8');
 
 function fixture() {
   function element(tag, attrs = {}, properties = {}) {

@@ -16,6 +16,8 @@ const SCREEN = settingsSearchPath('slack')
 
 /** The account that the browser's cookie names, as the server sees it. */
 let account: string | null
+/** The account that the key signs in. */
+let keyAccount: string
 
 const address = () => routeAddress(currentRoute.value)
 const signedIn = () => waitFor(() => expect(authSession.value.kind).toBe('signed_in'))
@@ -38,6 +40,7 @@ const stay = (event: Event) => event.preventDefault()
 
 beforeEach(() => {
   account = null
+  keyAccount = 'acct-1'
   window.sessionStorage.clear()
   resetAuthStateForTests()
   resetObserverStateForTests()
@@ -51,7 +54,7 @@ beforeEach(() => {
         account_mode: 'Multi_account', auth_methods: { google: true, github: false, local_operator: true },
       })
     }
-    if (pathname === '/api/v1/auth/local-login') account = 'acct-1'
+    if (pathname === '/api/v1/auth/local-login') account = keyAccount
     if (account === null) return Response.json({ error: 'the route needs a credential' }, { status: 401 })
     switch (pathname) {
       case '/auth/session':
@@ -110,6 +113,21 @@ it('a request that the server refuses because the login has ended asks for a sig
   await act(() => apiGet('/api/v1/anything'))
   await gate()
   expect(address()).toBe(SCREEN)
+})
+
+it.each([
+  ['opens again for them', 'acct-1', SCREEN],
+  ['stays closed for the next person', 'acct-2', ROUTE.account],
+])('the screen of somebody whose login has ended %s', async (_label, next, end) => {
+  account = 'acct-1'
+  render(h(App, {}))
+  await signedIn()
+  account = null
+  await act(() => apiGet('/api/v1/anything'))
+  await pressOnGate()
+  keyAccount = next
+  await signInWithKey()
+  expect(address()).toBe(end)
 })
 
 it('signing out ends at the sign-in, and the next person stays there', async () => {

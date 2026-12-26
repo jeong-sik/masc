@@ -409,6 +409,8 @@ export interface ChatTranscriptEntry {
   readonly autonomousTurn?: boolean
   readonly deliveryState?: ChatDeliveryState
   readonly cutStream?: boolean
+  /** The observer brings this reply, or the rest of it, so this screen can lack a part of what it said. */
+  readonly isFollowed?: boolean
   readonly errorDetail?: string
   /** A person stopped the turn, which is no failure. `content` is what it had said by then, when this screen has it. */
   readonly stoppedTurn?: boolean

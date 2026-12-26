@@ -6,6 +6,7 @@
  (public_name masc)
  (modules_without_implementation sandbox_fleet_types)
  (private_modules
+  browser_script_source
   keeper_fork_installation
   keeper_turn_log_decode
   keeper_memory_journal_trend
@@ -465,3 +466,50 @@
    ppx_enumerate))
  (instrumentation
   (backend bisect_ppx)))
+
+; The scripts masc runs in a page, and the program that reads a presentation.
+; They are files so that a browser, Node and Python can read them as they are.
+(rule
+ (target browser_script_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let page_elements = {js|")
+    (cat %{dep:../assets/browser/page-elements.js})
+    (echo "|js}\n")
+    (echo "let scene = {js|")
+    (cat %{dep:../assets/browser/scene.js})
+    (echo "|js}\n")
+    (echo "let interact = {js|")
+    (cat %{dep:../assets/browser/interact.js})
+    (echo "|js}\n")
+    (echo "let pointer_target = {js|")
+    (cat %{dep:../assets/browser/pointer-target.js})
+    (echo "|js}\n")
+    (echo "let ego_native_error = {js|")
+    (cat %{dep:../assets/browser/ego-native-error.js})
+    (echo "|js}\n")
+    (echo "let ego_workflow = {js|")
+    (cat %{dep:../assets/browser/ego-workflow.js})
+    (echo "|js}\n")
+    (echo "let ego_page_events = {js|")
+    (cat %{dep:../assets/browser/ego-page-events.js})
+    (echo "|js}\n")
+    (echo "let ego_console = {js|")
+    (cat %{dep:../assets/browser/ego-console.js})
+    (echo "|js}\n")
+    (echo "let ego_cookie_write = {js|")
+    (cat %{dep:../assets/browser/ego-cookie-write.js})
+    (echo "|js}\n")
+    (echo "let ego_type_window = {js|")
+    (cat %{dep:../assets/browser/ego-type-window.js})
+    (echo "|js}\n")))))
+
+(rule
+ (target verification_presentation_inspection_parser.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let source = {python|")
+    (cat %{dep:../assets/verification/presentation_inspection.py})
+    (echo "|python}\n")))))

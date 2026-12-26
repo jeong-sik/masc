@@ -252,6 +252,45 @@ async function checkList(page) {
   record({ label: 'tab', initial: 'list', chosen: 'glass', restored: 'ink', reload: 'list', panel })
 }
 
+// Feed updates only through the tab's GraphQL read, keeping the same mounted canvas and roster.
+async function watchTurns(page, engine, id) {
+  const canvas = page.locator('[data-look="'+id+'"] .lk-stage .scroll canvas')
+  await canvas.evaluate(el => { window.mountedDrawing = el; window.lastPixels = null })
+  const team = ['morning-editor', 'valley-editor', 'blue-reader']
+  const readings = []
+  for (const [active, missing, count] of [
+    ['morning-editor', null, '1'], [null, 'morning-editor', '—'], ['valley-editor', 'morning-editor', '1+'],
+    ['valley-editor', null, '1'], [null, null, '0'], ['morning-editor', null, '1'],
+  ]) {
+    const reads = readings.length ? await page.evaluate(async ([active, missing]) => {
+      window.observedTexts.delete(window.mountedDrawing)
+      return window.tabProbe.refreshTurns(active, missing)
+    }, [active, missing]) : 0
+    const expected = '실행 '+count+' / 3명'
+    await page.waitForFunction(value => window.observedTexts.get(window.mountedDrawing)?.some(t => t.word === value), expected, { timeout: 7000 })
+    const image = await canvas.evaluate((el, names) => {
+      const labels = window.observedTexts.get(el)
+      const pixels = el.getContext('2d').getImageData(0,0,el.width,el.height).data
+      const before = window.lastPixels
+      let changed = 0
+      if (before) for (let i=0; i<pixels.length; i+=4) {
+        if (pixels[i]!==before[i] || pixels[i+1]!==before[i+1] || pixels[i+2]!==before[i+2]) changed++
+      }
+      window.lastPixels = pixels
+      return { same: el===window.mountedDrawing, size:[el.width,el.height], changed,
+        names:names.map(name => labels.findLast(t => t.word===name)) }
+    }, team)
+    record({label:engine+'-'+id+'-roster',active,missing,reads,expected,...image})
+    assert.ok(image.same && image.names.every(Boolean))
+    if (readings.length) {
+      assert.ok(reads>0 && image.changed>0)
+      assert.deepEqual(image.names,readings[0].names)
+      assert.deepEqual(image.size,readings[0].size)
+    }
+    readings.push(image)
+  }
+}
+
 async function chooseDirectly(page, engine) {
   await page.setViewportSize({width:1100,height:780})
   const list = page.getByTestId('lanes-view-flows')
@@ -261,6 +300,16 @@ async function chooseDirectly(page, engine) {
   const area = await toggle.boundingBox()
   assert.ok(area.width >= 24 && area.height >= 24)
   await root.evaluate(node => {
+    window.observedTexts = new WeakMap()
+    const text = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function(word, x, y) {
+      if (this.canvas.closest('.page')) {
+        const labels = window.observedTexts.get(this.canvas) ?? []
+        labels.push({ word, x, y })
+        window.observedTexts.set(this.canvas, labels)
+      }
+      return text.apply(this,arguments)
+    }
     window.seenPictures = []
     window.gpuCalls = []
     const make = HTMLCanvasElement.prototype.getContext
@@ -287,6 +336,8 @@ async function chooseDirectly(page, engine) {
   assert.equal(await page.getByTestId('lanes-look-line').count(),0)
   const gallery = page.locator('.lk-looks')
   await gallery.waitFor({state:'hidden'})
+  try { await watchTurns(page,engine,'quiet') }
+  catch (error) { report.failures.push(engine+' quiet roster: '+error.message); console.error(error) }
   if (engine === 'chromium') await page.screenshot({path:join(out,'direct-quiet.png')})
   await list.click()
   await toggle.waitFor()
@@ -296,6 +347,8 @@ async function chooseDirectly(page, engine) {
   await page.keyboard.press('Enter')
   await page.locator('[data-look="dusk"] .lk-stage .scroll canvas').waitFor()
   await gallery.waitFor({state:'hidden'})
+  try { await watchTurns(page,engine,'dusk') }
+  catch (error) { report.failures.push(engine+' dusk roster: '+error.message); console.error(error) }
   if (engine === 'chromium') await page.screenshot({path:join(out,'direct-dusk.png')})
   for (const [width,height] of [[980,780],[390,844],[1100,780]]) {
     await page.setViewportSize({width,height})

@@ -117,6 +117,19 @@ let check_role_at_boot ~config name expected =
       (Some expected) profile.instructions
 ;;
 
+let test_correct_creation_from_the_keyboard () =
+  with_fixture (fun ~config fx ->
+    let name = "tui-create" and instructions = "Read the changes" in
+    let check_unwritten () =
+      Alcotest.(check string) "no owner before saving" "none" (owner_label fx name);
+      Alcotest.(check bool) "no definition before saving" false (definition_exists ~config name)
+    in
+    Keeper_create_correction.run ~config ~base_path:config.Workspace.base_path
+      ~caller:(Some (admin_caller fx)) ~name ~instructions ~check_unwritten;
+    Alcotest.(check string) "the corrected Keeper has an owner" "operator" (owner_label fx name);
+    check_role_at_boot ~config name instructions)
+;;
+
 let test_a_created_keeper_is_an_operator_keeper () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-made" in
@@ -370,19 +383,18 @@ let test_a_refused_create_records_no_owner () =
 let test_a_create_boot_would_refuse_is_refused () =
   with_fixture (fun ~config fx ->
     let caller = Some (admin_caller fx) in
-    let refused ?field name changes =
+    let refused ~field name changes =
       List.iter
         (fun dry_run ->
           let response = create ~changes ~config ~caller ~dry_run name in
           Alcotest.(check int) (name ^ ": refused as invalid") 422
             (status_of response);
-          match field, response with
-          | Some expected, Error (_, body) ->
+          match response with
+          | Error (_, body) ->
             let open Yojson.Safe.Util in
-            Alcotest.(check string) "the editor can identify the rejected field" expected
+            Alcotest.(check string) (name ^ ": the editor can identify the rejected field") field
               (body |> member "error" |> member "field" |> to_string)
-          | Some _, Ok _ -> Alcotest.fail "an invalid declaration was accepted"
-          | None, _ -> ())
+          | Ok _ -> Alcotest.fail "an invalid declaration was accepted")
         [ true; false ];
       Alcotest.(check string) (name ^ ": no owner") "none" (owner_label fx name);
       Alcotest.(check bool) (name ^ ": no file") false (definition_exists ~config name)
@@ -391,13 +403,19 @@ let test_a_create_boot_would_refuse_is_refused () =
     invalid_role "no-role" docker;
     invalid_role "blank-role" (set_keeper "instructions" " \n\t " :: docker);
     invalid_role "placeholder-role" (set_keeper "instructions" "OPERATOR_TODO" :: docker);
-    refused "no-profile" [ instructions ];
-    refused "docker-no-image" [ instructions; set_keeper "sandbox_profile" "docker" ];
-    refused "microvm-no-image" [ instructions; set_keeper "sandbox_profile" "microvm" ];
-    refused
-      "docker-blank-image"
+    refused ~field:"keeper.sandbox_profile" "no-profile" [ instructions ];
+    let missing_image = refused ~field:"keeper.sandbox_image" in
+    missing_image "docker-no-image" [ instructions; set_keeper "sandbox_profile" "docker" ];
+    let vm = [ instructions; set_keeper "sandbox_profile" "microvm" ] in
+    (match Keeper_microvm_backend.default_for_host () with
+     | None -> refused ~field:"keeper.microvm_backend" "microvm-no-runtime" vm
+     | Some _ -> missing_image "microvm-host-runtime" vm);
+    let backend = Keeper_microvm_backend.(to_string Microsandbox) in
+    missing_image "microvm-no-image" (set_keeper "microvm_backend" backend :: vm);
+    missing_image "docker-blank-image"
       [ instructions; set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" " " ];
-    refused "remote-no-endpoint" [ instructions; set_keeper "sandbox_profile" "remote_ssh" ];
+    refused ~field:"keeper.remote_endpoint" "remote-no-endpoint"
+      [ instructions; set_keeper "sandbox_profile" "remote_ssh" ];
     let name = "remote-made" in
     Alcotest.(check int)
       "remote_ssh is created with its endpoint and no image"
@@ -877,6 +895,10 @@ let () =
             "a created Keeper is an operator Keeper"
             `Quick
             test_a_created_keeper_is_an_operator_keeper
+        ; Alcotest.test_case
+            "keyboard input corrects each missing field before the Keeper is written"
+            `Quick
+            test_correct_creation_from_the_keyboard
         ; Alcotest.test_case
             "a created Keeper works when the person chose"
             `Quick

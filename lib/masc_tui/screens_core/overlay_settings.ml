@@ -802,12 +802,12 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                      ~ko:"△ 새 Keeper 이름 미지정 — [n] 키로 이름을 입력하세요"
                      ~en:"△ New Keeper name unset — press [n] to enter name") )
             else
-              ( Typography.status ~bg:kbg ~bold:true theme Theme.Status_ok
+              ( Typography.anchor ~bg:kbg theme
               , Say.resolve lang
                   (Say.make
-                     ~ko:(Printf.sprintf "✓ 새 Keeper: %s  ([n] 변경 · [d] 검증 · [Ctrl+S] 생성)"
+                     ~ko:(Printf.sprintf "%s [n] 이름 · [2] 지시문 · [3] 실행 환경 · [d] 검토 · [Ctrl+S] 생성"
                             model.config.new_keeper_name)
-                     ~en:(Printf.sprintf "✓ New Keeper: %s  ([n] Rename · [d] Diff · [Ctrl+S] Create)"
+                     ~en:(Printf.sprintf "%s [n] Rename · [2] Instructions · [3] Sandbox · [d] Review · [Ctrl+S] Create"
                             model.config.new_keeper_name)) )
           in
           ignore
@@ -849,10 +849,10 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                           (Glyph.to_utf8 Glyph.Check_mark) sid rel)
                    ~en:(Printf.sprintf "%s Saved · snapshot:%s · %s"
                           (Glyph.to_utf8 Glyph.Check_mark) sid rel)) )
-      | Config_store.Save_failed err ->
+      | Config_store.Save_failed { reason; _ } ->
           Some
             ( Typography.status ~bg ~bold:true theme Theme.Status_critical,
-              Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Live_failing) err )
+              Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Live_failing) reason )
       | Config_store.Save_idle -> (
           match model.config.last_snapshot_id with
           | Some sid ->

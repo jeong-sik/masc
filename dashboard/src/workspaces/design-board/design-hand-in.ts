@@ -1,0 +1,136 @@
+/** 「맡기기」: what a person marked goes to the host, as the answer to its question. */
+
+import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
+import { resourceCache, type Observed } from '../../core/resource-cache'
+import { err, ok, type Result } from '../../lib/result'
+import { answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, type ToldKeeper } from '../runtime/addon-asks-read'
+import type { LaneAddonAsksResponse } from '../runtime/types'
+import { answersOf, NO_ANSWER, type AskAnswerDraft, type AskAnswers } from '../work/ask-answer'
+import type { AskQuestionItem } from '../work/types'
+import type { Round } from './design-answers'
+import { forgetMarks, marksOn, saysSomething, type Marks, type Which } from './design-marks'
+
+export type HandIn =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'sending' }
+  | { readonly kind: 'recorded'; readonly marks: Marks; readonly told: ToldKeeper | null }
+  /** The host takes no answer any more. The round says who answered, or why the question was taken back. */
+  | { readonly kind: 'closed' }
+  /** Nothing says whether the answer is there. The round shows it when it is, and it can be handed in again. */
+  | { readonly kind: 'unsure' }
+  /** The answer is not there. */
+  | { readonly kind: 'refused'; readonly say: string }
+
+/** An answer is written down in an instant. A telephone that lost its network never says so by itself. */
+const ANSWER_WITHIN_MS = 20_000
+
+/** The questions that the design studio's worker asks about a round (`design_show`). */
+const WHICH = 'which'
+const WHY = 'why'
+const WORDS = 'words'
+
+const SKIPPED: AskAnswerDraft = { ...NO_ANSWER, isSkipped: true }
+
+const choiceOf = (round: Round, which: Which) => (which.kind === 'this' ? `${round.design}/${which.draft}` : which.kind)
+
+/**
+ * The answer to every question that the host asks about this round. A question without a mark is answered as skipped:
+ * the host takes nothing less than all of them. A question that this board does not show is not answered for the person.
+ */
+export function answersFor(round: Round, questions: readonly AskQuestionItem[], marks: Marks): Result<AskAnswers, string> {
+  const words = marks.words.trim()
+  const given = new Map<string, AskAnswerDraft>()
+  given.set(WHICH, marks.which === null
+    ? { ...NO_ANSWER, text: words }
+    : { ...NO_ANSWER, choiceIds: [choiceOf(round, marks.which)] })
+  if (marks.because.length > 0) given.set(WHY, { ...NO_ANSWER, choiceIds: marks.because })
+  if (marks.which !== null && words !== '') given.set(WORDS, { ...NO_ANSWER, text: words })
+
+  const asked = new Map(questions.map(question => [question.questionId, question]))
+  const known = [...asked.keys()].every(id => id === WHICH || id === WHY || id === WORDS)
+  const takes = ([id, { choiceIds }]: readonly [string, AskAnswerDraft]) => {
+    const question = asked.get(id)
+    return question !== undefined && choiceIds.every(choice => question.choices.some(offered => offered.choiceId === choice))
+  }
+  const whole = answersOf(questions, new Map([...asked.keys()].map(id => [id, given.get(id) ?? SKIPPED])))
+  return known && [...given].every(takes) && whole.kind === 'complete'
+    ? ok(whole.answers)
+    : err('이 물음은 여기에서 답할 수 없습니다. 플러그인 화면에서 답해 주세요.')
+}
+
+export interface Counter {
+  /** How handing in the answer to this question goes. */
+  of(round: Round): ReadonlySignal<HandIn>
+  /** Whether the host still waits for the answer. The worker, which keeps the rounds, hears of one a moment later. */
+  waits(round: Round): boolean
+  /** Reads what the host asks about the questions that wait, so that an answer can leave at once. */
+  prepare(): void
+  /** Hands in what is marked. While one answer is on its way no other leaves. */
+  handIn(round: Round): Promise<void>
+}
+
+/** `reread` reads the rounds again: they say what became of an answer. */
+export function openCounter(installationId: string, reread: () => void): Counter {
+  const states = new Map<string, Signal<HandIn>>()
+  function stateOf(round: Round): Signal<HandIn> {
+    const had = states.get(round.ask)
+    if (had !== undefined) return had
+    const state = signal<HandIn>({ kind: 'idle' })
+    states.set(round.ask, state)
+    return state
+  }
+
+  function askedIn(asks: Observed<LaneAddonAsksResponse> | undefined, round: Round): readonly AskQuestionItem[] | undefined {
+    return asks?.kind === 'value'
+      ? asks.data.asks.find(ask => ask.declaration_id === installationId && ask.ask_id === round.ask)?.questions
+      : undefined
+  }
+
+  async function send(round: Round, marks: Marks): Promise<HandIn> {
+    let questions = askedIn(resourceCache.peek<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY), round)
+    if (questions === undefined) {
+      const asks = await readLaneAddonAsks('manual')
+      if (asks.kind !== 'value') return { kind: 'refused', say: '서버와 이어지지 않아 보내지 못했습니다.' }
+      questions = askedIn(asks, round)
+      if (questions === undefined) return { kind: 'refused', say: '서버가 모르는 물음이거나 이미 닫힌 물음입니다.' }
+    }
+    const answers = answersFor(round, questions, marks)
+    if (!answers.ok) return { kind: 'refused', say: answers.error }
+    const sent = await answerLaneAddonAsk(
+      { declaration_id: installationId, ask_id: round.ask }, answers.value, { timeoutMs: ANSWER_WITHIN_MS },
+    )
+    if (sent.ok) return { kind: 'recorded', marks, told: sent.value }
+    switch (sent.error.kind) {
+      case 'conflict_cas': return { kind: 'closed' }
+      case 'validation':
+      case 'not_found': return { kind: 'refused', say: `서버가 이 답을 받지 않았습니다. ${sent.error.message}` }
+      case 'unauthorized':
+      case 'forbidden':
+      case 'csrf_rejected': return { kind: 'refused', say: '이 계정으로는 답할 수 없습니다. 다시 로그인해 주세요.' }
+      case 'aborted':
+      case 'epoch_stale':
+      case 'timeout':
+      case 'network':
+      case 'server':
+      case 'decode': return { kind: 'unsure' }
+    }
+  }
+
+  const waits = ({ kind }: HandIn) => kind !== 'recorded' && kind !== 'closed'
+
+  return {
+    of: stateOf,
+    waits: round => waits(stateOf(round).value),
+    prepare() { void readLaneAddonAsks('mount') },
+    async handIn(round) {
+      const state = stateOf(round)
+      const marks = marksOn(installationId, round)
+      if (state.peek().kind === 'sending' || !waits(state.peek()) || !saysSomething(marks)) return
+      state.value = { kind: 'sending' }
+      const became = await send(round, marks)
+      state.value = became
+      if (became.kind === 'recorded') forgetMarks(installationId, round)
+      reread()
+    },
+  }
+}

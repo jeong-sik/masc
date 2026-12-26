@@ -1,7 +1,7 @@
-// The board shows what the design studio of its installation keeps, and its keys are its own.
+// What a person answers reaches the host's question, whole and once, and the board shows the answer that stands.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { designBoardPath, designQuestionLink } from '../../routes/paths'
@@ -43,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   vi.restoreAllMocks()
   resourceCache.clearAll()
   resetRouterForTests()
@@ -55,6 +56,67 @@ function openAt(link: string) {
   return render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
 }
 const openQuestion = () => openAt(designQuestionLink(board, { design: 'slow-bread', round: 3 }))
+const press = async (name: string) => { fireEvent.click(await screen.findByRole('button', { name })) }
+const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true'
+const write = (words: string) => { fireEvent.input(screen.getByLabelText('하고 싶은 말'), { target: { value: words } }) }
+/** What this browser has from before. */
+const keep = (marks: unknown) =>
+  localStorage.setItem(`dashboard:design-board:${JSON.stringify([board, 'slow-bread:3'])}`, JSON.stringify(marks))
+
+it('answers every question of the host with the draft that was pressed, the reasons and the words', async () => {
+  openQuestion()
+  await press('2번, 이것')
+  await press('색')
+  write('제목은 더 작게요')
+  await press('맡기기')
+
+  await screen.findByText('2번, 이것')
+  expect(studio.answers).toEqual([{
+    ask_id: 'slow-bread:3',
+    answers: [
+      { question_id: 'which', response: { kind: 'chose', choice_ids: ['slow-bread/2'] } },
+      { question_id: 'why', response: { kind: 'chose', choice_ids: ['colour'] } },
+      { question_id: 'words', response: { kind: 'wrote', text: '제목은 더 작게요' } },
+    ],
+  }])
+})
+
+it('answers in words alone, and skips what was left open', async () => {
+  openQuestion()
+  await press('말로 하기')
+  write('둘을 섞어 주세요')
+  await press('맡기기')
+
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(studio.answers[0]?.answers).toEqual([
+    { question_id: 'which', response: { kind: 'wrote', text: '둘을 섞어 주세요' } },
+    { question_id: 'why', response: { kind: 'skipped' } },
+    { question_id: 'words', response: { kind: 'skipped' } },
+  ])
+})
+
+it('says why when the answer is written down and the Keeper did not hear of it', async () => {
+  between = async (path) => path.endsWith('/ask-answer')
+    ? Response.json({ recorded: true, told: { keeper: 'bakery', delivered: false, detail: 'its queue is closed' } })
+    : undefined
+  openQuestion()
+  await press('비슷합니다')
+  await press('맡기기')
+
+  expect((await screen.findByText(/its queue is closed/)).textContent).toContain('bakery')
+})
+
+it('keeps each draft with its own clip when two of them have changed places', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  openQuestion()
+  await press('3번 보기')
+  await press('3번, 이것')
+  await press('맡기기')
+
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(studio.answers[0]?.answers[0]?.response.choice_ids).toEqual(['slow-bread/5'])
+})
 
 it('turns to the draft of a digit before the shell takes the key for another workspace', async () => {
   const shell = vi.fn((event: KeyboardEvent) => event.defaultPrevented)
@@ -66,6 +128,94 @@ it('turns to the draft of a digit before the shell takes the key for another wor
 
   expect(shell).toHaveReturnedWith(true)
   expect(screen.getByRole('button', { name: '3번 보기' }).getAttribute('aria-current')).toBe('true')
+})
+
+it('keeps what is marked when the network is lost, and hands it in once more when asked', async () => {
+  let sent = 0
+  between = (path) => {
+    if (!path.endsWith('/ask-answer')) return undefined
+    sent += 1
+    if (sent > 1) return undefined
+    throw new TypeError('Failed to fetch')
+  }
+  openQuestion()
+  await press('비슷합니다')
+  await press('맡기기')
+  await screen.findByText(/답이 갔는지 확인하지 못했습니다/)
+  expect(pressed('비슷합니다')).toBe(true)
+
+  await press('맡기기')
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+  expect(sent).toBe(2)
+})
+
+it('sends one answer when the button is pressed twice', async () => {
+  let release = () => {}
+  let sent = 0
+  between = (path) => {
+    if (!path.endsWith('/ask-answer')) return undefined
+    sent += 1
+    return new Promise(resolve => { release = () => resolve(undefined) })
+  }
+  openQuestion()
+  await press('1번, 이것')
+  const handIn = await screen.findByRole('button', { name: '맡기기' })
+  act(() => { handIn.click(); handIn.click() })
+  await waitFor(() => expect(sent).toBe(1))
+  await act(async () => release())
+
+  await screen.findByText('1번, 이것')
+  expect(sent).toBe(1)
+})
+
+it('shows the answer that somebody else gave first, and the words that were not handed in', async () => {
+  openQuestion()
+  await press('1번, 이것')
+  write('첫째가 따뜻합니다')
+  // From another telephone.
+  await studio.fetch('/api/v1/lane-addons/ask-answer', { body: JSON.stringify({
+    declaration_id: board, ask_id: 'slow-bread:3', answers: [
+      { question_id: 'which', response: { kind: 'chose', choice_ids: ['slow-bread/5'] } },
+      { question_id: 'why', response: { kind: 'skipped' } }, { question_id: 'words', response: { kind: 'skipped' } },
+    ],
+  }) })
+  studio.hear()
+  await press('맡기기')
+
+  await screen.findByText('3번, 이것')
+  expect(screen.getByRole('button', { name: '3번 보기' }).getAttribute('aria-current')).toBe('true')
+  screen.getByText('첫째가 따뜻합니다')
+  expect(screen.queryByRole('button', { name: '맡기기' })).toBeNull()
+})
+
+it('hands in the answer as soon as the host knows the question', async () => {
+  let known = false
+  between = async (path) => path.endsWith('/asks') && !known ? Response.json({ asks: [] }) : undefined
+  openQuestion()
+  await press('비슷합니다')
+  await press('맡기기')
+  await screen.findByText(/서버가 모르는 물음/)
+
+  known = true
+  await press('맡기기')
+  await waitFor(() => expect(studio.answers).toHaveLength(1))
+})
+
+it('opens with the draft in front that was marked before a reload', async () => {
+  keep({ which: { kind: 'this', draft: 5 }, because: [], words: '' })
+  openQuestion()
+
+  expect((await screen.findByRole('button', { name: '3번 보기' })).getAttribute('aria-current')).toBe('true')
+  expect(pressed('3번, 이것')).toBe(true)
+})
+
+it('finds after a reload what was marked before, and nothing that this question does not have', async () => {
+  keep({ which: { kind: 'this', draft: 1 }, because: ['colour', 'motion'], words: '따뜻합니다' })
+  openQuestion()
+
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('하고 싶은 말')).value).toBe('따뜻합니다')
+  expect(pressed('색')).toBe(true)
+  expect(['1번, 이것', '2번, 이것', '3번, 이것'].some(pressed)).toBe(false)
 })
 
 it('reads the studio again when asked, after a reading that failed', async () => {

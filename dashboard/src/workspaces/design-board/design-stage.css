@@ -1,4 +1,4 @@
-/* The drafts on the mat, and the seam between two of them. */
+/* The drafts on the mat, what holds the chosen one, and the seam between two of them. */
 
 .db-view {
   position: relative;
@@ -76,7 +76,7 @@
   scroll-snap-stop: always;
 }
 
-/* No sheet throws a shadow on its neighbour: the colours on both sides of a seam are the drafts' own. */
+/* No sheet or strap throws a shadow on the neighbour: the colours on both sides of a seam are the drafts' own. */
 .db-sheet {
   position: sticky;
   flex: none;
@@ -116,6 +116,89 @@
   background: var(--db-tied);
   transform-origin: 0 0;
   transition: transform var(--t-med) linear;
+}
+
+/* ── What holds a draft at its foot ── */
+
+.db-foot {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: grid;
+  height: 76px;
+  place-items: center;
+  pointer-events: none;
+}
+
+.db-foot > * {
+  grid-area: 1 / 1;
+}
+
+/* The strap runs across the whole draft. The clip closes over it. */
+.db-band {
+  width: 100%;
+  height: 26px;
+  background:
+    repeating-linear-gradient(90deg, #ffffff 0 9px, transparent 9px 16px) 0 4px / 100% 2px no-repeat,
+    repeating-linear-gradient(90deg, #ffffff 0 9px, transparent 9px 16px) 0 calc(100% - 4px) / 100% 2px no-repeat,
+    linear-gradient(#ffffff2e, transparent 40%, #0000002e),
+    var(--db-tied);
+  box-shadow: 0 1px 0 var(--db-tied-edge), 0 5px 10px -2px rgb(0 0 0 / 0.5);
+  clip-path: inset(-12px 0);
+  animation: db-pulled var(--t-slow) var(--ease-out);
+}
+
+@keyframes db-pulled {
+  from { clip-path: inset(-12px 50%); }
+}
+
+.db-clip {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-width: 152px;
+  height: 56px;
+  padding: 0 var(--sp-6);
+  align-content: center;
+  justify-items: center;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: var(--fs-20);
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.5)) drop-shadow(0 5px 8px rgb(0 0 0 / 0.45));
+  transition: transform var(--t-fast) var(--ease-out);
+}
+
+/* Its jaw is at the top, on the page. Its back rests on the beam. */
+.db-clip::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(#59625f 0 2px, #2c3230 2px, var(--db-metal) 60%, #060707);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 8px 100%);
+}
+
+.db-clip > small {
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.db-clip:is([aria-pressed="true"], [data-shut])::before {
+  background: linear-gradient(#63c9a8 0 2px, #13926f 2px, var(--db-tied) 40%, var(--db-tied-edge));
+}
+
+.db-clip[data-shut] {
+  cursor: default;
+}
+
+.db-clip:not([data-shut], :disabled):active {
+  transform: translateY(2px) scale(0.98);
 }
 
 /* ── The seam ── */

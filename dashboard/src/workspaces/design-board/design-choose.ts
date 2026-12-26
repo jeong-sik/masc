@@ -1,55 +1,122 @@
-/** One question: its drafts, at the same place of the page. */
+/** One question: the drafts, and what the person answers. Nothing is decided before 「맡기기」. */
 
 import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
-import { designBoardPath } from '../../routes/paths'
-import type { Round } from './design-answers'
+import { designBoardPath, designQuestionLink } from '../../routes/paths'
+import type { Facet, Round } from './design-answers'
 import type { Board } from './design-board'
 import { frameLike, framesOf, picturesIn, shotOf } from './design-frames'
+import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
-import { DesignStage } from './design-stage'
+import { forgetMarks, mark, marksOn, saysSomething, type Which } from './design-marks'
+import { DesignStage, nameOf } from './design-stage'
 import { useStand } from './design-stand'
 import { roundOf } from './design-store'
 
+const same = (one: Which | null, other: Which) =>
+  one?.kind === other.kind && (other.kind !== 'this' || (one.kind === 'this' && one.draft === other.draft))
+
 function Question({ board, round }: { board: Board; round: Round }) {
-  const { installationId, shelf } = board
+  const { installationId, shelf, counter } = board
   const front = board.store.front.value
   const frames = framesOf(round)
   const [frame, setFrame] = useState(() => frameLike(frames, window.innerWidth)?.name ?? '')
   const shots = round.order.flatMap(draft => shotOf(round, draft, frame) ?? [])
   const single = round.order.length === 1
 
+  const marks = marksOn(installationId, round)
+  const handIn = counter.of(round).value
+  const said: Said | null = round.answer !== null ? saidIn(round.answer) : handIn.kind === 'recorded' ? handIn.marks : null
+  const open = said === null && round.withdrawn === null
+  const { which } = said ?? marks
+  const chosen = which?.kind === 'this' ? round.order.indexOf(which.draft) : null
+
   const tall = Math.max(1, ...shots.map(shot => shot.height))
-  const stand = useStand({ count: round.order.length, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const stand = useStand({ count: round.order.length, chosen, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const [hand, setHand] = useState<'folded' | 'open' | 'writes'>(() => (saysSomething(marks) ? 'open' : 'folded'))
 
   // The pictures of the frame on display come first. The rest are there before anybody turns to them.
   useEffect(() => {
     const first = frames.find(({ name }) => name === frame)
     return shelf.want(picturesIn(round, [first, ...frames.filter(one => one !== first)]))
   }, [shelf, round.ask, frame])
+  // An answer is shown with the draft that it chose, whoever gave it.
+  useEffect(() => { if (!open && chosen !== null) stand.bring(chosen) }, [open, chosen])
+  // What is marked on a closed question can become nothing any more. It goes when the person does.
+  useEffect(() => (open ? undefined : () => forgetMarks(installationId, round)), [installationId, round.ask, open])
+
+  const answer = (next: Which) => {
+    const taken = same(marks.which, next)
+    mark(installationId, round, { which: taken ? null : next })
+    if (!taken) setHand('open')
+  }
+  const unfold = () => setHand(hand !== 'folded' ? 'folded' : saysSomething(marks) ? 'open' : 'writes')
+  const locked = handIn.kind === 'sending' || handIn.kind === 'closed'
+  const foot = (index: number) => {
+    const held = chosen === index
+    const words = single ? '이대로 좋습니다' : '이것'
+    return html`
+      ${held && html`<i className="db-band" aria-hidden="true" />`}
+      ${open
+        ? html`
+          <button
+            type="button" className="db-clip" aria-pressed=${held} aria-label=${single ? words : `${nameOf(index)}, ${words}`}
+            disabled=${locked} onClick=${() => answer({ kind: 'this', draft: round.order[index]! })}
+          >${!single && html`<small>${nameOf(index)}</small>`}${words}</button>`
+        : held && html`<span className="db-clip" data-shut="true">${!single && html`<small>${nameOf(index)}</small>`}${words}</span>`}`
+  }
+  const all = (kind: 'alike' | 'none', words: string) => html`
+    <button
+      type="button" className="db-key db-soft" aria-pressed=${which?.kind === kind} disabled=${locked}
+      onClick=${() => answer({ kind })}
+    >${words}</button>`
 
   const card = front.kind === 'known' ? front.value.cards[round.design] : undefined
+  const next = front.kind === 'known' ? front.value.waiting.find(one => one.ask !== round.ask && counter.waits(one)) : undefined
   return html`
-    <${DesignStage} shelf=${shelf} round=${round} frame=${frame} tall=${tall} stand=${stand}>
+    <${DesignStage} shelf=${shelf} round=${round} frame=${frame} tall=${tall} stand=${stand} foot=${foot}>
       <h1>${round.question}</h1>
       ${card !== undefined && card.brief !== '' && html`<p>${card.brief}</p>`}
     <//>
     <footer className="db-beam">
+      ${open && hand !== 'folded' && html`
+        <${DesignHand}
+          round=${round} marks=${marks} handIn=${handIn} locked=${locked} writes=${hand === 'writes'}
+          onMark=${(change: { because?: readonly Facet[]; words?: string }) => mark(installationId, round, change)}
+          onHandIn=${() => void counter.handIn(round)}
+        />`}
+      ${!open && html`
+        <${DesignSaid} round=${round} said=${said} told=${handIn.kind === 'recorded' ? handIn.told : null} left=${marks.words.trim()}>
+          ${next !== undefined && html`<a className="db-key" href=${`#${designQuestionLink(installationId, next)}`}>다음 물음</a>`}
+          <a className="db-key db-soft" href=${`#${designBoardPath(installationId)}`}>볼 것</a>
+        <//>`}
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designBoardPath(installationId)}`} aria-label="볼 것으로 돌아가기" title="볼 것">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
-        ${!single && html`<${DesignThumbs} shelf=${shelf} round=${round} frame=${frame} stand=${stand} />`}
+        ${!single && html`<${DesignThumbs}
+          shelf=${shelf} round=${round} frame=${frame} stand=${stand} chosen=${chosen}
+          tied=${which?.kind === 'alike' || which?.kind === 'none' ? which.kind : undefined}
+        />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         <${DesignAlone} stand=${stand} />
+        ${open && html`
+          <div className="db-others" role="group" aria-label="다른 답">
+            ${!single && all('alike', '비슷합니다')}
+            ${all('none', single ? '다시 그려 주세요' : '다 별로입니다')}
+            <button type="button" className="db-key db-soft" aria-expanded=${hand !== 'folded'} onClick=${unfold}>
+              ${hand !== 'folded' ? '접기' : saysSomething(marks) ? '맡기러 가기' : '말로 하기'}
+            </button>
+          </div>`}
       </div>
     </footer>`
 }
 
 export function DesignChoose({ board, design, round: number }: { board: Board; design: string; round: number }) {
-  const { store } = board
+  const { store, counter } = board
   useEffect(() => store.watchFront(), [store])
   useEffect(() => store.watchDesign(design), [store, design])
+  useEffect(() => { counter.prepare() }, [counter])
   const round = roundOf(store, design, number)
   if (round !== undefined) return html`<${Question} key=${round.ask} board=${board} round=${round} />`
   const history = store.design(design).value

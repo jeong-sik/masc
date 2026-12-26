@@ -36,17 +36,23 @@ export interface Stand {
  * The browser's own scrolling holds the place: down is the place on the page, the same for every draft. For a draft that
  * stands alone, across is which draft that is. So a finger, a wheel and a key all move the same thing.
  */
-export function useStand({ count, page, tall }: {
+export function useStand({ count, page, tall, chosen }: {
   readonly count: number
   /** The width of the pages, and the height of the longest, in CSS pixels. */
   readonly page: number
   readonly tall: number
+  /** The draft that is marked as the one. It keeps its place when another comes. */
+  readonly chosen: number | null
 }): Stand {
   const stage = useRef<HTMLDivElement>(null)
   const [{ outer, width, height }, setSize] = useState({ outer: 0, width: 0, height: 0 })
   const [single, setSingle] = useState(false)
   const [lying, setLying] = useState<Lying>(() => asDrawn(count))
-  const [{ at, before }, setFront] = useState({ at: 0, before: Math.min(1, count - 1) })
+  // A question that opens again has the marked draft in front: that is the one that would be handed in.
+  const [{ at, before }, setFront] = useState(() => {
+    const first = chosen ?? 0
+    return { at: first, before: first === 0 ? Math.min(1, count - 1) : 0 }
+  })
   const [held, setHeld] = useState<Held | null>(null)
 
   // By the width with the scroll bar, which only comes with the second draft.
@@ -57,8 +63,8 @@ export function useStand({ count, page, tall }: {
   const row = seats === 1 ? asDrawn(count) : lying
   const now = lyingWhile(row, held)
   const stands = (draft: number) => (seats === 1 ? draft === at : lying.indexOf(draft) < seats)
-  /** The place that another draft takes. */
-  const giving = seats - 1
+  /** The place that another draft takes: the last one whose draft is not the chosen one. */
+  const giving = seats > 1 && lying[seats - 1] === chosen ? seats - 2 : seats - 1
 
   const scrollTo = (draft: number) => { stage.current?.scrollTo({ left: draft * width, behavior: 'instant' }) }
   const goTo = (draft: number) => {
@@ -85,7 +91,7 @@ export function useStand({ count, page, tall }: {
   useLayoutEffect(() => {
     const before = had.current
     had.current = seats
-    const main = before === 1 ? at : lying[0]!
+    const main = before === 1 ? at : chosen !== null && lying.indexOf(chosen) < before ? chosen : lying[0]!
     if (seats === 1) goTo(main)
     else setLying(was => (was.indexOf(main) < seats ? was : swapped(was, was.indexOf(main), 0)))
   }, [seats, width])

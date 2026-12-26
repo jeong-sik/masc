@@ -43,11 +43,11 @@ function Bundle({ board, round, card }: { board: Board; round: Round; card: Card
 }
 
 export function DesignWaiting({ board }: { board: Board }) {
-  const { installationId, store, shelf } = board
+  const { installationId, store, shelf, counter } = board
   const front = store.front.value
   const trouble = front.kind === 'failed' ? front.say : front.kind === 'known' ? front.trouble : undefined
   const known = front.kind === 'known' ? front.value : undefined
-  const waiting = known?.waiting ?? []
+  const waiting = known?.waiting.filter(counter.waits) ?? []
 
   useEffect(() => store.watchFront(), [store])
   const pictures = waiting.flatMap(round => picturesIn(round, [firstFrame(round)])).join()

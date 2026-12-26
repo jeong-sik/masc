@@ -996,7 +996,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       const res = await answerLaneAddonAsk(ask, answers)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setBanner(res.value && { kind: 'err', text: `응답은 기록했지만 Keeper ${res.value.keeper} 에게 전하지 못했습니다: ${res.value.detail}` })
+        const told = res.value
+        setBanner(told?.delivered === false
+          ? { kind: 'err', text: `응답은 기록했지만 Keeper ${told.keeper} 에게 전하지 못했습니다: ${told.detail}` }
+          : null)
         pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
         await loadAddons('manual')
       } else {

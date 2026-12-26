@@ -37,7 +37,7 @@ let detach (form : Form.t) ~target =
         let* () = Form.require
             (not (Observed.is_stale rt.lane_addons)
              && Option.exists (fun (selected, _) -> selected = target)
-                  (Addon_inspector_reads.selected_removal rt))
+                  (Result.to_option (Addon_inspector_reads.selected_removal rt)))
             (say "설치가 바뀌었습니다. 목록에서 다시 선택하세요."
                "Installation changed. Select it again in the list.") in
         let inspected = match rt.addon_detail, Runtime_addon_rows.target rt with

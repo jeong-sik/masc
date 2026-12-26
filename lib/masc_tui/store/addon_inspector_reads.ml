@@ -9,27 +9,44 @@ let visible (m : Model.t) =
   && Rbac.is_allowed m.auth_session Rbac.Workspace_read
 
 let selected_removal (rt : Runtime_state.t) =
+  let reason ko en = Error (Say.make ~ko ~en) in
+  let select () = reason "설치 목록에서 해제할 항목을 고르세요."
+      "Select an installation or a manual run first." in
   match Runtime_addons_store.selected_addon_instance rt with
-  | Some inst -> Some (Nav.Detach_worker inst.instance_id, inst.title)
-  | None when rt.addon_view <> Installations -> None
+  | Some inst -> Ok (Nav.Detach_worker inst.instance_id, inst.title)
+  | None when rt.addon_view <> Installations -> select ()
   | None ->
       (* A mismatched or restarting worker is not a disabled installation. *)
       match Runtime_addon_rows.selected rt with
       | Some (Installation (d, None))
         when not d.enabled && d.application_kind = Inactive && Option.is_none d.instance_id
              && Wire_common.is_lowercase_sha256_hex d.source_revision ->
-          Some (Nav.Remove_inactive { installation_id = d.id; source_path = d.source_path;
-                                     source_revision = d.source_revision; desired_revision = d.desired_revision },
-                d.title)
-      | Some (Installation _ | Worker _ | Record _ | Issue _) | None -> None
+          Ok (Nav.Remove_inactive { installation_id = d.id; source_path = d.source_path;
+                                   source_revision = d.source_revision; desired_revision = d.desired_revision },
+              d.title)
+      | Some (Installation (d, _)) ->
+          (match d.application_kind with
+           | Cleaning -> reason "워커를 정리하고 있습니다. 정리가 끝나면 다시 시도하세요."
+               "Wait for worker cleanup to finish before removing this installation."
+           | Starting -> reason "워커가 시작 중입니다. 시작이 끝나면 다시 시도하세요."
+               "Wait for the worker to finish starting."
+           | Failed -> reason "설정 적용에 실패했습니다. 대시보드에서 오류와 등록 파일을 확인하세요."
+               "Settings failed to apply. Review the error and declaration in the dashboard."
+           | Applied | Inactive | Unknown ->
+               reason "설정 파일과 실행 상태를 확인할 수 없습니다. [r]로 다시 읽으세요."
+                 "Could not verify the file and worker state. Press [r] to reload.")
+      | Some (Issue _) -> reason "설정 파일을 읽지 못했습니다. 대시보드에서 파일을 확인하세요."
+          "Cannot read the declaration. Review the file in the dashboard."
+      | Some (Worker _ | Record _) | None -> select ()
 
 let shows_detail (m : Model.t) =
   match m.nav.overlay with
   | None -> true
   | Some overlay ->
-      Option.exists (fun (target, title) ->
-        Nav.equal_overlay overlay (Nav.Inline_action (Nav.Addon_detach_confirm {target; title})))
-        (selected_removal m.runtime)
+      match selected_removal m.runtime with
+      | Ok (target, title) ->
+          Nav.equal_overlay overlay (Nav.Inline_action (Nav.Addon_detach_confirm {target; title}))
+      | Error _ -> false
 
 let requested ~force (m : Model.t) =
   let rt = m.runtime in

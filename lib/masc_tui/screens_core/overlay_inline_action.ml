@@ -379,7 +379,7 @@ let detach_rows (model : Model.t) removal =
   match removal, Runtime_addon_rows.selected model.runtime with
   | Nav.Remove_inactive file, Some (Installation (d, None))
     when Option.exists (fun (target, _) -> target = removal)
-           (Addon_inspector_reads.selected_removal model.runtime) ->
+           (Result.to_option (Addon_inspector_reads.selected_removal model.runtime)) ->
       [ `Warning, say "꺼진 설치의 등록 파일을 삭제합니다. 연결된 설정과 지난 기록은 남습니다."
                       "Deletes this disabled installation's file. Connections and history remain.";
         `Hint, file.source_path ]

@@ -1,0 +1,174 @@
+// All requests in this round stay in the gallery's isolated browser context.
+// The two observation events travel through the same stream as the dashboard.
+import assert from 'node:assert/strict'
+import { PICTURE_THEMES } from '../src/lib/appearance-names.ts'
+
+const address = {
+  instance_id: 'practice-1', questions_lane: 'quiz/questions', topics_lane: 'quiz/topics',
+  measures_lane: 'quiz/measures', sessions_lane: 'quiz/sessions', review_lane: 'quiz/review',
+  scorecard_lane: 'quiz/scorecard',
+}
+const askId = 'morning-ask'
+const installation = 'morning-study'
+const instance = { instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: installation }, stopping: false }
+const choice = (choice_id, label) => ({ choice_id, label, description: null })
+const reading = {
+  question_id: 'citation', header: 'Wiki의 변경 이력', mode: 'single', free_text: { allowed: true },
+  prompt: '문제를 낸 뒤 Wiki를 수정했어요. 지난 풀이에는 어떤 근거가 남을까요?',
+  choices: [
+    choice('current', '지금 Wiki에 있는 최신 문장'),
+    choice('pinned', '문제를 낼 때 인용한 문장'),
+    choice('both', '수정 전후의 두 문장을 비교한 결과'),
+  ],
+}
+const writing = {
+  question_id: 'review', header: '오답 복습', mode: 'single',
+  prompt: '오답을 다시 받을 때는 왜 처음 읽을 기간을 정하지 않을까요?',
+  free_text: { allowed: true }, choices: [],
+}
+const words = '지난 문제의 근거를 다시 쓰므로 새 자료를 읽지 않아요.'
+const wikiQuote = '퀴즈가 인용한 글은 출제 당시의 근거로 보관한다.'
+const target = { declaration_id: installation, ask_id: askId }
+const answers = [
+  { question_id: reading.question_id, response: { kind: 'chose', choice_ids: ['current'] } },
+  { question_id: writing.question_id, response: { kind: 'wrote', text: words } },
+]
+
+function feedback(graded, at) {
+  const session_id = 'morning'
+  const row = (lane, fields) => ({
+    lane_id: address.instance_id + '/' + lane, title: '아침 퀴즈', observed_at: at, fields,
+  })
+  const attempt = (question, { response }) => ({
+    session_id, ask_id: askId, question_id: question.question_id, item_id: question.question_id,
+    topic: question.header, question, response, judgments: [], grading: null,
+  })
+  const miss = {
+    ...attempt(reading, answers[0]), verdict: 'incorrect', key: { kind: 'choices', choice_ids: ['pinned'] },
+    explanation: '페이지 내용이 달라져도 그때의 판정을 확인할 수 있어요.',
+    sources: [{ kind: 'wiki_page', source_id: 'Wiki', pin: 'study-notes@3', quote: wikiQuote }],
+  }
+  const score = graded ? { n: 1, d: 2 } : { n: 0, d: 1 }
+  return [
+    row(address.sessions_lane, {
+      session_id, opened_at: at, score, counts: { awaiting_judgment: graded ? 0 : 1, skipped: 0, void: 0 }, failure: null,
+    }),
+    row(address.questions_lane, miss),
+    row(address.questions_lane, {
+      ...attempt(writing, answers[1]), verdict: graded ? 'correct' : 'awaiting_judgment',
+      key: { kind: 'rubric', points: ['지난 근거를 사용하고 새 자료는 읽지 않는다.'] },
+      grading: graded ? null : { state: 'waiting' },
+      judgments: graded ? [{ request_id: 'result', rationale: '어떤 자료를 다시 쓰는지 설명했어요.' }] : [],
+      sources: [{ kind: 'artifact', source_id: 'Artifact', pin: 'review-plan@2',
+        quote: '오답을 다시 낼 때는 새 자료를 읽거나 읽은 위치를 바꾸지 않는다.' }],
+    }),
+    row(address.review_lane, { ...miss, latest: miss.verdict }),
+    row(address.measures_lane, { score, recovery: { n: 0, d: 0 }, participation: { n: score.d, d: 2 } }),
+    row(address.topics_lane, { topic: reading.header, open_debt: 1, misses: 1, attempts: 1 }),
+    row(address.topics_lane, { topic: writing.header, open_debt: 0, misses: 0, attempts: graded ? 1 : 0 }),
+    ...[1, 7, 30, null].map(days => row(address.scorecard_lane, {
+      days, anchor_local_date: new Date(at * 1000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), score, skipped: 0,
+    })),
+  ]
+}
+
+async function fits(view) {
+  const bounds = await view.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return { left: r.left, right: innerWidth - r.right, overflow: el.scrollWidth - el.clientWidth }
+  })
+  assert(bounds.left >= 0 && bounds.right >= 0 && bounds.overflow <= 0, JSON.stringify(bounds))
+}
+
+export async function checkStudy({ page, mobile, choose, capture, notify }) {
+  const size = mobile ? 'phone' : 'desktop'
+  const at = Math.floor(Date.now() / 1000)
+  const ask = { ...target, title: '아침 퀴즈', asked_at: at, context: null, study: address, questions: [reading, writing] }
+  const posts = []
+  let reads = 0
+  let graded = false
+  const onAsk = url => url.pathname === '/api/v1/lane-addons/asks'
+  const onAnswer = url => url.pathname === '/api/v1/lane-addons/ask-answer'
+  const onResults = url => url.pathname === '/api/v1/lane-addons' && url.searchParams.get('instance_id') === address.instance_id
+  await page.route(onAsk, route => route.fulfill({ json: { asks: posts.length ? [] : [ask] } }))
+  await page.route(onAnswer, route => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ...target, recorded: true, answer_count: answers.length, told: null } })
+  })
+  await page.route(onResults, route => {
+    reads++
+    return route.fulfill({ json: { instances: [instance], rows: feedback(graded, at) } })
+  })
+  try {
+    const filter = page.getByTestId('lanes-filter-input')
+    await filter.fill('dawn')
+    const location = page.url()
+    const bar = page.locator('.study-bar').filter({ has: page.locator('button.btn-primary') })
+    const start = bar.locator('button.btn-primary')
+    const panel = page.locator('.study-panel')
+    const press = name => panel.getByRole('button', { name, exact: typeof name === 'string' }).click()
+    notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
+    await start.waitFor()
+    assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
+    await fits(bar)
+    await capture(page, size + '-study-invite')
+    for (const theme of ['dark', ...PICTURE_THEMES]) {
+      if (theme !== 'dark') await choose(theme)
+      await start.click()
+      const picked = panel.getByRole('button', { name: /지금 Wiki/ })
+      if (theme === 'dark') await picked.click()
+      await panel.locator('.wk-chip[aria-pressed=true]').waitFor()
+      assert.equal(await picked.getAttribute('aria-pressed'), 'true')
+      await fits(panel)
+      await capture(page, size + '-study-' + theme)
+      if (theme !== PICTURE_THEMES.at(-1)) {
+        await press('나중에 계속')
+        await panel.waitFor({ state: 'detached' })
+      }
+    }
+    await page.emulateMedia({ contrast: 'more' })
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
+    if (mobile) await page.setViewportSize({ width: 320, height: 568 })
+    await fits(panel)
+    await capture(page, size + '-study-contrast')
+    await page.emulateMedia({ contrast: 'no-preference' })
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
+    await press(/다음 문제/)
+    await panel.getByRole('textbox').fill(words)
+    assert.equal(reads, 0, 'Opening a question or editing an answer fetched its solution')
+    assert.deepEqual(posts, [])
+    await press('제출하고 풀이 보기')
+    await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
+    assert.deepEqual(posts, [{ ...target, answers }])
+    graded = true
+    notify({ dataset: 'lane_addons', instance_id: address.instance_id })
+    await panel.locator('[data-verdict=correct]').waitFor()
+    await fits(panel)
+    await capture(page, size + '-study-grade')
+    await press('전체 기록')
+    const score = panel.getByRole('progressbar', { name: '정답 비율' }).first()
+    assert.equal(await score.evaluate(el => el.value / el.max), 0.5)
+    await capture(page, size + '-study-score')
+    await press(/Wiki의 변경 이력 .*복습/)
+    await panel.locator('.study-options').waitFor()
+    assert.equal(await panel.getByText(wikiQuote, { exact: true }).count(), 0)
+    await press(reading.choices[1].label)
+    await press('답과 근거 보기')
+    await panel.getByText(wikiQuote, { exact: true }).waitFor()
+    await fits(panel)
+    await capture(page, size + '-study-source')
+    await press('기억났어요')
+    const progress = panel.getByRole('progressbar', { name: '이번 복습' })
+    assert.equal(await progress.evaluate(el => el.value), 1)
+    await press('닫기')
+    await panel.waitFor({ state: 'detached' })
+    assert.equal(page.url(), location)
+    assert.equal(await filter.inputValue(), 'dawn')
+    assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
+    console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id })
+  } finally {
+    await page.unroute(onAsk)
+    await page.unroute(onAnswer)
+    await page.unroute(onResults)
+  }
+}

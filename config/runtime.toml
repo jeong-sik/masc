@@ -33,9 +33,9 @@ enabled = true
 # Seconds until an idle Keeper wakes by itself for a heartbeat cycle: presence,
 # snapshot, board scan and turn. While nothing comes in between, the next waits
 # are twice and then four times as long: 30 minutes, 1 hour, then every 2 hours.
-# Queued work does not wait for it and wakes the lane within sleep_chunk_sec. A
-# new Task wakes nobody: an idle Keeper sees it at its next wake. A positive
-# integer.
+# Queued work wakes the lane within sleep_chunk_sec. By default an idle
+# Keeper sees a new Task at its next wake. A matching Patchbay task_created
+# cable with wake = "now" requests an immediate wake. Use a positive integer.
 interval_sec = 1800
 # Seconds between keepalive snapshots, from 15 to 3600.
 snapshot_sec = 300

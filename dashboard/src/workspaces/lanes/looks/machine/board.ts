@@ -51,6 +51,7 @@ export interface HeldBoard {
 }
 
 export const GAP = 6
+const MIN_KEY_HEIGHT = 24
 const SPARE = 3
 const STEPS = { from: 190, to: 46, by: 4 }
 /** So much room, words and channels included, counts for one key when it is decided who gets one. */
@@ -297,25 +298,28 @@ function isUntidy(held: HeldBoard, seats: readonly (string | null)[], active: Re
 export function boardOf(scene: LanesScene, flows: readonly SceneFlow[], region: Rect, unix: number, before: HeldBoard | null, thick: Thickness, steady: boolean): { readonly board: Board; readonly held: HeldBoard } {
   const held = (before === null ? null : seated(before, scene, flows, unix, steady)) ?? layOut(scene, flows, region, unix, thick)
   const { bands, shelf } = held, rows = bands.reduce((all, b) => all + b.rows, 0), units = bands.reduce((all, b) => all + unitsOf(b.rows), 0), lines = Math.ceil(shelf.room / shelf.across)
-  const fixed = bands.reduce((all, b) => all + b.channel + GAP + 3, 0) + rows * GAP + shelf.channel + 4 + lines * (shelf.size + 3)
+  const frame = bands.reduce((all, b) => all + b.channel + GAP + 3, 0) + shelf.channel + 4 + lines * (shelf.size + 3)
+  // Spend the vertical gaps before shrinking a key below its hit area.
+  const gap = clamp(0, (region.h - frame - MIN_KEY_HEIGHT * units) / Math.max(1, rows), GAP)
+  const fixed = frame + rows * gap
   const high = Math.min(held.lot * held.tallest, (region.h - fixed) / units), channels: Channel[] = [], cells: Cell[] = []
   // What is left over goes to the channels, where the cables like it.
   const loose = Math.max(0, region.h - fixed - high * units) / (bands.length + 1)
   let y = region.y, seat = 0
   bands.forEach((band, i) => {
     channels.push({ x: region.x, y, w: region.w, h: band.channel + loose, shelf: false })
-    const top = y + band.channel + loose + 3, tall = unitsOf(band.rows) * high + (band.rows - 1) * GAP
+    const top = y + band.channel + loose + 3, tall = unitsOf(band.rows) * high + (band.rows - 1) * gap
     const sum = band.columns.reduce((all, c) => all + c.weight, 0), room = region.w - GAP * (band.columns.length - 1)
     let x = region.x
     for (const column of band.columns) {
       const w = room * column.weight / sum, h = column.slots.length === 2 ? high : tall
       column.slots.forEach((slot, n) => {
-        cells.push({ x, y: top + n * (high + GAP), w, h, band: i, big: slot.make === 'big', lower: n > 0, keeper: held.seats[seat] ?? null })
+        cells.push({ x, y: top + n * (high + gap), w, h, band: i, big: slot.make === 'big', lower: n > 0, keeper: held.seats[seat] ?? null })
         seat++
       })
       x += w + GAP
     }
-    y = top + tall + GAP + GAP
+    y = top + tall + GAP + gap
   })
   channels.push({ x: region.x, y, w: region.w, h: shelf.channel + loose, shelf: true })
   y += shelf.channel + loose + 4

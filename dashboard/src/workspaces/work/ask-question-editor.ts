@@ -3,7 +3,7 @@
  * Add-on's. Both are `Keeper_ask` questions on the server, and both routes read the answer with
  * `Keeper_ask.submissions_of_json`.
  */
-import { useId, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -25,23 +25,30 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
   const promptId = useId()
   const inputId = useId()
   const { choiceIds, text, isSkipped } = answer
+  const hasChoices = q.choices.length > 0
+  const alternate = study && hasChoices
+  const [writing, setWriting] = useState(false)
+  const words = useRef<HTMLTextAreaElement>(null)
+  const offerWords = alternate && !writing && text.length === 0
+  useLayoutEffect(() => {
+    if (writing) words.current?.focus()
+  }, [writing])
   const choiceButton = (choiceId: string, label: string) => {
     const active = choiceIds.includes(choiceId)
     const toggle = () => {
       const others = q.mode === 'single' ? [] : choiceIds.filter((id) => id !== choiceId)
       const chosen = { choiceIds: active ? others : [...others, choiceId] }
+      if (alternate) setWriting(false)
       onAnswer(choiceOrWords ? { ...chosen, text: '' } : chosen)
     }
     return html`
       <button key=${choiceId} type="button" className="wk-chip" aria-pressed=${active} disabled=${locked || isSkipped} onClick=${toggle}>${label}</button>
     `
   }
-  const hasChoices = q.choices.length > 0
-  // A phone lists every choice as a row the thumb takes whole; a wider screen
-  // keeps short choices as chips on one line.
+  // Study and phone layouts put the entire choice on one tappable row.
   const asRows = study || isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
   const wordsHint = q.freeTextHint ?? (hasChoices && !study ? '선택' : null)
-  const wordsLabel = study && hasChoices ? '보기 대신 직접 입력'
+  const wordsLabel = alternate ? '보기 대신 직접 입력'
     : choiceIds.length > 0 && !choiceOrWords ? '덧붙일 말' : '직접 입력'
   return html`
     <section className="wk-section" role="group" aria-labelledby=${promptId} data-answering tabIndex=${-1} data-question-id=${q.questionId} data-missing=${missing || undefined}>
@@ -67,10 +74,11 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
             </div>
           `
         : html`<div className="wk-chips">${q.choices.map((c) => choiceButton(c.choiceId, c.label))}</div>`)}
-      <div className="wk-field">
+      ${!offerWords && html`<div className="wk-field">
         <label htmlFor=${inputId}>${wordsLabel}${wordsHint !== null && ` (${wordsHint})`}</label>
         <textarea
           id=${inputId}
+          ref=${words}
           rows=${study && !hasChoices ? 4 : 2}
           className="wk-textarea wk-ask-words"
           aria-describedby=${promptId}
@@ -78,12 +86,16 @@ function AskQuestion({ question: q, answer, locked, isOver, missing, choiceOrWor
           readOnly=${isOver}
           value=${text}
           onInput=${(e: SyntheticEvent) => {
+            // A resumed answer stays editable even after the last character is erased.
+            if (alternate) setWriting(true)
             const written = { text: (e.target as HTMLTextAreaElement).value }
             onAnswer(choiceOrWords ? { ...written, choiceIds: [] } : written)
           }}
         ></textarea>
-      </div>
-      <div>
+      </div>`}
+      <div className=${alternate ? 'study-line' : undefined}>
+        ${offerWords && html`<button type="button" className="btn-ghost"
+          disabled=${locked || isSkipped} onClick=${() => setWriting(true)}>${wordsLabel}</button>`}
         <button
           type="button"
           className="btn-ghost"

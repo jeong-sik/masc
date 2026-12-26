@@ -123,6 +123,21 @@
   border-color: var(--cta-bg);
 }
 
+/* Keep Previous and Submit outside the scrolling text, even when the
+   last option or a written answer is taller than the phone. */
+.study-panel > .study-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-1);
+  margin: calc(-1 * var(--sp-1));
+}
+.study-question-body > * { flex: none; min-width: 0; }
+
 .study-panel .wk-section { display: grid; gap: var(--sp-3); grid-template-columns: minmax(0, 1fr); }
 .study-panel .wk-prose { white-space: normal; overflow-wrap: anywhere; }
 .study-panel .wk-prose pre { overflow-x: auto; }
@@ -138,7 +153,7 @@
   text-align: start;
   white-space: normal;
   height: auto;
-  min-height: 2rem;
+  min-height: 2.75rem;
   font-size: var(--fs-14);
 }
 .study-panel .wk-ask-choice-card .wk-chip[aria-pressed="true"]::before { content: '✓ '; }

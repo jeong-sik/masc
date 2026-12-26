@@ -60,19 +60,21 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
     </div>`}
     ${!ask.study ? html`<${AddonAskCard} ask=${ask}
       canAnswer=${!editingLocked || sending} />` : html`
-      <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
-        <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
-      </h3>
-      <div ref=${navigation}>
-        <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
-          onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
+      <div className="study-question-body">
+        <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
+          <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
+        </h3>
+        <div ref=${navigation}>
+          <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
+            onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
+        </div>
+        ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+        ${ask.keeper && html`<p>${ask.keeper.called
+          ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
+          : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
+        <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${editingLocked}
+          study=${true} choiceOrWords=${true} isOver=${settled && !current} onAnswer=${answer} />
       </div>
-      ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
-      ${ask.keeper && html`<p>${ask.keeper.called
-        ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
-        : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
-      <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${editingLocked}
-        study=${true} choiceOrWords=${true} isOver=${settled && !current} onAnswer=${answer} />
       <div className="study-line study-actions">
         <button type="button" className="btn-ghost" disabled=${sending || index === 0}
           onClick=${() => move(index - 1)}>이전</button>

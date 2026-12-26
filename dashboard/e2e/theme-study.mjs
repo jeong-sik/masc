@@ -80,6 +80,15 @@ async function fits(view) {
   assert(bounds.left >= 0 && bounds.right >= 0 && bounds.overflow <= 0, JSON.stringify(bounds))
 }
 
+async function reachable(button) {
+  // A Playwright click would first scroll a hidden button into the viewport.
+  assert(await button.evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return r.top >= 0 && r.bottom <= innerHeight
+      && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+  }), 'Moving on must be possible without scrolling past the question')
+}
+
 export async function checkStudy({ page, mobile, choose, capture, notify }) {
   const size = mobile ? 'phone' : 'desktop'
   const at = Math.floor(Date.now() / 1000)
@@ -116,7 +125,19 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
       if (theme !== 'dark') await choose(theme)
       await start.click()
       const picked = panel.getByRole('button', { name: /지금 Wiki/ })
-      if (theme === 'dark') await picked.click()
+      if (theme === 'dark') {
+        const alternative = '수정한 뒤의 문장일 것 같아요.'
+        await press('보기 대신 직접 입력')
+        const draft = panel.getByRole('textbox')
+        assert(await draft.evaluate(el => document.activeElement === el))
+        await draft.fill(alternative)
+        await press('나중에 계속')
+        await panel.waitFor({ state: 'detached' })
+        await start.click()
+        assert.equal(await draft.inputValue(), alternative)
+        // The whole option, including the margin around its label, takes the choice.
+        await panel.locator('.wk-ask-choice-card').filter({ hasText: reading.choices[0].label }).click({ position: { x: 5, y: 10 } })
+      }
       await panel.locator('.wk-chip[aria-pressed=true]').waitFor()
       assert.equal(await picked.getAttribute('aria-pressed'), 'true')
       await fits(panel)
@@ -131,12 +152,15 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     if (mobile) await page.setViewportSize({ width: 320, height: 568 })
     await fits(panel)
     await capture(page, size + '-study-contrast')
+    await reachable(panel.getByRole('button', { name: /다음 문제/ }))
     await page.emulateMedia({ contrast: 'no-preference' })
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
     await press(/다음 문제/)
     await panel.getByRole('textbox').fill(words)
     assert.equal(reads, 0, 'Opening a question or editing an answer fetched its solution')
     assert.deepEqual(posts, [])
+    await reachable(panel.getByRole('button', { name: '제출하고 풀이 보기' }))
+    await capture(page, size + '-study-writing')
     await press('제출하고 풀이 보기')
     await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
     assert.deepEqual(posts, [{ ...target, answers }])

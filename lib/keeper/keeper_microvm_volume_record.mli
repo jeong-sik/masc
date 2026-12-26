@@ -88,6 +88,11 @@ val workspace_of : base_path:string -> string
 
 val path : base_path:string -> keeper_name:string -> string
 
+val recorded_keepers : base_path:string -> (string list, string) result
+(** The distinct Keeper names with a primary or preservation file. An absent
+    directory is empty. An unreadable directory is an error. Use {!load} to
+    decide whether a Keeper's record is readable. *)
+
 val load : base_path:string -> keeper_name:string -> (t option, string) result
 (** [Ok None] only when both files are absent. A lone [.kept] is evidence
     of a write, never enough to reconstruct the last committed decision.

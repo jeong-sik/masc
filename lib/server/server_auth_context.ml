@@ -157,52 +157,46 @@ let presented ~query_credential (request : Httpun.Request.t) =
   }
 ;;
 
-(* Whoever sends a request chooses its path, and HTTP/2 sets no bound on it.
-   The ring and the log file keep every line, so a line holds at most this much
-   of the path. *)
-let logged_path_max_bytes = 512
-
-let log_refusal ~protocol ~path ~status details =
-  let path =
-    String_util.utf8_safe ~max_bytes:logged_path_max_bytes ~suffix:"..." path
-    |> String_util.to_string
-  in
-  Log.Auth.emit
-    Log.Warn
-    ~details:
-      (`Assoc
-          ([ "protocol", `String protocol; "path", `String path; "status", `Int status ] @ details))
+(* Select fixed labels before logging to any sink. Paths may contain resource
+   ids, and authentication errors may carry provider or storage diagnostics. *)
+let log_refusal ~protocol ~path ~status =
+  let protocol = match protocol with
+    | "h1" -> "h1" | "h2" -> "h2" | "mcp" -> "mcp" | _ -> "other" in
+  let route =
+    if String.equal protocol "mcp" then "mcp_tool"
+    else match path with
+      | "/auth/github/callback" -> "github_callback"
+      | "/auth/oidc/callback" -> "oidc_callback"
+      | "/auth/session" -> "login_session"
+      | "/auth/logout" -> "logout"
+      | "/api/v1/keeper/chat" -> "keeper_chat"
+      | "/api/v1/auth/whoami" -> "whoami"
+      | "/mcp" -> "mcp"
+      | path when String.starts_with ~prefix:"/api/v1/auth/" path -> "account_api"
+      | path when String.starts_with ~prefix:"/auth/" path -> "login"
+      | _ -> "other_http" in
+  let reason = match status with
+    | 401 -> "authentication"
+    | 403 -> "authorization"
+    | 503 -> "unavailable"
+    | _ -> "request_rejected" in
+  Log.Auth.emit Log.Warn
+    ~details:(`Assoc
+      [ "protocol", `String protocol; "route", `String route; "status", `Int status
+      ; "reason", `String reason ])
     ~category:Log.Routine
-    (Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol path status)
-;;
-
-let log_refused_credential ~protocol ~path ~status ~reason credentials =
-  log_refusal
-    ~protocol
-    ~path
-    ~status
-    [ "reason", `String reason
-      (* The log masks the whole value of a field named [credential]. *)
-    ; ( "credential_id"
-      , `String
-          (Authz_credential_presentation.to_string (Authz_credential_presentation.read credentials))
-      )
-    ]
+    (Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol route status)
 ;;
 
 let respond reqd { Login_routes.status; headers; body; refusal } =
   let status = Login_routes.status_code status in
   Option.iter
-    (fun reason ->
+    (fun _ ->
       let request = Http_reqd.request reqd in
-      log_refused_credential
+      log_refusal
         ~protocol:(Transport_metrics.http_protocol_to_string (Http_reqd.protocol reqd))
         ~path:(Http_server_eio.Request.path request)
-        ~status
-        ~reason
-        (* A credential in the query string has no id to name; the reason says
-           that there was one. *)
-        (presented ~query_credential:false request))
+        ~status)
     refusal;
   let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
   Http_reqd.respond_with_string

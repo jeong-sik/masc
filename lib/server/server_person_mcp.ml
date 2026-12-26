@@ -429,13 +429,11 @@ let call installation caller { tool; arguments } =
     (* The answer leaves as a tool result, so [Server_auth_context.respond]
        does not see that the route refused it. *)
     Option.iter
-      (fun reason ->
-        Server_auth_context.log_refused_credential
+      (fun _ ->
+        Server_auth_context.log_refusal
           ~protocol:"mcp"
-          ~path:(name_of tool)
-          ~status:(R.status_code answer.R.status)
-          ~reason
-          caller.gate.Auth_gate.credentials)
+          ~path:"/mcp"
+          ~status:(R.status_code answer.R.status))
       answer.R.refusal;
     result_of_answer answer
 ;;

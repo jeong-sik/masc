@@ -388,21 +388,20 @@ let respond_no_store_json_value ?cors ?(status = `OK) request reqd value =
    errors. Only the refusal log receives those details. Credential refusals
    use the same typed code as the dashboard shell summary. *)
 let project_auth_error err =
-  let message, code, diagnostic =
+  let message, code =
     match err with
     | Masc_domain.System
         (Masc_domain.System_error.IoError _
         | Masc_domain.System_error.LockContention _
         | Masc_domain.System_error.StorageUnavailable _) ->
         ( "Credential store is temporarily unavailable."
-        , Some "credential_store_unavailable"
-        , Some (Masc_domain.masc_error_to_string err) )
+        , Some "credential_store_unavailable" )
     | Masc_domain.Auth _ | Masc_domain.Task _ | Masc_domain.Agent _
     | Masc_domain.System
         (Masc_domain.System_error.NotInitialized
         | Masc_domain.System_error.ValidationError _
         | Masc_domain.System_error.StructuredValidation _) ->
-        (Masc_domain.masc_error_to_string err, Masc_domain.dashboard_auth_error_code err, None)
+        (Masc_domain.masc_error_to_string err, Masc_domain.dashboard_auth_error_code err)
   in
   let base = [ "error", `String message ] in
   let fields =
@@ -410,7 +409,7 @@ let project_auth_error err =
     | Some code -> base @ [ ("auth_error_code", `String code) ]
     | None -> base
   in
-  Yojson.Safe.to_string (`Assoc fields), diagnostic
+  Yojson.Safe.to_string (`Assoc fields)
 
 let auth_error_headers ~(status : Httpun.Status.t) ~cors =
   match status with
@@ -439,14 +438,11 @@ let auth_error_cors_headers request = admitted_cors_headers request
    response handle. *)
 let auth_refusal_response ~protocol ~path err =
   let status = http_status_of_auth_error err in
-  let body, diagnostic = project_auth_error err in
+  let body = project_auth_error err in
   Server_auth_context.log_refusal
     ~protocol
     ~path
-    ~status:(Httpun.Status.to_code (status :> Httpun.Status.t))
-    (match diagnostic with
-     | Some detail -> [ "diagnostic", `String detail ]
-     | None -> []);
+    ~status:(Httpun.Status.to_code (status :> Httpun.Status.t));
   status, body
 ;;
 

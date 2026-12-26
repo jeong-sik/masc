@@ -138,31 +138,11 @@ val presented
 (** Every value of the session cookie, from every [Cookie] field. *)
 val session_cookie_values : Httpun.Request.t -> string list
 
-(** Leaves one line in the server log for a request that was turned away, with
-    [details] beside the protocol, the path and the status. The end of a long
-    path is left out: whoever sends the request chooses it. *)
-val log_refusal
-  :  protocol:string
-  -> path:string
-  -> status:int
-  -> (string * Yojson.Safe.t) list
-  -> unit
-
-(** {!log_refusal} with why the request was turned away and which credential it
-    came with, named by its id
-    ({!Authz_credential_presentation.to_string}). A client that goes on with a
-    token that was ended, and a person who asks for what is not theirs, are
-    seen nowhere else. *)
-val log_refused_credential
-  :  protocol:string
-  -> path:string
-  -> status:int
-  -> reason:string
-  -> Authz_credential_presentation.request
-  -> unit
+(** Emit fixed protocol, route and error labels and the response status. *)
+val log_refusal : protocol:string -> path:string -> status:int -> unit
 
 (** Write a {!Login_routes.answer} directly onto [reqd]. An answer with a
-    [refusal] leaves a line ({!log_refused_credential}). *)
+    [refusal] leaves a line ({!log_refusal}). *)
 val respond : Http_reqd.t -> Login_routes.answer -> unit
 
 (** Build a [no-store] JSON refusal response. *)

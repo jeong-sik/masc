@@ -437,13 +437,11 @@ requests below.
   were before. When the reason was that someone else had a cookie of theirs,
   the person goes through these first: whoever had it could have linked a
   Slack account of their own or let a guest in.
-- **Who was refused.** The server log has a line for each request that was
-  refused with 401 or 403 because of the session or the token it came with, or
-  because that person may not do it. The line has the path, the reason, and the
-  id of the session or the token, never the secret. A request that brought none
-  has no line. A few routes look closer after that, such as whose attachment or
-  whose queued message it is, and their 403 has no line. A sign-in that GitHub
-  or Google sent back and that did not finish has a line with the reason, unless
+- **Authentication refusals.** The account gates log 401 and 403 responses
+  for requests that present credentials. These entries contain a fixed route
+  label, status, and error category. Resource-specific denials after the
+  gate, such as attachment or queued-message ownership checks, are outside
+  this log. An unsuccessful GitHub or Google callback is also logged, unless
   the browser no longer had the cookie of its start, which lasts ten minutes. An
   Admin reads them under Observability, Logs, and in `<base>/.masc/logs/`, where
   they stay for seven days.

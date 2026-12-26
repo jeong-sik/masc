@@ -90,7 +90,7 @@ let a_refused_credential_is_logged () =
       (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
     let csrf = csrf_of t admin in
     let pat_id, token = issue_pat router admin ~csrf {|["read_state"]|} in
-    let leaves_one_line label ~path ~reason run =
+    let leaves_one_line label ~route ~reason run =
       match auth_lines run with
       | [ (entry : Log.Ring.entry) ] ->
         let text name =
@@ -102,9 +102,9 @@ let a_refused_credential_is_logged () =
           | _ -> None
         in
         Alcotest.(check (list (option string)))
-          (label ^ ": the line says where, why and with which token")
-          [ Some path; Some (Masc.Auth_gate.reason_to_string reason); Some ("pat:" ^ pat_id) ]
-          (List.map text [ "path"; "reason"; "credential_id" ]);
+          (label ^ ": only the route and error class are named")
+          [ Some route; Some reason; None ]
+          (List.map text [ "route"; "reason"; "credential_id" ]);
         (match split_once ~on:(pat_id ^ ".") token with
          | None -> Alcotest.failf "the token of %s is not its id and a secret" pat_id
          | Some ((_ : string), secret) ->
@@ -116,8 +116,8 @@ let a_refused_credential_is_logged () =
     in
     leaves_one_line
       "a tool the token does not allow"
-      ~path:"masc_my_keepers"
-      ~reason:Masc.Auth_gate.Pat_scope_lacks_own_keeper
+      ~route:"mcp_tool"
+      ~reason:"authorization"
       (fun () ->
         ignore (Test_server_login_http_mcp.tool_answer router token "masc_my_keepers" : string * string));
     let revoked =
@@ -127,8 +127,8 @@ let a_refused_credential_is_logged () =
     let ask headers () = ignore (whoami router (fresh_browser ()) ~headers () : string) in
     leaves_one_line
       "a token after its end"
-      ~path:"/api/v1/auth/whoami"
-      ~reason:(Masc.Auth_gate.Pat_refused Authz_pat.Ended)
+      ~route:"whoami"
+      ~reason:"authentication"
       (ask [ "Authorization", "Bearer " ^ token ]);
     Alcotest.(check int)
       "a visitor with no credential leaves no line"

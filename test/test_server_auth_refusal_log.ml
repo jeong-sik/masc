@@ -23,7 +23,7 @@ let auth_lines_since baseline =
   | Some seq -> Log.Ring.recent ~limit:10 ~module_filter:"Auth" ~since_seq:seq ()
   | None -> Log.Ring.recent ~limit:10 ~module_filter:"Auth" ()
 
-let refusal_line = "HTTP auth rejected: h1 /api/v1/keeper/chat -> 401"
+let refusal_line = "HTTP auth rejected: h1 keeper_chat -> 401"
 
 (* This drives [respond_auth_error] itself over a real [Httpun.Reqd], so
    deleting its logging call fails the test: a refused request must reach the
@@ -58,21 +58,25 @@ let test_respond_auth_error_emits_line () =
          entry.details
          (`Assoc
              [ "protocol", `String "h1"
-             ; "path", `String "/api/v1/keeper/chat"
+             ; "route", `String "keeper_chat"
              ; "status", `Int 401
+             ; "reason", `String "authentication"
              ]))
 
 (* Whoever sends a request chooses its path, and the ring and the log file keep
    every line, so a stranger must not choose how long a line is. *)
 let test_a_long_path_leaves_a_short_line () =
   let baseline = baseline_seq () in
-  let path = "/api/v1/keepers/" ^ String.make 100_000 'a' in
-  Server_auth_context.log_refusal ~protocol:"h2" ~path ~status:401 [];
+  let path = "/api/v1/auth/" ^ String.make 100_000 'a' ^ "\nprivate-value" in
+  Server_auth_context.log_refusal ~protocol:"h2" ~path ~status:401;
   match auth_lines_since baseline with
   | [ (entry : Log.Ring.entry) ] ->
-    check bool "the line holds less than the path" true
-      (String.length entry.message + String.length (Yojson.Safe.to_string entry.details)
-       < String.length path)
+    check string "the message uses only route labels" "HTTP auth rejected: h2 account_api -> 401"
+      entry.message;
+    check bool "structured details contain only fixed values" true
+      (Yojson.Safe.equal entry.details
+         (`Assoc [ "protocol", `String "h2"; "route", `String "account_api"
+                 ; "status", `Int 401; "reason", `String "authentication" ]))
   | _ -> fail "expected one log entry for the refused request"
 
 (* A credential the server could not read is the server's failure, not the
@@ -114,14 +118,15 @@ let test_store_diagnostic_is_logged_only () =
     let lines =
       auth_lines_since baseline
       |> List.filter (fun (entry : Log.Ring.entry) ->
-        String.equal entry.message "HTTP auth rejected: h1 /api/v1/keeper/chat -> 503")
+        String.equal entry.message "HTTP auth rejected: h1 keeper_chat -> 503")
     in
     match lines with
     | [ entry ] ->
         let open Yojson.Safe.Util in
-        check string "the refusal log retains the store diagnostic"
-          (Masc_domain.masc_error_to_string error)
-          (entry.Log.Ring.details |> member "diagnostic" |> to_string)
+        check string "the refusal log gives only a classification"
+          "unavailable" (entry.Log.Ring.details |> member "reason" |> to_string);
+        check bool "the diagnostic is absent" true
+          (entry.Log.Ring.details |> member "diagnostic" = `Null)
     | _ -> fail "expected one log entry for the refused request"
   in
   check_refusal (Masc_domain.System_error.IoError "failed to read /synthetic/credentials");
@@ -142,6 +147,6 @@ let () =
             test_respond_auth_error_emits_line
         ; test_case "a long path leaves a short line" `Quick
             test_a_long_path_leaves_a_short_line
-        ; test_case "store outages keep private diagnostics in the refusal log" `Quick
+        ; test_case "store outages log a fixed classification" `Quick
             test_store_diagnostic_is_logged_only
         ] ) ]

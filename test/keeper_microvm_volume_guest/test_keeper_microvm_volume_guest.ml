@@ -1,0 +1,183 @@
+(* Ordinary CI tests the boundary of the live trial without opening an Apple
+   guest. Only an explicit command-line option selects a real image. *)
+module T = Trial_volumes
+module Vm = Masc.Keeper_sandbox_microvm
+module Claims = Masc.Keeper_sandbox_microvm_volume_claims
+module Marker = Masc.Keeper_sandbox_microvm_volume_claim_scripts
+module Record = Masc.Keeper_microvm_volume_record
+module Copying = Masc.Keeper_microvm_volume_copying
+module Asking = Masc.Keeper_microvm_volume_asking
+module Removal = Masc.Keeper_microvm_old_volume_removal
+
+let with_folders ~image use =
+  let root = Unix.realpath (Filename.temp_dir "masc-volume-trial-" "") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let keeper_name =
+      let unique = Uuidm.v4_gen (Random.State.make_self_init ()) () |> Uuidm.to_string in
+      "trial-" ^ String.sub unique 0 18
+    in
+    let workspace name =
+      let base_path = Filename.concat root name in
+      Unix.mkdir base_path 0o700;
+      if not (String.starts_with ~prefix:(base_path ^ "/") (Record.path ~base_path ~keeper_name))
+      then Alcotest.fail "record is outside the trial";
+      base_path
+    in
+    let base_path = workspace "first" and second = workspace "second" in
+    use (T.plan ~base_path ~second ~keeper_name ~image) second)
+;;
+
+let test_no_adoption () =
+  with_folders ~image:"unused" (fun t _ ->
+    let listed = [ t.source ] in
+    Alcotest.(check bool) "an existing name stops setup" false (T.reserve t ~listed);
+    let unexpected ~timeout_sec:_ _ = Alcotest.fail "create reached the runtime" in
+    let attempt name =
+      Result.is_error (T.create t ~list:(fun () -> listed) ~exec:unexpected name)
+    in
+    Alcotest.(check bool) "cannot adopt" true (attempt t.source);
+    Alcotest.(check bool) "cannot create an unrelated name" true (attempt "unrelated");
+    let timed_out ~timeout_sec:_ _ = Unix.WSIGNALED Sys.sigterm, "", "timeout" in
+    Alcotest.(check bool) "an unconfirmed create stops the run" true
+      (Result.is_error (T.create t ~list:(fun () -> listed) ~exec:timed_out t.copy));
+    Alcotest.(check bool) "a late creation is not ours to delete" false (T.owned t t.copy);
+    Alcotest.(check (list string)) "nothing to clean up" [] t.created)
+;;
+
+let test_cleanup_scope () =
+  with_folders ~image:"unused" (fun t _ ->
+    let exec ~timeout_sec:_ _ = Unix.WEXITED 0, "", "" in
+    ignore (T.ok (T.create t ~list:(fun () -> []) ~exec t.copy));
+    let delete volume_name = Vm.apple_volume_delete_argv ~volume_name in
+    let allowed argv = T.removable t ~allow:[ t.source; t.copy ] argv in
+    Alcotest.(check (option string)) "creation alone does not authorize deletion" None
+      (T.removable t ~allow:[] (delete t.copy));
+    Alcotest.(check (option string)) "allowing an uncreated name cannot authorize deletion" None
+      (allowed (delete t.source));
+    Alcotest.(check (option string)) "no second name can ride along" None
+      (allowed (delete t.copy @ [ t.source ]));
+    Alcotest.(check (option string)) "just the copy" (Some t.copy) (allowed (delete t.copy)))
+;;
+
+exception Interrupted
+
+let exercise (t : T.t) second =
+  let { T.base_path; keeper_name; source; copy; image; other; _ } = t in
+  let timeout_sec = T.timeout_sec and created_at = T.at in
+  let run = T.run t ~allow:[] in
+  let record () = T.ok (Record.load ~base_path ~keeper_name) in
+  let boot workspace expected =
+    let chosen =
+      Asking.for_boot
+        { Asking.run
+        ; run_helper = (fun _ -> Alcotest.fail "unexpected copy on restart")
+        ; available_bytes = Copying.available_bytes
+        ; in_background = (fun _ -> Alcotest.fail "unexpected background work")
+        ; timeout_sec
+        ; base_path = workspace
+        ; keeper_name
+        ; created_at
+        ; image
+        }
+    in
+    Alcotest.(check string) "boot selects the recorded volume" expected (T.ok chosen)
+  in
+  let remove_source ~allow =
+    Removal.delete ~run:(T.run t ~allow) ~timeout_sec ~base_path ~image
+      ~keeper_here:(fun name -> Ok (String.equal name keeper_name)) ~volumes:[ source ]
+  in
+  let make_copy run_helper =
+    T.ok
+      (Copying.copy ~run ~run_helper ~available_bytes:Copying.available_bytes ~timeout_sec
+         ~base_path ~keeper_name ~created_at ~now:(fun () -> T.at) ~source ~image
+         ~expected:(record ()) ~while_working:true)
+  in
+  let write volume script = T.guest t ~volume ~write:true script in
+  let read volume script = T.guest t ~volume ~write:false script in
+  let original =
+    {|test "$(cat work/shared)" = original
+test "$(cat .masc-volume-notes)" = retained
+test ! -e work/second
+test ! -e work/after-copy
+test ! -e unfinished|}
+  in
+  write source
+    {|mkdir work
+printf original > work/shared
+printf retained > .masc-volume-notes|};
+  write other "mkdir work && printf independent > work/second";
+  T.ok (Claims.add_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name:source
+          ~image ~claimant:(Record.workspace_of ~base_path));
+  T.ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:source);
+  T.ok (Record.note_in_use ~base_path:second ~keeper_name ~created_at ~volume:other);
+  boot base_path source;
+  boot second other;
+  (match remove_source ~allow:[] with
+   | [ _, Removal.Held obstacles ]
+     when List.mem Masc.Keeper_microvm_old_volumes.In_use_here obstacles -> ()
+   | _ -> Alcotest.fail "the current source must be held");
+  (* Stop at a deterministic boundary. The real target exists and has data,
+     but the copy helper has not run. No clock or process-kill race. *)
+  (match make_copy (fun _ -> write copy "printf partial > unfinished"; raise Interrupted) with
+   | exception Interrupted -> ()
+   | _ -> Alcotest.fail "the interrupted destination was accepted");
+  let pending = record () in
+  (match Record.stopped_while_working ~base_path ~created_at pending with
+   | Some stopped ->
+     Alcotest.(check string) "pending target" copy stopped.copy;
+     Alcotest.(check string) "original kept" source stopped.working_on
+   | None -> Alcotest.fail "no interrupted copy on disk");
+  T.ok (Copying.go_on_without_copy ~run:(T.run t ~allow:[ copy ]) ~timeout_sec ~base_path
+          ~keeper_name ~created_at ~record:pending);
+  Alcotest.(check bool) "no unfinished destination" false (List.mem copy (T.listed ()));
+  boot base_path source;
+  read source original;
+  Printf.printf "Recovered the original after an interruption following allocation.\n%!";
+  Alcotest.(check string) "verified copy" copy (make_copy (T.copy_helper t));
+  T.ok (Copying.tell_the_original ~run ~timeout_sec ~base_path ~keeper_name ~image);
+  boot base_path copy;
+  read copy (original ^ "\ntest ! -e " ^ Filename.quote Marker.volume_claims_marker_name);
+  write copy "printf new > work/after-copy";
+  read source original;
+  boot second other;
+  let private_files =
+    {|test "$(cat work/second)" = independent
+test ! -e work/shared
+test ! -e work/after-copy|}
+  in
+  read other private_files;
+  (match remove_source ~allow:[ source ] with
+   | [ _, Removal.Deleted ] -> ()
+   | [ _, Removal.Failed detail ] -> Alcotest.fail detail
+   | _ -> Alcotest.fail "only the old source should have been removed");
+  boot base_path copy;
+  read copy {|test "$(cat work/after-copy)" = new && test "$(cat work/shared)" = original|};
+  read other private_files;
+  Printf.printf "Verified guest files and restart selections after deleting the old source.\n%!"
+;;
+
+let live image =
+  if String.trim image = "" || String.starts_with ~prefix:"-" image
+  then invalid_arg "expected an installed Apple sandbox image";
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Process_eio.init ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
+      ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
+    Fun.protect ~finally:(fun () -> Process_eio.reset_for_testing (); Fs_compat.clear_fs ())
+      (fun () -> with_folders ~image (fun t second ->
+        Printf.printf "Trial volumes: %s\n%!" (String.concat ", " (T.names t));
+        T.with_volumes t (fun () -> exercise t second))));
+  Printf.printf "Verified cleanup of the three trial names.\n%!"
+;;
+
+let () =
+  match Array.to_list Sys.argv with
+  | [ _; "--apple-image"; image ] -> live image
+  | _ ->
+    Alcotest.run "Keeper volume guest trial"
+      [ "isolation",
+        [ Alcotest.test_case "no adoption or late create" `Quick test_no_adoption
+        ; Alcotest.test_case "delete only a created and selected volume" `Quick test_cleanup_scope
+        ]
+      ]
+;;

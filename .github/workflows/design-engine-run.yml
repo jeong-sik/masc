@@ -23,7 +23,8 @@ jobs:
       matrix:
         include:
           - { os: macos-26, what: core }
-          - { os: macos-26, what: text }
+          - { os: macos-26, what: lift }
+          - { os: macos-26, what: usual }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

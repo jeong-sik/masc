@@ -4,6 +4,7 @@
 import { cssName } from './css.ts'
 import type { Frame } from './eyes/look.ts'
 import { lengthOf, nameOf } from './frames.ts'
+import { sayUsual } from './habits.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
@@ -77,5 +78,6 @@ export function tell(made: Made): string {
     ...group('to fix', [...house.flatMap(({ by }) => some(by.map(r => r.say))), ...lackingIn(made)]),
     ...group('meant by its author', all.flatMap(({ meant }) => some(meant.map(r => `${r.say} (${r.meant})`)))),
     ...notesOn(made),
+    ...(made.usual ? [sayUsual(made.usual)] : []),
   ].join('\n')
 }

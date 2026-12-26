@@ -9,6 +9,7 @@ import type { Bytes } from './bytes.ts'
 import type { Fetcher } from '../fetch.ts'
 import type { FontFolder } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
+import { sayUsual } from '../habits.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -69,7 +70,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
         const [a, b, c, d] = await Promise.all([picture, glance, outline(seen, values), JSON.stringify(remember(shown, values))].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
-      return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: notesOn(made), whole: !made.unfetched.length }
+      return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: notesOn(made), habits: made.habits.map(({ key, say }) => ({ key, say })), usual: made.usual ? sayUsual(made.usual) : null, whole: !made.unfetched.length }
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),

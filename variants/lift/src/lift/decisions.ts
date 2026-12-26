@@ -1,0 +1,107 @@
+// The decisions of a page: its choices put together where they are one, and
+// each given a name. A choice that was made once, for one thing, is none; it
+// stays in the sheet and is told.
+import { type Colour, fromHex } from '../colour.ts'
+import { cssName } from '../css.ts'
+import { NAME } from '../foundation.ts'
+import { type Choice, type Course, spaced, type Stays } from './choices.ts'
+import type { Sort } from './decides.ts'
+import { type Role, SHARED, shownAs } from './roles.ts'
+import { textOf } from './value.ts'
+
+export interface Decision extends Course {
+  readonly name: string
+  readonly sort: Sort
+  /** The first one is a custom property where the page has one for it. */
+  readonly choices: readonly [Choice, ...Choice[]]
+}
+
+/** The same value is the same decision here. A space of 24px can be there for many reasons. */
+const BY_VALUE: ReadonlySet<Sort> = new Set(['colour', 'face', 'size', 'shadow', 'time', 'curve'])
+/** How many places write a value before it is a decision, where nothing tells its role. */
+const PLACES: Readonly<Record<Sort, number>> = { colour: 1, face: 1, size: 1, ratio: 1, weight: 1, lead: 2, track: 2, space: 3, measure: 2, radius: 2, line: 3, shadow: 2, time: 1, curve: 1 }
+/** A drawing is full of colours that are its own. */
+const IN_DRAWINGS = 2
+const ONCE = 'they are written so seldom that nothing tells what they are for'
+const ELSEWHERE = 'they show only in a state, or at a width that was not drawn'
+
+// -- Plain names, for what has no role and no name of its author. --
+
+const HUES: readonly (readonly [to: number, name: string])[] = [[15, 'pink'], [42, 'red'], [75, 'orange'], [112, 'yellow'], [165, 'green'], [205, 'teal'], [280, 'blue'], [328, 'purple']]
+/** What a person would call a colour, by its lightness, chroma and hue. */
+export function hueName({ l, c, h }: Colour): string {
+  const name = HUES.find(([to]) => h < to)?.[1] ?? 'pink', warm = name === 'orange' || name === 'yellow'
+  if (warm && l > 0.9 && c > 0.012 && c < 0.06) return 'cream'
+  if (c < 0.025) return l > 0.97 ? 'white' : l < 0.22 ? 'black' : 'grey'
+  if (warm && l < 0.55) return 'brown'
+  return name === 'blue' && l < 0.36 ? 'navy' : name
+}
+/** What fonts of these weights are called. */
+const WEIGHTS: Readonly<Record<string, string>> = { 100: 'thin', 200: 'extralight', 300: 'light', 400: 'regular', 500: 'medium', 600: 'semibold', 700: 'bold', 800: 'extrabold', 900: 'heavy' }
+const PLAIN: Readonly<Record<Sort, string>> = { colour: 'colour', face: 'face', size: 'size', ratio: 'ratio', weight: 'weight', lead: 'leading', track: 'track', space: 'space', measure: 'width', radius: 'radius', line: 'line', shadow: 'shadow', time: 'time', curve: 'ease' }
+/** Those that are counted: words from the largest, all else from the smallest. */
+const RANKED: ReadonlySet<Sort> = new Set(['size', 'space', 'lead', 'track', 'measure', 'line', 'time'])
+
+function plainName({ sort, light, choices: [first] }: Omit<Decision, 'name'>): string {
+  const hex = sort === 'colour' ? shownAs(first) : undefined, colour = hex === undefined ? undefined : fromHex(hex)
+  if (colour) return hueName(colour)
+  if (sort === 'weight') return WEIGHTS[textOf(light)] ?? PLAIN.weight
+  return light.kind === 'face' && light.families.at(-1)?.toLowerCase() === 'monospace' ? 'mono.face' : PLAIN[sort]
+}
+
+/** A custom property as a name of a foundation, in the shared spelling where it is the same word. */
+export function spelled(property: string): string | undefined {
+  const name = spaced(property).replaceAll('_', '-')
+  return SHARED.find(shared => cssName(shared) === `--${name}`) ?? (NAME.test(name) ? name : undefined)
+}
+
+// -- Decisions. --
+
+interface Group extends Omit<Decision, 'name' | 'choices'> { role: Role | undefined; readonly own: string | undefined; readonly choices: [Choice, ...Choice[]] }
+
+/** `staying` are the custom properties that keep their names in the sheet. */
+export function decisionsOf(made: readonly Choice[], roles: ReadonlyMap<Choice, Role>, staying: Iterable<string>): { readonly decisions: readonly Decision[]; readonly stay: readonly Stays[] } {
+  const all: Group[] = [], byValue = new Map<string, Group>(), others = new Map<string, Group>()
+  const valueIn = ({ sort, light, dark }: Choice) => JSON.stringify([sort, light, dark])
+  const begin = (c: Choice, role: Role | undefined): Group => { const group: Group = { sort: c.sort, light: c.light, dark: c.dark, role, own: c.own, choices: [c] }; all.push(group); return group }
+  /** Letters on the accent have a reason of their own to be white. */
+  const joins = (c: Choice) => BY_VALUE.has(c.sort) && roles.get(c) !== 'accent.ink'
+
+  for (const c of made) {
+    if (c.own === undefined) continue
+    const group = begin(c, roles.get(c)), same = byValue.get(valueIn(c))
+    if (!same || (group.role && !same.role)) byValue.set(valueIn(c), group)
+  }
+  const written = made.filter(c => c.own === undefined)
+  for (const c of [...written.filter(c => roles.has(c)), ...written.filter(c => !roles.has(c))]) {
+    const role = roles.get(c), key = role ? `${c.sort} ${role}` : valueIn(c), same = joins(c) ? byValue.get(valueIn(c)) : undefined, group = same && (!role || !same.role || same.role === role) ? same : others.get(key)
+    if (group) { group.choices.push(c); group.role ??= role; continue }
+    const fresh = begin(c, role)
+    others.set(key, fresh)
+    if (joins(c)) byValue.set(valueIn(c), fresh)
+  }
+
+  const stay: Stays[] = [], isWorn = ({ sort, worn }: Choice) => worn.some(w => w.by.shown && ((sort !== 'size' && sort !== 'weight') || w.by.chars > 0))
+  const decided = all.filter(({ role, own, sort, choices }) => {
+    const worn = choices.some(isWorn), drawn = sort === 'colour' && choices.every(c => c.places.every(p => p.region.kind === 'paint'))
+    if (role || own || (worn && choices.length >= (drawn ? IN_DRAWINGS : PLACES[sort]))) return true
+    for (const { places } of choices) for (const { text } of places) stay.push({ what: text, sort, why: worn ? ONCE : ELSEWHERE })
+    return false
+  })
+
+  // The roles come first, then the words of the author, then plain ones.
+  const taken = new Set(staying), names = new Map<Group, string>()
+  const name = (group: Group, wanted: string | undefined) => { if (wanted === undefined || names.has(group) || taken.has(cssName(wanted))) return; taken.add(cssName(wanted)); names.set(group, wanted) }
+  for (const g of decided) name(g, g.role)
+  for (const g of decided) if (g.own !== undefined) name(g, spelled(g.own))
+  // Of colours, those that let nothing through come before the others.
+  const size = ({ light }: Group) => (light.kind === 'number' ? light.wide : light.kind === 'colour' ? 1 - light.colour.a : 0)
+  for (const [sort, list] of Map.groupBy(decided, g => g.sort)) {
+    list.sort((a, b) => (sort === 'size' ? size(b) - size(a) : size(a) - size(b))).forEach((g, i) => {
+      if (RANKED.has(sort)) name(g, `${PLAIN[sort]}.${i + 1}`)
+      const stem = plainName(g)
+      for (let n = 1; !names.has(g); n++) name(g, n === 1 ? stem : `${stem}.${n}`)
+    })
+  }
+  return { decisions: [...names].map(([{ sort, light, dark, choices }, name]) => ({ name, sort, light, dark, choices })), stay }
+}

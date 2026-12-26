@@ -2,6 +2,8 @@
 
 Music Studio is a native Lane Add-on for the workspace's music library. Its worker lists projects, reads track summaries, creates MIDI songs, and adds, changes and removes notes of an editable track. The terminal and Dashboard editors share those project IDs and save revisions. Audio output and local Cubase handoff run on the musician's device.
 
+See [악보에서 연주하고 구간별로 작곡하기](../../docs/guides/MUSIC-STUDIO-SCORE.md) for the Dashboard score editor, TAB, bar and track changes, scales, the fretboard, comparison and questions for an invited Keeper.
+
 ## Install in a workspace
 
 masc brings the worker (`masc-addon-worker music-studio`), the page of the Dashboard and the programs that read and write songs. The programs need Node.js 22 or newer on the MASC host's `PATH`. Declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:

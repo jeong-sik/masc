@@ -68,4 +68,12 @@ related: ["music-plays-through-a-player-of-our-own"]
 4. 허가한 Keeper의 답변, 권한 회수, 다른 요청의 응답과 연결
    중단을 시험한다. 운영 모델의 품질과 시험 응답은 따로 기록한다.
 
-원본 GP 파일 쓰기, Cubase 플러그인과 소리 복원, 전용 악보 조판 엔진 교체는 범위 밖이다.
+## 파일 교환
+
+[alphaTab의 Gp7Exporter](https://alphatab.net/docs/reference/types/exporter/gp7exporter/)로
+편집한 곡을 새 GP 파일로 만든다. 서버에서 다시 읽어 마디와 음높이,
+시작, 길이를 대조한다. 음가로 표현할 수 없는 길이나 빈틈이 있으면
+원인을 말하고 내보내지 않는다. 사용자는 MIDI로도 받을 수 있다.
+이 결과는 악보 교환용이다. MIDI 자동화와 음색을 모두 담지는 않는다.
+
+원본 GP 파일 덮어쓰기, Cubase 플러그인과 소리 복원, 전용 악보 조판 엔진 교체는 범위 밖이다.

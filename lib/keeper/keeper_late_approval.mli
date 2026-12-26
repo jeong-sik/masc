@@ -152,8 +152,11 @@ val shared : unit -> t
     [create] stays for tests, which want an empty one per case. *)
 
 val ttl_sec : float
-(** Maximum age in seconds of a timed-out question or a remembered
-    decision. The original wait is configured by [approval.wait_sec]. *)
+(** Maximum age in seconds, inclusive. The question's lifetime starts at
+    timeout. The decision's starts at the answer. A call dated before
+    either record cannot use or retire it. Restore checks the answer's
+    timestamp against its question before remembering the decision.
+    The original wait is configured by [approval.wait_sec]. *)
 
 val note_timed_out :
   t ->

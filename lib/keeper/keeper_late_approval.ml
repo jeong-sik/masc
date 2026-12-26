@@ -144,6 +144,17 @@ let record_answer ask ~decision ~actor ~reviewer ~at ~expired ~remembered =
    [approval.wait_sec] controls the original wait, which may be indefinite. *)
 let ttl_sec = 900.0
 
+(* A caller can sample the clock before another caller writes, yet
+   acquire the mutex later. Keep a newer entry for its own callers, but never use
+   it early. Recovery checks the very same interval at the answer's time. *)
+type age = Before_record | In_window | Expired
+
+let age_at ~now recorded_at =
+  if now < recorded_at then Before_record
+  else if now -. recorded_at <= ttl_sec then In_window
+  else Expired
+;;
+
 type journal_error = Corrupt_journal of string | Journal_unavailable of string
 type uncertain_attempt =
   { consume_id : string; base_path : string; keeper_name : string
@@ -373,13 +384,16 @@ let decode_records records =
    "the journal is never cleaned"). Under the mutex; callers already hold
    it. *)
 let reap_locked t ~now =
-  let fresh noted_at = now -. noted_at <= ttl_sec in
+  let keep at = match age_at ~now at with
+    | Before_record | In_window -> true
+    | Expired -> false
+  in
   t.expired <-
     List.filter
-      (fun ask -> fresh ask.expired_noted_at)
+      (fun ask -> keep ask.expired_noted_at)
       t.expired;
   t.remembered <-
-    List.filter (fun entry -> fresh entry.remembered_answered_at) t.remembered
+    List.filter (fun entry -> keep entry.remembered_answered_at) t.remembered
 
 let bind_to_journal ?now ~base_path t =
   let path = Keeper_gate_path.late_approval_log ~base_path in
@@ -446,7 +460,8 @@ let bind_to_journal ?now ~base_path t =
                     ~keeper_name:identity.row_keeper ~tool_call_id ~approval_id
                 in
                 (match List.find_opt matches !live_asks with
-                 | Some ask when same_identity (identity_of_ask ask) identity ->
+                 | Some ask when same_identity (identity_of_ask ask) identity
+                                 && age_at ~now:at ask.expired_noted_at = In_window ->
                    let pending, answers =
                      record_answer ask ~decision ~actor ~reviewer ~at
                        ~expired:!live_asks ~remembered:!remembered
@@ -454,7 +469,7 @@ let bind_to_journal ?now ~base_path t =
                    live_asks := pending;
                    remembered := answers
                  | Some _ | None ->
-                   raise (Yojson.Json_error "late answer does not name an open exact question"))
+                   raise (Yojson.Json_error "late answer does not name an open exact question within its lifetime"))
             | Row_consume { identity; consume_id; at } ->
                 remembered := without_answer identity !remembered;
                 (* A delivery or operator acknowledgement closes the warning
@@ -660,6 +675,7 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
   (* Authority reads can yield. Neither the account lookup nor a Slack
      prompt claim belongs inside the journal transaction. *)
   match candidate with
+  | Some ask when age_at ~now ask.expired_noted_at <> In_window -> No_matching_ask
   | None -> No_matching_ask
   | Some ask ->
     match check_late_reviewer ask reviewer with
@@ -719,6 +735,7 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
           List.find_opt (fun entry -> same_identity identity entry.remembered_identity) t.remembered
       with
       | None -> None
+      | Some entry when age_at ~now entry.remembered_answered_at <> In_window -> None
       | Some entry -> (
           let consume_id = Random_id.uuid_v7 () in
           let scope_name = ask_scope_to_string scope_tag in

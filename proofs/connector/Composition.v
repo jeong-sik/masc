@@ -132,75 +132,86 @@ End StoredMessage.
     The journal is written oldest first. Here the newest row is at the
     head, so [List.find] reads the last change to one key. [valid] is
     the correspondence checked by [Keeper_late_approval.bind_to_journal].
-    The host supplies decoded rows with exact key comparisons. A Slack
-    answer has a reviewer. A delivery or warning acknowledgement closes
-    an attempt and leaves these two keys alone. *)
+    The host supplies decoded rows with exact key comparisons and
+    [in_window start now] from [Keeper_late_approval.age_at]. First the
+    answer must be in the question's lifetime, then the retry must be in
+    the answer's lifetime. A Slack answer has a reviewer. A delivery or
+    warning acknowledgement closes an attempt and leaves both keys alone. *)
 Module LateChat.
   Section History.
-    Context {Q K R : Type}.
+    Context {Q K R T : Type}.
     Variable same_wait : Q -> Q -> bool.
     Variable same_retry : K -> K -> bool.
+    Variable in_window : T -> T -> bool.
 
     Inductive row :=
-    | Noted (wait : Q) (key : K)
-    | Answer (wait : Q) (key : K) (reviewer : R) (yes : bool)
+    | Noted (wait : Q) (key : K) (noted : T)
+    | Answer (wait : Q) (key : K) (reviewer : R) (yes : bool) (answered : T)
     | Consume (key : K)
     | Close.
 
     Definition changes_wait q r :=
       match r with
-      | Noted w _ | Answer w _ _ _ => same_wait q w
+      | Noted w _ _ | Answer w _ _ _ _ => same_wait q w
       | Consume _ | Close => false
       end.
 
     Definition changes_retry k r :=
       match r with
-      | Answer _ key _ _ | Consume key => same_retry k key
-      | Noted _ _ | Close => false
+      | Answer _ key _ _ _ | Consume key => same_retry k key
+      | Noted _ _ _ | Close => false
       end.
+
+    Definition open_question q k answered older :=
+      exists noted,
+        List.find (changes_wait q) older = Some (Noted q k noted) /\
+        in_window noted answered = true.
 
     Fixpoint valid (rows : list row) : Prop :=
       match rows with
       | [] => True
-      | Answer q k _ _ :: older =>
-          List.find (changes_wait q) older = Some (Noted q k) /\ valid older
+      | Answer q k _ _ answered :: older =>
+          open_question q k answered older /\ valid older
       | _ :: older => valid older
       end.
 
-    Definition approval k rows : option (Q * R) :=
+    Definition approval k now rows : option (Q * R) :=
       match List.find (changes_retry k) rows with
-      | Some (Answer q _ who true) => Some (q, who)
+      | Some (Answer q _ who true answered) =>
+          if in_window answered now then Some (q, who) else None
       | _ => None
       end.
 
-    Definition source k rows q who : Prop :=
-      exists newer older,
-        rows = newer ++ Answer q k who true :: older /\
+    Definition source k now rows q who : Prop :=
+      exists newer older answered,
+        rows = newer ++ Answer q k who true answered :: older /\
         Forall (fun r => changes_retry k r = false) newer /\
-        List.find (changes_wait q) older = Some (Noted q k).
+        in_window answered now = true /\ open_question q k answered older.
 
     Hypothesis retry_exact : forall a b, same_retry a b = true <-> a = b.
 
-    Theorem approval_has_a_source k rows q who :
-      valid rows -> approval k rows = Some (q, who) -> source k rows q who.
+    Theorem approval_has_a_source k now rows q who :
+      valid rows -> approval k now rows = Some (q, who) -> source k now rows q who.
     Proof.
       induction rows as [|r rest IH]; intros Valid Found; [discriminate|].
       unfold approval in Found. cbn [List.find] in Found.
       destruct (changes_retry k r) eqn:Changes.
-      - destruct r as [w key|w key person yes|key|]; try discriminate Found.
-        destruct yes; [|discriminate Found].
+      - destruct r as [w key noted|w key person yes answered|key|]; try discriminate Found.
+        destruct yes; [|discriminate Found]. cbn in Found.
+        destruct (in_window answered now) eqn:Timely; [|discriminate Found].
         cbn [changes_retry] in Changes. apply retry_exact in Changes. subst key.
         injection Found as Wait By. subst w person.
-        exists [], rest. split; [reflexivity|]. split; [constructor|exact (proj1 Valid)].
+        exists [], rest, answered. split; [reflexivity|]. split; [constructor|].
+        split; [exact Timely | exact (proj1 Valid)].
       - assert (Earlier : valid rest) by (destruct r; cbn [valid] in Valid; tauto).
-        destruct (IH Earlier Found) as [newer [older [Rows [Quiet Asked]]]].
-        exists (r :: newer), older. split; [rewrite Rows; reflexivity|].
+        destruct (IH Earlier Found) as [newer [older [answered [Rows [Quiet Asked]]]]].
+        exists (r :: newer), older, answered. split; [rewrite Rows; reflexivity|].
         split; [constructor; assumption | exact Asked].
     Qed.
 
-    Theorem a_consume_remains_spent k newer older :
+    Theorem a_consume_remains_spent k now newer older :
       Forall (fun r => changes_retry k r = false) newer ->
-      approval k (newer ++ Consume k :: older) = None.
+      approval k now (newer ++ Consume k :: older) = None.
     Proof.
       intros Quiet. unfold approval.
       induction Quiet as [|r rest Unchanged _ IH].
@@ -293,14 +304,15 @@ Module LiveChat.
         recovered from disk still has to pass both live checks surrounding
         publication. The caller supplies the same retry identity to the
         journal and to the two checks. *)
-    Theorem a_late_approval_still_needs_the_owner {Q K : Type}
+    Theorem a_late_approval_still_needs_the_owner {Q K T : Type}
         (same_wait : Q -> Q -> bool) (same_retry : K -> K -> bool)
+        (in_window : T -> T -> bool)
         (retry_exact : forall a b, same_retry a b = true <-> a = b)
-        (rows : list (@LateChat.row Q K (W.identity P S))) k q before after :
-      LateChat.valid same_wait rows ->
-      LateChat.approval same_retry k rows = Some (q, reviewer) ->
+        (rows : list (@LateChat.row Q K (W.identity P S) T)) k q now before after :
+      LateChat.valid same_wait in_window rows ->
+      LateChat.approval same_retry in_window k now rows = Some (q, reviewer) ->
       accepts before && accepts after = true ->
-      LateChat.source same_wait same_retry k rows q reviewer /\
+      LateChat.source same_wait same_retry in_window k now rows q reviewer /\
       still_their_call before /\ still_their_call after.
     Proof.
       intros Valid Found Both. split.

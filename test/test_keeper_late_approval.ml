@@ -331,6 +331,13 @@ let test_restored_slack_answers_must_close_their_question () =
   in
   exercise "answer without the timeout" [ answer ];
   exercise "answer before the timeout" [ answer; note ];
+  let change_time offset =
+    let at = Yojson.Safe.Util.to_number (List.assoc "at" fields) in
+    let noted = Yojson.Safe.Util.to_assoc note in
+    `Assoc (("at", `Float (at +. offset)) :: List.remove_assoc "at" noted)
+  in
+  exercise "answer predates its recorded question" [ change_time 1.; answer ];
+  exercise "new answer to an expired question" [ change_time (-. Late.ttl_sec -. 1.); answer ];
   exercise "answer after consumption" ([ note; answer ] @ spent @ [ answer ]);
   exercise "Slack answer without a reviewer" [ note; `Assoc (List.remove_assoc "reviewer" fields) ];
   List.iter (fun (key, value) -> exercise key [ note; replace key value ])
@@ -702,17 +709,63 @@ let test_a_remembered_answer_does_not_cross_keepers () =
 
 (* ── staleness ────────────────────────────────────────────────────── *)
 
+let test_each_lifetime_starts_when_its_record_is_made () =
+  with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
+  let tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let tool_call_id = "call" and approval_id = "question" in
+  let noted = 1. in
+  let answered = noted +. Late.ttl_sec in
+  let last_retry = answered +. Late.ttl_sec in
+  let store = make () in
+  Late.note_timed_out store ~now:noted ~base_path ~keeper_name:keeper
+    ~tool_call_id ~approval_id ~tool_name ~args ();
+  let claimed = ref false in
+  let answer now =
+    Late.remember_late store ~now ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+      ~actor:"operator" ~claim:(fun () -> claimed := true; true) Registry.Approve ()
+  in
+  check remember_outcome "an earlier click cannot claim the question" Late.No_matching_ask
+    (answer (Float.pred noted));
+  check bool "the button has not been retired" false !claimed;
+  check remember_outcome "the last instant of the question is included" (Late.Remembered { tool_name })
+    (answer answered);
+  let recover now =
+    let recovered = Late.create () in
+    Late.bind_to_journal ~now ~base_path recovered;
+    check bool "a timely answer is valid history" true (Late.journal_error recovered = None);
+    recovered
+  in
+  let take store now =
+    Late.take store ~now ~base_path ~keeper_name:keeper ~tool_name ~args ()
+  in
+  let early = Float.pred answered in
+  let restarted = recover early in
+  check bool "an earlier retry cannot spend the answer" true (take restarted early = None);
+  let after = Float.succ last_retry in
+  check bool "the next instant is too late after restart" true (take (recover after) after = None);
+  check bool "the last instant can still consume the saved answer" true
+    (take restarted last_retry = Some Registry.Approve);
+  check bool "recovery cannot spend the same decision again" true
+    (take (recover last_retry) last_retry = None)
+;;
+
+(* Age the question together with the answer. Backdating just the answer
+   would now test a clock rollback instead of staleness at the retry. *)
+let remembered_edit_at late now =
+  let approval_id = Random_id.uuid_v7 () in
+  let tool_call_id = "call-1" and tool_name = "Edit" in
+  Late.note_timed_out late ~now ~approval_id ~base_path:workspace ~keeper_name:keeper
+    ~tool_call_id ~tool_name ~args:(edit_input "lib/a.ml") ();
+  check remember_outcome "the question was answered" (Late.Remembered { tool_name })
+    (Late.remember_late late ~approval_id ~now ~base_path:workspace ~keeper_name:keeper
+       ~tool_call_id ~actor:"mode-operator" Registry.Approve ())
+;;
+
 let test_a_fresh_remembered_answer_applies () =
   (* The settle-once test above is this with the store's own clock; here the
      remembered entry's age is pinned explicitly just under the bound. *)
-  with_gate (fun ~clock ~late ~events ~gate ->
-      let approval_id = time_out gate ~events ~tool_call_id:"call-1" ~tool_name:"Edit"
-        ~input:(edit_input "lib/a.ml") in
-      ignore
-        (Late.remember_late late ~approval_id
-           ~now:(Eio.Time.now clock -. 1.0)
-           ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call-1"
-           ~actor:"mode-operator" Registry.Approve ());
+  with_gate (fun ~clock ~late ~events:_ ~gate ->
+      remembered_edit_at late (Eio.Time.now clock -. 1.0);
       let retry =
         gate.Gate.tool_approval
           (request ~tool_call_id:"call-2" ~tool_name:"Edit"
@@ -723,17 +776,10 @@ let test_a_fresh_remembered_answer_applies () =
 
 let test_a_remembered_answer_past_its_moment_is_asked_about_again () =
   with_gate (fun ~clock ~late ~events ~gate ->
-      let approval_id = time_out gate ~events ~tool_call_id:"call-1" ~tool_name:"Edit"
-        ~input:(edit_input "lib/a.ml") in
       (* The answer arrived, but longer ago than one operator moment spans:
          by the time the identical call returns it is a new occurrence, not
          the retry the operator answered. *)
-      ignore
-        (Late.remember_late late ~approval_id
-           ~now:(Eio.Time.now clock -. Late.ttl_sec -. 1.0)
-           ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call-1"
-           ~actor:"mode-operator" Registry.Approve ());
-      ignore (drain events []);
+      remembered_edit_at late (Eio.Time.now clock -. Late.ttl_sec -. 1.0);
       let retry =
         gate.Gate.tool_approval
           (request ~tool_call_id:"call-2" ~tool_name:"Edit"
@@ -1448,7 +1494,9 @@ let () =
             test_a_remembered_answer_does_not_cross_keepers
         ] )
     ; ( "staleness"
-      , [ test_case "a fresh remembered answer applies" `Quick
+      , [ test_case "the question and the answer have separate inclusive lifetimes" `Quick
+            test_each_lifetime_starts_when_its_record_is_made
+        ; test_case "a fresh remembered answer applies" `Quick
             test_a_fresh_remembered_answer_applies
         ; test_case "a remembered answer past its moment is asked about again"
             `Quick test_a_remembered_answer_past_its_moment_is_asked_about_again

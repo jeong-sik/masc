@@ -578,8 +578,11 @@ file, logs a warning for each one at every start, and restores nothing from it.
 
 During v3 recovery each `remember_late` must answer the open
 `note_timed_out` for its workspace, Keeper, tool call ID and approval ID.
-The tool, scope and input fingerprint must also match. Slack answers
-require a recorded reviewer. If a current-schema answer cannot be tied
+The tool, scope and input fingerprint must also match. The answer must
+fall within the lifetime of that question, starting at timeout. A retry
+uses a separate interval of the same length starting at the answer.
+Both endpoints count. Slack answers require a recorded reviewer.
+If a current-schema answer cannot be tied
 to that question, recovery reports a corrupt journal and stops accepting
 late answers. Preserve the journal and check the tool's execution history.
 An acknowledgement closes a warning for one attempt and cannot authorize

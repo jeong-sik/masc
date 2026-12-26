@@ -1,6 +1,11 @@
 open Types
 module Index_map = Map.Make (Int)
 
+type disposition =
+  | Pending
+  | Replay of Response_replay.kind * int list
+  | Unfinished_call
+
 type t =
   { id : string option
   ; kind : Response_replay.kind option
@@ -8,7 +13,7 @@ type t =
   ; thinking_block : int option
   ; image_block : int option
   ; reasoning : Responses_reasoning_stream.t
-  ; replayed : (Response_replay.kind * int list) option
+  ; disposition : disposition
   }
 
 let unseen =
@@ -18,7 +23,7 @@ let unseen =
   ; thinking_block = None
   ; image_block = None
   ; reasoning = Responses_reasoning_stream.empty
-  ; replayed = None
+  ; disposition = Pending
   }
 ;;
 

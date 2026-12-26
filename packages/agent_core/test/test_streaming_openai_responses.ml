@@ -645,7 +645,9 @@ let test_responses_stream_incomplete_item_status_drops_function_call () =
     Alcotest.(check bool)
       "only completed message survives"
       true
-      (response.content = [ Text "partial" ])
+      (response.content = [ Text "partial" ]);
+    Alcotest.(check bool) "no call needs repair" true (response.unreadable_tool_uses = []);
+    Alcotest.(check bool) "no request for a tool result" true (response.stop_reason = EndTurn)
 ;;
 
 let test_responses_stream_conflicting_reasoning_and_phase_fail_closed () =

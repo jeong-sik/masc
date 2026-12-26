@@ -76,7 +76,79 @@ let invalid_phase ()=let state,acc=start()in done_item state acc 0(item ~phase:(
 let unterminated ()=let state,acc=start()in done_item state acc 0(item ~phase:(`String"commentary")["checking"]);match Acc.finalize_stream_acc acc with Error error->Alcotest.(check bool) "typed missing terminal" true (error=Stream_incomplete{reason="stream_terminated_without_stop_reason"})|Ok _->Alcotest.fail"missing terminal promoted"
 let partial_tool ()=let state,acc=start()in let message=item ~phase:(`String"commentary")["checking"]in terminal ~status:"incomplete" ~reason:"max_output_tokens" state acc [message;call];let response=result acc in Alcotest.(check bool) "truncation retained" true(response.stop_reason=MaxTokens);Alcotest.(check bool) "partial tool excluded without losing message phase" true(equal_items(replay acc)[message])
 let snapshot_conflict ()=let state,acc=start()in delta state acc 0 0 "different";terminal state acc[item ~phase:(`String"final_answer")["answer"]];match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"conflicting authoritative text silently replaced"
-let no_duplicate_block ()=let state,acc=start()in delta state acc 0 0 "answer";Acc.accumulate_event acc(ResponsesOutputItems[Response_replay.Message Final_answer,[0;0]]);feed state acc "response.completed" (response_event ["status", `String "completed"]);match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"duplicate block witness accepted"
+let no_duplicate_block () =
+  let state, acc = start () in
+  delta state acc 0 0 "answer";
+  Acc.accumulate_event acc
+    (ResponsesOutputItems [ Replay_item (Response_replay.Message Final_answer, [ 0; 0 ]) ]);
+  feed state acc "response.completed" (response_event [ "status", `String "completed" ]);
+  match Acc.finalize_stream_acc acc with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "duplicate block witness accepted"
+;;
+
+(* Open the partial call first. Its block number (0) differs from its
+   output_index (1), and the same name can also belong to a finished call. *)
+let unfinished_call state acc pieces =
+  let entry status arguments =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "id", `String "fc_cut"
+      ; "name", `String "test"
+      ; "call_id", `String "cut"
+      ; "status", `String status
+      ; "arguments", `String arguments
+      ]
+  in
+  feed state acc "response.output_item.added"
+    (`Assoc [ "output_index", `Int 1; "item", entry "in_progress" "" ]);
+  List.iter
+    (fun part ->
+       feed state acc "response.function_call_arguments.delta"
+         (`Assoc [ "output_index", `Int 1; "item_id", `String "fc_cut"; "delta", `String part ]))
+    pieces;
+  entry "incomplete" (String.concat "" pieces)
+;;
+
+let unfinished_sibling () =
+  let message = item ~phase:(`String "commentary") [ "checking" ] in
+  let check pieces ~sibling =
+    let state, acc = start () in
+    let cut = unfinished_call state acc pieces in
+    let remaining = if sibling then [ call ] else [] in
+    if sibling then done_item state acc 2 call;
+    terminal state acc (message :: cut :: remaining);
+    let response = result acc in
+    Alcotest.(check bool) "only a completed sibling requests a tool" true
+      (response.stop_reason = if sibling then StopToolUse else EndTurn);
+    Alcotest.(check bool) "nothing to repair" true (response.unreadable_tool_uses = []);
+    Alcotest.(check bool) "keep message phase, call identity and replay order" true
+      (equal_items (replay acc) (message :: remaining))
+  in
+  List.iter
+    (fun pieces -> check pieces ~sibling:false; check pieces ~sibling:true)
+    [ []; [ {|{"q":|} ]; [ {|{"q":|}; "1}" ]; [ "{}" ] ]
+;;
+
+let unfinished_item_done_without_echo () =
+  let check output_fields =
+    let state, acc = start () in
+    let cut = unfinished_call state acc [ "{}" ] in
+    done_item state acc 1 cut;
+    feed state acc "response.completed"
+      (response_event (("status", `String "completed") :: output_fields));
+    let response = result acc in
+    Alcotest.(check bool) "no tool or repair after an omitted item" true
+      (response.content = [] && response.unreadable_tool_uses = []);
+    Alcotest.(check bool) "no call is replayed" true
+      (Option.bind response.telemetry (fun t -> t.response_replay) = Some []);
+    Alcotest.(check bool) "completed response ends the turn" true
+      (response.stop_reason = EndTurn)
+  in
+  check [];
+  check [ "output", `List [] ]
+;;
+
 let conflicting_phase ()=let state,acc=start()in done_item state acc 0(item ~phase:(`String"commentary")["same"]);terminal state acc[item ~phase:(`String"final_answer")["same"]];match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"a completed item changed its phase"
 let named id = function `Assoc fields->`Assoc(("id",`String id)::fields)|`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _->Alcotest.fail"item fixture is not object"
 let conflicting_identity ()=let state,acc=start()in let first=named "native-a"(item ~phase:(`String"commentary")["same"])in done_item state acc 0 first;terminal state acc[named "native-b"(item ~phase:(`String"commentary")["same"])];match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"output index rebound to another native item"
@@ -361,6 +433,8 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "malformed completed calls" `Quick Streams.malformed_terminal_calls;
   Alcotest.test_case "unsupported custom terminal" `Quick Streams.unsupported_custom;
   Alcotest.test_case "incomplete malformed call" `Quick Streams.incomplete_malformed_tool;
+  Alcotest.test_case "unfinished sibling at every argument boundary" `Quick Streams.unfinished_sibling;
+  Alcotest.test_case "unfinished item without a terminal echo" `Quick Streams.unfinished_item_done_without_echo;
   Alcotest.test_case "encrypted reasoning key order" `Quick Streams.encrypted_reasoning_reordered;
   Alcotest.test_case "changed encrypted reasoning" `Quick Streams.encrypted_reasoning_changed;
   Alcotest.test_case "id-less encrypted reasoning echo" `Quick Streams.encrypted_reasoning_blank_echo_id;

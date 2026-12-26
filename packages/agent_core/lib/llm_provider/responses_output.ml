@@ -87,7 +87,7 @@ let claim_kind state output_index incoming =
 ;;
 
 let replay_as state output_index kind blocks =
-  set state output_index { (item state output_index) with replayed = Some (kind, blocks) }
+  set state output_index { (item state output_index) with disposition = Replay (kind, blocks) }
 ;;
 
 (* {1 Blocks} *)
@@ -334,24 +334,20 @@ let with_call_id id item =
   `Assoc (("call_id", `String id) :: List.remove_assoc "call_id" fields)
 ;;
 
-let function_call_done state emit output_index ~response_cut_off item =
+let function_call_done state emit output_index ~response_cut_off json =
   let* kind = claim_kind state output_index Response_replay.Function_call in
-  if response_cut_off || Frame.string "status" item = Some "incomplete"
+  let held = item state output_index in
+  if response_cut_off
+     || not (Responses_function_call.is_complete json)
+     || held.disposition = Unfinished_call
   then
-    (* A call that was cut off is not finished from this copy of it. The
-       accumulator drops the block it has. *)
-    Ok
-      (replay_as
-         state
-         output_index
-         kind
-         (Option.to_list (held_tool_block state output_index)))
+    Ok (set state output_index { held with disposition = Unfinished_call })
   else (
-    let call_id = Frame.nonblank "call_id" item in
+    let call_id = Frame.nonblank "call_id" json in
     let item =
       match call_id, allocated_call_id state output_index with
-      | None, Some id -> with_call_id id item
-      | None, None | Some _, _ -> item
+      | None, Some id -> with_call_id id json
+      | None, None | Some _, _ -> json
     in
     let* call =
       Responses_function_call.decode item
@@ -441,7 +437,12 @@ let places state items =
 let forget_replayed (state : state) =
   state.responses_items
   <- Index_map.map
-       (fun (item : Responses_item.t) -> { item with replayed = None })
+       (fun (item : Responses_item.t) ->
+          (* The final array supplies the replay, but may omit the call an
+             earlier output_item.done already marked incomplete. *)
+          match item.disposition with
+          | Replay _ -> { item with disposition = Pending }
+          | Pending | Unfinished_call -> item)
        state.responses_items
 ;;
 
@@ -455,6 +456,19 @@ let take_items state emit ~response_cut_off items =
     Result.iter_error emit (take_item state emit output_index ~response_cut_off item))
 ;;
 
+let terminal_item (state : state) emit (output_index, (item : Responses_item.t)) =
+  match item.disposition with
+  | Pending -> None
+  | Replay (kind, indices) -> Some (Replay_item (kind, indices))
+  | Unfinished_call ->
+    (match Hashtbl.find_opt state.tool_block_indices output_index with
+     | None -> None
+     | Some (Tool_index_single index) -> Some (Incomplete_function_call index)
+     | Some (Tool_index_ambiguous _) ->
+       emit (refusal ~raw:"" "responses_replay:invalid_block_identity");
+       None)
+;;
+
 let response_done (state : state) emit response =
   let output =
     match Yojson.Safe.Util.member "output" response with
@@ -463,18 +477,16 @@ let response_done (state : state) emit response =
   in
   let response_cut_off = Frame.string "status" response = Some "incomplete" in
   Option.iter (take_items state emit ~response_cut_off) output;
-  let items = List.map snd (Index_map.bindings state.responses_items) in
-  let replayed =
-    List.filter_map
-      (fun (item : Responses_item.t) ->
-         Option.map (fun (kind, indices) -> Replay_item (kind, indices)) item.replayed)
-      items
-  in
-  let has_thinking =
+  let items = Index_map.bindings state.responses_items in
+  let terminal = List.filter_map (terminal_item state emit) items in
+  let needs_empty_grouping =
     List.exists
-      (fun (item : Responses_item.t) -> Option.is_some item.thinking_block)
+      (fun (_, (item : Responses_item.t)) ->
+         match item.disposition with
+         | Unfinished_call -> true
+         | Pending | Replay _ -> Option.is_some output && Option.is_some item.thinking_block)
       items
   in
-  if not (List.is_empty replayed) || (Option.is_some output && has_thinking)
-  then emit (ResponsesOutputItems replayed)
+  if not (List.is_empty terminal) || needs_empty_grouping
+  then emit (ResponsesOutputItems terminal)
 ;;

@@ -2,6 +2,12 @@
 
 open Types
 
+type disposition =
+  | Pending
+  | Replay of Response_replay.kind * int list
+  | Unfinished_call
+      (** The provider withdrew this call, whether or not it opened a block. *)
+
 type t =
   { id : string option  (** the first id that is not blank *)
   ; kind : Response_replay.kind option
@@ -9,8 +15,7 @@ type t =
   ; thinking_block : int option
   ; image_block : int option
   ; reasoning : Responses_reasoning_stream.t
-  ; replayed : (Response_replay.kind * int list) option
-      (** the blocks the item holds when the answer is sent back later *)
+  ; disposition : disposition
   }
 
 (** An item no event has described. *)

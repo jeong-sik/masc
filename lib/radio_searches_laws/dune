@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision laws for what a radio station does with a search
+;; for songs (proofs/radio_searches).
+
+(library
+ (name masc_radio_searches_laws)
+ (public_name masc.radio_searches_laws)
+ (wrapped false))

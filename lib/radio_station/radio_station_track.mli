@@ -37,3 +37,7 @@ val of_link : string -> place option
 (** What a person or a service writes for a song: its address on YouTube,
     Spotify, Apple Music or SoundCloud, or its id there. Never a file of the
     station. *)
+
+val is_a_bare_video : t -> string -> bool
+(** Whether this text is only the id of that video. Such an id looks like a word, so
+    somebody may have searched for the word. *)

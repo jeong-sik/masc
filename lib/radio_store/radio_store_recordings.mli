@@ -37,6 +37,9 @@ val access : Radio_station.Config.t -> current:bool -> access
 (** A file of the station has to hold what its pin says. *)
 type candidate = { id : Track.t; file : string option; pin : string option }
 
+val itself : access -> Track.t -> Radio_store_tracks.details -> candidate
+(** This song, with its pin when the settings have one. *)
+
 val others : Radio_store_database.t -> access -> Track.t -> seconds:int -> (candidate list, string) result
 (** What may be played for this song of so many seconds, besides itself. *)
 

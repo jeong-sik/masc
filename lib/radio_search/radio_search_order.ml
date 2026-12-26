@@ -10,10 +10,15 @@ type 'a t = 'a Laws.choice
 let label text = String.concat " " (Json.words (Text.folded text))
 
 (* What people write between an artist and a title. *)
-let separators = [ " - "; " – "; " — "; " | "; " " ]
+let signs = [ " - "; " – "; " — "; " | " ]
 
-let is_typed ~asked ~artist ~title =
-  List.exists (fun separator -> String.equal asked (artist ^ separator ^ title)) separators
+let has_both asked =
+  let asked = label asked in
+  List.exists (fun sign -> Json.contains asked ~sub:sign) signs
+
+let is_typed ~asked (about : _ Laws.details) =
+  let asked = label asked and artist = label about.de_artist and title = label about.de_title in
+  List.exists (fun between -> String.equal asked (artist ^ between ^ title)) (signs @ [ " " ])
 
 let uploader ~artist channel =
   if String.equal channel (artist ^ " - topic") then Laws.Topic
@@ -21,12 +26,12 @@ let uploader ~artist channel =
   else Laws.Somebody
 
 let choice ~asked ~played ~automatic id (about : _ Laws.details) song =
-  let artist = label about.de_artist and title = label about.de_title in
   let source = Track.source id in
-  let account = Option.fold about.de_channel ~none:Laws.Somebody ~some:(fun name -> uploader ~artist (label name)) in
+  let uploader = uploader ~artist:(label about.de_artist) in
+  let account = Option.fold about.de_channel ~none:Laws.Somebody ~some:(fun name -> uploader (label name)) in
   { Laws.ch_song = song;
     ch_source = source;
-    ch_near = Laws.nearness_of (is_typed ~asked:(label asked) ~artist ~title) source account;
+    ch_near = Laws.nearness_of (is_typed ~asked about) source account;
     ch_played = played;
     ch_automatic = automatic }
 
@@ -36,6 +41,8 @@ let song (choice : _ Laws.choice) = choice.ch_song
 
 let page ~saved ~most choices =
   List.map song (Laws.shown (fun choice -> saved (song choice)) most (Laws.ranked choices))
+
+let unplayed_first ~most choices = List.take most (List.map song (Laws.unplayed_first choices))
 
 let longest = 40
 

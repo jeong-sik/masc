@@ -21,19 +21,29 @@ type request = {
 type reply = { status : int; body : string }
 type send = request -> (reply, string) result
 
+type unknown = { page : Answers.page option; trouble : string option }
+
 type t = {
   send : send;
   yt_dlp : Yt_dlp.run option;
   now : unit -> float;
   apple : unit -> Logins.apple option;
   spotify : unit -> Logins.spotify option;
+  signing_in : Eio.Mutex.t;
   mutable token : Logins.spotify Laws.said option;
   mutable sold : Answers.t option Laws.kept list;
   mutable named : Answers.t list Laws.kept list;
+  mutable described : (Answers.t, unknown) result Laws.kept list;
 }
 
 let create ~send ~yt_dlp ~now ~apple ~spotify =
-  { send; yt_dlp; now; apple; spotify; token = None; sold = []; named = [] }
+  { send; yt_dlp; now; apple; spotify; signing_in = Eio.Mutex.create (); token = None; sold = []; named = [];
+    described = [] }
+
+let searched t : Track.source list =
+  let given login source = if Option.is_some login then [ source ] else [] in
+  given (t.spotify ()) Radio_catalog_laws.Spotify @ [ Radio_catalog_laws.Apple_music ]
+  @ given t.yt_dlp Radio_catalog_laws.Youtube
 
 let instant t = Instant.parts (t.now ())
 
@@ -44,6 +54,8 @@ let get ?(headers = []) address fields =
 
 let ok = 200
 let unauthorized = 401
+let forbidden = 403
+let not_found = 404
 
 let read service reply =
   if reply.status <> ok then Error (Printf.sprintf "%s answered with status %d" service reply.status)
@@ -56,6 +68,10 @@ let public t service address fields = Result.bind (t.send (get address fields)) 
 
 let bearer token = "Authorization", "Bearer " ^ token
 
+(* A service that does not have the song says that there is no such page. *)
+let songs service reply read_songs =
+  if reply.status = not_found then Ok [] else Result.bind (read service reply) read_songs
+
 (* -- Apple Music. -- *)
 
 (* So many songs are enough to compare with one that is known. *)
@@ -66,7 +82,7 @@ let apple_shop t ~most (login : Logins.apple) country : Links.shop =
     let address =
       Printf.sprintf "https://api.music.apple.com/v1/catalog/%s/%s" (encoded (String.lowercase_ascii country)) path in
     let* reply = t.send (get ~headers:[ bearer login.token; "Origin", login.origin ] address fields) in
-    Result.bind (read "Apple Music" reply) read_songs in
+    songs "Apple Music" reply read_songs in
   { named = (fun name ->
       ask Answers.apple_search "search" [ "types", "songs"; "limit", string_of_int most; "term", name ]);
     coded = (fun code -> ask Answers.apple_songs "songs" [ "filter[isrc]", Radio_recording.isrc_to_string code ]);
@@ -104,27 +120,24 @@ let sign_in t (login : Logins.spotify) =
   | Some (token, told) when Logins.is_visible token -> Ok (token, used_for told)
   | Some _ | None -> Error "Spotify gave no token"
 
+(* Searches that need a token at the same time wait for the first to get one. *)
 let token t login =
-  let step () = Laws.next Logins.same (instant t) login t.token in
-  match step () with
+  Eio.Mutex.use_ro t.signing_in @@ fun () ->
+  match Laws.next Logins.same (instant t) login t.token with
   | Laws.Use token -> Ok token
   | Laws.Wait -> Error "Spotify gave no token a moment ago"
   | Laws.Ask ->
     let asked = instant t in
     match sign_in t login with
     | Ok (token, time) -> t.token <- Some (Laws.Gave (login, token, asked + time)); Ok token
-    | Error reason ->
-      (* Another fiber may have got one while this one was waiting. *)
-      match step () with
-      | Laws.Use token -> Ok token
-      | Laws.Ask | Laws.Wait -> t.token <- Some (Laws.Turned_away (login, asked + short_wait)); Error reason
+    | Error reason -> t.token <- Some (Laws.Turned_away (login, asked + short_wait)); Error reason
 
 let spotify_shop t ~country ~most login : Links.shop =
   let ask read_songs path fields =
     let* token = token t login in
     let* reply = t.send (get ~headers:[ bearer token ] ("https://api.spotify.com/v1/" ^ path) fields) in
     if reply.status = unauthorized then t.token <- Laws.without_token token t.token;
-    Result.bind (read "Spotify" reply) read_songs in
+    songs "Spotify" reply read_songs in
   let search ~most words =
     ask Answers.spotify_search "search"
       [ "q", words; "type", "track"; "limit", string_of_int most; "market", country ] in
@@ -136,6 +149,8 @@ let spotify_shop t ~country ~most login : Links.shop =
       | Video _ | Apple_song _ | Soundcloud_song _ | Vault_file _ | Local_file _ -> Ok []) }
 
 (* -- All of them. -- *)
+
+let can_ask t = Option.is_some t.yt_dlp || Option.is_some (t.apple ()) || Option.is_some (t.spotify ())
 
 let for_catalog t ~country : Links.services =
   { apple = Option.map (apple_shop t ~most:to_compare) (t.apple ());
@@ -183,15 +198,26 @@ let remembered t question ask =
 
 let question parts name = String.concat " " (parts @ [ Order.label name ])
 
+let search_itunes t ~country ~most name =
+  itunes t ~country "https://itunes.apple.com/search"
+    [ "term", name; "media", "music"; "entity", "song"; "limit", string_of_int most ]
+
 let named_on_apple t ~country ~most name =
   remembered t (question [ "apple"; country; string_of_int most ] name) (fun () ->
     let in_catalog login =
       Links.anywhere (apple_shop t ~most login) ~country (fun (shop : Links.shop) -> shop.named name) in
     match Option.map in_catalog (t.apple ()) with
     | Some (Ok _ as answer) -> answer
-    | Some (Error _) | None ->
-      itunes t ~country "https://itunes.apple.com/search"
-        [ "term", name; "media", "music"; "entity", "song"; "limit", string_of_int most ])
+    | None -> search_itunes t ~country ~most name
+    | Some (Error _ as unanswered) ->
+      (* iTunes can lack a song that Apple Music has, so finding none there says nothing. *)
+      match search_itunes t ~country ~most name with
+      | Ok (_ :: _) as answer -> answer
+      | Ok [] | Error _ -> unanswered)
+
+let named_on_itunes t ~country ~most name =
+  remembered t (question [ "itunes"; country; string_of_int most ] name) (fun () ->
+    search_itunes t ~country ~most name)
 
 let named_on_spotify t ~country ~most name =
   remembered t (question [ "spotify"; country; string_of_int most ] name) (fun () ->
@@ -205,37 +231,79 @@ let named_on_youtube t ~most name =
     | None -> Error "the station has no yt-dlp"
     | Some run -> Yt_dlp.search run ~most name)
 
+(* -- The song of a link. Several ways can lead to it, one after the other. -- *)
+
+type told = Song of Answers.t | Page of Answers.page | Nothing
+
+let of_songs = function [] -> Nothing | song :: _ -> Song song
+
+let of_page = function
+  | None -> Nothing
+  | Some page -> Option.fold (Answers.playable_song page) ~none:(Page page) ~some:(fun song -> Song song)
+
+let rec by_ways trouble = function
+  | [] -> Error { page = None; trouble }
+  | way :: others ->
+    match way () with
+    | Ok (Song song) -> Ok song
+    | Ok (Page page) -> Error { page = Some page; trouble }
+    | Ok Nothing -> by_ways trouble others
+    | Error reason -> by_ways (Some reason) others
+
 (* YouTube and SoundCloud describe a link in XML unless they are told otherwise. *)
 let in_json = [ "format", "json" ]
 
-let linked t ~country (place : Track.place) =
+(* What they say of a page that does not exist, or that not everybody may see. A
+   [forbidden] can also mean that they refuse this computer, but not from YouTube. *)
+let no_page = [ 400; unauthorized; not_found ]
+let no_video = forbidden :: no_page
+
+let song_of t ~measured ~country (place : Track.place) =
   let itself (shop : Links.shop) = Links.only place.id (shop.song place.id) in
-  let described service address fields = public t service address (("url", place.address) :: fields) in
+  let page service ?(gone = no_page) address fields describe () =
+    let* reply = t.send (get address (("url", place.address) :: fields)) in
+    if List.mem reply.status gone then Ok Nothing
+    else Result.map (fun answer -> of_page (describe answer)) (read service reply) in
+  let lasts () =
+    if measured then Option.bind t.yt_dlp (fun run -> Result.to_option (Yt_dlp.describe run place)) else None in
   let ways = match place.id with
     | Track.Apple_song song ->
-      let in_catalog login () = Links.anywhere (apple_shop t ~most:to_compare login) ~country itself in
+      let in_catalog login () =
+        Result.map of_songs (Links.anywhere (apple_shop t ~most:to_compare login) ~country itself) in
       let in_itunes () =
-        Links.only place.id
-          (itunes t ~country "https://itunes.apple.com/lookup" [ "id", song; "entity", "song" ]) in
+        Result.map of_songs
+          (Links.only place.id
+             (itunes t ~country "https://itunes.apple.com/lookup" [ "id", song; "entity", "song" ])) in
       Option.to_list (Option.map in_catalog (t.apple ())) @ [ in_itunes ]
     | Track.Spotify_song _ ->
-      let by_login login () = itself (spotify_shop t ~country ~most:to_compare login) in
-      let by_page () =
-        let* page = described "Spotify" "https://open.spotify.com/oembed" [] in
-        Ok (Option.to_list (Option.bind (Answers.spotify_page place page) Answers.playable_song)) in
-      Option.to_list (Option.map by_login (t.spotify ())) @ [ by_page ]
+      let by_login login () = Result.map of_songs (itself (spotify_shop t ~country ~most:to_compare login)) in
+      Option.to_list (Option.map by_login (t.spotify ()))
+      @ [ page "Spotify" "https://open.spotify.com/oembed" [] (Answers.spotify_page place) ]
     | Track.Soundcloud_song _ ->
-      [ (fun () ->
-          let* page = described "SoundCloud" "https://soundcloud.com/oembed" in_json in
-          match Answers.soundcloud_page place page with
-          | None -> Ok []
-          | Some _ ->
-            let measured = Option.bind t.yt_dlp (fun run -> Result.to_option (Yt_dlp.describe run place)) in
-            Ok (Option.to_list (Option.bind (Answers.soundcloud_page ?described:measured place page) Answers.playable_song))) ]
+      [ page "SoundCloud" "https://soundcloud.com/oembed" in_json (fun answer ->
+          (* yt-dlp is only asked how long a song is, not whether the page is one. *)
+          Option.bind (Answers.soundcloud_page place answer) (fun (_ : Answers.page) ->
+            Answers.soundcloud_page ?described:(lasts ()) place answer)) ]
     | Track.Video _ ->
-      [ (fun () ->
-          let* page = described "YouTube" "https://www.youtube.com/oembed" in_json in
-          let measured = Option.bind t.yt_dlp (fun run -> Result.to_option (Yt_dlp.describe run place)) in
-          Ok (Option.to_list (Option.bind (Answers.video place ~page ~described:measured) Answers.playable_song))) ]
-    | Track.Vault_file _ | Track.Local_file _ -> [ (fun () -> Ok []) ] in
-  Result.map (fun songs -> List.nth_opt songs 0) (Links.first (fun way -> way ()) ways)
+      [ page "YouTube" ~gone:no_video "https://www.youtube.com/oembed" in_json (fun answer ->
+          Answers.video place ~page:answer ~described:(lasts ())) ]
+    | Track.Vault_file _ | Track.Local_file _ -> [] in
+  by_ways None ways
+
+let linked = song_of ~measured:true
+
+let five_minutes = Instant.parts 300.
+let most_described = 128
+
+let described t ~country (place : Track.place) =
+  let question = String.concat " " [ country; Track.to_string place.id ] in
+  let now = instant t in
+  match Laws.recalled now question t.described with
+  | Some said -> said
+  | None ->
+    let said = song_of t ~measured:false ~country place in
+    (match said with
+     | Ok _ | Error { trouble = None; _ } ->
+       t.described <- Laws.with_answer most_described now question said (now + five_minutes) t.described
+     | Error { trouble = Some _; _ } -> ());
+    said

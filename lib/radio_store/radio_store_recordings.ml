@@ -104,6 +104,9 @@ let access (station : Config.t) ~current =
 
 type candidate = { id : Track.t; file : string option; pin : string option }
 
+let itself access id (about : Tracks.details) =
+  { id; file = about.de_file; pin = List.assoc_opt (Track.to_string id) access.pins }
+
 let take access id (about : Tracks.details) =
   let name = Track.to_string id in
   { Laws.tk_id = name; tk_source = Track.source id; tk_seconds = about.de_seconds;

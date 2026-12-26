@@ -4,6 +4,14 @@ val label : string -> string
 (** A name without the difference between capital and small letters, and with
     one blank wherever it has some. *)
 
+val has_both : string -> bool
+(** Whether somebody typed one of the signs that stand between an artist and a
+    title. *)
+
+val is_typed : asked:string -> 'i Radio_catalog_laws.details -> bool
+(** Whether [asked] is just the artist and the title of this song, with such a sign
+    or a blank between them. *)
+
 type 'a t = 'a Radio_catalog_laws.choice
 (** A found song, and what the order depends on. *)
 
@@ -18,6 +26,9 @@ val page : saved:('a -> bool) -> most:int -> 'a t list -> 'a list
 (** What a person sees, by {!Radio_catalog_laws.ranked}. The [saved] songs always
     stay: the search has just written them into the catalog. The first of the
     others fill the page. *)
+
+val unplayed_first : most:int -> 'a t list -> 'a list
+(** The first of them, after those that may be played have moved up. *)
 
 val shortlist : ready:('a -> bool) -> most:int -> 'a t list -> 'a list
 (** The songs of the catalog that a page of [most] songs is chosen from, by

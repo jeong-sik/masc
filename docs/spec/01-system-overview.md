@@ -128,7 +128,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_candle_grant` | `masc-candle-grant` | `bin/masc_candle_grant.ml` | Goal 밖에서 Keeper에게 Candle을 선물하는 운영자 CLI. 원장에 한 줄을 더하고 영수증을 출력한다. |
 | `masc_native_addon_launcher` | `masc-native-addon-launcher` | `bin/masc_native_addon_launcher.ml` | native Add-on worker를 인스턴스 ID와 비공개 slot 디렉터리를 잡고 실행하는 런처. |
 | `masc_browser_addon_worker` | `masc-browser-addon-worker` | `bin/masc_browser_addon_worker.ml` | Browser Lane Add-on worker. 한 번에 browser 출처 하나만 맡는다. |
-| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `candle-appraiser`, `vst-phrase`, `music-studio`, `music-diagnostic`, `radio-settings`). `signal-hub`와 `signal-send`는 서버가 부르지 않으며 운영자가 신호가 나는 곳에서 직접 돌린다(`addons/signal-triggers/README.md`). |
+| `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `candle-appraiser`, `vst-phrase`, `music-studio`, `music-diagnostic`, `design-studio`, `radio-settings`). `signal-hub`와 `signal-send`는 서버가 부르지 않으며 운영자가 신호가 나는 곳에서 직접 돌린다(`addons/signal-triggers/README.md`). |
 | `masc_radio_decide` | `masc-radio-decide` | `bin/masc_radio_decide.ml` | Radio Lane Add-on의 방송 결정(Rocq 추출 규칙)을 실행하는 독립 바이너리. |
 | `masc_radio_recording` | `masc-radio-recording` | `bin/masc_radio_recording.ml` | Radio Lane Add-on의 다중 제공자 녹음 검색·연결·선택을 수행하는 독립 바이너리. |
 

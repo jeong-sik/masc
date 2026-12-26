@@ -9,6 +9,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | Package | Contribution | Resource and state ownership |
 | --- | --- | --- |
 | [browser](browser/README.md) | Observes connections and routes browser actions through a native `browser-ego` worker, including public browser aliases and per-installation Space bindings. | Host process worker with Space-scoped browser session binding (`binding.space`) and retained observations. |
+| [design-studio](design-studio/README.md) | Draws web pages for Keepers, measures what came out and tells what an edit did to the rest of the page. | A host process with the drafts in its state folder. It draws in a Chromium of the machine. |
 | [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | A host process and the editors share the selected workspace music library. |
 | [radio](radio/README.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
 | [signal-triggers](signal-triggers/README.md) | Turns host signals (such as hardware or local events) into signed inbound triggers for Patchbay cables. | Host process worker (`masc-addon-worker signal-triggers`) bridging configured signal sources into Patchbay. |
@@ -33,7 +34,7 @@ envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
 The masc server carries the host variants of the DOS and MSX machines
 (`dos-machine-host`, `msx-machine-host`), `candle-appraiser`, `webhook`,
-`camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `vst-phrase` and `music-studio`. A declaration
+`camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `vst-phrase`, `music-studio` and `design-studio`. A declaration
 selects one of them with `package = "<name>"` instead of `manifest_path`,
 and `masc carried-addon-setup` writes its folder. It writes the DOS and MSX
 packages only with `--host-packages`, which an install passes when it put

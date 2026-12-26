@@ -1,0 +1,63 @@
+(** What every tool works with, and what each of them asks first: who comes in,
+    and what an address stands for. *)
+
+module Bytes = Design_studio_bytes
+module Designs = Design_studio_designs
+module Drafts = Design_studio_drafts
+module Drawings = Design_studio_drawings
+module Engine = Design_studio_engine
+module Foundation = Design_studio_foundation
+module Jobs = Design_studio_jobs
+module Names = Design_studio_names
+module Pins = Design_studio_pins
+module Protocol = Design_studio_protocol
+module Reply = Design_studio_reply
+module Store = Design_studio_store
+module Tools = Design_studio_tools
+module Words = Design_studio_words
+
+type t = private {
+  store : Store.t;
+  names : Names.t;
+  kept : Bytes.t;
+  engine : Engine.t;
+  drawings : Drawings.t;
+  looks : (Protocol.picture, Engine.trouble) result Jobs.t;
+      (** Pictures of a part of a page, or of several beside each other. *)
+  places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
+  folder : string option;  (** Where the files of a caller are. *)
+  now : unit -> float;
+  chance : int -> int;  (** A number from 0 and below this one, by lot. *)
+  patience : unit -> unit Eio.Promise.t Lazy.t;
+      (** How long a call waits for its drawings, from when it first waits. *)
+  moment : unit -> unit Eio.Promise.t Lazy.t;  (** The same for a person, who did something and waits to see it done. *)
+}
+
+val create :
+  sw:Eio.Switch.t -> state:string -> folder:string option -> browser:string option ->
+  start:(unit -> (Line_program.t, string) result) -> now:(unit -> float) -> chance:(int -> int) ->
+  sleep:(float -> unit) -> t
+
+val records : t -> (Store.db -> ('a, string) result) -> ('a, Reply.refusal) result
+val down : ('a, string) result -> ('a, Reply.refusal) result
+(** Of the records, or of the disk. *)
+
+val known : t -> keeper:string -> string -> (Designs.t * bool, Reply.refusal) result
+(** A design, and whether this Keeper comes into it. *)
+
+val entered : t -> keeper:string -> string -> (Designs.t, Reply.refusal) result
+val not_let_in : Designs.t -> Reply.refusal
+
+val draft : t -> keeper:string -> Tools.at_draft -> (Designs.t * Drafts.t, Reply.refusal) result
+val address : Drafts.t -> string
+val words : t -> Drafts.t -> (Words.t, Reply.refusal) result
+
+val worn : t -> keeper:string -> Tools.at_draft -> (string * Foundation.t, Reply.refusal) result
+(** The foundation of a draft, and its address. *)
+
+val ask : t -> 'a Protocol.question -> ('a, Reply.refusal) result
+
+val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result
+(** As a drawing names them. Those that are known are named so already. *)
+
+val frame : t -> known:string list -> string -> (string, Reply.refusal) result

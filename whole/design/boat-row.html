@@ -1,0 +1,7 @@
+<style>
+  .boat { display: grid; grid-template-columns: 4em 1fr; column-gap: var(--gap); padding: var(--gap); border-block-end: 1px solid var(--rule) }
+  .boat b { font-weight: var(--head-weight) }
+  .boat.out { background: var(--accent); color: var(--accent-ink) }
+  .boat small { grid-column: 2; color: var(--ink-soft); font-size: var(--note-size) }
+</style>
+<li class="boat {kind}"><time>{at}</time><b>{what}</b><small><slot></slot></small></li>

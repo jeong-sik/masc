@@ -1,13 +1,14 @@
 type given = (string * Yojson.Safe.t) list
-type 'a t = { schema : Yojson.Safe.t; read : string -> Yojson.Safe.t -> ('a, string) result }
+type 'a t = { says : (string * Yojson.Safe.t) list; read : string -> Yojson.Safe.t -> ('a, string) result }
 type field = { key : string; of_ : Yojson.Safe.t; needed : bool }
 type 'a fields = { names : field list; take : given -> ('a, string) result }
 
 open Result.Syntax
-let schema shape = shape.schema
+let schema shape : Yojson.Safe.t = `Assoc shape.says
 let read shape = shape.read
 
-let typed kind more : Yojson.Safe.t = `Assoc (("type", `String kind) :: more)
+let typed kind more : (string * Yojson.Safe.t) list = ("type", `String kind) :: more
+let told words shape = { shape with says = shape.says @ [ "description", `String words ] }
 
 let letters text =
   let rec from at found =
@@ -26,7 +27,7 @@ let blank_at_an_end text =
 
 let text_of ?longest () =
   let more = match longest with Some longest -> [ "maxLength", `Int longest ] | None -> [] in
-  { schema = typed "string" (("minLength", `Int 1) :: more);
+  { says = typed "string" (("minLength", `Int 1) :: more);
     read = fun name value -> match value with
       | `String text ->
         if List.for_all is_blank (letters text) then Error (name ^ " must not be blank")
@@ -40,8 +41,27 @@ let text_of ?longest () =
 let text = text_of ()
 let at_most longest = text_of ~longest ()
 
+let any_text =
+  { says = typed "string" [];
+    read = fun name value -> match value with
+      | `String text when String_util.is_valid_utf8 text -> Ok text
+      | _ -> Error (name ^ " must be UTF-8 text") }
+
+let one_of words =
+  let known = List.map fst words in
+  { says = typed "string" [ "enum", `List (List.map (fun word -> `String word) known) ];
+    read = fun name value ->
+      let found = match value with `String word -> List.assoc_opt word words | _ -> None in
+      Option.to_result found ~none:(Printf.sprintf "%s must be one of %s" name (String.concat ", " known)) }
+
+let checked further shape =
+  { says = shape.says;
+    read = fun name value ->
+      let* found = shape.read name value in
+      Result.map_error (fun why -> name ^ " " ^ why) (further found) }
+
 let whole ~least ~most =
-  { schema = typed "integer" [ "minimum", `Int least; "maximum", `Int most ];
+  { says = typed "integer" [ "minimum", `Int least; "maximum", `Int most ];
     read = fun name value -> match value with
       | `Int number when least <= number && number <= most -> Ok number
       | _ -> Error (Printf.sprintf "%s must be a whole number from %d to %d" name least most) }
@@ -50,20 +70,20 @@ let largest = 9007199254740991
 let count = whole ~least:0 ~most:largest
 
 let number =
-  { schema = typed "number" [];
+  { says = typed "number" [];
     read = fun name value -> match value with
       | `Int number -> Ok (float_of_int number)
       | `Float number when Float.is_finite number -> Ok number
       | _ -> Error (name ^ " must be a finite number") }
 
 let flag =
-  { schema = typed "boolean" [];
+  { says = typed "boolean" [];
     read = fun name value -> match value with
       | `Bool value -> Ok value
       | _ -> Error (name ^ " must be true or false") }
 
 let many ?(least = 0) shape =
-  { schema = typed "array" [ "items", shape.schema; "minItems", `Int least ];
+  { says = typed "array" [ "items", schema shape; "minItems", `Int least ];
     read = fun name value -> match value with
       | `List items when List.length items >= least ->
         List.fold_right (fun item rest ->
@@ -73,16 +93,18 @@ let many ?(least = 0) shape =
       | `List _ -> Error (Printf.sprintf "%s must hold at least %d" name least)
       | _ -> Error (name ^ " must be a list") }
 
+let anything = { says = []; read = fun (_ : string) value -> Ok value }
+
 let nothing = { names = []; take = fun _ -> Ok () }
 
 let need key shape =
-  { names = [ { key; of_ = shape.schema; needed = true } ];
+  { names = [ { key; of_ = schema shape; needed = true } ];
     take = fun given -> match List.assoc_opt key given with
       | Some value -> shape.read key value
       | None -> Error (key ^ " is missing") }
 
 let may key shape =
-  { names = [ { key; of_ = shape.schema; needed = false } ];
+  { names = [ { key; of_ = schema shape; needed = false } ];
     take = fun given -> match List.assoc_opt key given with
       | Some value -> Result.map Option.some (shape.read key value)
       | None -> Ok None }
@@ -100,7 +122,7 @@ let ( and+ ) one other =
 let as_sent fields =
   { names = fields.names; take = fun given -> Result.map (fun value -> value, given) (fields.take given) }
 
-let object_schema names : Yojson.Safe.t =
+let object_ names =
   typed "object" [
     "properties", `Assoc (List.map (fun field -> field.key, field.of_) names);
     "required", `List (List.filter_map (fun field ->
@@ -115,13 +137,26 @@ let taken name fields given =
   fields.take given
 
 let closed fields =
-  { schema = object_schema fields.names;
+  { says = object_ fields.names;
     read = fun name value -> match value with
       | `Assoc given -> taken name fields given
       | _ -> Error (name ^ " must be an object") }
 
+let by_name shape =
+  { says = typed "object" [ "properties", `Assoc []; "additionalProperties", `Bool true ];
+    read = fun name value -> match value with
+      | `Assoc given ->
+        let keys = List.map fst given in
+        if List.compare_lengths (List.sort_uniq String.compare keys) keys < 0 then Error (name ^ " has a name twice")
+        else
+          List.fold_right (fun (key, value) rest ->
+              let* rest = rest in
+              let* value = shape.read (name ^ "." ^ key) value in
+              Ok ((key, value) :: rest)) given (Ok [])
+      | _ -> Error (name ^ " must be an object") }
+
 let nothing_in_it =
-  { schema = typed "array" [ "items", object_schema []; "maxItems", `Int 0 ];
+  { says = typed "array" [ "items", `Assoc (object_ []); "maxItems", `Int 0 ];
     read = fun name value -> match value with
       | `List [] -> Ok ()
       | _ -> Error (name ^ " must be an empty list") }
@@ -130,8 +165,9 @@ let kind = "kind"
 
 let by_kind kinds =
   let one (value, fields) =
-    object_schema ({ key = kind; of_ = typed "string" [ "const", `String value ]; needed = true } :: fields.names) in
-  { schema = typed "object" [ "oneOf", `List (List.map one kinds) ];
+    let its_kind = { key = kind; of_ = `Assoc (typed "string" [ "const", `String value ]); needed = true } in
+    `Assoc (object_ (its_kind :: fields.names)) in
+  { says = typed "object" [ "oneOf", `List (List.map one kinds) ];
     read = fun name value -> match value with
       | `Assoc given ->
         (match List.partition (fun (key, _) -> String.equal key kind) given with

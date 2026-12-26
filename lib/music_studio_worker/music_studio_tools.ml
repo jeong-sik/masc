@@ -1,6 +1,6 @@
 module Laws = Studio_arrangement_laws
 module Request = Music_studio_request
-module Shape = Music_studio_shape
+module Shape = Argument_shape
 module S = Mcp_protocol.Mcp_types
 open Shape
 

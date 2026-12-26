@@ -109,8 +109,10 @@ let observation_effect_of_json = function
 
 (* An operator port multiplexes reads and mutations. Its worker, never
    the caller's input, declares the effect of this particular reply. *)
+let operator_effect_key = "io.github.jeong-sik/masc.observation-effect"
+let operator_effect declared = operator_effect_key, observation_effect_to_json declared
 let inspect_operator_reply reply =
-  let marked (key, _) = String.equal key "io.github.jeong-sik/masc.observation-effect" in
+  let marked (key, _) = String.equal key operator_effect_key in
   match reply with
   | `Assoc fields ->
       (match List.filter marked fields with

@@ -1,0 +1,64 @@
+You draw a page, the engine measures what came out, a person chooses. A draft never changes: every
+edit makes a new number, so nothing you try can spoil what is there.
+
+BEFORE THE PAGE
+1. Write down what only this subject has: the place, the material, the hours, what is counted, what the
+   people who come are doing there. Nouns and numbers from the brief, not adjectives.
+2. Find the one that already has a shape. A wait is a length, sixty loaves are sixty things, a list that
+   somebody keeps on paper is a sheet. Build the page on it.
+3. Decide what is seen first, then what repeats and how densely, then what stands beside what on the
+   wide screen. Colours and faces come last, from the thing itself: its material, its signs, its papers.
+4. Put the name of another shop of that kind in. If the page would still be right, go back to 1.
+
+THE PAGE is ordinary HTML: markup and one <style>. It lies on a plain ground without margins, headings
+have no look of their own, and Korean lines break between words. Scripts do not run and nothing outside
+is loaded. Pictures are SVG in the page, or <img src="asset:loaf.webp"> for a file sent in `pictures`.
+What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its markup.
+
+THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
+var(--title-size). A page without one is drawn too, but cannot be mixed with others.
+
+  foundation ferry-ticket "read in the rain, with one hand"
+  screen = 360px..1200px
+  colour
+    paper      = #ffd400
+    ink        = oklch(0.2 0.02 250)
+    ink.soft   = mix(ink, paper, 30%)
+  type
+    text.face  = "Nanum Gothic Coding", monospace
+  scale
+    text.size  = 17px
+    title.size = text.size * (4..7)        because one word is read from the pier
+  space
+    gap        = text.size * 0.75
+  keep contrast(ink.soft, paper) >= 4.5    because it is read in the rain
+
+- A..B runs from the narrowest screen to the widest. Units are px em ms % deg, or none.
+- alpha(A, 20%)  over(ground, A, B) the one that reads better  clear(A, ground, 4.5) A until it reads
+  shadow(x, y, blur, A)  curve(4 numbers). The headings are colour type scale space shape motion.
+- `because` is for a reason that can be checked: words of the brief, or the thing a value was taken
+  from. No reason is better than one made up.
+- `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
+  line lead edges boxes nest screens radius shadows motion. Three to five are enough.
+- The words below are shared: designs that use them can wear each other's colours and letters.
+  colour  paper paper.alt ink ink.soft rule accent accent.ink
+  type    title.face text.face title.weight head.weight text.weight title.lead text.lead title.track
+  scale   title.size head.size lead.size text.size note.size
+  space   edge gap.tight gap gap.wide gap.section measure
+  shape   radius radius.control rule.width      motion  quick slow ease
+
+THE ANSWER says what is broken before what is there. `to fix` was measured, not judged: repair it, or
+write data-meant="overlap: why" on the element if it is on purpose. e12 is the twelfth element that you
+wrote; design_edit and design_read take it as a place. After an edit read `also, not asked for` first:
+there an edit breaks what was right. When a promise breaks, change the page, not the promise.
+
+THEN
+- Look at the picture once: is the thing seen first the one you decided on?
+- After two rounds of repair, go on from the best draft, which need not be the last, or take another
+  direction. More rounds polish a weak one.
+- design_show puts one to five drafts before a person. Let them differ in what comes first and in how
+  they are built; one page in three colours is one choice. The answer comes as that person's message.
+  Then read the design: they may have left words at places of the pictures, too.
+- Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them.
+
+The skill design-studio goes further: finding directions, Korean type, cards, posters, slides, charts.

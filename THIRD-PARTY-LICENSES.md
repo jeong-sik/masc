@@ -43,6 +43,17 @@ under the MIT and ISC licences. `scripts/build-music-studio.sh` writes the name,
 version, licence and notice of each package that is in them to
 `studio/LICENSES.txt`, and every install puts that file in the package folder.
 
+## Design Studio
+
+masc carries the program that draws in its `design-studio` package. It holds
+code of npm packages under the MIT and BSD-2-Clause licences, among them
+harfbuzzjs 1.6.4 with the font cutter of
+[HarfBuzz](https://github.com/harfbuzz/harfbuzz). `scripts/build-design-studio.sh`
+writes the name, version, licence and notice of each package that is in it to
+`engine/LICENSES.txt`, and every install puts that file in the package folder.
+Fonts are not carried: the program fetches those that a page names from Google
+Fonts to the machine that draws.
+
 ## alphaTex terminal companion
 
 `scripts/install-alphatex.sh` installs locked npm packages with their notices:

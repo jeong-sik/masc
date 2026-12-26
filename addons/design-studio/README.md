@@ -1,0 +1,108 @@
+# Design Studio
+
+Keepers draw web pages, cards and slides here and change them. A page is
+ordinary HTML and CSS. Each version of it is a numbered draft, such as
+`slow-bread/4`, that never changes: an edit makes a new number. Every draft is
+drawn in a Chromium on this machine and measured, and the Keeper reads what is
+broken and what its edit did to the rest of the page.
+
+## Install in a workspace
+
+masc brings the worker (`masc-addon-worker design-studio`) and the program that
+draws. That program needs two things on the machine that runs masc:
+
+- Node.js 22 or newer on the `PATH` of masc.
+- A Chromium. It takes the newest one that Playwright has put on the machine,
+  or else an installed Chrome or Chromium. It never downloads one.
+
+Without them drafts are kept all the same, and the answer says what is missing.
+Once it is there, they are drawn when somebody looks at them.
+
+Put [this declaration](../../docs/examples/lane-addons/design-studio.toml) into
+`.masc/config/lane-addons/`, or paste it into **Lanes → Add-ons**. Install the
+package once: two installations with the same tools are both left out of what
+Keepers can call. `arguments` can hold two options, each with a whole path:
+
+| Option | What it names |
+| --- | --- |
+| `--folder` | A folder of this machine with the pictures that pages use. Register the same folder as a shared folder and give it to the Keepers that draw. They put files there with `keeper_artifact_transfer`. |
+| `--browser` | The Chromium to draw with, when it should not be the one that is found. |
+
+A masc that you build yourself has the program that draws when
+`scripts/build-design-studio.sh` ran before `dune build`.
+`scripts/install-local-build.sh` runs it, and goes on without it, with a
+warning, where Node.js 22.18 or pnpm is missing.
+
+## What a Keeper calls
+
+| Tool | What it does |
+| --- | --- |
+| `design_read` | Without arguments it says how to write a page and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), what people were asked about a design and what they answered, or the words that they left at places of its pictures. |
+| `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. |
+| `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
+| `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
+| `design_show` | Puts up to five drafts before a person with one question, or takes a question back. |
+
+A design belongs to the Keeper that made it. Other Keepers come in when the
+operator lets them. What people were asked and what they answered is open to
+every Keeper.
+
+The same call from the same Keeper makes one draft, however often it comes, so
+a call whose answer was lost can be sent again. A refused call has kept nothing.
+
+## How a person chooses
+
+`design_show` draws the order of the drafts by lot and hands masc a question,
+which waits with the other questions for the operator. The person takes one of
+the drafts, says that they are alike or that none will do, or answers in words.
+Words alone choose no draft. Where the drafts differ in colours, letters or
+sizes, they can say that this was the reason.
+
+Nobody else can answer: there is no tool that writes down a choice for somebody.
+The first answer stays, with the name of whoever gave it and with the pictures
+that they saw. masc sends it to the Keeper that asked, as a message of that
+person.
+
+A design has one open question. Another one takes its place, and a Keeper that
+heard the answer somewhere else takes the question back and says what it heard.
+
+The dashboard reads designs, questions and pictures through `lane_operator`,
+which masc lets only the operator call. There the operator also lets Keepers in
+to a design, and leaves words at a place of a picture. `design_read` tells them
+to the Keepers of the design, each with the element that lies there, until the
+operator takes them away.
+
+## What it takes and what it sends
+
+A page is drawn without scripts and without a network, in a Chromium that keeps
+its sandbox and gets none of masc's environment variables. One drawing may take
+60 seconds of processor time, 300 seconds by the clock and 3,000 MB. A drawing
+that is not there after 20 seconds goes on after the answer.
+
+The only things that go out are names of fonts: `design_draw`, `design_edit` and
+`design_show` fetch the fonts of a page from Google Fonts when they are not here
+yet. Reading and looking never fetch anything.
+
+masc hands one call at a time to an installation, so other Keepers wait while a
+draft is drawn.
+
+## Where it is kept
+
+Everything lies in the state folder of the installation.
+
+| Name | What it holds |
+| --- | --- |
+| `design-1.sqlite3` | Designs and drafts, what came of drawing them, and what people were asked and said. |
+| `kept` | The texts and pictures of the drafts, and the drawings that a person was shown, each under its SHA-256. |
+| `names` | The last number that was given out for each design. Keep it: with it a number never means two drafts. |
+| `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |
+
+Three lanes have a row for each of the newest hundred of their kind, and an
+output that rings once for each new one. A row says which one it is and whose.
+Whoever gets the bell reads the rest with `design_read`.
+
+| Lane | Output | A row for |
+| --- | --- | --- |
+| `design/drafts` | `drafts` | each draft |
+| `design/to-choose` | `to_choose` | each question that a person was asked |
+| `design/picks` | `picks` | each answer |

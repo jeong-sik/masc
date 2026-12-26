@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; What the caller of an add-on tool may send: one definition gives the JSON
+;; schema and the value that the worker reads.
+
+(library
+ (name argument_shape)
+ (public_name masc.argument_shape)
+ (libraries masc.json_field masc.string_util uucp yojson))

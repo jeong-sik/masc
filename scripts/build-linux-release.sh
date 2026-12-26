@@ -225,12 +225,15 @@ echo "== copy tracked sources"
 tracked="$(mktemp)"
 trap 'rm -f "$tracked"; cleanup' EXIT
 git -C "$repo_root" ls-files -z > "$tracked"
-# scripts/build-music-studio.sh makes these before the build; Git has none.
-if [ -d "$repo_root/addons/music-studio/studio" ]; then
-  (cd "$repo_root" && find addons/music-studio/studio -type f -print0) >> "$tracked"
-else
-  echo "build-linux-release: no addons/music-studio/studio; these binaries carry no Music Studio" >&2
-fi
+# scripts/build-music-studio.sh and scripts/build-design-studio.sh make these
+# before the build; Git has none.
+for made in addons/music-studio/studio addons/design-studio/engine; do
+  if [ -d "$repo_root/$made" ]; then
+    (cd "$repo_root" && find "$made" -type f -print0) >> "$tracked"
+  else
+    echo "build-linux-release: no $made; these binaries do not carry it" >&2
+  fi
+done
 tar -C "$repo_root" --null -T "$tracked" -cf - \
   | docker exec -i -u root "$container" bash -c \
       'mkdir -p /src && tar -C /src -xf - && chown -R opam:opam /src'

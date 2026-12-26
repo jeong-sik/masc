@@ -13,7 +13,8 @@
   embedded_signal_triggers
   embedded_trpg_table
   embedded_vst_phrase
-  embedded_music_studio)
+  embedded_music_studio
+  embedded_design_studio)
  (wrapped false))
 
 ; The Lane Add-on packages this server carries, written into the binary the
@@ -171,3 +172,22 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/music-studio))))
+
+; The design-studio package runs on the host as `masc-addon-worker
+; design-studio`. The host reads its manifest. The worker carries the guide for
+; Keepers, so that stays out, as the README does. The engine folder has the
+; program that draws, which Node runs. dune does not make it:
+; scripts/build-design-studio.sh does, before the build. A build without it
+; carries a package that keeps drafts and does not draw them, and the worker
+; says so.
+
+(rule
+ (target embedded_design_studio.ml)
+ (deps
+  (sandbox always)
+  ../../addons/design-studio/lane.toml
+  (glob_files ../../addons/design-studio/engine/*))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/design-studio))))

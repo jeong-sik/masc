@@ -8,6 +8,9 @@ val schema : 'a t -> Yojson.Safe.t
 val read : 'a t -> string -> Yojson.Safe.t -> ('a, string) result
 (** The string names the value in the refusal. *)
 
+val told : string -> 'a t -> 'a t
+(** With these words about it in its schema. *)
+
 val text : string t
 (** Not blank, and UTF-8. *)
 
@@ -16,6 +19,16 @@ val blank_at_an_end : string -> bool
 
 val at_most : int -> string t
 (** A {!text} of at most this many characters. *)
+
+val any_text : string t
+(** UTF-8, and perhaps empty. *)
+
+val one_of : (string * 'a) list -> 'a t
+(** One of these words, and what it stands for. *)
+
+val checked : ('a -> ('b, string) result) -> 'a t -> 'b t
+(** Reads further than a schema can say. The refusal continues a sentence that
+    begins with the name of the value. *)
 
 val whole : least:int -> most:int -> int t
 
@@ -29,6 +42,10 @@ val number : float t
 (** Finite. *)
 
 val flag : bool t
+
+val anything : Yojson.Safe.t t
+(** Any JSON, for whoever reads it further. *)
+
 val many : ?least:int -> 'a t -> 'a list t
 val nothing_in_it : unit t
 (** An empty array. *)
@@ -51,6 +68,9 @@ val as_sent : 'a fields -> ('a * (string * Yojson.Safe.t) list) fields
 
 val closed : 'a fields -> 'a t
 (** An object with these fields and no other. *)
+
+val by_name : 'a t -> (string * 'a) list t
+(** An object whose fields have the names that the caller gives them. *)
 
 val by_kind : (string * 'a fields) list -> 'a t
 (** An object whose ["kind"] says which of these fields it has. *)

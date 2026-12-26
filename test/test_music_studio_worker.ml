@@ -71,7 +71,7 @@ let a_studio () = { asked = []; starts = 0; saving = saved; source_rows = 3 }
 let program studio () =
   studio.starts <- studio.starts + 1;
   let lines = Queue.create () in
-  Ok { Companion.send = (fun line ->
+  Ok { Line_program.send = (fun line ->
       let question = Yojson.Safe.from_string line in
       studio.asked <- question :: studio.asked;
       (match play studio question with
@@ -373,7 +373,7 @@ let with_program ?(node = Fun.const "/bin/sh") script run songs =
   Out_channel.with_open_text program (fun out -> output_string out script);
   Eio_main.run (fun env ->
       Eio.Switch.run (fun sw ->
-          let place = { Companion.node = node bundle; program } in
+          let place = { Line_program.node = node bundle; program } in
           let companion = Companion.create ~find:(fun () -> Ok place)
               ~start:(Companion.start ~sw env ~songs ~max_reply_bytes:200) in
           run (State.create ~songs ~max_reply_bytes:65536 ~now:(fun () -> 0.) ~companion);

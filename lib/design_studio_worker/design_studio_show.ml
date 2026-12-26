@@ -1,0 +1,137 @@
+module Account = Design_studio_account
+module Address = Design_studio_address
+module Bytes = Design_studio_bytes
+module Designs = Design_studio_designs
+module Drafts = Design_studio_drafts
+module Drawings = Design_studio_drawings
+module Foundation = Design_studio_foundation
+module Kit = Design_studio_kit
+module Protocol = Design_studio_protocol
+module Question = Design_studio_question
+module Reply = Design_studio_reply
+module Rounds = Design_studio_rounds
+module Said = Design_studio_said
+module Tools = Design_studio_tools
+module Words = Design_studio_words
+
+open Result.Syntax
+
+(* -- What the Keeper hears. -- *)
+
+let picture (kit : Kit.t) design (n, shots) =
+  let address = Address.draft design n in
+  match shots with
+  | [] -> Either.Right (address ^ " has no picture.")
+  | (shot : Rounds.shot) :: _ ->
+    let called = Printf.sprintf "%s at %s" address shot.frame in
+    (match Bytes.get kit.kept shot.glance with
+     | Ok webp ->
+       let again = Tools.to_look ~frame:shot.frame [ address ] in
+       Either.Left (called, { Reply.webp; instead = Printf.sprintf "The picture of %s finds no room here: %s" called again })
+     | Error why -> Either.Right (Printf.sprintf "The picture of %s %s." called why))
+
+let told (kit : Kit.t) ~keeper (round : Rounds.t) ~is_put ~remarks =
+  let pictures, unseen = List.partition_map (picture kit round.design) round.shown in
+  let lie = match round.lot with
+    | [] | [ _ ] -> []
+    | _ :: _ :: _ -> [ Printf.sprintf "They lie there in an order drawn by lot: %s." (Said.as_they_lie round) ] in
+  let answer =
+    if String.equal round.who keeper then
+      "The answer comes to you as that person's message. There is nothing to wait for, and no need to ask again."
+    else
+      Printf.sprintf "The answer goes to %s, who asked first. You can read it then: %s" round.who
+        (Tools.to_read round.design ~what:Tools.Answers) in
+  let pictured = match pictures with
+    | [] -> []
+    | _ :: _ -> [ Printf.sprintf "Pictured: %s. %s" (String.concat ", " (List.map fst pictures)) Account.columns ] in
+  let lines = (Printf.sprintf "Round %d of %s %s." round.round round.design is_put :: lie) @ (answer :: remarks) in
+  { Reply.parts = [ Lines (lines @ pictured @ unseen) ]; pictures = List.map snd pictures }
+
+(* -- Asking. -- *)
+
+let drawing (kit : Kit.t) (design : Designs.t) ~until (draft : Drafts.t) =
+  let address = Kit.address draft in
+  match Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:true ~until with
+  | Ok { drawn; maker = _ } -> Ok (draft, drawn)
+  | Error Goes_on ->
+    Error (Reply.Down (Printf.sprintf "Nobody was asked yet: %s is still being drawn. The same call asks when the \
+                                       drawing is there." address))
+  | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
+    let why, more = Account.not_drawn address trouble in
+    let say = String.concat "\n" (Printf.sprintf "Nobody was asked. %s is not drawn: %s." address why :: more) in
+    Error (match trouble with
+        | Flawed _ -> Reply.Wrong say
+        | Records _ | Unanswered _ | Goes_on -> Down say)
+
+(* Drawings can be thrown away. What a person saw stays. *)
+let keep_pictures (kit : Kit.t) (drawn : Protocol.drawn) =
+  let keep name =
+    let* bytes = Result.map_error (fun why -> "a picture " ^ why) (Drawings.file kit.drawings name) in
+    Bytes.put kit.kept bytes in
+  Kit.down (Masc_result_list.map (fun (shown : Protocol.shown) ->
+      let* (_ : string) = keep shown.picture in
+      let+ (_ : string) = keep shown.glance in
+      Rounds.shot shown) drawn.shown)
+
+(* Each order is as likely as any other. *)
+let by_lot chance numbers =
+  List.fold_left (fun lot n ->
+      let before = chance (List.length lot + 1) in
+      List.take before lot @ (n :: List.drop before lot)) [] numbers
+
+let lacks (draft, drawn) =
+  let address = Kit.address draft in
+  Account.lacks drawn ~called:address ~told:(Tools.to_read address ~what:Tools.Report)
+
+let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question =
+  let* drafts = Masc_result_list.map (fun n ->
+      Result.map snd (Kit.draft kit ~keeper { design = design.name; which = Address.Number n })) numbers in
+  let until = kit.patience () in
+  (* All of them are begun before anybody is turned away. *)
+  let* drawings = Masc_result_list.map Fun.id (List.map (drawing kit design ~until) drafts) in
+  let* foundations = Masc_result_list.map (fun draft ->
+      Result.map (fun (words : Words.t) -> words.foundation) (Kit.words kit draft)) drafts in
+  let* shown = Masc_result_list.map (fun ((draft : Drafts.t), drawn) ->
+      Result.map (fun shots -> draft.n, shots) (keep_pictures kit drawn)) drawings in
+  let+ put = Kit.down (Rounds.put kit.store ~now:(kit.now ()) ~request:(Question.request design)
+      { design = design.name; question; lot = by_lot kit.chance numbers; differ = Foundation.differ foundations; shown;
+        who = keeper }) in
+  let is_put, round, instead = match put with
+    | Rounds.Already round -> "is before a person already", round, []
+    | Asked { round; instead_of = None } -> "is put before a person", round, []
+    | Asked { round; instead_of = Some before } ->
+      "is put before a person", round,
+      [ Printf.sprintf "Round %d, which %s asked, is taken back: a design has one open question." before.round
+          before.who ] in
+  told kit ~keeper round ~is_put ~remarks:(instead @ List.concat_map lacks drawings)
+
+let ask (kit : Kit.t) ~keeper name numbers question =
+  let* design = Kit.entered kit ~keeper name in
+  let* open_ = Kit.records kit (fun db -> Rounds.open_of db design.name) in
+  match open_ with
+  | Some round when Rounds.asks_the_same round ~question ~drafts:numbers ->
+    Ok (told kit ~keeper round ~is_put:"is before a person already" ~remarks:[])
+  | Some _ | None -> put kit ~keeper design numbers question
+
+(* -- Taking a question back. -- *)
+
+let take_back (kit : Kit.t) ~keeper name round because =
+  let wrong why = Error (Reply.Wrong why) in
+  let* design = Kit.entered kit ~keeper name in
+  let* before = Kit.down
+      (Rounds.take_back kit.store ~design:design.name ~round ~why:because ~who:keeper ~now:(kit.now ())) in
+  let called = Printf.sprintf "Round %d of %s" round design.name in
+  match before with
+  | Some { state = Open; _ } -> Ok (Reply.lines [ called ^ " is taken back." ])
+  | Some { state = Taken_back _ | Ended (Withdrawn _); _ } -> Ok (Reply.lines [ called ^ " was taken back already." ])
+  | Some ({ state = Ended (Answered _); _ } as answered) ->
+    wrong (Printf.sprintf "%s has its answer already.\n%s" called (Said.rounds [ answered ]))
+  | None ->
+    let* newest = Kit.records kit (fun db -> Rounds.newest_of db design.name) in
+    wrong (match newest with
+        | Some newest -> Printf.sprintf "There is no round %d of %s. The newest is %d." round design.name newest
+        | None -> Printf.sprintf "Nobody was asked about %s yet." design.name)
+
+let answer kit ~keeper = function
+  | Tools.Ask { design; drafts; question } -> ask kit ~keeper design drafts question
+  | Take_back { design; round; because } -> take_back kit ~keeper design round because

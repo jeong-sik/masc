@@ -1,0 +1,13 @@
+# The server carries this package. Install it once: two installations with the
+# same tools are both left out of what Keepers can call.
+id = "design-studio"
+run_id = "design-studio"
+operator_authority = true
+package = "design-studio"
+# The folder with the pictures that pages use, registered as a shared folder for
+# the Keepers that draw. Write its whole path, or leave the line out when no page
+# needs a picture file (addons/design-studio/README.md).
+arguments = ["--folder", "/absolute/path/to/a/shared/folder"]
+
+[binding]
+sources = []

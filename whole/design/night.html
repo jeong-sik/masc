@@ -1,0 +1,20 @@
+<style>
+  main { min-block-size: 100svh; display: grid; grid-template-rows: auto 1fr auto; gap: var(--gap-wide); padding: var(--edge) }
+  h1 { font-family: var(--title-face); font-size: var(--head-size) }
+  .next { align-self: center }
+  .next time { display: block; margin-block: var(--gap); color: var(--accent); font: var(--title-weight) var(--title-size)/var(--title-lead) var(--title-face) }
+  footer { display: flex; align-items: end; gap: var(--gap); border-block-start: var(--rule-width) solid var(--ink-soft); padding-block-start: var(--gap) }
+  footer p { color: var(--ink-soft); font-size: var(--note-size) }
+</style>
+<main>
+  <h1>느티섬 우편취급국</h1>
+  <section class="next">
+    <p>다음 편지 배</p>
+    <time datetime="15:00">15:00</time>
+    <p>가방은 14시 50분에 잠급니다. 그 뒤에 온 편지는 내일 10시 배로 갑니다.</p>
+  </section>
+  <footer>
+    <img src="asset:stamp.png" alt="등대가 그려진 우표" width="88" height="112">
+    <p>창구는 9시부터 16시까지 열고, 12시부터 한 시간 쉽니다. 우표는 창구에서만 팝니다.</p>
+  </footer>
+</main>

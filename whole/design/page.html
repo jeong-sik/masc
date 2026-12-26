@@ -1,0 +1,28 @@
+<style>
+  main { display: grid; gap: var(--gap-wide); padding: var(--edge) }
+  h1 { margin-block: var(--gap); font: var(--title-weight) var(--title-size)/var(--title-lead) var(--title-face); white-space: nowrap }
+  .stamp { inline-size: 132px }
+  .lead { max-inline-size: 18em; font-size: var(--head-size) }
+  .day { padding: 0; list-style: none; border-block-start: var(--rule-width) solid var(--ink) }
+  .note { color: var(--ink-soft); font-size: var(--note-size) }
+  @media (width >= 900px) {
+    main { grid-template-columns: 5fr 7fr; align-items: start }
+    .note { grid-column: 2 }
+  }
+</style>
+<main>
+  <header>
+    <img class="stamp" src="asset:stamp.png" alt="등대가 그려진 우표">
+    <h1>느티섬 우편취급국</h1>
+    <p class="lead">편지는 하루 두 번, 10시 배와 15시 배로 나갑니다.</p>
+  </header>
+  <ol class="day">
+    <boat-row at="09:00" what="창구를 엽니다"></boat-row>
+    <boat-row at="10:00" what="편지가 나갑니다" kind="out">가방은 9시 50분에 잠급니다</boat-row>
+    <boat-row at="12:00" what="한 시간 쉽니다"></boat-row>
+    <boat-row at="15:00" what="편지가 나갑니다" kind="out">가방은 14시 50분에 잠급니다</boat-row>
+    <boat-row at="16:00" what="창구를 닫습니다"></boat-row>
+  </ol>
+  <desk-sign hours="9시부터 16시까지"></desk-sign>
+  <p class="note">우표는 창구에서만 팝니다. 파도가 높아 배가 안 뜨면 편지도 하루 기다립니다.</p>
+</main>

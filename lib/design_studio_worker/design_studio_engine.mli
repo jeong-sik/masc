@@ -1,0 +1,48 @@
+(** The engine that runs beside the worker. It is started with the first
+    question, and again when it has ended. Questions are answered in any order,
+    except for those that need the browser: one of them is asked at a time. A
+    question that is open already is not asked a second time.
+
+    When the engine ends under an open question, the question is asked once more.
+    One that stays open too long ends the engine. *)
+
+module Protocol = Design_studio_protocol
+
+type t
+
+val create :
+  sw:Eio.Switch.t -> sleep:(float -> unit) -> start:(unit -> (Line_program.t, string) result) ->
+  hello:Protocol.hello Protocol.question -> t
+(** Its fibers end with the switch. *)
+
+(** Why there is no answer. *)
+type trouble =
+  | Not_here of string  (** Node or the engine is missing, or does not start. *)
+  | Refused of Protocol.no
+  | Not_yet of float  (** The question is still open after so many seconds. *)
+  | Took_too_long of float  (** The engine was ended after so many seconds. *)
+  | Broke_off of string  (** The engine ended twice under it. *)
+  | Another_build of string  (** It answers in a way that this worker does not know. *)
+
+val words_of : trouble -> string
+(** A clause that goes on after a colon. *)
+
+val is_final : ('a, trouble) result -> bool
+(** The page needs more than a drawing may take, and would need it again. *)
+
+(** Two drawings are held against each other only when the same ones made both. *)
+type maker = { engine : string; browser : string }
+
+val maker : t -> (maker, trouble) result
+(** Of the engine that runs. One without a browser is started again: somebody
+    may have installed one. *)
+
+val ask : t -> 'a Protocol.question -> ('a, trouble) result
+(** Texts are waited for a few seconds and fonts for two minutes; the question
+    goes on after that. A drawing is waited for until it is there. *)
+
+val drawn_by : t -> 'a Protocol.question -> ('a * maker, trouble) result
+(** A question that needs the browser, and who answered it. *)
+
+val stop : t -> unit
+(** Ends the engine, which takes its browser with it. *)

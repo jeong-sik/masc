@@ -1,0 +1,47 @@
+id = "design-studio"
+revision = "0.2.0"
+title = "Design Studio"
+ui_category = "voice_media"
+runtime = "host_process"
+contributions = ["observe"]
+# A declaration can add `arguments = ["--folder", "<the folder that Keepers share>"]` for the pictures of a page,
+# and "--browser" with the Chromium to draw with.
+command = ["masc-addon-worker", "design-studio", "--state-dir", "{state_dir}"]
+
+[world]
+host_request_pages = true
+
+[world.state]
+mode = "persistent"
+
+[world.asks]
+operator = true
+
+[world.tools]
+invocation = "host_context"
+export = ["design_draw", "design_edit", "design_read", "design_look", "design_show"]
+read_tools = ["design_read", "design_look"]
+hooks = ["validate_input"]
+
+[world.outputs.drafts]
+lanes = ["design/drafts"]
+
+[world.outputs.to_choose]
+lanes = ["design/to-choose"]
+
+[world.outputs.picks]
+lanes = ["design/picks"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{"description":"Keeper 가 그린 디자인 시안과 사람에게 물은 것입니다.","readings":[
+  {"lane_id":"design/drafts","path":["design"],"label":"디자인","format":"text"},
+  {"lane_id":"design/drafts","path":["draft"],"label":"시안","unit":"번","format":"number"},
+  {"lane_id":"design/to-choose","path":["design"],"label":"디자인","format":"text"},
+  {"lane_id":"design/to-choose","path":["round"],"label":"물음","unit":"번","format":"number"},
+  {"lane_id":"design/picks","path":["design"],"label":"디자인","format":"text"},
+  {"lane_id":"design/picks","path":["round"],"label":"답한 물음","unit":"번","format":"number"}
+]}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

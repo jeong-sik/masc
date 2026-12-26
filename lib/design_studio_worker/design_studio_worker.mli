@@ -1,0 +1,34 @@
+(** The Design Studio Lane Add-on worker, run as
+    [masc-addon-worker design-studio --state-dir DIR].
+
+    Keepers draw pages here and change them. What they say is kept as numbered
+    drafts, and the engine in the package draws and measures them. *)
+
+module Address = Design_studio_address
+module Bytes = Design_studio_bytes
+module Designs = Design_studio_designs
+module Drafts = Design_studio_drafts
+module Drawings = Design_studio_drawings
+module Engine = Design_studio_engine
+module Foundation = Design_studio_foundation
+module Jobs = Design_studio_jobs
+module Judge = Design_studio_judge
+module Kit = Design_studio_kit
+module Names = Design_studio_names
+module Operator = Design_studio_operator
+module Protocol = Design_studio_protocol
+module Reply = Design_studio_reply
+module Report = Design_studio_report
+module Rounds = Design_studio_rounds
+module State = Design_studio_state
+module Store = Design_studio_store
+module Tools = Design_studio_tools
+module Words = Design_studio_words
+
+type options
+
+val options_of_args : string list -> (options, string) result
+(** [Error] is what to tell the person who started it. *)
+
+val run : options -> Eio_unix.Stdenv.base -> unit
+(** Serves over stdio until the host closes it. *)

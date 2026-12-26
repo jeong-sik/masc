@@ -1,0 +1,39 @@
+foundation boat-post "배를 기다리며 선착장에서 읽는다"
+screen = 360px..1200px
+
+colour
+  paper      = #f4f1e6                     because 창구에 쌓인 누런 봉투
+  ink        = oklch(0.25 0.03 255)
+  ink.soft   = mix(ink, paper, 35%)
+  accent     = #b3261e                     because 섬에 하나 있는 우체통의 빨강
+  accent.ink = #ffffff
+  rule       = mix(paper, ink, 22%)
+
+type
+  title.face   = "Black Han Sans", sans-serif    because 배 옆구리에 페인트로 쓴 글자
+  text.face    = "IBM Plex Sans KR", sans-serif
+  title.weight = 400
+  head.weight  = 600
+  text.weight  = 400
+  title.lead   = 1.05
+  text.lead    = 1.6
+
+scale
+  text.size  = 16px..18px
+  title.size = text.size * (3.4..5)        because 선착장에서 한 낱말은 읽혀야 한다
+  head.size  = text.size * 1.25
+  note.size  = text.size * 0.7
+
+space
+  edge       = 20px..72px
+  gap        = text.size * 0.75
+  gap.wide   = gap * 3
+
+shape
+  rule.width = 2px
+
+keep contrast(ink, paper) >= 7             because 햇빛 아래에서 본다
+keep contrast(ink.soft, paper) >= 4.5
+keep area(accent) <= 20%                   because 편지가 나가는 두 번에만 쓴다
+keep faces <= 2
+keep sizes <= 5

@@ -748,7 +748,7 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Candle_appraiser | Lane_addon_carried.Webhook | Lane_addon_carried.Camera
                | Lane_addon_carried.Operator_quiz | Lane_addon_carried.Signal_triggers
                | Lane_addon_carried.Trpg_table | Lane_addon_carried.Vst_phrase
-               | Lane_addon_carried.Music_studio ->
+               | Lane_addon_carried.Music_studio | Lane_addon_carried.Design_studio ->
                    check string (name ^ " declares its own id") name package.id);
               (* Every install puts masc-addon-worker beside masc, so only the
                  packages it runs are written without --host-packages. *)

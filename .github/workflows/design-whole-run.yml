@@ -1,0 +1,102 @@
+name: Design Studio as a whole, by hand
+
+# Builds the worker and the engine of this branch on a machine of GitHub's, and
+# calls the worker as masc does (whole/host.ts). For ci/design-whole-run alone,
+# which is never merged: whole/put.sh pushes it when somebody wants a run. The
+# steps for OCaml are those of test.yml and pr-type-check.yml.
+on:
+  push:
+    branches: ["ci/design-whole-run"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: design-whole-run-${{ github.sha }}
+
+jobs:
+  whole:
+    name: the worker with its engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      DUNE_JOBS: "4"
+      DUNE_CACHE: enabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      # The build of the worker takes most of the time, and a change of the play
+      # or of the engine needs no new one.
+      - name: The worker that an earlier run built from the same commit
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: whole/built
+          key: design-whole-worker-${{ hashFiles('whole/worker.txt') }}
+
+      # It was linked with libraries that this machine may not have.
+      - name: See whether that one runs here
+        id: earlier
+        run: |
+          worker=whole/built/masc-addon-worker
+          if [ -x "$worker" ] && ! ldd "$worker" | grep 'not found'; then
+            echo "fits=yes" >> "$GITHUB_OUTPUT"
+          else
+            rm -rf whole/built
+            echo "fits=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The path and the prefix are the ones that main-minimal-build.yml saves under.
+      - name: Dune build cache location
+        if: steps.earlier.outputs.fits == 'no'
+        id: dune-cache
+        run: |
+          echo "DUNE_CACHE_ROOT=$RUNNER_TEMP/masc-dune-cache" >> "$GITHUB_ENV"
+          echo "prefix=main-dune-v2-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-ocaml-toolchain
+        if: steps.earlier.outputs.fits == 'no'
+      - uses: ./.github/actions/pin-ocaml-deps
+        if: steps.earlier.outputs.fits == 'no'
+      - uses: ./.github/actions/install-ocaml-deps
+        if: steps.earlier.outputs.fits == 'no'
+        with:
+          install-flags: --with-test
+          os-packages: jq ripgrep
+      - name: Reuse Dune build artifacts from main
+        if: steps.earlier.outputs.fits == 'no'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/masc-dune-cache
+          key: ${{ steps.dune-cache.outputs.prefix }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.dune-cache.outputs.prefix }}-
+
+      - name: Build
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.26.0 --activate
+          bash whole/run.sh build
+
+      # Before the play, since nothing is saved of a job that fails.
+      - name: Keep the worker for the next run
+        if: steps.earlier.outputs.fits == 'no'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: whole/built
+          key: design-whole-worker-${{ hashFiles('whole/worker.txt') }}
+
+      - name: Play
+        run: bash whole/run.sh play "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: design-whole
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 3

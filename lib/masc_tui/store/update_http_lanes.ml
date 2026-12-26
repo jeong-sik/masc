@@ -169,12 +169,15 @@ let lane_addon_asks ~now
     (result : (Wire_lane_addons.lane_addon_ask_row list, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok asks ->
-      ( {
-          m with
-          runtime =
-            Runtime_addons_store.apply_lane_addon_asks ~observed_at:now asks m.runtime;
-        }
-      , [] )
+      let runtime = Runtime_addons_store.apply_lane_addon_asks ~observed_at:now asks m.runtime in
+      (* The executor can join identical reads. A notice received while the
+         first request was out still needs a read after that reply. *)
+      let reads =
+        if Observed.is_stale runtime.lane_addon_asks then
+          [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }]
+        else []
+      in
+      { m with runtime }, reads
   | Error err -> (
       match err with
       | Msg.Http_error { status = 401 | 403 | 404; _ } ->

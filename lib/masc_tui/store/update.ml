@@ -900,16 +900,19 @@ let clear_work_reads (work : Work_store.t) =
 let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   if Epoch.equal before.epoch after.epoch then after
   else
-    let clear_harness_overlay =
+    let clear_workspace_overlay =
       (function
         | Some (Nav.Inline_action (Nav.Harness_overrule _)) -> None
+        | Some Nav.Ask_answer
+          when Option.fold ~none:true ~some:(fun (modal : Model.ask_modal) ->
+                 Option.is_some modal.lane_addon_declaration_id) after.ask_modal -> None
         | overlay -> overlay) [@warning "-4"]
     in
     let nav =
       {
         after.nav with
-        overlay = clear_harness_overlay after.nav.overlay;
-        return_overlay = clear_harness_overlay after.nav.return_overlay;
+        overlay = clear_workspace_overlay after.nav.overlay;
+        return_overlay = clear_workspace_overlay after.nav.return_overlay;
       }
     in
     let inline_modal =
@@ -921,10 +924,9 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
           [@warning "-4"])
     in
     let ask_modal =
-      Option.map
-        (fun (modal : Model.ask_modal) ->
-          if modal.submitting then { modal with submitting = false } else modal)
-        after.ask_modal
+      Option.bind after.ask_modal (fun (modal : Model.ask_modal) ->
+        if Option.is_some modal.lane_addon_declaration_id then None
+        else Some { modal with submitting = false })
     in
     let runtime =
       let r0 = after.runtime in
@@ -936,6 +938,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         (Runtime_addons_store.close_machine_view r0) with
         mcp_call_form = None;
         mcp_call_result;
+        study_session = Study_session.empty;
+        lane_addon_asks = Observed.unreported;
         pending_addon_decl_path = None;
         (* The answer comes in the old epoch and is dropped. *)
         preset_restore =
@@ -1263,6 +1267,9 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
          match req with
          | Cmd.Get_dashboard_shell ->
              wait m.fleet.shell (fun shell -> { m with fleet = { m.fleet with shell } })
+         | Cmd.Get_lane_addon_asks _ ->
+             wait m.runtime.lane_addon_asks (fun lane_addon_asks ->
+                 { m with runtime = { m.runtime with lane_addon_asks } })
          | Cmd.Get_keepers_roster ->
              wait m.fleet.keepers (fun keepers ->
                  { m with fleet = { m.fleet with keepers } })

@@ -131,6 +131,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_addon_worker` | `masc-addon-worker` | `bin/masc_addon_worker.ml` | 서버가 싣는 OCaml Lane Add-on worker. 첫 인자로 패키지를 고른다(`webhook`, `camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `candle-appraiser`, `vst-phrase`, `music-studio`, `music-diagnostic`, `radio-settings`). `signal-hub`와 `signal-send`는 서버가 부르지 않으며 운영자가 신호가 나는 곳에서 직접 돌린다(`addons/signal-triggers/README.md`). |
 | `masc_radio_decide` | `masc-radio-decide` | `bin/masc_radio_decide.ml` | Radio Lane Add-on의 방송 결정(Rocq 추출 규칙)을 실행하는 독립 바이너리. |
 | `masc_radio_recording` | `masc-radio-recording` | `bin/masc_radio_recording.ml` | Radio Lane Add-on의 다중 제공자 녹음 검색·연결·선택을 수행하는 독립 바이너리. |
+| `masc_radio_heard` | `masc-radio-heard` | `bin/masc_radio_heard.ml` | Radio Lane Add-on의 방송국이 고른 팟캐스트의 새 회차를 듣고 받아쓴 글을 기한까지 보관하는 독립 바이너리. |
 
 내부용 실행 파일 (`public_name` 없음, 빌드 산출물로 직접 실행):
 

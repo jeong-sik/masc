@@ -635,25 +635,12 @@ let test_what_the_judge_is_shown () =
 let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
   with_gate (fun _config base_path ->
     Cable.write ~base_path (for_posts ());
-    let turn_with returned =
-      `Assoc
-        [ "user_message", `String "tell the others"
-        ; ( Gate.completed_calls_key
-          , `List [ `Assoc ([ "operation", `String "WebFetch" ] @ returned) ] )
-        ]
+    let turn = Masc_test_deps.Judge_turn.capture ~base_path ~keeper_name in
+    let call =
+      { (post ~base_path "a post") with causal_context = Some turn }
     in
-    let turn = turn_with [ Gate.returned_key, `String "the page of the day" ] in
-    let check_shown label ~expected ~tells =
-      let call =
-        { (post ~base_path "a post") with
-          causal_context =
-            Some
-              { Gate.turn_id = Some 3
-              ; origin = Keeper_approval_origin.unavailable
-              ; snapshot = (fun () -> turn)
-              }
-        }
-      in
+    let check_shown label ~tells =
+      let expected = Masc_test_deps.Judge_turn.expected ~reads_results:tells in
       Cable.with_host (fun () -> lets_run) (fun heard ->
         check string (label ^ ": its verdict counts") "first-judge let calls-to-run of calls run"
           (said (decide call));
@@ -665,9 +652,9 @@ let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
             heard.tells_results
         | judged -> failf "%s: expected one judgment, got %d" label (List.length judged))
     in
-    check_shown "as shipped" ~expected:(turn_with []) ~tells:false;
     Masc_test_deps.with_judges_told_more (fun () ->
-      check_shown "where the operator says so" ~expected:turn ~tells:true))
+      check_shown "while enabled" ~tells:true);
+    check_shown "after the operator turns it off" ~tells:false)
 ;;
 
 (* Finding out where a call goes can cost a request to a service, so the judge that

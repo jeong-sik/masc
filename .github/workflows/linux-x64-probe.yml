@@ -65,7 +65,7 @@ jobs:
       - name: Exercise layout, interaction and display change behavior
         if: success() || failure()
         working-directory: dashboard
-        run: pnpm test src/lib/user-prefs.test.ts src/shell/phone-layout.test.ts src/flow-views/ src/workspaces/lanes/looks/ src/workspaces/lanes/lanes-keeper-section.test.ts
+        run: pnpm test design-system/flow-views.test.ts design-system/tokens/ src/lib/user-prefs.test.ts src/shell/phone-layout.test.ts src/flow-views/ src/workspaces/lanes/looks/ src/workspaces/lanes/lanes-keeper-section.test.ts
       - name: Type-check the dashboard
         if: success() || failure()
         working-directory: dashboard

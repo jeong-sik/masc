@@ -13,6 +13,14 @@ await mkdir(out, { recursive: true })
 const dist = await mkdtemp(join(tmpdir(), 'lanes-preview-'))
 const report = { commit: process.env.GITHUB_SHA, results: [], failures: [] }
 const record = entry => { report.results.push(entry); console.log(JSON.stringify(entry)) }
+// Same policy directives as Server_account_console.page_policy on a page
+// without a workshop frame. The synthetic nonce is never given to the cards.
+const policy = [
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "script-src-attr 'none'",
+  "style-src 'self' 'nonce-aWRlbnRpY2FsLXRlc3Q='", "style-src-attr 'unsafe-inline'",
+  "object-src 'none'", "img-src 'self' data: blob:", "media-src 'self' blob:", "font-src 'self' data:",
+  "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join('; ')
 
 async function exercise(page, id, width, height, keepers, flows) {
   await page.setViewportSize({ width, height })
@@ -317,6 +325,69 @@ async function changeReceiver(page) {
   record({ label: 'move-and-undo', restored })
 }
 
+async function checkCards(page, engine) {
+  await page.setViewportSize({ width: 1460, height: 932 })
+  const initial = await page.evaluate(() => document.adoptedStyleSheets.length)
+  const frame = page.getByTestId('lanes-look')
+  const walk = frame.getByRole('listbox')
+  const open = async () => {
+    await walk.getByRole('option', { name: /편집부 새 소식/ }).waitFor({ state: 'attached' })
+    await walk.focus()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Enter')
+    const card = frame.locator('[data-kind="flow"][role="dialog"]')
+    await card.waitFor()
+    return card
+  }
+  const style = locator => locator.evaluate(node => {
+    const css = getComputedStyle(node)
+    return { fill: css.backgroundImage, color: css.backgroundColor, radius: css.borderTopLeftRadius,
+      edge: css.borderLeftWidth, family: css.fontFamily, width: node.clientWidth, height: node.clientHeight }
+  })
+  const screenshot = suffix => page.screenshot({ path: join(out, engine + '-csp-' + suffix + '.png') })
+  const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length)
+  await page.getByTestId('lanes-look-glass').click()
+  await page.waitForFunction(n => document.adoptedStyleSheets.length === n + 1, initial)
+  const glass = await open()
+  const older = glass.locator('.lk-bars i:nth-last-child(2)')
+  const last = glass.locator('.lk-bars i:last-child b')
+  await older.waitFor()
+  const before = await style(older.locator('b')), now = await style(last), windowCard = await style(glass)
+  await older.hover()
+  const after = await style(older.locator('b'))
+  record({ label: engine + '-glass-csp', windowCard, before, now, after, sheets: await sheets() - initial })
+  await screenshot('glass')
+  assert.equal(windowCard.edge, '7px')
+  assert.notEqual(before.fill, 'none')
+  assert.equal(now.fill, 'none')
+  assert.equal(after.fill, 'none')
+  assert.equal(now.color, after.color)
+  await page.keyboard.press('Escape')
+  await glass.waitFor({state: 'hidden'})
+  await page.getByTestId('lanes-looks').click()
+  const tile = page.getByTestId('lanes-look-machine')
+  const title = await tile.locator('span').innerText()
+  await tile.click()
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(name => document.querySelector('.lk-frame')?.getAttribute('aria-label') === name, title)
+  const machine = await open()
+  const change = machine.getByRole('button', { name: '받는 곳 옮기기' })
+  await page.mouse.move(1, 1)
+  const regular = await style(change), machineCard = await style(machine)
+  await change.hover()
+  const hover = await style(change)
+  record({ label: engine + '-machine-csp', machineCard, regular, hover, sheets: await sheets() - initial })
+  await screenshot('machine')
+  assert.equal(machineCard.radius, '24px')
+  assert.notEqual(regular.fill, hover.fill)
+  assert.equal(await sheets(), initial + 1)
+  await page.keyboard.press('Escape')
+  await machine.waitFor({state: 'hidden'})
+  await page.getByTestId('lanes-view-flows').click()
+  await page.waitForFunction(n => document.adoptedStyleSheets.length === n, initial)
+  assert.deepEqual(await page.evaluate(() => window.tabProbe.writes), [])
+}
+
 async function isolated(browser, url, exercisePage) {
   const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ko-KR' })
   try {
@@ -324,9 +395,25 @@ async function isolated(browser, url, exercisePage) {
     page.setDefaultTimeout(16000)
     page.on('pageerror', err => report.failures.push(err.message))
     await page.route('**/*', route => new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort())
-    await page.goto(url.href)
+    await page.addInitScript(() => {
+      window.deniedStyles = []
+      document.addEventListener('securitypolicyviolation', event => {
+        if (event.effectiveDirective.startsWith('style-src')) window.deniedStyles.push([event.effectiveDirective, event.blockedURI])
+      })
+    })
+    const response = await page.goto(url.href)
+    assert.equal(await response.headerValue('content-security-policy'), policy)
     await page.waitForFunction(() => window.probe || window.tabProbe)
-    return await exercisePage(page)
+    const value = await exercisePage(page)
+    assert.deepEqual(await page.evaluate(() => window.deniedStyles), [])
+    return value
+  } catch (error) {
+    const page = context.pages()[0]
+    if (page) {
+      console.log('policy blocks', await page.evaluate(() => window.deniedStyles).catch(() => null))
+      await page.screenshot({ path: join(out, browser.browserType().name() + '-failure-' + report.results.length + '.png') }).catch(() => {})
+    }
+    throw error
   } finally { await context.close() }
 }
 
@@ -386,6 +473,8 @@ async function run(engine, url, tab) {
         } catch (error) { report.failures.push({ ...reading, reason: error.message }) }
       }
     })
+    try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
+    catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     if (engine !== chromium) return
     try { await isolated(browser, tab, checkList) }
     catch (error) { report.failures.push('tab: ' + error.message); console.error(error) }
@@ -431,7 +520,7 @@ try {
     outDir: join(dist, 'viewer'), minify: false, rollupOptions: { input: join(isolatedRoot, 'e2e/lanes-stage.html') },
     assetsInlineLimit: 0, target: 'es2022',
   } })
-  server = await preview({ configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } })
+  server = await preview({ configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0, headers: { 'Content-Security-Policy': policy } } })
   const tab = new URL('e2e/lanes-tab.html', server.resolvedUrls.local[0])
   const url = new URL('viewer/e2e/lanes-stage.html', server.resolvedUrls.local[0])
   for (const engine of [chromium, webkit]) await run(engine, url, tab)

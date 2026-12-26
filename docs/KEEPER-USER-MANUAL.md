@@ -1516,9 +1516,11 @@ authenticated prompt API to set the override and read back its source and
 effective value. Do not edit managed prompt copies directly. Per-Keeper
 `keeper.instructions` remains a separate source.
 
-Installing a binary and restarting does not necessarily update existing built-in
-skills: startup leaves existing packages from another release in place and keeps
-local modifications. For an authorized package update, run the deployed binary's
+Server start does not update existing built-in skills: it leaves packages from
+another release in place and keeps local modifications. `scripts/install.sh`
+(without `--no-seed`) and `scripts/install-local-build.sh` update those of the
+workspace they install for. For another workspace, or when a binary was put in
+place another way, run the deployed binary's
 `masc init --skills-only --base-path BASE`
 and inspect each package's result. Kept operator changes need review before an
 explicit revision-pinned replacement; follow [builtin Skill updates](guides/builtin-skill-updates.md).

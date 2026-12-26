@@ -67,7 +67,7 @@ it('says which steps go with an account before it is pressed, takes them in one 
   server.saves(at('r2', { services: [], orders: [makeOrder('main', [glm])] }))
   await disconnect(form)
   expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: [{ order: 'main', step: 0 }] }])
-  expect(modelsLine.undo.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
+  expect(modelsLine.told.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
 })
 
 it('takes no step that somebody added after the person has seen which ones go', async () => {

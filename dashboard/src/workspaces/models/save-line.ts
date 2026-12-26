@@ -49,7 +49,8 @@ export type Out =
    * `isUnheard` when no answer came and the settings cannot be read, so that nobody knows whether it is saved.
    */
   | { readonly kind: 'change'; readonly edit: Edit; readonly on: string | null; readonly isUnheard: boolean }
-  | { readonly kind: 'take_back' | 'account'; readonly isUnheard: boolean }
+  | { readonly kind: 'go'; readonly way: Way; readonly isUnheard: boolean }
+  | { readonly kind: 'account'; readonly isUnheard: boolean }
   | { readonly kind: 'read_file' }
 
 export interface Unsaved {
@@ -68,14 +69,32 @@ interface Saved {
   readonly after: Held
 }
 
-/** The last save. */
-export interface Undo extends Saved {
+/** A save is taken back, and what was taken back is made again. */
+export type Way = 'back' | 'again'
+
+/** What was saved with an edit, or by going one way or the other with it. `changes` turns that round. */
+export interface Kept extends Saved {
   readonly id: number
   readonly edit: Edit
-  /** What became of taking it back, `null` until somebody does. */
+  readonly changes: UndoChanges
+}
+
+/** What can be done from here each way, the nearest first. */
+export type History = Readonly<Record<Way, readonly Kept[]>>
+
+const NO_HISTORY: History = { back: [], again: [] }
+
+const historyFrom = (way: Way, ahead: readonly Kept[], behind: readonly Kept[]): History =>
+  way === 'back' ? { back: ahead, again: behind } : { back: behind, again: ahead }
+
+/** What the line about a save says, until it is closed or something else is saved. */
+export interface Told extends Saved {
+  readonly id: number
+  readonly edit: Edit
+  /** Which way a person went with it, and `null` for the save itself. */
+  readonly way: Way | null
+  /** What became of going that way, `null` while nobody knows. */
   readonly outcome: Outcome | null
-  /** Whether the line about it is there. It can be taken back after that line is closed too. */
-  readonly isShown: boolean
 }
 
 /** What a person asked for that the settings had already. Nothing was changed, so the save before it can still be taken back. */
@@ -84,12 +103,8 @@ export interface Already {
   readonly words: readonly BilingualCopy[]
 }
 
-/** Until the next save. One the server refuses to take back is not tried again, and neither is one about an account that is gone. */
-export const canBeTakenBack = ({ changes, outcome }: Undo): boolean =>
-  changes !== null && outcome?.kind !== 'saved' && outcome?.kind !== 'refused' && outcome?.kind !== 'gone'
-
-/** An account that taking a save back would write again, and that has been disconnected since. */
-export const goneSince = ({ edit, onto }: Pick<Undo, 'edit' | 'onto'>, { services }: ModelSettings): string | undefined =>
+/** An account that going that way would write again, and that has been disconnected since. */
+export const goneSince = ({ edit, onto }: Pick<Told, 'edit' | 'onto'>, { services }: ModelSettings): string | undefined =>
   partsOf(edit).flatMap((part) => accountsNamed(part, onto)).find((name) => !services.some(({ accounts }) => accounts.some((account) => account.name === name)))
 
 /** `saved` is `null` when the settings held it already, and nothing was sent. */
@@ -118,7 +133,9 @@ export type UndrawnAnswer<T, R> = Done<T, R> | Extract<SaveAnswer, { readonly ki
 
 export interface SaveLine {
   readonly now: ReadonlySignal<Out | null>
-  readonly undo: ReadonlySignal<Undo | null>
+  readonly told: ReadonlySignal<Told | null>
+  /** It ends at a save that nothing takes back, and starts anew with an account that was connected. */
+  readonly history: ReadonlySignal<History>
   /** It is over when anything else goes out. */
   readonly already: ReadonlySignal<Already | null>
   /** The last change that was not saved, when no form says so itself. It is over when what it was about is changed again, or something else is saved. */
@@ -131,10 +148,11 @@ export interface SaveLine {
    */
   save(edit: Edit, isHeard?: () => boolean, last?: NotSaved | null): Promise<Outcome>
   /**
-   * Takes the last save back. When somebody has changed the same since, that is `overtaken`, which asks. `isAgreed` is the
-   * yes to that question: pressing Undo once more is not. It is `gone` with an account that it would write again.
+   * Takes the nearest save back, or makes the one again that was taken back last. When somebody has changed the same since,
+   * that is `overtaken`, which asks. `isAgreed` is the yes to that question: pressing the same once more is not. It is
+   * `gone` with an account that it would write again.
    */
-  takeBack(isAgreed?: boolean): Promise<Outcome>
+  go(way: Way, isAgreed?: boolean): Promise<Outcome>
   /** Takes in a settings file that was changed outside MASC. */
   readFile(): Promise<Outcome>
   /** Reads the settings. Only a server that does not run, as it waits for its file, takes a changed one in with that. */
@@ -147,8 +165,8 @@ export interface SaveLine {
   sendUndrawn<T, R>(
     send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen?: (settings: ModelSettings) => T | null,
   ): Promise<Done<T, R>>
-  /** Closes the line about the last save, or about what was so already. */
-  dismissUndo(): void
+  /** Closes the line about the last save, or about what was so already. What can be done from here stays. */
+  dismissTold(): void
   dismissUnsaved(): void
   clear(): void
 }
@@ -172,7 +190,8 @@ export function withOut(settings: ModelSettings, out: Out | null): ModelSettings
 
 export function createSaveLine(server: LineServer): SaveLine {
   const now = signal<Out | null>(null)
-  const undo = signal<Undo | null>(null)
+  const told = signal<Told | null>(null)
+  const history = signal<History>(NO_HISTORY)
   const already = signal<Already | null>(null)
   const unsaved = signal<Unsaved | null>(null)
   const notTakenIn = signal<{ readonly file: string; readonly why: NotSaved } | null>(null)
@@ -331,16 +350,16 @@ export function createSaveLine(server: LineServer): SaveLine {
     }
   }
 
-  function dismissUndo() {
-    const last = undo.peek()
+  /** Whoever closes the question whether to go on all the same has not said yes. It is asked again. */
+  function dismissTold() {
     already.value = null
-    // Whoever closes the question whether to take it back all the same has not said yes. It is asked again.
-    undo.value = last && canBeTakenBack(last) ? { ...last, outcome: null, isShown: false } : null
+    told.value = null
   }
 
   return {
     now,
-    undo,
+    told,
+    history,
     already,
     unsaved,
     notTakenIn,
@@ -351,10 +370,10 @@ export function createSaveLine(server: LineServer): SaveLine {
         return drawn && { changes: edit.changes(drawn, settings), drawn, wanted: heldBy(parts, drawn), unanswered: edit.unanswered ? [edit.unanswered] : [] }
       }
       const send = (sessionSignal: AbortSignal) => {
-        const told = unsaved.peek()
-        const isSame = told !== null && spotOf(told.edit.target) === spotOf(edit.target)
+        const missed = unsaved.peek()
+        const isSame = missed !== null && spotOf(missed.edit.target) === spotOf(edit.target)
         if (isSame) unsaved.value = null
-        const grounds = groundsOf(last ?? (isSame ? told.why : null))
+        const grounds = groundsOf(last ?? (isSame ? missed.why : null))
         return write(sessionSignal, parts, grounds.length > 0 ? grounds : [{}], draw)
       }
       return alone({ kind: 'change', edit, on: null, isUnheard: false }, send, (written) => {
@@ -368,27 +387,40 @@ export function createSaveLine(server: LineServer): SaveLine {
         // The server can find the settings to be so already where the screen did not.
         const isChanged = saved !== null && saved.changes?.length !== 0
         const words = saved ? [edit.says, ...saved.warnings] : edit.held ? [edit.held] : []
-        if (isChanged) undo.value = { ...saved, id, edit, outcome: null, isShown: true }
-        else if (words.length > 0) {
-          dismissUndo()
+        if (isChanged) {
+          const { changes } = saved
+          history.value = changes === null ? NO_HISTORY : { back: [{ ...saved, changes, id, edit }, ...history.peek().back], again: [] }
+          told.value = { ...saved, id, edit, way: null, outcome: null }
+        } else if (words.length > 0) {
+          dismissTold()
           already.value = { id, words }
         }
       })
     },
-    takeBack(isAgreed = false) {
-      const kept = undo.peek()
-      if (kept === null || kept.changes === null || now.peek() !== null) return Promise.resolve(failed())
-      const { changes } = kept
-      const last = { ...kept, isShown: true }
-      undo.value = last
+    go(way, isAgreed = false) {
+      const [kept] = history.peek()[way]
+      if (kept === undefined || now.peek() !== null) return Promise.resolve(failed())
+      const { id, edit, changes, before, after } = kept
+      const last = told.peek()
+      const outcome = last?.id === id && last.way === way ? last.outcome : null
+      told.value = { ...kept, way, outcome }
       already.value = null
       // Without the yes, what somebody else changed is no ground. It is compared anew, as they may have put it back since.
-      const grounds = [last.after, ...(last.outcome?.kind === 'overtaken' && !isAgreed ? [] : groundsOf(last.outcome))]
+      const grounds = [after, ...(outcome?.kind === 'overtaken' && !isAgreed ? [] : groundsOf(outcome))]
       const draw = (settings: ModelSettings): Writing | null =>
-        goneSince(last, settings) === undefined ? { changes, drawn: null, wanted: last.before, unanswered: [] } : null
-      return alone({ kind: 'take_back', isUnheard: false }, (sessionSignal) => write(sessionSignal, partsOf(last.edit), grounds, draw), (written) => {
-        if (written.kind === 'saved') unsaved.value = null
-        undo.value = { ...last, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }
+        goneSince(kept, settings) === undefined ? { changes, drawn: null, wanted: before, unanswered: [] } : null
+      return alone({ kind: 'go', way, isUnheard: false }, (sessionSignal) => write(sessionSignal, partsOf(edit), grounds, draw), (written) => {
+        const [, ...ahead] = history.peek()[way]
+        const behind = history.peek()[way === 'back' ? 'again' : 'back']
+        if (written.kind === 'saved') {
+          unsaved.value = null
+          const { saved } = written
+          // Somebody else can have done it already, or its answer was lost. Then nothing turns it round, nor what lies beyond.
+          history.value = historyFrom(way, ahead, saved?.changes?.length ? [{ ...saved, changes: saved.changes, id, edit }, ...behind] : [])
+        }
+        // Trying again would only be answered the same way.
+        if (written.kind === 'refused' || written.kind === 'gone') history.value = historyFrom(way, [], behind)
+        told.value = { ...kept, way, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }
       })
     },
     readFile: () => alone({ kind: 'read_file' }, (sessionSignal) => rereadWithFile(sessionSignal, () => true), () => {}),
@@ -401,10 +433,11 @@ export function createSaveLine(server: LineServer): SaveLine {
       return alone<Done<T, R>>({ kind: 'account', isUnheard: false }, (sessionSignal) => untilDone(sessionSignal, send, seen), (done) => {
         if (done.kind !== 'done') return
         unsaved.value = null
-        undo.value = null
+        told.value = null
+        history.value = NO_HISTORY
       })
     },
-    dismissUndo,
+    dismissTold,
     dismissUnsaved() {
       unsaved.value = null
     },
@@ -412,7 +445,8 @@ export function createSaveLine(server: LineServer): SaveLine {
       const ending = session
       session = new AbortController()
       now.value = null
-      undo.value = null
+      told.value = null
+      history.value = NO_HISTORY
       already.value = null
       unsaved.value = null
       notTakenIn.value = null

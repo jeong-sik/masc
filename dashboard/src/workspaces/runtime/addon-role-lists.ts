@@ -107,20 +107,16 @@ async function catchUp(owner: Owner, seats: readonly string[]): Promise<Drawn> {
 const followed = new WeakMap<Edit['target'], { readonly owner: Owner; readonly seats: readonly Seat[] }>()
 
 /**
- * Has the lists follow a change of some reviewers, whenever it is saved and when it is taken back. Whether they are on a
+ * Has the lists follow a change of some reviewers, whenever it is saved, taken back or made again. Whether they are on a
  * list is seen by then: a role can be pinned after its model was saved, and before that is taken back.
  */
 export function followSave({ target }: Edit, owner: Owner, seats: readonly Seat[]): void {
   followed.set(target, { owner, seats })
 }
 
-/** The save that was followed last, and whether it had been taken back. Closing the line about it announces it once more. */
-let last = ''
-modelsLine.undo.subscribe((saved) => {
-  if (saved === null || (saved.outcome !== null && saved.outcome.kind !== 'saved')) return
-  const now = `${saved.id} ${saved.outcome === null ? 'saved' : 'taken back'}`
-  const follows = now === last ? undefined : followed.get(saved.edit.target)
-  last = now
+modelsLine.told.subscribe((told) => {
+  if (told === null || (told.way !== null && told.outcome?.kind !== 'saved')) return
+  const follows = followed.get(told.edit.target)
   if (!follows) return
   const { owner, seats } = follows
   sendLists(owner, { roles: seats.map(({ role }) => role.id), isAsked: false }, () => catchUp(owner, seats.flatMap(({ role, index }) => role.seats[index] ?? [])))

@@ -413,6 +413,15 @@ let merge_tally a b =
       List.sort_uniq String.compare (List.rev_append a.row_keepers b.row_keepers);
   }
 
+let delivered_row (line : t) =
+  match (line.receiver, line.outcome) with
+  | Keeper { name; wake = _ }, Delivered _ -> Some (name, line.envelope.event_id)
+  | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
+  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+      | Connector_reply _ | Tool_run _ | Cable_end _ ),
+      (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
+      None
+
 let tally_of_line (line : t) =
   let one_line = { empty_tally with total = 1 } in
   let undelivered reason =
@@ -426,12 +435,7 @@ let tally_of_line (line : t) =
       {
         one_line with
         last_delivered = Some (line.at, line.envelope.subject_key);
-        row_keepers =
-          (match line.receiver with
-          | Keeper { name; wake = _ } -> [ name ]
-          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
-          | Connector_reply _ | Tool_run _ | Cable_end _ ->
-              []);
+        row_keepers = Option.to_list (Option.map fst (delivered_row line));
       }
   | Already_held _ -> one_line
   | Refused _ -> undelivered Receiver_refused
@@ -576,20 +580,10 @@ type delivered_rows = row_cable list Row_map.t
 
 let no_delivered_rows = Row_map.empty
 
-(* The Keeper whose queue the line added a row to. *)
-let row_keeper (line : t) =
-  match (line.receiver, line.outcome) with
-  | Keeper { name; wake = _ }, Delivered _ -> Some name
-  | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
-      | Connector_reply _ | Tool_run _ | Cable_end _ ),
-      (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
-      None
-
 let index_delivered_row rows (line : t) =
-  match row_keeper line with
+  match delivered_row line with
   | None -> rows
-  | Some keeper ->
+  | Some key ->
       let cable =
         {
           row_patch_id = line.patch_id;
@@ -598,8 +592,7 @@ let index_delivered_row rows (line : t) =
           row_at = line.at;
         }
       in
-      Row_map.update
-        (keeper, line.envelope.event_id)
+      Row_map.update key
         (function
           | None -> Some [ cable ]
           | Some cables -> Some (cable :: cables))
@@ -616,13 +609,13 @@ type delivered_events = String_set.t String_map.t
 let no_delivered_events = String_map.empty
 
 let add_delivered_event events (line : t) =
-  match row_keeper line with
+  match delivered_row line with
   | None -> events
-  | Some keeper ->
+  | Some (keeper, event_id) ->
       String_map.update keeper
         (fun ids ->
           Some
-            (String_set.add line.envelope.event_id
+            (String_set.add event_id
                (Option.value ids ~default:String_set.empty)))
         events
 

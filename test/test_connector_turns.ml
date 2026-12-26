@@ -1112,8 +1112,26 @@ let test_cable_event_turn () =
     (lookup (held (Some ws.now)) line = T.Running ws.now);
   Alcotest.(check bool) "unclosed turn has no result" true (lookup P.Row_map.empty line = T.Unobserved);
   close_turn ws "alpha" ~outcome:Turn_log.Errored ~opened ~closes:1 ();
-  let newer = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = "other"}] 2 in
+  let newer = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = "other"}; by_schedule "digest"] 2 in
   close_turn ws "alpha" ~opened:newer ~closes:2 ();
+  let tick occurrence_id =
+    let envelope = Patchbay_producer.envelope (Schedule_due {
+      schedule_id = "digest"; occurrence_id; keeper_name = "alpha"; message = "Review" }) in
+    let ends = {ends with from_end = ok "schedule" (F.parse_out_jack "schedule:digest.out.tick")} in
+    {line with envelope; ends}
+  in
+  let due, later = tick "occ-1", tick "occ-2" in
+  let observed = T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha")
+      ~pending:P.Row_map.empty [due; later] in
+  (match observed due with
+   | T.Finished {turn_ref = actual; _} ->
+       Alcotest.(check string) "the same schedule occurrence" (Ids.Turn_ref.to_string (turn_ref "alpha" 2))
+         (Ids.Turn_ref.to_string actual)
+   | _ -> Alcotest.fail "no turn for the scheduled wake");
+  Alcotest.(check bool) "a later occurrence has no result" true (observed later = T.Unobserved);
+  let hidden = T.for_lines ~config:ws.config ~reads_keeper:(Fun.const false)
+      ~pending:(held (Some ws.now)) [line] in
+  Alcotest.(check bool) "private running turn withheld" true (hidden line = T.Unobserved);
   let privately = read ~reads_keeper:(Fun.const false) in
   Alcotest.(check bool) "private record withheld" true
     (List.for_all (fun row -> member "turnRef" row = `Null && member "turnOpenedAt" row = `Null) privately);

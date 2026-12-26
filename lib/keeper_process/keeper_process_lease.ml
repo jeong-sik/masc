@@ -1,81 +1,93 @@
-type error = string
+type error =
+  { path : string
+  ; call : string
+  ; cause : Unix.error
+  }
+
+let error_to_string { path; call; cause } =
+  Printf.sprintf "%s %s: %s" call path (Unix.error_message cause)
+;;
+
+type t = Unix.file_descr
 
 type taken =
-  | Taken
+  | Taken of t
   | Held_by_another
 
-type owner =
-  { pid : int
-  ; socket : string
-  }
+type received =
+  | Received of t
+  | Not_the_lease
 
 let file_mode = 0o600
 
 let guarded path run =
   match run () with
-  | result -> result
-  | exception Unix.Unix_error (code, call, _) ->
-    Error (Printf.sprintf "%s %s: %s" call path (Unix.error_message code))
+  | value -> Ok value
+  | exception Unix.Unix_error (cause, call, _) -> Error { path; call; cause }
+;;
 
-let open_file path =
-  Unix.openfile path [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_CLOEXEC ] file_mode
+let closing_on_failure descriptor run =
+  match run () with
+  | value -> value
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    Unix.close descriptor;
+    Printexc.raise_with_backtrace exn backtrace
+;;
 
-let with_file path run =
-  guarded path (fun () ->
-    let descriptor = open_file path in
-    Fun.protect ~finally:(fun () -> Unix.close descriptor) (fun () -> run descriptor))
+let lock descriptor =
+  closing_on_failure descriptor (fun () ->
+    if Storage_file_lock.try_lock descriptor Exclusive
+    then Taken descriptor
+    else (
+      Unix.close descriptor;
+      Held_by_another))
+;;
 
-let record_socket ~path ~socket =
-  with_file path (fun descriptor ->
-    Unix.ftruncate descriptor 0;
-    let written = Unix.write_substring descriptor socket 0 (String.length socket) in
-    if written = String.length socket
-    then Ok ()
-    else Error (Printf.sprintf "write %s: %d of %d bytes" path written (String.length socket)))
-
-(* The descriptor stays open on purpose: closing it would drop the lock. *)
 let take ~path =
   guarded path (fun () ->
-    let descriptor = open_file path in
-    match Unix.lockf descriptor Unix.F_TLOCK 0 with
-    | () -> Ok Taken
-    | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN), _, _) ->
+    lock (Unix.openfile path [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_CLOEXEC ] file_mode))
+;;
+
+let descriptor lease = lease
+let drop = Unix.close
+
+let is_held ~path =
+  guarded path (fun () ->
+    match Unix.openfile path [ Unix.O_RDWR; Unix.O_CLOEXEC ] file_mode with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+    | descriptor ->
+      (match lock descriptor with
+       | Held_by_another -> true
+       | Taken lease ->
+         drop lease;
+         false))
+;;
+
+let same_file (one : Unix.stats) (other : Unix.stats) =
+  one.st_dev = other.st_dev && one.st_ino = other.st_ino
+;;
+
+let names_file path descriptor =
+  match Unix.stat path with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> false
+  | at_path -> same_file at_path (Unix.fstat descriptor)
+;;
+
+let is_at lease ~path = guarded path (fun () -> names_file path lease)
+
+(* The lock came with the descriptor, so taking it again finds it held by the
+   same open file. A descriptor somebody else's lock is on is refused. *)
+let receive ~path given =
+  guarded path (fun () ->
+    let descriptor = Unix.dup ~cloexec:true given in
+    let ours =
+      closing_on_failure descriptor (fun () ->
+        names_file path descriptor && Storage_file_lock.try_lock descriptor Exclusive)
+    in
+    if ours
+    then Received descriptor
+    else (
       Unix.close descriptor;
-      Ok Held_by_another)
-
-let read_socket path = In_channel.with_open_bin path In_channel.input_all
-
-let recorded_socket ~path =
-  with_file path (fun (_ : Unix.file_descr) ->
-    match read_socket path with
-    | "" -> Ok None
-    | socket -> Ok (Some socket))
-
-let nobody_or_error path = function
-  | Owner_process_identity.No_owner -> Ok None
-  | Owner_process_identity.Owner_changed | Owner_process_identity.Unsupported
-  | Owner_process_identity.Unavailable | Owner_process_identity.Closed ->
-    Error (Printf.sprintf "the kernel did not say who holds %s" path)
-
-let owner ~path =
-  with_file path (fun descriptor ->
-    match Owner_process_identity.lease_holder ~lease_fd:descriptor with
-    | Error error -> nobody_or_error path error
-    | Ok pid ->
-      Ok (Some { pid; socket = read_socket path }))
-
-let ask_holder_to_end ~path =
-  with_file path (fun descriptor ->
-    match Owner_process_identity.capture ~lease_fd:descriptor with
-    | Error error -> Result.map ignore (nobody_or_error path error)
-    | Ok holder ->
-      let asked = Owner_process_identity.request_termination holder in
-      Owner_process_identity.close holder;
-      (match asked with
-       | Ok () -> Ok ()
-       | Error error -> Result.map ignore (nobody_or_error path error)))
-
-let await_free ~path =
-  with_file path (fun descriptor ->
-    Unix.lockf descriptor Unix.F_LOCK 0;
-    Ok ())
+      Not_the_lease))
+;;

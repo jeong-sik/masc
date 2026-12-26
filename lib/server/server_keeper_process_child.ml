@@ -11,13 +11,25 @@ let required ~what render = function
   | Error error -> fail "%s: %s" what (render error)
 ;;
 
-let take_lease ~base_path ~keeper_name =
+let nothing_on descriptor flags =
+  let nothing = Unix.openfile "/dev/null" (Unix.O_CLOEXEC :: flags) 0 in
+  Unix.dup2 ~cloexec:false nothing descriptor;
+  Unix.close nothing
+;;
+
+(* The server started this process with the Keeper's lease and the socket it
+   listens on as standard input and output. Both move to descriptors that
+   nothing this process starts inherits. *)
+let take_what_the_server_gave ~base_path ~keeper_name =
   let path = Server_keeper_process_paths.lease ~base_path ~keeper_name in
-  match Keeper_process_lease.take ~path with
-  | Ok Keeper_process_lease.Taken -> ()
-  | Ok Keeper_process_lease.Held_by_another ->
-    fail "another process runs this Keeper"
-  | Error detail -> fail "the Keeper's lease: %s" detail
+  match Keeper_process_lease.receive ~path Unix.stdin with
+  | Error error -> fail "the Keeper's lease: %s" (Keeper_process_lease.error_to_string error)
+  | Ok Not_the_lease -> fail "it was not started with the Keeper's lease"
+  | Ok (Received lease) ->
+    let socket = Unix.dup ~cloexec:true Unix.stdout in
+    nothing_on Unix.stdin [ Unix.O_RDONLY ];
+    Unix.dup2 ~cloexec:false Unix.stderr Unix.stdout;
+    lease, socket
 ;;
 
 (* {1 What the Keeper reports} *)
@@ -32,6 +44,7 @@ type t =
   ; keeper_name : string
   ; link : Link.t
   ; changed : unit Eio.Stream.t  (** Holds one: a burst of changes is one report. *)
+  ; mutable reported : Wire.projection option  (** What the server was told last. *)
   ; watched : (string, watched) Hashtbl.t
       (** The operations the server handed to this process that have not ended. *)
   }
@@ -92,15 +105,24 @@ let report_operation t watched =
      | Succeeded _ | Failed _ | Cancelled _ -> Hashtbl.remove t.watched operation_id)
 ;;
 
-let report_changes t =
-  let rec loop last =
-    Eio.Stream.take t.changed;
-    let now = projection t in
-    if last <> Some now then Link.say t.link (Wire.Projection now);
-    List.iter (report_operation t) (List.of_seq (Hashtbl.to_seq_values t.watched));
-    loop (Some now)
-  in
-  loop None
+let rec report_changes t =
+  Eio.Stream.take t.changed;
+  let now = projection t in
+  if t.reported <> Some now
+  then (
+    t.reported <- Some now;
+    Link.say t.link (Wire.Projection now));
+  List.iter (report_operation t) (List.of_seq (Hashtbl.to_seq_values t.watched));
+  report_changes t
+;;
+
+(* A change that was reported while this projection was read came before the
+   hello on the wire, so what stands now is looked at once more. *)
+let hello t : Wire.to_server =
+  let projection = projection t in
+  t.reported <- Some projection;
+  note_change t;
+  Hello { keeper_name = t.keeper_name; pid = Unix.getpid (); projection }
 ;;
 
 (* {1 What the server asks} *)
@@ -177,9 +199,9 @@ let install_server_tools link ~keeper_name =
            ; args
            }));
   Keeper_tool_shared_runtime.tag_dispatch_fn
-  := fun ~config:_ ~keeper_name:caller ~agent_name ~tag:_ ~name ~args ->
+  := fun ~config:_ ~keeper_name:caller ~agent_name:_ ~tag:_ ~name ~args ->
        if String.equal caller keeper_name
-       then Some (ask ~tool_name:name (Registered_tool { agent_name; name; args }))
+       then Some (ask ~tool_name:name (Registered_tool { name; args }))
        else fail "a tool call of %s reached the process of %s" caller keeper_name
 ;;
 
@@ -325,16 +347,55 @@ let observe_changes t =
   Keeper_registry.install_state_change_observer (fun ~base_path:_ -> note_change t)
 ;;
 
-(* The socket moves off descriptor 0, so nothing this process starts gets it. *)
-let take_listening_socket () =
-  let socket = Unix.dup ~cloexec:true Unix.stdin in
-  let nothing = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-  Unix.dup2 ~cloexec:false nothing Unix.stdin;
-  Unix.close nothing;
-  socket
+type ending =
+  | Asked_to_stop
+  | No_common_wire of string
+  | Keeper_ended of Keeper_registry.done_resolution
+
+(* Why the process is to end, said once. A signal handler may only set it and
+   broadcast. *)
+type end_request =
+  { reason : ending option Atomic.t
+  ; asked : Eio.Condition.t
+  }
+
+let ask_to_end request reason =
+  ignore (Atomic.compare_and_set request.reason None (Some reason) : bool);
+  Eio.Condition.broadcast request.asked
 ;;
 
-let serve ~sw ~env ~base_path ~keeper_name ~socket ~stop_asked =
+let await_end_request request =
+  Eio.Condition.loop_no_mutex request.asked (fun () -> Atomic.get request.reason)
+;;
+
+(* The lease keeps others out only while it is the file at its path, and the
+   server finds the process only by the socket at its own. Somebody who removed
+   them, the workspace with them perhaps, leaves nothing to end or save for, and
+   saving would put a removed directory back. So the process is gone at once. *)
+let end_if_removed ~lease ~base_path ~keeper_name =
+  let path = Server_keeper_process_paths.lease ~base_path ~keeper_name in
+  let socket = Server_keeper_process_paths.socket ~base_path ~keeper_name in
+  let gone detail =
+    prerr_endline (Printf.sprintf "keeper process: %s ends: %s" keeper_name detail);
+    Unix._exit 1
+  in
+  match Keeper_process_lease.is_at lease ~path with
+  | Ok true -> if not (Sys.file_exists socket) then gone (socket ^ " was removed")
+  | Ok false -> gone (path ^ " was removed or replaced")
+  | Error error ->
+    Log.Keeper.warn "keeper process: %s" (Keeper_process_lease.error_to_string error)
+;;
+
+let watch_for_removal ~clock check =
+  let rec loop () =
+    Eio.Time.sleep clock (float_of_int File_setting.(read keeper_retry_sec));
+    check ();
+    loop ()
+  in
+  loop ()
+;;
+
+let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
   let listening = Eio_unix.Net.import_socket_listening ~sw ~close_unix:true socket in
   let link = Link.create () in
   let known, tell = Eio.Promise.create () in
@@ -351,19 +412,27 @@ let serve ~sw ~env ~base_path ~keeper_name ~socket ~stop_asked =
       Eio.Stream.add deliveries (Operation { request; operation_id; source; input })
     | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
     | Board_answer { read_id; answer } -> Link.board_read link ~read_id answer
-    | Stop -> Eio.Condition.broadcast stop_asked
+    | Stop -> ask_to_end end_request Asked_to_stop
   in
-  let hello () =
-    Wire.Hello
-      { keeper_name; pid = Unix.getpid (); projection = projection (Eio.Promise.await ready) }
-  in
-  Eio.Fiber.fork_daemon ~sw (fun () -> Link.serve link ~sw ~listening ~hello ~receive);
+  let hello () = hello (Eio.Promise.await ready) in
+  let end_if_removed () = end_if_removed ~lease ~base_path ~keeper_name in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Link.serve link ~sw ~listening ~hello ~receive ~connection_ended:end_if_removed
+      ~no_common_wire:(fun detail -> ask_to_end end_request (No_common_wire detail)));
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    watch_for_removal ~clock:(Eio.Stdenv.clock env) end_if_removed);
   Eio.Promise.await standing.known;
   publish_access ~base_path ~keeper_name standing.person_runtimes;
   install_server_tools link ~keeper_name;
   let entry = start_keeper ~sw ~env ~base_path ~keeper_name in
   let t =
-    { base_path; keeper_name; link; changed = Eio.Stream.create 1; watched = Hashtbl.create 8 }
+    { base_path
+    ; keeper_name
+    ; link
+    ; changed = Eio.Stream.create 1
+    ; reported = None
+    ; watched = Hashtbl.create 8
+    }
   in
   observe_changes t;
   (* Starting reads the whole configuration once, and a Keeper that waits
@@ -382,10 +451,6 @@ let serve ~sw ~env ~base_path ~keeper_name ~socket ~stop_asked =
     ; take_deliveries
     ]
 ;;
-
-type ending =
-  | Asked_to_stop
-  | Keeper_ended of Keeper_registry.done_resolution
 
 (* The turn under way ends as it does when the server stops: cancelled, with
    what it had committed kept for the next process to resume from. *)
@@ -411,6 +476,9 @@ exception Ended
 
 let exit_code = function
   | Asked_to_stop | Keeper_ended `Stopped -> 0
+  | No_common_wire detail ->
+    Log.Keeper.info "keeper process: it ends: %s" detail;
+    0
   | Keeper_ended (`Crashed reason) ->
     Log.Keeper.error "keeper process: the Keeper crashed: %s" reason;
     1
@@ -418,25 +486,23 @@ let exit_code = function
 
 let run ~env ~base_path ~keeper_name =
   Printexc.record_backtrace true;
-  let socket = take_listening_socket () in
+  let end_request = { reason = Atomic.make None; asked = Eio.Condition.create () } in
+  Sys.set_signal Sys.sigterm
+    (Sys.Signal_handle (fun (_ : int) -> ask_to_end end_request Asked_to_stop));
   Log.init_from_env ();
   Adopted_workspace.adopt base_path;
   Crypto_rng.ensure_default ();
   Eio_guard.enable ();
   Time_compat.set_clock (Eio.Stdenv.clock env);
-  let stop_asked = Eio.Condition.create () in
-  Sys.set_signal Sys.sigterm
-    (Sys.Signal_handle (fun (_ : int) -> Eio.Condition.broadcast stop_asked));
   let ended = ref None in
   match
-    take_lease ~base_path ~keeper_name;
+    let lease, socket = take_what_the_server_gave ~base_path ~keeper_name in
     Eio.Switch.run ~name:"keeper-process" (fun sw ->
       let ending =
         Eio.Fiber.first
+          (fun () -> await_end_request end_request)
           (fun () ->
-             Eio.Condition.await_no_mutex stop_asked;
-             Asked_to_stop)
-          (fun () -> Keeper_ended (serve ~sw ~env ~base_path ~keeper_name ~socket ~stop_asked))
+             Keeper_ended (serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request))
       in
       stop_keeper ~base_path;
       ended := Some (exit_code ending);

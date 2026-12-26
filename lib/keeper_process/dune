@@ -10,18 +10,50 @@
   cstruct
   eio
   eio.unix
-  masc.owner_process_identity
+  masc.storage_locking
   unix
   yojson)
  (preprocess
   (pps ppx_deriving_yojson)))
 
-; The digest both ends compare before the first message is the digest of the
-; file that declares the messages, so it cannot name a wire the build does not
-; speak.
+; The digest both ends compare before the first message covers the files that
+; say what crosses: the messages, how they are framed, and the decoder of every
+; value the messages carry as another module's JSON.
 (rule
  (targets keeper_process_wire_digest.ml)
- (deps keeper_process_wire.ml)
+ (deps
+  keeper_process_wire.ml
+  keeper_process_channel.ml
+  ../server/server_keeper_process_board.ml
+  ../server/server_keeper_process_tools.ml
+  ../keeper_runtime/keeper_event_queue_wire.ml
+  ../keeper_runtime/keeper_event_queue_fields.ml
+  ../keeper_runtime/keeper_event_stimulus.ml
+  ../keeper_runtime/keeper_continuation_channel.ml
+  ../outside_text_identity/outside_text_identity.ml
+  ../keeper/keeper_chat_operation_payload.ml
+  ../keeper/keeper_multimodal_input.ml
+  ../keeper/keeper_model_choice.ml
+  ../keeper/keeper_lane_mentions.ml
+  ../keeper/keeper_identity.ml
+  ../keeper/surface_ref.ml
+  ../keeper_chat_operations/keeper_chat_operation.ml
+  ../keeper_registry/keeper_state_machine.ml
+  ../auth/authz_types.ml
+  ../auth/authz_id.ml
+  ../auth/authz_body.ml
+  ../auth/authz_scope_body.ml
+  ../board/board_content_json.ml
+  ../board/board_core_classify.ml
+  ../board_types/board_types.ml
+  ../patchbay_task_input/patchbay_task_input.ml
+  ../types/ids.ml
+  ../tool/tool_name.ml
+  ../tool_types/tool_result.ml
+  ../core/failure_effect.ml
+  ../tool_blob_store/tool_output.ml
+  ../../packages/agent_core/lib/llm_provider/types.ml
+  ../../packages/agent_core/lib/llm_provider/api_common.ml)
  (action
   (with-stdout-to
    %{targets}

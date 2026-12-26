@@ -89,7 +89,7 @@ let posix_spawn_detached_closed_stdin output_path =
     Eio.Switch.run (fun sw ->
       match
         Posix_spawn_detached.spawn ~sw ~argv:(shell "printf RGB") ~env:(Unix.environment ())
-          ~output ~input:None
+          ~stdin:None ~stdout:output ~stderr:output
       with
       | Error _ -> raise (Refused Spawn_refused)
       | Ok child ->

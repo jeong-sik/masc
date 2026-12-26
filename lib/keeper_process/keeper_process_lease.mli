@@ -1,41 +1,52 @@
 (** The lease of one Keeper process: a kernel lock on a file of its own.
 
-    The process that holds it is the only writer of that Keeper's files. The
-    kernel drops the lock when the process ends, however it ends, and no
-    process it started inherits it, so a lease nobody holds means that the last
-    writer has exited.
+    Whoever holds it is the only writer of that Keeper's files. The server takes
+    it before it starts the process and hands it over with the descriptor, so
+    there is no moment at which a process that was started has no lease: a server
+    that dies anywhere in between leaves the lease free or with the process.
 
-    The lock is a POSIX record lock: it ends when its process closes any
-    descriptor of the file. Only this module opens the file. *)
+    The lock belongs to the open file ({!Storage_file_lock}). It ends when the
+    last copy of the descriptor closes, which the kernel does for a process that
+    ends, however it ends. Only the process keeps a copy, and nothing it starts
+    inherits one. *)
 
-type error = string
+type error =
+  { path : string
+  ; call : string
+  ; cause : Unix.error
+  }
 
-val record_socket : path:string -> socket:string -> (unit, error) result
-(** Write where the next holder will listen. The server writes it while nobody
-    holds the lease, before it starts the process, so a held lease always names
-    the socket of its holder. *)
+val error_to_string : error -> string
+
+type t
+(** The lock, held through a descriptor of this process. *)
 
 type taken =
-  | Taken  (** Held until this process ends. *)
+  | Taken of t
   | Held_by_another
 
 val take : path:string -> (taken, error) result
-(** Take the lease for this process. *)
+(** Does not wait. *)
 
-type owner =
-  { pid : int  (** As the kernel names it. *)
-  ; socket : string
-  }
+val is_held : path:string -> (bool, error) result
+(** Whether some process holds it now. A file that is not there is held by
+    nobody. *)
 
-val owner : path:string -> (owner option, error) result
-(** The process that holds the lease now. [None] when no process holds it. *)
+val descriptor : t -> Unix.file_descr
+(** To give to the process that is started. *)
 
-val recorded_socket : path:string -> (string option, error) result
-(** The last recorded address, whoever holds the lease now. *)
+val drop : t -> unit
+(** Close this process's copy. The lease is free unless another process has
+    one. *)
 
-val ask_holder_to_end : path:string -> (unit, error) result
-(** SIGTERM to the process that holds the lease now, if one does. *)
+type received =
+  | Received of t
+  | Not_the_lease  (** Another file than the one at the path, or not locked. *)
 
-val await_free : path:string -> (unit, error) result
-(** Sleep in the kernel until no process holds the lease. Blocks the calling
-    system thread. *)
+val receive : path:string -> Unix.file_descr -> (received, error) result
+(** In the process that was started: make the descriptor it was given its lease.
+    The descriptor is copied, and stays the caller's. *)
+
+val is_at : t -> path:string -> (bool, error) result
+(** Whether the lease is still the file at the path. When it is not, the lock
+    keeps nobody out any more. *)

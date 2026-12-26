@@ -25,6 +25,26 @@ val projection : t -> Keeper_process_wire.projection option
 val pid : t -> int option
 (** The process the server speaks to. *)
 
+(** Why this Keeper has no process that works. Each is this Keeper's alone: the
+    server tries again, and the others do not notice. *)
+type fault =
+  | Not_run of string  (** The server may not run this Keeper. *)
+  | Lease_refused of Keeper_process_lease.error
+  | Not_started of string
+  | Not_reached of string  (** A process holds the lease and takes no connection. *)
+  | Not_understood of string
+  | System of
+      { call : string
+      ; argument : string
+      ; cause : Unix.error
+      }
+  | Raised of string
+
+val fault_to_string : fault -> string
+
+val fault : t -> fault option
+(** The last one, until a process is up again. *)
+
 val deliver_stimulus : t -> Keeper_event_queue.stimulus -> Keeper_process_wire.stimulus_outcome
 (** Returns when the process has the stimulus in the Keeper's durable queue, or
     refused it. A process that ends before it answers is asked again when the
@@ -46,3 +66,14 @@ val submit_operation
 val stop : t -> unit
 (** End the process as a graceful server stop ends a Keeper, and return when it
     has ended. It is not started again. *)
+
+val end_all_but
+  :  sw:Eio.Switch.t
+  -> clock:_ Eio.Time.clock
+  -> net:_ Eio.Net.t
+  -> executable:string
+  -> config:Workspace.config
+  -> keep:string list
+  -> unit
+(** End the processes that an earlier server left behind for Keepers that are
+    not among [keep], and return when they have ended. *)

@@ -29,7 +29,10 @@
 .ms-sheet-harmony { font:600 12px/1 system-ui,sans-serif; letter-spacing:-.02em }
 .ms-sheet-range { fill:transparent }
 .ms-sheet-bar.is-selected { color:var(--brass-1) }
-.ms-sheet-bar.is-selected .ms-sheet-range { fill:var(--selection-bg-inactive) }
+.ms-sheet-bar.is-selected .ms-sheet-range {
+  fill:var(--selection-bg-inactive);
+  stroke:var(--ms-selected-bar-stroke,none);
+}
 .ms-sheet-tab { font:700 15px/1 sans-serif }
 .ms-sheet-dynamic { font:italic 700 14px/1 Georgia,serif }
 .ms-sheet-number,.ms-sheet-unplaced {
@@ -51,9 +54,11 @@
 .ms-sheet-markers { color:var(--focus); pointer-events:none }
 .ms-sheet-cell { fill:var(--bg-0); stroke:var(--warn-fg); stroke-width:1.5px }
 .ms-sheet-entry-name { font:700 12px/1 ui-monospace,monospace; color:var(--warn-fg) }
-:root[data-contrast="high"] .ms-sheet-bar.is-selected .ms-sheet-range { stroke:var(--fg-1) }
+/* Keep the contrast preference on the root. The system Highlight below
+   must win even when the Dashboard also requests high contrast. */
+:root[data-contrast="high"] { --ms-selected-bar-stroke:var(--fg-1) }
 @media (prefers-contrast:more) {
-  :root:not([data-contrast]) .ms-sheet-bar.is-selected .ms-sheet-range { stroke:var(--fg-1) }
+  :root:not([data-contrast]) { --ms-selected-bar-stroke:var(--fg-1) }
 }
 @media (forced-colors:active) {
   .ms-sheet-bar.is-selected .ms-sheet-range, .ms-sheet .is-picked .ms-sheet-hit, .ms-sheet-cell {

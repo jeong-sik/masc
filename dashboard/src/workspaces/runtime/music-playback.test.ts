@@ -291,8 +291,8 @@ it('repaints the ruler when only a Dashboard picture changes without restarting 
   const previous = root.dataset.dashboardLook
   const style = document.createElement('style')
   style.textContent = `
-    .studio-host { --fg-2: black; }
-    html[data-dashboard-look="ink"] .studio-host { --fg-2: indigo; }
+    :root[data-dashboard-look="ink"] { --picture-ink: indigo; }
+    .studio-host { --fg-2: var(--picture-ink, black); }
   `
   host.classList.add('studio-host')
   document.head.append(style)

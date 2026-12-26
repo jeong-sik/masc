@@ -817,7 +817,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
                 ; _ } ->
                 true
             | _ -> false) [@warning "-4"])
-          (Cmd.flatten cmds)));
+          cmds));
   let m_chosen =
     { m_hot with knowledge = Knowledge_board_store.cycle_board_sort m_hot.knowledge }
   in

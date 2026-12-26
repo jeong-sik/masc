@@ -62,7 +62,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let find_post cmds =
     List.find_map
       (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let expect_expected_ws ws_opt =
     match ws_opt with
@@ -206,7 +206,7 @@ let test_keeper_lifecycle_controls_and_guards () =
        (function
          | Cmd.Http_get { req = Cmd.Get_keepers_roster; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_w1_202));
+       cmds_w1_202);
   Alcotest.(check bool) "202 committed records non-empty reply.error as incident" true
     (Incidents.count m_w1_202.incidents = incidents_before_202 + 1
     &&
@@ -563,7 +563,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let has_get pred cmds =
     List.exists
       (function Cmd.Http_get { req; _ } -> pred req | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   Alcotest.(check bool) "success reply triggers Get_keepers_roster" true
     (has_get

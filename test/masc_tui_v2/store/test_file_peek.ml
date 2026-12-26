@@ -106,7 +106,7 @@ let file_reads cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_workspace_file { scope; path }; _ } -> Some (scope, path)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let scope_label = function
   | Wire_infra.Ws_keeper k -> "keeper:" ^ k
@@ -359,7 +359,6 @@ let test_turn_calls_after_a_refusal () =
   Alcotest.(check bool) "a failed lookup hides this turn's evidence" false (visible failed);
   let requested ~force =
     View_fetches.fetches_for_current_view ~force failed
-    |> Cmd.flatten
     |> List.exists (function
       | Cmd.Http_get { req = Cmd.Get_keeper_tool_calls { turn_ref = Some tr; _ }; _ } ->
           String.equal tr turn_ref

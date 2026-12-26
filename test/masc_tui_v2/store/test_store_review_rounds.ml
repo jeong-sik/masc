@@ -33,8 +33,7 @@ let test_verifier_regressions () =
         ()
     | [ Cmd.Http_get _ ]
     | [
-        ( Cmd.Batch _
-        | Cmd.Http_post _
+        ( Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
@@ -326,7 +325,6 @@ let test_verifier_regressions () =
      | None -> false);
   let is_http_post = function
     | Cmd.Http_post _ -> true
-    | Cmd.Batch _
     | Cmd.Http_get _
     | Cmd.Http_put _ | Cmd.Http_delete _
     | Cmd.Http_post_stream _
@@ -342,7 +340,7 @@ let test_verifier_regressions () =
     | Cmd.Quit _ ->
         false
   in
-  let posted_fake = List.exists is_http_post (Cmd.flatten cmds_goal) in
+  let posted_fake = List.exists is_http_post cmds_goal in
   Alcotest.(check bool) "Goal fast-approve emits 0 POSTs" false posted_fake;
 
   (* P1-6: Settings keyboard actions (Space/Ctrl+S/Ctrl+E) & blocking System_gate *)
@@ -420,7 +418,7 @@ let test_verifier_regressions () =
   let has_space_post =
     List.exists
       (function Cmd.Http_post _ -> true | _ -> false)
-      (Cmd.flatten cmds_space)
+      cmds_space
   in
   Alcotest.(check bool) "Space in Settings emits ZERO network POSTs" false
     has_space_post;
@@ -428,7 +426,7 @@ let test_verifier_regressions () =
     Update.step ~now:t0 m_set1 (Msg.Key_event (char_key "d"))
   in
   let has_dry_run =
-    List.exists (is_patch_post ~want_dry_run:true) (Cmd.flatten cmds_dry)
+    List.exists (is_patch_post ~want_dry_run:true) cmds_dry
   in
   Alcotest.(check bool) "'d' in Settings triggers dry_run patch" true
     has_dry_run;
@@ -436,7 +434,7 @@ let test_verifier_regressions () =
     Update.step ~now:t0 m_set1 (Msg.Key_event (char_key ~ctrl:true "s"))
   in
   let has_save =
-    List.exists (is_patch_post ~want_dry_run:false) (Cmd.flatten cmds_save)
+    List.exists (is_patch_post ~want_dry_run:false) cmds_save
   in
   Alcotest.(check bool) "Ctrl+S in Settings triggers atomic save" true has_save;
   (* Shrink to 30x10 and regrow preserves Settings overlay (non-destructive) *)
@@ -496,7 +494,6 @@ let test_verifier_regressions () =
         | Cmd.Http_get { req; _ } ->
             String.equal (Cmd.get_request_path req)
               (Wire_config.config_schema_path (Wire_config.Target_keeper "alpha"))
-        | Cmd.Batch _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
@@ -511,7 +508,7 @@ let test_verifier_regressions () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             false)
-      (Cmd.flatten cmds_kcfg)
+      cmds_kcfg
   in
   Alcotest.(check bool) "Keeper_config fetches keeper schema even with fresh runtime schema"
     true fetched_keeper_schema;
@@ -624,7 +621,6 @@ let test_round2_store_regressions () =
     List.exists
       (function
         | Cmd.Http_get { req; _ } -> pred req
-        | Cmd.Batch _
         | Cmd.Http_post _
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
@@ -639,7 +635,7 @@ let test_round2_store_regressions () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let is_chat_for name = function
     | Cmd.Get_chat_history { keeper; _ } -> String.equal keeper name
@@ -1087,13 +1083,13 @@ let test_v25_data_pipeline_and_settings_2pane () =
   let m0 =
     Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~wall_unix:(Float.of_int (wall_slot + 300)) ()
   in
-  let pulse_cmds = Cmd.flatten (View_fetches.fetches_for_current_view ~force:true m0) in
+  let pulse_cmds = View_fetches.fetches_for_current_view ~force:true m0 in
   let has_path expected =
     List.exists
       (function
         | Cmd.Http_get { req; _ } ->
             String.equal (Cmd.get_request_path req) expected
-        | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
@@ -1500,14 +1496,14 @@ let test_v25_data_pipeline_and_settings_2pane () =
        Config_store.Pane_inspector);
   (* #143 P1-1: non-retryable 401/403/404 failure does NOT loop in View_fetches when force=false *)
   let cmds_after_401 =
-    Cmd.flatten (View_fetches.fetches_for_current_view ~force:false m6)
+    View_fetches.fetches_for_current_view ~force:false m6
   in
   let has_runtime_metrics cmds =
     List.exists
       (function
         | Cmd.Http_get { req; _ } ->
             String.equal (Cmd.get_request_path req) Wire_runtime_metrics.runtime_metrics_path
-        | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
@@ -1520,7 +1516,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "non-retryable 401 skips runtime/metrics when force=false"
     false (has_runtime_metrics cmds_after_401);
   let cmds_forced =
-    Cmd.flatten (View_fetches.fetches_for_current_view ~force:true m6)
+    View_fetches.fetches_for_current_view ~force:true m6
   in
   Alcotest.(check bool) "explicit force=true still retries runtime/metrics"
     true (has_runtime_metrics cmds_forced);

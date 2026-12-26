@@ -230,7 +230,7 @@ let lifecycle_requests cmds =
           { req = Cmd.Post_keeper_lifecycle { keeper; op; _ }; _ } ->
           Some (keeper, op)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let check_one_resume label cmds =
   match lifecycle_requests cmds with
@@ -258,7 +258,7 @@ let test_a_letter_after_the_system_closed_the_field_sends_no_request () =
   Alcotest.(check bool) "[W] would work here" true
     (Pane_focus.is_keeper_lifecycle_surface closed);
   let after_w, cmds = press closed (char_key ~shift:true "W") in
-  Alcotest.(check int) "[W] sent nothing" 0 (List.length (Cmd.flatten cmds));
+  Alcotest.(check int) "[W] sent nothing" 0 (List.length cmds);
   Alcotest.(check bool) "the hold is kept for the next key" true
     (G.is_holding ~now:t0 after_w.typing_guard)
 
@@ -266,7 +266,7 @@ let test_esc_ends_the_hold_and_the_next_letter_is_a_hotkey () =
   let closed = closed_by_the_system (typing_in_the_filter (keepers_screen ())) in
   let after_esc, cmds_esc = press closed escape in
   Alcotest.(check int) "Esc sent nothing" 0
-    (List.length (Cmd.flatten cmds_esc));
+    (List.length cmds_esc);
   Alcotest.(check bool) "the hold is gone" true
     (G.equal G.released after_esc.typing_guard);
   let _, cmds = press after_esc (char_key ~shift:true "W") in

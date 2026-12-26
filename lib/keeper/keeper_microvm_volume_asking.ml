@@ -359,18 +359,23 @@ let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~create
   (* A failure can describe an earlier copy. The operator may already have
      answered its notice while the copy marker could not be cleared. Only
      the latest question in this family can take effect. *)
+  let reported_by_failure ask_id =
+    match failure with
+    | Some (Copy_failed { request; _ }) -> String.equal request ask_id
+    | Some (Notice _) | None -> false
+  in
   let superseded =
-    match last, failure with
-    | Some { ask_id; _ }, Some (Copy_failed { request; _ }) when String.equal request ask_id ->
+    match last with
+    | Some { ask_id; _ } when reported_by_failure ask_id ->
       "" (* [write_ask] already identifies this answer. *)
-    | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ }, _ ->
+    | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ } ->
       (match Other.chosen ~offered answers with
        | Other.Chosen _ | Other.Not_offered_now ->
          Printf.sprintf
            "\n\n앞 질문의 선택은 반영되지 않았습니다. 이 질문에서 다시 골라 주세요.\n앞 질문 번호 %s"
            ask_id
        | Other.Nothing_chosen -> "")
-    | (Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ } | None), _ -> ""
+    | Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ } | None -> ""
   in
   let copying =
     if List.mem Other.Copy_it offered

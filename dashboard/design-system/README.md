@@ -40,7 +40,7 @@
   4. `src/styles/shell.css` (6-trunk collapsible rail, topbar, fast-path strip, mobile nav, command palette, toasts, 44px mobile contract)
   5. `src/styles/charts.css`
   6. `src/styles/chat.css`
-  7. `src/styles/surfaces.css` (Overview, Gate, Logs, Settings, SplitHandle, StructuredPayloadView, KeeperGroupBar, ToolHierarchyView)
+  7. `src/styles/surfaces.css` (Overview, Gate, Logs, Settings, SplitHandle, StructuredPayloadView, KeeperGroupSettings, ToolHierarchyView)
   8. `src/styles/user-prefs.css` (OKLCH theme presets, accents, density/typography scale, preference panel layout)
 
 ---

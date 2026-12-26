@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
@@ -9,7 +9,7 @@ import {
 } from '../../test-support/keepers-graphql'
 import { timelineSources } from './connector-timeline-model'
 import { loadKeeperIdentityConnections } from './keeper-identity-connections'
-import { loadKeeperRosterSource, readKeeperRosterSources } from './keeper-roster-read'
+import { acceptSavedKeeperGroup, loadKeeperRosterSource, readKeeperRosterSources } from './keeper-roster-read'
 
 function page(offset: number, names: string[], patch: Record<string, unknown> = {}) {
   return {
@@ -129,6 +129,29 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     await loadKeeperRosterSource('listing', 'manual')
     expect(requests).toHaveLength(1)
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', data: { total: 5, truncated: true } })
+  })
+
+  it('retains a group write across a failed refresh, then follows the next successful listing', async () => {
+    let outage = false
+    serve(() => outage ? new Response(null, { status: 503 }) : gqlPage(0, ['ada'], {
+      total: 1, next_offset: undefined, truncated: false,
+      keepers: [{ name: 'ada', group: 'art', ownership: { kind: 'operator' } }],
+    }))
+    await loadKeeperRosterSource('listing', 'manual')
+    const { roster } = readKeeperRosterSources()
+    if (roster.kind !== 'value') throw Error('Missing first roster')
+    const epoch = currentSessionEpoch()
+    const saved = { kind: 'updated', keeperName: 'ada', groupId: 'ops' } as const
+    acceptSavedKeeperGroup(epoch, roster.data, saved)
+    outage = true
+    await loadKeeperRosterSource('listing', 'manual')
+    expect(readKeeperRosterSources().roster).toMatchObject({
+      kind: 'value', stale: true, refreshError: { status: 503 }, data: { rows: [{ name: 'ada', group: 'ops' }] },
+    })
+    outage = false
+    await loadKeeperRosterSource('listing', 'manual')
+    acceptSavedKeeperGroup(epoch, { ...roster.data, observerInstance: 'another-workspace' }, saved)
+    expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', data: { rows: [{ name: 'ada', group: 'art' }] } })
   })
 
   it('keeps a confirmed roster after a transient failure only for an identical census', async () => {

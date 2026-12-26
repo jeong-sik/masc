@@ -29,12 +29,12 @@ const CHIPS: readonly string[] = [
 
 /** Chip classes that still draw their own shape. */
 const PENDING: ReadonlySet<string> = new Set([
-  'att-chip', 'chat-preview-tag', 'conn-oauth-keeper-chip', 'hst-badge', 'kgb-chip', 'kst-badge',
+  'att-chip', 'chat-preview-tag', 'conn-oauth-keeper-chip', 'hst-badge', 'kst-badge',
   'kst-exit-pill', 'kst-status-pill', 'masc-badge', 'qo-meta-chip', 'qo-pill', 'qo-wchip',
   'rp-chip', 'rt-cap-chip', 'sbx-pill', 'wk-badge',
   'wk-chip', 'wk-status-pill',
 ])
-const PENDING_COUNT = 18
+const PENDING_COUNT = 17
 
 /**
  * The only values a chip may give its shape. A chip has no border to color, and the `font`

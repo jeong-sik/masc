@@ -10,32 +10,6 @@
   display: none;
 }
 
-.kp-roster-title-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  flex: none;
-}
-
-.kp-roster-collapse-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--sp-1);
-  min-height: var(--ctrl-h-sm);
-  min-width: var(--ctrl-h-sm);
-  color: var(--fg-3);
-}
-
-.kp-roster-collapse-btn:hover {
-  color: var(--fg-1);
-}
-
-.kp-roster-collapse-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 0;
-}
-
 .kp-roster-expand-btn {
   display: inline-flex;
   align-items: center;

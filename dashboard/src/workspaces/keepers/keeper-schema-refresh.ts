@@ -11,33 +11,41 @@ export function KeeperSchemaRefresh({ hasEdits, reading, onRefresh }: {
   readonly onRefresh: () => Promise<void>
 }) {
   const [confirming, setConfirming] = useState(false)
-  const heading = useId()
-  const description = useId()
-  const cancel = useRef<HTMLButtonElement>(null)
   const close = () => setConfirming(false)
   // The editor is locked during a read. Restarting that same read cannot
   // discard any new edits. A failed read leaves the draft for another try.
   const ask = hasEdits && !reading
-  const discard = (event: MouseEvent<HTMLButtonElement>) => {
-    if (event.detail > 1) return
-    close()
-    void onRefresh()
-  }
   return html`
     <${RefreshButton} targetLabel="설정" reading=${reading} onRefresh=${onRefresh}
       openConfirmation=${ask ? () => setConfirming(true) : undefined} />
-    ${ask && confirming && createPortal(html`
-      <${DialogOverlay} labelledBy=${heading} describedBy=${description} initialFocusRef=${cancel}
-        onClose=${close} overlayClass="kp-modal-backdrop" panelClass="kp-modal kp-config-reload">
-        <h2 id=${heading}>설정을 새로고침할까요?</h2>
-        <p id=${description}>저장하지 않은 변경이 사라집니다.</p>
-        <div className="kp-lifecycle-bar">
-          <button type="button" className="kp-btn-danger"
-            onKeyDown=${preventRepeatedEnter} onClick=${discard}>버리고 새로고침</button>
-          <button type="button" className="btn-primary" ref=${cancel}
-            onKeyDown=${preventRepeatedEnter} onClick=${close}>계속 편집</button>
-        </div>
-      <//>
-    `, document.body)}
+    ${ask && confirming && html`<${DiscardKeeperEdits} action="reload" onCancel=${close}
+      onDiscard=${() => { close(); void onRefresh() }} />`}
   `
+}
+
+export function DiscardKeeperEdits({ action, onCancel, onDiscard }: {
+  readonly action: 'close' | 'reload'
+  readonly onCancel: () => void
+  readonly onDiscard: () => void
+}) {
+  const heading = useId()
+  const description = useId()
+  const cancel = useRef<HTMLButtonElement>(null)
+  const discard = (event: MouseEvent<HTMLButtonElement>) => {
+    if (event.detail > 1) return
+    onDiscard()
+  }
+  return createPortal(html`
+    <${DialogOverlay} labelledBy=${heading} describedBy=${description} initialFocusRef=${cancel}
+      onClose=${onCancel} overlayClass="kp-modal-backdrop" panelClass="kp-modal kp-config-reload">
+      <h2 id=${heading}>${action === 'close' ? '그룹 설정을 닫을까요?' : '설정을 새로고침할까요?'}</h2>
+      <p id=${description}>저장하지 않은 변경이 사라집니다.</p>
+      <div className="kp-lifecycle-bar">
+        <button type="button" className="kp-btn-danger"
+          onKeyDown=${preventRepeatedEnter} onClick=${discard}>${action === 'close' ? '버리고 닫기' : '버리고 새로고침'}</button>
+        <button type="button" className="btn-primary" ref=${cancel}
+          onKeyDown=${preventRepeatedEnter} onClick=${onCancel}>계속 편집</button>
+      </div>
+    <//>
+  `, document.body)
 }

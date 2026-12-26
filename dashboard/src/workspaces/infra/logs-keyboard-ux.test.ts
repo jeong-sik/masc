@@ -237,7 +237,7 @@ describe('Logs & KeeperRoster VirtualList keyboard UX', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', bubbles: true, cancelable: true }))
     })
     expect(onSelectKeeper).toHaveBeenLastCalledWith('keeper-39')
-    expect(vlist.scrollTop).toBe(40 * 60 - 460)
+    expect(vlist.scrollTop).toBe(vlist.scrollHeight - vlist.clientHeight)
     expect(document.activeElement?.getAttribute('data-keeper')).toBe('keeper-39')
     rerenderWithSelection()
 

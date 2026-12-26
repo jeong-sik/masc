@@ -158,19 +158,19 @@ const TONED_BUTTON_SHAPE: Shape = [
 const PENDING_CARDS: ReadonlySet<string> = new Set([
   'ap-card', 'ap-inc-card', 'ap-qpeek-card', 'att-card', 'att-video-card', 'att-youtube-card',
   'conn-oauth-card', 'ctool-card', 'dpv-card', 'hem-state-card', 'hst-card',
-  'kgb-chip-card', 'kn-conflict-card', 'kn-draft-conflict-card', 'kp-card', 'kp-config-card',
+  'kn-conflict-card', 'kn-draft-conflict-card', 'kp-card', 'kp-config-card',
   'kp-schedule-card', 'kpt-card', 'kpt-diff-card', 'ln-spot-card', 'masc-card', 'masc-embed-card',
   'media-hotspot-card', 'mg-diff-card', 'pb-keeper-card', 'pb-sig-card', 'pb-stage-card',
   'pb-strip-card', 'pb-walk-card', 'pb-wiz-card', 'pulse-card', 'qo-card', 'rich-code-card',
   'set-change-card', 'up-preview-card',
   'wk-ask-choice-card', 'wka-card',
 ])
-const PENDING_CARDS_COUNT = 37
+const PENDING_CARDS_COUNT = 36
 
 /** Input-field classes (and their wrappers) that still draw their own shape. */
 const PENDING_FIELDS: ReadonlySet<string> = new Set([
   'ap-cmdk-input', 'ap-field', 'ap-oauth-shot-input', 'cc-select', 'ci-field', 'conn-field',
-  'ct-call-input', 'ct-input', 'kgb-assign-input', 'kgb-settings-field', 'kn-draft-block-input',
+  'ct-call-input', 'ct-input', 'kgb-settings-field', 'kn-draft-block-input',
   'kn-editor-file-input', 'kn-field', 'kn-hearth-select', 'kn-import-panel-input', 'kn-input',
   'kn-search-input', 'kn-select', 'kn-textarea', 'kp-hidden-input', 'kp-input',
   'kp-ma-conv-select', 'kp-ma-runtime-select', 'kpt-compare-select', 'mg-search-input',
@@ -180,7 +180,7 @@ const PENDING_FIELDS: ReadonlySet<string> = new Set([
   'storage-field', 'u-select', 'wk-field', 'wk-flex-input', 'wk-input', 'wk-select',
   'wk-textarea',
 ])
-const PENDING_FIELDS_COUNT = 47
+const PENDING_FIELDS_COUNT = 46
 
 const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 

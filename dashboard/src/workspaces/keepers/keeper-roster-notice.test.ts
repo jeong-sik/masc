@@ -185,9 +185,9 @@ describe('Keeper roster recovery in the visible pane', () => {
     expect(view.getByTestId('keeper-meta-menu').title).toContain('다음 일을 기다립니다')
   })
 
-  it.each(['studio', 'other', undefined])('keeps an unavailable turn separate from idle on %s', async name => {
+  it.each(['studio', 'workshop', undefined])('keeps an unavailable turn separate from idle on %s', async name => {
     let turns = 0
-    const names = ['studio', 'other']
+    const names = ['studio', 'workshop']
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       const url = String(path)
       if (isKeepersRosterGqlUrl(url, init)) return Response.json(makeKeepersRosterGqlEnvelope({
@@ -205,10 +205,10 @@ describe('Keeper roster recovery in the visible pane', () => {
     const view = workspace(name)
     await advance(0)
     const retry = view.queryByRole('button', { name: '턴 상태 다시 불러오기' })
-    expect(Boolean(retry)).toBe(name !== 'other')
+    expect(Boolean(retry)).toBe(name !== 'workshop')
     const status = view.getByTestId('keeper-meta-menu')
     expect(status.textContent).toContain('예약 2')
-    if (name !== 'other') {
+    if (name !== 'workshop') {
       expect(status.title).toContain('읽지 못했습니다')
       fireEvent.click(retry!)
       await advance(0)

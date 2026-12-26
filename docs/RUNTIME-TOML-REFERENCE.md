@@ -190,9 +190,9 @@ the tool results it saved in its own folder. Keepers get MASC's skill catalog th
 `keeper_skill` at every posture. `driver` is required; `account-home` is refused. Use
 `strip-env` when a host API-key variable must be removed so the client uses its
 subscription login (for example, `strip-env = ["MISTRAL_API_KEY"]` on `vibe-acp`
-so it uses the host OS keyring). `credentials` belong to an `antigravity`
-account only, as a `file` that names the absolute path of its OAuth file. The
-other clients use their own login on this computer, so a table there is refused.
+so it uses the host OS keyring). Only `antigravity` uses a `credentials` file.
+Kimi and Vibe ignore an absolute file path and use the client's login.
+Muse and Grok refuse any `credentials` declaration. See §2 before updating.
 
 `muse_code` differs from the other drivers in four ways (muse 1.4.25):
 
@@ -540,7 +540,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
 | Key | Meaning |
 | --- | --- |
 | `type = "env"`, `key = <NAME>` | read the environment variable `NAME` of the server |
-| `type = "file"`, `path = <path>` | read a raw key from a file; absolute, or starting with `~/` |
+| `type = "file"`, `path = <path>` | an absolute path to the account's key or OAuth file. A leading `~/` expands to the server user's home. |
 | `type = "inline"`, `value = <key>` | the key itself; avoid for real secrets |
 
 Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
@@ -559,16 +559,23 @@ Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
   credential makes it run on that API key instead; `env` and `inline` are refused.
 - **`codex-app-server`** must not declare one: the client keeps its own login.
 - **`acp`** clients keep their own login. Antigravity can use an absolute `file`
-  path to its OAuth credentials. Kimi and Vibe accept an existing absolute `file`
-  setting for compatibility and ignore it with a warning. Other ACP clients
-  refuse declared credentials. All ACP clients refuse `env` and `inline`.
+  path to its OAuth credentials. Kimi and Vibe ignore an absolute `file` setting.
+  The startup log and `masc doctor` name the unused setting. Muse and Grok
+  refuse declared credentials. All ACP clients refuse relative paths, `env`
+  and `inline`.
+
+Before updating, check each `[providers.<name>]` with `protocol = "acp"` and
+`driver = "kimi_code"` or `"mistral_vibe"`. If it declares `credentials`, check
+which login the client uses under the server's user and `strip-env` settings.
+Remove the declaration if that is the intended account. If the account must
+come from a file, choose a client that reads that file before using the order.
 
 How each is read:
 
 - `env`: while the variable is empty, the server goes past the account to the next
   one. `OLLAMA_CLOUD_API_KEY` is read from `OLLAMA_API_KEY` when it is empty.
-- `file`: a regular file owned by the server's user, with no group/other permission
-  bits, that holds a raw key on one line and no JSON document.
+- A `file` for an API key must be a regular file owned by the server's user,
+  with no group/other permission bits. It holds a raw key on one line.
 
 A key file that cannot be read costs only its account, as an empty variable does. So
 does a Codex home whose `config.toml` MASC cannot use. The server sends the account no
@@ -1112,12 +1119,12 @@ finds no file writes the one MASC ships with and starts on that.
 | `steps` of a job that is on that no account that is on answers | nobody to call |
 | a Fusion seat that names no order of the file | each run of that preset would fail there |
 | an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
-| a call to an account whose `credentials` name a file that is missing, relative, open to others, or no raw key | nothing could call the account (§2) |
+| a call to an account whose API key file is missing, relative, open to others, or holds no raw key | nothing could call the account (§2) |
 | a call to a catalogued account with a `kind` | the catalog row owns that fact |
 | a call to an `ollama-http`, `gemini-http` or `vertex-gemini` account with a `kind` | the protocol already fixes the dialect |
 | a call to a `messages-http` account with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
 | a call to a `codex-app-server` or `vertex-gemini` account, or to a Muse or Grok `acp` account, with `credentials` | the client or Google's default credentials own the login (§2) |
-| a call to a `claude-code` or Antigravity account with `env`/`inline` credentials | the client keeps its own login, or takes a file (§2) |
+| a call to a `claude-code` or `acp` account with `env`/`inline` credentials, or to an `acp` account with a relative file path | the client keeps its own login or requires an absolute file path (§2) |
 
 What the file had before the change does not stop it. Such a step can be in a file that
 was edited by hand, or come to that under the catalog of a newer build. A server that

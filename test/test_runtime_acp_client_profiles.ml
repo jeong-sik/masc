@@ -896,21 +896,21 @@ max-context = 1007997
    booked under one: the account beside it is on the same login. *)
 let test_only_antigravity_takes_a_credential_file () =
   let file = "/nowhere/login" in
-  let login_file driver =
+  let login driver credentials =
     let source =
       Printf.sprintf
         {|[providers.p]
 protocol = "acp"
 driver = %S
 command = "cli"
-credentials = { type = "file", path = %S }
+credentials = { %s }
 [runtime]
 default = "main"
 [runtime.orders.main]
 steps = [{ service = %S, model = "m" }]
 [runtime.services.%s.models.m]
 max-context = 1000
-|} driver file driver driver
+|} driver credentials driver driver
     in
     match Runtime_toml.parse_string source with
     | Error errs ->
@@ -919,16 +919,30 @@ max-context = 1000
            (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
     | Ok cfg ->
       (match Runtime_instance.partition_bindings cfg cfg.bindings with
-       | [ { execution = Runtime_execution.Acp exec; _ } ], [] -> Some exec.oauth_source
+       | [ ({ execution = Runtime_execution.Acp exec; _ } as runtime) ], [] ->
+         if Option.is_none exec.oauth_source then
+           check bool (driver ^ " charges the client's quota") true
+             (Runtime_quota_window.scope_equal
+                (Runtime_instance.quota_scope_of_runtime runtime)
+                (Runtime_quota_window.scope_of_acp_client
+                   ~driver:exec.driver ~strip_env:exec.strip_env));
+         Some exec.oauth_source
        | [], [ _ ] -> None
        | _, _ -> failf "%s: expected one account" driver)
   in
+  let from_file path = Printf.sprintf {|type = "file", path = %S|} path in
   List.iter
     (fun (driver, expected) ->
-       check (option (option string)) driver expected (login_file driver))
+       let check_login label expected credentials =
+         check (option (option string)) (driver ^ " " ^ label) expected (login driver credentials)
+       in
+       check_login "absolute file" expected (from_file file);
+       check_login "relative file" None (from_file "relative/login");
+       check_login "environment" None {|type = "env", key = "UNUSED_ACP_KEY"|};
+       check_login "inline" None {|type = "inline", value = "unused"|})
     [ "antigravity", Some (Some file)
-    ; "kimi_code", None
-    ; "mistral_vibe", None
+    ; "kimi_code", Some None
+    ; "mistral_vibe", Some None
     ; "muse_code", None
     ; "grok_build", None
     ]

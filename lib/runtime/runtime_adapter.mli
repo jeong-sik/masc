@@ -203,7 +203,7 @@ val materialize_provider_binding
     concrete provider config. *)
 
 val ignored_acp_file_credential : Runtime_schema.provider -> bool
-(** Whether an older ACP declaration is accepted using the client's login. *)
+(** Whether this ACP client uses its own login despite a declared credential file. *)
 
 val materialize_execution
   :  construction:construction

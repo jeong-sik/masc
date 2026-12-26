@@ -705,7 +705,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     ${resting && keeper.runtime_path_rest && html`
                       <div className="kp-diag-row">
                         <strong>${say('쉬는 모델', 'Resting model')}</strong>: ${keeper.runtime_path_rest.runtime_id != null ? callWords(names, keeper.runtime_path_rest.runtime_id) : goesBy}
-                        ${keeper.runtime_path_rest.release_at ? ` · 해제 ${keeper.runtime_path_rest.release_at}` : ''}
+                        ${keeper.runtime_path_rest.release_at ? ` · 해제 ${formatDueAt(keeper.runtime_path_rest.release_at)}` : ''}
                         ${keeper.runtime_path_rest.release_basis ? ` (${keeper.runtime_path_rest.release_basis})` : ''}
                       </div>
                     `}

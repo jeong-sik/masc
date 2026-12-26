@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<a3b27b6d366d7a585c456ba774bad1cf>>
- * @relayHash fd203dab8b892b074c2fb3d13eab88b1
+ * @generated SignedSource<<b54d93d99ee6ebec264fb1883fb1dfa7>>
+ * @relayHash 4aa71d993d55052fd9af15a44e712bed
  * @lightSyntaxTransform
  */
 
@@ -8,13 +8,21 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d875008293d8118d87ed099e5c0dc259180e733841110049dda3b2f6dc4deba3
+// @relayRequestID 2fc391887a46cca95dc49d0b2886768288f89bbf06fd214873c1bad7a82c4411
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PulseDataBoardPostsQuery$variables = Record<PropertyKey, never>;
 export type PulseDataBoardPostsQuery$data = {
   readonly boardPosts: {
     readonly posts: ReadonlyArray<{
+      readonly audience: {
+        readonly __typename: "BoardAudienceTargets";
+        readonly targets: ReadonlyArray<string>;
+      } | {
+        // This will never be '%other', but we need some
+        // value in case none of the concrete values match.
+        readonly __typename: "%other";
+      } | null | undefined;
       readonly author: string;
       readonly body: string;
       readonly createdAtIso: string;
@@ -87,18 +95,50 @@ v5 = {
 v6 = {
   "alias": null,
   "args": null,
-  "kind": "ScalarField",
-  "name": "createdAtIso",
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "audience",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "__typename",
+      "storageKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "targets",
+          "storageKey": null
+        }
+      ],
+      "type": "BoardAudienceTargets",
+      "abstractKey": null
+    }
+  ],
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "replyCount",
+  "name": "createdAtIso",
   "storageKey": null
 },
 v8 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "replyCount",
+  "storageKey": null
+},
+v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
@@ -135,7 +175,8 @@ return {
               (v5/*:: as any*/),
               (v6/*:: as any*/),
               (v7/*:: as any*/),
-              (v8/*:: as any*/)
+              (v8/*:: as any*/),
+              (v9/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -176,6 +217,7 @@ return {
               (v6/*:: as any*/),
               (v7/*:: as any*/),
               (v8/*:: as any*/),
+              (v9/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -192,16 +234,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "fd203dab8b892b074c2fb3d13eab88b1",
-    "id": "d875008293d8118d87ed099e5c0dc259180e733841110049dda3b2f6dc4deba3",
+    "cacheID": "4aa71d993d55052fd9af15a44e712bed",
+    "id": "2fc391887a46cca95dc49d0b2886768288f89bbf06fd214873c1bad7a82c4411",
     "metadata": {},
     "name": "PulseDataBoardPostsQuery",
     "operationKind": "query",
-    "text": "query PulseDataBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 24, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      hearth\n      createdAtIso\n      replyCount\n      metaJson\n      id\n    }\n  }\n}\n"
+    "text": "query PulseDataBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 24, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      hearth\n      audience {\n        __typename\n        ... on BoardAudienceTargets {\n          targets\n        }\n      }\n      createdAtIso\n      replyCount\n      metaJson\n      id\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "592dd036bdf3b7b7059afc6c3e3d9733";
+(node as any).hash = "fa8620db90573fddee586163c9b1fc62";
 
 export default node;

@@ -33,9 +33,8 @@ import type {
   PulseShellSnapshot,
 } from './types'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
+import { formatDueAt } from '../keepers/keeper-status-sentence'
 import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
-
-const HANDOFF_MENTION_RE = /@([a-zA-Z0-9_-]{2,48})/g
 
 export interface CompactNumber {
   readonly short: string
@@ -193,19 +192,23 @@ export function buildPulseKpis(params: {
     } else {
       const doneFmt = done !== null ? formatCompactCount(done) : null
       const awaitFmt = awaiting !== null ? formatCompactCount(awaiting) : null
-      const rejected = shell.data.scorecard.verifications_rejected_24h ?? 0
+      const rejected = shell.data.scorecard.verifications_rejected_24h
       const secParts: string[] = []
       secParts.push(awaitFmt !== null ? `검증 대기 ${awaitFmt.short}` : '검증 대기 미확인')
-      if (rejected > 0) secParts.push(`반려 ${rejected}`)
+      if (rejected === null) secParts.push('반려 미확인')
+      else if (rejected > 0) secParts.push(`반려 ${rejected}`)
+      const rejectedNote = rejected !== null && rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''
       tasksKpi = {
         id: 'tasks_24h',
         label: HERO_LABELS.tasks,
         value: doneFmt !== null ? observedValue(doneFmt.short) : observedUnreported(),
         exactTooltip: doneFmt !== null
-          ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''}`
-          : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejected > 0 ? ` · 24h 반려 ${rejected}건` : ''}` : null),
+          ? `24h 완료 ${doneFmt.exact}건${awaitFmt ? ` · 검증 대기 ${awaitFmt.exact}건` : ''}${rejectedNote}`
+          : (awaitFmt !== null ? `검증 대기 ${awaitFmt.exact}건${rejectedNote}` : null),
         secondary: secParts.join(' · '),
-        tone: rejected > 0 ? 'bad' : awaiting !== null && awaiting > 0 ? 'warn' : done !== null && done > 0 ? 'ok' : 'default',
+        tone: rejected !== null && rejected > 0 ? 'bad'
+          : awaiting !== null && awaiting > 0 ? 'warn'
+            : rejected !== null && done !== null && done > 0 ? 'ok' : 'default',
         route: ROUTE.workTasks,
       }
     }
@@ -416,7 +419,7 @@ export function buildAttentionQueue(params: {
       })
     } else if (isKeeperPathResting(k)) {
       const rest = k.runtime_path_rest!
-      const detail = `모델 휴식 (${rest.runtime_id ?? k.runtime_id ?? '미확인'})${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
+      const detail = `모델 휴식 (${rest.runtime_id ?? k.runtime_id ?? '미확인'})${rest.release_at ? ` · 해제 ${formatDueAt(rest.release_at)}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
       items.push({
         id: `keeper-rest:${k.name}`,
         kind: 'keeper_failure',
@@ -640,27 +643,9 @@ export function buildTeamHandoffPulse(
   const knownSet = new Set(knownKeepers.map(k => k.name))
   const results: PulseHandoffItem[] = []
 
-  const scanMentions = (text: string, author: string, out: Set<string>): void => {
-    if (text.indexOf('@') === -1) return
-    HANDOFF_MENTION_RE.lastIndex = 0
-    let match: RegExpExecArray | null
-    while ((match = HANDOFF_MENTION_RE.exec(text)) !== null) {
-      const candidate = match[1]
-      if (candidate && candidate !== author && (knownSet.size === 0 || knownSet.has(candidate))) {
-        out.add(candidate)
-      }
-    }
-  }
-
   for (const post of posts) {
     if (results.length >= limit) break
-    const extractedMentions = new Set<string>()
-    for (const m of post.mentions) {
-      if (m && m !== post.author) extractedMentions.add(m)
-    }
-    scanMentions(post.title, post.author, extractedMentions)
-    scanMentions(post.body, post.author, extractedMentions)
-    const targets = [...extractedMentions]
+    const targets = post.mentions.filter((name) => name !== post.author)
     const isSuccession = post.succession_parent_id !== null
     const kind: PulseHandoffItem['kind'] = isSuccession
       ? 'succession'

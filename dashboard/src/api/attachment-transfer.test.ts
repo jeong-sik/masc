@@ -4,7 +4,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../core/a
 import { makeSignedInSession } from '../test-support/auth-session'
 import {
   downloadAttachment, downloadDocumentRenditionPdf, fetchAttachmentBlob,
-  fetchDocumentPageBlob, uploadAttachment,
+  fetchDocumentPageBlob, fetchDocumentText, uploadAttachment,
 } from './attachments'
 
 const id = 'att_' + 'a'.repeat(64)
@@ -52,6 +52,48 @@ describe('Attachment session ownership', () => {
       expect(create).not.toHaveBeenCalled()
     },
   )
+
+  it.each(['success', 'body failure', 'document error'] as const)(
+    'discards text from a previous session on %s', async outcome => {
+      const response = new Response(null, { status: outcome === 'document error' ? 422 : 200 })
+      if (outcome === 'document error') {
+        vi.spyOn(response, 'json').mockImplementation(async () => {
+          bumpSessionEpoch()
+          return { error: { code: 'encrypted_document' } }
+        })
+      } else {
+        vi.spyOn(response, 'text').mockImplementation(async () => {
+          bumpSessionEpoch()
+          if (outcome === 'body failure') throw new TypeError('connection closed')
+          return 'earlier session'
+        })
+      }
+      const fetchImpl = vi.fn<typeof fetch>(async () => response)
+      expect(await fetchDocumentText(file, { fetchImpl })).toMatchObject({
+        ok: false, error: { kind: 'epoch_stale', retryable: false },
+      })
+      const request = fetchImpl.mock.calls[0]![1]!
+      expect(request.signal?.aborted).toBe(true)
+      expect(new Headers(request.headers).get('Accept')).toBe('text/markdown, text/plain')
+    },
+  )
+
+  it('discards buffered text on caller cancellation and releases the next read', async () => {
+    const controller = new AbortController()
+    const response = new Response()
+    vi.spyOn(response, 'text').mockImplementation(async () => {
+      controller.abort()
+      return 'cancelled'
+    })
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(response).mockResolvedValueOnce(new Response('current'))
+    expect(await fetchDocumentText(file, { signal: controller.signal, fetchImpl })).toMatchObject({
+      ok: false, error: { kind: 'aborted', retryable: false },
+    })
+    expect(await fetchDocumentText(file, { fetchImpl })).toEqual({ ok: true, value: 'current' })
+    const finished = fetchImpl.mock.calls[1]![1]!.signal!
+    bumpSessionEpoch()
+    expect(finished.aborted).toBe(false)
+  })
 
   it('cancels a caller separately from a failed stream and releases the subscription', async () => {
     const controller = new AbortController()

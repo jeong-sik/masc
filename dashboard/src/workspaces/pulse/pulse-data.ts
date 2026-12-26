@@ -728,6 +728,12 @@ const pulseDataBoardPostsQuery = graphql`
         body
         author
         hearth
+        audience {
+          __typename
+          ... on BoardAudienceTargets {
+            targets
+          }
+        }
         createdAtIso
         replyCount
         metaJson
@@ -766,7 +772,7 @@ export function mapRelayPulseBoardPosts(
       hearth: asNonEmptyString(p.hearth),
       created_at: asNonEmptyString(p.createdAtIso),
       reply_count: asFiniteNumber(p.replyCount) ?? 0,
-      mentions: [],
+      mentions: p.audience?.__typename === 'BoardAudienceTargets' ? p.audience.targets : [],
       succession_parent_id: parseBoardMetaSuccessionParent(p.metaJson),
     })
   }

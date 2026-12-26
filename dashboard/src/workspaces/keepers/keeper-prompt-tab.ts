@@ -43,6 +43,7 @@ import { turnContextWindow } from '../../lib/turn-context-window'
 import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import type { KeeperOwnership } from './types'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import { contextSeverityTone } from '../../api/keeper-diagnostics'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
 import {
   PROMPT_BLOCK_IDS,
@@ -464,7 +465,7 @@ function TurnContextStrip({
         : []
   const memoryBytes = memoryBlocks.reduce((sum, b) => sum + b.bytes, 0)
   const fillPct = ctx?.percent ?? null
-  const fillLevel = fillPct !== null && fillPct >= 90 ? 'high' : fillPct !== null && fillPct >= 75 ? 'warn' : 'normal'
+  const fillTone = contextSeverityTone(fillPct !== null ? Math.round(fillPct) : null)
 
   return html`
     <div className="kpt-ctx-strip" data-testid="keeper-prompt-context-strip">
@@ -476,7 +477,7 @@ function TurnContextStrip({
           </div>
           ${fillPct !== null && html`
             <div className="kpt-meter" role="progressbar" aria-label="컨텍스트 윈도우 사용률" aria-valuenow=${Math.round(fillPct)} aria-valuemin="0" aria-valuemax="100">
-              <div className="kpt-meter-fill" data-level=${fillLevel} style=${{ width: `${Math.min(100, Math.max(0, fillPct))}%` }} />
+              <div className="kpt-meter-fill" data-level=${fillTone} style=${{ width: `${Math.min(100, Math.max(0, fillPct))}%` }} />
             </div>
           `}
           <div className="kpt-ctx-sub">

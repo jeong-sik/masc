@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   decodeAttachmentRef,
   dedupeAttachments,
+  toAttachmentWirePayload,
   uploadAttachment,
   type AttachmentRef,
 } from '../../api/attachments'
@@ -27,8 +28,10 @@ import {
   YoutubeEmbedCard,
   ATTACHMENT_INPUT_ACCEPT,
   documentFormatBadge,
+  formatAttachmentBytes,
   readyAttachmentsOf,
   resolveAttachmentMimeType,
+  uploadedItem,
   validateAttachmentFile,
   type ComposerAttachmentItem,
 } from './index'
@@ -249,6 +252,30 @@ describe('attachment validation & boundary decoders', () => {
 })
 
 describe('<AttachmentComposer>', () => {
+  it.each([undefined, 0, 4096])('restores a queued file with size %s without uploading it again', (bytes) => {
+    const ref = decodeAttachmentRef({ ...makeAttachmentRef(), bytes })
+    if (!ref) throw new Error('Expected a stored attachment')
+    const item = uploadedItem(ref)
+    const upload = vi.fn()
+    let items: readonly ComposerAttachmentItem[] = [item]
+    const change = (update: (prev: readonly ComposerAttachmentItem[]) => readonly ComposerAttachmentItem[]) => {
+      items = update(items)
+    }
+    const view = render(html`<${AttachmentComposer} items=${items} onChange=${change} uploadImpl=${upload} />`)
+    const sent = readyAttachmentsOf(items).map(toAttachmentWirePayload)
+    expect(sent).toMatchObject([{ attachment_id: ATT_ID_A }])
+    if (bytes === undefined || bytes === 0) {
+      expect(formatAttachmentBytes(item.bytes)).toBeNull()
+      expect(sent[0]).not.toHaveProperty('bytes')
+    } else {
+      expect(item.bytes).toBe(bytes)
+      expect(sent[0]).toHaveProperty('bytes', bytes)
+    }
+    fireEvent.click(within(view.getByTestId('attachment-chip')).getByRole('button'))
+    expect(readyAttachmentsOf(items)).toEqual([])
+    expect(upload).not.toHaveBeenCalled()
+  })
+
   function Harness({
     uploadImpl,
     onError,

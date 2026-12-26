@@ -462,13 +462,10 @@ let test_a_workspace_that_is_gone () =
 
 let boot_without_record ~keeper_name machine base_path =
   let legacy_claims () =
-    let open Result.Syntax in
-    let* observed =
-      Claims.read_apple_volume_workspaces ~run:(run machine) ~timeout_sec:5.0
-        ~keeper_name ~volume_name:(work keeper_name) ~image:"image"
-    in
-    let+ departed, _ = Claims.departures ~base_path observed in
-    { Choice.paths = observed.claimed; departed }
+    Claims.observe_apple_volume_workspaces ~run:(run machine) ~timeout_sec:5.0 ~base_path
+      ~keeper_name ~volume_name:(work keeper_name) ~image:"image"
+    |> Result.map_error (function
+      | Claims.Claims_unreadable detail | Claims.Withdrawal_failed detail -> detail)
   in
   Choice.decide ~base_path ~keeper_name ~created_at ~record:(Ok None)
     ~listed:(Ok machine.volumes) ~legacy_claims
@@ -485,17 +482,25 @@ let with_released_claim check =
        only edited the claims array, leaving the separate absence file. *)
     Unix.mkdir gone 0o700;
     machine.claimed <- [ other ];
+    Unix.rmdir gone;
+    check ~base_path ~keeper_name ~volume ~other ~gone machine)
+;;
+
+let test_boot_retires_a_confirmation_without_a_claim () =
+  with_released_claim (fun ~base_path ~keeper_name ~volume ~other ~gone machine ->
     let boot = boot_without_record ~keeper_name machine in
     Alcotest.(check bool) "the remaining claimant can boot" true (boot other = Choice.Use volume);
+    Alcotest.check names "boot withdrew the retired confirmation" [] (List.map fst machine.absences);
     Alcotest.(check bool) "a newcomer is still asked about the remaining claimant" true
       (boot base_path = Choice.Ask (Choice.Shared { volume; others = [ other ] }));
-    Alcotest.check names "boot only reads the marker" [ gone ] (List.map fst machine.absences);
-    Unix.rmdir gone;
-    check ~base_path ~volume ~other ~gone machine)
+    machine.claimed <- [ gone ];
+    Alcotest.check outcomes "the next claim needs a new confirmation" [ volume, "held" ]
+      (delete ~base_path machine [ volume ]);
+    Alcotest.check names "no volume was deleted" [] machine.deleted)
 ;;
 
 let test_an_older_release_leaves_a_stale_absence () =
-  with_released_claim (fun ~base_path ~volume ~other ~gone machine ->
+  with_released_claim (fun ~base_path ~keeper_name:_ ~volume ~other ~gone machine ->
     Alcotest.check outcomes "the current claimant holds the volume" [ volume, "held" ]
       (delete ~base_path machine [ volume ]);
     Alcotest.check names "the check retired the old absence" [] (List.map fst machine.absences);
@@ -508,7 +513,7 @@ let test_an_older_release_leaves_a_stale_absence () =
 ;;
 
 let test_a_listing_retires_a_confirmation_without_a_claim () =
-  with_released_claim (fun ~base_path ~volume ~other:_ ~gone machine ->
+  with_released_claim (fun ~base_path ~keeper_name:_ ~volume ~other:_ ~gone machine ->
     machine.claimed <- [];
     (match (read ~base_path machine).Removal.volumes with
      | [ { Removal.old = { Old.obstacles = [ Old.Nobody_named ]; _ }; _ } ] -> ()
@@ -521,7 +526,7 @@ let test_a_listing_retires_a_confirmation_without_a_claim () =
 ;;
 
 let test_a_changed_departure_stops_withdrawal () =
-  with_released_claim (fun ~base_path ~volume ~other:_ ~gone machine ->
+  with_released_claim (fun ~base_path ~keeper_name:_ ~volume ~other:_ ~gone machine ->
     machine.claimed <- [];
     let change_before_withdrawal ~timeout_sec argv =
       if List.exists (String.starts_with ~prefix:"MASC_VOLUME_GONE_ENTRY=") argv
@@ -538,11 +543,34 @@ let test_a_changed_departure_stops_withdrawal () =
     Alcotest.check names "no volume was deleted" [] machine.deleted)
 ;;
 
+let boot_and_count_questions ~run ~base_path ~keeper_name =
+  let module Asking = Masc.Keeper_microvm_volume_asking in
+  let run ~timeout_sec = function
+    | [ "container"; "volume"; "inspect"; _ ] -> Unix.WEXITED 1, "", "size unavailable"
+    | argv -> run ~timeout_sec argv
+  in
+  let boot =
+    Asking.for_boot
+      { Asking.run = run
+      ; run_helper = (fun _ -> Alcotest.fail "no copy was requested")
+      ; available_bytes = (fun _ -> Alcotest.fail "no source image was found")
+      ; in_background = (fun _ -> Alcotest.fail "no background job was requested")
+      ; timeout_sec = 5.0
+      ; base_path
+      ; keeper_name
+      ; created_at
+      ; image = "image"
+      }
+  in
+  Alcotest.(check bool) "the new workspace did not start" true (Result.is_error boot);
+  Masc.Keeper_ask_store.open_ask_count ~base_path ~keeper_name
+;;
+
 let test_a_shared_volume_is_held_when_its_workspace_returns () =
   let keeper_name = "alice" in
   let volume = work keeper_name and build = build keeper_name in
   let volumes = [ volume; build ] in
-  let check ~read_first =
+  let check first =
     with_machine ~volumes:(fun ~base_path:_ -> volumes) (fun ~base_path ~other:_ ~gone machine ->
       machine.claimed <- [ gone ];
       let confirm () =
@@ -553,21 +581,28 @@ let test_a_shared_volume_is_held_when_its_workspace_returns () =
       Alcotest.check names "confirmed absence frees the pair" volumes
         (choosable (read ~base_path machine));
       Unix.mkdir gone 0o700;
-      let boot = boot_without_record ~keeper_name machine in
-      Alcotest.(check bool) "the returning Keeper would use this volume" true
-        (boot gone = Choice.Use volume);
-      Alcotest.(check bool) "another workspace cannot silently share it" true
-        (boot base_path = Choice.Ask (Choice.Shared { volume; others = [ gone ] }));
-      Alcotest.check names "a boot check did not edit the marker" [ gone ]
-        (List.map fst machine.absences);
-      if read_first then (
-        Alcotest.check names "the folder holds both" [] (choosable (read ~base_path machine));
-        Alcotest.check names "the listing withdrew the mark" [] (List.map fst machine.absences));
       let held label =
         Alcotest.check outcomes label [ build, "held"; volume, "held" ]
           (delete ~base_path machine volumes)
       in
-      held "the delete also checks the returning workspace";
+      (match first with
+       | `Returning_keeper ->
+         let boot = boot_without_record ~keeper_name machine in
+         Alcotest.(check bool) "the returning Keeper can use this volume" true
+           (boot gone = Choice.Use volume);
+         Alcotest.check names "the returning Keeper withdrew the mark" []
+           (List.map fst machine.absences);
+         Alcotest.(check bool) "another workspace cannot silently share it" true
+           (boot base_path = Choice.Ask (Choice.Shared { volume; others = [ gone ] }))
+       | `Question ->
+         (* The disk is detached again before the operator lists or deletes anything. *)
+         Alcotest.(check int) "the newcomer was asked about sharing" 1
+           (boot_and_count_questions ~run:(run machine) ~base_path ~keeper_name)
+       | `Listing ->
+         Alcotest.check names "the folder holds both" [] (choosable (read ~base_path machine));
+         Alcotest.check names "the listing withdrew the mark" [] (List.map fst machine.absences);
+         held "the returning workspace still holds the pair after listing"
+       | `Deletion -> held "the delete also checks the returning workspace");
       Alcotest.check names "the claim stays" [ gone ] machine.claimed;
       Alcotest.check names "only the absence is withdrawn" [] (List.map fst machine.absences);
       Unix.rmdir gone;
@@ -577,8 +612,10 @@ let test_a_shared_volume_is_held_when_its_workspace_returns () =
       Alcotest.check outcomes "a new confirmation allows deletion"
         [ build, "deleted"; volume, "deleted" ] (delete ~base_path machine volumes))
   in
-  check ~read_first:true;
-  check ~read_first:false
+  check `Listing;
+  check `Deletion;
+  check `Returning_keeper;
+  check `Question
 ;;
 
 let test_an_unconfirmed_withdrawal_holds_the_shared_volume () =
@@ -594,6 +631,10 @@ let test_an_unconfirmed_withdrawal_holds_the_shared_volume () =
       then Unix.WEXITED 1, "", "cannot write the marker"
       else run machine ~timeout_sec argv
     in
+    Alcotest.(check int) "failed withdrawal stops before a choice is offered" 0
+      (boot_and_count_questions ~run:fail_withdrawal ~base_path ~keeper_name:"alice");
+    Alcotest.check names "the failed withdrawal is still pending" [ gone ]
+      (List.map fst machine.absences);
     let listing =
       ok (Removal.read ~run:fail_withdrawal ~timeout_sec:5.0 ~base_path ~image:"image" ~keeper_here)
     in
@@ -913,6 +954,8 @@ let () =
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
         ; Alcotest.test_case "an old client released a claim but left its absence entry" `Quick
             test_an_older_release_leaves_a_stale_absence
+        ; Alcotest.test_case "boot retires a confirmation of an ended claim" `Quick
+            test_boot_retires_a_confirmation_without_a_claim
         ; Alcotest.test_case "a new claim cannot inherit the last claim's confirmation" `Quick
             test_a_listing_retires_a_confirmation_without_a_claim
         ; Alcotest.test_case "a different departure took the stale confirmation's place" `Quick

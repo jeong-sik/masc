@@ -170,11 +170,12 @@ test('words that cannot be measured are told as not looked at, and not as free o
 test('a word that stands on several lines is told once, with the room that it has, and a line that may end where it does is not', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {
-    const narrow = `<p style="width:13px">14일</p><div role="img" aria-label="Buses"><b style="display:block;width:30px">17:50</b></div><h2 style="width:90px;font-size:40px">Sourdough</h2>
-      <div style="width:7em">천천히 구워냈습니다</div>`
+    // Without room for them a page of ours breaks words anywhere.
+    const narrow = `<section style="overflow-wrap:anywhere"><p style="width:13px">14일</p><div role="img" aria-label="Buses"><b style="display:block;width:30px">17:50</b></div>
+      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div></section>`
     const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     // Korean that is not set to keep its words whole breaks though the word would fit.
-    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e1: 13, e3: 30, e4: 90, e5: null })
+    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null })
     assert.deepEqual(broken.map(m => m.check), ['cut', 'cut', 'cut', 'cut'])
     const others = await see(browser, `<p style="width:3.4em">Slow-baked</p><p lang="ja" style="width:3em">東京の朝はパンで始まる</p><p style="width:6em;hyphens:auto">International understanding</p>
       <p style="width:6em;margin:40px 0;rotate:90deg">Bread of the day</p><p>S<br>L<br>O<br>W</p>`)

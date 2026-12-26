@@ -32,15 +32,18 @@ function read(colour: string, ground: string, shot: Pixels, painted = picture(gr
   return letters(line, { shot, bare: picture(ground), shade, painted, loud: LOUD, scale: 1 })
 }
 
+/** Shares go on in millionths. A colour that is reckoned there and back comes out a ten-millionth beside itself. */
+const isAbout = (share: number | null, wanted: number) => assert.ok(share !== null && Math.abs(share - wanted) < 1e-6, `${share} is not ${wanted}`)
+
 test('letters of another colour that lie over a third of a line cover that third', () => {
-  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', REST], ['#f5f5f5', LEFT])).covered, LEFT.length / STROKES.length)
+  isAbout(read('#141414', '#ff7330', picture('#ff7330', ['#141414', REST], ['#f5f5f5', LEFT])).covered, LEFT.length / STROKES.length)
   // In the colour of the ground they change nothing, and hide as much.
-  assert.equal(read('#141414', '#f5f5f5', picture('#f5f5f5', ['#141414', REST])).covered, LEFT.length / STROKES.length)
+  isAbout(read('#141414', '#f5f5f5', picture('#f5f5f5', ['#141414', REST])).covered, LEFT.length / STROKES.length)
 })
 
 test('tall letters that could not be set again cover the line below them, and stand between its letters too', () => {
   const tall = [...STROKES, ...BETWEEN].filter(([x]) => x < WIDE / 3), shot = picture('#ff7330', ['#141414', REST], ['#f5f5f5', tall]), painted = picture('#ff7330', [LOUD, [...STROKES, ...tall]])
-  assert.equal(read('#141414', '#ff7330', shot, painted, undefined, { blanks: BETWEEN, crossed: true }).covered, LEFT.length / STROKES.length)
+  isAbout(read('#141414', '#ff7330', shot, painted, undefined, { blanks: BETWEEN, crossed: true }).covered, LEFT.length / STROKES.length)
 })
 
 test('nothing lies over letters that stand beside the places where they were looked for with all of their ink, and with less it stays open', () => {

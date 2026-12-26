@@ -1888,10 +1888,14 @@ let walk_image n =
   let bytes = Printf.sprintf "\x89PNG\r\n\x1a\nimage-%d" n in
   Agent_core.Types.image_block ~media_type ~source:(stored_source ~media_type bytes)
 
+let respond_to_model respond : Vt.complete_fn =
+  fun ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () ->
+    respond config.Llm_provider.Provider_config.model_id
+
 let test_answer_retries_share_only_this_walks_successes () =
   with_image_walk @@ fun ~base_path ~sw:_ ~clock:_ ~net:_ ->
   let calls = ref 0 in
-  let complete ~sw:_ ~clock:_ ~net:_ ~config:_ ~messages:_ ?tools:_ () =
+  let complete = respond_to_model @@ fun _ ->
     incr calls;
     Ok (ok_response (Printf.sprintf "observation %d" !calls))
   in
@@ -1929,7 +1933,7 @@ let test_answer_retries_share_only_this_walks_successes () =
 let test_partial_walk_retries_unfinished_images () =
   with_image_walk @@ fun ~base_path ~sw:_ ~clock:_ ~net:_ ->
   let calls = ref 0 in
-  let complete ~sw:_ ~clock:_ ~net:_ ~config:_ ~messages:_ ?tools:_ () =
+  let complete = respond_to_model @@ fun _ ->
     incr calls;
     match !calls with
     | 2 -> Ok { (ok_response "partial") with stop_reason = Agent_core.Types.MaxTokens }
@@ -1959,8 +1963,7 @@ let test_partial_walk_retries_unfinished_images () =
 let test_reuse_respects_reader_choice_and_holds () =
   with_image_walk @@ fun ~base_path ~sw ~clock ~net ->
   let calls = ref [] in
-  let complete ~sw:_ ~clock:_ ~net:_ ~config ~messages:_ ?tools:_ () =
-    let model = config.Llm_provider.Provider_config.model_id in
+  let complete = respond_to_model @@ fun model ->
     calls := model :: !calls;
     Ok (ok_response model)
   in
@@ -1999,8 +2002,7 @@ let test_reuse_respects_reader_choice_and_holds () =
 let test_failed_reader_still_precedes_saved_fallback () =
   with_image_walk @@ fun ~base_path ~sw ~clock ~net ->
   let calls = ref [] in
-  let complete ~sw:_ ~clock:_ ~net:_ ~config ~messages:_ ?tools:_ () =
-    let model = config.Llm_provider.Provider_config.model_id in
+  let complete = respond_to_model @@ fun model ->
     calls := model :: !calls;
     if String.equal model "vision-a" then
       Ok { (ok_response "partial") with stop_reason = Agent_core.Types.MaxTokens }
@@ -2032,8 +2034,8 @@ key = "MASC_TEST_VISION_WALK_KEY"
   with_env "MASC_TEST_VISION_WALK_KEY" "fixture-first" @@ fun () ->
   with_image_walk ~settings @@ fun ~base_path ~sw ~clock ~net ->
   let calls = ref [] in
-  let complete ~sw:_ ~clock:_ ~net:_ ~config ~messages:_ ?tools:_ () =
-    calls := config.Llm_provider.Provider_config.model_id :: !calls;
+  let complete = respond_to_model @@ fun model ->
+    calls := model :: !calls;
     Ok (ok_response (string_of_int (List.length !calls)))
   in
   let read = Vt.reader_for_walk ~base_path ~complete () in

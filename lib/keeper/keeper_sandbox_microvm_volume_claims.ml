@@ -84,9 +84,12 @@ let volume_workspaces_of_output output =
     let paths = List.map (fun entry -> entry.workspace) gone @ left in
     if List.length (List.sort_uniq String.compare paths) <> List.length paths
     then Error "a workspace has more than one departure"
-    else if List.exists (fun entry -> not (List.mem entry.workspace claimed)) gone
-    then Error "a missing workspace has no matching claim"
-    else Ok { claimed; left; gone }
+    else (
+      (* 0.92 can release a claim without clearing the absence entry. Such
+         an entry neither blocks the remaining claimants nor counts as
+         permission to delete a volume with no named claimants. *)
+      let gone = List.filter (fun entry -> List.mem entry.workspace claimed) gone in
+      Ok { claimed; left; gone })
   | _ -> Error "the answer is not an object"
 ;;
 

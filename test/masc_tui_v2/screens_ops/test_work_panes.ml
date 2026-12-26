@@ -645,11 +645,9 @@ let test_harness_list () =
           task_id = name i;
           task_title = name i;
           agent_name = "alpha";
-          gate = "gate";
           decision = Wire_verification.Harness_approve;
           reason = "";
           evaluator_runtime = "judge";
-          fallback_reason = None;
           notes_hash = "";
         }
       in
@@ -657,8 +655,6 @@ let test_harness_list () =
         {
           generated_at = 0.;
           scope_note = "";
-          evaluator_status = "ok";
-          fallback_ratio = None;
           last_signal_at = None;
           calibration =
             {
@@ -669,11 +665,9 @@ let test_harness_list () =
               false_positive_count = 0;
               false_negative_count = 0;
               agreement_rate = None;
-              fallback_count = 0;
               distinct_runtime_count = 0;
               verdicts_with_generator_runtime = 0;
               distinct_runtime_rate = None;
-              recent_fallback_reasons = [];
               unreadable_record_count = 0;
             };
           recent_verdicts = List.init count row;

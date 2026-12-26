@@ -1,4 +1,4 @@
-import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
+import { memoryInstant } from '../knowledge/memory-time'
 import { html } from '../../lib/html'
 import {
   createContext,
@@ -16,7 +16,7 @@ import { decodeTurnTranscript } from '../../api/dashboard-turn-records'
 import { boardMemorySourceHref, labelForActivityKind, type KeeperGraphEvent } from '../knowledge/memory-graph-model'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
-import type { KeeperMemoryFactsGraphData, KeeperMemoryJournalGraphData } from './keeper-memory-graph-data'
+import type { KeeperMemoryFactsGraphData, KeeperMemoryJournalGraphData, RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
 import type { PromptCaptureIndexEntry, PromptCaptureIndexPage } from './prompt-capture-wire'
 import { memoryReadingRows, orderMemoryRows, type MemoryReadingOrder } from './keeper-memory-reading-model'
 import './keeper-memory-reading.css'
@@ -148,6 +148,36 @@ function FallbackTurnBrowser({ keeper, turns, canReadChat }: {
 type Row = ReturnType<typeof memoryReadingRows>[number]
 const PAGE_SIZE = 6
 
+function pageStart(offset: number, count: number) {
+  return Math.min(offset, Math.max(0, Math.floor((count - 1) / PAGE_SIZE) * PAGE_SIZE))
+}
+
+function MemoryPager({ label, start, count, move }: {
+  label: string; start: number; count: number; move: (offset: number) => void
+}) {
+  if (count <= PAGE_SIZE) return null
+  return html`<nav className="km-actions" aria-label=${label}>
+    <button type="button" className="btn-ghost" disabled=${start === 0} onClick=${() => move(start - PAGE_SIZE)}>이전</button>
+    <span>${start + 1}–${Math.min(start + PAGE_SIZE, count)} / ${count}</span>
+    <button type="button" className="btn-ghost" disabled=${start + PAGE_SIZE >= count} onClick=${() => move(start + PAGE_SIZE)}>다음</button>
+  </nav>`
+}
+
+function StoredMatches({ rows, bySearch, dive }: {
+  rows: readonly RichOrdinaryMemoryFact[]; bySearch: boolean; dive: (id: string) => void
+}) {
+  const [offset, move] = useState(0)
+  const start = pageStart(offset, rows.length)
+  return html`<div>
+    ${rows.slice(start, start + PAGE_SIZE).map(fact => html`<div className="km-item" key=${fact.memory_id}>
+      <button type="button" className="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
+      <div className="kp-roster-sub">${bySearch ? `누적 조회 ${fact.retrieved_count}회`
+        : `${memoryDate(fact.last_seen)} · 사실 저장소`}</div>
+    </div>`)}
+    <${MemoryPager} label="저장된 기억 페이지" start=${start} count=${rows.length} move=${move} />
+  </div>`
+}
+
 function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive }: {
   rows: Row[]; currentIds: ReadonlySet<string>; order: MemoryReadingOrder; range: number
   keeper: string; canReadChat: boolean; dive: (id: string) => void
@@ -158,7 +188,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
   const selectedIndex = selectedId === null ? -1 : rows.findIndex(row => row.id === selectedId)
   const offset = position.range === range ? position.offset : 0
   const start = selectedIndex >= 0 ? Math.floor(selectedIndex / PAGE_SIZE) * PAGE_SIZE
-    : selectedId !== null ? 0 : Math.min(offset, Math.max(0, Math.floor((rows.length - 1) / PAGE_SIZE) * PAGE_SIZE))
+    : selectedId !== null ? 0 : pageStart(offset, rows.length)
   const page = rows.slice(start, start + PAGE_SIZE)
   const selected = rows[selectedIndex] ?? page[0]
   const basis = selected?.fact?.basis
@@ -212,11 +242,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
         `}
       </article>`
     })}
-    ${rows.length > PAGE_SIZE && html`<nav className="km-actions" aria-label="기억 페이지">
-      <button type="button" className="btn-ghost" disabled=${start === 0} onClick=${() => move(start - PAGE_SIZE)}>이전</button>
-      <span>${start + 1}–${Math.min(start + PAGE_SIZE, rows.length)} / ${rows.length}</span>
-      <button type="button" className="btn-ghost" disabled=${start + PAGE_SIZE >= rows.length} onClick=${() => move(start + PAGE_SIZE)}>다음</button>
-    </nav>`}
+    <${MemoryPager} label="기억 페이지" start=${start} count=${rows.length} move=${move} />
   </div>`
 }
 
@@ -235,17 +261,8 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
   const turns = useMemo(() => captures?.entries.slice(0, range) ?? [], [captures, range])
   const rows = useMemo(() => memoryReadingRows(facts?.ordinary.state === 'present' ? facts.ordinary.facts : [],
     turns, journal?.activity?.events ?? []), [facts, turns, journal])
-  const visible = useMemo(() => orderMemoryRows(rows, order, query), [rows, order, query])
+  const { linked, stored } = useMemo(() => orderMemoryRows(rows, order, query), [rows, order, query])
   const unknown = turns.filter(t => t.ordinary_memory_ids == null).length
-  const storedFallback = useMemo(() => {
-    if (visible.length || facts?.ordinary.state !== 'present' || order === 'changes') return []
-    const term = query.trim().toLocaleLowerCase()
-    return facts.ordinary.facts.filter(fact => fact.claim
-      && (order === 'search' ? fact.retrieved_count > 0 : term.length > 0 || fact.last_seen !== 0)
-      && (!term || [fact.claim, fact.category, fact.memory_id].some(text => text.toLocaleLowerCase().includes(term))))
-      .sort((a, b) => (order === 'search' ? b.retrieved_count - a.retrieved_count : memoryDateKey(b.last_seen) - memoryDateKey(a.last_seen))
-        || a.memory_id.localeCompare(b.memory_id)).slice(0, PAGE_SIZE)
-  }, [visible.length, facts, order, query])
   const views = [['recent', '최근 대화'], ['search', '자주 찾은 기억'], ['changes', '바뀐 기억']] as const
   return html`<${SceneReads.Provider} value=${scope}><section className="kp-card km-reading" aria-label="기억과 대화">
     <div className="kp-card-head"><h3>기억과 대화</h3>
@@ -267,19 +284,16 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
         ${facts?.searchHistory === 'absent' && ' · 검색 기록 없음'}
         ${(!facts?.searchHistory || facts.searchHistory === 'unavailable') && ' · 턴별 검색 기록 미확인'}
       </p>`}
-    ${visible.length ? html`<${ReadingList} key=${JSON.stringify([order, query])}
-      rows=${visible} currentIds=${currentIds} keeper=${keeper} order=${order} range=${range} canReadChat=${canReadChat} dive=${dive} />`
-      : html`<p>${order === 'changes' ? '표시할 기억 변화가 없습니다.' : '이 범위에서 연결이 확인된 기억이 없습니다.'}</p>
-        ${storedFallback.length > 0 && html`
-          <h4>${order === 'search' ? '누적 조회 · 기록 전체' : '마지막으로 관측된 기억'}</h4>
-          ${order === 'search' && facts && (facts.events_read_error || facts.events_unreadable_lines > 0)
-            && html`<p className="kp-roster-sub">읽을 수 있었던 조회 기록만 집계했습니다.</p>`}
-          ${storedFallback.map(fact => html`<div className="km-item" key=${fact.memory_id}>
-            <button type="button" className="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
-            <div className="kp-roster-sub">${order === 'search' ? `누적 조회 ${fact.retrieved_count}회`
-              : `${memoryDate(fact.last_seen)} · 사실 저장소`}</div>
-          </div>`)}`}
-        ${order === 'recent' && turns.length > 0 && !query.trim() && html`
-          <${FallbackTurnBrowser} keeper=${keeper} turns=${turns} canReadChat=${canReadChat} />`}`}
+    ${linked.length ? html`<${ReadingList} key=${JSON.stringify([keeper, order, query])}
+      rows=${linked} currentIds=${currentIds} keeper=${keeper} order=${order} range=${range} canReadChat=${canReadChat} dive=${dive} />`
+      : html`<p>${order === 'changes' ? '표시할 기억 변화가 없습니다.' : '이 범위에서 연결이 확인된 기억이 없습니다.'}</p>`}
+    ${stored.length > 0 && html`
+      <h4>${order === 'search' ? '이 범위에서 조회한 턴을 확인할 수 없는 기억' : '이 범위에서 대화를 확인할 수 없는 저장 기록'}</h4>
+      ${order === 'search' && facts && (facts.events_read_error || facts.events_unreadable_lines > 0)
+        && html`<p className="kp-roster-sub">읽을 수 있었던 조회 기록만 집계했습니다.</p>`}
+      <${StoredMatches} key=${JSON.stringify([keeper, order, query, range])}
+        rows=${stored} bySearch=${order === 'search'} dive=${dive} />`}
+    ${!linked.length && order === 'recent' && turns.length > 0 && !query.trim() && html`
+      <${FallbackTurnBrowser} keeper=${keeper} turns=${turns} canReadChat=${canReadChat} />`}
   </section><//>`
 }

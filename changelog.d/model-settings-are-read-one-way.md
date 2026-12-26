@@ -1,13 +1,9 @@
 ### Upgrade notes
 
-- A Kimi, Vibe, Muse or Grok account in `runtime.toml` that has `credentials` is
-  no longer called. These clients run on their own login on the computer: Kimi
-  and Vibe ignored the file until now, and every turn on such a Muse or Grok
-  account failed. The server goes past such an account. When it is the only one
-  an order can call, the server waits for model setup and no Keeper runs. Before
-  you update, take `credentials` out of every `[providers.<name>]` with
-  `protocol = "acp"` and a `driver` other than `antigravity`. masc itself never
-  wrote one there.
+- Kimi and Vibe continue to use the client login when an absolute credential
+  file is configured. The server log and `masc doctor` identify the unused
+  setting. Muse and Grok accounts with declared credentials are passed over.
+  Remove those declarations before updating if an order relies on those accounts.
 - `masc-exec-ssh-bootstrap --corporation` is refused when neither `--tenant` nor
   the endpoint names a tenant. An earlier run of that kind made the folders of
   its Keepers under `corps/` in the endpoint's `remote_root`, where no server

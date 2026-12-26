@@ -514,6 +514,17 @@ let load_as_server ~config_path =
   { loaded; goes_past = accounts @ steps @ calls_of_jobs }
 ;;
 
+let ignored_acp_file_credential_warnings loaded =
+  List.filter_map
+    (fun (provider : Runtime_schema.provider) ->
+       if Runtime_adapter.ignored_acp_file_credential provider then
+         Some (Printf.sprintf
+           "providers.%s.credentials is ignored: the ACP client uses its own login."
+           provider.id)
+       else None)
+    loaded.source_config.providers
+;;
+
 let goes_past_text { goes_past; loaded = _ } =
   match goes_past with
   | [] -> None

@@ -188,11 +188,13 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 args = ["acp"]
+credentials = { type = "file", path = "/fixture/unused-kimi.json" }
 
 [providers.vibe_test]
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
+credentials = { type = "file", path = "/fixture/unused-vibe.json" }
 strip-env = ["MISTRAL_API_KEY"]
 mode = "auto-approve"
 
@@ -239,6 +241,8 @@ max-context = 262144
   check bool "kimi driver" true (Runtime_acp_driver.equal_driver Kimi_code kimi.driver);
   let vibe = find_acp "vibe_test.mistral-medium-3.5" in
   check bool "vibe driver" true (Runtime_acp_driver.equal_driver Mistral_vibe vibe.driver);
+  check (option string) "Kimi uses the client login" None kimi.oauth_source;
+  check (option string) "Vibe uses the client login" None vibe.oauth_source;
   check (list string) "vibe strip_env" [ "MISTRAL_API_KEY" ] vibe.strip_env;
   check (option string) "vibe mode" (Some "auto-approve") vibe.mode
 ;;

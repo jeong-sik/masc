@@ -1682,6 +1682,13 @@ let claude_code_person_execution
     Ok (claude_code_execution_of ~command ~account_home ~spec)
 ;;
 
+let ignored_acp_file_credential (provider : Runtime_schema.provider) =
+  match provider.acp, provider.credentials with
+  | Some { driver = (Kimi_code | Mistral_vibe); _ }, Some (File path) ->
+    not (Filename.is_relative path)
+  | (Some _ | None), (Some _ | None) -> false
+;;
+
 let acp_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   match provider.transport with
@@ -1711,6 +1718,8 @@ let acp_execution (provider : Runtime_schema.provider)
      | None, (None | Some (Env _ | Inline _ | File _)) ->
        Error (Printf.sprintf "provider %S uses protocol acp without typed ACP options" provider.id)
      | Some options, None -> Ok (make_acp_execution options ~oauth_source:None)
+     | Some options, Some _ when ignored_acp_file_credential provider ->
+       Ok (make_acp_execution options ~oauth_source:None)
      | Some options, Some credential ->
        (match options.driver, credential with
         | (Kimi_code | Mistral_vibe | Muse_code | Grok_build), (Env _ | Inline _ | File _) ->

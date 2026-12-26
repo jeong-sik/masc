@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as alphaTab from '@coderline/alphatab'
 import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourcePattern } from '../midi-source.mjs'
+import { playScore } from '../score-midi.mjs'
 import { readScore } from '../score-reader.mjs'
 import { scorePerformance } from '../score-performance.mjs'
+import { guitarProBytes } from '../studio-gp.mjs'
 import { numberedKeys } from '../studio-web/score-numbered.mjs'
 
 const meta = (tick, type, ...data) => ({ tick, kind: 'meta', type, data })
@@ -72,4 +74,53 @@ test('a bad signature is distinct from the default or a deliberate section overr
   assert.equal(keyAt(0).tonic, 'C')
   assert.equal(keyAt(480), null)
   assert.equal(keyAt(960).tonic, 'F')
+})
+
+const bar = 1920
+const passage = (changes, sections = []) => ({
+  kind: 'midi', title: 'Keys', ppq: 480, ticks: bar * 3,
+  tempos: [{ tick: 0, bpm: 100 }], meters: [{ tick: 0, numerator: 4, denominator: 4 }],
+  midi: midiSourceFromEvents([...changes, meta(bar * 3, 0x2f)], { ppq: 480 }),
+  sheet: { sections, endTick: bar * 3, staves: [], clock: null },
+  tracks: [0, 25].map((program, channel) => ({
+    id: 'part' + channel, name: 'Part ' + channel, channel, program,
+    notes: [{ id: 'n' + channel, tick: 0, pitch: 64, velocity: 90, duration: 480 }],
+  })), parts: [],
+})
+const reopen = song => playScore(guitarProBytes(song))
+const signaturesOf = midi => events(midi).filter(metaKey).map(e => [e.tick, ...e.data])
+
+test('each GP staff follows explicit minor then the MIDI key that changed inside that section', () => {
+  const song = passage([meta(0, 0x59, 253, 0), meta(bar + 480, 0x59, 1, 0)],
+    [{ startTick: bar, endTick: bar * 2, tonic: 'D', scale: 'minor', chord: null }])
+  const original = structuredClone(song)
+  const { score, midi } = reopen(song)
+  for (const track of score.tracks)
+    assert.deepEqual(track.staves[0].bars.map(b => [b.keySignature, b.keySignatureType]), [[-3, 0], [-1, 1], [1, 0]])
+  assert.deepEqual(signaturesOf(midi), [[0, 253, 0], [3840, 255, 1], [7680, 1, 0]])
+  assert.deepEqual(song, original)
+})
+
+test('a score without a signature stays free of FF59 until a deliberate key change', () => {
+  const song = passage([])
+  assert.deepEqual(signaturesOf(reopen(song).midi), [])
+  assert.deepEqual(signaturesOf(reopen({ ...song, sheet: null }).midi), [])
+  song.sheet.sections = [
+    { startTick: 0, endTick: bar, tonic: 'G#', scale: 'major', chord: null },
+    { startTick: bar, endTick: bar * 2, tonic: 'D', scale: 'dorian', chord: null },
+  ]
+  const { score, midi } = reopen(song)
+  assert.deepEqual(signaturesOf(midi), [[0, 252, 0], [3840, 0, 0]])
+  assert.ok(score.masterBars[0].section.text.includes('G# major'))
+})
+
+test('an actual mid-bar key change is rejected until moved, a repeated signature is harmless', () => {
+  const song = passage([meta(0, 0x59, 2, 0), meta(480, 0x59, 2, 0), meta(bar + 480, 0x59, 0, 1)])
+  assert.throws(() => reopen(song), error => {
+    assert.deepEqual(error.cause, { kind: 'signature', bar: 2, tick: 4800 })
+    return true
+  })
+  const change = midiSourcePattern(song.midi).events.filter(metaKey).at(-1)
+  song.sheet.clock = { tempos: song.tempos, meters: song.meters, moves: [{ id: change.id, tick: bar * 2 }] }
+  assert.deepEqual(signaturesOf(reopen(song).midi), [[0, 2, 0], [7680, 0, 1]])
 })

@@ -26,6 +26,52 @@ function signatures(song) {
   return changes
 }
 
+// Section ends restore the key that would be in effect at that tick,
+// including MIDI changes that occurred while the section was active.
+function activeKeys(song, sections) {
+  const changes = new Map([[0, {}]])
+  function at(tick) {
+    if (!changes.has(tick)) changes.set(tick, {})
+    return changes.get(tick)
+  }
+  for (const { tick, key } of signatures(song)) at(tick).signature = key
+  for (const section of sections) {
+    at(section.startTick).section = section
+    at(section.endTick).section = null
+  }
+  let signature = { tonic: 'C', scale: 'major' }, section = null
+  return [...changes].sort(([a], [b]) => a - b).map(([tick, row]) => {
+    if (row.signature !== undefined) signature = row.signature
+    if (row.section !== undefined) section = row.section
+    return { tick, key: section ?? signature }
+  })
+}
+
+// A GP master bar only stores major or minor. Other scales remain in
+// the section caption, leaving the original MIDI signature alone.
+export function writtenKeyChanges(song, endTick) {
+  const sections = (song.sheet?.sections ?? []).filter(s => s.scale === 'major' || s.scale === 'minor')
+  const result = []
+  for (const { tick, key } of activeKeys(song, sections)) {
+    if (tick >= endTick) break
+    if (!key) throw new Error(tick + '틱의 MIDI 조표를 읽을 수 없습니다. 이 구간의 장조나 단조를 지정하세요.')
+    const minor = key.scale === 'minor' ? 1 : 0
+    const names = roots[minor]
+    let index = names.indexOf(key.tonic)
+    if (index < 0) {
+      // E.g. GP cannot write eight sharps for G-sharp major. Use the
+      // equivalent A-flat major, keeping the chosen name in the caption.
+      const root = scaleOf(key).notes[0].pc
+      index = names.findIndex(tonic => scaleOf({ tonic, scale: key.scale }).notes[0].pc === root)
+    }
+    const fifths = index - 7
+    const previous = result.at(-1)
+    if (!previous || previous.fifths !== fifths || previous.minor !== minor)
+      result.push({ tick, fifths, minor })
+  }
+  return result
+}
+
 // A number denotes a scale degree, never the index of a pitch in a
 // pentatonic collection. Use its parent scale for the missing degrees.
 const parentScale = new Map([
@@ -57,13 +103,10 @@ function degreeKey({ tonic, scale }) {
 }
 
 export function numberedKeys(song, sections = song.sheet?.sections ?? []) {
-  const changes = signatures(song)
-  const initial = { tonic: 'C', scale: 'major' }
+  const changes = activeKeys(song, sections)
   const cache = new Map()
   return tick => {
-    const explicit = sections.find(s => s.startTick <= tick && tick < s.endTick)
-    const change = changes.findLast(row => row.tick <= tick)
-    const current = explicit ?? (change ? change.key : initial)
+    const current = changes.findLast(row => row.tick <= tick)?.key
     if (!current) return null
     if (!cache.has(current)) cache.set(current, degreeKey(current))
     return cache.get(current)

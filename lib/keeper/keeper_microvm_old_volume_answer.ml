@@ -48,6 +48,7 @@ let standing_to_string = function
   | Old.Uses_it -> "uses_it"
   | Old.Not_answered -> "not_answered"
   | Old.Folder_missing -> "folder_missing"
+  | Old.Unverified _ -> "unreadable"
   | Old.Left -> "left"
 ;;
 
@@ -63,6 +64,7 @@ let held_by (path, standing) =
     path
     ^ " has no folder now, which a disk that is not attached looks like too; if it is gone \
        for good, name it in gone_workspace"
+  | Old.Unverified detail -> detail
   | Old.Left -> path ^ " left"
 ;;
 

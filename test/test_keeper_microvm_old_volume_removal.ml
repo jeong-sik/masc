@@ -362,6 +362,60 @@ let test_what_another_workspace_says () =
          (List.assoc gone (standing "bob") = Old.Folder_missing))
 ;;
 
+let test_a_departure_does_not_override_an_unreadable_return () =
+  let volume = work "alice" in
+  let volumes = [ volume; build "alice" ] in
+  with_machine ~volumes:(fun ~base_path:_ -> volumes)
+    (fun ~base_path ~other ~gone:_ machine ->
+       machine.claimed <- [ base_path; other ];
+       machine.left <- [ base_path; other ];
+       Alcotest.check names "both workspaces left" volumes (choosable (read ~base_path machine));
+       (* The other workspace chose the old volume again. Its next start has
+          not yet replaced the departure on the volume. *)
+       note ~base_path:other ~keeper_name:"alice" volume;
+       let blocked () =
+         let listing = read ~base_path machine in
+         Alcotest.check names "each volume stays visible" volumes
+           (List.map (fun { Removal.old; _ } -> old.Old.volume) listing.Removal.volumes);
+         Alcotest.check names "nothing is offered" [] (choosable listing);
+         List.iter
+           (fun { Removal.old = { Old.workspaces; obstacles; _ }; _ } ->
+              match List.assoc_opt other workspaces with
+              | Some (Old.Unverified why) ->
+                Alcotest.(check bool) "the reason is preserved" true
+                  (obstacles = [ Old.Unreadable why ])
+              | None | Some (Old.Uses_it | Old.Not_answered | Old.Folder_missing | Old.Left) ->
+                Alcotest.fail "the unreadable workspace must hold both volumes")
+           listing.Removal.volumes;
+         Alcotest.(check bool) "an unreadable path cannot be declared gone" true
+           (Result.is_error
+              (Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path
+                 ~image:"image" ~keeper_here:(keeper_here machine) ~volume ~workspace:other
+                 ~at:created_at));
+         Alcotest.check outcomes "deletion checks the records again"
+           [ build "alice", "held"; volume, "held" ] (delete ~base_path machine volumes);
+         Alcotest.check names "no removal command" [] machine.deleted
+       in
+       let path = Record.path ~base_path:other ~keeper_name:"alice" in
+       let saved = In_channel.with_open_bin path In_channel.input_all in
+       Out_channel.with_open_bin path (fun out -> output_string out "{");
+       blocked ();
+       Out_channel.with_open_bin path (fun out -> output_string out saved);
+       let moved = other ^ "-moved" in
+       Unix.rename other moved;
+       Unix.symlink other other;
+       Fun.protect ~finally:(fun () -> Unix.unlink other; Unix.rename moved other) blocked;
+       let listing = read ~base_path machine in
+       List.iter
+         (fun { Removal.old; _ } ->
+            Alcotest.(check bool) "the restored record shows a return" true
+              (List.assoc_opt other old.Old.workspaces = Some Old.Uses_it))
+         listing.Removal.volumes;
+       Alcotest.check outcomes "the returning workspace holds the old volumes"
+         [ build "alice", "held"; volume, "held" ] (delete ~base_path machine volumes);
+       Alcotest.check names "both remain" volumes machine.volumes)
+;;
+
 let test_a_record_that_cannot_be_read () =
   with_machine
     ~volumes:(fun ~base_path:_ -> [ work "alice" ])
@@ -462,6 +516,8 @@ let () =
             test_a_keeper_here_may_start_on_it
         ; Alcotest.test_case "what another workspace says" `Quick
             test_what_another_workspace_says
+        ; Alcotest.test_case "a departure cannot override an unreadable return" `Quick
+            test_a_departure_does_not_override_an_unreadable_return
         ; Alcotest.test_case "a record that cannot be read" `Quick
             test_a_record_that_cannot_be_read
         ] )

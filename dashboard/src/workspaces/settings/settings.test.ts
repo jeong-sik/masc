@@ -492,6 +492,45 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-dry-run-panel"]')).toBeNull()
   })
 
+  it('keeps the shared answer switch editable on the model answers page', async () => {
+    const requests: unknown[] = []
+    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
+    const thinking = {
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: 'turn', key: 'enable_thinking', full_key: 'turn.enable_thinking',
+      type: 'boolean', current_value: false, default_value: true, shipped_value: true, enum_values: undefined,
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/config/patch') {
+        requests.push(JSON.parse(String(init?.body)))
+        return jsonResponse({ ...envelope, data: {
+          applied: false, dry_run: true, target: 'runtime', changed: true,
+          before_sha256: SAMPLE_SCHEMA.file_sha256, new_sha256: 'new', snapshot_id: null,
+          reload_scope: 'hot_reload', unified_diff: '+enable_thinking = true', diff_hunks: [], validation_warnings: [],
+        } })
+      }
+      return jsonResponse(url.startsWith('/api/v1/config/schema')
+        ? { ...envelope, data: { ...SAMPLE_SCHEMA, categories: [
+          { id: 'keepers_autonomy', title: 'Keeper', field_count: 1, fields: [thinking] },
+        ] } }
+        : {})
+    }) as typeof fetch
+    resetRouterForTests('/settings/answers')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="answers" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const toggle = () => container.querySelector('[data-field-key="turn.enable_thinking"] input[type="checkbox"]')
+    await vi.waitFor(() => expect(toggle()).not.toBeNull())
+    expect(container.querySelector('.set-page-head h2')?.textContent?.trim()).toBe('모델 답')
+    fireEvent.click(toggle()!)
+    const bar = container.querySelector('[data-testid="settings-save-bar"]')!
+    fireEvent.click([...bar.querySelectorAll('button')].find((button) => button.textContent?.includes('바뀌는 것 보기'))!)
+    await vi.waitFor(() => expect(container.querySelector('[data-change-key="turn.enable_thinking"]')).not.toBeNull())
+    expect(requests).toEqual([expect.objectContaining({
+      dry_run: true,
+      changes: [{ op: 'set_bool', table: 'turn', key: 'enable_thinking', full_key: thinking.full_key, value: true }],
+    })])
+  })
+
   it('leaves out what a switch that is off governs, until it is turned on, searched for or being edited', async () => {
     const field = (key: string, type: string, current: unknown) => ({
       ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,

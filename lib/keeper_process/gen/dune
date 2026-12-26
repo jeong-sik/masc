@@ -1,0 +1,2 @@
+(executable
+ (name wire_digest))

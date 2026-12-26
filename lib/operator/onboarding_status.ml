@@ -92,7 +92,9 @@ let model_checks config_path =
     let loaded =
       check Runtime_configuration Satisfied
         (String.concat " "
-           ("runtime.toml loads." :: Option.to_list (Runtime_config_load.goes_past_text start)))
+           ("runtime.toml loads."
+            :: (Option.to_list (Runtime_config_load.goes_past_text start)
+                @ Runtime_config_load.ignored_acp_file_credential_warnings start.loaded)))
         [Configure_models] in
     let connection =
       if Runtime_tool_support.declares_tools runtime then

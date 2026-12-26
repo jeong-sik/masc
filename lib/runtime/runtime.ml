@@ -494,6 +494,8 @@ let publish_read ~config_path read =
     Result.map_error (to_diagnostic_text ~config_path) read
   in
   set_loaded ~observation ~exact_output_lane_decls loaded;
+  List.iter (fun warning -> Log.Server.warn "%s" warning)
+    (Runtime_config_load.ignored_acp_file_credential_warnings loaded);
   Ok ()
 ;;
 

@@ -558,9 +558,10 @@ Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
 - **`claude-code`** needs none, since the client keeps its own login. A `file`
   credential makes it run on that API key instead; `env` and `inline` are refused.
 - **`codex-app-server`** must not declare one: the client keeps its own login.
-- **`acp`** must not declare one: the client keeps its own login. Only an Antigravity
-  account can, as a `file` with an absolute path that names the OAuth file of its login;
-  `env` and `inline` are refused there too.
+- **`acp`** clients keep their own login. Antigravity can use an absolute `file`
+  path to its OAuth credentials. Kimi and Vibe accept an existing absolute `file`
+  setting for compatibility and ignore it with a warning. Other ACP clients
+  refuse declared credentials. All ACP clients refuse `env` and `inline`.
 
 How each is read:
 
@@ -1115,7 +1116,7 @@ finds no file writes the one MASC ships with and starts on that.
 | a call to a catalogued account with a `kind` | the catalog row owns that fact |
 | a call to an `ollama-http`, `gemini-http` or `vertex-gemini` account with a `kind` | the protocol already fixes the dialect |
 | a call to a `messages-http` account with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
-| a call to a `codex-app-server` or `vertex-gemini` account, or to an `acp` account of another client than Antigravity, with `credentials` | the client or Google's default credentials own the login (§2) |
+| a call to a `codex-app-server` or `vertex-gemini` account, or to a Muse or Grok `acp` account, with `credentials` | the client or Google's default credentials own the login (§2) |
 | a call to a `claude-code` or Antigravity account with `env`/`inline` credentials | the client keeps its own login, or takes a file (§2) |
 
 What the file had before the change does not stop it. Such a step can be in a file that

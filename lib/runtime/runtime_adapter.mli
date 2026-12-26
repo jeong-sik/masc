@@ -202,6 +202,9 @@ val materialize_provider_binding
     is unresolved, or when the provider transport/kind cannot be mapped to a
     concrete provider config. *)
 
+val ignored_acp_file_credential : Runtime_schema.provider -> bool
+(** Whether an older ACP declaration is accepted using the client's login. *)
+
 val materialize_execution
   :  construction:construction
   -> Runtime_schema.config

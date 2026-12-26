@@ -444,6 +444,14 @@ let declarations_json ?request_authority ~base_path () =
        (Declarations.all ()))
 ;;
 
+(* Whether masc makes the login in the browser and keeps its tokens. Only such
+   a login uses an app. *)
+let login_kept_here (provider : Provider.t) =
+  match provider.credential_source with
+  | Provider.Oauth_exchange -> true
+  | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false
+;;
+
 (* An app an operator made themselves, for a provider that registers none or
    whose granted scopes the operator wants to decide. One per client group and
    account name for this install, not one per Keeper. A secret is optional --
@@ -460,7 +468,15 @@ let declarations_json ?request_authority ~base_path () =
 let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scopes =
   let* provider = provider_of_id provider_id in
   let trimmed = String.trim client_id in
-  if String.equal trimmed ""
+  if not (login_kept_here provider)
+  then
+    (* Saved, it would be answered as on file and never be used. *)
+    Error
+      (Printf.sprintf
+         "%s signs in without an app (credential_source in its declaration), so nothing was \
+          saved; connect it without one"
+         provider.Provider.label)
+  else if String.equal trimmed ""
   then Error "a client id is required"
   else
     let dir = identity_dir ~base_path in
@@ -678,12 +694,6 @@ let keywords_json (provider : Provider.t) =
   `List (List.map (fun word -> `String word) provider.Provider.keywords)
 ;;
 
-let login_kept_here (provider : Provider.t) =
-  match provider.credential_source with
-  | Provider.Oauth_exchange -> true
-  | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> false
-;;
-
 (* Every login of the service that Keepers can share, also one that this
    Keeper does not use: it may join it, and one that nobody uses can be deleted. *)
 let shared_logins_field ~base_path (provider : Provider.t) =
@@ -784,8 +794,9 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              | Ok (_ :: _) -> true
              | Ok [] | Error _ -> false
            in
-           (* What every row of a declared service says about its accounts and
-              their apps, whether or not the default catalog reads. *)
+           (* What every row of a declared service says about its accounts,
+              their apps and how it signs in, whether or not the default
+              catalog reads. *)
            let account_fields =
              [ ( "app_state"
                , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
@@ -795,6 +806,11 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              ; "login_kept_here", `Bool (login_kept_here provider)
              ; shared_logins_field ~base_path provider
              ]
+             (* A gh login is made before the service is attached, so a screen
+                has to know that the service uses one, and at which host. *)
+             @ (match provider.Provider.credential_source with
+                | Provider.Github_cli { hostname } -> [ "gh_hostname", `String hostname ]
+                | Provider.Oauth_exchange | Provider.No_credential | Provider.Operator_bearer -> [])
              @ apps_fields ~base_path ~provider
            in
            (match

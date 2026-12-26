@@ -742,8 +742,13 @@ export interface KeeperAttachedProvider {
   readonly registration_client_names?: readonly string[]
   /** Whether the service keeps logins under several account names apart; a gh login is one account. */
   readonly several_accounts: boolean
-  /** Whether masc made the login in the browser and keeps its tokens. A `gh` login and an operator's own token are not. */
+  /**
+   * Whether masc makes the login in the browser and keeps its tokens. A `gh` login and an operator's own token are
+   * not. Only a login made here uses an OAuth app.
+   */
   readonly login_kept_here: boolean
+  /** The host of the Keeper's `gh` login that the service uses. Absent for a service that signs in another way. */
+  readonly gh_hostname?: string
   /** The logins of the service that Keepers share. */
   readonly shared_logins: readonly SharedLogin[]
   /** Why the shared logins could not be listed. */

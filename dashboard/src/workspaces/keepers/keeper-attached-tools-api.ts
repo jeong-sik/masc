@@ -72,6 +72,7 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       registration_client_names: registrationClientNames(p.registration_client_names),
       several_accounts: p.several_accounts === true,
       login_kept_here: p.login_kept_here === true,
+      gh_hostname: asNonEmptyString(p.gh_hostname) ?? undefined,
       shared_logins: decodeSharedLogins(p.shared_logins),
       shared_logins_problem: asNonEmptyString(p.shared_logins_problem) ?? undefined,
       apps: decodeProviderApps(p.apps),

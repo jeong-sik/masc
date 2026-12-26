@@ -4061,7 +4061,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return json({
           providers: [
             { provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['gh_pr'] },
-            { provider: 'slack', provider_label: 'Slack', attached: false },
+            { provider: 'slack', provider_label: 'Slack', attached: false, login_kept_here: true },
           ],
         })
       }

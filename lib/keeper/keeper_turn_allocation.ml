@@ -42,11 +42,10 @@ let allocate ~(config : Workspace.config) ~keeper_name =
     Keeper_owner_registry.allocate_turn ~base_path:config.base_path ~keeper_name
   with
   | Ok turn_id -> Ok turn_id
+  | Error error when command_error_means_absent error -> Error (Keeper_absent error)
   | Error error ->
-    Error
-      (if command_error_means_absent error
-       then Keeper_absent error
-       else Owner_refused error)
+    Keeper_owner_registry.join_stop_under_way ~base_path:config.base_path;
+    Error (Owner_refused error)
 ;;
 
 let to_core_error ~(config : Workspace.config) ~keeper_name error =

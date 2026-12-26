@@ -110,7 +110,9 @@ let build store task =
     ignore (Keeper_chat_operation_settlement.cancel_queued store ~now:2. ~operation_id:target.operation_id |> store_ok);
     target
   | Wait.Running ->
-    ignore (claim store ~now:2.);
+    let claimed = claim store ~now:2. in
+    Keeper_chat_preparation_wait.enter_direct_preparation store ~now:2. ~operation_id:claimed.operation_id
+      ~execution_digest:claimed.execution_digest |> store_ok;
     target
   | Wait.Succeeded ->
     ignore (claim store ~now:2.);

@@ -407,6 +407,44 @@ let with_fresh store agent run = with_writer_lifetime @@ fun caller_sw ->
            in_caller_switch ~sw:caller_sw (fun sw -> run ~sw scope))))
 ;;
 
+(* The run of a [Succeeded_root] reads back what the last process recorded: its
+   newest turn is settled, so the run loop returns that result. There is no root
+   to finish or abort, and a turn it would open is refused by the journal. *)
+let with_succeeded ?on_terminal_disposition store scope run =
+  let ready =
+    match store.on_scope_ready, resume_locator store with
+    | Some persist, Some locator -> persist locator
+    | None, (Some _ | None) | Some _, None -> Ok ()
+  in
+  match ready with
+  | Error detail -> Error (execution_failure ("scope locator sink failed: " ^ detail))
+  | Ok () ->
+    Execution_context.with_resume_once (fun () ->
+      Execution_context.with_agent_scope scope (fun () ->
+        Result.bind (run ()) (fun value ->
+          Eio.Cancel.protect (fun () ->
+            notify_terminal scope on_terminal_disposition Terminal_succeeded)
+          |> Result.map (fun () -> value))))
+;;
+
+let with_running ?on_terminal_disposition store resume agent scope run =
+  let scope =
+    match resume with
+    | Resume_writer_exit_unproven _ -> scope
+    | Resume_after_writer_exit _ -> Execution_agent_scope.after_writer_exit scope
+  in
+  match prepare_scope store on_terminal_disposition scope with
+  | Error detail ->
+    abort_error
+      scope
+      on_terminal_disposition
+      (execution_failure ("scope locator sink failed: " ^ detail))
+  | Ok () ->
+    Execution_context.with_resume_once (fun () ->
+      with_scope ?on_terminal_disposition ?host_stop:store.host_stop
+        ~event_bus:agent.Agent_types.options.event_bus scope (fun () -> run scope))
+;;
+
 let with_resumed store resume agent run = with_writer_lifetime @@ fun caller_sw ->
   let locator =
     match resume with
@@ -421,30 +459,19 @@ let with_resumed store resume agent run = with_writer_lifetime @@ fun caller_sw 
     | Error failure ->
       Error (execution_failure (Execution_lane_writer.scope_failure_to_string failure))
     | Ok () ->
+      let run scope = in_caller_switch ~sw:caller_sw (fun sw -> run ~sw scope) in
       (match
-         Execution_agent_scope.resume_running
+         Execution_agent_scope.resume_root
            ~writer
            ~agent_name:agent.Agent_types.state.config.name
            locator
        with
        | Error error ->
          Error (execution_failure (Execution_agent_scope.error_to_string error))
-       | Ok scope ->
-         let scope =
-           match resume with
-           | Resume_writer_exit_unproven _ -> scope
-           | Resume_after_writer_exit _ -> Execution_agent_scope.after_writer_exit scope
-         in
-         (match prepare_scope store on_terminal_disposition scope with
-          | Error detail ->
-            abort_error
-              scope
-              on_terminal_disposition
-              (execution_failure ("scope locator sink failed: " ^ detail))
-          | Ok () ->
-            Execution_context.with_resume_once (fun () ->
-              with_scope ?on_terminal_disposition ?host_stop:store.host_stop ~event_bus:agent.Agent_types.options.event_bus scope (fun () ->
-                in_caller_switch ~sw:caller_sw (fun sw -> run ~sw scope))))))
+       | Ok (Execution_agent_scope.Running_root scope) ->
+         with_running ?on_terminal_disposition store resume agent scope run
+       | Ok (Execution_agent_scope.Succeeded_root scope) ->
+         with_succeeded ?on_terminal_disposition store scope (fun () -> run scope)))
 ;;
 
 let with_store store agent run =

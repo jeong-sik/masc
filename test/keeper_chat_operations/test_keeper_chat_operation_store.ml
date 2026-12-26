@@ -63,6 +63,18 @@ let get_exn store operation_id =
 
 let state operation = Operation.state_to_string operation.Operation.state
 
+let claim_exn ?batch store ~now =
+  match store_ok (Keeper_chat_operation_queue.claim_next ?batch store ~now) with
+  | Some operation -> operation
+  | None -> fail "no operation was claimable"
+;;
+
+(* What a turn records before it lets an official client run. *)
+let enter_dispatch store ~now (operation : Operation.t) =
+  store_ok (Keeper_chat_preparation_wait.enter_direct_preparation store ~now
+    ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest)
+;;
+
 let finalize_statement stmt =
   let rc = Sqlite3.finalize stmt in
   ignore (Sys.opaque_identity stmt);
@@ -262,7 +274,7 @@ let test_restart_interrupts_running_once_and_preserves_queued () =
   in
   submit running_id "running" 1.0;
   submit queued_id "queued" 2.0;
-  ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:3.0));
+  enter_dispatch store ~now:3.5 (claim_exn store ~now:3.0);
   store_ok (Keeper_chat_operation_store.close store);
   let reopened = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
   Fun.protect
@@ -1003,7 +1015,7 @@ let test_batch_restart_and_commit_failure () =
   (match Keeper_chat_operation_queue.claim_next ~batch store ~now:2. with Error _ -> () | Ok _ -> fail "precommit failure claimed batch");
   check bool "failed commit has no membership" true ((get_exn store second).batch_membership = None);
   check int "failed commit leaves both queued" 2 (store_ok (Keeper_chat_operation_store.inventory store)).queued_count;
-  ignore (store_ok (Keeper_chat_operation_queue.claim_next ~batch store ~now:3.));
+  enter_dispatch store ~now:3.5 (claim_exn ~batch store ~now:3.);
   store_ok (Keeper_chat_operation_store.close store);
   let reopened = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
   Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened)) (fun () ->
@@ -1011,6 +1023,58 @@ let test_batch_restart_and_commit_failure () =
     List.iter (fun operation_id -> check string "restart settles each identity" "failed"
       (state (get_exn reopened operation_id))) [first; second];
     check int "restart does not replay follower" 0 (store_ok (Keeper_chat_operation_store.inventory reopened)).queued_count)
+;;
+
+(* A crash between the claim and the first request. The claimed message and the
+   one batched with it wait again, and the next claim takes both with the same
+   input. *)
+let test_batch_restart_before_dispatch () =
+  with_store "batch-restart-undispatched" @@ fun path store ->
+  let first = id "undispatched-first" and second = id "undispatched-second" in
+  List.iter (fun operation_id -> ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id
+    ~source:(source "same") ~input:(input "original")))) [first; second];
+  let batch _ _ = Ok (Some { Keeper_chat_operation_queue.members = [first; second]; input = input "combined" }) in
+  let claimed = claim_exn ~batch store ~now:2. in
+  store_ok (Keeper_chat_operation_store.close store);
+  let reopened = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened)) (fun () ->
+    ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:3.));
+    let again = claim_exn reopened ~now:4. in
+    check bool "the same message leads" true (Id.equal claimed.operation_id again.operation_id);
+    check bool "with the same input" true (claimed.input = again.input);
+    ignore (store_ok (Keeper_chat_operation_settlement.succeed_running reopened ~now:5. ~operation_id:again.operation_id ~outcome_ref:"answer"));
+    List.iter (fun operation_id -> check string "one answer ends both" "succeeded"
+      (state (get_exn reopened operation_id))) [first; second])
+;;
+
+(* "Do X" is claimed and cut before it is sent, "cancel that" waits behind it.
+   After the restart they run in the order they were written, also when another
+   message is admitted ahead of the background work. [claim] takes X alone or
+   with the message right behind it as one batch. *)
+let test_an_unsent_message_keeps_its_place claim_x () =
+  with_store "unsent-place" @@ fun path store ->
+  let submit ?priority store ~now name =
+    ignore (accepted (store_ok (Keeper_chat_operation_queue.submit ?priority store ~now
+      ~operation_id:(id name) ~source:(source "actor") ~input:(input name))) : Operation.t) in
+  submit store ~now:1. "do-x";
+  submit store ~now:2. "do-x-details";
+  let claimed : Operation.t = claim_x store in
+  submit store ~now:4. "cancel-that";
+  store_ok (Keeper_chat_operation_store.close store);
+  let reopened = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close reopened)) (fun () ->
+    ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor
+      ~cause:Keeper_chat_operation_settlement.After_process_restart reopened ~now:5.));
+    let alone (incoming : Operation.t) _ =
+      Ok (Some {Keeper_chat_operation_queue.members = [incoming.operation_id]; input = input "alone"}) in
+    let joins_older (_ : Operation.t) candidates =
+      Ok (Some {Keeper_chat_operation_queue.members =
+        List.map (fun (row : Operation.t) -> row.operation_id) candidates; input = input "all"}) in
+    submit ~priority:(if Option.is_some claimed.batch_membership then alone else joins_older)
+      reopened ~now:6. "interactive";
+    let next = claim_exn reopened ~now:7. in
+    check string "the cut message is claimed first" "do-x" (Id.to_string next.operation_id);
+    check bool "with the input it had" true (next.input = claimed.input))
 ;;
 
 let test_interactive_admission_prioritizes_cohort_atomically () =
@@ -1328,6 +1392,14 @@ let () =
         ; test_case "indexed request history retires a replaced journal even for an empty pair" `Quick
             test_indexed_request_history_rejects_recreated_same_path_before_empty_answer
         ; test_case "batch restart and failed commit" `Quick test_batch_restart_and_commit_failure
+        ; test_case "batch restart before dispatch" `Quick test_batch_restart_before_dispatch
+        ; test_case "an unsent message keeps its place after a restart" `Quick
+            (test_an_unsent_message_keeps_its_place (fun store -> claim_exn store ~now:3.))
+        ; test_case "an unsent batch keeps its place after a restart" `Quick
+            (test_an_unsent_message_keeps_its_place (fun store ->
+               claim_exn store ~now:3. ~batch:(fun _ _ ->
+                 Ok (Some {Keeper_chat_operation_queue.members = [id "do-x"; id "do-x-details"];
+                           input = input "combined"}))))
         ; test_case "priority preserves other producers, replay and running boundary" `Quick
           test_priority_keeps_other_producers_and_survives_reopen
         ; test_case "automatic priority preserves accepted FIFO while a turn runs" `Quick

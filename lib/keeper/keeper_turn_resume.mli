@@ -37,6 +37,17 @@ val checkpoint : t -> Agent_core.Checkpoint.t option
 (** The history the turn goes on from. An official client keeps its own, so
     its continuation has none. *)
 
+val history_before :
+  t -> Agent_core.Types.message list -> Agent_core.Types.message list
+(** The part of the history that was there before the turn. A resumed native
+    call goes on from a history that already holds the turn's input, and possibly
+    its whole answer. *)
+
+val turn_in_history : t -> Keeper_direct_native_continuation.turn option
+(** The turn the history already names for this request. The process that ran it
+    first can have counted that turn, so the one that goes on has another
+    number, but the history holds the exchange once. *)
+
 val admitted : t -> Keeper_turn_start.admitted option
 (** {!checkpoint} with the System a native call recorded. *)
 

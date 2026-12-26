@@ -70,11 +70,16 @@ let prioritize_admission db select (incoming : Operation.t) =
       && List.map (fun (row : Operation.t) -> row.operation_id) selected = members
     then Ok () else Error (Keeper_chat_operation_store.Invalid_input "interactive cohort must include the new request in existing queue order") in
   (* Keep the compatible cohort's accepted order, moving outsiders behind it.
-     Insertion and every queue position commit together; a replay does neither. *)
+     Insertion and every queue position commit together; a replay does neither.
+     A frozen batch that a restart cut before it was sent did not have its turn
+     yet and cannot join the cohort, so it stays where it was. *)
   let rec move = function
     | [] -> Ok ()
     | (row : Operation.t) :: rest when List.exists (Id.equal row.operation_id) members -> move rest
     | row :: rest ->
+      let* execution = Keeper_chat_operation_store.semantic_get_with_db db
+          (Keeper_execution_scope_id.direct_operation row.operation_id) in
+      if Option.is_some (Keeper_chat_execution_record.undispatched execution) then move rest else
       let* sequence = Keeper_chat_operation_store.next_sequence db in
       let* () = with_statement db ~operation:"prioritize admitted cohort"
         "UPDATE operations SET sequence = ? WHERE operation_id = ? AND state = 'queued'"
@@ -220,7 +225,7 @@ let next_runtime_retry_wake store ~now =
                | Some _ | None -> Some restart.Semantic.earliest_start)
              else earliest
            | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
-           | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution
+           | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution | Semantic.Cut_call _
            | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _ -> earliest)
         | Semantic.Preparing | Semantic.Ready | Semantic.Running
         | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
@@ -339,6 +344,9 @@ let claim_next ?(may_start=fun _ -> true) ?batch store ~now =
                       if Sqlite3.changes store.Keeper_chat_operation_store.db = 1
                       then Ok ()
                       else Error (Keeper_chat_operation_store.Integrity_error "queued FIFO head changed under sole writer"))
+               in
+               let* () =
+                 Keeper_chat_execution_record.record_claimed_execution_with_db store ~now expected
                in
                result := Some expected;
                Ok ())

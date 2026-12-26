@@ -14,6 +14,7 @@ val finalize :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   turn_ref:Ids.Turn_ref.t ->
+  turn_in_history:Ids.Turn_id.t option ->
   session:Keeper_types.session_context ->
   append_manifest:Keeper_agent_run_turn_helpers.append_manifest_fn ->
   acc:Keeper_run_tools_hook_accumulator.hook_accumulator ->

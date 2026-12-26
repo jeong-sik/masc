@@ -727,23 +727,32 @@ let test_corrupt_input_cannot_become_fresh_or_repaired () =
     check string "corrupt payload evidence is retained" before (raw_file path)))
     [`Null; `Assoc ["payload", `String "different input with stale digest"]]
 
-let test_dispatch_admission_requires_semantic_checkpoint () =
-  with_store (fun _path store ->
-    submit store ~now:1. "no-preparation" fixture_input;
+(* A claim proves nothing ran until dispatch is entered. A row whose record is
+   gone proves nothing, so it gets no dispatch. *)
+let test_dispatch_admission_begins_the_claimed_execution () =
+  let enter store ~now (operation : Chat.t) execution_digest =
+    Keeper_chat_preparation_wait.enter_direct_preparation store ~now ~operation_id:operation.operation_id ~execution_digest in
+  let nothing_sent store (operation : Chat.t) =
+    Keeper_chat_native_call.goes_on_after_restart store ~operation_id:operation.operation_id |> store_ok in
+  with_store (fun path store ->
+    submit store ~now:1. "claimed" fixture_input;
     let operation = claim store ~now:2. in
-    let scope = direct_scope operation in
-    let before = Chat.to_json operation in
-    check bool "fresh claimed operation has no semantic preparation" true
-      (Keeper_chat_execution_record.semantic_get store scope |> execution_ok = None);
-    (match Keeper_chat_preparation_wait.enter_direct_preparation store ~now:3. ~operation_id:operation.operation_id
-        ~execution_digest:operation.execution_digest with
+    check bool "nothing was sent for a claim" true (nothing_sent store operation);
+    (match enter store ~now:3. operation (hash "another input") with
      | Error (Keeper_chat_operation_store.Invalid_input _) -> ()
      | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
-     | Ok () -> fail "an operation without semantic preparation gained dispatch admission");
-    let after = Keeper_chat_operation_store.get store operation.operation_id |> store_ok |> Option.get in
-    check bool "refused admission preserves exact operation and input" true (Chat.to_json after = before);
-    check bool "refused admission creates no semantic row" true
-      (Keeper_chat_execution_record.semantic_get store scope |> execution_ok = None))
+     | Ok () -> fail "another input gained dispatch admission");
+    check bool "a refused dispatch sends nothing" true (nothing_sent store operation);
+    enter store ~now:4. operation operation.execution_digest |> store_ok;
+    check bool "an entered dispatch may have run" false (nothing_sent store operation);
+    enter store ~now:5. operation operation.execution_digest |> store_ok;
+    check bool "the next candidate enters too" false (nothing_sent store operation);
+    with_db path (fun db -> sql db "DELETE FROM semantic_executions");
+    check bool "a missing record is no proof" false (nothing_sent store operation);
+    match enter store ~now:6. operation operation.execution_digest with
+    | Error (Keeper_chat_operation_store.Integrity_error _) -> ()
+    | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
+    | Ok () -> fail "an operation without an execution record gained dispatch admission")
 
 let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?retry_fault client_kind fault () =
   with_path (fun path ->
@@ -927,8 +936,8 @@ let () =
           (test_preparation_wait_preserves_official_checkpoint ~agent_core:true Execution.Codex None);
         test_case "Agent Core uncertain wait retains its exact checkpoint" `Quick
           (test_preparation_wait_preserves_official_checkpoint ~agent_core:true Execution.Codex (Some Keeper_chat_operation_store.For_testing.Fail_after_commit));
-        test_case "fresh claim without semantic checkpoint refuses dispatch admission" `Quick
-          test_dispatch_admission_requires_semantic_checkpoint;
+        test_case "dispatch admission begins the claimed execution" `Quick
+          test_dispatch_admission_begins_the_claimed_execution;
         test_case "Codex after consume retains original authority" `Quick
           (test_preparation_wait_preserves_official_checkpoint Execution.Codex None);
         test_case "Antigravity after consume retains original authority" `Quick

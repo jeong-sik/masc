@@ -1085,6 +1085,7 @@ let references_in_chat_operation_store ~mode ~ownership_root path =
                | Keeper_semantic_execution.Checkpointed _
                | Keeper_semantic_execution.Official_checkpointed _
                | Keeper_semantic_execution.Interrupted_execution
+               | Keeper_semantic_execution.Cut_call _
                | Keeper_semantic_execution.Runtime_retry _
                | Keeper_semantic_execution.Gate_wait _
                | Keeper_semantic_execution.Input_wait _ ->

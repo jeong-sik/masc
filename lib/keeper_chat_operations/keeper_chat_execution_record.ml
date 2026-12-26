@@ -27,7 +27,7 @@ let interrupted_without_references (execution : Semantic.t) =
     | Semantic.Preparation_wait _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
     | Semantic.Suspended _ | Semantic.Settled _
     | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
-        | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Runtime_retry _
+        | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Cut_call _ | Semantic.Runtime_retry _
         | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}),
     (Keeper_native_call.No_native_call | Keeper_native_call.Active _
     | Keeper_native_call.Terminal_unacknowledged _) -> None
@@ -67,7 +67,7 @@ let input_wait_state = function
   | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running
       | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
       | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
-          | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution
+          | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution | Semantic.Cut_call _
           | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _);_});_}
   | None -> None
 
@@ -76,7 +76,7 @@ let gate_state = function
   | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running
       | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
       | Semantic.Recovering {origin=(Semantic.Runtime_retry _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _}
+          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Cut_call _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _}
   | None -> None
 
 let semantic_canonical execution = Keeper_chat_operation_store.canonical_json "semantic execution" (Semantic.to_json execution)
@@ -197,7 +197,8 @@ let insert_semantic db execution =
       expect_done db stmt ~operation:"persist semantic admission")
 ;;
 (* Every semantic write that can stop naming a reference is this CAS: an
-   insert names only new references, and no row is deleted. *)
+   insert names only new references, and the one row that is deleted
+   ([undo_claim_with_db]) names none. *)
 let same_source (left : Semantic.source_member) (right : Semantic.source_member) =
   left.post_id = right.post_id && left.admitted_revision = right.admitted_revision
   && left.source_sha256 = right.source_sha256
@@ -259,6 +260,34 @@ let requeue_continuation_with_db db operation =
   Ok moved
 ;;
 
+let change_operation db ~label sql (operation : Operation.t) id =
+  with_statement db ~operation:label sql (fun statement ->
+    let* () = bind_text db statement ~operation:(label ^ " id") 1 id in
+    let* () = expect_done db statement ~operation:label in
+    if Sqlite3.changes db = 1 then Ok ()
+    else Error (Keeper_chat_operation_store.Not_running operation.operation_id))
+;;
+
+(* A stop took the slot from this operation, which did not give it up. It keeps
+   its sequence, so it runs before the messages submitted after it. *)
+let return_to_place_with_db db (operation : Operation.t) =
+  let* returned = Reducer.apply operation Reducer.Requeue_continuation
+    |> Result.map_error (Keeper_chat_operation_store.reducer_error operation.operation_id) in
+  let+ () = change_operation db ~label:"return stopped operation"
+    "UPDATE operations SET state = 'queued', started_at = NULL WHERE operation_id = ? AND state = 'running'"
+    operation (Id.to_string operation.operation_id) in
+  returned
+;;
+
+(* The call stays Active for the next claim. Only the operation that holds the
+   slot has a running record, so the record leaves that phase with the row. *)
+let requeue_cut_call_with_db store ~now operation ~expected =
+  let* next = Semantic.apply ~now (Semantic.Suspend_cut_call "a restart cut the running call") expected
+    |> Result.map_error semantic_error_to_store_error in
+  let* () = update_semantic store ~expected next in
+  return_to_place_with_db store.Keeper_chat_operation_store.db operation
+;;
+
 let reorder_released_execution_with_db store ~now operation ~expected next =
   let before = Receipt_wait_state.placement ~now expected in
   let after = Receipt_wait_state.placement ~now next in
@@ -270,6 +299,73 @@ let reorder_released_execution_with_db store ~now operation ~expected next =
 
 let semantic_transition ~now action execution =
   Semantic.apply ~now action execution |> Result.map_error semantic_error_to_store_error
+;;
+
+(* The claim records the execution [Ready] in its own transaction, so [Ready]
+   says that the request of this operation reached neither a model nor a
+   client: whatever sends it begins the execution first. A call a restart cut
+   goes back to the phase it was cut in, because its operation holds the slot
+   again. A Running row without a record was claimed by an older image and says
+   nothing. *)
+let record_claimed_execution_with_db store ~now (operation : Operation.t) =
+  let db = store.Keeper_chat_operation_store.db in
+  let* recorded = direct_execution_with_db db operation in
+  match recorded with
+  | Some ({Semantic.phase = Semantic.Recovering {origin = Semantic.Cut_call _; _}; _} as expected) ->
+    let* next = semantic_transition ~now Semantic.Resume_cut_call expected in
+    update_semantic store ~expected next
+  | Some {Semantic.phase = (Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _
+      | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Preparation_wait _
+      | Semantic.Suspended _ | Semantic.Settled _
+      | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
+          | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution
+          | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _
+          | Semantic.Input_restart _); _}); _} -> Ok ()
+  | None ->
+    let* input = Rows.required_option "claimed operation input" operation.input in
+    let* created =
+      Semantic.create ~id:(Keeper_execution_scope_id.direct_operation operation.operation_id)
+        ~input ~sources:[] ~now
+      |> Result.map_error semantic_error_to_store_error in
+    let* ready = semantic_transition ~now Semantic.Confirm_sources created in
+    insert_semantic db ready
+;;
+
+type running_execution = { recorded : Semantic.t; begun : Semantic.t }
+
+let begin_execution ~now = function
+  | None ->
+    Error (Keeper_chat_operation_store.Integrity_error "running direct operation has no execution record")
+  | Some ({Semantic.phase = Semantic.Ready; _} as recorded) ->
+    let* begun = semantic_transition ~now Semantic.Begin_execution recorded in
+    Ok {recorded; begun}
+  | Some ({Semantic.phase = (Semantic.Preparing | Semantic.Running | Semantic.Preparing_checkpoint _
+      | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Recovering _
+      | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _); _} as recorded) ->
+    Ok {recorded; begun = recorded}
+;;
+
+let undispatched = function
+  | Some {Semantic.phase = Semantic.Ready; _} as execution -> execution
+  | Some {Semantic.phase = (Semantic.Preparing | Semantic.Running | Semantic.Preparing_checkpoint _
+      | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ | Semantic.Recovering _
+      | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _); _}
+  | None -> None
+;;
+
+(* The claim changed nothing but the row's state and wrote the record, so taking
+   both back makes the row the queued message it was, in the place it had. A
+   frozen batch cannot be taken apart: it keeps its record, which is what holds
+   its members and its input together. *)
+let undo_claim_with_db db (operation : Operation.t) =
+  let* (_ : Operation.t) = return_to_place_with_db db operation in
+  let* batch = Keeper_chat_operation_store.batch_execution_with_db db operation.operation_id in
+  match batch with
+  | Some _ -> Ok ()
+  | None ->
+    change_operation db ~label:"drop undispatched execution"
+      "DELETE FROM semantic_executions WHERE scope_key = ? AND phase = 'ready'"
+      operation (Rows.scope_key (Keeper_execution_scope_id.direct_operation operation.operation_id))
 ;;
 
 let confirm_semantic_transition store expected result =

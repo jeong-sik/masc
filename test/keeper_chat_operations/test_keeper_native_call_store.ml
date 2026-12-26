@@ -229,7 +229,9 @@ let test_terminal_restart_never_dispatches () =
   | Keeper_chat_operation_inspection.Stored_operations _ | Keeper_chat_operation_inspection.Missing_store ->
     fail "the settled execution was still outstanding"
 
-let test_restart_without_native_call () = with_store @@ fun _path store _operation ->
+let test_restart_without_native_call () = with_store @@ fun _path store operation ->
+  Keeper_chat_preparation_wait.enter_direct_preparation store ~now:3. ~operation_id:operation.operation_id
+    ~execution_digest:operation.execution_digest |> ok;
   ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok);
   check_failures store ~kind:Operation.Interrupted_by_restart ~issue:None [operation_id]
 

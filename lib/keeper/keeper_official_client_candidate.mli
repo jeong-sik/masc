@@ -26,6 +26,9 @@ type turn =
   ; fork_history : Keeper_request_tool_access.fork_history option
   ; required_native_posture : Runtime_native_tools.posture option
   ; pre_tool_rejects : Keeper_official_client_host.rejected_tool_call list ref
+  ; native_binding : Keeper_direct_native_continuation.binding option
+        (** The direct operation the turn answers. Its store records that a
+            client was entered before the client is called. *)
   ; media_store : Agent_core.History.media_store
   ; outbox_viewer : Keeper_client_tool_outbox.viewer
   ; read_retained_media : Keeper_client_tool_outbox.media_reader option

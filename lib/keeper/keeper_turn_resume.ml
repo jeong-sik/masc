@@ -70,6 +70,18 @@ let checkpoint = function
   | Gate_decision admission -> Gate.checkpoint admission
 ;;
 
+let history_before resume messages =
+  match resume with
+  | Native_call resumed ->
+    List.take (List.length messages - Native.messages_of_turn resumed) messages
+  | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> messages
+;;
+
+let turn_in_history = function
+  | Native_call resumed -> Native.turn resumed
+  | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> None
+;;
+
 let recorded_system = function
   | Native_call resumed ->
     Some

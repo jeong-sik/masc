@@ -146,4 +146,6 @@ let update_native_call (a : Actor.t) ~operation_id ~execution_digest change =
       a.inherited_calls <- Actor.Call_id_set.remove call_id a.inherited_calls);
     response
   | Keeper_native_call.Checkpoint _ | Keeper_native_call.Terminal _ -> persist ()
+  | Keeper_native_call.Reopen _ ->
+    Actor.refuse "only a restart settlement opens an ended native call again"
 ;;

@@ -786,6 +786,7 @@ let test_stopping_cancels_and_joins_active_child () =
   let settled = ref None in
   let original_turn = Ids.Turn_ref.make ~trace_id:"stopping-active-original" ~absolute_turn:1 in
   let named_when_stopped = ref None in
+  let owner_started, resolve_owner = Eio.Promise.create () in
   let record_settled ~keeper_name ~claimed_operation_id ~operations:_ ~execution =
     settled := Some (keeper_name, claimed_operation_id, execution)
   in
@@ -793,7 +794,9 @@ let test_stopping_cancels_and_joins_active_child () =
     match claim () with
     | Error error -> fail (Keeper_owner_error.error_to_string error)
     | Ok None -> fail "active-child test did not claim its operation"
-    | Ok (Some _) ->
+    | Ok (Some (operation : Chat_operation.t)) ->
+      Keeper_owner.enter_direct_preparation (Eio.Promise.await owner_started)
+        ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest |> owner_ok;
       Eio.Switch.on_release child_sw (fun () ->
         Eio.Promise.resolve resolve_child_released ());
       (* The server runs the turn in a fiber it forks here, and that fiber
@@ -819,6 +822,7 @@ let test_stopping_cancels_and_joins_active_child () =
          ~initial_meta:(Some (make_meta "stopping-active-child"))
          ())
   in
+  Eio.Promise.resolve resolve_owner owner;
   let operation_id = operation_id "kmsg-stopping-active-child" in
   ignore
     (owner_ok

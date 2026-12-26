@@ -400,10 +400,13 @@ let test_operator_interrupt_settles_as_typed_cancel () =
 let test_a_cancelled_parent_settles_as_a_restart () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
+  let owner_started, resolve_owner = Eio.Promise.create () in
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match owner_ok (claim ()) with
     | None -> fail "expected claim"
-    | Some (_ : Chat_operation.t) ->
+    | Some (operation : Chat_operation.t) ->
+      Keeper_owner.enter_direct_preparation (Eio.Promise.await owner_started)
+        ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest |> owner_ok;
       raise (Eio.Cancel.Cancelled (Failure "the server switch ended"))
   in
   let owner =
@@ -416,6 +419,7 @@ let test_a_cancelled_parent_settles_as_a_restart () =
          ~initial_meta:(Some (make_meta "cancelled-parent"))
          ())
   in
+  Eio.Promise.resolve resolve_owner owner;
   let operation_id = operation_id "kmsg-cancelled-parent" in
   ignore
     (owner_ok
@@ -1223,6 +1227,82 @@ let test_operation_id_interrupt_leaves_an_autonomous_slot_holder_alone () =
   Eio.Promise.resolve resolve_release_autonomous ()
 ;;
 
+(* A turn that ends with a cancellation nobody at this Owner sent. No restart
+   is coming, so its operation may not hold the queue. *)
+let test_a_foreign_cancellation_does_not_hold_the_queue () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let turns = ref 0 in
+  let second_settled, resolve_second_settled = Eio.Promise.create () in
+  let operation_executor ~sw:_ ~keeper_name:_ ~claim =
+    match owner_ok (claim ()) with
+    | None -> fail "the turn claimed nothing"
+    | Some (_ : Chat_operation.t) ->
+      incr turns;
+      if !turns = 1
+      then raise (Eio.Cancel.Cancelled (Failure "a switch of the turn failed"))
+      else Keeper_operation_runner.Operation_succeeded { outcome_ref = "second-turn" }
+  in
+  let second = operation_id "kmsg-after-foreign-cancellation" in
+  let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution:_ =
+    match claimed_operation_id with
+    | Some id when Chat_operation.Operation_id.equal id second ->
+      Eio.Promise.resolve resolve_second_settled ()
+    | Some _ | None -> ()
+  in
+  let owner =
+    owner_ok
+      (start_owner_with_executor ~sw ~on_execution_settled
+         ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+         ~operation_executor:(Some operation_executor) ~keeper_name:"foreign-cancellation"
+         ~initial_meta:(Some (make_meta "foreign-cancellation")) ())
+  in
+  List.iter
+    (fun operation_id ->
+       ignore
+         (owner_ok
+            (Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
+               ~input:(operation_input "do it"))))
+    [ operation_id "kmsg-foreign-cancellation"; second ];
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
+    Eio.Promise.await second_settled)
+;;
+
+(* The stop reaches a turn that sent nothing, and something of the turn fails
+   while it is taken down. The message still waits for the next process. *)
+let test_a_teardown_failure_does_not_lose_an_unsent_message () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let claimed, resolve_claimed = Eio.Promise.create () in
+  let operation_executor ~sw:child_sw ~keeper_name:_ ~claim =
+    ignore (owner_ok (claim ()) : Chat_operation.t option);
+    Eio.Fiber.fork ~sw:child_sw (fun () ->
+      try Eio.Fiber.await_cancel () with
+      | Eio.Cancel.Cancelled _ -> failwith "teardown failed");
+    Eio.Promise.resolve resolve_claimed ();
+    Eio.Fiber.await_cancel ()
+  in
+  let owner =
+    owner_ok
+      (start_owner_with_executor ~sw
+         ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+         ~operation_executor:(Some operation_executor) ~keeper_name:"stop-teardown"
+         ~initial_meta:(Some (make_meta "stop-teardown")) ())
+  in
+  let operation_id = operation_id "kmsg-stop-teardown" in
+  ignore
+    (owner_ok
+       (Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
+          ~input:(operation_input "do it")));
+  Eio.Promise.await claimed;
+  owner_ok (Keeper_owner.begin_stopping owner);
+  match (Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id))).state with
+  | Chat_operation.Running _ -> ()
+  | (Chat_operation.Queued | Chat_operation.Succeeded _ | Chat_operation.Failed _
+    | Chat_operation.Cancelled _) as state ->
+    fail ("the unsent message ended as " ^ Chat_operation.state_to_string state)
+;;
+
 let suites =
   [ ( "running and stopping operations"
     , [ test_case
@@ -1245,6 +1325,10 @@ let suites =
             "stale exact interrupt cannot cancel replacement"
             `Quick
             test_exact_operation_interrupt_cannot_cancel_its_replacement
+      ; test_case "a foreign cancellation does not hold the queue" `Quick
+          test_a_foreign_cancellation_does_not_hold_the_queue
+      ; test_case "a teardown failure does not lose an unsent message" `Quick
+          test_a_teardown_failure_does_not_lose_an_unsent_message
       ; test_case "chat stop cancels the turn and the queue continues" `Quick
             test_chat_interrupt_cancels_the_turn_and_the_queue_continues
       ; test_case "stale chat stop cannot cancel a successor" `Quick

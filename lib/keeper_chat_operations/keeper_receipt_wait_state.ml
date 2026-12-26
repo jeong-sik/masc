@@ -58,7 +58,7 @@ let admission_phase ~now ~placed_at (phase : Semantic.phase) =
      | Runtime_retry {not_before=Some at; _} -> observe (fun early -> Admission.Retry early) at
      | Input_restart restart ->
        observe (fun early -> Admission.Restart_input early) restart.earliest_start
-     | Unconfirmed_sources | Confirmed_undispatched | Interrupted_execution -> Admission.Plain, false)
+     | Unconfirmed_sources | Confirmed_undispatched | Interrupted_execution | Cut_call _ -> Admission.Plain, false)
   | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _
   | Resuming_gate _ | Settled _ -> Admission.Plain, false
 ;;
@@ -199,8 +199,9 @@ let outcome_of_laws = function
    - Cancel: [cancel_queued], which settles the execution in the same
      transaction and so releases its entries.
    - Restart: [settle_running_without_executor ~cause:After_process_restart].
-     A [Running] row with a durable continuation goes back to [Queued]
-     instead; the table is for the row without one. *)
+     A [Running] row with a durable continuation, or one for which nothing was
+     sent yet, goes back to [Queued] instead; the table is for the row whose
+     execution began without a continuation. *)
 let step task event =
   Laws.step (task_to_laws task) (event_to_laws event) |> outcome_of_laws
 ;;

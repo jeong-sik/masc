@@ -272,6 +272,7 @@ let keep_canonical_turn
       ~(config : Workspace.config)
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~turn_ref
+      ~turn_in_history
       ~tool_calls
       ~usage
       ~user_message
@@ -280,7 +281,13 @@ let keep_canonical_turn
       (run : Keeper_turn_driver.named_run_result)
   =
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
-  let turn_id = Ids.Turn_id.of_string (Ids.Turn_ref.to_string turn_ref) in
+  (* The next turn looks the stored turns up in the history by name, and adds
+     those it does not find. *)
+  let turn_id =
+    match turn_in_history with
+    | Some named -> named
+    | None -> Ids.Turn_id.of_string (Ids.Turn_ref.to_string turn_ref)
+  in
   let kept, skipped =
     match run.official_client_settlement with
     | Some { Keeper_official_client_session_store.client_kind = Acp; _ } ->
@@ -358,6 +365,7 @@ let finalize
       ~config
       ~meta
       ~turn_ref
+      ~turn_in_history
       ~session
       ~append_manifest
       ~(acc : Keeper_run_tools_hook_accumulator.hook_accumulator)
@@ -384,7 +392,7 @@ let finalize
     close_history ~meta ~turn_ref ~session ~append_manifest ~checkpoints ~turn_log
       ~history_messages ~completion ~reply run
   in
-  keep_canonical_turn ~config ~meta ~turn_ref ~tool_calls ~usage ~user_message ~input_speaker
+  keep_canonical_turn ~config ~meta ~turn_ref ~turn_in_history ~tool_calls ~usage ~user_message ~input_speaker
     ~reply run;
   (match run.checkpoint_owner with
    | Runtime_execution.Official_client ->

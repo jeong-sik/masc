@@ -1050,8 +1050,13 @@ let run_turn
                         world_observation);
                  Result.bind reply (fun reply ->
                    Keeper_agent_run_finalize_response.finalize answered
-                     ~config ~meta ~turn_ref ~session ~append_manifest ~acc ~checkpoints ~turn_log
-                     ~history_messages ~history_assistant_source ~prompt_metrics
+                     ~config ~meta ~turn_ref ~turn_in_history:
+                       (Option.map
+                          (fun (turn : Keeper_direct_native_continuation.turn) -> turn.name)
+                          (Keeper_turn_resume.turn_in_history resume))
+                     ~session ~append_manifest ~acc ~checkpoints ~turn_log
+                     ~history_messages:(Keeper_turn_resume.history_before resume history_messages)
+                     ~history_assistant_source ~prompt_metrics
                      ~attribution:(Requests.attribution requests)
                      ~completion ~user_message ~input_speaker ~reply))
                in

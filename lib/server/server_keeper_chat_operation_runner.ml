@@ -707,10 +707,12 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
               ~operation_state ~pending_continuation ~outcome ~delivery))))))))
 
   in
-  match
-    Keeper_turn_dispatch_authority.run execute_admitted
-  with
-  | execution -> execution
+  match Keeper_turn_dispatch_authority.run execute_admitted with
+  | Keeper_operation_runner.Operation_failed _ as failed ->
+    Keeper_owner_registry.join_stop_under_way ~base_path;
+    failed
+  | ( Operation_deferred | Operation_succeeded _ | Operation_handed_over _ ) as execution ->
+    execution
 ;;
 
 let journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume =

@@ -427,6 +427,14 @@ val begin_stopping_all
     after each active child has joined its terminal persistence attempt. The
     fence refuses every lookup except the native call receipt commands above. *)
 
+val join_stop_under_way : base_path:string -> unit
+(** For a fiber of an Owner's running child, before it records or tells that
+    its turn failed. Returns at once while the inventory is not stopping. After
+    {!begin_stopping_all} raised the fence it waits for the cancellation that
+    stop sends to every running child, and raises it: the Owner then decides
+    whether the operation waits for the next process or ends as interrupted.
+    A failure of the turn's own that comes in that moment ends the same way. *)
+
 val earlier_message_waits
   :  base_path:string
   -> Keeper_fork_store.row

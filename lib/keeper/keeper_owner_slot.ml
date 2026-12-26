@@ -67,11 +67,10 @@ let ended_by_exception ~returned = function
      left for the next process and the settlement of its operation agree. *)
   | exn when Keeper_owner_signals.is_server_stop exn ->
     (match returned with
-     (* The turn ended before the stop reached it: its answer is
-        delivered, or its continuation is committed. *)
-     | Some ((Runner.Operation_succeeded _ | Runner.Operation_handed_over _ | Runner.Operation_deferred) as ended) ->
-       ended, Runner.Child_returned
-     | Some (Runner.Operation_failed _) | None ->
+     (* The turn ended before the stop reached it: its answer or its failure
+        is told, or its continuation is committed. *)
+     | Some ended -> ended, Runner.Child_returned
+     | None ->
        ( failed_without_turn Chat_operation.Interrupted_by_restart
            "Keeper owner stopped the active turn"
        , Runner.Child_stopped_by_owner ))
@@ -84,9 +83,10 @@ let ended_by_exception ~returned = function
     ( failed_without_turn Chat_operation.Turn_cancelled
         Keeper_registry_types.operator_interrupt_detail
     , Runner.Child_interrupted_by_operator )
-  (* An operator's stop is one of the shapes above, so what is left
-     came from a switch above the turn, which only the end of the
-     server cancels. Nobody called the request off. *)
+  (* An operator's stop is one of the shapes above, so nobody called the
+     request off. The end of the server cancels a switch above the turn, and a
+     switch of the turn's own that failed can leave its cancellation here too:
+     the settlement asks the Owner whether it is stopping. *)
   | Eio.Cancel.Cancelled cause ->
     ( failed_without_turn Chat_operation.Interrupted_by_restart (Printexc.to_string cause)
     , Runner.Child_stopped_by_owner )

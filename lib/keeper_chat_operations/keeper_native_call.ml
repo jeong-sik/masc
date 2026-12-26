@@ -20,6 +20,7 @@ type change =
   | Bind of {observed:state; call:t}
   | Checkpoint of {call_id:string; observed:Ref.t; checkpoint:Ref.t}
   | Terminal of {call_id:string; disposition:Agent.execution_terminal_disposition}
+  | Reopen of {call_id:string}
 
 let valid_component value = match Uuidm.of_string value with
   | Some uuid -> String.equal (Uuidm.to_string uuid) value
@@ -60,6 +61,14 @@ let retirement_allowed (disposition : Agent.execution_terminal_disposition) =
   | Agent.Retire -> true
   | Agent.Operator_repair_required Agent.Effect_outcome_unknown -> false
 
+let result_recorded (disposition : Agent.execution_terminal_disposition) =
+  match disposition with
+  | {outcome=Agent.Terminal_succeeded; recovery=Agent.Retire} -> true
+  | {outcome=Agent.Terminal_succeeded;
+     recovery=Agent.Operator_repair_required Agent.Effect_outcome_unknown}
+  | {outcome=(Agent.Terminal_failed | Agent.Terminal_cancelled);
+     recovery=(Agent.Retire | Agent.Operator_repair_required Agent.Effect_outcome_unknown)} -> false
+
 let transition state change = match state, change with
   | No_native_call, Bind {observed=No_native_call; call} -> Ok (Active call)
   | Active current, Bind {observed; call} when equal_state state observed && equal current call -> Ok state
@@ -73,8 +82,10 @@ let transition state change = match state, change with
     Ok (Terminal_unacknowledged (call, disposition))
   | Terminal_unacknowledged (call, current), Terminal {call_id; disposition}
     when call.call_id = call_id && current = disposition -> Ok state
+  | Terminal_unacknowledged (call, disposition), Reopen {call_id}
+    when call.call_id = call_id && result_recorded disposition -> Ok (Active call)
   | (No_native_call | Active _ | Terminal_unacknowledged _),
-    (Bind _ | Checkpoint _ | Terminal _) -> Error "native call transition or identity is not admitted"
+    (Bind _ | Checkpoint _ | Terminal _ | Reopen _) -> Error "native call transition or identity is not admitted"
 
 let checkpoint_references = function
   | No_native_call -> []

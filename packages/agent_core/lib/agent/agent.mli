@@ -263,6 +263,10 @@ type execution_terminal_evidence =
   ; has_tool_attempts : bool
   ; settled_tool_results : Llm_provider.Types.content_block list
     (** As the execution journal records them, before history conversion. *)
+  ; complete : bool
+    (** The newest turn ended the run: its response called no Tool, or its Tool
+        ends the run and succeeded. False for a run that stopped at a Tool
+        boundary for its host ([Yielded]). *)
   }
 
 type execution_observation =
@@ -309,8 +313,9 @@ val read_execution_terminal :
     [None] means no root terminal has been observed; liveness is unknown.
     Uses the same recovery derivation
     as terminal settlement, with no writer lock or recovery mutation. A
-    terminal disposition alone does not reconstruct the lost Agent response
-    or acknowledge its delivery to the host. The evidence includes canonical
+    terminal disposition alone does not acknowledge the delivery of the lost
+    Agent response to the host. When the run succeeded and its evidence is
+    [complete], {!run} with [resume] returns that response. The evidence includes canonical
     Tool-attempt admission and settled ToolResults for this root Agent run.
     A host can distinguish a
     provider-only failure from effects settled before its checkpoint sink.
@@ -402,6 +407,10 @@ val retire_uncollected_turn
     A successfully closed provider reuses its output decision without calling
     OnStop again. A mismatched terminal checkpoint or a persisted tool invocation
     refuses that terminal recovery.
+    A run whose root is closed [Succeeded] is read back the same way: its newest
+    turn is settled, so the recorded response is returned with no provider call,
+    no Tool call and no journal write. If that run was not [complete], the turn
+    it would need next cannot be opened and the call fails.
 
     The same optional value is accepted by regular, streaming,
     single-turn, and [Advanced] run entry points; no parallel durable run

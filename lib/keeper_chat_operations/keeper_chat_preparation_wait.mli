@@ -23,8 +23,11 @@ val wait_direct_preparation : Keeper_chat_operation_store.t -> now:float -> oper
 val retry_direct_preparation : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
   expected_revision:int64 -> execution_digest:string -> (Operation.t, Keeper_chat_operation_store.error) result
 
-(** Commit before any official-client account/session/transport entry. An
-    uncertain write is Error even if its transaction committed. *)
+(** Commit before any official-client account/session/transport entry. It moves
+    a claimed request and a prepared client checkpoint to Running, so a row
+    that still says [Ready] never reached a client. Committing it again for an
+    execution that began changes nothing. An uncertain write is Error even if
+    its transaction committed. *)
 val enter_direct_preparation : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
   execution_digest:string -> (unit,Keeper_chat_operation_store.error) result
 

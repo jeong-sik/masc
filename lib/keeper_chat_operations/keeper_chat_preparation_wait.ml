@@ -96,6 +96,8 @@ let block_preparing_operations store ~now =
       | Semantic.Preparing_checkpoint _, None -> Ok ()) (Ok ()) executions)
 ;;
 
+(* Both phases it leaves say that no client was entered: [Ready] for a claimed
+   request, [Preparing_checkpoint] for a resumed client checkpoint. *)
 let enter_direct_preparation store ~now ~operation_id ~execution_digest =
   let* () = Keeper_chat_operation_store.ensure_open store in
   (* An uncertain admission write is never reconciled into client entry. *)
@@ -110,11 +112,13 @@ let enter_direct_preparation store ~now ~operation_id ~execution_digest =
        | Some ({Semantic.phase=Semantic.Preparing_checkpoint _;_} as expected) ->
          let* next = Keeper_chat_execution_record.semantic_transition ~now Semantic.Enter_official_checkpoint expected in
          Keeper_chat_execution_record.update_semantic store ~expected next
-       | Some {Semantic.phase=Semantic.Running;_} -> Ok ()
-       | None -> Error (Keeper_chat_operation_store.Invalid_input "official preparation has no semantic checkpoint")
-       | Some {Semantic.phase=Semantic.Preparing | Semantic.Ready
-               | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
-               | Semantic.Recovering _ | Semantic.Preparation_wait _
+       | Some ({Semantic.phase=Semantic.Ready;_} as expected) ->
+         let* next = Keeper_chat_execution_record.semantic_transition ~now Semantic.Begin_execution expected in
+         Keeper_chat_execution_record.update_semantic store ~expected next
+       | Some {Semantic.phase=Semantic.Running | Semantic.Resuming_runtime_retry _
+               | Semantic.Resuming_gate _;_} -> Ok ()
+       | None -> Error (Keeper_chat_operation_store.Integrity_error "running direct operation has no execution record")
+       | Some {Semantic.phase=Semantic.Preparing | Semantic.Recovering _ | Semantic.Preparation_wait _
                | Semantic.Suspended _ | Semantic.Settled _; _} ->
          Error (Keeper_chat_operation_store.Invalid_input "official preparation no longer owns dispatch admission"))
     | Operation.Queued | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ ->

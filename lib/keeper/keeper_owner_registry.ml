@@ -1487,6 +1487,17 @@ let begin_stopping_all ~base_path =
     Ok results
 ;;
 
+(* The fence goes up before the first child is cancelled, and it refuses what a
+   child asks its Owner in between. The refusal is the stop, not a failure of
+   the turn, and the cancellation that follows says so. *)
+let join_stop_under_way ~base_path =
+  match
+    Stdlib.Mutex.protect pools_mu (fun () -> Hashtbl.find_opt pools (pool_key base_path))
+  with
+  | Some pool when Atomic.get pool.stopping -> Eio.Fiber.await_cancel ()
+  | Some _ | None -> ()
+;;
+
 let earlier_message_waits ~base_path (row : Keeper_fork_store.row) address =
   match find_pool ~purpose:Admission base_path with
   | Error error -> Error (lookup_error_to_string error)

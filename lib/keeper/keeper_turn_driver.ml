@@ -461,6 +461,7 @@ let run_named
     ; fork_history
     ; required_native_posture
     ; pre_tool_rejects
+    ; native_binding
     ; media_store
     ; outbox_viewer
     ; read_retained_media

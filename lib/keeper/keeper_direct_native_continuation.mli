@@ -29,8 +29,11 @@ type admission =
 val load : binding:binding -> (admission, string) result
 (** Read Owner authority and exact retained checkpoints. An Active Owner call
     whose Core journal already terminated is reconciled to an unacknowledged
-    terminal receipt, without fabricating its lost response. A terminal pending
-    call is not a restartable provider attempt. No canonical-history fallback
+    terminal receipt, without fabricating its lost response. When an exited
+    process ended the call with a result it never used, the call is resumed
+    instead: {!prepare} returns its recorded answer without another provider
+    request, or continues in a new call when the run stopped at a Tool boundary.
+    A terminal pending call is not a restartable provider attempt. No canonical-history fallback
     is used for missing or inconsistent retained evidence. *)
 
 val journal_terminal :
@@ -72,6 +75,17 @@ val restored_context : resumed -> Agent_core.Context.t
     pass this same object in [Runtime_agent.config.context]. [prepare]
     preserves an explicitly supplied context, including setup mutations. *)
 val initial_messages : resumed -> Agent_core.Types.message list
+type turn = { first_message : int; name : Ids.Turn_id.t }
+
+val turn : resumed -> turn option
+(** The turn the call is part of, from the last message of its history that
+    names one: the input of the turn. An earlier call of the same turn can have
+    added that input, so this is not where the call itself started. *)
+
+val messages_of_turn : resumed -> int
+(** How many messages the history holds of {!turn}: its input and everything
+    after it. When no message names a turn, what the call added. *)
+
 val input : resumed -> input
 val accepted_receipt_waits : resumed -> string list
 (** The ids of the receipts this call's [keeper_receipt_wait] calls were

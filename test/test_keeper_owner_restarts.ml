@@ -535,9 +535,7 @@ let test_startup_interrupts_running_without_requeue () =
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_queue.claim_next seed ~now:11.0
-       |> Result.get_ok
-       |> ignore;
+       claim_and_dispatch seed ~now:11.0;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        Eio.Switch.run @@ fun sw ->
        let owner =
@@ -567,7 +565,7 @@ let test_startup_interrupts_running_without_requeue () =
         | interrupted ->
           failf "expected one restart-interrupted operation, got %d" (List.length interrupted));
        check bool
-         "restart never requeues Running"
+         "restart never requeues a turn that may have run"
          true
          (Option.is_none (owner_ok (Keeper_owner.claim_next_operation owner))))
 ;;
@@ -602,7 +600,7 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
          (store_ok
             (Keeper_chat_operation_queue.submit seed ~now:10.0 ~operation_id:cut_off
                ~source:operation_source ~input:(operation_input "running at crash")));
-       ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:11.0));
+       claim_and_dispatch seed ~now:11.0;
        store_ok (Keeper_chat_operation_store.close seed);
        let handed = ref [] in
        let runner : Keeper_operation_runner.operation_runner =
@@ -711,7 +709,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
          Ok (Some { Keeper_chat_operation_queue.members =
            List.map (fun (op : Chat_operation.t) -> op.operation_id) candidates;
            input = operation_input "combined request" }) in
-       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> ignore;
+       claim_and_dispatch ~batch seed ~now:11.0;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        (* The run the crash cut off had journaled its start and nothing after. *)
        let journal =
@@ -858,7 +856,7 @@ let test_registry_start_preserves_failure_without_an_undecodable_route () =
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_queue.claim_next seed ~now:11.0 |> Result.get_ok |> ignore;
+       claim_and_dispatch seed ~now:11.0;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        let start () =
          Eio.Switch.run (fun sw ->
@@ -1058,9 +1056,7 @@ let test_registry_start_ends_every_batch_member_journal_after_a_restart () =
               ; input = operation_input "shared batch"
               })
        in
-       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0
-       |> Result.get_ok
-       |> ignore;
+       claim_and_dispatch ~batch seed ~now:11.0;
        check int "the batch has two members" 2
          (List.length
             (Keeper_chat_operation_store.batch_operations seed ~operation_id:leader

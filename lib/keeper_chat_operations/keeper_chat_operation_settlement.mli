@@ -100,8 +100,11 @@ val settle_running_without_executor_with_journal_terminal :
     observation remains Running, outside the interrupted result and batch
     settlement. A supplied observation must still match the exact operation,
     execution revision and native call or the transaction refuses unchanged.
-    Some terminal records the disposition then fails as Interrupted_by_restart.
-    None puts the operation back in the queue with its call still Active. A
+    None puts the operation back in its original place with its call still
+    Active, and so does a terminal whose result the journal holds
+    ({!Keeper_native_call.result_recorded}): the next claim reads the answer
+    back. Any other terminal records the disposition then fails as
+    Interrupted_by_restart. A
     journal read Error closes the call with
     {!Keeper_native_call.unknown_effect_disposition} and fails the operation
     as Interrupted_by_restart: nothing read whether the call ended or what it

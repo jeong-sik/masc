@@ -260,16 +260,33 @@ let resume ~writer ~agent_name (locator : scope_locator) =
      | Event.Tool_attempt -> Error Run_not_found)
 ;;
 
-let resume_running ~writer ~agent_name locator =
+type resumed_root =
+  | Running_root of t
+  | Succeeded_root of t
+
+let resume_root ~writer ~agent_name locator =
   match resume ~writer ~agent_name locator with
   | Error _ as error -> error
   | Ok scope ->
     (match Writer.find_run writer locator.run_id with
      | Error error -> Error (Scope_unavailable error)
-     | Ok (Some { status = Journal.Running; _ }) -> Ok scope
-     | Ok (Some { status = Journal.Finished _; _ }) ->
-       Error (Resume_topology_mismatch "execution run is already terminal")
+     | Ok (Some { status = Journal.Running; _ }) -> Ok (Running_root scope)
+     | Ok (Some { status = Journal.Finished { value = Event.Succeeded; _ }; _ }) ->
+       Ok (Succeeded_root scope)
+     | Ok
+         (Some
+            { status = Journal.Finished { value = Event.Failed _ | Event.Cancelled _; _ }
+            ; _
+            }) -> Error (Resume_topology_mismatch "execution run is already terminal")
      | Ok None -> Error Run_not_found)
+;;
+
+let resume_running ~writer ~agent_name locator =
+  match resume_root ~writer ~agent_name locator with
+  | Error _ as error -> error
+  | Ok (Running_root scope) -> Ok scope
+  | Ok (Succeeded_root _) ->
+    Error (Resume_topology_mismatch "execution run is already terminal")
 ;;
 
 let after_writer_exit scope = { scope with writer_exited = true }
@@ -916,7 +933,93 @@ type recovery_evidence =
   { recovery : recovery_action
   ; has_tool_attempts : bool
   ; settled_tool_results : Llm_provider.Types.content_block list
+  ; complete : bool
   }
+
+(* A successful Tool that ends the run is alone in its response. *)
+let tool_succeeded = function
+  | Llm_provider.Types.ToolResult { outcome; _ } ->
+    not (Llm_provider.Types.tool_result_outcome_is_error outcome)
+  | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _
+  | ToolReference _ | Image _ | Document _ | Audio _ -> false
+;;
+
+let ended_by_tool (view : Journal.node_view) =
+  let ends_run =
+    match Event.node_kind view.opened.value with
+    | Event.Tool_invocation { completion; _ } ->
+      (match completion with
+       | Tool_contract.Terminal_after_success _ -> true
+       | Tool_contract.Continue_after_success -> false)
+    | Event.Agent_run _ | Event.Agent_turn _ | Event.Provider_attempt _
+    | Event.Output_block _ | Event.Tool_attempt -> false
+  in
+  match view.materialized with
+  | Journal.Tool_invocation_state { result; _ } ->
+    ends_run && Option.fold ~none:false ~some:tool_succeeded result
+  | Journal.Agent_run_state | Journal.Agent_turn_state | Journal.Provider_attempt_state _
+  | Journal.Output_block_state _ | Journal.Tool_attempt_state -> false
+;;
+
+let response_ends_run (response : Types.api_response) =
+  match response.stop_reason with
+  | Types.StopToolUse | Types.UnmatchedToolCalls | Types.Unknown _ -> false
+  | Types.EndTurn | Types.MaxTokens | Types.StopSequence | Types.Refusal
+  | Types.ContentFilter | Types.RepetitionTruncation | Types.PauseTurn
+  | Types.Compaction | Types.ContextWindowExceeded -> true
+;;
+
+(* The children of one kind open in ordinal order, so the newest is the one
+   opened last. *)
+let newest_child ~read_node ~is (view : Journal.node_view) =
+  List.filter (fun (child : Event.node Journal.event_record) ->
+    is (Event.node_kind child.value)) view.children
+  |> List.fold_left
+       (fun newest (child : Event.node Journal.event_record) ->
+          match newest with
+          | Some (kept : Event.node Journal.event_record)
+            when Event.seq kept.event > Event.seq child.event -> newest
+          | Some _ | None -> Some child)
+       None
+  |> function
+  | None -> Ok None
+  | Some child -> read_node (Event.node_id child.value) |> Result.map Option.some
+;;
+
+let newest_turn_ends_run ~read_node root =
+  let open Result.Syntax in
+  let is_turn = function
+    | Event.Agent_turn _ -> true
+    | Event.Agent_run _ | Event.Provider_attempt _ | Event.Output_block _
+    | Event.Tool_invocation _ | Event.Tool_attempt -> false
+  in
+  let is_provider = function
+    | Event.Provider_attempt _ -> true
+    | Event.Agent_run _ | Event.Agent_turn _ | Event.Output_block _
+    | Event.Tool_invocation _ | Event.Tool_attempt -> false
+  in
+  let is_invocation = function
+    | Event.Tool_invocation _ -> true
+    | Event.Agent_run _ | Event.Agent_turn _ | Event.Provider_attempt _
+    | Event.Output_block _ | Event.Tool_attempt -> false
+  in
+  let* turn = newest_child ~read_node ~is:is_turn root in
+  match turn with
+  | None -> Ok false
+  | Some turn ->
+    let* provider = newest_child ~read_node ~is:is_provider turn in
+    (match provider with
+     | None -> Ok false
+     | Some provider ->
+       (match provider.materialized with
+        | Journal.Provider_attempt_state { response = Some { response; _ }; _ }
+          when response_ends_run response -> Ok true
+        | Journal.Provider_attempt_state _ | Journal.Agent_run_state
+        | Journal.Agent_turn_state | Journal.Output_block_state _
+        | Journal.Tool_invocation_state _ | Journal.Tool_attempt_state ->
+          newest_child ~read_node ~is:is_invocation provider
+          |> Result.map (Option.fold ~none:false ~some:ended_by_tool)))
+;;
 
 let recovery_evidence_from_tree ~read_node ~root =
   let open Result.Syntax in
@@ -946,7 +1049,8 @@ let recovery_evidence_from_tree ~read_node ~root =
              (List.rev_map (fun (child : Event.node Journal.event_record) ->
                Event.node_id child.value) view.children) rest))
   in
-  visit {recovery=Retire; has_tool_attempts=false; settled_tool_results=[]} [root]
+  let* complete = newest_turn_ends_run ~read_node root_view in
+  visit {recovery=Retire; has_tool_attempts=false; settled_tool_results=[]; complete} [root]
 ;;
 
 let terminal_recovery_evidence scope =

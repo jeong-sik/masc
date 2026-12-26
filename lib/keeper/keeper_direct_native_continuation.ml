@@ -20,6 +20,8 @@ type input =
       }
   | Continue_from_checkpoint
 
+type turn = { first_message : int; name : Ids.Turn_id.t }
+
 type resumed =
   { call : Native.t
   ; checkpoint : Agent_core.Checkpoint.t
@@ -56,6 +58,19 @@ let checkpoint (resumed : resumed) = resumed.checkpoint
 let restored_context (resumed : resumed) =
   Agent_core.Context.copy ~eio:true resumed.checkpoint.context
 let initial_messages (resumed : resumed) = resumed.initial_messages
+let turn (resumed : resumed) =
+  List.fold_left (fun (at, last) message ->
+      at + 1,
+      match Keeper_turn_ref_metadata.turn_of_message message with
+      | Some name -> Some {first_message=at; name}
+      | None -> last)
+    (0, None) resumed.checkpoint.messages
+  |> snd
+let messages_of_turn (resumed : resumed) =
+  let before = match turn resumed with
+    | Some {first_message; name = _} -> first_message
+    | None -> List.length resumed.initial_messages in
+  List.length resumed.checkpoint.messages - before
 let input (resumed : resumed) = resumed.input
 let accepted_receipt_waits (resumed : resumed) = resumed.accepted_receipt_waits
 let config (prepared : prepared) = prepared.config
@@ -159,15 +174,18 @@ let inspect_terminal binding call =
   Agent.read_execution_terminal projection
   |> Result.map_error Agent.Execution_projection.error_to_string
 
+let record_terminal binding (call : Native.t) disposition =
+  Owner.terminal_direct_native_call ~base_path:binding.base_path
+    ~keeper_name:binding.keeper_name ~operation_id:binding.operation_id
+    ~execution_digest:binding.execution_digest ~call_id:call.call_id ~disposition
+  |> owner
+
 let reconcile_terminal binding (call : Native.t) =
   let* terminal = inspect_terminal binding call in
   match terminal with
   | None -> Ok None
   | Some terminal ->
-    let* () = Owner.terminal_direct_native_call ~base_path:binding.base_path
-        ~keeper_name:binding.keeper_name ~operation_id:binding.operation_id
-        ~execution_digest:binding.execution_digest ~call_id:call.call_id
-        ~disposition:terminal.disposition |> owner in
+    let* () = record_terminal binding call terminal.disposition in
     Ok (Some terminal)
 
 (* Called by the upper composition after application runtime initialization,
@@ -249,15 +267,32 @@ let retains_settled_results binding ~front (call : Native.t) ~messages = functio
       "a settled native ToolResult holds media that does not decode: "
       ^ Agent_core.Error.to_string (Agent_core.Error.Media error))
 
+let writer binding (call : Native.t) =
+  Owner.native_call_writer ~base_path:binding.base_path
+    ~keeper_name:binding.keeper_name ~call_id:call.call_id |> owner
+
+(* An exited process ended the call and used its result nowhere. The result is
+   read again instead of being reported as an interruption. A call this process
+   ended has already returned its result here. *)
+let result_unused writer (terminal : Agent.execution_terminal_evidence) =
+  match writer with
+  | Keeper_owner.Writer_exited -> Native.result_recorded terminal.disposition
+  | Keeper_owner.Writer_unproven -> false
+
 let load ~binding =
   let* observed = state binding in
   match observed with
   | Native.No_native_call -> Ok No_pending
   | Native.Active call ->
-    let* terminal = reconcile_terminal binding call in
+    let resume () = restore binding call |> Result.map (fun resumed -> Resume resumed) in
+    let* writer = writer binding call in
+    let* terminal = inspect_terminal binding call in
     (match terminal with
-     | Some terminal -> Ok (Terminal_pending (call, terminal.disposition))
-     | None -> restore binding call |> Result.map (fun resumed -> Resume resumed))
+     | None -> resume ()
+     | Some terminal when result_unused writer terminal -> resume ()
+     | Some terminal ->
+       let* () = record_terminal binding call terminal.disposition in
+       Ok (Terminal_pending (call, terminal.disposition)))
   | Native.Terminal_unacknowledged (call, disposition) ->
     let* () = if call.operation_digest = binding.execution_digest then Ok ()
       else Error "terminal native call operation input changed" in
@@ -375,31 +410,38 @@ let retire_uncollected ~runtime binding (call : Native.t) ~agent_name =
    write is never closed: it resumes as before, and a cut turn still fails. *)
 let continue_active ~runtime binding (resumed : resumed) =
   let call = resumed.call in
+  (* Recovery comes from the whole tree: an unsettled Tool attempt elsewhere in
+     the run keeps its effect unknown. *)
+  let close disposition =
+    let* () = record_terminal binding call disposition in
+    match disposition with
+    | {Agent.recovery=Retire; _} ->
+      let+ closed = Native.transition (Native.Active call)
+          (Native.Terminal {call_id=call.call_id; disposition}) in
+      Replaced_after closed
+    | {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _} ->
+      Error "retired native call has an unknown tool effect requiring reconciliation" in
   (* Restart settlement knows which calls only exited processes wrote. A
      call a claim in this process has bound answers [Writer_unproven]. *)
-  let* writer = Owner.native_call_writer ~base_path:binding.base_path
-      ~keeper_name:binding.keeper_name ~call_id:call.call_id |> owner in
+  let* writer = writer binding call in
   match writer with
   | Keeper_owner.Writer_unproven ->
     Ok (Same_call (Agent.Resume_writer_exit_unproven call.locator))
   | Keeper_owner.Writer_exited ->
-    let* retired = retire_uncollected ~runtime binding call
-        ~agent_name:resumed.checkpoint.agent_name in
-    (match retired with
-     | None -> Ok (Same_call (Agent.Resume_after_writer_exit call.locator))
-     | Some disposition ->
-       let* () = Owner.terminal_direct_native_call ~base_path:binding.base_path
-           ~keeper_name:binding.keeper_name ~operation_id:binding.operation_id
-           ~execution_digest:binding.execution_digest ~call_id:call.call_id
-           ~disposition |> owner in
-       let* closed = Native.transition (Native.Active call)
-           (Native.Terminal {call_id=call.call_id; disposition}) in
-       (* Recovery comes from the whole tree: an unsettled Tool attempt
-          elsewhere in the run keeps its effect unknown. *)
-       (match disposition with
-        | {Agent.recovery=Retire; _} -> Ok (Replaced_after closed)
-        | {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _} ->
-          Error "retired native call has an unknown tool effect requiring reconciliation"))
+    let same_call = Same_call (Agent.Resume_after_writer_exit call.locator) in
+    let* ended = inspect_terminal binding call in
+    (match ended with
+     (* The call answered: the same run returns that answer again. *)
+     | Some {Agent.complete=true; _} -> Ok same_call
+     (* The run stopped at a Tool boundary for its host. No turn can be added
+        to it, so the work goes on in a new call. *)
+     | Some {Agent.complete=false; disposition; _} -> close disposition
+     | None ->
+       let* retired = retire_uncollected ~runtime binding call
+           ~agent_name:resumed.checkpoint.agent_name in
+       (match retired with
+        | None -> Ok same_call
+        | Some disposition -> close disposition))
 
 let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~agent_ref
     ?retired_history_cut () =

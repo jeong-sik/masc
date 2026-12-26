@@ -51,6 +51,20 @@ let settle_native_call (a : Actor.t) ~operation_id ~policy =
          Ok Runner.Native_call_closed_without_disposition))
 ;;
 
+(* A request cut before its dispatch has no call to leave open, but its record
+   still says that it was not sent, and a call that ended keeps its result in
+   its journal. The next process goes on from either, whatever else went wrong
+   while the stop took the child down. A child that returned its failure has
+   already told it, and an operator's interrupt called the request off. *)
+let left_for_next_process (a : Actor.t) ~operation_id ~ended =
+  match ended with
+  | Runner.Child_returned | Runner.Child_interrupted_by_operator -> Ok false
+  | Runner.Child_stopped_by_owner | Runner.Child_raised when not (Actor.stopping a) -> Ok false
+  | Runner.Child_stopped_by_owner | Runner.Child_raised ->
+    Store.read a ~label:"read what a cut Keeper chat request left" (fun store ->
+      Keeper_chat_native_call.goes_on_after_restart store ~operation_id)
+;;
+
 let fail_running (a : Actor.t) ~operation_id { Chat_operation.kind; detail; outcome_ref; issue } =
   Store.write a ~label:"fail running Keeper chat operation" (fun store ->
     Keeper_chat_operation_settlement.fail_running
@@ -63,12 +77,12 @@ let fail_running (a : Actor.t) ~operation_id { Chat_operation.kind; detail; outc
   |> Result.map (fun (_ : Chat_operation.t) -> ())
 ;;
 
-(* Not an error: the runner ended without settling the native
-   call, so the row stays Running and holds its queue slot until
-   a restart resumes it. Say so instead of stopping quietly. *)
+(* Not an error: the runner ended with a native call open, before its
+   dispatch, or before the call's result was used, so the row stays Running and holds its queue slot
+   until a restart resumes it. Say so instead of stopping quietly. *)
 let left_for_restart a ~operation_id ~reported =
   Log.Keeper.warn ~keeper_name:(Actor.keeper_name a)
-    "keeper_owner: operation %s left Running with an active native call after a reported %s; restart will resume it"
+    "keeper_owner: operation %s left Running after a reported %s; restart will resume it"
     (Operation_id.to_string operation_id) reported;
   Ok ()
 ;;
@@ -165,7 +179,7 @@ let retain_refused_preparation (a : Actor.t) ~operation_id = function
      | None, (Some _ | None) -> Ok false)
 ;;
 
-let settle_failed a ~operation_id ~policy ~preparation_wait failure =
+let settle_failed a ~operation_id ~policy ~ended ~preparation_wait failure =
   let open Result.Syntax in
   let* retained = retain_refused_preparation a ~operation_id preparation_wait in
   if retained
@@ -175,7 +189,11 @@ let settle_failed a ~operation_id ~policy ~preparation_wait failure =
     match native_call with
     | Runner.Native_call_left_for_restart_recovery ->
       left_for_restart a ~operation_id ~reported:"failure"
-    | Runner.Native_call_settleable
+    | Runner.Native_call_settleable ->
+      let* goes_on = left_for_next_process a ~operation_id ~ended in
+      if goes_on
+      then left_for_restart a ~operation_id ~reported:"failure"
+      else fail_running a ~operation_id failure
     | Runner.Native_call_effect_unknown
     | Runner.Native_call_closed_without_disposition -> fail_running a ~operation_id failure
 ;;
@@ -216,7 +234,7 @@ let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
       | Some outcome_ref ->
         settle_unfailed a ~write:Keeper_chat_operation_settlement.succeed_running
           ~operation_id ~policy ~outcome_ref
-      | None -> settle_failed a ~operation_id ~policy ~preparation_wait failure)
+      | None -> settle_failed a ~operation_id ~policy ~ended ~preparation_wait failure)
 ;;
 
 (* Hands the batch, as its settlement committed it, to the runner. *)

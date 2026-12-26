@@ -551,6 +551,9 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
     Eio.Promise.resolve signal_before_claim ();
     Eio.Promise.await claim_ready;
     let claimed = Option.get (owner_ok (claim ())) in
+    Registry.enter_direct_preparation ~base_path ~keeper_name ~operation_id:claimed.Keeper_chat_operation.operation_id
+      ~execution_digest:claimed.execution_digest
+    |> Result.map_error Registry.command_error_to_string |> Result.get_ok;
     List.iter (fun id ->
       let operation_id = Keeper_chat_operation.Operation_id.to_string id in
       let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
@@ -1367,7 +1370,9 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
   Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) (fun () ->
     ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
       ~source:(`Assoc ["kind",`String "dashboard"]) ~input:(`Assoc ["message",`String "work"])));
-    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+    let claimed = Option.get (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.)) in
+    store_ok (Keeper_chat_preparation_wait.enter_direct_preparation store ~now:2.
+      ~operation_id:claimed.operation_id ~execution_digest:claimed.execution_digest);
     ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:3.));
     let operation = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
     let settlement : Journal.operation_settlement = {operation_id=id;completed_at=3.} in

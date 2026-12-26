@@ -190,7 +190,11 @@ let test_active_terminal_resumes_committed_checkpoint
     (List.exists (fun (source:Agent.Execution_projection.bus_observation)->source.event=event) page.observations)) completed
 ;;
 
-type terminal_stop_window = Stop_provider_open | Stop_provider_closed | Stop_turn_closed
+type terminal_stop_window =
+  | Stop_provider_open
+  | Stop_provider_closed
+  | Stop_turn_closed
+  | Stop_run_finished
 
 type terminal_surface_change =
   | Keep_terminal_surface
@@ -346,10 +350,13 @@ let test_terminal_stop_reason_owns_tool_content
     scope_ok (Internal_scope.record_checkpoint scope fact);
     match window with
     | Stop_provider_open -> ()
-    | Stop_provider_closed | Stop_turn_closed ->
+    | Stop_provider_closed | Stop_turn_closed | Stop_run_finished ->
       scope_ok (Internal_scope.close_provider_attempt provider Internal.Execution_event.Succeeded);
       (match window with
        | Stop_turn_closed -> scope_ok (Internal_scope.close_turn turn Internal.Execution_event.Succeeded)
+       | Stop_run_finished ->
+         scope_ok (Internal_scope.close_turn turn Internal.Execution_event.Succeeded);
+         scope_ok (Internal_scope.finish scope Internal.Execution_event.Succeeded)
        | Stop_provider_open | Stop_provider_closed -> ())) with
    | Ok () -> () | Error error -> Alcotest.fail (Internal_writer.scope_failure_to_string error));
   let locator = Agent.execution_locator_of_yojson (Option.get !locator_json) |> Result.get_ok in
@@ -1157,6 +1164,10 @@ let suites =
            "turn-closed injected EndTurn with tool content replays without hooks", EndTurn, Stop_turn_closed, Resume_regular;
            "streaming active MaxTokens with tool content completes without effects", MaxTokens, Stop_provider_open, Resume_streaming;
            "Advanced active MaxTokens with tool content completes without effects", MaxTokens, Stop_provider_open, Resume_advanced;
+           "finished run returns its MaxTokens answer again", MaxTokens, Stop_run_finished, Resume_regular;
+           "finished run returns its EndTurn answer again to a stream", EndTurn, Stop_run_finished, Resume_streaming;
+           "finished run returns its EndTurn answer again to Advanced", EndTurn, Stop_run_finished, Resume_advanced;
+           "finished run returns its EndTurn answer again to a single turn", EndTurn, Stop_run_finished, Resume_single_turn {after_failure=false};
            "unknown stop with tool content remains rejected", Unknown "unknown-stop", Stop_provider_open, Resume_regular;
            "unmatched tool calls remain rejected with tool content", UnmatchedToolCalls, Stop_provider_open, Resume_regular]
         @ [ Alcotest.test_case

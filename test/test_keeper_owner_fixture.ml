@@ -65,6 +65,19 @@ let make_meta name =
   | Error detail -> fail ("meta fixture failed: " ^ detail)
 ;;
 
+(* Claims as a turn does that then let its client run, so a restart cannot say
+   that nothing of it ran. *)
+let claim_and_dispatch ?batch seed ~now =
+  let store_ok = function
+    | Ok value -> value
+    | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  match Keeper_chat_operation_queue.claim_next ?batch seed ~now |> store_ok with
+  | None -> fail "no operation was claimable"
+  | Some operation ->
+    Keeper_chat_preparation_wait.enter_direct_preparation seed ~now ~operation_id:operation.operation_id
+      ~execution_digest:operation.execution_digest |> store_ok
+;;
+
 let usage_delta ?(turns = 1) () : Reducer.usage_delta =
   { turns
   ; input_tokens = 2

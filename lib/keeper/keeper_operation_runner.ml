@@ -71,7 +71,8 @@ let native_call_unknown_effect_success_detail =
 let active_native_call_policy ~owner_stopping ~ended execution =
   match ended with
   | Child_interrupted_by_operator | Child_raised -> Close_active_call
-  | Child_stopped_by_owner -> Leave_active_call_for_restart
+  | Child_stopped_by_owner ->
+    if owner_stopping then Leave_active_call_for_restart else Close_active_call
   | Child_returned ->
     (match execution with
      | Operation_succeeded _ | Operation_handed_over _ -> Close_active_call

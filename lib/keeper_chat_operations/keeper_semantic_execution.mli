@@ -156,12 +156,22 @@ type terminal =
           when there is none. Nothing failed and nothing was answered. *)
   | Cancelled
   | Failed of string
+(** The phase the restart cut, which the next claim puts back. *)
+type cut_phase =
+  | Cut_running
+  | Cut_runtime_retry of runtime_retry
+  | Cut_gate of gate_wait * gate_resolution
+
 type recovery_origin =
   | Unconfirmed_sources
   | Confirmed_undispatched
   | Checkpointed of Keeper_checkpoint_ref.t
   | Official_checkpointed of official_client_checkpoint
   | Interrupted_execution
+  | Cut_call of cut_phase
+      (** A restart cut the process that ran the native call, and the call is
+          still [Active] and waits for its operation's next claim. Only an
+          [Active] call has this origin. *)
   | Runtime_retry of runtime_retry
   | Gate_wait of gate_wait_state
   | Gate_binding of gate_binding
@@ -286,9 +296,21 @@ type action =
           already [Arrived], or no entry, leaves the record as it is, so a
           notification that arrives twice or after the execution settled
           changes nothing. The phase does not change. *)
+  | Suspend_cut_call of string
+      (** An execution with an [Active] native call, whose operation goes back
+          to the queue because its process ended: from [Running] or a resuming
+          phase to [Recovering (Cut_call _)]. The call and what the execution
+          owns stay. One execution per Keeper may be running, and this one
+          runs nothing until it is claimed. *)
+  | Resume_cut_call
+      (** Back to the phase that was cut, with the claim. *)
   | Settle of terminal
 
 val error_to_string : error -> string
+val holds_slot : phase -> bool
+(** [Running] or a resuming phase: the operation that holds the Keeper's slot
+    runs this execution. *)
+
 val phase_name : phase -> string
 val is_terminal : t -> bool
 val checkpoint_references : t -> Keeper_checkpoint_ref.t list

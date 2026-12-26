@@ -255,12 +255,17 @@ type input_branch =
   ; checkpoint : Keeper_checkpoint_ref.t }
 
 type terminal = Completed | Handed_over | Cancelled | Failed of string
+type cut_phase =
+  | Cut_running
+  | Cut_runtime_retry of runtime_retry
+  | Cut_gate of gate_wait * gate_resolution
 type recovery_origin =
   | Unconfirmed_sources
   | Confirmed_undispatched
   | Checkpointed of Keeper_checkpoint_ref.t
   | Official_checkpointed of official_client_checkpoint
   | Interrupted_execution
+  | Cut_call of cut_phase
   | Runtime_retry of runtime_retry
   | Gate_wait of gate_wait_state
   | Gate_binding of gate_binding
@@ -332,6 +337,8 @@ type action =
   | Discharge_gate of gate_obligation
   | Await_receipt of receipt_obligation
   | Resolve_receipt of { request_id : string; resolution : receipt_resolution }
+  | Suspend_cut_call of string
+  | Resume_cut_call
   | Settle of terminal
 
 let error_to_string = function
@@ -369,10 +376,10 @@ let phase_checkpoints execution = match execution.phase with
   | Suspended reference -> [reference]
   | Recovering {origin; _} ->
     (match origin with
-     | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Official_checkpointed _ | Interrupted_execution -> []
+     | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Official_checkpointed _ | Interrupted_execution | Cut_call Cut_running -> []
      | Checkpointed reference -> [reference]
-     | Runtime_retry retry -> [retry.checkpoint]
-     | Gate_wait {waiting; _} -> gate_wait_retained waiting
+     | Runtime_retry retry | Cut_call (Cut_runtime_retry retry) -> [retry.checkpoint]
+     | Gate_wait {waiting; _} | Cut_call (Cut_gate (waiting, _)) -> gate_wait_retained waiting
      | Gate_binding binding -> gate_binding_retained binding
      | Input_wait waiting -> [waiting.checkpoint])
 let branch_checkpoints execution = match execution.input_branch with
@@ -396,7 +403,7 @@ let gate_preparation_heads execution = match execution.phase with
   | Recovering {origin; _} ->
     (match origin with
      | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _ | Official_checkpointed _
-     | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Input_wait _ -> []
+     | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Input_wait _ -> []
      | Gate_binding {preparation = Prepared_agent_core {reference; canonical_checkpoint_bytes}; _} ->
        [reference, canonical_checkpoint_bytes]
      | Gate_binding {preparation = Prepared_official_client _; _} -> [])
@@ -417,8 +424,8 @@ let gate_approval_ids execution =
   | Recovering {origin; _} ->
     (match origin with
      | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _ | Official_checkpointed _
-     | Interrupted_execution | Runtime_retry _ | Input_wait _ -> []
-     | Gate_wait {waiting; _} -> of_wait waiting
+     | Interrupted_execution | Runtime_retry _ | Input_wait _ | Cut_call (Cut_running | Cut_runtime_retry _) -> []
+     | Cut_call (Cut_gate (waiting, _)) | Gate_wait {waiting; _} -> of_wait waiting
      | Gate_binding binding ->
        binding.approval_ids @ of_obligations binding.obligations
        @ (match binding.unconfirmed_wait with Some waiting -> of_wait waiting | None -> []))
@@ -428,7 +435,7 @@ let unbound_approvals execution = match execution.phase with
     let bound = List.map (fun (obligation : gate_obligation) -> obligation.approval_id) binding.obligations in
     List.filter (fun id -> not (List.mem id bound)) binding.approval_ids
   | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
-      | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Input_wait _); _}
+      | Official_checkpointed _ | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Input_wait _); _}
   | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
   | Preparation_wait _ | Suspended _ | Settled _ -> []
 let valid_terminal = function Failed detail -> String.trim detail <> "" | Completed | Handed_over | Cancelled -> true
@@ -471,21 +478,41 @@ let recovery_origin = function
   | Recovering recovery -> Some recovery.origin
   | Preparing_checkpoint _ | Preparation_wait _ | Settled _ -> None
 
+let cut_of_phase = function
+  | Recovering {origin = Cut_call cut; _} -> Some cut
+  | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Checkpointed _ | Official_checkpointed _
+      | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _ | Input_restart _); _}
+  | Preparing | Ready | Running | Preparing_checkpoint _ | Preparation_wait _ | Resuming_runtime_retry _
+  | Resuming_gate _ | Suspended _ | Settled _ -> None
+
+let holds_slot = function
+  | Running | Resuming_runtime_retry _ | Resuming_gate _ -> true
+  | Preparing | Ready | Preparing_checkpoint _ | Preparation_wait _ | Suspended _ | Recovering _
+  | Settled _ -> false
+
+let phase_before_cut = function
+  | Cut_running -> Running
+  | Cut_runtime_retry retry -> Resuming_runtime_retry retry
+  | Cut_gate (waiting, resolution) -> Resuming_gate (waiting, resolution)
+
 let validate_native_call ~id ~input_sha256 ~phase native_call =
   let open Keeper_native_call in
   match native_call with
-  | No_native_call -> Ok ()
+  | No_native_call ->
+    if Option.is_some (cut_of_phase phase) then Error "cut call has no native call" else Ok ()
   | Active call | Terminal_unacknowledged (call, _) ->
     if Option.is_none (Scope_id.direct_operation_id id) then Error "native call requires a direct operation"
     else if call.operation_digest <> input_sha256 then Error "native call operation digest changed"
     else match phase, native_call with
       | (Preparing | Ready | Preparing_checkpoint _ | Preparation_wait _ | Suspended _), _ -> Error "native call has no running or terminal execution"
+      | Recovering {origin=Cut_call _;_}, Active _ -> Ok ()
       | (Recovering _ | Settled _), Active _ -> Error "inactive execution retains an active native call"
+      | Recovering {origin=Cut_call _;_}, Terminal_unacknowledged _ -> Error "cut call has already ended"
       | Recovering {origin=Input_wait _;_}, Terminal_unacknowledged _ ->
         Error "accepted input wait retains an unacknowledged native call"
       | (Running | Resuming_runtime_retry _ | Resuming_gate _), _ -> Ok ()
       | Recovering {origin=(Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
-          | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _);_},
+          | Official_checkpointed _ | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _);_},
           (No_native_call | Terminal_unacknowledged _) -> Ok ()
       | Recovering {origin=Input_wait _;_},No_native_call -> Ok ()
       | Settled _,(No_native_call | Terminal_unacknowledged _) -> Ok ()
@@ -509,7 +536,7 @@ let validate_input_branch ~id ~revision ~phase ~native_call ~intent = function
       | Active call | Terminal_unacknowledged (call,_) ->
         if same_trace call.seed_checkpoint && current_reference call.checkpoint then Ok ()
         else Error "input branch and native checkpoint disagree" in
-    let* () = match phase with
+    let* () = match Option.fold ~none:phase ~some:phase_before_cut (cut_of_phase phase) with
       | Running | Recovering {origin=Interrupted_execution;_} -> Ok ()
       | Preparation_wait {checkpoint=Agent_core checkpoint;_} ->
         if current_reference checkpoint then Ok ()
@@ -539,7 +566,7 @@ let validate_input_branch ~id ~revision ~phase ~native_call ~intent = function
          | Prepared_agent_core {reference;_} when current_reference reference -> Ok ()
          | Prepared_agent_core _ | Prepared_official_client _ -> Error "input branch lost its Agent Core Gate binding")
       | Preparing | Ready | Settled _
-      | Recovering {origin=(Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Official_checkpointed _);_} ->
+      | Recovering {origin=(Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Official_checkpointed _ | Cut_call _);_} ->
         Error "input branch has no active Agent Core execution" in
     match intent with
     | None -> Ok ()
@@ -610,6 +637,8 @@ let update_native_call ~now ~expected ~replacement current =
         ~phase:current.phase ~native_call:replacement ~intent:current.input_response_intent current.input_branch
       |> Result.map_error (fun detail -> Invalid_transition detail) in
     let* native_calls = (match expected, replacement with
+      | Terminal_unacknowledged (ended, _), Active reopened when equal ended reopened ->
+        Ok current.native_calls
       | (No_native_call | Terminal_unacknowledged _), Active call ->
         append_native_history current.native_calls call
       | (No_native_call | Active _ | Terminal_unacknowledged _),
@@ -629,7 +658,7 @@ let consume_due_wait ~now current =
     | Preparing | Ready | Running | Preparing_checkpoint _ | Preparation_wait _
     | Resuming_runtime_retry _ | Resuming_gate _ | Suspended _ | Settled _
     | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Checkpointed _
-        | Official_checkpointed _ | Interrupted_execution | Gate_wait _ | Gate_binding _
+        | Official_checkpointed _ | Interrupted_execution | Cut_call _ | Gate_wait _ | Gate_binding _
         | Input_wait _); _} -> None in
   if not (valid_time now) then Error (Invalid_transition "invalid release time")
   else match deadline with
@@ -670,7 +699,7 @@ let apply ~now action current =
          | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _
          | Prepare_input_response _ | Resolve_input _
          | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _
-         | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ | Settle _) -> Ok ()
+         | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call | Settle _) -> Ok ()
       | Preparing_checkpoint _,
         (Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
          | Retry_preparation _ | Require_reconciliation _ | Suspend _
@@ -678,7 +707,7 @@ let apply ~now action current =
          | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _ | Suspend_gate_reconciliation _ | Suspend_gate _
          | Suspend_input _ | Prepare_input_response _ | Resolve_input _
          | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _
-         | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ | Settle Completed) -> reject () in
+         | Resume_gate _ | Discharge_gate _ | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call | Settle Completed) -> reject () in
     let* phase = match action with
       | Confirm_sources ->
           (match current.phase with
@@ -696,7 +725,7 @@ let apply ~now action current =
                 if equal_gate_checkpoint (Official_client expected) (Official_client checkpoint)
                 then unchanged (Preparing_checkpoint checkpoint) else reject ()
               | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
-              | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _ -> reject ())
+              | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _ -> reject ())
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
            | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resume_checkpoint checkpoint ->
@@ -709,7 +738,7 @@ let apply ~now action current =
            | Recovering recovery ->
                (match recovery.origin with
                 | Checkpointed expected -> resume expected
-                | Official_checkpointed _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _ -> reject ())
+                | Official_checkpointed _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _ -> reject ())
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Settled _ -> reject ())
       | Wait_preparation {observed; detail} ->
           let* () = match current.native_call with
@@ -721,7 +750,7 @@ let apply ~now action current =
             | Suspended checkpoint | Recovering {origin=Checkpointed checkpoint;_} -> Some (Agent_core checkpoint)
             | Preparing | Ready | Running | Resuming_runtime_retry _ | Resuming_gate _ | Settled _
             | Recovering {origin=(Official_checkpointed _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _
-                | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _);_} -> None in
+                | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _);_} -> None in
           if String.trim detail <> "" && gate_checkpoint_owns observed (scope current)
              && Option.fold ~none:false ~some:(fun expected ->
                equal_gate_checkpoint observed expected) expected
@@ -765,14 +794,14 @@ let apply ~now action current =
              then unchanged (Recovering {origin = Runtime_retry replacement; diagnostic})
              else reject ()
            | Recovering {origin = (Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
-               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Gate_wait _ | Gate_binding _ | Input_wait _); _}
+               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _ | Gate_wait _ | Gate_binding _ | Input_wait _); _}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resume_runtime_retry observed ->
           (match current.phase with
            | Recovering {origin = Runtime_retry expected; _} ->
              if equal_runtime_retry expected observed then unchanged (Resuming_runtime_retry expected) else reject ()
            | Recovering {origin = (Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
-               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Gate_wait _ | Gate_binding _ | Input_wait _); _}
+               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _ | Gate_wait _ | Gate_binding _ | Input_wait _); _}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Suspend_input_restart restart ->
           (* Only a running execution with no saved continuation restarts from
@@ -791,7 +820,7 @@ let apply ~now action current =
            | Recovering {origin = Input_restart expected; _} ->
              if equal_input_restart expected observed then unchanged Running else reject ()
            | Recovering {origin = (Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
-               | Confirmed_undispatched | Interrupted_execution | Runtime_retry _ | Gate_wait _
+               | Confirmed_undispatched | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _
                | Gate_binding _ | Input_wait _); _}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _
            | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
@@ -818,7 +847,7 @@ let apply ~now action current =
                   diagnostic="original exact Gate source is durably retained"})
               | Ok _ | Error _ -> reject ())
            | Recovering {origin=(Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _ | Official_checkpointed _
-               | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Input_wait _); _}
+               | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Input_wait _); _}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
            | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Prepare_input_response intent ->
@@ -833,7 +862,7 @@ let apply ~now action current =
                  && Option.fold ~none:true ~some:(fun previous -> continues_input_response_intent ~previous ~next:intent) current.input_response_intent ->
              unchanged current.phase
            | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _
-               | Checkpointed _ | Official_checkpointed _ | Interrupted_execution
+               | Checkpointed _ | Official_checkpointed _ | Interrupted_execution | Cut_call _
                | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
            | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
@@ -843,7 +872,7 @@ let apply ~now action current =
                when accepts_installation current waiting installed ->
              unchanged (Suspended installed.candidate)
            | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _
-               | Checkpointed _ | Official_checkpointed _ | Interrupted_execution
+               | Checkpointed _ | Official_checkpointed _ | Interrupted_execution | Cut_call _
                | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
            | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
@@ -873,7 +902,7 @@ let apply ~now action current =
              then unchanged (Recovering {origin=Gate_wait {waiting; resolution=None}; diagnostic="waiting for durable Gate resolution"})
              else reject ()
            | Recovering {origin=(Gate_binding _ | Input_wait _ | Gate_wait _ | Runtime_retry _ | Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
-               | Confirmed_undispatched | Input_restart _ | Interrupted_execution); _}
+               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _); _}
            | Preparing | Ready | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resolve_gate resolution ->
           (match current.phase with
@@ -886,7 +915,7 @@ let apply ~now action current =
                | Some _ | None -> unchanged (Recovering {origin=Gate_wait {state with resolution=Some resolution};
                    diagnostic="durable Gate resolution is ready for the original operation"}))
            | Recovering {origin=(Gate_binding _ | Input_wait _ | Runtime_retry _ | Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
-               | Confirmed_undispatched | Input_restart _ | Interrupted_execution); _}
+               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _); _}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resume_gate (waiting, resolution) ->
           (match current.phase with
@@ -894,7 +923,7 @@ let apply ~now action current =
              if equal_gate_wait waiting state.waiting && state.resolution = Some resolution
              then unchanged (Resuming_gate (waiting, resolution)) else reject ()
            | Recovering {origin=(Gate_binding _ | Input_wait _ | Runtime_retry _ | Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources
-               | Confirmed_undispatched | Input_restart _ | Interrupted_execution); _}
+               | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _); _}
            | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Discharge_gate obligation ->
           (match current.phase with
@@ -909,6 +938,25 @@ let apply ~now action current =
            | Running | Resuming_runtime_retry _ | Resuming_gate _ -> unchanged current.phase
            | Preparing | Ready | Preparing_checkpoint _ | Recovering _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Resolve_receipt _ -> unchanged current.phase
+      | Suspend_cut_call diagnostic ->
+          let cut phase = match current.native_call with
+            | Keeper_native_call.Active _ when String.trim diagnostic <> "" ->
+              unchanged (Recovering {origin=Cut_call phase; diagnostic})
+            | Keeper_native_call.Active _ | No_native_call | Terminal_unacknowledged _ -> reject () in
+          (match current.phase with
+           | Running -> cut Cut_running
+           | Resuming_runtime_retry retry -> cut (Cut_runtime_retry retry)
+           | Resuming_gate (waiting, resolution) -> cut (Cut_gate (waiting, resolution))
+           | Preparing | Ready | Preparing_checkpoint _ | Recovering _ | Preparation_wait _
+           | Suspended _ | Settled _ -> reject ())
+      | Resume_cut_call ->
+          (match current.phase with
+           | Recovering {origin=Cut_call cut; _} -> unchanged (phase_before_cut cut)
+           | Recovering {origin=(Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
+               | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _
+               | Input_wait _); _}
+           | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
+           | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
       | Require_reconciliation diagnostic ->
           if String.trim diagnostic = "" then reject ()
           else (match recovery_origin current.phase with
@@ -936,6 +984,7 @@ let apply ~now action current =
         (match action with
          | Settle (Completed | Handed_over | Cancelled | Failed _) ->
            Error Native_call_unsettled
+         | Suspend_cut_call _ | Resume_cut_call -> Ok current.native_call
          | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
          | Require_reconciliation _ | Suspend _ | Suspend_official_checkpoint _
          | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
@@ -955,7 +1004,7 @@ let apply ~now action current =
             | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
             | Require_reconciliation _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Resume_input_restart _
             | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
-            | Await_receipt _ | Resolve_receipt _
+            | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call
             | Settle (Completed | Handed_over | Cancelled | Failed _) -> Ok current.native_call)
          | Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown ->
            (match action with
@@ -970,7 +1019,7 @@ let apply ~now action current =
             | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
             | Require_reconciliation _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Resume_input_restart _
             | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
-            | Await_receipt _ | Resolve_receipt _
+            | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call
             | Settle (Cancelled | Failed _) -> Ok current.native_call)) in
     let gate_obligations = match action with
       | Suspend_gate_reconciliation (binding, _) -> binding.obligations
@@ -981,7 +1030,7 @@ let apply ~now action current =
       | Resume_official_checkpoint _ | Suspend_official_checkpoint _
       | Require_reconciliation _ | Suspend _ | Suspend_input _ | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Suspend_runtime_retry _
       | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _ | Resolve_gate _ | Resume_gate _
-      | Await_receipt _ | Resolve_receipt _ -> current.gate_obligations in
+      | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call -> current.gate_obligations in
     let receipt_obligations = match action with
       | Settle _ -> []
       | Await_receipt obligation ->
@@ -1002,7 +1051,7 @@ let apply ~now action current =
          | Preparing | Ready | Running | Preparing_checkpoint _ | Preparation_wait _
          | Resuming_runtime_retry _ | Resuming_gate _ | Suspended _ | Settled _
          | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
-             | Official_checkpointed _ | Runtime_retry _ | Gate_wait _ | Gate_binding _
+             | Official_checkpointed _ | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _
              | Input_wait _); _} -> current.receipt_obligations)
       | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
       | Wait_preparation _ | Enter_official_checkpoint | Retry_preparation _
@@ -1011,7 +1060,7 @@ let apply ~now action current =
       | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _
       | Prepare_input_response _ | Resolve_input _
       | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _
-      | Resume_gate _ | Discharge_gate _ -> current.receipt_obligations in
+      | Resume_gate _ | Discharge_gate _ | Suspend_cut_call _ | Resume_cut_call -> current.receipt_obligations in
     let input_response_intent = match action with
       | Prepare_input_response intent -> Some intent
       | Resolve_input _ | Settle _ -> None
@@ -1020,7 +1069,7 @@ let apply ~now action current =
       | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
       | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _ | Reconcile_gate_binding _
       | Advance_input_branch _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
-      | Await_receipt _ | Resolve_receipt _ -> current.input_response_intent in
+      | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call -> current.input_response_intent in
     let input_branch : input_branch option = match action with
       | Resolve_input {destination=Operation_input;waiting=observed;candidate=checkpoint;_} ->
         let origin = match current.input_branch with None -> observed | Some branch -> branch.origin in
@@ -1033,7 +1082,7 @@ let apply ~now action current =
       | Suspend_runtime_retry _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Suspend_input_restart _ | Resume_input_restart _
       | Suspend_gate_reconciliation _ | Suspend_gate _ | Suspend_input _ | Prepare_input_response _
       | Resolve_input {destination=Canonical_input;_} | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
-      | Await_receipt _ | Resolve_receipt _ -> current.input_branch in
+      | Await_receipt _ | Resolve_receipt _ | Suspend_cut_call _ | Resume_cut_call -> current.input_branch in
     let* () = validate_input_branch ~id:current.id ~revision:(if current.revision = Int64.max_int then current.revision else Int64.succ current.revision)
         ~phase ~native_call ~intent:input_response_intent input_branch
       |> Result.map_error (fun detail -> Invalid_transition detail) in
@@ -1101,7 +1150,14 @@ let gate_resolution_json value = `Assoc ["obligation", gate_obligation_json valu
   "decision", (match value.decision with Gate_approved -> `Assoc ["kind", `String "approved"]
     | Gate_denied detail -> `Assoc ["kind", `String "denied"; "detail", `String detail]
     | Gate_record_lost -> `Assoc ["kind", `String "record_lost"])]
+let resuming_gate_json (waiting, resolution) = `Assoc ["kind", `String "resuming_gate";
+  "waiting", gate_wait_json waiting; "resolution", gate_resolution_json resolution]
+let cut_phase_json = function
+  | Cut_running -> `Assoc ["kind", `String "running"]
+  | Cut_runtime_retry retry -> runtime_retry_json retry
+  | Cut_gate (waiting, resolution) -> resuming_gate_json (waiting, resolution)
 let recovery_origin_json = function
+  | Cut_call cut -> `Assoc ["kind", `String "cut_call"; "phase", cut_phase_json cut]
   | Official_checkpointed checkpoint -> `Assoc ["kind", `String "official_checkpointed";
       "official_client", official_client_checkpoint_json checkpoint]
   | Gate_binding binding -> `Assoc ["kind", `String "gate_binding"; "binding", gate_binding_json binding]
@@ -1132,8 +1188,7 @@ let phase_json = function
       "detail", `String detail]
   | Resuming_runtime_retry retry -> `Assoc ["kind", `String "resuming_runtime_retry";
       "origin", recovery_origin_json (Runtime_retry retry)]
-  | Resuming_gate (waiting, resolution) -> `Assoc ["kind", `String "resuming_gate";
-      "waiting", gate_wait_json waiting; "resolution", gate_resolution_json resolution]
+  | Resuming_gate (waiting, resolution) -> resuming_gate_json (waiting, resolution)
   | Recovering recovery ->
       `Assoc ["kind", `String "recovering"; "origin", recovery_origin_json recovery.origin;
               "detail", `String recovery.diagnostic]
@@ -1362,6 +1417,20 @@ let gate_binding_of_json json =
   match List.assoc_opt "unconfirmed_wait" fields with
   | None -> Ok binding
   | Some json -> let* waiting = gate_wait_of_json json in gate_binding_with_wait ~binding ~waiting
+let resuming_gate_of_json json =
+  let* fields = exact ["kind";"waiting";"resolution"] json in
+  let* waiting = gate_wait_of_json (field "waiting" fields) in
+  let* resolution = gate_resolution_of_json (field "resolution" fields) in
+  if List.mem resolution.obligation waiting.obligations then Ok (waiting, resolution)
+  else Error "resumed Gate resolution is not an obligation"
+let cut_phase_of_json json =
+  let* kind = kind_of_json json in
+  match kind with
+  | "running" -> let* _ = exact ["kind"] json in Ok Cut_running
+  | "runtime_retry" -> runtime_retry_of_json json |> Result.map (fun retry -> Cut_runtime_retry retry)
+  | "resuming_gate" ->
+    resuming_gate_of_json json |> Result.map (fun (waiting, resolution) -> Cut_gate (waiting, resolution))
+  | _ -> Error "unknown cut phase"
 let recovery_origin_of_json json =
   let* kind = kind_of_json json in
   let kind_only origin = let* _ = exact ["kind"] json in Ok origin in
@@ -1369,6 +1438,9 @@ let recovery_origin_of_json json =
   | "unconfirmed_sources" -> kind_only Unconfirmed_sources
   | "confirmed_undispatched" -> kind_only Confirmed_undispatched
   | "interrupted_execution" -> kind_only Interrupted_execution
+  | "cut_call" ->
+      let* fields = exact ["kind";"phase"] json in
+      cut_phase_of_json (field "phase" fields) |> Result.map (fun cut -> Cut_call cut)
   | "input_restart" ->
       let* fields = exact ["kind";"attempt";"earliest_start"] json in
       let* attempt = int "attempt" fields in
@@ -1427,17 +1499,13 @@ let phase_of_json json =
       if String.trim detail = "" then Error "preparation wait detail is blank"
       else Ok (Preparation_wait {checkpoint;detail})
   | "resuming_gate" ->
-      let* fields = exact ["kind";"waiting";"resolution"] json in
-      let* waiting = gate_wait_of_json (field "waiting" fields) in
-      let* resolution = gate_resolution_of_json (field "resolution" fields) in
-      if List.mem resolution.obligation waiting.obligations then Ok (Resuming_gate (waiting, resolution))
-      else Error "resumed Gate resolution is not an obligation"
+      resuming_gate_of_json json |> Result.map (fun (waiting, resolution) -> Resuming_gate (waiting, resolution))
   | "resuming_runtime_retry" ->
       let* fields = exact ["kind";"origin"] json in
       let* origin = recovery_origin_of_json (field "origin" fields) in
       (match origin with
        | Runtime_retry retry -> Ok (Resuming_runtime_retry retry)
-       | Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Gate_wait _ | Gate_binding _ | Input_wait _ ->
+       | Checkpointed _ | Official_checkpointed _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Interrupted_execution | Cut_call _ | Gate_wait _ | Gate_binding _ | Input_wait _ ->
          Error "resuming runtime requires its frozen continuation")
   | "recovering" ->
       let* fields = exact ["kind";"origin";"detail"] json in
@@ -1475,7 +1543,7 @@ let input_response_intent_of_json json =
   let* waiting = match origin with
     | Input_wait waiting -> Ok waiting
     | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _ | Official_checkpointed _
-    | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _ -> Error "response intent has no original input wait" in
+    | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _ -> Error "response intent has no original input wait" in
   let* source = checkpoint_of_json (field "source" fields) in
   let* candidate = checkpoint_of_json (field "candidate" fields) in
   let response_json = field "response" fields in
@@ -1499,7 +1567,7 @@ let input_branch_of_json json =
   let* origin = match origin with
     | Input_wait waiting -> Ok waiting
     | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _ | Official_checkpointed _
-    | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _ -> Error "input branch has no original full wait" in
+    | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _ -> Error "input branch has no original full wait" in
   let* checkpoint = checkpoint_of_json (field "checkpoint" fields) in
   Ok {origin;checkpoint}
 
@@ -1570,7 +1638,7 @@ let of_json json =
         if gate_checkpoint_owns (Official_client checkpoint) expected then Ok ()
         else Error "official continuation changed execution scope"
       | Preparing | Ready | Running | Resuming_runtime_retry _ | Suspended _ | Settled _
-      | Recovering {origin=(Runtime_retry _ | Checkpointed _ | Interrupted_execution
+      | Recovering {origin=(Runtime_retry _ | Checkpointed _ | Interrupted_execution | Cut_call _
           | Unconfirmed_sources | Confirmed_undispatched); _} -> Ok ()
       | Recovering {origin=Input_restart _;_} ->
         if gate_obligations=[] then Ok () else Error "input restart retains unresolved Gate obligations"
@@ -1583,7 +1651,7 @@ let of_json json =
       | (Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
         | Preparation_wait _ | Suspended _
         | Recovering {origin = (Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
-            | Official_checkpointed _ | Runtime_retry _ | Gate_wait _ | Gate_binding _
+            | Official_checkpointed _ | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _
             | Input_wait _); _}), _ -> Ok () in
     let* () = match input_response_intent with
       | None -> Ok ()
@@ -1595,7 +1663,7 @@ let of_json json =
                && revision >= 4L -> Ok ()
          | (Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Preparation_wait _ | Suspended _ | Settled _
            | Recovering {origin=(Input_wait _ | Unconfirmed_sources | Confirmed_undispatched | Input_restart _ | Checkpointed _
-               | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}),
+               | Official_checkpointed _ | Interrupted_execution | Cut_call _ | Runtime_retry _ | Gate_wait _ | Gate_binding _);_}),
              (Keeper_native_call.No_native_call | Active _ | Terminal_unacknowledged _) ->
            Error "response intent lost its original direct input wait") in
     let* input_sha256 = string "input_sha256" fields in
@@ -1627,7 +1695,7 @@ let of_json json =
       | Recovering recovery ->
           (match recovery.origin with
            | Unconfirmed_sources | Confirmed_undispatched -> revision >= 1L && observations = []
-           | Checkpointed _ | Official_checkpointed _ | Interrupted_execution -> revision >= 2L
+           | Checkpointed _ | Official_checkpointed _ | Interrupted_execution | Cut_call _ -> revision >= 2L
            | Runtime_retry _ | Gate_wait _ | Gate_binding _ | Input_wait _ | Input_restart _ -> revision >= 3L)
       | Settled _ -> revision >= 1L in
     let* () = if coherent then Ok ()

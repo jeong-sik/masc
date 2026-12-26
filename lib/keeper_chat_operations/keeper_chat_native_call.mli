@@ -6,6 +6,13 @@ module Semantic = Keeper_semantic_execution
 val direct_native_call : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t ->
   (Keeper_native_call.state, Keeper_chat_operation_store.error) result
 
+val goes_on_after_restart : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t ->
+  (bool, Keeper_chat_operation_store.error) result
+(** The next process can go on with the operation without an Active call:
+    nothing was sent for it yet ({!Keeper_chat_execution_record.undispatched}),
+    or its call ended with a result nobody used
+    ({!Keeper_native_call.result_recorded}). *)
+
 val update_direct_native_call : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
   execution_digest:string -> Keeper_native_call.change -> (unit, Keeper_chat_operation_store.error) result
 (** Owner-serialized native-call identity and checkpoint CAS. Every change

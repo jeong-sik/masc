@@ -34,7 +34,7 @@ let direct_gate_bindings store =
         let* _ = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
         Ok ((operation_id, binding) :: rows)
       | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _
-          | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Input_wait _); _}
+          | Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Interrupted_execution | Semantic.Cut_call _ | Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Input_wait _); _}
       | Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _
       | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _ -> Ok rows) (Ok []) executions |> Result.map List.rev
 
@@ -58,7 +58,7 @@ let direct_gate_told store ~operation_id =
       | Semantic.Resuming_runtime_retry _ | Semantic.Preparation_wait _ | Semantic.Suspended _
       | Semantic.Recovering {origin=(Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched
           | Semantic.Input_restart _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-          | Semantic.Interrupted_execution | Semantic.Runtime_retry _ | Semantic.Input_wait _); _}); gate_obligations; _} ->
+          | Semantic.Interrupted_execution | Semantic.Cut_call _ | Semantic.Runtime_retry _ | Semantic.Input_wait _); _}); gate_obligations; _} ->
     (match gate_obligations with
      | [] -> Ok None
      | [ obligation ] -> Ok (Some obligation)
@@ -74,7 +74,7 @@ let direct_gate_binding store ~operation_id =
   | Some {Semantic.phase=(Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _
       | Semantic.Resuming_gate _ | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Settled _
       | Semantic.Recovering {origin=(Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Input_wait _); _}); _}
+          | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Cut_call _ | Semantic.Input_wait _); _}); _}
   | None -> Ok None
 
 let defer_direct_gate store ~now ~operation_id ~execution_digest ~waiting =
@@ -95,19 +95,10 @@ let defer_direct_gate store ~now ~operation_id ~execution_digest ~waiting =
     | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)
     | Operation.Running _ ->
       let* current = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
-      let* execution = match current with
-        | Some execution -> Ok execution
-        | None ->
-          (match operation.input with
-           | None -> Error (Keeper_chat_operation_store.Integrity_error "Gate wait has no original input")
-           | Some input ->
-             let* created = Semantic.create ~id:(Keeper_execution_scope_id.direct_operation operation_id)
-                 ~input ~sources:[] ~now |> Result.map_error (fun e -> Keeper_chat_operation_store.Invalid_input (Semantic.error_to_string e)) in
-             let* ready = Keeper_chat_execution_record.semantic_transition ~now Semantic.Confirm_sources created in
-             Keeper_chat_execution_record.semantic_transition ~now Semantic.Begin_execution ready) in
+      let* {Keeper_chat_execution_record.recorded; begun = execution} =
+        Keeper_chat_execution_record.begin_execution ~now current in
       let* suspended = Keeper_chat_execution_record.semantic_transition ~now (Semantic.Suspend_gate waiting) execution in
-      let* () = match current with None -> Keeper_chat_execution_record.insert_semantic store.Keeper_chat_operation_store.db suspended
-        | Some current -> Keeper_chat_execution_record.update_semantic store ~expected:current suspended in
+      let* () = Keeper_chat_execution_record.update_semantic store ~expected:recorded suspended in
       Keeper_chat_execution_record.requeue_continuation_with_db store.Keeper_chat_operation_store.db operation) in
   match result with
   | Ok _ -> readback ()
@@ -133,16 +124,8 @@ let defer_direct_gate_reconciliation store ~now ~operation_id ~execution_digest 
     | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)
     | Operation.Running _ ->
       let* current = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
-      let* execution = match current with
-        | Some execution -> Ok execution
-        | None ->
-          (match operation.input with
-           | None -> Error (Keeper_chat_operation_store.Integrity_error "Gate wait has no original input")
-           | Some input ->
-             let* created = Semantic.create ~id:(Keeper_execution_scope_id.direct_operation operation_id)
-                 ~input ~sources:[] ~now |> Result.map_error (fun e -> Keeper_chat_operation_store.Invalid_input (Semantic.error_to_string e)) in
-             let* ready = Keeper_chat_execution_record.semantic_transition ~now Semantic.Confirm_sources created in
-             Keeper_chat_execution_record.semantic_transition ~now Semantic.Begin_execution ready) in
+      let* {Keeper_chat_execution_record.recorded; begun = execution} =
+        Keeper_chat_execution_record.begin_execution ~now current in
       (* This is admission of a caller-supplied binding. Refusing its scope,
          obligations, or diagnostic does not mean the stored execution is corrupt. *)
       let* suspended = Semantic.apply ~now
@@ -152,8 +135,7 @@ let defer_direct_gate_reconciliation store ~now ~operation_id ~execution_digest 
           | Semantic.Native_call_unsettled -> Keeper_chat_operation_store.Native_call_unsettled
           | (Semantic.Invalid_record _ | Semantic.Revision_exhausted) as error ->
             Keeper_chat_operation_store.Integrity_error (Semantic.error_to_string error)) in
-      let* () = match current with None -> Keeper_chat_execution_record.insert_semantic store.Keeper_chat_operation_store.db suspended
-        | Some current -> Keeper_chat_execution_record.update_semantic store ~expected:current suspended in
+      let* () = Keeper_chat_execution_record.update_semantic store ~expected:recorded suspended in
       Keeper_chat_execution_record.requeue_continuation_with_db store.Keeper_chat_operation_store.db operation) in
   match result with
   | Ok _ -> readback ()

@@ -41,11 +41,40 @@ val update_semantic : Keeper_chat_operation_store.t -> expected:Semantic.t -> Se
 
 val place_due_waits : Keeper_chat_operation_store.t -> now:float -> moving_last:Keeper_chat_operation.Operation_id.t option -> (Keeper_chat_operation.Operation_id.t * Semantic.t option) list -> (unit, Keeper_chat_sqlite.Store_error.t) result
 
-val insert_semantic : Masc_sqlite3.Sqlite3.db -> Semantic.t -> (unit, Keeper_chat_operation_store.error) result
+val record_claimed_execution_with_db : Keeper_chat_operation_store.t -> now:float -> Operation.t -> (unit, Keeper_chat_operation_store.error) result
+(** Records the execution of an operation the open transaction claims, in
+    [Ready]. A continuation claimed again keeps its record. *)
+
+type running_execution = { recorded : Semantic.t; begun : Semantic.t }
+
+val begin_execution : now:float -> Semantic.t option -> (running_execution, Keeper_chat_operation_store.error) result
+(** The execution of a Running operation once a model or a client may act on
+    it. [recorded] is what the store holds and [begun] what the caller goes on
+    from; they differ only for a [Ready] record, whose begin the caller commits
+    with its own change. *)
+
+val undispatched : Semantic.t option -> Semantic.t option
+(** The record while it is [Ready]: the operation's own request was let through
+    to neither a provider nor an official client. What prepares the turn before
+    that can call a model without tools (reading an attachment, compacting the
+    memory, asking whether a model answers at all) and runs again when the
+    operation does. *)
+
+val undo_claim_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (unit, Keeper_chat_operation_store.error) result
+(** Puts a Running operation whose record is {!undispatched} back in the queue
+    at the place it had, and drops the record. A frozen batch keeps its [Ready]
+    record, so a queued row with one is a batch that was claimed and not sent. *)
 
 val direct_execution_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (Keeper_semantic_execution.t option, Keeper_chat_sqlite.Store_error.t) result
 
 val requeue_continuation_with_db : Masc_sqlite3.Sqlite3.db -> Operation.t -> (Keeper_chat_operation_reducer.Operation.t, Keeper_chat_operation_store.error) result
+
+val requeue_cut_call_with_db : Keeper_chat_operation_store.t -> now:float -> Operation.t -> expected:Semantic.t -> (Keeper_chat_operation_reducer.Operation.t, Keeper_chat_operation_store.error) result
+(** Requeues a Running operation whose native call a restart cut, at the place
+    it had: a message submitted after it reads a history that holds its turn.
+    Its record leaves the running phase in the same transaction, because only
+    the operation that holds the Keeper's slot has a running record. The next
+    claim puts it back. *)
 
 val reorder_released_execution_with_db : Keeper_chat_operation_store.t -> now:float -> Operation.t -> expected:Keeper_semantic_execution.t -> Semantic.t -> (Keeper_chat_operation_reducer.Operation.t, Keeper_chat_operation_store.error) result
 

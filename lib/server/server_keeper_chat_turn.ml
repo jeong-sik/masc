@@ -293,8 +293,10 @@ let stopped ~message ~kind ~issue ~turn_ref written =
 (* The failure row is typed, not something the Keeper said: a person sees it,
    the message it failed to answer stays pending for the Keeper's next turn,
    and the Keeper never reads the error as its own words. Media that was
-   already shown live stays with it. *)
+   already shown live stays with it. While the server stops nothing is told:
+   the next process may still answer the message. *)
 let refuse turn ~kind ~turn_ref (failure : Keeper_request_failure.t) =
+  Keeper_owner_registry.join_stop_under_way ~base_path:turn.base_path;
   let message = Keeper_request_failure.summary failure in
   if Option.is_some turn_ref then turn.answered_by <- turn_ref;
   Otel_metric_store.inc_counter
@@ -367,6 +369,7 @@ let deliver turn (answer : Keeper_request_outcome.answer) =
     match keep_reply turn ~blocks ~reply_capture:answer.reply_capture reply with
     | Ok () -> Answered reply
     | Error detail ->
+      Keeper_owner_registry.join_stop_under_way ~base_path:turn.base_path;
       let detail = Keeper_request_failure.sanitize_person_text detail in
       Stopped
         { message = detail
@@ -421,6 +424,10 @@ let keep_calls_of_cancelled turn =
 ;;
 
 let run turn ~state ~clock ~agent_name ~user_row_origin ~continuation_channel =
+  let stopped_by_owner exn backtrace =
+    keep_calls_of_cancelled turn;
+    Printexc.raise_with_backtrace exn backtrace
+  in
   match
     Eio.Switch.run (fun sw ->
       Result.bind (admit turn ~user_row_origin ~continuation_channel) (fun () ->
@@ -429,16 +436,18 @@ let run turn ~state ~clock ~agent_name ~user_row_origin ~continuation_channel =
   with
   | ending -> ending
   | exception (Eio.Cancel.Cancelled _ as exn) ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    keep_calls_of_cancelled turn;
-    Printexc.raise_with_backtrace exn backtrace
+    stopped_by_owner exn (Printexc.get_raw_backtrace ())
   | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
     ended turn ~kind:Turn_cancelled ~issue:Keeper_chat_notice.interrupted
       Keeper_registry_types.operator_interrupt_detail
   | exception exn ->
-    ended turn ~kind:Turn_failed ~issue:Keeper_chat_notice.unspecified
-      (Keeper_request_failure.summary
-         { cause = Raised { site = Stream_turn_body; exn = Printexc.to_string exn } })
+    (match Keeper_owner_registry.join_stop_under_way ~base_path:turn.base_path with
+     | () ->
+       ended turn ~kind:Turn_failed ~issue:Keeper_chat_notice.unspecified
+         (Keeper_request_failure.summary
+            { cause = Raised { site = Stream_turn_body; exn = Printexc.to_string exn } })
+     | exception (Eio.Cancel.Cancelled _ as stop) ->
+       stopped_by_owner stop (Printexc.get_raw_backtrace ()))
 ;;
 
 let publish_turn_failure events ~message (failure : turn_failure) =

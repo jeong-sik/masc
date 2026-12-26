@@ -37,8 +37,17 @@ type change =
   | Bind of { observed : state; call : t }
   | Checkpoint of { call_id : string; observed : Keeper_checkpoint_ref.t; checkpoint : Keeper_checkpoint_ref.t }
   | Terminal of { call_id : string; disposition : Agent_core.Agent.execution_terminal_disposition }
-(** Retirement of a terminal call is not a change here: the Owner's actual
+  | Reopen of { call_id : string }
+(** [Reopen] makes an ended call Active again because the process that ended it
+    died before it used the result. Only a call whose {!result_recorded} is
+    admitted.
+
+    Retirement of a terminal call is not a change here: the Owner's actual
     settlement transaction replaces a Retire receipt with no native call. *)
+
+val result_recorded : Agent_core.Agent.execution_terminal_disposition -> bool
+(** The run succeeded and left no unknown effect, so the execution journal holds
+    a result that can be read again. *)
 
 val transition : state -> change -> (state, string) result
 

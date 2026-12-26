@@ -413,6 +413,10 @@ let settle ~ctx ~on_continuation_committed ~progress (start : Start.t) run =
     ; restore_keepalive = restore_keepalive ctx
     }
   in
+  (* Before the failure ends the approval, counts against the Keeper or is
+     told: a run the server's stop refused something is not a failed one. *)
+  if Result.is_error run.settlement.result
+  then Keeper_owner_registry.join_stop_under_way ~base_path:turn.config.base_path;
   let decided, result = settle_decision turn in
   let finished =
     let open Result.Syntax in

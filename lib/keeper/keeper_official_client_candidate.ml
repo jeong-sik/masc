@@ -22,6 +22,7 @@ type turn =
   ; fork_history : Keeper_request_tool_access.fork_history option
   ; required_native_posture : Runtime_native_tools.posture option
   ; pre_tool_rejects : Keeper_official_client_host.rejected_tool_call list ref
+  ; native_binding : Keeper_direct_native_continuation.binding option
   ; media_store : Agent_core.History.media_store
   ; outbox_viewer : Keeper_client_tool_outbox.viewer
   ; read_retained_media : Keeper_client_tool_outbox.media_reader option
@@ -184,12 +185,26 @@ let observe turn candidate window (outcome : Attempt.outcome) result =
    error that comes after it no longer asks for that guidance again. *)
 type guidance = { mutable prepared : bool }
 
+(* A direct operation's store says the client was let in before it is. The
+   client keeps its own record of the tools it runs, so a restart cannot read
+   from here what an entered client did, only that none was entered. *)
+let enter_operation turn =
+  match turn.native_binding with
+  | None -> Ok ()
+  | Some { Keeper_direct_native_continuation.base_path; keeper_name; operation_id; execution_digest; _ } ->
+    Keeper_owner_registry.enter_direct_preparation ~base_path ~keeper_name ~operation_id
+      ~execution_digest
+    |> Result.map_error (fun error ->
+      Agent_core.Error.Internal (Keeper_owner_registry.command_error_to_string error))
+;;
+
 let prepare_guidance turn guidance () =
   let* () =
     match turn.on_checkpoint_prepared with
     | None -> Ok ()
     | Some admit -> admit ()
   in
+  let* () = enter_operation turn in
   guidance.prepared <- true;
   Ok ()
 ;;

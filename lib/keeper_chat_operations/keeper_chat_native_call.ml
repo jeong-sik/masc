@@ -1,5 +1,4 @@
 module Operation = Keeper_chat_operation
-module Rows = Keeper_chat_operation_stored_row
 open Result.Syntax
 module Semantic = Keeper_semantic_execution
 
@@ -13,6 +12,17 @@ let direct_native_call store ~operation_id =
   let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
   Ok (native_call_of_execution execution)
 
+let goes_on_after_restart store ~operation_id =
+  let* () = Keeper_chat_operation_store.ensure_open store in
+  let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
+  Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation
+  |> Result.map (fun execution ->
+    Option.is_some (Keeper_chat_execution_record.undispatched execution)
+    || (match native_call_of_execution execution with
+        | Keeper_native_call.Terminal_unacknowledged (_, disposition) ->
+          Keeper_native_call.result_recorded disposition
+        | Keeper_native_call.No_native_call | Keeper_native_call.Active _ -> false))
+
 let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest change =
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
     let* () = if operation.execution_digest = execution_digest then Ok ()
@@ -21,17 +31,8 @@ let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest 
     | Operation.Queued | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)
     | Operation.Running _ ->
       let* current = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
-      let* execution = match current, change with
-        | Some execution, _ -> Ok execution
-        | None, Keeper_native_call.Bind _ ->
-          let* input = Rows.required_option "native operation input" operation.input in
-          let* created = Semantic.create ~id:(Keeper_execution_scope_id.direct_operation operation_id)
-              ~input ~sources:[] ~now
-            |> Result.map_error (fun error -> Keeper_chat_operation_store.Invalid_input (Semantic.error_to_string error)) in
-          let* ready = Keeper_chat_execution_record.semantic_transition ~now Semantic.Confirm_sources created in
-          Keeper_chat_execution_record.semantic_transition ~now Semantic.Begin_execution ready
-        | None, (Keeper_native_call.Checkpoint _ | Keeper_native_call.Terminal _) ->
-          Error (Keeper_chat_operation_store.Invalid_input "native call has no owning execution") in
+      let* {Keeper_chat_execution_record.recorded; begun = execution} =
+        Keeper_chat_execution_record.begin_execution ~now current in
       (* A stale callback rejects that request; it does not establish that the
          authoritative row is damaged. Owner fences only storage failures. *)
       let* replacement = Keeper_native_call.transition execution.native_call change
@@ -42,10 +43,9 @@ let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest 
           | Semantic.Native_call_unsettled -> Keeper_chat_operation_store.Native_call_unsettled
           | (Semantic.Invalid_record _ | Semantic.Revision_exhausted) as error ->
             Keeper_chat_operation_store.Integrity_error (Semantic.error_to_string error)) in
-      let* () = match current with
-        | None -> Keeper_chat_execution_record.insert_semantic store.Keeper_chat_operation_store.db next
-        | Some expected when Semantic.to_json expected = Semantic.to_json next -> Ok ()
-        | Some expected -> Keeper_chat_execution_record.update_semantic store ~expected next in
+      let* () =
+        if Semantic.to_json recorded = Semantic.to_json next then Ok ()
+        else Keeper_chat_execution_record.update_semantic store ~expected:recorded next in
       Ok next
 
 let update_direct_native_call store ~now ~operation_id ~execution_digest change =

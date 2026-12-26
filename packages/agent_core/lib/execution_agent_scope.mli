@@ -72,6 +72,10 @@ type recovery_evidence =
   { recovery : recovery_action
   ; has_tool_attempts : bool
   ; settled_tool_results : Llm_provider.Types.content_block list
+  ; complete : bool
+        (** The newest turn ended the run: its response called no Tool, or its
+            Tool ends the run and succeeded. A run that stopped at a Tool
+            boundary for its host is not complete. *)
   }
 
 val recovery_evidence_from_tree :
@@ -106,6 +110,21 @@ val resume_running
   -> agent_name:string
   -> scope_locator
   -> (t, error) result
+
+(** A run found again by its locator. [Succeeded_root] is a run whose last
+    process closed it and may not have handed its result to the host. Nothing
+    can be written to it. *)
+type resumed_root =
+  | Running_root of t
+  | Succeeded_root of t
+
+(** Like {!resume_running}, and also finds a run that ended [Succeeded]. A run
+    that failed or was cancelled is refused. *)
+val resume_root
+  :  writer:Execution_lane_writer.t
+  -> agent_name:string
+  -> scope_locator
+  -> (resumed_root, error) result
 
 (** Record the host's claim that the process which last wrote this resumed run
     has exited, so no code it started is still running. On such a scope,

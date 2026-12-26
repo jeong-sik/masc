@@ -54,6 +54,7 @@ type execution_terminal_evidence =
   { disposition : execution_terminal_disposition
   ; has_tool_attempts : bool
   ; settled_tool_results : Llm_provider.Types.content_block list
+  ; complete : bool
   }
 
 type execution_observation =
@@ -83,7 +84,8 @@ let execution_terminal_evidence (terminal, (evidence : Execution_agent_scope.rec
       | Execution_event.Cancelled _ -> Terminal_cancelled in
     {disposition={outcome; recovery=evidence.recovery};
      has_tool_attempts=evidence.has_tool_attempts;
-     settled_tool_results=evidence.settled_tool_results}
+     settled_tool_results=evidence.settled_tool_results;
+     complete=evidence.complete}
 ;;
 
 let read_execution_terminal projection =

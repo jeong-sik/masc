@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import type { Browser } from '../eyes/browser.ts'
+import { type Browser, BrowserGone } from '../eyes/browser.ts'
 import { Refused } from './refused.ts'
 
 export interface Limits {
@@ -43,9 +43,12 @@ export async function within<T>(browser: Browser, work: (over: AbortSignal) => P
     for (;;) {
       await pause(EVERY, undefined, { ref: false })
       if (!working || stopped) return
-      const programs = await browser.programs()
-      if (!programs.length) continue
-      const now = await weigh(programs).catch((problem: unknown) => { if (!told) console.error(`what a drawing takes cannot be weighed: ${String(problem)}`); told = true })
+      const now = await browser.programs().then(programs => (programs.length ? weigh(programs) : undefined))
+        .catch((problem: unknown) => {
+          // Its browser can end while it is being weighed. Then the drawing tells of that.
+          if (told || problem instanceof BrowserGone) return
+          console.error(`what a drawing takes cannot be weighed: ${String(problem)}`); told = true
+        })
       if (!now) continue
       const { megabytes, worked } = now
       before ??= worked
@@ -54,8 +57,7 @@ export async function within<T>(browser: Browser, work: (over: AbortSignal) => P
       if (spent > limits.work) stop(`the page took more than ${limits.work} s of the processor's time to draw`)
     }
   }
-  // Its browser can end while it is being weighed. Then the drawing tells of that.
-  watch().catch(() => undefined)
+  void watch()
   try { return await work(over.signal) }
   catch (problem) { throw stopped ? new Refused('too_heavy', [stopped]) : problem }
   finally { working = false; clearTimeout(clock) }

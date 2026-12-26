@@ -26,6 +26,11 @@ test('a drawing that takes too much of anything ends with its browser and says o
   await assert.rejects(within(late, () => waiting(late), { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))
   await assert.rejects(within(large, () => waiting(large), { ...NONE, megabytes: 1 }), heavy(/MB of memory/))
   await assert.rejects(within(hard, () => busy(hard), { ...NONE, work: 0.2 }), heavy(/processor's time/))
+  // A browser that could not say once what runs for it is asked again.
+  const shy = browser()
+  let asked = 0
+  const programs = () => (asked++ ? shy.programs() : Promise.reject(new Error('not now')))
+  await assert.rejects(within({ ...shy, programs }, () => waiting(shy), { ...NONE, megabytes: 1 }), heavy(/MB of memory/))
   // Work that asks nothing of the browser, such as cutting fonts, is told in another way.
   const cutting = (over: AbortSignal) => new Promise((_, end) => { over.addEventListener('abort', end) })
   await assert.rejects(within(browser(), cutting, { ...NONE, seconds: 0.2 }), heavy(/not drawn within 0.2 s/))

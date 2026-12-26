@@ -46,7 +46,8 @@ export function openEyes(named: string | undefined, ending: AbortSignal, changed
     get product() { return first ?? '' },
     look: async () => (await now()).product,
     open: async () => (await now()).open(),
-    programs: async () => (await running?.browser)?.programs() ?? [],
+    // One that did not start has none. Whoever asked for it is told why.
+    programs: async () => (await running?.browser.catch(() => undefined))?.programs() ?? [],
     // One that is still starting is stopped, too.
     async close() { const now = running; now?.stop.abort(); await now?.browser.then(b => b.close(), () => undefined) },
     get gone() { return running?.browser.then(b => b.gone) ?? Promise.resolve() },

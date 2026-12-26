@@ -34,6 +34,19 @@
   white-space: normal;
 }
 
+.pb-plan-sheet details {
+  min-width: 0;
+}
+
+.pb-plan-sheet summary {
+  cursor: pointer;
+}
+
+.pb-plan-sheet .pb-plan-fields a.pb-btn {
+  display: flex;
+  margin-top: var(--sp-2);
+}
+
 .pb-plan-sheet label,
 .pb-plan-fields {
   display: grid;
@@ -139,8 +152,12 @@
   padding: var(--sp-3);
 }
 
-.ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input) {
+.ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input, a.pb-btn) {
   min-height: 44px;
+}
+
+.ap-shell[data-mobile="true"] .pb-plan-sheet summary {
+  line-height: 44px;
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet :is(input, select, textarea) {

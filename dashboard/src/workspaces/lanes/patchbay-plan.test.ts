@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { h } from '../../lib/html'
@@ -76,6 +76,7 @@ describe('planning a patch', () => {
         draftToml: renderPatchToml(saved), expectedRevision: 'first' }, expect.anything())
     expect(viewDraft).toHaveBeenCalledWith('work', proposal.toml, expect.anything())
     expect(view.queryByTestId('patchbay-unsaved-tag')).toBeNull()
+    expect(within(view.getByRole('dialog')).queryByRole('note')).toBeNull()
     expect(savePatch).not.toHaveBeenCalled()
     fireEvent.click(apply)
     expect(view.queryByRole('dialog')).toBeNull()
@@ -133,9 +134,34 @@ describe('planning a patch', () => {
     await act(async () => { fireEvent.click(view.getByRole('button', { name: '런타임 다시 읽기' })) })
     expect(submit.hasAttribute('disabled')).toBe(true)
     fireEvent.change(await view.findByLabelText('내 런타임'), { target: { value: runtime.id } })
+    const selected = view.getByText(runtime.id).closest('details')!
+    expect(selected.open).toBe(false)
+    fireEvent.click(selected.querySelector('summary')!)
+    expect(selected.open).toBe(true)
+    expect(props.planner.ask).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(submit) })
     expect(props.planner.ask).toHaveBeenCalledExactlyOnceWith(
       signed.accountId, expect.objectContaining({ runtimeId: runtime.id, plan: '제출 작업 검토' }), expect.anything())
+  })
+
+  it('shows gate behaviour from the checked cable even if the model describes waiting', async () => {
+    const gated = { ...saved, cables: [{ ...cable, gate: 'approval_clear' }] }
+    const props = inputs(async () => ok({
+      ...proposal, toml: renderPatchToml(gated), explanation: '승인이 끝날 때까지 기다립니다.',
+    }))
+    const view = render(h(PatchPlanAction, {
+      ...props, view: async () => ok({ kind: 'viewed' as const, patch: gated }),
+    }))
+    await begin(view)
+    const apply = await view.findByRole('button', { name: '초안에 반영' })
+    expect(view.getByRole('note').textContent).toContain('신호를 건너뜁니다')
+    const sent = view.getByText(saved.revision!).closest('details')!
+    expect(sent.open).toBe(false)
+    fireEvent.click(sent.querySelector('summary')!)
+    expect(sent.contains(view.getByText(runtime.id))).toBe(true)
+    expect(props.apply).not.toHaveBeenCalled()
+    fireEvent.click(apply)
+    expect(props.apply).toHaveBeenCalledWith(expect.objectContaining({ cables: gated.cables }))
   })
 
   it('a question is plain text, leaves the document alone and permits a corrected request', async () => {

@@ -172,9 +172,12 @@ function PlanSheet(props: SheetProps) {
         ${turn.step === 'review' ? html`
           <div role="status">
             <strong>${turn.change.patch.name} · 추가 ${turn.change.added.length}개 · 제거 ${turn.change.removed.length}개</strong>
-            <p className="pb-plan-note">${origin.revision ? `편집 기준 ${origin.revision}` : '처음 저장할 패치'} · ${runtime?.model}</p>
+            <p className="pb-plan-note">${origin.creating ? '처음 저장할 패치' : '편집 중인 패치'} · ${runtime?.model}</p>
           </div>
-          <p className="pb-plan-answer">${turn.change.explanation}</p>
+          <section aria-label="모델의 설명">
+            <strong>모델의 설명</strong>
+            <p className="pb-plan-answer">${turn.change.explanation}</p>
+          </section>
           ${turn.change.note && html`
             <section aria-label="모델의 추가 답변">
               <strong>추가 답변</strong>
@@ -188,7 +191,12 @@ function PlanSheet(props: SheetProps) {
           ${turn.change.activationBlocked && html`
             <p role="alert">지금 켤 수 없습니다. ${turn.change.activationBlocked}</p>
           `}
-          <details><summary>보낸 계획 다시 보기</summary><p className="pb-plan-answer">${text}</p></details>
+          <details>
+            <summary>보낸 계획과 실행 정보 보기</summary>
+            <p className="pb-plan-answer">${text}</p>
+            ${runtime && html`<p>런타임 ID <code>${runtime.id}</code></p>`}
+            ${origin.revision && html`<p>편집 기준 버전 <code>${origin.revision}</code></p>`}
+          </details>
         ` : html`
           <div className="pb-plan-fields">
             ${draft === null ? html`
@@ -237,10 +245,16 @@ function PlanSheet(props: SheetProps) {
                       `)}
                     </select>
                   </label>
+                  ${runtime && html`
+                    <details className="pb-plan-note">
+                      <summary>선택한 런타임 ID 확인</summary>
+                      <code>${runtime.id}</code>
+                    </details>
+                  `}
                 `}
                 ${!choices.options.some((option) => option.availability === 'available') && html`
                   <p>사용할 수 있는 개인 런타임이 없습니다. 도구 격리를 지원하는 계정을 연결하고 목록을 다시 읽어 주세요.
-                    <a href=${'#' + ROUTE.accountProviders}>${openScreenLabel(ROUTE.accountProviders)}</a>
+                    <a className="pb-btn" href=${'#' + ROUTE.accountProviders}>${openScreenLabel(ROUTE.accountProviders)}</a>
                   </p>
                 `}
               `}

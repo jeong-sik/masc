@@ -8,7 +8,7 @@
   `guarded_turn_rerouted` refusals, and the GraphQL fields `reviewModel`,
   `reviewModelCatalog` and `takesJobs`. The model of a plugin's output is still
   chosen as an internal job on the Models screen, and its signals are still
-  handed to a Keeper or a team there (담당자 연결).
+  handed to a Keeper or a team on the Add-on screen (담당자 연결).
 
 ### Fresh state required
 

@@ -3896,7 +3896,9 @@ describe('PatchbayRack DOM integration', () => {
     const wire = (id: string, a: string, b: string) => edge(id, `utility:${a}.out.fire`, `utility:${b}.in.trigger`)
     const patch = { ...ordinary, id: 'fusion-workshop', name: 'Fusion · workshop', operatorAuthority: true, utilities,
       mounted: ['fusion:workshop'], cables: [
-        edge('task-submitted', 'domain:tasks.out.task_submitted', 'fusion:workshop.in.deliberate'),
+        edge('question-posted', 'board:fusion-workshop.out.post_published', 'fusion:workshop.in.deliberate'),
+        edge('answer-settled', 'fusion:workshop.out.settled', 'keeper:asker.in.inbox'),
+        edge('answer-degraded', 'fusion:workshop.out.degraded', 'keeper:asker.in.inbox'),
         wire('input-a', 'input', 'panel-1'), wire('input-b', 'input', 'panel-2'),
         wire('a-first', 'panel-1', 'judge-1'), wire('b-first', 'panel-2', 'judge-1'),
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
@@ -3915,7 +3917,7 @@ describe('PatchbayRack DOM integration', () => {
     await click('[data-testid="pb-template-fusion-workshop"]')
     expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
     expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
-    const fusionHit = '[data-testid="patchbay-cable-task-submitted"] .pb-cable-hit'
+    const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
     await click(fusionHit)
     expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
     expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')

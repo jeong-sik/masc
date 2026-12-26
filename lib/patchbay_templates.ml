@@ -341,9 +341,17 @@ let fusion_template_id name =
   | Ok _ -> id
   | Error _ -> Agent_core_sha256.hex ("fusion-template:" ^ name)
 
+(* The seat of the Keeper that receives the answer. The operator puts a Keeper's
+   name in its place before turning the patch on. *)
+let fusion_asker = "asker"
+
+(* A question is a post on the board named after the template, so asking does not
+   start a deliberation for the rest of the workspace's work. Both ends of the
+   deliberation reach the asker: the one without an answer tells why. *)
 let fusion_template id validated =
   let preset = Fusion_policy.Validated_preset.preset validated in
   let* slug = Patchbay_fusion_wiring.profile_address preset.name in
+  let* board = FC.validate_slug id in
   let graph = FS.default validated in
   let* _ = Result.map_error FS.error_to_string (FS.validate_preset validated graph) in
   let seat_ids = Hashtbl.create (List.length graph) in
@@ -368,9 +376,12 @@ let fusion_template id validated =
   let* seats = add_seats (FS.nodes validated) in
   let cable id from_jack to_jack : S.cable =
     {id; from_jack; to_jack; wake=FC.Wake_now; filter=S.Filter_any; gate=None; exclude_actor=false} in
-  let ingress = cable "task-submitted"
-      {FC.owner=FC.Mod_tasks; port=FC.Out_task_submitted}
+  let question = cable "question-posted"
+      {FC.owner=FC.Mod_board (FC.Sub_board board); port=FC.Out_board_post_published}
       {FC.target=FC.Mod_fusion slug; port=FC.In_fusion_deliberate} in
+  let answer id port = cable id
+      {FC.owner=FC.Mod_fusion slug; port}
+      {FC.target=FC.Mod_keeper fusion_asker; port=FC.In_keeper_inbox} in
   let rec inner seq = function
     | [] -> Ok []
     | (edge : FS.cable) :: rest ->
@@ -383,11 +394,18 @@ let fusion_template id validated =
          | _ -> Error "Fusion topology references an undeclared seat") in
   let* edges = inner 1 graph in
   let doc : Patchbay_toml.patch_doc =
-    {id; name="Fusion · " ^ preset.name; description="";
+    {id; name="Fusion · " ^ preset.name;
+     description=Printf.sprintf
+       "%s 게시판에 글을 올리면 패널의 모델이 답하고 심판이 하나로 모아요. \
+        모은 답이나 답을 내지 못한 까닭은 %s 가 받아요. \
+        %s 는 답을 받을 Keeper 자리예요. 실제 이름으로 바꾼 뒤 켜요."
+       (FC.slug_to_string board) fusion_asker fusion_asker;
      enabled=false;authority=Patchbay_toml.Operator_authority;archetype=Some Patchbay_toml.Archetype_pipeline;
      cover=None;mounted=[FC.Mod_fusion slug];bays=[];
      utilities=List.map (fun (key, seat) -> key, `Fusion_seat seat) seats;
-     walks=[]; judges=[]; outside_text=[]; cables=ingress :: edges} in
+     walks=[]; judges=[]; outside_text=[];
+     cables=question :: answer "answer-settled" FC.Out_fusion_settled
+       :: answer "answer-degraded" FC.Out_fusion_degraded :: edges} in
   Result.map_error Patchbay_toml.parse_error_to_string
     (Patchbay_toml.parse_toml ~id (Patchbay_toml.to_toml_string doc))
 

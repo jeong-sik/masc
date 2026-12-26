@@ -119,6 +119,74 @@ judge_system_prompt="Judge lens."
               (Fusion_policy.Validated_preset.preset selected).name)
     | [] | _ :: _ :: _ -> Alcotest.fail "expected one bound Fusion profile") names
 
+(* What an event starts: a deliberation of a profile, or the wake of a Keeper,
+   each with its patch and cable. *)
+let started_by patches event =
+  let starts : Patchbay_engine.dispatched_effect -> string list = function
+    | Trigger_fusion_deliberate { patch_id; preset; graph; cable_id; _ } ->
+        Alcotest.(check bool) "the deliberation runs the seats of its patch" true
+          (Option.is_some graph);
+        [ Printf.sprintf "%s/%s deliberates %s" patch_id cable_id
+            (FC.slug_to_string preset) ]
+    | Wake_keeper { patch_id; keeper_name; cable_id; _ } ->
+        [ Printf.sprintf "%s/%s wakes %s" patch_id cable_id keeper_name ]
+    | Withheld_from_keeper _ | Withheld_goal_links_unread _
+    | Withheld_delivery_unread _ | Withheld_no_member _ | Withheld_loop _
+    | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _
+    | Passed_on _ | Trigger_addon_refresh _ | Trigger_addon_act _
+    | Trigger_patch_walk _ ->
+        []
+  in
+  Patchbay_engine.step_trigger ~patches ~rosters:[]
+    ~owner_of_subject:(fun ~subject_key:_ -> None)
+    ~eval_gate:(fun ~assuming:_ (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+    (P.envelope event)
+  |> List.concat_map starts
+
+(* Every profile's template is on at once. A post asks only the panel of the
+   board it is on, and the asker receives how that deliberation ended. *)
+let test_fusion_template_answers_a_question_on_its_board () =
+  let profile name = Printf.sprintf {|[fusion.presets."%s"]
+panel=["one", "two"]
+panel_system_prompt="Panel lens."
+judge="arbiter"
+judge_system_prompt="Judge lens."
+|} name in
+  let config = "[fusion]\nenabled=true\n" ^ String.concat "\n"
+    (List.map profile ["trio"; "Build QA"]) in
+  let policy = match Fusion_config.of_toml (Otoml.Parser.from_string config) with
+    | Ok policy -> policy
+    | Error errors -> Alcotest.fail (String.concat ", " (List.map Fusion_config.config_error_message errors)) in
+  let templates, refused = Patchbay_templates.fusion ~reserved:[] (Ok policy) in
+  Alcotest.(check (list string)) "no profile is refused" [] (List.map refusal_to_string refused);
+  let patches = List.map (fun (doc : Patchbay_toml.patch_doc) -> {doc with enabled = true}) templates in
+  let slug raw = Result.get_ok (FC.validate_slug raw) in
+  let post ?(move = P.Post_published) board =
+    P.Board_moved {event_id = "event-" ^ board; board = Some (slug board); post_id = "question";
+      move; actor = Some "poster"} in
+  let ended preset ending =
+    P.Fusion_finished {event_id = "event-ended"; preset; subject_key = "question"; ending;
+      run_id = "run-1"; evidence_digest = "digest-1"} in
+  let check label expected event =
+    Alcotest.(check (list string)) label expected (started_by patches event) in
+  List.iter (fun (doc : Patchbay_toml.patch_doc) ->
+    let profile = match Patchbay_fusion_wiring.presets ~utilities:doc.utilities with
+      | [profile] -> profile
+      | [] | _ :: _ :: _ -> Alcotest.failf "%s declares the seats of one profile" doc.id in
+    check (doc.name ^ ": a question starts one deliberation")
+      [Printf.sprintf "%s/question-posted deliberates %s" doc.id (FC.slug_to_string profile)]
+      (post doc.id);
+    check (doc.name ^ ": a comment on it starts none") []
+      (post ~move:(P.Comment_published {comment_id = "comment-1"}) doc.id);
+    check (doc.name ^ ": the answer reaches the asker")
+      [doc.id ^ "/answer-settled wakes asker"] (ended profile P.Settled);
+    check (doc.name ^ ": the reason for no answer reaches the asker")
+      [doc.id ^ "/answer-degraded wakes asker"] (ended profile P.Degraded)) patches;
+  check "a post on another board starts none" [] (post "ops");
+  check "handed-in work starts none" []
+    (P.Task_moved {event_id = "event-task"; task_id = "task-1"; move = P.Submitted;
+      goals = P.Goals_linked []; revision_digest = "revision-1"; actor = Some "poster"})
+
 let test_every_template_reads () =
   List.iter
     (fun r ->
@@ -1011,6 +1079,8 @@ let () =
         [
           Alcotest.test_case "Fusion template names round-trip without slug collisions" `Quick test_fusion_profiles_preserve_configured_names;
           Alcotest.test_case "effective Fusion template policy and collisions" `Quick test_fusion_template_refusals;
+          Alcotest.test_case "a Fusion template answers a question on its own board" `Quick
+            test_fusion_template_answers_a_question_on_its_board;
           Alcotest.test_case "reports what it cannot offer" `Quick
             test_scan_reports_what_it_cannot_offer;
           Alcotest.test_case "sorts templates by id" `Quick

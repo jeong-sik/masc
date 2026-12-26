@@ -1691,34 +1691,6 @@ let format_goals_awaiting_proof_summaries = function
   | Ok summaries -> format_goals_awaiting_proof summaries
 ;;
 
-(* The group whose instructions the System carries. Only a declaration that
-   names a group file that reads gives one. A keeper that names no group, a
-   group file that is gone, a stored value that is not a group id and a file
-   that cannot be read all leave the System without a group, and the keeper
-   runs (RFC-keeper-group-is-a-config-file-that-names-its-goals D2). The
-   declaration is read through [profile_defaults]; a caller that passes none
-   has no declaration to read the group from. *)
-let member_group ~(config : Workspace.config)
-    ?(profile_defaults : Keeper_types_profile.keeper_profile_defaults option) ()
-  =
-  match
-    Option.bind profile_defaults
-      (fun (defaults : Keeper_types_profile.keeper_profile_defaults) -> defaults.group)
-  with
-  | None -> None
-  | Some _ as raw_group ->
-    let config_root =
-      Config_dir_resolver.config_root_path_for_base_path
-        ~base_path:config.Workspace.base_path
-    in
-    (match Keeper_group_config.load_membership ~config_root ~raw_group with
-     | Keeper_group_config.Member group -> Some group
-     | Keeper_group_config.No_group
-     | Keeper_group_config.Missing_group _
-     | Keeper_group_config.Invalid_group_reference _
-     | Keeper_group_config.Unreadable_group _ -> None)
-;;
-
 let render_system_prompt ~workspace_root ~(meta : Keeper_meta_contract.keeper_meta)
     ?(profile_defaults : Keeper_types_profile.keeper_profile_defaults option)
     ~group articles
@@ -1759,9 +1731,11 @@ let build_system_prompt ~workspace_root ~(meta : Keeper_meta_contract.keeper_met
      held norms. *)
   let open Result.Syntax in
   let* resolve_subject = Keeper_constitution_roster.read ~config in
-  let group = member_group ~config ?profile_defaults () in
-  World_constitution_store.load_articles ~base_path:config.Workspace.base_path
-    ~resolve_subject
+  let base_path = config.Workspace.base_path in
+  let group =
+    Option.bind profile_defaults (Keeper_declared_instructions.group ~base_path)
+  in
+  World_constitution_store.load_articles ~base_path ~resolve_subject
   |> Result.map (render_system_prompt ~workspace_root ~meta ?profile_defaults ~group)
 ;;
 

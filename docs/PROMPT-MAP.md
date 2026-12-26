@@ -84,7 +84,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `workspace_memory_curator.md` | `server/server_workspace_memory_curator.ml` — 공유 작업 공간 기억 합성 | system / user |
 | `workspace_memory_briefing.md` | 공유 기억 브리핑 서식 | 조립용 슬롯 |
 | `verification.md` | `task/anti_rationalization.ml` — Task 완료 검증 | system. 계약·증거·조회도구 슬롯이 본문에 끼워짐 |
-| `judge.md ### effect` | `keeper/hitl_summary_flow_prepare.ml` — 외부 효과 승인 판정 | system. `effect.output_contract` 가 JSON 계약 |
+| `judge.md ### effect` | `keeper/hitl_summary_flow_prepare.ml` — 외부 효과 승인 판정 | system. `effect.output_contract` 가 JSON 계약. `keeper_instructions` 는 Keeper 의 지시문을 심판에게 보여 줄 때만 끼워짐 |
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |
 | `judge.md ### tool_call` | `patchbay_judgment.ml` — 패치의 심판이 도구 호출 하나를 판정 | system / user. 기준은 패치의 `[[judges]]` 가 적음. `effect` 와 같은 `input_speaker`, `destination` 슬롯을 공유. `destination` 은 호출이 가는 곳을 심판에게 알려 줄 때만 끼워짐 |
 | `goal_verification.md` | `goal_verification_agent.ml` — metric 이 target 에 닿았나 | system. `lookup` 이 `proof` 안에 끼워짐 |
@@ -147,7 +147,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `librarian.md` | `librarian.working_context` |
 | `workspace_memory_curator.md` | `workspace_memory_curator` |
 | `verification.md` | `verification` |
-| `judge.md` | `judge.board`, `judge.effect`, `judge.tool_call`, `judge.input_speaker`, `judge.destination` |
+| `judge.md` | `judge.board`, `judge.effect`, `judge.tool_call`, `judge.input_speaker`, `judge.destination`, `judge.keeper_instructions` |
 | `goal_verification.md` | `goal_verification.proof` |
 | `fusion.judge.md` | `fusion.judge`, `.meta`, `.output` |
 | `mcp.md` | `mcp.full`, `.managed_agent`, `.operator_remote`, `.seat` |

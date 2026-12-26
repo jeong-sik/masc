@@ -59,6 +59,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
       ['judge.tool_call', '패치 심판의 도구 호출 판정', '패치가 고른 도구 호출을 실행할지, 막을지, 사람에게 물을지 정합니다. 기준은 패치에 적습니다.'],
       ['judge.input_speaker', '보낸 사람 표시의 뜻', '승인 요청과 도구 호출을 판정할 때, 메시지를 누가 보냈는지 적은 표시를 어떻게 읽을지 알려 줍니다.'],
       ['judge.destination', '글이 가는 곳의 뜻', '승인 요청과 도구 호출을 판정할 때, 그 글이 어디로 가고 누가 볼 수 있는지 적은 것을 어떻게 읽을지 알려 줍니다. 심판에게 곳을 알려 주지 않는 호출에는 쓰지 않습니다.'],
+      ['judge.keeper_instructions', 'Keeper 지시문의 뜻', '승인 요청을 판정할 때, Keeper에게 적어 준 지시문을 어떻게 읽을지 알려 줍니다. 심판에게 지시문을 보여 주지 못한 요청에는 쓰지 않습니다.'],
       ['verification', 'Task 완료 확인', 'Task가 정말 끝났는지 증거와 견줍니다.'],
       ['goal_criterion_review.criterion', 'Goal 성공 조건 심사', '성공 조건이 구체적이고 이룰 수 있는지 봅니다.'],
       ['goal_verification.proof', 'Goal 달성 확인', '잰 값이 목표에 닿았는지 봅니다.'],

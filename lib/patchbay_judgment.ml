@@ -90,7 +90,9 @@ let question ~(judge : Patchbay_judges.judge) ~tells_place ~turn ~call =
     |> Result.map snd
   in
   let* input_speaker = render ~required:[] Prompt_names.judge_input_speaker [] in
-  let* destination = Keeper_call_destination.explained ~told:tells_place in
+  let* destination =
+    Judge_field.explained ~told:tells_place Prompt_names.judge_destination
+  in
   (* An operator who rewrites the prompt may leave out what the marks or the
      places mean. A judge without its instructions, the turn or the call has
      nothing to judge. *)

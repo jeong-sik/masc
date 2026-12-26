@@ -39,6 +39,22 @@ let with_temp_dir prefix f =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
+let save_in_masc ~base_path path contents =
+  let path = Filename.concat base_path (Filename.concat ".masc" path) in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file path contents
+;;
+
+let declare_keeper ?group ~base_path ~instructions keeper_name =
+  save_in_masc
+    ~base_path
+    (Printf.sprintf "config/keepers/%s.toml" keeper_name)
+    (Printf.sprintf
+       "[keeper]\ninstructions = %S\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n%s"
+       instructions
+       (Option.fold ~none:"" ~some:(Printf.sprintf "group = %S\n") group))
+;;
+
 let install_queue base_path =
   Q.For_testing.reset_runtime_state ();
   Masc.Keeper_registry.For_testing.clear ();

@@ -206,18 +206,8 @@ val build_system_prompt :
     [meta.instructions].
 
     The instructions of the keeper's group follow the role
-    ({!member_group}). *)
-
-val member_group :
-  config:Workspace.config ->
-  ?profile_defaults:Keeper_types_profile.keeper_profile_defaults ->
-  unit ->
-  Keeper_group_config.t option
-(** The group whose instructions the System carries: the one
-    [profile_defaults.group] names, when its file under the config root reads.
-    [None] for a keeper that names no group, for a group file that is gone or
-    cannot be read, for a stored value that is not a group id, and when
-    [?profile_defaults] is omitted. *)
+    ({!Keeper_declared_instructions.group}); none do when [?profile_defaults]
+    is omitted. *)
 
 val render_system_prompt :
   workspace_root:string ->
@@ -227,7 +217,7 @@ val render_system_prompt :
   World_constitution_types.t list ->
   string
 (** {!build_system_prompt} with the given articles in place of the ledger's
-    and [group] in place of the one it reads ({!member_group}).
+    and [group] in place of the one it reads.
     Raises [Invalid_argument] when a prompt slot is missing or fails to
     render. *)
 

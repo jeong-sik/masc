@@ -49,14 +49,6 @@ let to_yojson told =
     at Keeper_surface_post.discord_label [ text "server" server; text "name" name ]
 ;;
 
-let explained ~told =
-  if told
-  then
-    Prompt_registry.render_prompt_template Prompt_names.judge_destination []
-    |> Result.map (fun paragraph -> "\n" ^ paragraph ^ "\n")
-  else Ok ""
-;;
-
 let slack_conversation ~owner (said : Slack_rest_client.conversation_audience) =
   let answer =
     { Audience.is_im = said.im

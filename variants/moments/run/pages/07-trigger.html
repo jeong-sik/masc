@@ -1,0 +1,13 @@
+<style>
+h1 { font: 400 var(--title-size)/1.05 var(--title-face); padding: var(--edge) }
+section { min-height: 70vh; padding: var(--edge); display: grid; align-content: center; gap: 16px }
+section h2 { font: 400 40px/1.1 var(--title-face) }
+section h2, section p { timeline-trigger: --seen view() entry 60% exit 0%; animation: up var(--slow) var(--ease) both; animation-trigger: --seen play-once }
+section p { animation-delay: 120ms }
+@supports not (animation-trigger: --a play-once) { section h2, section p { animation: none } }
+@keyframes up { from { opacity: 0; translate: 0 40px } }
+</style>
+<h1>하루 세 번</h1>
+<section><h2>새벽</h2><p>어판장이 열립니다.</p></section>
+<section><h2>한낮</h2><p>그물을 말립니다.</p></section>
+<section><h2>저녁</h2><p>막배가 들어옵니다.</p></section>

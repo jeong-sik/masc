@@ -24,9 +24,16 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: tree }
-          - { os: macos-26, what: tree }
-          - { os: ubuntu-24.04, what: wrap }
+          - { os: ubuntu-24.04, what: counted }
+          - { os: ubuntu-24.04, what: planted-count }
+          - { os: ubuntu-24.04, what: differs }
+          - { os: ubuntu-24.04, what: carry }
+          - { os: ubuntu-24.04, what: look }
+          - { os: ubuntu-24.04, what: states }
+          - { os: ubuntu-24.04, what: stress }
+          - { os: ubuntu-24.04, what: moments }
+          - { os: ubuntu-24.04, what: cases }
+          - { os: ubuntu-24.04, what: lift }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

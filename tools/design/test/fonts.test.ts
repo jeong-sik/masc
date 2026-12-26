@@ -132,6 +132,25 @@ test('a family is asked for however a draft writes it, and a word that is no fon
   ] as const) assert.deepEqual(wantedBy(sources, new Map()).stacks, stacks, sources.join('\n'))
 })
 
+test('an empty list item fetches the font of its Hangul number', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const fonts = openFonts(folder), fetcher = openFetcher(fonts)
+  const family = families.get('gowun dodum')!, style = { weight: '400', italic: false }
+  const url = 'https://fonts.gstatic.com/gowun.ttf', file = letterless()
+  const requests = t.mock.method(globalThis, 'fetch', async (address: string) => address === url
+    ? new Response(new Uint8Array(file))
+    : Response.json({ manifest: { files: [], fileRefs: [{ filename: 'GowunDodum-Regular.ttf', url }] } }))
+
+  const wanted = (html: string) => wantedBy([html], new Map())
+  await fetcher.bring(wanted('<p style="font-family: Gowun Dodum"></p>'))
+  assert.equal(requests.mock.callCount(), 0)
+  const list = wanted('<ol style="font-family: Gowun Dodum; list-style: hangul"><li></li></ol>')
+  assert.ok(list.letters.has('가'))
+  assert.deepEqual(await fetcher.bring(list), [])
+  assert.deepEqual(await fonts.find(family, style), openFont(file))
+})
+
 test('the letters of a sheet are all it can show, not only what it shows at rest', () => {
   const found = lettersOf(['<style>b::after{content:"\\2192"}</style><p title="쪽지">빵&middot;<b hidden>숨</b></p>'])
   for (const letter of '빵·숨쪽지→ Zz~\u00a0…') assert.ok(found.has(letter), letter)

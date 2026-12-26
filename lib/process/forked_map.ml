@@ -60,7 +60,16 @@ let run_child ~path thunk =
       Unix.rename partial path
     with
     | () -> 0
-    | exception _ -> 1
+    | exception exn ->
+      (* The caller gets only the exit status, so the reason goes to stderr. *)
+      (try
+         Printf.eprintf
+           "forked job: cannot write its result to %s: %s\n%!"
+           path
+           (Printexc.to_string exn)
+       with
+       | Sys_error _ -> ());
+      1
   in
   Unix._exit exit_code
 

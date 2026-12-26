@@ -338,22 +338,30 @@ let remove ~base_path id =
       else
         write_all ~base_path filtered)
 
-let update_status ~base_path id status =
+(* [next stored] is the status to write over [stored], or [None] to keep it. *)
+let change_status ~base_path id next =
   with_store_lock ~base_path (fun () ->
       let* repos = load_all ~base_path in
-      let found = ref false in
-      let now = now_unix_seconds () in
-      let updated =
-        List.map
-          (fun (r : repository) ->
-            if String.equal r.id id then (
-              found := true;
-              { r with status; updated_at = now })
-            else r)
-          repos
-      in
-      if not !found then Error (Printf.sprintf "Repository not found: %s" id)
-      else write_all ~base_path updated)
+      match List.find_opt (fun (r : repository) -> String.equal r.id id) repos with
+      | None -> Error (Printf.sprintf "Repository not found: %s" id)
+      | Some current -> (
+        match next current.status with
+        | None -> Ok ()
+        | Some status ->
+          let updated_at = now_unix_seconds () in
+          write_all ~base_path
+            (List.map
+               (fun (r : repository) ->
+                 if String.equal r.id id then { r with status; updated_at } else r)
+               repos)))
+
+let update_status ~base_path id status =
+  change_status ~base_path id (fun _ -> Some status)
+
+let end_sync ~base_path id status =
+  change_status ~base_path id (function
+    | Cloning | Error _ -> Some status
+    | Active | Paused -> None)
 
 let update_with ~base_path id (repo : repository) choose =
   let* () = validate_git_arguments repo in

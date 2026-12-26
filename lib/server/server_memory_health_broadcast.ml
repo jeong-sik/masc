@@ -20,7 +20,7 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
     type t = Workspace_dataset_event.dataset
     let compare = Stdlib.compare
   end) in
-  let enqueue = Notices.start ~sw ~mono_clock
+  let enqueue = Notices.start ~sw ~mono_clock ~name:"keeper memory"
       ~publish:Workspace_dataset_event.announce in
   let config_keepers_dir =
     physical (Config_dir_resolver.keepers_dir_for_base_path ~base_path)

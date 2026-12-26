@@ -189,6 +189,23 @@ let test_update_status_missing () =
       | Error msg ->
           Alcotest.(check bool) "mentions not found" true (String_util.contains_substring msg "not found"))
 
+let test_end_sync_keeps_a_pause () =
+  with_temp_base_path (fun base_path ->
+      let get = function Ok value -> value | Error msg -> Alcotest.fail msg in
+      let repo = sample_repo "syncing" in
+      let _ = Repo_store.add ~base_path repo |> get in
+      let ended_over stored =
+        Repo_store.update_status ~base_path repo.id stored |> get;
+        Repo_store.end_sync ~base_path repo.id Active |> get;
+        (Repo_store.find ~base_path repo.id |> get).status
+      in
+      Alcotest.(check bool) "the sync's own word is replaced" true
+        (ended_over Cloning = Active);
+      Alcotest.(check bool) "so is the failure of a sync beside it" true
+        (ended_over (Error "locked") = Active);
+      Alcotest.(check bool) "a pause made during the sync stays" true
+        (ended_over Paused = Paused))
+
 let test_update_existing () =
   with_temp_base_path (fun base_path ->
       let repo = sample_repo "update-test" in
@@ -955,6 +972,8 @@ let () =
         [
           Alcotest.test_case "update existing" `Quick test_update_status_existing;
           Alcotest.test_case "update missing" `Quick test_update_status_missing;
+          Alcotest.test_case "a sync's end keeps a pause" `Quick
+            test_end_sync_keeps_a_pause;
         ] );
       ( "update",
         [

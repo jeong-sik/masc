@@ -645,7 +645,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 날 사건 `keeper_roster_changed` 도 쓸 수 없다. Workspace 사건이라 다리가 버린다(`lib/server/server_account_dashboard_bridge.ml:144-163`). 그래서 서버가 읽기 모델의 이름을 준다.
   - 같은 입력이 `ide_presence` 도 낸다. MCP 클라이언트 목록에는 등록된 Keeper 마다 한 행이 있고, 행의 상태는 phase 에서 나온다. 그래서 `Keeper Phase` 도 `ide_presence` 를 낸다.
   - 같은 입력이 `tools` 도 낸다. 도구 읽기는 한 Keeper 가 실제로 받는 도구를 답하고, 그 답은 Keeper 가 배정된 런타임을 따른다.
-- 알림을 내는 새 함수는 `Workspace_dataset_event.try_announce_dashboard_observation` 이다(아래 「알림 실패」).
+- 알림을 내는 새 함수는 `Workspace_dataset_event.try_announce` 이다(아래 「알림 실패」).
 - 알림 실패: 지금 `announce_with_fields` 는 예외를 기록하고 센 뒤 `unit` 을 돌려준다(`lib/workspace_dataset_event.ml:300-324`). 처리기 `| exception exn ->`(`:313`)는 `Eio.Cancel.Cancelled` 도 받는다.
   - L6 의 비교 기준은 알림이 나간 값이어야 한다. 그래서 L6 은 결과를 돌려주는 새 함수를 쓴다. 새 함수는 `Cancelled` 를 세거나 기록하지 않고 다시 던진다. L6 의 두 감시만 부른다.
   - 지금 이 함수들을 부르는 36곳(`lib`·`bin`)은 바꾸지 않는다. 쓰기를 커밋한 뒤 알리는 자리는 취소를 다시 던지지 않고 보고하는 쪽을 일부러 골랐다(`lib/keeper/keeper_turn_broadcast.ml:4-8`).

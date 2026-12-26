@@ -27,18 +27,22 @@ val sync_repository :
 (** [sync_repository ~base_path repo] fetches the repository, then advances
     the checked-out default branch to [origin/<default_branch>]
     (work-preserving; see {!advance_outcome}). Status becomes [Active] on
-    fetch success and [Error msg] on fetch/clone failure. Advance-stage
+    fetch success and [Error msg] on fetch/clone failure, unless it was
+    changed during the sync ({!Repo_store.end_sync}). Advance-stage
     skips and refusals are typed outcomes, not errors, because the refs are
     current after a successful fetch. *)
 
-val should_sync : repository -> now:int64 -> bool
-(** [should_sync repo ~now] returns [true] if [repo.auto_sync] is enabled and
-    [now - repo.updated_at] exceeds [repo.sync_interval] seconds. *)
+val should_sync : repository -> syncing:bool -> now:int64 -> bool
+(** Whether a periodic pass syncs [repo]: [repo.auto_sync] is enabled, it is
+    not [Paused], [syncing] is [false] (this process is not syncing it), and
+    [repo.sync_interval] seconds have passed since [repo.updated_at]. A
+    [Cloning] that is not [syncing] was left by a sync that stored no end; it
+    is due at once. *)
 
 val sync_all :
   base_path:string ->
   now:int64 ->
-  ((repository * advance_outcome) list, string) result
-(** [sync_all ~base_path ~now] loads all repositories, filters those that
-    should_sync, syncs each one, and returns the successfully synced
-    repositories paired with their working-tree advance outcome. *)
+  ((repository * (advance_outcome, string) result) list, string) result
+(** [sync_all ~base_path ~now] loads all repositories, syncs each one that
+    {!should_sync}, and returns those with what {!sync_repository} answered.
+    [Error] is a catalog that could not be read. *)

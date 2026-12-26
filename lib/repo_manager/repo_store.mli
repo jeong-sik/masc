@@ -32,6 +32,13 @@ val update_status :
 (** [update_status ~base_path id status] updates the status of the repository
     with the given [id]. *)
 
+val end_sync :
+  base_path:string -> repository_id -> repository_status -> (unit, string) result
+(** [end_sync ~base_path id status] stores how a sync ended, in place of a
+    status that only a sync writes: the [Cloning] of its start, or the [Error]
+    of one that ran beside it. An [Active] or [Paused] was set during the sync,
+    such as by an operator, and stays. *)
+
 val update :
   base_path:string -> repository_id -> repository -> (repository, string) result
 (** [update ~base_path id repo] replaces the repository with the given [id]

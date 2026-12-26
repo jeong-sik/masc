@@ -13,10 +13,8 @@ import {
   formatSpan,
   groupWritesByFile,
   lastSyncFact,
-  repoStateFact,
   repoStatusKey,
   repoStatusLabel,
-  syncStall,
   type RepoSyncClock,
 } from './repos-model'
 
@@ -113,37 +111,20 @@ describe('workspaces/infra repos-model', () => {
     const clock = (over: Partial<RepoSyncClock> = {}): RepoSyncClock => ({
       status: { kind: 'cloning' },
       auto_sync: true,
-      sync_interval: 300,
       updated_at: NOW - 7 * 86400,
       ...over,
     })
 
-    it('calls a sync stalled only past the repository\'s own interval', () => {
-      expect(syncStall(clock(), NOW)).toEqual({ ageSec: 7 * 86400, intervalSec: 300 })
-      expect(syncStall(clock({ updated_at: NOW - 120 }), NOW)).toBeNull()
-      expect(syncStall(clock({ status: { kind: 'active' } }), NOW)).toBeNull()
-    })
-
-    it('does not guess a cadence the server did not send', () => {
-      expect(syncStall(clock({ auto_sync: false }), NOW)).toBeNull()
-      expect(syncStall(clock({ auto_sync: null }), NOW)).toBeNull()
-      expect(syncStall(clock({ sync_interval: null }), NOW)).toBeNull()
-      expect(syncStall(clock({ updated_at: null }), NOW)).toBeNull()
-    })
-
-    it('reads a stalled sync as a warning, and keys a row by what its status cell draws', () => {
-      expect(repoStateFact(clock(), NOW)).toEqual({ text: '가져오는 중', tone: 'warn' })
-      expect(repoStateFact(clock({ updated_at: NOW - 120 }), NOW)).toEqual({ text: '가져오는 중', tone: 'info' })
-      expect(repoStatusKey(clock(), NOW)).not.toBe(repoStatusKey(clock({ updated_at: NOW - 120 }), NOW))
-      // Only automatic sync turned off draws a chip; one not reported draws none.
+    it('keys a row by what its status cell draws', () => {
       const active = clock({ status: { kind: 'active' } })
-      expect(repoStatusKey(active, NOW)).toBe(repoStatusKey({ ...active, auto_sync: null }, NOW))
-      expect(repoStatusKey(active, NOW)).not.toBe(repoStatusKey({ ...active, auto_sync: false }, NOW))
+      expect(repoStatusKey(active)).not.toBe(repoStatusKey(clock()))
+      // Only automatic sync turned off draws a chip; one not reported draws none.
+      expect(repoStatusKey(active)).toBe(repoStatusKey({ ...active, auto_sync: null }))
+      expect(repoStatusKey(active)).not.toBe(repoStatusKey({ ...active, auto_sync: false }))
     })
 
     it('words the time by what the status says it was', () => {
-      expect(lastSyncFact(clock(), NOW)).toEqual({ text: '7일 전 시작', tone: 'warn' })
-      expect(lastSyncFact(clock({ updated_at: NOW - 120 }), NOW)).toEqual({ text: '2분 전 시작', tone: 'neutral' })
+      expect(lastSyncFact(clock(), NOW)).toEqual({ text: '7일 전 시작', tone: 'neutral' })
       expect(lastSyncFact(clock({ status: { kind: 'active' }, updated_at: NOW - 180 }), NOW)).toEqual({ text: '3분 전', tone: 'neutral' })
       expect(lastSyncFact(clock({ status: { kind: 'error', message: 'x' }, updated_at: NOW - 7200 }), NOW)).toEqual({ text: '2시간 전 실패', tone: 'bad' })
       expect(lastSyncFact(clock({ updated_at: null }), NOW).text).toBe('기록 없음')

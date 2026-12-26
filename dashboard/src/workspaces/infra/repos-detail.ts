@@ -13,7 +13,7 @@ import { createTwoFilesPatch } from 'diff'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { resourceCache, type Observed } from '../../core'
 import { formatTimestampKo } from '../../lib/format-time'
-import { RepoStateWord, StalledNotice } from './repos-list'
+import { RepoStateWord } from './repos-list'
 import type { RepoGitState } from './repos-git-model'
 import { formatCount, groupWritesByFile, type Fact } from './repos-model'
 import { PullFilterChips, PullsSection } from './repos-pulls'
@@ -218,7 +218,6 @@ export function RepoDetail(props: {
               : '마지막 동기화가 실패했습니다. 서버가 이유를 남기지 않았습니다.'}
           </div>
         `}
-        <${StalledNotice} repo=${repo} canSync=${props.canAdmin} />
         ${unfinishedSync && html`
           <div className="rp-notice" data-tone=${unfinishedSync.fact.tone}>
             <span role=${unfinishedSync.fact.tone === 'bad' ? 'alert' : 'status'}>${unfinishedSync.fact.text}</span>

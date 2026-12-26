@@ -213,7 +213,8 @@ let read_storage config =
 let start ~sw ~clock ~mono_clock ~state =
   let publish ~base_path:_ =
     Sse.broadcast_to_sse_observers ~about:Sse_about.Operators Pending_confirm_invalidation_event.json in
-  let invalidate = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
+  let invalidate =
+    Server_workspace_invalidation.start ~sw ~mono_clock ~name:"pending confirmations" ~publish in
   start_with ~sw ~clock
     ~sleep_until:(fun ~on_armed at -> Wall_deadline.sleep_until ~on_armed at) ~state
     ~sleep_retry:(Eio.Time.Mono.sleep mono_clock) ~read:read_storage ~invalidate

@@ -16,7 +16,8 @@ type failure =
           [Printexc.to_string] of the exception. *)
   | Died of Unix.process_status
       (** The process ended without handing back a result: a signal ended it,
-          or it exited without writing one. *)
+          or it exited without writing one. A process that cannot write its
+          result says why on stderr. *)
   | Never_ran
       (** No result was recorded for the job. Not expected; reported instead of
           dropping the job from the list. *)

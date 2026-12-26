@@ -42,53 +42,26 @@ export function repoStatusLabel(status: RepoStatus): { readonly text: string; re
   }
 }
 
-/** What the sync loop needs to know about one repository. Field names follow
- *  the wire record, so a repository row is one. A null is a field the server
- *  did not send. */
+/** What a repository row says about its sync. Field names follow the wire
+ *  record, so a repository row is one. A null is a field the server did not
+ *  send. */
 export interface RepoSyncClock {
   readonly status: RepoStatus
   readonly auto_sync: boolean | null
-  readonly sync_interval: number | null
   /** Unix seconds of the last status write: sync start while `cloning`,
    *  sync end otherwise. */
   readonly updated_at: number | null
 }
 
-export interface SyncStall {
-  readonly ageSec: number
-  readonly intervalSec: number
-}
-
-/**
- * A sync that is still "in progress" after the repository's own sync interval
- * has passed. The server's sync loop skips a repository in `cloning`, so one
- * left there by an interrupted sync is never retried on its own; only a
- * manual sync restarts it. The interval is the repository's declared cadence,
- * not a threshold chosen here.
- */
-export function syncStall(clock: RepoSyncClock, nowSec: number): SyncStall | null {
-  if (clock.status.kind !== 'cloning' || clock.auto_sync !== true) return null
-  if (clock.sync_interval === null || clock.updated_at === null) return null
-  const ageSec = nowSec - clock.updated_at
-  return ageSec > clock.sync_interval ? { ageSec, intervalSec: clock.sync_interval } : null
-}
-
-/** The status word of a repository. A sync still "in progress" past the
- *  repository's own interval reads as a warning instead of ordinary progress. */
-export function repoStateFact(clock: RepoSyncClock, nowSec: number): Fact {
-  const label = repoStatusLabel(clock.status)
-  return syncStall(clock, nowSec) === null ? label : { text: label.text, tone: 'warn' }
-}
-
 /** What the status cell of a repository row draws: the status word, and the
  *  chip that says automatic sync is off. Rows with the same key draw the same
  *  cell. */
-export function repoStatusKey(clock: RepoSyncClock, nowSec: number): string {
-  const fact = repoStateFact(clock, nowSec)
-  return JSON.stringify([fact.tone, fact.text, clock.auto_sync === false])
+export function repoStatusKey(clock: RepoSyncClock): string {
+  const label = repoStatusLabel(clock.status)
+  return JSON.stringify([label.tone, label.text, clock.auto_sync === false])
 }
 
-/** "5분", "2시간", "7일": a bare magnitude for "N째" / "N마다". */
+/** "5분", "2시간", "7일": a bare magnitude for "N 전". */
 export function formatSpan(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))
   if (s < 60) return `${s}초`
@@ -98,15 +71,13 @@ export function formatSpan(seconds: number): string {
 }
 
 /** The time column of the repository table: what `updated_at` means depends on
- *  the status it was written with. Every row reads "N 전 <what>"; a sync that
- *  outlived its interval keeps the wording and turns to the warning colour. */
+ *  the status it was written with. Every row reads "N 전 <what>". */
 export function lastSyncFact(clock: RepoSyncClock, nowSec: number): Fact {
   if (clock.updated_at === null) return { text: '기록 없음', tone: 'neutral' }
   const span = formatSpan(nowSec - clock.updated_at)
   switch (clock.status.kind) {
     case 'active': return { text: `${span} 전`, tone: 'neutral' }
-    case 'cloning':
-      return { text: `${span} 전 시작`, tone: syncStall(clock, nowSec) === null ? 'neutral' : 'warn' }
+    case 'cloning': return { text: `${span} 전 시작`, tone: 'neutral' }
     case 'error': return { text: `${span} 전 실패`, tone: 'bad' }
     case 'paused': return { text: `${span} 전 멈춤`, tone: 'neutral' }
     case 'unknown': return { text: `${span} 전 기록`, tone: 'neutral' }

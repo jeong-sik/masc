@@ -125,7 +125,8 @@ let install ~state ~sw ~mono_clock =
             Workspace_dataset_event.announce_dashboard_observation
               ~scope:payload.scope payload.topic)
       in
-      let enqueue = Changes.start ~sw ~mono_clock ~publish:(function
+      let enqueue = Changes.start ~sw ~mono_clock ~name:"dashboard observations"
+          ~publish:(function
         | Commit.Process topic -> publish { Sse_event.Types.topic; scope = `Workspace }
         | Commit.Workspace { base_path = written_owner; payload } ->
             (* A writer may use a symlink or a relative spelling. Resolving

@@ -10,11 +10,9 @@ import { DataTable, type DataTableColumn } from '../../components/primitives'
 import {
   REPO_STATUS_RANK,
   formatCount,
-  formatSpan,
   lastSyncFact,
-  repoStateFact,
   repoStatusKey,
-  syncStall,
+  repoStatusLabel,
   type RepoSyncClock,
 } from './repos-model'
 import type { PullsSnapshot } from './repos-pulls-model'
@@ -29,10 +27,8 @@ const TABLE_SCROLL_AFTER = 8
 const TABLE_SCROLL_HEIGHT = 340
 const STATUS_COLUMN = 'status'
 
-/** The status word. A sync still "in progress" past the repository's own
- *  interval reads as a warning instead of ordinary progress. */
 export function RepoStateWord(props: { readonly repo: RepoSyncClock }) {
-  return html`<${StateWord} fact=${repoStateFact(props.repo, useNowSec())} />`
+  return html`<${StateWord} fact=${repoStatusLabel(props.repo.status)} />`
 }
 
 /** The status cell of a repository row. `repoStatusKey` names what it draws. */
@@ -52,20 +48,6 @@ function LastSync(props: { readonly repo: RepoSyncClock }) {
     <span className="rp-toned rp-nowrap" data-tone=${fact.tone} title=${at !== null ? formatTimestampKo(at) : undefined}>
       ${fact.text}
     </span>
-  `
-}
-
-/** Says why a sync that never finished will not restart by itself, and what
- *  does. A session with no Sync button is told who has one. */
-export function StalledNotice(props: { readonly repo: RepoSyncClock; readonly canSync: boolean }) {
-  const stall = syncStall(props.repo, useNowSec())
-  if (stall === null) return null
-  return html`
-    <div className="rp-notice" data-tone="warn" role="status">
-      ${formatSpan(stall.intervalSec)}마다 동기화하는 저장소인데 ${formatSpan(stall.ageSec)}째 가져오는 중입니다.
-      가져오는 중인 저장소는 자동 동기화에서 빠집니다.
-      ${props.canSync ? '동기화를 누르면 다시 가져옵니다.' : '관리자가 동기화하면 다시 가져옵니다.'}
-    </div>
   `
 }
 
@@ -145,13 +127,11 @@ export function RepoTable(props: {
   ], [pulls, selectedId, onSelect])
 
   // A status every row shares is said once above the table instead of in a
-  // column. A stalled sync reads apart from one still in time, so the check
-  // reads the clock. The table stays when the column comes or goes; a sort on
-  // the status column goes back to the name order when the column leaves.
-  const nowSec = useNowSec()
+  // column. The table stays when the column comes or goes; a sort on the
+  // status column goes back to the name order when the column leaves.
   const [first] = props.repos
   const statusShared = findSameValueColumns(props.repos, [
-    { id: STATUS_COLUMN, key: (repo: InfraRepository) => repoStatusKey(repo, nowSec) },
+    { id: STATUS_COLUMN, key: repoStatusKey },
   ]).has(STATUS_COLUMN)
   const shown = useMemo(
     () => (statusShared ? columns.filter((column) => column.id !== STATUS_COLUMN) : columns),

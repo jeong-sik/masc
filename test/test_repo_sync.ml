@@ -21,46 +21,50 @@ let sample_repo ?(auto_sync = true) ?(sync_interval = 300) ?(updated_at = Int64.
 let test_should_sync_auto_sync_disabled () =
   let repo = sample_repo ~auto_sync:false "r1" in
   let now = Int64.of_int 1700001000 in
-  Alcotest.(check bool) "auto_sync=false means no sync" false (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "auto_sync=false means no sync" false (Repo_sync.should_sync repo ~syncing:false ~now)
 
 let test_should_sync_interval_not_elapsed () =
   let repo = sample_repo ~auto_sync:true ~sync_interval:300 ~updated_at:(Int64.of_int 1700000000) "r1" in
   let now = Int64.of_int 1700000100 in
-  Alcotest.(check bool) "only 100s elapsed < 300s interval" false (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "only 100s elapsed < 300s interval" false (Repo_sync.should_sync repo ~syncing:false ~now)
 
 let test_should_sync_interval_elapsed () =
   let repo = sample_repo ~auto_sync:true ~sync_interval:300 ~updated_at:(Int64.of_int 1700000000) "r1" in
   let now = Int64.of_int 1700000400 in
-  Alcotest.(check bool) "400s elapsed >= 300s interval" true (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "400s elapsed >= 300s interval" true (Repo_sync.should_sync repo ~syncing:false ~now)
 
 let test_should_sync_exact_boundary () =
   let repo = sample_repo ~auto_sync:true ~sync_interval:300 ~updated_at:(Int64.of_int 1700000000) "r1" in
   let now = Int64.of_int 1700000300 in
-  Alcotest.(check bool) "exactly 300s elapsed" true (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "exactly 300s elapsed" true (Repo_sync.should_sync repo ~syncing:false ~now)
 
 let test_should_sync_zero_interval () =
   let repo = sample_repo ~auto_sync:true ~sync_interval:0 ~updated_at:(Int64.of_int 1700000000) "r1" in
   let now = Int64.of_int 1700000000 in
-  Alcotest.(check bool) "zero interval, any elapsed >= 0" true (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "zero interval, any elapsed >= 0" true (Repo_sync.should_sync repo ~syncing:false ~now)
 
 let test_should_sync_large_elapsed () =
   let repo = sample_repo ~auto_sync:true ~sync_interval:60 ~updated_at:(Int64.of_int 1700000000) "r1" in
   let now = Int64.of_int 1700004000 in
-  Alcotest.(check bool) "far past interval" true (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "far past interval" true (Repo_sync.should_sync repo ~syncing:false ~now)
 
 let test_should_sync_negative_elapsed () =
   let repo = sample_repo ~auto_sync:true ~sync_interval:300 ~updated_at:(Int64.of_int 1700000100) "r1" in
   let now = Int64.of_int 1700000000 in
-  Alcotest.(check bool) "now < updated_at means elapsed < 0" false (Repo_sync.should_sync repo ~now)
+  Alcotest.(check bool) "now < updated_at means elapsed < 0" false (Repo_sync.should_sync repo ~syncing:false ~now)
 
-let test_should_sync_skips_paused_and_cloning () =
-  let now = Int64.of_int 1700004000 in
-  let paused = { (sample_repo ~auto_sync:true ~sync_interval:60 "r1") with status = Paused } in
-  let cloning = { (sample_repo ~auto_sync:true ~sync_interval:60 "r2") with status = Cloning } in
-  let errored = { (sample_repo ~auto_sync:true ~sync_interval:60 "r3") with status = Error "transient" } in
-  Alcotest.(check bool) "paused skipped" false (Repo_sync.should_sync paused ~now);
-  Alcotest.(check bool) "cloning skipped" false (Repo_sync.should_sync cloning ~now);
-  Alcotest.(check bool) "errored retried" true (Repo_sync.should_sync errored ~now)
+let test_should_sync_by_status () =
+  let now = Int64.of_int 1700000010 in
+  let repo status = { (sample_repo ~auto_sync:true ~sync_interval:60 "r1") with status } in
+  let due = Alcotest.(check bool) in
+  let later = Int64.of_int 1700004000 in
+  due "paused skipped" false (Repo_sync.should_sync (repo Paused) ~syncing:false ~now:later);
+  due "errored retried" true
+    (Repo_sync.should_sync (repo (Error "transient")) ~syncing:false ~now:later);
+  due "a running sync is not started twice" false
+    (Repo_sync.should_sync (repo Cloning) ~syncing:true ~now:later);
+  due "a sync that ended unrecorded is redone at once" true
+    (Repo_sync.should_sync (repo Cloning) ~syncing:false ~now)
 
 let with_temp_base_path f =
   let dir = Filename.temp_file "repo_sync_test" "" in
@@ -317,11 +321,11 @@ let test_a_sync_cancelled_at_its_last_write_is_tried_again () =
                             Eio.Fiber.yield ()
                           done;
                           Eio.Cancel.cancel context Stopped))));
-          let row = row ~base_path repo.id in
           Alcotest.(check bool)
-            "a later sync visits the row" true
-            (Repo_sync.should_sync row
-               ~now:(Int64.add row.updated_at (Int64.of_int row.sync_interval)))))
+            "its end is stored" true
+            (match (row ~base_path repo.id).status with
+             | Error _ -> true
+             | Active | Paused | Cloning -> false)))
 
 let test_a_sync_cancelled_before_it_starts_leaves_its_row () =
   with_temp_base_path (fun base_path ->
@@ -336,6 +340,33 @@ let test_a_sync_cancelled_before_it_starts_leaves_its_row () =
         "the row still says paused" true
         ((row ~base_path paused.id).status = Paused))
 
+(* The server was killed during a fetch, so the catalog still says Cloning. *)
+let test_sync_all_resumes_an_unrecorded_sync () =
+  with_temp_base_path (fun base_path ->
+      with_advance_fixture base_path (fun ~origin ~clone repo ->
+          commit_origin origin "two\n" "second";
+          let gone = { repo with id = "gone"; url = origin ^ "-gone"; local_path = clone ^ "-gone" } in
+          let status id = (row ~base_path id).status in
+          (match
+             Repo_store.save_all ~base_path [ { repo with status = Cloning }; gone ]
+           with
+           | Ok () -> ()
+           | Error e -> Alcotest.fail ("save_all failed: " ^ e));
+          (match Repo_sync.sync_all ~base_path ~now:(Int64.of_int 1700004000) with
+           | Error e -> Alcotest.fail ("sync_all failed: " ^ e)
+           | Ok results ->
+             Alcotest.(check (list (pair string bool))) "each repository with its result"
+               [ "gone", false; "r1", true ]
+               (List.map (fun ((r : repository), result) -> r.id, Result.is_ok result) results
+                |> List.sort compare));
+          Alcotest.(check string) "the clone follows its remote again" "two\n"
+            (read_file (Filename.concat clone "file.txt"));
+          Alcotest.(check bool) "its end is stored" true (status "r1" = Active);
+          Alcotest.(check bool) "so is a failure" true
+            (match status "gone" with
+             | Error _ -> true
+             | Active | Paused | Cloning -> false)))
+
 let () =
   Alcotest.run "Repo_sync"
     [
@@ -348,12 +379,14 @@ let () =
           Alcotest.test_case "zero interval" `Quick test_should_sync_zero_interval;
           Alcotest.test_case "large elapsed" `Quick test_should_sync_large_elapsed;
           Alcotest.test_case "negative elapsed" `Quick test_should_sync_negative_elapsed;
-          Alcotest.test_case "paused and cloning skipped" `Quick test_should_sync_skips_paused_and_cloning;
+          Alcotest.test_case "by status" `Quick test_should_sync_by_status;
         ] );
       ( "sync_all",
         [
           Alcotest.test_case "empty repos" `Quick test_sync_all_empty_repos;
           Alcotest.test_case "no due repos" `Quick test_sync_all_no_due_repos;
+          Alcotest.test_case "resumes an unrecorded sync" `Quick
+            test_sync_all_resumes_an_unrecorded_sync;
         ] );
       ( "advance_working_tree",
         [

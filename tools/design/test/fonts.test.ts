@@ -102,6 +102,8 @@ test('a family is asked for however a draft writes it, and a word that is no fon
   const card = (style: string) => `<h1 style="${style}">{name}</h1>`
   for (const [sources, stacks] of [
     [['<p style="font-family: Gowun\\ Dodum, serif">'], [['Gowun Dodum']]],
+    [['<body style="font-family: Dongle"><p>빵</p></body>'], [['Dongle']]],
+    [['<table><day-row></day-row></table>', '<tr style="font-family: Dongle"><td>빵</td></tr>'], [['Dongle']]],
     [['<style>:root { --글꼴: "Gowun\\20 Dodum" } p { font-family: var(--글꼴) }</style>'], [['Gowun Dodum']]],
     [['<title-card name="Lemon">', card('font-family: {typeface=Gowun Dodum}, serif')], [['Gowun Dodum']]],
     [['<title-card name="Lemon" typeface="Dongle">', card('font: 700 20px {typeface}, serif')], [['Dongle']]],

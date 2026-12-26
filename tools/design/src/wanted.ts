@@ -2,8 +2,9 @@
 // width, in the dark, under a pointer. A drawing shows only those of its own
 // frame. This may name more than is ever drawn and never less, so that a draft
 // whose fonts were all fetched is drawn whole.
-import { type DefaultTreeAdapterTypes as Tree, parseFragment } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { families } from './faces.ts'
+import { type Sources, treesOf } from './letters.ts'
 import type { Values } from './values.ts'
 
 export interface Wanted {
@@ -35,10 +36,10 @@ const asCss = (value: string) => value.replace(/\{([\w-]+)(?:=([^{}]*))?\}/g, (_
 interface Declared { readonly property: string; readonly value: string }
 interface Words { styles: string; said: string; readonly tags: Set<string>; readonly given: Declared[] }
 
-function wordsOf(sources: readonly string[]): Words {
+function wordsOf(sources: Sources): Words {
   const words: Words = { styles: '', said: '', tags: new Set(), given: [] }
   // By a list, since a page can nest deeper than a function can call itself.
-  const left = sources.map((source): { readonly node: Tree.Node; readonly drawn: boolean } => ({ node: parseFragment(source), drawn: true }))
+  const left = treesOf(sources).map((node): { readonly node: Tree.Node; readonly drawn: boolean } => ({ node, drawn: true }))
   for (let next = left.pop(); next; next = left.pop()) {
     const { node, drawn } = next
     if (node.nodeName === '#text' && 'value' in node && drawn) words.said += node.value
@@ -100,7 +101,7 @@ function weightsIn({ styles, tags }: Words, declared: readonly Declared[], value
   return [...found].sort((a, b) => a - b)
 }
 
-export function wantedBy(sources: readonly string[], values: Values): Wanted {
+export function wantedBy(sources: Sources, values: Values): Wanted {
   const words = wordsOf(sources), declared = declaredIn(words), letters = lettersIn(words), weights = weightsIn(words, declared, values)
   const italic = /\b(italic|oblique)\b/i.test(words.styles) || [...words.tags].some(t => SLANTED.has(t))
   const stacks = [

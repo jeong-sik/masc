@@ -56,8 +56,9 @@ const FLAGS = [
   '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
   // Lets `drawAll` in rest.ts stop pictures that move, such as a GIF. The setting that does so for all of a page, `imageAnimationPolicy`, stops the clocks of its drawings too, before they have begun.
   '--enable-blink-features=CSSImageAnimation',
-  // One picture of one drawing is the same on every run.
-  '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
+  // One picture of one drawing is the same on every run. A graphics card that paints it gives thousands of points another colour the next time, by one step,
+  // and one that a machine only imitates let whoever waited for the picture of a poster wait for minutes.
+  '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster', '--disable-gpu-rasterization',
   // A box that scrolls is drawn as a layer of its own, and a picture that does
   // not wait for all of them shows such a box without its words.
   '--run-all-compositor-stages-before-draw',

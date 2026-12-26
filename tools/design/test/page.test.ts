@@ -49,6 +49,17 @@ test('a page that is too long for twice its size is shown as large as a picture 
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
 const LOAF = '#b5532a'
 
+test('what nobody changed is painted the same to the last point', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  // The steps of a gradient and the edges of large letters are the first to come out otherwise.
+  const html = `<!doctype html><style>body{margin:0;background:#12151f;color:#ff8a4c;font:800 200px sans-serif}
+    i{display:block;width:480px;height:480px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd9a0,#ff8a4c 60%,#b93a1d)}</style><p>Night swim</p><i></i>`
+  const painted = async () => { const page = await draw(eyes, html); try { await page.see(DESK); return Buffer.from((await page.pixels()).data) } finally { await page.close() } }
+  const first = await painted()
+  assert.ok(first.equals(await painted()))
+})
+
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), loaf = { name: 'loaf.jpg', type: 'image/jpeg', data: Buffer.alloc(8_000_000, 1) }
   t.after(() => eyes.close())

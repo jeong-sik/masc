@@ -40,8 +40,9 @@ When introducing or renaming one across previously independent pools,
 drain outstanding work on those pools before switching. Future rotations can
 keep the same name while old requests finish.
 
-The schedule belongs to one MASC process. Separate server processes have
-separate counters. Without `admission-account` the queue goes by the kind, endpoint and
+One MASC server counts the permits, and a Keeper that runs in a process of its own
+borrows them from it, in the same queue. Separate servers have separate counters.
+Without `admission-account` the queue goes by the kind, endpoint and
 credential of the account. An HTTP account without `max-concurrent` runs its calls
 directly.
 A permit covers one provider request and returns before tool execution.

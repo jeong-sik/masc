@@ -10,7 +10,7 @@ related: ["restart-resumes-running-chat-operations"]
 
 # RFC: Keeper 는 저마다 자기 OS 프로세스에서 돈다
 
-- 상태: 초안. 1단계(§6)의 코드가 이 RFC 와 같은 스택에 있다. 서버는 아직 이 경로로 Keeper 를 띄우지 않는다.
+- 상태: 초안. 1·2단계(§6)의 코드가 이 RFC 와 같은 스택에 있다. 서버는 아직 이 경로로 Keeper 를 띄우지 않는다.
 - 코드는 `origin/main` `83e9b22d` 에서 읽었다. 수치는 Linux x64 에서 쟀다. Mac 에서는 재지 않았다.
 
 ## 1. 문제
@@ -55,8 +55,8 @@ related: ["restart-resumes-running-chat-operations"]
 
 `lib/keeper_process/keeper_process_wire.ml` 에 닫힌 variant 로 적는다. 접속하면 양쪽이 digest 를 먼저 비교한다. digest 는 이 파일과, 메시지에 JSON 으로 실리는 값을 읽고 쓰는 파일들로 만든다. 목록은 `lib/keeper_process/dune` 에 있다. 다르면 메시지를 하나도 해석하지 않는다. 버전 번호와 옛 형식을 읽는 코드는 없다.
 
-- 서버 → Keeper: `Standing`(사람 Runtime 목록. 첫 메시지), `Deliver_stimulus`, `Submit_operation`, `Call_answer`, `Board_answer`, `Stop`
-- Keeper → 서버: `Hello`, `Stimulus_answer`, `Operation_answer`, `Projection`, `Operation_state`, `Call_server`, `Read_board`, `Calls_settled`
+- 서버 → Keeper: `Standing`(사람 Runtime 목록. 첫 메시지), `Deliver_stimulus`, `Submit_operation`, `Call_answer`, `Board_answer`, `Lending`, `Stop`
+- Keeper → 서버: `Hello`, `Stimulus_answer`, `Operation_answer`, `Projection`, `Operation_state`, `Call_server`, `Read_board`, `Calls_settled`, `Lending`
 
 접속이 끊기면 양쪽이 답을 못 받은 요청을 새 접속에서 다시 보낸다. 다시 보내도 되는 까닭은 받는 쪽마다 다르다.
 
@@ -70,6 +70,25 @@ related: ["restart-resumes-running-chat-operations"]
 양쪽은 보낼 메시지를 줄에 넣고 fiber 하나가 쓴다. 상대가 읽지 않아도 서버는 멈추지 않고 끝날 수 있다. 줄의 길이에는 한도가 없다.
 
 Keeper 프로세스는 Board 저장소를 열지 않는다. 열면 글을 모두 메모리에 한 번 더 올리고 서버가 쓸 잠금을 잡는다. 여는 코드가 남아 있으면 `Board_held_elsewhere` 예외로 드러난다.
+
+### 4.1 빌려주는 것
+
+기계에 하나여야 하는 것은 서버가 센다. provider 허가, 공식 클라이언트 자리, 계정 하나에 한 번인 호출이다. Keeper 프로세스는 `Lending` 메시지로 빌린다. 메시지는 `keeper_process_lending_wire.ml` 에 있다. 순서는 서버 안에서 부를 때와 같다(Priority, Standard, Background. 같은 급은 온 순서). 자식이 직접 세려 하면 `Slots_held_elsewhere` 예외로 드러난다.
+
+빌린 것은 접속이 아니라 프로세스의 것이다. 접속이 끊겨도 보낸 provider 요청은 계속 돌기 때문이다. 끊길 때 거두면 한도를 넘는다.
+
+| 일 | 빌린 것 |
+|---|---|
+| 접속이 끊겼다 | 그대로 센다 |
+| 다시 접속했다 | `Hello` 에 쥔 것과 기다리는 것이 있다. 없는 것은 거둔다 |
+| 프로세스가 죽었다 | lease 가 풀리면 바로 거둔다 |
+| 서버가 바뀌었다 | 살아 있는 프로세스가 모두 `Hello` 를 보내거나 끝날 때까지 서버는 아무에게도 빌려주지 않는다. 서버가 하는 일도 줄을 선다 |
+
+그래서 새 서버는 첫 scheduler 를 만들기 전에 `Server_keeper_lending.reserve` 를 부른다. 살아 있는 프로세스는 하나도 빠짐없이 맡거나 끝내야 한다. 서버가 바뀌면 같은 급 안의 순서는 다시 접속한 순서가 된다.
+
+사람 계정은 서버가 호출을 빌려줄 때 권한을 판정하고, 계정이 어느 폴더에 있는지를 같이 보낸다. 자식은 권한 기록을 열지 않는다. 다른 Keeper 의 턴을 대면 거절한다.
+
+계정과 후보가 막혔다는 사실(다 쓴 quota, 거절된 credential, 429)은 프로세스마다 사본이 있다. 한 프로세스가 적으면 서버가 받아 적고 나머지에 알린다. 접속할 때 서로 가진 것을 모두 주고받는다. 받는 순서가 바뀌거나 두 번 받아도 결과가 같다.
 
 ## 5. 메모리
 
@@ -93,7 +112,7 @@ Keeper 프로세스는 Board 저장소를 열지 않는다. 열면 글을 모두
 ## 6. 단계
 
 1. 프로세스, lease, wire, Board 읽기와 Tool 호출. 서버는 아직 쓰지 않는다. ← 이 스택
-2. 계정·provider 허가를 서버가 빌려준다. 접속이 끊기면 거두고, 새 서버에는 `Hello` 로 다시 알린다.
+2. 계정·provider 허가를 서버가 빌려준다(§4.1). ← 이 스택
 3. 대시보드가 읽는 Keeper 상태, 실시간 채팅, 승인을 메시지로 옮긴다.
 4. 커넥터와 일정이 큐 파일에 직접 쓰지 않고 `Deliver_stimulus` 를 쓴다.
 5. 서버가 모든 Keeper 를 프로세스로 띄우고, 안에서 돌리던 경로를 지운다.

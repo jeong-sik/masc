@@ -27,7 +27,7 @@ export interface PackageCatalogPayload {
 
 export function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = '패키지 목록'
-  const rows = expectRequiredArrayField<unknown>(expectWireRecord(raw, ctx), 'entries', ctx)
+  const rows = expectRequiredArrayField(expectWireRecord(raw, ctx), 'entries', ctx)
   const packages: CatalogPackage[] = []
   const issues: CatalogIssue[] = []
   rows.forEach((row, index) => {

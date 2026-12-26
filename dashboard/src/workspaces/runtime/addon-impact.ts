@@ -24,7 +24,7 @@ const context = '플러그인 변경 내역'
 export function decodeImpact(raw: unknown): AddonImpact {
   const record = expectWireRecord(raw, context)
   if (typeof record.complete !== 'boolean') throw new Error('변경 내역을 모두 읽었는지 확인할 수 없습니다.')
-  const items = expectRequiredArrayField<unknown>(record, 'items', context).map((value, index): ImpactItem => {
+  const items = expectRequiredArrayField(record, 'items', context).map((value, index): ImpactItem => {
     const label = `${context}[${index}]`
     const item = expectWireRecord(value, label)
     const kind = IMPACT_KINDS.find(key => key === item.kind)

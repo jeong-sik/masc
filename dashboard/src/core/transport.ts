@@ -839,22 +839,22 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
 
   try {
     const prevCsrf = method === 'GET' ? null : getActiveCsrfToken()
-    const first = opts.kind === 'shared-get' ? await executeCoalescedGet() : await executeOnce()
+    let result = opts.kind === 'shared-get' ? await executeCoalescedGet() : await executeOnce()
     if (
-      !first.ok
-      && first.error.kind === 'csrf_rejected'
+      !result.ok
+      && result.error.kind === 'csrf_rejected'
       && UNSAFE_METHODS.has(method)
       && authSession.peek().kind === 'signed_in'
       && isEpochCurrent(startEpoch)
     ) {
       const refreshed = await refreshSessionCsrf(fetchImpl)
       if (refreshed && refreshed !== prevCsrf && isEpochCurrent(startEpoch)) {
-        return await executeOnce()
+        result = await executeOnce()
       }
     }
     if (
-      !first.ok
-      && (first.error.kind === 'unauthorized' || first.error.kind === 'forbidden')
+      !result.ok
+      && (result.error.kind === 'unauthorized' || result.error.kind === 'forbidden')
       && authSession.peek().kind === 'signed_in'
       && isEpochCurrent(startEpoch)
       && opts.path !== '/auth/session'
@@ -862,7 +862,7 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
     ) {
       recheckSession(fetchImpl)
     }
-    return first
+    return result
   } finally {
     unsubEpoch()
     if (opts.signal) opts.signal.removeEventListener('abort', onCallerAbort)

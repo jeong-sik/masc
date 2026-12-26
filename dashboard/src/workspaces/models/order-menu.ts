@@ -19,7 +19,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   readonly order: ModelOrder
   readonly asking: Asking
   readonly onRename: () => void
-  /** Opens the question where its users go. An order nobody uses is removed at once. */
+  /** Orders with no Keeper assignment or default role can be removed immediately. */
   readonly onRemove: () => void
 }) {
   const { stored, shown, canChange, change } = useModels()
@@ -36,7 +36,11 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
     ...(steps.length === 0 ? [] : [{
       id: 'ask', label: say('연결 테스트', 'Test'), description: costWords(steps.length, saved ? billingsOf(stored, saved) : []), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
     }]),
-    { id: 'rename', label: say('이름 변경', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
+    {
+      id: 'rename', label: say('이름 변경', 'Rename'),
+      description: say('패치에 적힌 이름도 따로 바꿔 주세요', 'Update the name in patches too'),
+      separatorBefore: steps.length > 0, onSelect: onRename,
+    },
     ...(isEverybodys ? [] : [{
       id: 'everybody', label: say('모든 Keeper에 적용', 'Apply to all Keepers'), description: released ? resolveCopy(released) : undefined, separatorBefore: true, ...saves(useForEverybody(stored, name)),
     }]),
@@ -54,6 +58,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
     {
       id: 'remove',
       label: say('삭제', 'Remove'),
+      description: say('패치에서 쓴다면 먼저 다른 순서를 고르세요', 'Switch any patches to another order first'),
       danger: true,
       separatorBefore: true,
       ...(needsTransfer ? { onSelect: onRemove } : saves(removeOrder(stored, name, null))),

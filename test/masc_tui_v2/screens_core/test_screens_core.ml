@@ -302,6 +302,7 @@ let populated_model ~cols ~rows ~lang =
               notes = None;
             };
         goal_link = Wire_tasks.Unlinked;
+        contract = None;
         created_at = None;
         updated_at = None;
         unanswered_rejection = None;

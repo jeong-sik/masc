@@ -273,6 +273,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       priority = 1;
       status = Masc_tui_protocol.Wire_tasks.Todo;
       goal_link = Masc_tui_protocol.Wire_tasks.Linked "g-1";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;

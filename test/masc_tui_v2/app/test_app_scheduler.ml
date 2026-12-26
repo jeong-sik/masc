@@ -177,7 +177,7 @@ let test_scheduler_work_task_selection () =
   let module Selection = App.Work_task_presentation in
   let now = Clock.Mono.of_ns 1L in
   let task id = { id; title = id; description = None; priority = 1; status = Todo;
-    goal_link = Unlinked; created_at = None; updated_at = None;
+    goal_link = Unlinked; contract = None; created_at = None; updated_at = None;
     unanswered_rejection = None } in
   let rows = [task "first"; task "second"] in
   let m = Model.initial ~auth_session:Rbac.admin_session () in

@@ -380,6 +380,7 @@ let test_planning_retains_completed_tasks_across_refresh () =
                         created_at = "2026-11-20T00:00:00Z";
                         last_transition_at = "2026-11-20T00:00:00Z";
                         goal_id = Some "g-1";
+                        contract = None;
                         lifecycle = Tg_t.TaskTodo { Tg_t.todo = true };
                         unanswered_rejection = None;
                       };

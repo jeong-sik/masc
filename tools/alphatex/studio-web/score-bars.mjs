@@ -179,6 +179,6 @@ export function editBars(song, draft, range, edit, newId = () => crypto.randomUU
   const sections = sheet.sections.flatMap(row => pieces(row.startTick, row.endTick, change, edit.kind)
     .map(([startTick, endTick]) => ({ ...row, startTick, endTick }))).sort((a, b) => a.startTick - b.startTick)
   const next = { endTick, sections: checkedSections(sections), staves, clock: timing }
-  const result = { ...draft, tracks, parts, sheet: keepStaves(next, [...tracks, ...parts]) }
+  const result = { ...draft, tracks, parts, sheet: keepStaves(next, [...tracks, ...parts], 'edit') }
   return { draft: result, start: cut, end: cut + length }
 }

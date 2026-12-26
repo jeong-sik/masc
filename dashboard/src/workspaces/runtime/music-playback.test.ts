@@ -436,7 +436,7 @@ it('keeps the unfinished chord and label for the selected bars while the fretboa
   })))
 })
 
-it.each(['v', 'd'])('reports a pinned string collision for the piano roll shortcut ⌘%s and keeps both notes', async key => {
+it.each(['paste', 'repeat', 'drag', 'nudge', 'score'])('reports a pinned string collision on %s and keeps both notes', async edit => {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
   const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
     { id: 'one', tick: 0, pitch: 60, velocity: 80, duration: 240 },
@@ -449,17 +449,30 @@ it.each(['v', 'd'])('reports a pinned string collision for the piano roll shortc
     sheet: { clock: null, endTick: 0, sections: [], staves } }, 'Guitar')
   field('rollView').click()
   const { roll, pointer } = notesOf(field)
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
   pointer('pointerdown', 68, 150)
-  pointer('pointerup', 68, 150)
-  const press = (shortcut: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key: shortcut, metaKey: true, bubbles: true, cancelable: true }))
-  if (key === 'v') {
-    press('c')
-    field('seek').value = '480'
-    field('seek').dispatchEvent(new Event('input'))
+  if (edit === 'drag') {
+    pointer('pointermove', 268, 150)
+    pointer('pointerup', 268, 150)
+  } else {
+    pointer('pointerup', 68, 150)
+    const press = (key: string, metaKey = false) =>
+      (edit === 'score' ? field('paper') : roll).dispatchEvent(new KeyboardEvent('keydown', { key, metaKey, bubbles: true, cancelable: true }))
+    if (edit === 'paste') {
+      press('c', true)
+      field('seek').value = '480'
+      field('seek').dispatchEvent(new Event('input'))
+      press('v', true)
+    } else if (edit === 'repeat') press('d', true)
+    else {
+      if (edit === 'score') field('scoreView').click()
+      press('ArrowRight')
+    }
   }
-  press(key)
   await vi.waitFor(() => expect(field('message').textContent).toContain('2번 줄'))
   expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
   field('play').click()
   await vi.waitFor(() => expect(heard).toEqual([[60, 62]]))
 })

@@ -678,9 +678,16 @@ export function mountStudio(host, bridge) {
       if (busy || sourceOnly()) return
       const notes = picked.length ? pickedNotes() : notesIn(track(), range)
       const pairs = transformed(notes, kind, amount)
+      const before = { picked, entry }
       picked = notes.map(note => note.id)
       entry = null
-      if (applyChanges(pairs) !== 'draft_changed') drawRoll()
+      try {
+        if (applyChanges(pairs) !== 'draft_changed') drawRoll()
+      } catch (error) {
+        picked = before.picked
+        entry = before.entry
+        throw error
+      }
     },
     tune(instrument) {
       if (busy) return

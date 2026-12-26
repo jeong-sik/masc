@@ -55,7 +55,7 @@ test('the browser runs in its sandbox and gets nothing of what the server was gi
   await told({ ask: 'draw', draft: await draft('<p>안녕'), frames: ['390'], brief: '' })
   const rows = (await run('ps', ['-axwwo', 'pid=,ppid=,command='], { maxBuffer: PLENTY })).stdout.split('\n').flatMap(row => { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row); return m ? [{ pid: Number(m[1]), of: Number(m[2]), command: m[3]! }] : [] })
   const under = (one: number): typeof rows => rows.filter(r => r.of === one).flatMap(r => [r, ...under(r.pid)])
-  const programs = under(pid), pages = programs.filter(p => p.command.includes('--type=renderer'))
+  const programs = under(pid), browser = programs.filter(p => p.of === pid), pages = programs.filter(p => p.command.includes('--type=renderer'))
   assert.ok(pages.length > 0)
   for (const { command } of programs) assert.doesNotMatch(command, /--no-sandbox|--disable-setuid-sandbox|--disable-seccomp/)
   for (const { pid: page, command } of pages) {
@@ -63,8 +63,11 @@ test('the browser runs in its sandbox and gets nothing of what the server was gi
     // On macOS the process that draws is handed the pipe to its sandbox when it starts.
     else assert.match(command, /--seatbelt-client=\d+/)
   }
-  for (const { pid: program } of programs) {
+  // The others have what this one gives them, and Linux lets nobody read it of a page.
+  assert.equal(browser.length, 1)
+  for (const { pid: program } of browser) {
     const given = process.platform === 'linux' ? await readFile(`/proc/${program}/environ`, 'utf8') : (await run('ps', ['-Eww', '-o', 'command=', '-p', String(program)], { maxBuffer: PLENTY })).stdout
+    assert.match(given, /HOME=/)
     assert.doesNotMatch(given, /GIVEN_TO_THE_SERVER/)
   }
 })

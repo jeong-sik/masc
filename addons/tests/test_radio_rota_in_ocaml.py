@@ -10,6 +10,7 @@ end the shifts and the invitations sent must be the same.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import closing
 import copy
 from datetime import datetime, timedelta
 from functools import partial
@@ -74,18 +75,22 @@ MISTAKES: tuple[Fields, ...] = (
     {"action": "list", "host": 7}, {"action": "release", "shift_id": 7}, booking("main", note=" "), {"action": "sing"})
 # Python takes these two for what they are not.
 OWN_MISTAKES: tuple[Fields, ...] = (
-    {"action": "list", "date": "2027-1-5"}, {"action": "list", "chanel": "main"})
+    {"action": "list", "date": "2027-1-5"}, {"action": "list", "chanel": "main"},
+    {"action": "list", "limit": 10}, {**booking("main"), "offset": 1})
 
 
 class Days(presenters.Days):
     """The operator and the presenters also use the tool."""
 
-    def tool(self, by: str | None, asked: Fields, shift: tuple[str, int] | None = None) -> object:
+    def tool(self, by: str | None, asked: Fields, shift: tuple[str, int] | None = None, *,
+             before_lock: float | None = None) -> object:
         """[shift] is the place of the shift that is meant. Its id is another one on each side."""
         mine, theirs = ({**asked, **({"shift_id": self.id_at(side, shift)} if shift else {})}
                         for side in ("ocaml", "python"))
         outputs = {who: binding_id("mic", who) for who in presenters.EVERYBODY}
-        said = self.ocaml.ask(["shift desk", str(self.file), by, outputs, self.now, mine])["ok"]
+        clock = self.now if before_lock is None else [
+            "at lock", str(self.file.parent / "ocaml" / "radio.sqlite3"), before_lock, self.now]
+        said = self.ocaml.ask(["shift desk", str(self.file), by, outputs, clock, mine])["ok"]
         self.test.assertEqual(self.plain(said), self.plain(self.python_says(by, theirs)), (by, asked, shift))
         return self.plain(said)
 
@@ -240,6 +245,67 @@ class RotaInOcaml(unittest.TestCase):
                 self.assertEqual(said["status"] if isinstance(said, dict) else said, wanted)
                 self.assertEqual(days.rows("ocaml"), days.rows("python"))
                 self.assertEqual(days.invitations("ocaml"), days.invitations("python"))
+
+    def test_the_invitation_expires_while_waiting_for_the_write_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            days = self.a_morning(folder)
+            try:
+                invitation = days.tool("ann", booking("main", host="sub-a"))
+                self.assertEqual(invitation["status"], "invited")
+                days.now = float(invitation["slot_end"])
+                self.assertEqual(days.tool("sub-a", {"action": "accept"}, ("main", NINE),
+                                           before_lock=days.now - 1), "past_slot")
+                self.assertEqual(days.rows("ocaml"), days.rows("python"))
+                self.assertEqual(days.invitations("ocaml"), days.invitations("python"))
+            finally:
+                days.close()
+
+    def test_only_the_operator_releases_a_presenter_after_the_start(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            days = self.a_morning(folder)
+            try:
+                booked = days.tool("ann", booking("main"))
+                days.now = float(booked["slot_start"])
+                self.assertEqual(days.tool("ann", {"action": "release"}, ("main", NINE),
+                                           before_lock=days.now - 1), "commitment_active")
+                self.assertEqual(days.tool(None, {"action": "release"}, ("main", NINE))["status"], "released")
+                self.assertEqual(days.rows("ocaml"), days.rows("python"))
+            finally:
+                days.close()
+
+    def test_acceptance_at_the_start_puts_the_cover_on_air(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            days = self.a_morning(folder)
+            try:
+                invitation = days.tool("ann", booking("main", host="sub-a"))
+                days.now = float(invitation["slot_start"])
+                answer = days.tool("sub-a", {"action": "accept"}, ("main", NINE), before_lock=days.now - 1)
+                self.assertEqual((answer["status"], answer["updated_at"]), ("on_air", days.now))
+                self.assertEqual(days.tool("sub-a", {"action": "release"}, ("main", NINE)), "commitment_active")
+                self.assertEqual(days.rows("ocaml"), days.rows("python"))
+            finally:
+                days.close()
+
+    def test_an_invitation_cannot_be_saved_without_its_signal(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            days = self.a_morning(folder)
+            try:
+                asked = booking("main", host="sub-a")
+                days.tool("ann", {"action": "list", "channel": "main", "date": TOMORROW})
+                with closing(sqlite3.connect(Path(folder) / "ocaml" / "radio.sqlite3")) as db:
+                    db.execute("CREATE TRIGGER refuse_invitation BEFORE INSERT ON signals "
+                               "WHEN NEW.kind = 'radio_shift_invite' BEGIN SELECT RAISE(ABORT, 'offline'); END")
+                    reply = days.ocaml.ask(["shift desk", str(days.file), "ann", {}, days.now, asked])
+                    self.assertIn("refused", reply)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM shifts").fetchone()[0], 0)
+                    self.assertEqual(days.invitations("ocaml"), [])
+                    db.execute("DROP TRIGGER refuse_invitation")
+                self.assertEqual(days.tool("ann", asked)["status"], "invited")
+                self.assertEqual(days.rows("ocaml"), days.rows("python"))
+                self.assertEqual(len(days.invitations("ocaml")), 1)
+                self.assertEqual(days.invitations("ocaml"), days.invitations("python"))
+            finally:
+                days.close()
 
     def test_what_nobody_could_mean_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

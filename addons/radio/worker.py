@@ -676,6 +676,7 @@ TOOL_SPECS = {
         "The completed host alone can read my_aircheck and use reflect with shift_id, reflection_revision "
         "and self_review for a line from my_aircheck.lines. Keep what the answer revealed and one change "
         "for the next show private. List, report, reflect, book, accept, decline or release programme shifts. "
+        "Use YYYY-MM-DD for date on list and book. Send limit and offset only with report. "
         "Assignments use each channel's schedule and cannot overlap across channels.",
         closed({
             "action": {"type": "string", "enum": list(SHIFT_ACTIONS)},

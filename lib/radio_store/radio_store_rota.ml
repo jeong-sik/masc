@@ -244,17 +244,21 @@ let change db (station : Config.t) ~by ~now change id note =
      | Becomes status -> Result.map one (failed (Shifts.move db id status ~by ~note ~at:now)))
 
 (* A refusal has written nothing, so its transaction may end well. *)
-let in_one_piece db work =
+let in_one_piece db ~now work =
   Result.join
     (failed
        (Database.transaction db (fun db ->
-          match work db with
+          (* Waiting for the writer may cross a programme boundary. Read
+             once under the lock for both the verdict and the recorded time. *)
+          let at = now () in
+          match work db ~now:at with
           | Ok answer -> Ok (Ok answer)
           | Error (Refused _ as why) -> Ok (Error why)
           | Error (Failed reason) -> Error reason)))
 
 let answer db station ~by ~mic ~returns ~now = function
-  | Day { channel; host; date } -> list db station ~by ~now channel host date
+  | Day { channel; host; date } -> list db station ~by ~now:(now ()) channel host date
   | Book { channel; host; index; date; note } ->
-    in_one_piece db (fun db -> book db station ~by ~mic ~returns ~now channel host index date note)
-  | Change { change = to_do; id; note } -> in_one_piece db (fun db -> change db station ~by ~now to_do id note)
+    in_one_piece db ~now (fun db ~now -> book db station ~by ~mic ~returns ~now channel host index date note)
+  | Change { change = to_do; id; note } ->
+    in_one_piece db ~now (fun db ~now -> change db station ~by ~now to_do id note)

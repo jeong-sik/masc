@@ -30,12 +30,6 @@ let has_sub_tab_bar (model : Model.t) =
       | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra ->
           true)
 
-let model_breakpoint_of_layout = function
-  | Layout.Wide -> Model.Wide
-  | Layout.Standard -> Model.Standard
-  | Layout.Compact -> Model.Compact
-  | Layout.Micro -> Model.Micro
-
 let compute_layout ~(model : Model.t) ~cols ~rows =
   let cols = Int.max 0 cols in
   let rows = Int.max 0 rows in
@@ -75,7 +69,7 @@ let compute_layout ~(model : Model.t) ~cols ~rows =
       {
         model with
         viewport = { cols; rows };
-        breakpoint = model_breakpoint_of_layout breakpoint;
+        breakpoint;
       }
     in
     let show_sub_tab = has_sub_tab_bar model in

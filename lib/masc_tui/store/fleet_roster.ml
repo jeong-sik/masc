@@ -79,59 +79,45 @@ type companies_nav_row =
   | Nav_company_collapsed of string
   | Nav_keeper of Wire_keepers_roster.keeper_summary
 
-let group_key_of_keeper t (k : Wire_keepers_roster.keeper_summary) =
+(* The place of a Keeper's group on the chosen axis, and its label. Companies
+   and runtimes have no order of their own, so their groups share a place. *)
+let group_of_keeper t (k : Wire_keepers_roster.keeper_summary) =
   match t.Fleet_state.group_axis with
-  | Fleet_state.Group_by_company -> k.company
+  | Fleet_state.Group_by_company -> (0, k.company)
   | Fleet_state.Group_by_status -> (
       match k.health with
-      | Wire_keepers_roster.Keeper_failing -> "Failing"
-      | Wire_keepers_roster.Keeper_degraded -> "Degraded"
-      | Wire_keepers_roster.Keeper_working -> "Working"
-      | Wire_keepers_roster.Keeper_healthy -> "Healthy"
-      | Wire_keepers_roster.Keeper_recovering -> "Recovering"
-      | Wire_keepers_roster.Keeper_booting -> "Booting"
-      | Wire_keepers_roster.Keeper_idle -> "Idle"
-      | Wire_keepers_roster.Keeper_paused -> "Paused"
-      | Wire_keepers_roster.Keeper_offline -> "Offline")
+      | Wire_keepers_roster.Keeper_failing -> (0, "Failing")
+      | Wire_keepers_roster.Keeper_degraded -> (1, "Degraded")
+      | Wire_keepers_roster.Keeper_working -> (2, "Working")
+      | Wire_keepers_roster.Keeper_healthy -> (3, "Healthy")
+      | Wire_keepers_roster.Keeper_recovering -> (4, "Recovering")
+      | Wire_keepers_roster.Keeper_booting -> (5, "Booting")
+      | Wire_keepers_roster.Keeper_idle -> (6, "Idle")
+      | Wire_keepers_roster.Keeper_paused -> (7, "Paused")
+      | Wire_keepers_roster.Keeper_offline -> (8, "Offline"))
   | Fleet_state.Group_by_sandbox -> (
       match Fleet_state.String_map.find_opt k.name t.Fleet_state.sandbox_profiles with
-      | Some Wire_keepers_roster.Profile_microvm -> "microVM"
-      | Some Wire_keepers_roster.Profile_remote_ssh -> "Remote SSH"
-      | Some Wire_keepers_roster.Profile_docker -> "Docker"
+      | Some Wire_keepers_roster.Profile_microvm -> (0, "microVM")
+      | Some Wire_keepers_roster.Profile_remote_ssh -> (1, "Remote SSH")
+      | Some Wire_keepers_roster.Profile_docker -> (2, "Docker")
       | Some (Wire_keepers_roster.Profile_other s) ->
           let trimmed = String.trim s in
-          if String.equal trimmed "" then "Other" else trimmed
-      | None -> "Unreported")
-  | Fleet_state.Group_by_runtime -> (
-      match k.runtime with
-      | Wire_keepers_roster.Runs_on runtime_id -> runtime_id
-      | Wire_keepers_roster.Runtime_unassigned -> "(unassigned)"
-      | Wire_keepers_roster.Runtime_not_loaded -> "(not loaded)")
+          (3, if String.equal trimmed "" then "Other" else trimmed)
+      | None -> (3, "Unreported"))
+  | Fleet_state.Group_by_runtime ->
+      ( 0
+      , match k.runtime with
+        | Wire_keepers_roster.Runs_on id -> id
+        | Wire_keepers_roster.Runtime_unassigned -> "(unassigned)"
+        | Wire_keepers_roster.Runtime_not_loaded -> "(not loaded)" )
+
+let group_key_of_keeper t k = snd (group_of_keeper t k)
 
 let runtime_say = function
   | Wire_keepers_roster.Runs_on runtime_id -> Say.literal runtime_id
   | Wire_keepers_roster.Runtime_unassigned -> Say.make ~ko:"미배정" ~en:"unassigned"
   | Wire_keepers_roster.Runtime_not_loaded ->
       Say.make ~ko:"쓸 모델 설정 없음" ~en:"no usable model settings"
-
-let status_group_rank = function
-  | "Failing" -> 0
-  | "Degraded" -> 1
-  | "Working" -> 2
-  | "Healthy" -> 3
-  | "Recovering" -> 4
-  | "Booting" -> 5
-  | "Idle" -> 6
-  | "Paused" -> 7
-  | "Offline" -> 8
-  | _ -> 9
-
-let sandbox_group_rank = function
-  | "microVM" -> 0
-  | "Remote SSH" -> 1
-  | "Docker" -> 2
-  | "Local / Unreported" -> 4
-  | _ -> 3
 
 let path_rest_for ~(keeper : Wire_keepers_roster.keeper_summary) t =
   let runnable =
@@ -259,14 +245,18 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
       let buckets =
         List.fold_left
           (fun acc (k : Wire_keepers_roster.keeper_summary) ->
-            let key = group_key_of_keeper t k in
-            let prev = Option.value ~default:[] (Fleet_state.String_map.find_opt key acc) in
-            Fleet_state.String_map.add key (k :: prev) acc)
+            let place, key = group_of_keeper t k in
+            let prev =
+              match Fleet_state.String_map.find_opt key acc with
+              | Some (_, ks) -> ks
+              | None -> []
+            in
+            Fleet_state.String_map.add key (place, k :: prev) acc)
           Fleet_state.String_map.empty matched
       in
       let groups =
         Fleet_state.String_map.fold
-          (fun bucket_key rev_ks acc ->
+          (fun bucket_key (place, rev_ks) acc ->
             let ks = sort_roster_keepers t rev_ks in
             let running_count = ref 0 in
             let working_count = ref 0 in
@@ -337,28 +327,22 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                   if !has_spark then Array.to_list spark_slots else [];
               }
             in
-            grp :: acc)
+            (place, grp) :: acc)
           buckets []
       in
       List.sort
-        (fun (a : Keeper_companies.company_group) (b : Keeper_companies.company_group) ->
-          match t.Fleet_state.group_axis with
-          | Fleet_state.Group_by_status ->
-              let c =
-                Int.compare (status_group_rank a.company)
-                  (status_group_rank b.company)
-              in
-              if c <> 0 then c else String.compare a.company b.company
-          | Fleet_state.Group_by_sandbox ->
-              let c =
-                Int.compare (sandbox_group_rank a.company)
-                  (sandbox_group_rank b.company)
-              in
-              if c <> 0 then c else String.compare a.company b.company
-          | Fleet_state.Group_by_runtime | Fleet_state.Group_by_company ->
-              let c = Int.compare (List.length b.keepers) (List.length a.keepers) in
-              if c <> 0 then c else String.compare a.company b.company)
+        (fun (place_a, (a : Keeper_companies.company_group))
+             (place_b, (b : Keeper_companies.company_group)) ->
+          let c =
+            match t.Fleet_state.group_axis with
+            | Fleet_state.Group_by_status | Fleet_state.Group_by_sandbox ->
+                Int.compare place_a place_b
+            | Fleet_state.Group_by_runtime | Fleet_state.Group_by_company ->
+                Int.compare (List.length b.keepers) (List.length a.keepers)
+          in
+          if c <> 0 then c else String.compare a.company b.company)
         groups
+      |> List.map snd
 
 let companies_nav_rows t =
   let groups = grouped_keepers t in

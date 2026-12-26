@@ -4,7 +4,7 @@ open Masc_tui_protocol
 module String_set = Set.Make (String)
 module String_map = Map.Make (String)
 
-type memory_diff_window =
+type memory_diff_window = Masc_tui_ui.Memory_flow.window_kind =
   | Window_24h
   | Window_7d
   | Window_30d

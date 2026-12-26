@@ -457,12 +457,6 @@ let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
 
 (* --- Single-SSOT Screen Geometry (matches Chrome + Knowledge + Keepers) --- *)
 
-let model_bp_of_layout = function
-  | Layout.Wide -> Model.Wide
-  | Layout.Standard -> Model.Standard
-  | Layout.Compact -> Model.Compact
-  | Layout.Micro -> Model.Micro
-
 let voice_state_of_drafts (drafts : Drafts.t) =
   match drafts.voice with
   | Drafts.Voice_off | Drafts.Voice_error _ ->
@@ -483,7 +477,7 @@ let chrome_body_rect (m : Model.t) =
     let top_h = (if rows >= 1 then 1 else 0) + (if rows >= 5 then 1 else 0) in
     let footer_h = if rows >= 2 then 1 else 0 in
     let sized_model =
-      { m with viewport = { cols; rows }; breakpoint = model_bp_of_layout bp }
+      { m with viewport = { cols; rows }; breakpoint = bp }
     in
     let comp_mode = Model.composer_mode sized_model in
     let comp_h_raw =

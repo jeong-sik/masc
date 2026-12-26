@@ -25,9 +25,7 @@ let shim_parity_display ?(lang = Say.Lang_en) = function
 let keeper_company_of ~(model : Model.t) keeper =
   match Fleet_state.find_keeper ~name:keeper model.fleet with
   | Some k when not (String.equal (String.trim k.company) "") -> k.company
-  | Some _ | None ->
-      Option.value ~default:"ungrouped"
-        (Wire_keepers_roster.classify_company_single ~group:None keeper)
+  | Some _ | None -> "ungrouped"
 
 (* One cleanup result in the inspector: what it did, and when. *)
 let cleanup_text ~lang ~now_unix = function

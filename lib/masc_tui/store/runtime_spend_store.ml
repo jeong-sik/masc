@@ -266,33 +266,15 @@ let velocity_series_24h t =
       | Some _ | None -> Velocity_empty
 
 let sync_keeper_companies (ks : Wire_keepers_roster.keeper_summary list) t =
-  let grouped = Keeper_companies.group_by_company ks in
-  let resolved = Hashtbl.create (max 16 (List.length ks)) in
-  List.iter
-    (fun (g : Keeper_companies.company_group) ->
-      List.iter
-        (fun (k : Wire_keepers_roster.keeper_summary) ->
-          Hashtbl.replace resolved k.name g.company)
-        g.keepers)
-    grouped;
   let keeper_companies =
     List.fold_left
-      (fun acc (k : Wire_keepers_roster.keeper_summary) ->
-        let from_group = Hashtbl.find_opt resolved k.name in
-        let raw_c = String.trim k.company in
-        let has_explicit_company =
-          (not (String.equal raw_c ""))
-          && (not (String.equal (String.lowercase_ascii raw_c) "ungrouped"))
-          && not (String.equal raw_c "Other")
-        in
-        let comp =
-          match from_group with
-          | Some g when not (String.equal g "Other") -> g
-          | Some _ | None ->
-              if has_explicit_company then raw_c else "Other"
-        in
-        Runtime_state.String_map.add k.name comp acc)
-      Runtime_state.String_map.empty ks
+      (fun acc (g : Keeper_companies.company_group) ->
+        List.fold_left
+          (fun acc (k : Wire_keepers_roster.keeper_summary) ->
+            Runtime_state.String_map.add k.name g.company acc)
+          acc g.keepers)
+      Runtime_state.String_map.empty
+      (Keeper_companies.group_by_company ks)
   in
   { t with Runtime_state.keeper_companies }
 
@@ -345,11 +327,8 @@ let compare_keeper_spend (a : keeper_spend_row) (b : keeper_spend_row) =
 
 let keeper_spend_rows t : keeper_spend_row list =
   let company_of name =
-    match Runtime_state.String_map.find_opt name t.Runtime_state.keeper_companies with
-    | Some c -> c
-    | None ->
-        Option.value ~default:"Other"
-          (Wire_keepers_roster.classify_company_single ~group:None name)
+    Option.value ~default:"Other"
+      (Runtime_state.String_map.find_opt name t.Runtime_state.keeper_companies)
   in
   let raw =
     match Observed.to_option t.Runtime_state.efficiency with

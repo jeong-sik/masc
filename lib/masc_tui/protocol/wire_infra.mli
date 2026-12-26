@@ -709,33 +709,40 @@ type repository_pull_row = {
   repo_slug : string;
   number : int;
   draft : bool;
-  checks : string;
-  review : string;
-  mergeable : string;
+  checks : Repository_pulls_graphql_t.pull_check_state;
+  review : Repository_pulls_graphql_t.pull_review_state;
+  mergeable : Repository_pulls_graphql_t.pull_mergeable;
   author : string option;
   keeper : string option;
   title : string option;
-  head_review : string;
+  head_review : Repository_pulls_graphql_t.pull_head_review;
 }
+
+type repository_pulls_state =
+  | Pulls_not_read
+  | Pulls_not_github
+  | Pulls_read of { pulls : repository_pull_row list; undecodable : int }
+  | Pulls_failed of string  (** The line the screen shows. *)
 
 type repository_pulls_entry = {
   repository_id : string;
   slug : string option;
-  state : string;
-  pulls : repository_pull_row list;
-  undecodable : int;
-  failure_summary : string option;
+  state : repository_pulls_state;
 }
 
 type repository_pulls_snapshot = {
-  reader_state : string;
-  reader_detail : string option;
+  reader_problem : string option;
+      (** The line the screen shows when the reader reads nothing. *)
   repositories_error : string option;
   entries : repository_pulls_entry list;
 }
 
 val decode_repository_pulls :
   Yojson.Safe.t -> (repository_pulls_snapshot, string) result
+
+val pull_states_text : repository_pull_row -> string
+(** The checks, the review and the merge state of a pull request, as in
+    ["passing/approved/mergeable"]. *)
 
 type repo_git_status = {
   available : bool;
@@ -761,43 +768,3 @@ type repository_observation = {
 
 val decode_repository_observation :
   Yojson.Safe.t -> (repository_observation, string) result
-
-type pr_entry_state =
-  | Pr_entry_read
-  | Pr_entry_failed
-  | Pr_entry_other of string
-
-val classify_pr_entry_state : string -> pr_entry_state
-
-type pr_checks_state =
-  | Checks_passing
-  | Checks_running
-  | Checks_failing
-  | Checks_other of string
-
-val classify_pr_checks_state : string -> pr_checks_state
-
-type pr_mergeable_state =
-  | Mergeable_conflicting
-  | Mergeable_other of string
-
-val classify_pr_mergeable_state : string -> pr_mergeable_state
-
-type pr_review_state =
-  | Review_approved
-  | Review_changes_requested
-  | Review_other of string
-
-val classify_pr_review_state : string -> pr_review_state
-
-type pr_head_review_state =
-  | Head_not_reviewed
-  | Head_review_other of string
-
-val classify_pr_head_review_state : string -> pr_head_review_state
-
-type pulls_reader_state =
-  | Reader_ready
-  | Reader_other of string
-
-val classify_pulls_reader_state : string -> pulls_reader_state

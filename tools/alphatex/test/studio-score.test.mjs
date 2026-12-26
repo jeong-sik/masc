@@ -231,6 +231,15 @@ test('a remote mixer edit preserves an unsaved tie and its outer release on anot
   assert.deepEqual(played(events), [[64, 0, 240]])
   const end = events.events.find(e => e.id === events.notes[0].off)
   assert.deepEqual([end.track, end.bytes], [1, [0x80, 64, 79]])
+  const joined = draftOf(result)
+  const cut = editBars(result, joined, measure(0, 480), { kind: 'delete' }).draft
+  const without = await save(run, result, cut)
+  const undo = stepsAfterSave({ past: [stepTo(joined)], future: [] }, without, joined, draftOf(without), cut).past[0]()
+  const restored = await save(run, without, undo)
+  const after = midiSourcePattern(restored.midi)
+  assert.deepEqual(played(after), played(events))
+  assert.equal(after.notes[0].off, end.id)
+  assert.deepEqual(after.events.find(e => e.id === end.id).bytes, end.bytes)
 })
 
 test('duplicate bars, change their meter, and set a tempo only over the selection', async t => {

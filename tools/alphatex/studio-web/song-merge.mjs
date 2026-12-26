@@ -370,11 +370,12 @@ const changedSteps = (steps, change) => steps.map(step => () => change(step()))
 function restoring({ kind, midi }, file, saved) {
   if (kind === 'audio') return state => settled(state, saved)
   const recognize = recognizing(file, saved), there = itemsOf(saved)
-  const restorable = midi && (kind === 'midi' || kind === 'dawproject') ? removedSourceNotes(midi) : new Map()
+  const removed = midi && (kind === 'midi' || kind === 'dawproject') ? removedSourceNotes(midi) : null
   const source = byId(file.tracks)
   const lost = new Map([...itemsOf(file).values()].map(({ id, notes }) => {
     const kept = byId(there.get(id)?.notes ?? [])
-    const missing = notes.filter(note => !kept.has(note.id) && !(source.has(id) && restorable.has(note.id)))
+    const canRestore = note => source.has(id) && removed?.attacks.has(note.id) && removed.releases.has(note.off)
+    const missing = notes.filter(note => !kept.has(note.id) && !canRestore(note))
     return [id, new Map(missing.map(note => [note.id, 'new:' + crypto.randomUUID()]))]
   }))
   // Most states share most of their tracks.

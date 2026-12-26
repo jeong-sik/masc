@@ -500,19 +500,20 @@ export function midiSourceInfo(source) {
 }
 export function editMidiSourceNote(source, edit = {}) { return editMidiSourceNotes(source, [edit], { pattern: edit.pattern }) }
 
-// A deletion of a file note leaves both original events addressable.
-// Reusing their slots keeps their order relative to simultaneous controls.
-// An insertion, or a note whose release now belongs to a tie, has no such pair.
+// File events retain their positions relative to simultaneous controls.
+// A tie can join the attack and release of two different original notes,
+// so recover the two event IDs of the deleted performance independently.
 export function removedSourceNotes(source, pattern) {
   const removed = new Set(source.changes.filter(edit => edit.removed).map(edit => edit.id))
-  const pairs = new Map()
-  if (removed.size < 2) return pairs
+  const attacks = new Map(), releases = new Map()
+  if (removed.size < 2) return { attacks, releases }
   const raw = midiSourcePattern({ ...source, changes: [], insertions: [], orders: undefined }, { pattern })
   const events = new Map(raw.events.map(e => [e.id, e]))
-  for (const note of raw.notes) if (removed.has(note.id) && removed.has(note.off)) {
-    pairs.set(note.id, { note, on: events.get(note.id), off: events.get(note.off) })
+  for (const note of raw.notes) {
+    if (removed.has(note.id)) attacks.set(note.id, { note, on: events.get(note.id) })
+    if (removed.has(note.off)) releases.set(note.off, events.get(note.off))
   }
-  return pairs
+  return { attacks, releases }
 }
 
 export function editMidiSourceNotes(source, edits, { pattern } = {}) {
@@ -544,10 +545,13 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
       targets.set(on, { off, port }); continue
     }
     if (kind === 'restore') removed ??= removedSourceNotes(source, pattern)
-    const pair = kind === 'restore' ? removed.get(id) : undefined
-    const note = kind === 'restore' ? pair?.note : notes.get(id)
+    const restored = kind === 'restore' ? removed.attacks.get(id) : undefined
+    const note = kind === 'restore' ? restored?.note : notes.get(id)
     if (!note || targets.has(id)) throw new Error('No unique paired MIDI note selected')
-    const on = pair?.on ?? events.get(note.id), off = pair?.off ?? events.get(note.off)
+    const on = restored?.on ?? events.get(note.id)
+    const off = restored ? removed.releases.get(edit.off) : events.get(note.off)
+    if (!off || off.port !== note.port || (off.bytes[0] & 15) !== note.channel)
+      throw new Error('The original MIDI release is not available on this route')
     if (kind === 'tie') {
       const second = notes.get(edit.nextId)
       if (!second || targets.has(second.id) || note.track !== second.track || note.port !== second.port
@@ -569,7 +573,7 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
       const end = integer(at + length, 'MIDI note end')
       place(on, { tick: at, bytes: [on.bytes[0], key, vel] })
       place(off, { tick: end, bytes: [off.bytes[0], key, off.bytes[2]] })
-      targets.set(id, { off: note.off, port: note.port })
+      targets.set(id, { off: off.id, port: note.port })
     } else throw new Error('Unknown MIDI note edit')
   }
   // Reject unrepresentable deltas and edits that would silently pair the changed

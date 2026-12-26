@@ -133,7 +133,7 @@ export function describePerformance(doc, source, sounds = {}) {
   }
   for (const note of performance.notes) {
     const track = addTrack(note.track, note.channel)
-    track.notes.push({ id: note.id, track: note.track, tick: note.start, duration: note.duration,
+    track.notes.push({ id: note.id, off: note.off, track: note.track, tick: note.start, duration: note.duration,
       port: note.port, channel: note.channel, pitch: note.pitch, velocity: note.velocity,
       ...(releases.has(note.off) && { release: releases.get(note.off) }) })
   }

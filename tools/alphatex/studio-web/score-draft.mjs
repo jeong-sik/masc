@@ -20,7 +20,7 @@ function editList(original, edited, source) {
         old.delete(n.id)
         if (fields.some((f) => n[f] !== prev[f])) result.push({ kind: 'change', id: n.id, ...noteValues(n) })
       } else if (deleted.has(n.id)) {
-        result.push({ kind: 'restore', id: n.id, ...noteValues(n) })
+        result.push({ kind: 'restore', id: n.id, off: n.off, ...noteValues(n) })
       } else
         result.push({
           kind: 'insert',

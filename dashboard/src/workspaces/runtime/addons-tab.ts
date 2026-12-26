@@ -41,7 +41,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { followReads, noticeNamesFor } from '../../core/observer-notice'
+import { followReads } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
@@ -64,7 +64,8 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
-import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse, decodeUntoldKeeper } from './addon-asks'
+import { AddonAskCard } from './addon-asks'
+import { addonAskKey, answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from './addon-asks-read'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -181,7 +182,6 @@ interface PackageCatalogPayload {
  */
 const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
-const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
 interface CreateDeclarationDraft {
   readonly edited: boolean
@@ -349,15 +349,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canManageWorkspaceContent(authSession.peek())
 
-  const loadAsks = (reason: 'mount' | 'sse' | 'manual') => resourceCache.fetch<LaneAddonAsksResponse>(
-    LANE_ADDON_ASKS_KEY,
-    (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
-      signal,
-      decode: decodeLaneAddonAsksResponse,
-    }),
-    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
-  )
-
   const loadAddons = (
     reason: 'mount' | 'sse' | 'manual' = 'mount',
     // How the Keeper subscriptions are read along; null leaves them as they were read.
@@ -369,7 +360,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
-      loadAsks(reason),
+      readLaneAddonAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -473,7 +464,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const stopFollowing = followReads(['lane_addon_asks'], (_due, cause) => {
       if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
       resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
-      void loadAsks('sse')
+      void readLaneAddonAsks('sse')
     })
 
     return () => {
@@ -998,7 +989,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return result.kind === 'refused' ? result.reason : null
   }
 
-  // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
   const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
     if (!hasAdminAddonAccess() || !selectionMatches || rackError || !isEpochCurrent(epoch)) return
     if (selectedModule?.installationId && selectedModule.installationId !== ask.declaration_id) return
@@ -1006,11 +996,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
     try {
-      const res = await apiMutate('POST', '/api/v1/lane-addons/ask-answer', {
-        declaration_id: ask.declaration_id,
-        ask_id: ask.ask_id,
-        answers,
-      }, { decode: decodeUntoldKeeper })
+      const res = await answerLaneAddonAsk(ask, answers)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
         setBanner(res.value && { kind: 'err', text: `응답은 기록했지만 Keeper ${res.value.keeper} 에게 전하지 못했습니다: ${res.value.detail}` })

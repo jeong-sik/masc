@@ -223,12 +223,21 @@ let a_large_mastered_item_leaves_room_for_fresh_records state =
   let retained = one "miss remains" (items (get "items" input)) in
   check_json "only the miss" (`String "skipped") (get "latest" retained);
   check_bool "reported the actual history seen by the author" true
-    ((session quiz next).history_scope = Some Q.Parts.History_scope.Open_debt_only)
+    ((session quiz next).history_scope = Some Q.Parts.History_scope.Open_debt_only);
+  let old = match (session quiz prior).posed with
+    | [ mastered; _ ] -> mastered.item_id
+    | _ -> Alcotest.fail "expected a mastered question and a miss" in
+  let forge payload = draft ~reask:[ old ] (material payload 0) "new context" in
+  quiz.host.author <- answering [ forge; first_quote ];
+  run quiz.host quiz.flow;
+  let posed = one "fresh question" (session quiz next).posed in
+  check_bool "cannot attach fresh material to an omitted item" true
+    (not (String.equal old posed.item_id))
 
-let a_disputed_miss_cannot_reuse_the_contested_key state =
+let dispute_as_incorrect state choice =
   let worker = W.start state and host = W.host_with_posts () in
   let ask = W.asked worker host in
-  W.answer_ask host ask (R.to_json (R.Chose [ "b" ]));
+  W.answer_ask host ask (R.to_json (R.Chose [ choice ]));
   W.run_host worker host;
   let disputed = W.act worker "dispute" [ "kind", `String "dispute"; "ask_id", get "request_id" ask;
     "question_id", `String "q1"; "note", `String "the expectation looks wrong" ] in
@@ -236,7 +245,17 @@ let a_disputed_miss_cannot_reuse_the_contested_key state =
   check_json "not while under appeal" (`String "empty") (get "review" (get "result" (review worker "before")));
   host.grade <- judging "incorrect";
   W.run_host worker host;
+  worker
+
+let a_disputed_miss_cannot_reuse_the_contested_key state =
+  let worker = dispute_as_incorrect state "b" in
   check_json "eligible after the reviewer confirms it" (`String "asked")
+    (get "review" (get "result" (review worker "after")))
+
+let an_overturned_choice_key_is_not_taught_again state =
+  let worker = dispute_as_incorrect state "a" in
+  check_json "the grade changed" (fraction 0 1) (measure "score" (W.observe worker));
+  check_json "the original choice key is no longer valid" (`String "empty")
     (get "review" (get "result" (review worker "after")))
 
 let corrupt_grant_identity_refuses_future_actions state =
@@ -262,6 +281,7 @@ let () =
       case "malformed modes or windows have no effect" invalid_modes_never_write;
       case "large prior attempts leave room for fresh material" a_large_mastered_item_leaves_room_for_fresh_records;
       case "a disputed miss waits for the verdict" a_disputed_miss_cannot_reuse_the_contested_key;
+      case "an overturned choice key stays out of review" an_overturned_choice_key_is_not_taught_again;
     ];
     "grants", [
       case "changed permissions reset cursors and author history" reusing_a_source_id_cannot_reuse_its_old_grant;

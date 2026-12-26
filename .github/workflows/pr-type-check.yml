@@ -481,21 +481,12 @@ jobs:
       # newest entry a main build saved; modules that changed since then are
       # compiled again.
       - name: Reuse Dune build artifacts from main
-        id: saved
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/masc-dune-cache
           key: ${{ steps.dune-cache.outputs.prefix }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
             ${{ steps.dune-cache.outputs.prefix }}-
-
-      # Before the toolchain steps: they install what the checked-out lock
-      # file names. A dispatched run checks the commit it was asked about.
-      - name: Check this pull request on the main those artifacts came from
-        if: github.event_name == 'pull_request'
-        env:
-          SAVED_KEY: ${{ steps.saved.outputs.cache-matched-key }}
-        run: python3 -I scripts/ci/pr_on_saved_main.py --saved-key "$SAVED_KEY"
 
       - uses: ./.github/actions/setup-ocaml-toolchain
       - uses: ./.github/actions/pin-ocaml-deps
@@ -505,7 +496,14 @@ jobs:
           install-flags: --with-test
 
       - name: Type-check the tree (dune build @check)
-        run: opam exec -- dune build --root . @check
+        run: |
+          checked_commit=$(git rev-parse HEAD)
+          if [ "$checked_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Expected to type-check $GITHUB_SHA, but checked out $checked_commit"
+            exit 1
+          fi
+          echo "Type-checking $checked_commit"
+          opam exec -- dune build --root . @check
 
       # The radio add-on asks masc-radio-recording which recording is the same
       # song, and nothing else judges it. masc-addon-worker reads the station's

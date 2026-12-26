@@ -83,12 +83,10 @@ let test_config_schema_server_to_tui_roundtrip () =
           code_reviewer = \"review\"\n\
           [runtime.orders.primary]\n\
           max-context = 64000\n\
-          [fusion]\n\
+          [workspace_only]\n\
           enabled = true\n\
-          [fusion.presets.trio]\n\
-          judge = \"primary\"\n\
-          [workspace_only.presets.main]\n\
-          seats = [\"local.sample\"]\n\
+          [workspace_only.views.main]\n\
+          columns = [\"title\"]\n\
           [graphql_hive]\n\
           target = \"org/proj/prod\"\n\
           [providers.openrouter]\n\
@@ -148,7 +146,7 @@ let test_config_schema_server_to_tui_roundtrip () =
            (fun key ->
               Alcotest.(check bool) (key ^ " has no global editor") true
                 (Option.is_none (offered_value key)))
-           [ "fusion.enabled"; "fusion.presets.trio.judge"; "workspace_only.presets.main.seats" ];
+           [ "workspace_only.enabled"; "workspace_only.views.main.columns" ];
          let decoded =
            match Wc.decode_config_schema raw_runtime_json with
            | Ok s -> s

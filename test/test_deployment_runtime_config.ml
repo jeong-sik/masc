@@ -129,19 +129,14 @@ let test_unknown_keeper_setting_refused exe () = with_workspace (fun root ->
   let output = refuses "an unknown Keeper setting is refused" (run_helper exe root []) in
   reports output "turn.temperatur:")
 
-(* An unowned table blocks deployment. An obsolete key that still has a
-   warning does not. Check that distinction with a shipped file. *)
+(* Only the unrecognized table should prevent deployment. The same file
+   without that table still reports each retired setting. *)
 let test_unowned_table_blocks_deployment exe () = with_workspace (fun root ->
-  let shipped = read (Sys.getenv "MASC_TEST_RUNTIME_SEED_0_89") in
-  write_runtime_config root shipped;
-  ignore (refuses "the file has a table with no reader" (run_helper exe root []));
-  let current =
-    match Toml_line_editor.remove_table shipped ~path:"fusion" with
-    | Table_removed text -> text
-    | Table_absent -> fail "the fixture needs an unowned table"
-    | Table_removal_refused why -> fail (Toml_line_editor.refusal_message why)
-  in
-  write_runtime_config root current;
+  let sample = read (Sys.getenv "MASC_TEST_RUNTIME_WITH_RETIRED_KEYS") in
+  write_runtime_config root (sample ^ "\n[workspace_only.views.main]\nenabled = true\n");
+  let output = refuses "a table with no reader is refused" (run_helper exe root []) in
+  reports output "workspace_only";
+  write_runtime_config root sample;
   let output = passes "the remaining keys only warn" (run_helper exe root []) in
   List.iter
     (fun key -> reports output (key ^ ": no longer used; the line can be deleted"))

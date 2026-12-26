@@ -192,6 +192,7 @@ in a larger settings file.
 | Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 1 field |
 
 In the terminal the model, its effort and its context are one line: `sol high 200k`.
+`/` goes to an order, a model, an account or an internal job by its name.
 
 MASC follows the exact order you declare rather than picking models by price or
 benchmarks. New workspaces cap context at 400,000 tokens by default, adjustable

@@ -592,7 +592,7 @@ let test_strict_directory () =
       | exception Sys_error _ -> Error ())
   in
   let answer label expected path =
-    check (result (list string) unit) label expected (list path)
+    check (result (Alcotest.list string) unit) label expected (list path)
   in
   answer "a missing directory answers with the decode's error" (Error ()) names;
   Unix.mkdir names 0o755;

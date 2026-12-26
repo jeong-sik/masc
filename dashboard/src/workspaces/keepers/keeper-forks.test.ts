@@ -83,7 +83,7 @@ describe('Keeper Fork evidence', () => {
     expect(slackRow.textContent).toContain('방에 답함')
     const details = () => view.getByRole('complementary').textContent
     expect(details()).toContain('방에 답함')
-    expect(details()).not.toContain('부모 큐')
+    expect(details()).not.toContain('부모 대기열')
     expect(details()).not.toContain('턴 입력')
     const discordRow = view.getByRole('button', { name: /Discord/ })
     expect(discordRow.textContent).toContain('답 전달 미확인')
@@ -95,10 +95,10 @@ describe('Keeper Fork evidence', () => {
     expect(returnedRow.textContent).toContain('Keeper 턴으로 넘김')
     expect(returnedRow.textContent).not.toContain('실패')
     fireEvent.click(returnedRow)
-    expect(details()).toContain('Keeper 큐')
+    expect(details()).toContain('Keeper 대기열')
     expect(details()).toContain('다음 턴에 넘겼습니다')
     fireEvent.click(view.getByRole('button', { name: /outline/ }))
-    expect(details()).toContain('부모 큐')
+    expect(details()).toContain('부모 대기열')
     expect(details()).toContain('턴 입력')
   })
 

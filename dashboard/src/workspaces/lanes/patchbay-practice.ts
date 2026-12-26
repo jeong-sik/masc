@@ -19,7 +19,7 @@ export function PatchbayPracticeBar(props: {
   readonly lessonCard: { readonly shortLabel: string; readonly summary: string } | null
 }) {
   return html`
-    <nav className="pb-header pb-practice" aria-label="패치베이 실습">
+    <nav className="pb-header pb-practice" aria-label="Patchbay 실습">
       <div className="pb-header-line pb-practice-row">
         <strong>실습 · 저장 안 됨</strong>
         <div className="pb-header-line">

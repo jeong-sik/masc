@@ -182,7 +182,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
       className="kp-queue-strip"
       data-testid="chat-queue-strip"
       data-expanded=${isExpanded ? 'true' : 'false'}
-      aria-label="대기 중인 큐 작업"
+      aria-label="대기 중인 작업"
     >
       <div className="kp-queue-header">
         ${queuedOps.length > 0
@@ -201,7 +201,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
               >
                 <span className="kp-queue-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
                 <span className="kp-pill" data-tone="info">
-                  채팅 큐 ${queuedOps.length}건
+                  대화 대기열 ${queuedOps.length}건
                 </span>
                 ${!isExpanded && firstPreview && html`
                   <span className="kp-queue-summary-preview" title=${firstPreview}>
@@ -216,7 +216,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
             `
           : html`
               <div className="kp-queue-heading-static">
-                <span className="kp-pill" data-tone="info">채팅 큐</span>
+                <span className="kp-pill" data-tone="info">대화 대기열</span>
               </div>
             `}
 
@@ -224,7 +224,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
           ${oldestAge && html`
             <span
               className="kp-pill"
-              title="채팅 대기열에서 가장 오래 기다린 항목의 경과 시간"
+              title="대화 대기열에서 가장 오래 기다린 항목의 경과 시간"
             >
               최장 ${oldestAge}
             </span>
@@ -263,7 +263,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
           className="kp-queue-rows ap-scroll-shadow"
           data-testid="chat-queue-rows"
           role="list"
-          aria-label="채팅 대기열 목록"
+          aria-label="대화 대기열 목록"
         >
           ${queuedOps.map((op, idx) => {
             const singleLine = compactSingleLineMessage(op.message) || op.operationId

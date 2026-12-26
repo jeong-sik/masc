@@ -137,7 +137,7 @@ function DelegateFacts({ info }: { readonly info: DelegateCardInfo }) {
         <span className="kp-pill">op: ${info.operationId}</span>
       `}
       ${info.artifactCount > 0 && html`
-        <span className="kp-pill">아티팩트 ${info.artifactCount}개</span>
+        <span className="kp-pill">산출물 ${info.artifactCount}개</span>
       `}
       ${info.targetTurnAgeSec !== null && html`
         <span className="kp-pill" data-tone="warn">상대 턴 경과 ${formatElapsedCompact(info.targetTurnAgeSec)}</span>

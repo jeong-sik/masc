@@ -408,7 +408,7 @@ describe('Keeper identity connections', () => {
     expect(asked()).toBe(2)
 
     answerWith(github('OFF'))
-    const again = [...(notice()?.querySelectorAll('button') ?? [])].find((button) => button.getAttribute('data-label') === '다시 읽기')
+    const again = [...(notice()?.querySelectorAll('button') ?? [])].find((button) => button.getAttribute('data-label') === '다시 불러오기')
     if (!again) throw new Error('the notice offers no manual read')
     fireEvent.click(again)
     await waitFor(() => expect(marks()).toEqual(['github:off']))

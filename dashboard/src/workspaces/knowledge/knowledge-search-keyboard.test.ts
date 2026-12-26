@@ -234,7 +234,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
     expect(vlist.scrollTop).toBe(0)
 
     // 2-step IME-safe Escape on 게시판 검색
-    const search = container.querySelector<HTMLInputElement>('input[aria-label="게시판 검색"]')!
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Board 검색"]')!
     search.focus()
     fireEvent.input(search, { target: { value: 'Board Post 5' } })
     expect(search.value).toBe('Board Post 5')
@@ -275,7 +275,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
       expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
     })
     const vlist = container.querySelector<HTMLElement>('.vlist')!
-    const search = container.querySelector<HTMLInputElement>('input[aria-label="아티팩트 검색"]')!
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="산출물 검색"]')!
 
     // Focus coming from outside `.vlist` must not overwrite kbdCursorIndex.
     act(() => {

@@ -380,7 +380,7 @@ function unboundColumns(onOpen: (keeper: string) => void, onOpenRuntime: () => v
       header: '설정',
       cell: (row) => row.binding.kind === 'known' && row.binding.code === 'catalog_unavailable'
         ? html`<button type="button" className="btn-ghost v2-sandbox-row-btn" onClick=${onOpenRuntime}>runtime.toml →</button>`
-        : html`<${ConfigButton} keeper=${row.keeper} label="키퍼 설정 →" onOpen=${onOpen} />`,
+        : html`<${ConfigButton} keeper=${row.keeper} label="Keeper 설정 →" onOpen=${onOpen} />`,
     },
   ]
 }

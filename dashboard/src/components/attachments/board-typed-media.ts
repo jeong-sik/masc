@@ -159,7 +159,7 @@ function BoardTypedYoutubeCard({
       </div>
       <div className="att-card-meta">
         ${target
-          ? '워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.'
+          ? '작업 공간 구성원 권한이 있어야 여기서 재생할 수 있습니다.'
           : 'YouTube 영상 주소로 읽히지 않아 여기서 재생할 수 없습니다.'}
       </div>
     </div>
@@ -301,7 +301,7 @@ function BoardTypedMediaCard({
           `}
         </div>
       </div>
-      ${!playable && html`<div className="att-card-meta">워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.</div>`}
+      ${!playable && html`<div className="att-card-meta">작업 공간 구성원 권한이 있어야 여기서 재생할 수 있습니다.</div>`}
       ${error && html`<div className="ap-error" role="alert">${error}</div>`}
       ${kind === 'audio' && mediaSrc && html`
         <audio

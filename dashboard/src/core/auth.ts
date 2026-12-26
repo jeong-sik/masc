@@ -541,7 +541,7 @@ export async function localOperatorLogin(
 ): Promise<LocalOperatorLoginResult> {
   const key = rawKey.trim()
   if (!key) {
-    return { ok: false, error: '로컬 오퍼레이터 키를 입력해 주세요.' }
+    return { ok: false, error: '로컬 운영자 키를 입력해 주세요.' }
   }
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS
@@ -576,7 +576,7 @@ export async function localOperatorLogin(
       } catch { /* non-JSON error body */ }
       return {
         ok: false,
-        error: detail ?? `로컬 오퍼레이터 로그인 실패 (HTTP ${res.status})`,
+        error: detail ?? `로컬 운영자 로그인 실패 (HTTP ${res.status})`,
       }
     }
     const session = await bootstrapAuthSessionInternal({ fetchImpl, timeoutMs }, true)

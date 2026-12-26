@@ -307,7 +307,7 @@ describe('published artifact native wire contract', () => {
     await expect(fetchPublishedArtifact(artifact.id, undefined, undefined, { basePath: '/a', mascRoot: '/b' }))
       .rejects.toMatchObject({ status: 409, errorCode: 'workspace_precondition_failed', detail: 'wrong workspace' })
     await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toMatchObject({ status: 500, errorCode: 'artifact_unavailable', detail: 'disk error' })
-    await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toThrow(/알 수 없는 아티팩트 문서 응답 형식/)
+    await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toThrow(/알 수 없는 산출물 문서 응답 형식/)
 
     const callsBeforeInvalidRev = fetchMock.mock.calls.length
     await expect(fetchPublishedArtifact(artifact.id, '0')).rejects.toMatchObject({ status: 400, errorCode: 'invalid_revision' })

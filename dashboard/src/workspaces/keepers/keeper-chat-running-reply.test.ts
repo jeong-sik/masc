@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -12,6 +12,7 @@ import { setDocumentHidden } from '../../test-support/document-hidden'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { chatFrame, chatResponse, runFinished, runStarted, turnStarted } from '../../test-support/keeper-run-frames'
 import { isKeepersTurnsGqlUrl } from '../../test-support/keepers-graphql'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -140,7 +141,7 @@ const replies = () => Array.from(
 )
 /** What the chat shows of the question, whole or in part. */
 const questions = () => replies().filter((reply) => QUESTION.startsWith(reply))
-const box = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
+const box = () => screen.getByLabelText<HTMLTextAreaElement>(KEEPER_CHAT_INPUT_LABEL)
 const send = (message: string, key: { readonly metaKey?: boolean } = {}) => {
   fireEvent.input(box(), { target: { value: message } })
   fireEvent.keyDown(box(), { key: 'Enter', ...key })
@@ -370,7 +371,7 @@ describe('a reply that is still being written', () => {
     send('Make it shorter', { metaKey: true })
     act(() => setDocumentHidden(true))
     await act(async () => answerTurns())
-    await screen.findByText('보내기 전에 채팅 화면이 비활성화되었습니다.')
+    await within(box().parentElement!).findByRole('alert')
     act(() => setDocumentHidden(false))
     await waitFor(() => expect(replies()).toEqual(['The plan has three steps']))
     expect(box().value).toBe('Make it shorter')

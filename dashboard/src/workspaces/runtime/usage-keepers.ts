@@ -78,7 +78,7 @@ function keeperCostsOf(
   data: UsageKeepersCostsQuery$data['keeperCosts'] | null | undefined,
 ): Result<KeeperCostsPayload, ApiError> {
   if (!data || !Array.isArray(data.keepers)) {
-    return err(decodeFailed('Query.keeperCosts: "keepers" 는 배열이어야 합니다.', 'invalid_keeper_costs'))
+    return err(decodeFailed('Query.keeperCosts: "keepers"는 배열이어야 합니다.', 'invalid_keeper_costs'))
   }
   return ok({
     keepers: data.keepers.map((k) => ({
@@ -118,7 +118,7 @@ const RECORDS_UNREAD: ApiError = {
   kind: 'server',
   status: 200,
   code: 'keeper_cost_records_unread',
-  message: '이 Keeper 의 턴 기록을 읽지 못했습니다. 이유는 서버 로그에 있습니다.',
+  message: '이 Keeper의 턴 기록을 읽지 못했습니다. 이유는 서버 로그에 있습니다.',
   retryable: true,
 }
 

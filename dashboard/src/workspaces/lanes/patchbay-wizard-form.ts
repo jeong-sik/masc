@@ -384,7 +384,7 @@ function TargetSection(props: Section & {
         >그룹 · ${groupLabel(group)}<//>
       `)}
       ${wanted !== '' && shownKeepers.length + shownGroups.length === 0 && html`
-        <span className="pb-wiz-hint">"${search}" 에 맞는 Keeper나 그룹이 없습니다.</span>
+        <span className="pb-wiz-hint">"${search}"에 맞는 Keeper나 그룹이 없습니다.</span>
       `}
     </div>
 

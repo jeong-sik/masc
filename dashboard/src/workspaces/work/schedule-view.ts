@@ -62,8 +62,8 @@ function RunTimeline({ run }: { readonly run: ScheduleRun }) {
     [dispatchLabel, run.dispatchFinishedAt, dispatchTone],
     ['Keeper 턴 시작', r?.turnStartedAt ?? null, 'info'],
     [turnOutcome(outcome), r?.turnFinishedAt ?? null, outcomeTone],
-    ['큐 처리 확인', r?.ackAt ?? null, 'info'],
-    ['큐 취소', r?.cancelledAt ?? null, 'idle'],
+    ['대기열 처리 확인', r?.ackAt ?? null, 'info'],
+    ['대기열 취소', r?.cancelledAt ?? null, 'idle'],
   ]
   const observed = events
     .filter((event): event is readonly [string, string, ScheduleLabel[1]] => event[1] !== null)

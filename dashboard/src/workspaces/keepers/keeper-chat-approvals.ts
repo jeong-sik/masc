@@ -71,7 +71,7 @@ export function parseApprovalCommand(text: string): ApprovalCommand | null {
   if (match[1] === '거절') return { kind: 'deny', reason: rest }
   return rest === null
     ? { kind: 'approve' }
-    : { kind: 'malformed', message: '/승인 뒤에는 글을 붙일 수 없습니다. /승인 만 입력하세요.' }
+    : { kind: 'malformed', message: '/승인 뒤에는 글을 붙일 수 없습니다. 「/승인」만 입력하세요.' }
 }
 
 // ── Rows ─────────────────────────────────────────────────────────────────
@@ -396,7 +396,7 @@ export function KeeperChatApprovals(props: {
       return true
     }
     if (typed.reason !== null) {
-      pushShellToast('이 요청의 거절은 이유를 받지 않습니다. /거절 만 입력하세요.', 'warning')
+      pushShellToast('이 요청의 거절은 이유를 받지 않습니다. 「/거절」만 입력하세요.', 'warning')
       return false
     }
     return decide(row, { kind: 'deny', reason: '' })
@@ -510,7 +510,7 @@ export function KeeperChatApprovals(props: {
                 ? html`
                     <div className="ap-error" role="alert">
                       ${request ? '판정 결과를' : '요청 내용을'} 읽지 못했습니다: ${readFailure.message}
-                      <button type="button" className="btn-ghost ap-fast-btn" onClick=${loadGateRequests}>다시 읽기</button>
+                      <button type="button" className="btn-ghost ap-fast-btn" onClick=${loadGateRequests}>다시 불러오기</button>
                     </div>
                   `
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}

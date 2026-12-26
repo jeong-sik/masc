@@ -313,7 +313,7 @@ export function PulseTaskLoopCard(props: {
   const body = () => {
     switch (opening.kind) {
       case 'not_permitted':
-        return html`<div className="pulse-empty">워크스페이스 구성원만 조회할 수 있습니다.</div>`
+        return html`<div className="pulse-empty">작업 공간 구성원만 조회할 수 있습니다.</div>`
       case 'reading':
         return html`<${PulseTaskLoopLoadingFallback} />`
       case 'unreadable':

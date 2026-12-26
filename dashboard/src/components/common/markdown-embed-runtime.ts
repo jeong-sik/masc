@@ -44,7 +44,7 @@ import { asNonEmptyString } from '../../lib/json-coerce'
 import { decodeFailed } from '../../core/transport'
 
 const MEDIA_OBSERVER_ROOT_MARGIN = '200px'
-const DEFAULT_MEDIA_ALT = '워크스페이스 이미지'
+const DEFAULT_MEDIA_ALT = '작업 공간 이미지'
 const MARKDOWN_THUMBNAIL_MAX_PX = 640
 const EMBED_INDEX_TTL_MS = 15_000
 const ARTIFACT_EMBED_META_KEY = 'embed-meta:artifacts'
@@ -212,7 +212,7 @@ function applyEmbedMetadata(anchor: HTMLAnchorElement, kind: 'wiki' | 'artifact'
     if (!head.querySelector('.masc-embed-missing')) {
       const pill = doc.createElement('span')
       pill.className = 'masc-embed-missing'
-      pill.textContent = kind === 'wiki' ? '문서 없음' : '아티팩트 없음'
+      pill.textContent = kind === 'wiki' ? '문서 없음' : '산출물 없음'
       head.append(pill)
     }
     return

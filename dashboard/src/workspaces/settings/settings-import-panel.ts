@@ -268,7 +268,7 @@ export function SettingsImportPanel() {
       const res = await applySecrets(file.secrets, passphrase, names, signal)
       if (signal.aborted) return
       if (!res.ok) {
-        finish(`비밀값의 저장 결과를 받지 못했습니다: ${res.error.message} 일부는 저장됐을 수 있습니다. 설정은 저장하지 않았습니다. 다시 견주어 보세요.`)
+        finish(`시크릿의 저장 결과를 받지 못했습니다: ${res.error.message} 일부는 저장됐을 수 있습니다. 설정은 저장하지 않았습니다. 다시 비교해 보세요.`)
         return
       }
       res.value.forEach((row) => outcomes.set(secretKey(row.name), row.outcome))
@@ -278,7 +278,7 @@ export function SettingsImportPanel() {
       const res = await applySettings(file.settings, rows, signal)
       if (signal.aborted) return
       if (!res.ok) {
-        finish(`설정의 저장 결과를 받지 못했습니다: ${res.error.message} 일부는 저장됐을 수 있으니 다시 견주어 보세요.`)
+        finish(`설정의 저장 결과를 받지 못했습니다: ${res.error.message} 일부는 저장됐을 수 있으니 다시 비교해 보세요.`)
         return
       }
       res.value.forEach((row) => outcomes.set(settingKey(row), row.outcome))
@@ -320,10 +320,10 @@ export function SettingsImportPanel() {
         </label>
         <button type="button" className="btn-primary" data-testid="settings-import-open"
           onClick=${() => void compare(picked.file)}>
-          ${passphrase === '' ? '비밀값 없이 열기' : '열기'}
+          ${passphrase === '' ? '시크릿 없이 열기' : '열기'}
         </button>
       `}
-      ${stage.kind === 'comparing' && html`<div className="dtable-absent">견주는 중…</div>`}
+      ${stage.kind === 'comparing' && html`<div className="dtable-absent">비교 중…</div>`}
       ${stage.kind === 'failed' && html`<div role="alert" className="ap-error">파일을 열지 못했습니다: ${stage.message}</div>`}
       ${'compared' in stage && html`
         <div className="set-import-plan" data-testid="settings-import-plan">
@@ -338,7 +338,7 @@ export function SettingsImportPanel() {
         <p data-testid="settings-import-saved">
           ${saved.toLocaleString()}개를 저장했습니다.
           ${notSaved > 0 && ` ${notSaved.toLocaleString()}개는 저장하지 못했거나 저장됐는지 확인하지 못했습니다. 이유는 각 줄에 있습니다.`}
-          ${newKeepers && ' 새로 가져온 Keeper 는 켜야 움직입니다.'}
+          ${newKeepers && ' 새로 가져온 Keeper는 켜야 움직입니다.'}
           ${afterRestart.length > 0 && ` 서버를 다시 켜면 쓰이는 것: ${afterRestart.map((row) => row.name).join(', ')}`}
         </p>
       `}
@@ -353,7 +353,7 @@ export function SettingsImportPanel() {
           ${stage.kind === 'saved'
             ? html`
                 <button type="button" className="btn-primary" data-testid="settings-import-again"
-                  onClick=${() => void compare(picked.file, new Set(savable(stage.compared).filter((key) => !chosen.has(key))))}>다시 견주기</button>
+                  onClick=${() => void compare(picked.file, new Set(savable(stage.compared).filter((key) => !chosen.has(key))))}>다시 비교</button>
               `
             : html`
                 <button type="button" className="btn-primary" data-testid="settings-import-apply"

@@ -20,7 +20,7 @@ const sourceLabels: Readonly<Record<string, string>> = {
   operator_console: '운영자 화면',
   bot_app: '봇',
   web_domain: '웹',
-  addon_output: '애드온',
+  addon_output: 'Add-on',
   workspace: '작업 공간 파일',
   unknown: '글쓴이 미확인',
 }

@@ -25,7 +25,7 @@ function fetchTranscript(keeper: string, turnRef: string, signal: AbortSignal) {
   return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/turn-transcript?turn_ref=${encodeURIComponent(turnRef)}`, {
     signal, decode: raw => {
       const transcript = decodeTurnTranscript(raw, keeper, turnRef)
-      if (!transcript) throw new Error('선택한 키퍼와 턴의 발화 원문을 확인할 수 없습니다.')
+      if (!transcript) throw new Error('선택한 Keeper와 턴의 발화 원문을 확인할 수 없습니다.')
       return transcript
     },
   })

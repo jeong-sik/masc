@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { chatFrame, runStarted } from '../../test-support/keeper-run-frames'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -144,7 +145,7 @@ const said = (...words: readonly string[]) => journalPage([STARTED, ...words.map
 
 const open = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
 const send = (text: string) => {
-  const box = screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
+  const box = screen.getByLabelText<HTMLTextAreaElement>(KEEPER_CHAT_INPUT_LABEL)
   fireEvent.input(box, { target: { value: text } })
   fireEvent.keyDown(box, { key: 'Enter' })
 }

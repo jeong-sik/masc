@@ -12,7 +12,7 @@ const labels: Record<ToolBoundary, string> = {
   INTERNAL_CORE: '내부 코어',
   PUBLIC_MCP: '외부·공용 MCP',
   SPAWNED_AGENT_MCP: '파생 에이전트 MCP',
-  LANE_ADDON_EXPORT: '애드온 모듈',
+  LANE_ADDON_EXPORT: 'Add-on 모듈',
 }
 
 export const TOOL_BOUNDARIES = Object.keys(labels) as readonly ToolBoundary[]

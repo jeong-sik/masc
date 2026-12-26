@@ -130,7 +130,7 @@ export const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
       id: 'wire-builders',
       title: '구현 그룹에 연결',
       instruction: '하단「구현 그룹」카드의 구성원 1명 받음(↓) 잭에 놓아 첫 신호선을 꽂으세요. 내보냄 잭을 집어 두었으면 이 받음 잭을 눌러도 됩니다.',
-      rationale: 'dispatch_one 은 구성원 1명에게만 전해 중복 작업을 막습니다. 쉬는 구성원이 먼저 받습니다.',
+      rationale: 'dispatch_one은 구성원 1명에게만 전해 중복 작업을 막습니다. 쉬는 구성원이 먼저 받습니다.',
     },
     {
       id: 'wire-reviewers-excl',
@@ -276,7 +276,7 @@ export function walkthroughKeepBlockedCopy(groupIds: readonly string[], isAdmin:
   const next = isAdmin
     ? '「연습 종료」로 이전 작업 상태로 돌아간 뒤 「새 그룹」으로 그룹을 만들고 다시 연습하면 남길 수 있습니다.'
     : '그룹은 관리자가 만들 수 있습니다. 「연습 종료」를 누르면 이전 작업 상태로 돌아갑니다.'
-  return `이 작업공간에 없는 그룹이 있어 연습 패치를 남길 수 없습니다: ${groupIds.join(', ')}. 남겨서 저장하면 그 그룹에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
+  return `이 작업 공간에 없는 그룹이 있어 연습 패치를 남길 수 없습니다: ${groupIds.join(', ')}. 남겨서 저장하면 그 그룹에 닿지 않고 케이블도 그려지지 않습니다. ${next}`
 }
 
 export function mergeWalkthroughTools(

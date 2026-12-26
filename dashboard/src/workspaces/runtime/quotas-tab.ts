@@ -115,7 +115,7 @@ function mapQuotasKeeperGatewaySpend(
   data: QuotasTabKeeperGatewaySpendQuery$data['keeperGatewaySpend'] | null | undefined,
 ): Result<KeeperGatewaySpendPayload, ApiError> {
   if (!data || !Array.isArray(data.rows)) {
-    return err(decodeFailed('Query.keeperGatewaySpend: "rows" 는 배열이어야 합니다.', 'invalid_keeper_gateway_spend'))
+    return err(decodeFailed('Query.keeperGatewaySpend: "rows"는 배열이어야 합니다.', 'invalid_keeper_gateway_spend'))
   }
   return ok({
     first_day: data.firstDay,
@@ -422,7 +422,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
       </header>
 
       ${resolvedObs.kind === 'failed' && html`
-        <div className="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
+        <div className="ap-error" role="alert">한도 요약 조회 실패: ${resolvedObs.error.message}</div>
       `}
 
       ${screen === 'quotas' && html`

@@ -572,7 +572,7 @@ describe('PatchbayStageView', () => {
     expect(targetCalls[0]!.subject).toEqual({ kind: 'cable_from_card', address: 'keeper:a' })
     expect(targetCalls[0]!.targets).toEqual(DIAMOND_CARDS.map((address) => ({ kind: 'in_card', address })))
     // Until the answer comes the cable is held and nothing can be dropped on.
-    expect(q('pb-stage-held')?.textContent).toContain('a 에서 꺼낸 케이블: 놓을 수 있는 자리를 읽는 중')
+    expect(q('pb-stage-held')?.textContent).toContain('a에서 꺼낸 케이블: 놓을 수 있는 자리를 읽는 중')
     expect(q('pb-stage-card-keeper:a')?.getAttribute('data-held')).toBe('true')
     expect(container.querySelector('button[data-testid^="pb-stage-drop-"]')).toBeNull()
     expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
@@ -588,7 +588,7 @@ describe('PatchbayStageView', () => {
         ],
       }),
     )
-    expect(q('pb-stage-held')?.textContent).toContain('이을 카드를 고르세요: a 에서 꺼낸 케이블')
+    expect(q('pb-stage-held')?.textContent).toContain('이을 카드를 고르세요: a에서 꺼낸 케이블')
     expect(DIAMOND_CARDS.map((address) => q(`pb-stage-card-${address}`)?.getAttribute('data-takes'))).toEqual([
       'false', 'true', 'true', 'false',
     ])
@@ -670,7 +670,7 @@ describe('PatchbayStageView', () => {
       }),
     )
     const form = q('pb-dock-questions')!
-    expect(form.getAttribute('aria-label')).toBe('na 에서 꺼낸 케이블 → b')
+    expect(form.getAttribute('aria-label')).toBe('na에서 꺼낸 케이블 → b')
     // Only the two cards of the drop stay marked.
     expect(DIAMOND_CARDS.map((address) => q(`pb-stage-card-${address}`)?.getAttribute('data-held'))).toEqual([
       'false', 'false', 'false', 'true',
@@ -1291,7 +1291,7 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-member-builders:b-2')?.getAttribute('aria-expanded')).toBe('true')
     expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('false')
     expect(card.textContent).toContain('결제 버튼을 고치는 중')
-    expect(card.textContent).not.toContain('패치베이 표시')
+    expect(card.textContent).not.toContain('Patchbay 표시')
     // The cables are the ones that end at the member's group.
     expect(card.textContent).toContain('작업 제출 → group:builders')
 

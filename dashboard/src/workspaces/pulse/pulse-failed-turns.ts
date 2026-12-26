@@ -81,11 +81,11 @@ const CAUSE_LABEL: Readonly<Record<KnownCause, string>> = {
   RATE_LIMITED: '요청 제한',
   ACCOUNT_BUSY: '계정 사용 중',
   RUNTIME_EXHAUSTED: '부를 모델 없음',
-  PROVIDER_UNAVAILABLE: '공급자 장애',
+  PROVIDER_UNAVAILABLE: '제공자 장애',
   CONTEXT_OVERFLOW: '컨텍스트 초과',
   INVALID_REQUEST: '잘못된 요청',
   RESPONSE_UNREADABLE: '응답 해석 실패',
-  PROVIDER_REPORTED: '공급자 오류 응답',
+  PROVIDER_REPORTED: '제공자 오류 응답',
   NETWORK: '네트워크',
   TIMED_OUT: '시간 초과',
   LOCAL_ADMISSION_TIMEOUT: '대기열 시간 초과',
@@ -222,7 +222,7 @@ export function failedTurnsNotes(reading: FailedTurnsReading, now: Date): readon
   const partial = reading.knownSince.filter((k) => k.knownSince > reading.windowStart)
   const unlisted = reading.pulseFailedTurns - reading.turns.length - reading.failedRowsWithoutCause
   if (unlisted > 0) notes.push(partial.length === 0 ? `기록 없는 실패 ${unlisted}` : `목록에 없는 실패 ${unlisted}`)
-  if (unlisted < 0) notes.push(`Pulse 에 안 잡힌 실패 줄 ${-unlisted}`)
+  if (unlisted < 0) notes.push(`Pulse에 안 잡힌 실패 줄 ${-unlisted}`)
   if (reading.failedRowsWithoutCause > 0) notes.push(`원인 없이 기록된 실패 ${reading.failedRowsWithoutCause}`)
   if (reading.unreadableRows > 0) notes.push(`읽지 못한 줄 ${reading.unreadableRows}`)
   for (const k of partial) notes.push(`${k.keeper} 기록은 ${failedTurnClock(k.knownSince, now)}부터`)
@@ -454,7 +454,7 @@ export function PulseFailedTurnsPanel(props: { readonly keepers: readonly string
   const body = () => {
     switch (opening.kind) {
       case 'not_permitted':
-        return html`<div className="pulse-empty">워크스페이스 구성원만 조회할 수 있습니다.</div>`
+        return html`<div className="pulse-empty">작업 공간 구성원만 조회할 수 있습니다.</div>`
       case 'reading':
         return LOADING
       case 'unreadable':

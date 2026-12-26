@@ -343,7 +343,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
           data-testid="preset-filter-input"
           data-shortcut-search="true"
           aria-label="프리셋 필터"
-          placeholder="프리셋 이름, 설명, 키, Keeper 로 필터 (/)"
+          placeholder="프리셋 이름, 설명, 키, Keeper로 필터 (/)"
           value=${filterQuery}
           onInput=${(e: SyntheticEvent<HTMLInputElement>) => setFilterQuery(e.currentTarget.value)}
           onKeyDown=${handleFilterKeyDown}

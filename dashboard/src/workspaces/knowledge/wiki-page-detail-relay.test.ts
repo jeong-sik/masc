@@ -288,7 +288,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
     })
     await settle()
     expect(calls.some((call) => call.op === 'WikiLogPanelQuery')).toBe(true)
-    expect(container.textContent).toContain('Wiki Revision Log')
+    expect(container.textContent).toContain('Wiki 변경 이력')
     expect(container.textContent).toContain('page-a')
   })
 
@@ -358,7 +358,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
 
     await mount('page-a')
     const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'CAS 편집')
+      .find((button) => button.textContent === '편집')
     expect(edit).toBeDefined()
     act(() => edit?.click())
     await settle()
@@ -419,7 +419,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
 
     await mount('page-a')
     const edit = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent === 'CAS 편집')!
+      .find((button) => button.textContent === '편집')!
     act(() => edit.click())
     await settle()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
@@ -429,7 +429,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
     })
     const detailReadsBeforeSave = calls.filter((call) => call.op === 'WikiPageDetailQuery').length
     const save = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('CAS 저장'))!
+      .find((button) => button.textContent?.trim() === '저장')!
     act(() => save.click())
     await settle()
 

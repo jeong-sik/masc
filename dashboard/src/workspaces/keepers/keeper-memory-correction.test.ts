@@ -17,11 +17,10 @@ import {
 } from '../../test-support/keeper-memory-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { postKeeperMemoryCorrection } from './keeper-memory-actions-api'
-import { KeeperMemoryTab } from './keeper-memory-tab'
+import { KeeperMemoryTab, ORDINARY_MEMORY_LABEL, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
 import { requireRecovery } from './keeper-retraction-recovery'
 
 const KEEPER = 'sample-keeper'
-const VERIFY = '저널 확인 후 일반 기억 다시 읽기'
 const digest = (hex: string) => `sha256:${hex.repeat(64)}`
 
 interface Correction { readonly plan_id: string; readonly memory_id: string; readonly claim: string }
@@ -79,7 +78,7 @@ const openTab = () =>
 async function openForm(claim: string) {
   const view = openTab()
   fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-  const table = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
+  const table = within(await view.findByRole('region', { name: ORDINARY_MEMORY_LABEL }))
   const correct = async (held: string) => {
     const row = (await table.findByText(held)).closest('tr')
     fireEvent.click(within(row!).getByRole('button', { name: '고치기' }))
@@ -214,18 +213,18 @@ describe('correcting a memory', () => {
     await page.form().findByRole('alert')
     expect(page.field().value).toBe('The key is in the team vault.')
     expect(page.button('저장').disabled).toBe(true)
-    await page.view.findByRole('button', { name: VERIFY })
+    await page.view.findByRole('button', { name: VERIFY_MEMORY_RECOVERY_LABEL })
 
     fireEvent.click(page.button('그만두기'))
     fireEvent.click(page.view.getByRole('button', { name: '기억 읽기로' }))
-    const verify = page.view.getByRole('button', { name: VERIFY })
+    const verify = page.view.getByRole('button', { name: VERIFY_MEMORY_RECOVERY_LABEL })
     expect(page.view.queryByRole('button', { name: 'The key is in the vault.' })).toBeNull()
 
     memory.revision = 8
     memory.facts = [fact('b', 'The key is in the team vault.')]
     fireEvent.click(verify)
     await page.view.findByRole('button', { name: 'The key is in the team vault.' })
-    expect(page.view.queryByRole('button', { name: VERIFY })).toBeNull()
+    expect(page.view.queryByRole('button', { name: VERIFY_MEMORY_RECOVERY_LABEL })).toBeNull()
     expect(sent).toHaveLength(1)
   })
 

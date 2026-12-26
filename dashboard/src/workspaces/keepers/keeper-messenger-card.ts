@@ -113,7 +113,7 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
       ${!canRead
         ? html`
             <div className="kp-empty" role="status" data-testid="keeper-messenger-signed-out">
-              로그인한 멤버만 메신저 연결을 볼 수 있습니다.
+              로그인한 구성원만 메신저 연결을 볼 수 있습니다.
             </div>
           `
         : html`

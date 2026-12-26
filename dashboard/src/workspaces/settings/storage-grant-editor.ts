@@ -84,7 +84,7 @@ export function StorageGrantEditor({ folder, target, addons, fixed, busy, blocke
         ${!isAddon && read.error ? html`
           <div className="storage-row" role="alert">
             <span>Keeper 목록을 읽지 못했습니다. ${read.error}</span>
-            <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>다시 읽기</button>
+            <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>다시 불러오기</button>
           </div>
         ` : !isAddon && !read.received ? html`<p role="status">할당 가능한 Keeper 확인 중…</p>`
           : existing && !candidate ? html`<p role="alert">이 ${subject}의 현재 설정으로는 권한을 변경할 수 없습니다. 기존 권한은 회수할 수 있습니다.</p>`
@@ -104,7 +104,7 @@ export function StorageGrantEditor({ folder, target, addons, fixed, busy, blocke
           `}
         <p className="storage-note">${isAddon
           ? '공유 폴더를 사용하는 운영자 전용 설치만 선택할 수 있습니다. 설치 설정이 바뀌면 권한을 다시 할당하세요.'
-          : '한 번 이상 기동했고 프로필에서 파일 전송 도구를 허용한 운영자 Keeper만 선택할 수 있습니다.'}</p>
+          : '한 번 이상 기동했고 프로필에서 파일 전송 도구를 허용한 운영 Keeper만 선택할 수 있습니다.'}</p>
       `}
       <div className="storage-actions">
         <button type="button" className="btn-ghost" disabled=${busy} onClick=${onCancel}>취소</button>

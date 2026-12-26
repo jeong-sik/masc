@@ -6,6 +6,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const [keeper] = keeperRosterRows([{ name: 'scout', ownership: { kind: 'operator' } }])
@@ -24,7 +25,7 @@ function holdFocus(tag: 'button' | 'input', isByKeyboard: boolean): HTMLElement 
 }
 
 const open = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-const box = () => screen.getByLabelText('Keeper 채팅 입력')
+const box = () => screen.getByLabelText(KEEPER_CHAT_INPUT_LABEL)
 
 beforeEach(() => {
   bumpSessionEpoch()

@@ -33,7 +33,7 @@ describe('keeper chat stream notices', () => {
     const retry = { runtimeId: 'glm-coding.glm-5.3-flash', attempt: 2, maxRetries: 5, delayMs: 4000, errorStatus: 529 }
     expect(onProviderRetry).toHaveBeenCalledWith(retry)
     expect(providerRetryLabel(retry, null))
-      .toBe('공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
+      .toBe('제공자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
   })
 
   it('says which runtime streams and that a later attempt replaced the earlier text', () => {

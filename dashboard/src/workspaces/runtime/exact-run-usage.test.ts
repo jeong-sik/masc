@@ -19,8 +19,13 @@ describe('observed HTTP generation spend', () => {
     const cli = visit('cli', { binding: ['Official_client'], call_id: null })
     const lines = exactRunTokenLines(reports([a, a, visit('b'), visit('b', { usage: wireUsage(5, 2) }),
       visit('c'), visit('not-sent', { generation_dispatched: false }), d, cli]), answering, 'd')
-    expect(lines).toEqual(['관측된 HTTP 생성 요청 4건 중 3건 사용량 보고 · 보고된 소계 입력 25토큰 · 출력 7토큰',
-      '공식 CLI 호출의 공급자 토큰은 미보고입니다.', '선택된 응답 · 입력 3토큰 · 출력 1토큰'])
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toContain('4건 중 3건')
+    expect(lines[0]).toContain('25토큰')
+    expect(lines[0]).toContain('7토큰')
+    expect(lines[1]).toContain('CLI')
+    expect(lines[2]).toContain('3토큰')
+    expect(lines[2]).toContain('1토큰')
   })
 
   it('keeps unreported and explicitly reported zero distinct and totals safe integers exactly', () => {

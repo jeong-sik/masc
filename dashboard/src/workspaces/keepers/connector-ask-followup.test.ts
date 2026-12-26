@@ -41,7 +41,7 @@ it('follows the answer until a turn completes with it', async () => {
     ['CHECKPOINTED', /중간 저장하고 멈췄습니다/],
     ['INPUT_REQUIRED', /다른 입력을 기다리며 멈췄습니다/],
     ['FAILED', /실패했습니다/],
-    ['RESTED', /런타임이 쉬는 중이라/],
+    ['RESTED', /런타임이 휴식 중이라/],
   ]
   for (const [disposition, text] of unfinished) {
     turn = { state: 'FINISHED', at: 760, disposition }

@@ -81,7 +81,7 @@ export const RUNTIME_METRICS_TOPICS: readonly string[] = ['runtime_metrics', 'mo
 const NEEDS_ADMIN = 'operator_accounts_need_admin'
 
 /** The line a session that is not Admin sees where the operator accounts are. */
-export const OPERATOR_ACCOUNTS_ADMIN_ONLY = '운영자 계정 한도는 admin 만 봅니다'
+export const OPERATOR_ACCOUNTS_ADMIN_ONLY = '운영자 계정 한도는 admin만 봅니다'
 
 const operatorAccountsReadRuntimeAccountsQuery = graphql`
   query OperatorAccountsReadRuntimeAccountsQuery {
@@ -410,7 +410,7 @@ function mapStanding(raw: RelayRuntimeAccount['standing']): Result<RuntimeStandi
   let until_by: RuntimeStanding['until_by'] = null
   if (raw.until !== null && raw.until !== undefined) {
     if (typeof raw.until.at !== 'number' || !Number.isFinite(raw.until.at)) {
-      return err(runtimeAccountsDecodeError('standing.until.at 이 숫자가 아닙니다.'))
+      return err(runtimeAccountsDecodeError('standing.until.at이 숫자가 아닙니다.'))
     }
     const mappedBy = mapStandingUntilBy(raw.until.by)
     if (mappedBy === null) {
@@ -488,10 +488,10 @@ export function mapRuntimeAccountsData(
     if (!standing.ok) return standing
     const accountFactNotedAt = row.accountFactNotedAt ?? null
     if (accountFactNotedAt !== null && !Number.isFinite(accountFactNotedAt)) {
-      return err(runtimeAccountsDecodeError('accountFactNotedAt 이 숫자가 아닙니다.'))
+      return err(runtimeAccountsDecodeError('accountFactNotedAt이 숫자가 아닙니다.'))
     }
     if (!Array.isArray(row.runtimeIds) || !Array.isArray(row.providers)) {
-      return err(runtimeAccountsDecodeError(`runtimeAccounts[${idx}] runtimeIds 또는 providers 가 배열이 아닙니다.`))
+      return err(runtimeAccountsDecodeError(`runtimeAccounts[${idx}] runtimeIds 또는 providers가 배열이 아닙니다.`))
     }
     const providers = row.providers.map((p: RelayRuntimeAccount['providers'][number]) => ({
       id: p.providerId,
@@ -542,7 +542,7 @@ export function mapRuntimeAccountsData(
       }
       case 'RuntimeAccountUsageReported': {
         if (!Array.isArray(usage.windows)) {
-          return err(runtimeAccountsDecodeError(`runtimeAccounts[${idx}].usage.windows 가 배열이 아닙니다.`))
+          return err(runtimeAccountsDecodeError(`runtimeAccounts[${idx}].usage.windows가 배열이 아닙니다.`))
         }
         const windows: ProviderUsageWindow[] = []
         for (const win of usage.windows) {

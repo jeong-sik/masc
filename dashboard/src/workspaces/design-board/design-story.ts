@@ -44,7 +44,7 @@ const placeOf = (design: string, address: string) =>
 function Drawn({ board, design: { design, drafts }, draft }: { board: Board; design: Design; draft: Draft }) {
   const { shelf, pins } = board
   const from = drafts.find(({ n }) => n === draft.from)
-  const words = pins.of(design).filter(word => word.draft === draft.n)
+  const words = pins.of(design).filter(word => word.draft === draft.n && word.way.kind === 'kept')
   return html`
     <li className="db-drawn">
       <span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(draft)} /></span>

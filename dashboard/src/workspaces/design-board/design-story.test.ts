@@ -67,3 +67,12 @@ it('says of a release who had chosen its draft when it went out, whatever was ch
   expect(story.children[0]?.textContent).toContain('이 색으로 합시다')
   expect(story.children[1]?.textContent).toContain('고른 사람 없음')
 })
+
+it('shows only remarks confirmed by the studio in the story', async () => {
+  const word = { draft: 2, frame: '390', x: 10, y: 20, say: '아직 보내지 못한 말' }
+  localStorage.setItem(`dashboard:design-pins:${JSON.stringify([board, 'slow-bread'])}`, JSON.stringify([word]))
+  bread.pins = [{ ...word, id: 1, say: '스튜디오가 받은 말', on: '받음', at: START }]
+  const story = await openStory()
+  expect(story.textContent).toContain('스튜디오가 받은 말')
+  expect(story.textContent).not.toContain(word.say)
+})

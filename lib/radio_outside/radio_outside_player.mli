@@ -17,11 +17,14 @@ type playing = {
 
 val play : t -> key:string -> Radio_station.Track.t -> again:bool -> (playing, string) result
 (** Plays this song and nothing else. One that already plays for the same [key]
-    goes on, unless it has to start [again]. A replacement waits for the
-    previous process to exit. A failed start preserves its exit identity. *)
+    goes on, unless it has to start [again]. A replacement starts only after the
+    previous process exits, and returns an error if exit is not confirmed in time.
+    A failed start preserves the previous exit identity. *)
 
 val stop : t -> unit
-(** Stop the child and forget the attempt after its exit is confirmed. *)
+(** Request child termination and wait briefly for confirmation. The station
+    continues termination when the request is cancelled. An explicitly stopped
+    attempt is never reported by [ended]. *)
 
 val ended : t -> string option
 (** The attempt that is over, because its song is or because the program failed.

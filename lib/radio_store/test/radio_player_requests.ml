@@ -34,6 +34,10 @@ let evening env player steps =
     | `List [ `String "play and look"; `String key; `String song ] ->
       let played, looked = Eio.Fiber.pair (fun () -> play key song false) ended in
       Ok (`List [ played; looked ])
+    | `List [ `String "cancel replacement"; `String key; `String song ] ->
+      (match Eio.Time.with_timeout clock 0.1 (fun () -> Ok (play key song false)) with
+       | Error `Timeout -> Ok (`String "cancelled")
+       | Ok answer -> Ok answer)
     | `List [ `String "stop" ] -> Player.stop player; Ok `Null
     | `List [ `String "ended" ] -> Ok (ended ())
     | `List [ `String "at the end" ] -> Result.map (numbered seen) (await (fun () -> Player.ended player))

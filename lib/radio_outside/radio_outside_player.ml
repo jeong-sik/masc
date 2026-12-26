@@ -9,6 +9,8 @@ type program = {
   attempt : string;
   child : Eio_unix.Process.ty Eio.Process.t;
   mutable exited : bool;
+  mutable stopping : bool;
+  mutable stopped_by_request : bool;
 }
 
 type t = {
@@ -57,15 +59,31 @@ let await_exit p =
   ignore (Eio.Process.await p.child : Eio.Process.exit_status);
   p.exited <- true
 
-(* Only the TERM grace period is bounded. Never forget a process or launch
-   the next one on the strength of a signal that has merely been sent. *)
+let termination_grace_s = 3.
+let exit_notification_grace_s = 1.
+
+(* The station owns escalation. Callers can stop waiting while the process
+   remains recorded until its exit is observed. *)
 let stop_child t p =
-  Eio.Process.signal p.child Sys.sigterm;
-  match Eio.Time.with_timeout (Eio.Stdenv.clock t.env) 3. (fun () -> Ok (await_exit p)) with
-  | Ok () -> ()
-  | Error `Timeout ->
-    Eio.Process.signal p.child Sys.sigkill;
-    await_exit p
+  let clock = Eio.Stdenv.clock t.env in
+  if not (p.exited || p.stopping) then
+    Eio.Cancel.protect (fun () ->
+      Eio.Switch.check t.sw;
+      p.stopping <- true;
+      Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+        Eio.Process.signal p.child Sys.sigterm;
+        (match Eio.Time.with_timeout clock termination_grace_s (fun () -> Ok (await_exit p)) with
+         | Ok () -> ()
+         | Error `Timeout -> Eio.Process.signal p.child Sys.sigkill);
+        `Stop_daemon));
+  p.exited
+  ||
+  match
+    Eio.Time.with_timeout clock (termination_grace_s +. exit_notification_grace_s)
+      (fun () -> Ok (await_exit p))
+  with
+  | Ok () -> true
+  | Error `Timeout -> false
 
 let spawn t song =
   let fs = Eio.Stdenv.fs t.env and part = Filename.concat t.folder in
@@ -90,7 +108,7 @@ let start t key song =
     | None ->
       match spawn t song with
       | child ->
-        let program = { key; song; attempt; child; exited = false } in
+        let program = { key; song; attempt; child; exited = false; stopping = false; stopped_by_request = false } in
         t.program <- Some program;
         Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> await_exit program; `Stop_daemon);
         Ok { attempt; goes_on = false }
@@ -108,16 +126,27 @@ let play t ~key song ~again =
     | None ->
       match Laws.play (observed t) key spotify again with
       | Unsupported -> Error (uri ^ " is not on Spotify")
-      | Keep attempt -> Ok { attempt; goes_on = true }
+      | Keep attempt ->
+        (match t.program with
+         | Some p when p.stopping -> Error "The previous player is still stopping"
+         | _ -> Ok { attempt; goes_on = true })
       | Start -> start t key uri
-      | Replace old -> stop_child t old; start t key uri)
+      | Replace old ->
+        if stop_child t old then start t key uri
+        else Error "The previous player is still stopping")
 
 let stop t =
   Eio.Mutex.use_ro t.turn (fun () ->
-    Option.iter (stop_child t) t.program;
-    t.program <- None)
+    Option.iter
+      (fun p ->
+        p.stopped_by_request <- true;
+        if stop_child t p then t.program <- None)
+      t.program)
 
 let ended t =
   if not (Eio.Mutex.try_lock t.turn) then None
   else Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.turn)
-    (fun () -> Laws.ended (observed t))
+    (fun () ->
+      match t.program with
+      | Some p when p.stopped_by_request -> None
+      | _ -> Laws.ended (observed t))

@@ -201,6 +201,19 @@ class PlayerInOcaml(unittest.TestCase):
     def test_a_program_that_does_not_listen_is_killed(self) -> None:
         self.alike("deaf", [["play", "seg:1", song("deaf"), False], ["play", "seg:2", SONGS[0], False], ["ended"]])
 
+    def test_cancelled_replacement_still_reaps_the_previous_player(self) -> None:
+        folder = paired(self.home / "cancelled-replacement")
+        steps = [
+            ["play", "seg:1", song("deaf"), False], IT_RUNS,
+            ["cancel replacement", "seg:2", SONGS[0]], ["at the end"],
+        ]
+        self.assertEqual(
+            self.by_ocaml(folder, [in_folder(step, folder) for step in steps]),
+            {"ok": [[0, False], None, "cancelled", 0]},
+        )
+        self.assertEqual(len(started(folder)), 1)
+        self.nothing_plays(folder)
+
     def test_nobody_hears_of_the_last_song_while_the_next_one_starts(self) -> None:
         folder = paired(self.home / "looks")
         steps: list[list[object]] = [

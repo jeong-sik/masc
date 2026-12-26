@@ -274,8 +274,8 @@ let test_sanitization_and_fact_status_consistency () =
   let st_resolved, _ =
     Lineage.fact_status ~ko:false chart { memory_id = dirty_id; claim = None }
   in
-  Alcotest.(check string) "claim=None resolved via chart.facts is retained"
-    "retained" st_resolved;
+  Alcotest.(check bool) "claim=None resolved via chart.facts is retained" true
+    (st_resolved = Lineage.Retained);
 
   let blank_chart =
     Lineage.select ~event_id:"e3" (activity [ ev_blank ]) |> Option.get
@@ -284,8 +284,8 @@ let test_sanitization_and_fact_status_consistency () =
     Lineage.fact_status ~ko:false blank_chart
       { memory_id = "mem-blank"; claim = Some "   \t  " }
   in
-  Alcotest.(check string) "whitespace-only claim is unconfirmed" "unconfirmed"
-    st_blank
+  Alcotest.(check bool) "whitespace-only claim is unconfirmed" true
+    (st_blank = Lineage.Unconfirmed)
 
 let test_lineage_mermaid_roundtrip_into_mermaid_render () =
   let e1 =
@@ -612,18 +612,6 @@ let test_multi_node_category_merge_world_and_charts () =
   let lang = Masc_tui_core.Say.Lang_en in
   let module Charts = Masc_tui_ui.Memory_charts in
   let module Flow = Masc_tui_ui.Memory_flow in
-  let rows_cat =
-    Charts.draw_category_distribution grid
-      ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:6) ~theme ~caps ~lang
-      [
-        {
-          Charts.category = "constraint";
-          observed = 1;
-          derived = 1;
-          pending_molt = true;
-        };
-      ]
-  in
   let rows_mix =
     Charts.draw_merge_breakdown grid
       ~rect:(Rect.make ~x:0 ~y:6 ~w:80 ~h:4) ~theme ~caps ~lang
@@ -638,7 +626,7 @@ let test_multi_node_category_merge_world_and_charts () =
         unconfirmed = 0;
       }
   in
-  Alcotest.(check bool) "category & merge charts consume rows" true (rows_cat > 0 && rows_mix > 0);
+  Alcotest.(check bool) "merge chart consumes rows" true (rows_mix > 0);
   let vel =
     Flow.build_merge_velocity ~now_unix:1_794_700_000.
       {

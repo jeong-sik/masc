@@ -70,47 +70,25 @@ let runtime_admission_scope_typ =
          (fun v -> Schema.enum_value (runtime_admission_scope_name v) ~value:v)
          Runtime_admission.all_of_scope)
 
-let runtime_standing_state_name = function
-  | Runtime_standing_laws.Blocked_account -> "BLOCKED_ACCOUNT"
-  | Runtime_standing_laws.Deferred -> "DEFERRED"
-  | Runtime_standing_laws.Blocked -> "BLOCKED"
-  | Runtime_standing_laws.Verified -> "VERIFIED"
-  | Runtime_standing_laws.Unverified -> "UNVERIFIED"
-
 let runtime_standing_state_typ =
   Schema.enum "RuntimeStandingState"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (runtime_standing_state_name v) ~value:v)
+         (fun v -> Schema.enum_value (Runtime_standing_vocabulary.state v) ~value:v)
          Runtime_standing_laws.all_states)
-
-let runtime_standing_cause_name = function
-  | Runtime_standing_laws.Cause_rate -> "RATE"
-  | Runtime_standing_laws.Cause_window -> "WINDOW"
-  | Runtime_standing_laws.Cause_payment -> "PAYMENT"
-  | Runtime_standing_laws.Cause_credential -> "CREDENTIAL"
-  | Runtime_standing_laws.Cause_provider -> "PROVIDER"
-  | Runtime_standing_laws.Cause_connection -> "CONNECTION"
-  | Runtime_standing_laws.Cause_request -> "REQUEST"
-  | Runtime_standing_laws.Cause_key_missing -> "KEY_MISSING"
-  | Runtime_standing_laws.Cause_program_missing -> "PROGRAM_MISSING"
 
 let runtime_standing_cause_typ =
   Schema.enum "RuntimeStandingCause"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (runtime_standing_cause_name v) ~value:v)
+         (fun v -> Schema.enum_value (Runtime_standing_vocabulary.cause v) ~value:v)
          Runtime_standing_laws.all_causes)
-
-let runtime_standing_until_by_name = function
-  | Runtime_standing_laws.By_provider -> "PROVIDER"
-  | Runtime_standing_laws.By_masc -> "MASC"
 
 let runtime_standing_until_by_typ =
   Schema.enum "RuntimeStandingUntilBy"
     ~values:
       (List.map
-         (fun v -> Schema.enum_value (runtime_standing_until_by_name v) ~value:v)
+         (fun v -> Schema.enum_value (Runtime_standing_vocabulary.until_by v) ~value:v)
          Runtime_standing_laws.all_until_bys)
 
 (* The end of a rest and who set it travel as one object: a time without a

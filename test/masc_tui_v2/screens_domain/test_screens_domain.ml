@@ -16,7 +16,7 @@ let window_deferral ~until : Wire_runtime_standing.t option =
   Some
     { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
       cause = Some Wire_runtime_standing.Cause_window;
-      until = Some (until, Wire_runtime_standing.Until_by_provider) }
+      until = Some (until, Wire_runtime_standing.By_provider) }
 
 let payment_block : Wire_runtime_standing.t option =
   Some

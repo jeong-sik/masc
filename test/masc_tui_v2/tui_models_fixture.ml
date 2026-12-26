@@ -16,7 +16,7 @@ let next_week = now +. (43.0 *. hour)
 let ready : Standing.t = { state = Verified; cause = None; until = None }
 
 let rests until : Standing.t =
-  { state = Deferred; cause = Some Cause_window; until = Some (until, Until_by_provider) }
+  { state = Deferred; cause = Some Cause_window; until = Some (until, By_provider) }
 
 let failed : Standing.t =
   { state = Blocked; cause = Some Cause_connection; until = None }

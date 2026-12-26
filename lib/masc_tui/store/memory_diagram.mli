@@ -76,15 +76,6 @@ val world_graph_of_world_memory :
     multi-node {!Memory_lineage.world_graph} with typed MVCC edges. Returns
     [None] when [world_memory.claims] is empty. *)
 
-val category_buckets_of_facts :
-  keeper:string ->
-  facts:Wire_keeper_memory.keeper_memory_facts ->
-  ?internals:Wire_keeper_memory_journal.memory_os_internals ->
-  unit ->
-  Memory_charts.category_bucket list
-(** Aggregate observed/derived counts and pending-molt flags per category for
-    {!Memory_charts.draw_category_distribution}. *)
-
 val merge_counts_of_activity :
   Wire_keeper_memory.keeper_memory_activity -> Memory_charts.merge_activity_counts
 (** Fold all 8 activity event kinds into {!Memory_charts.merge_activity_counts}

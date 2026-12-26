@@ -1,7 +1,7 @@
 (** Goal_phase lifecycle laws, pure transition machine, and mechanized proofs.
 
     Rocq checks every definition and theorem in this file and extracts the
-    executable decision core to [lib/goal/goal_phase_laws.{ml,mli}].
+    executable decision core to [lib/goal_phase_laws/goal_phase_laws.{ml,mli}].
 
     Outside the Rocq proof boundary (in [lib/goal/goal_phase.ml]):
     - String / Yojson wire codecs ([to_string], [of_string], [to_yojson],

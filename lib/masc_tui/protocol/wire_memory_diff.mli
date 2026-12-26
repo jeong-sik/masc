@@ -169,17 +169,19 @@ type world_change_history = {
 
 type world_revision_op =
   | World_op_added
+  | World_op_updated
   | World_op_retracted
-  | World_op_other of string
-
-val classify_world_revision_op : string -> world_revision_op
+  | World_op_edge_added
+  | World_op_index_upserted
+  | World_op_digest_committed
+  | World_op_other of string  (** A word this terminal does not know. *)
 
 type world_revision_tick = {
   rev : int;
   batch_id : string;
   fact_id : string;
   recorded_at : string;
-  op : string;
+  op : world_revision_op;
 }
 
 type world_change_entry = {

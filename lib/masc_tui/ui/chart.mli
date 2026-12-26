@@ -44,7 +44,6 @@ module Gradient : sig
     | Warm_flow
     | Efficiency
     | Ai_flow
-    | Semantic_fixed of Theme.status_token
 
   val sample_rgb : Theme.t -> t -> float -> Theme.rgb
 end

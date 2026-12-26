@@ -54,7 +54,6 @@ module Gradient = struct
     | Warm_flow
     | Efficiency
     | Ai_flow
-    | Semantic_fixed of Theme.status_token
 
   let sample_rgb theme grad ratio =
     match grad with
@@ -63,7 +62,6 @@ module Gradient = struct
     | Warm_flow -> Theme.gradient_sample theme Theme.Warm_flow ratio
     | Efficiency -> Theme.gradient_sample theme Theme.Efficiency ratio
     | Ai_flow -> Theme.gradient_sample theme Theme.Ai_flow ratio
-    | Semantic_fixed tok -> Theme.status_color theme tok
 end
 
 module Scale = struct

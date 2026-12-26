@@ -1,0 +1,265 @@
+// SMuFL symbols use the Bravura face supplied by the Dashboard's score view.
+// Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
+import { fretAt, staffSpace, staffY, stringY, xAt } from './score-layout.mjs'
+
+const headWidth = staffSpace * 1.16, stemLength = staffSpace * 3.3
+const beamWidth = 4.5, beamGap = 7
+const cymbals = new Set([42, 44, 46, 49, 51, 52, 53, 55, 57, 59])
+function svg(parent, tag, attrs, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value))
+  if (text !== undefined) node.textContent = String(text)
+  parent.append(node)
+  return node
+}
+const group = (parent, name) => svg(parent, 'g', { class: name })
+const line = (parent, x1, y1, x2, y2, width = 1) => svg(parent, 'line', { x1, y1, x2, y2, stroke: 'currentColor', 'stroke-width': width })
+const box = (parent, x, y, width, height, name, rx = 0) => svg(parent, 'rect', { x, y, width, height, class: name, rx })
+const label = (parent, x, y, text, name = 'ms-sheet-label') => svg(parent, 'text', { x, y, class: name, 'text-anchor': 'middle' }, text)
+const glyph = (parent, x, y, symbol) => label(parent, x, y, symbol, 'ms-sheet-glyph')
+const meterText = value => Array.from(String(value), digit => String.fromCodePoint(0xe080 + Number(digit))).join('')
+const flags = value => Math.max(0, Math.log2(value.denominator) - 2)
+function flag(parent, x, y, value, up) {
+  if (!flags(value)) return
+  const sign = String.fromCodePoint(0xe240 + 2 * (flags(value) - 1) + Number(!up))
+  glyph(parent, x, y, sign).setAttribute('text-anchor', 'start')
+}
+function dots(parent, x, y, value) {
+  for (let i = 0; i < value.dots; i++) svg(parent, 'circle', { cx: x + 11 + i * 5, cy: y, r: 1.65 })
+}
+function markTime(parent, x, y, value) {
+  if (value.triplet) label(parent, x, y, '3', 'ms-sheet-tuplet')
+  if (value.exactTicks) label(parent, x, y, value.ticks + 't', 'ms-sheet-fine')
+}
+function arc(parent, x, y, right, side) {
+  const bend = side * Math.min(staffSpace, (right - x) / 3)
+  const cx = (x + right) / 2
+  svg(parent, 'path', { d: 'M' + x + ' ' + y + 'Q' + cx + ' ' + (y + bend) + ' ' + right + ' ' + y +
+    'Q' + cx + ' ' + (y + bend + side * 3) + ' ' + x + ' ' + y })
+}
+function noteTarget(parent, { note, name }, state, part, x, y, detail) {
+  const selected = state.picked.has(note.id)
+  const target = group(parent, 'ms-sheet-note' + (selected ? ' is-picked' : ''))
+  target.dataset.noteId = note.id
+  target.dataset.part = part
+  const title = name + ' · ' + detail + note.duration + ' ticks'
+  svg(target, 'title', {}, title)
+  target.setAttribute('aria-label', title)
+  box(target, x - 10, y - 8, 20, 16, 'ms-sheet-hit', 4)
+  return target
+}
+
+function staffHead(parent, page, state, bar, row, x, head, up) {
+  const { degree, note, offset } = head, y = staffY(row, degree)
+  const left = x + headWidth * offset
+  const target = noteTarget(parent, head, state, 'staff', left, y, '')
+  // Ledger lines are every other position from each outer line.
+  const direction = degree < 0 ? -1 : 1
+  for (let at = degree < 0 ? -2 : 10; direction * (degree - at) >= 0; at += direction * 2) {
+    const ruled = staffY(row, at)
+    line(target, left - 10, ruled, left + 10, ruled, 1.25)
+  }
+  if (head.sign) glyph(target, x - 15 - head.column * staffSpace, y, head.sign)
+  const symbol = head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4'
+  if (page.clef.drum && cymbals.has(note.pitch)) {
+    line(target, left - 5, y - 5, left + 5, y + 5, 2)
+    line(target, left - 5, y + 5, left + 5, y - 5, 2)
+  } else glyph(target, left, y, symbol)
+  dots(target, left, y - (degree % 2 ? 0 : staffSpace / 2), head)
+  const side = up ? 1 : -1, tieY = y + side * 7
+  if (head.incoming && bar.startTick === head.tick) arc(target, bar.left + bar.signature + 2, tieY, left - 7, side)
+  if (head.outgoing) arc(target, left + 7, tieY, xAt(bar, head.tick + head.ticks) - 6, side)
+}
+
+function tabHeads(parent, page, state, bar, row, column, x) {
+  let missing = 0
+  for (const head of column.heads) {
+    const finger = page.fingers.get(head.note.id)
+    const y = finger ? stringY(row, finger.string) : row.tabBottom + 19 * ++missing
+    const detail = finger ? finger.string + '번 줄 ' + finger.fret + '프렛 · ' : '지판 범위 밖이거나 줄이 겹칩니다 · '
+    const target = noteTarget(parent, head, state, 'tab', x, y, detail)
+    if (!finger) {
+      label(target, x, y + 4, head.name, 'ms-sheet-unplaced')
+      continue
+    }
+    const text = head.incoming ? '(' + finger.fret + ')' : finger.fret
+    label(target, x, y + 4.5, text, 'ms-sheet-number')
+    if (!page.staff && head.outgoing) arc(target, x + 7, y + 3, xAt(bar, column.tick + head.ticks) - 6, 1)
+  }
+}
+
+// Notes sharing an onset and duration also share a stem. A beam stays
+// inside its beat (a dotted beat for compound meters) and stops at a rest.
+function stems(bar, row, song) {
+  const { numerator, denominator } = bar.meter
+  const beat = song.ppq * 4 / denominator * (numerator > 3 && numerator % 3 === 0 ? 3 : 1)
+  const groups = []
+  for (const column of bar.columns) {
+    const byLength = new Map()
+    for (const head of column.heads) {
+      if (!byLength.has(head.ticks)) byLength.set(head.ticks, [])
+      byLength.get(head.ticks).push(head)
+    }
+    for (const heads of byLength.values()) {
+      const x = xAt(bar, column.tick)
+      const high = staffY(row, heads[0].degree), low = staffY(row, heads.at(-1).degree)
+      const part = { x, high, low, tick: column.tick, heads, value: heads[0] }
+      const beam = Math.floor((column.tick - bar.startTick) / beat)
+      const previous = groups.at(-1)
+      if (byLength.size === 1 && flags(part.value) && previous?.beam === beam && previous.end === part.tick) {
+        previous.stems.push(part)
+        previous.end = part.tick + part.value.ticks
+      } else groups.push({ stems: [part], beam: byLength.size === 1 && flags(part.value) ? beam : null, end: part.tick + part.value.ticks })
+    }
+  }
+  return groups
+}
+
+function staffNotes(parent, page, state, bar, row) {
+  for (const group of stems(bar, row, state.song)) {
+    const high = Math.min(...group.stems.map(stem => stem.high)), low = Math.max(...group.stems.map(stem => stem.low))
+    const up = (high + low) / 2 > staffY(row, 4), side = up ? -1 : 1
+    const xOf = stem => {
+      const offsets = stem.heads.map(head => head.offset)
+      const shared = up ? Math.min(...offsets) : Math.max(...offsets)
+      return stem.x + shared * headWidth - side * (headWidth / 2 - 0.6)
+    }
+    const y = (up ? high : low) + side * stemLength
+    for (const [i, stem] of group.stems.entries()) {
+      const { x, tick, heads, value } = stem
+      const ink = groupNode(parent, heads, state)
+      for (const head of heads) staffHead(parent, page, state, bar, row, x, { ...head, tick }, up)
+      if (value.denominator > 1) {
+        line(ink, xOf(stem), up ? stem.low : stem.high, xOf(stem), y, 1.4)
+        const next = group.stems[i + 1], prev = group.stems[i - 1]
+        if (group.stems.length === 1) flag(ink, xOf(stem), y, value, up)
+        else for (let level = 0; level < flags(value); level++) {
+          const at = y - side * (level * beamGap + beamWidth / 2)
+          if (next && flags(next.value) > level) line(ink, xOf(stem) - 0.7, at, xOf(next) + 0.7, at, beamWidth)
+          else if (!prev || flags(prev.value) <= level) line(ink, xOf(stem), at, xOf(stem) + (prev ? -9 : 9), at, beamWidth)
+        }
+      }
+      const triplet = group.stems.length === 3 && group.stems.every(part => part.value.triplet && part.value.ticks === value.ticks)
+      if (!triplet || i === 1) markTime(ink, x, y + (up ? -4 : 12), value)
+    }
+  }
+}
+
+function groupNode(parent, heads, state) {
+  return group(parent, heads.every(head => state.picked.has(head.note.id)) ? 'is-picked' : '')
+}
+
+function staffRules(parent, row, page, instrument) {
+  const rules = group(parent, 'ms-sheet-rules'), right = row.bars.at(-1).right
+  const left = row.left
+  const middle = staffY(row, 4)
+  if (page.staff) {
+    for (let degree = 0; degree <= 8; degree += 2) line(rules, left, staffY(row, degree), right, staffY(row, degree))
+    glyph(parent, left + 17, staffY(row, page.clef.line), page.clef.glyph)
+  }
+  if (page.tab) {
+    instrument.tuning.forEach((_, index) => line(rules, left, stringY(row, index + 1), right, stringY(row, index + 1)))
+    const center = (row.tabTop + row.tabBottom) / 2
+    for (const [index, letter] of [...'TAB'].entries()) label(parent, left + 17, center + (index - 1) * 13 + 5, letter, 'ms-sheet-tab')
+  }
+  line(parent, left, page.staff ? staffY(row, 8) : row.tabTop, left, page.tab ? row.tabBottom : row.bottomLine, 1.4)
+  for (const bar of row.bars) {
+    if (page.staff) line(parent, bar.right, staffY(row, 8), bar.right, row.bottomLine, 1.4)
+    if (page.tab) line(parent, bar.right, row.tabTop, bar.right, row.tabBottom, 1.4)
+    if (bar.signature) {
+      const center = page.staff ? middle : (row.tabTop + row.tabBottom) / 2
+      glyph(parent, bar.left + bar.signature / 2, center - staffSpace, meterText(bar.meter.numerator))
+      glyph(parent, bar.left + bar.signature / 2, center + staffSpace, meterText(bar.meter.denominator))
+    }
+  }
+}
+
+export function paintScore(root, page, state) {
+  const sheet = svg(root, 'svg', { width: page.width, height: page.height, class: 'ms-sheet' })
+  const ranges = []
+  for (const row of page.rows) {
+    for (const bar of row.bars) {
+      const block = group(sheet, 'ms-sheet-bar')
+      block.dataset.bar = bar.bar
+      ranges.push({ bar, block })
+      box(block, bar.left, row.top, bar.right - bar.left, row.bottom - row.top, 'ms-sheet-range', 4)
+      label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
+      for (const section of bar.harmony) {
+        const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
+        const name = section.tonic + ' ' + section.scale
+        label(block, x, row.top + 13, section.chord ? section.chord + '   ·   ' + name : name, 'ms-sheet-harmony')
+          .setAttribute('text-anchor', 'start')
+      }
+      const beat = state.song.ppq * 4 / bar.meter.denominator
+      for (let i = 1; i < bar.meter.numerator && bar.startTick + beat * i < bar.endTick; i++) {
+        const x = xAt(bar, bar.startTick + beat * i)
+        line(block, x, row.top + 18, x, row.top + 22)
+      }
+    }
+    staffRules(sheet, row, page, state.instrument)
+    for (const bar of row.bars) {
+      if (page.staff) staffNotes(sheet, page, state, bar, row)
+      for (const column of bar.columns) {
+        const x = xAt(bar, column.tick)
+        if (column.rest) {
+          const { rest } = column
+          const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2
+            : column.heads.length ? (x + xAt(bar, column.tick + rest.ticks)) / 2 : x
+          const y = page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
+          const glyphCode = 0xe4e3 + Math.log2(rest.denominator)
+          glyph(sheet, center, y, String.fromCodePoint(glyphCode))
+          dots(sheet, center, y - staffSpace / 2, rest)
+          markTime(sheet, center, y - 23, rest)
+        }
+        if (!page.tab || !column.heads.length) continue
+        tabHeads(sheet, page, state, bar, row, column, x)
+        if (!page.staff) {
+          const [head] = column.heads, y = row.tabTop - 12
+          glyph(sheet, x, y, head.denominator === 1 ? '\ue0a2' : head.denominator === 2 ? '\ue0a3' : '\ue0a4')
+          if (head.denominator > 1) {
+            line(sheet, x + 5, y, x + 5, y - 24, 1.3)
+            flag(sheet, x + 5, y - 24, head, true)
+          }
+          dots(sheet, x, y, head)
+          markTime(sheet, x, y - 26, head)
+        }
+      }
+    }
+  }
+  const markers = group(sheet, 'ms-sheet-markers')
+  const head = line(markers, 0, 0, 0, 0, 1.8)
+  const cursor = group(markers, 'ms-sheet-entry')
+  function highlight(range) {
+    for (const { bar, block } of ranges)
+      block.classList.toggle('is-selected', !!range && range.startTick < bar.endTick && range.endTick > bar.startTick)
+  }
+  highlight(state.range)
+  function showEntry(entry, finger) {
+    cursor.replaceChildren()
+    if (!entry) return
+    const { tick, pitch } = entry
+    const { row, bar } = atTick(page, tick) ?? {}
+    if (!row) return
+    const x = xAt(bar, tick), { degree, name } = page.written(entry)
+    if (page.staff) {
+      const y = staffY(row, degree)
+      box(cursor, x - 9, y - 8, 18, 16, 'ms-sheet-cell', 3)
+    }
+    label(cursor, x, row.top + 26, name, 'ms-sheet-entry-name')
+    if (page.tab && finger) {
+      const y = stringY(row, finger)
+      const fret = fretAt(state.instrument, finger, pitch)
+      box(cursor, x - 11, y - 8, 22, 16, 'ms-sheet-cell', 3)
+      if (fret !== null) label(cursor, x, y + 4.5, fret, 'ms-sheet-entry-name')
+    }
+  }
+  return { head, highlight, showEntry }
+}
+
+export function atTick(page, tick) {
+  for (const row of page.rows) {
+    const bar = row.bars.find(b => b.startTick <= tick && tick < b.endTick)
+    if (bar) return { row, bar }
+  }
+  return null
+}

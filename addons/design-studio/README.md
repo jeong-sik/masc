@@ -15,8 +15,11 @@ draws. That program needs two things on the machine that runs masc:
 - A Chromium. It takes the newest one that Playwright has put on the machine,
   or else an installed Chrome or Chromium. It never downloads one.
 
-Without them drafts are kept all the same, and the answer says what is missing.
-Once it is there, they are drawn when somebody looks at them.
+Without Chromium, drafts are still kept and the answer says what is missing.
+Without the engine or Node.js, `design_draw` can keep a page without foundation
+text. Calls that need the engine, including `design_edit` and `design_draw`
+with foundation text, return an error before saving. Saved drafts can be drawn
+when somebody looks at them after the missing component is available.
 
 Put [this declaration](../../docs/examples/lane-addons/design-studio.toml) into
 `.masc/config/lane-addons/`, or paste it into **Lanes → Add-ons**. Install the

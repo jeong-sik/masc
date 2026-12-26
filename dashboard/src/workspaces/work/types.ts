@@ -25,6 +25,7 @@ import type {
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
 import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import type { LaneAddonAskRow } from '../runtime/types'
 import type { OutsideTextQuestion } from './outside-text-question'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
@@ -1035,6 +1036,7 @@ export interface OpenInboxRequest {
 export type InboxEntry =
   | { readonly kind: 'tool_approval'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ToolApprovalWait }
   | { readonly kind: 'keeper_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: KeeperAskItem }
+  | { readonly kind: 'addon_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: LaneAddonAskRow }
   | { readonly kind: 'channel_gate'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: GatePendingItem }
   | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: number | null; readonly goal: GoalItem }
   | { readonly kind: 'schedule_failure'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ScheduleFailureItem }

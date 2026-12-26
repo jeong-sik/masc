@@ -8,6 +8,7 @@ import type { Result } from '../../lib/result'
 import {
   expectNullableStringField,
   expectRequiredArrayField,
+  expectRequiredNumberField,
   expectRequiredRecordField,
   expectRequiredStringField,
   expectWireRecord,
@@ -94,6 +95,7 @@ function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
         declaration_id: expectRequiredStringField(ask, 'declaration_id', context),
         title: expectRequiredStringField(ask, 'title', context),
         ask_id: expectRequiredStringField(ask, 'ask_id', context),
+        asked_at: expectRequiredNumberField(ask, 'asked_at', context),
         context: expectNullableStringField(ask, 'context', context),
         keeper: decodeKeeper(ask.keeper, `${context}.keeper`),
         questions: expectRequiredArrayField(ask, 'questions', context)
@@ -103,14 +105,18 @@ function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   }
 }
 
+/** The questions that wait now. Whoever may read the workspace may read them; an answer requires CanAdmin. */
+export function fetchLaneAddonAsks(
+  opts: Pick<ApiRequestOptions<unknown>, 'signal' | 'timeoutMs' | 'fetchImpl'>,
+): Promise<Result<LaneAddonAsksResponse, ApiError>> {
+  return apiGet('/api/v1/lane-addons/asks', { ...opts, decode: decodeLaneAddonAsksResponse })
+}
+
 /** Reads the questions that wait into the shared cache entry. */
 export function readLaneAddonAsks(reason: FetchReason): Promise<Observed<LaneAddonAsksResponse>> {
   return resourceCache.fetch<LaneAddonAsksResponse>(
     LANE_ADDON_ASKS_KEY,
-    (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
-      signal,
-      decode: decodeLaneAddonAsksResponse,
-    }),
+    (signal) => fetchLaneAddonAsks({ signal }),
     { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
   )
 }

@@ -734,6 +734,43 @@ def prove_remote_workspace(args, fixture, base, output, server, url, credential,
     print(json.dumps(receipt))
 
 
+def casebook_create(entry, binary, env, base, port, url, credential, keeper, role):
+    path = base / '.masc' / 'config' / 'keepers' / (keeper + '.toml')
+    if path.exists():
+        raise SmokeError('the isolated Keeper already exists before the first request')
+    if entry == 'dashboard':
+        settings = {'instructions': role, 'activation_mode': 'on_demand',
+                    'sandbox_profile': 'docker', 'sandbox_image': 'base'}
+        response = request(url + '/api/v1/config/patch', credential, {
+            'target': 'keeper_create', 'keeper_name': keeper, 'dry_run': False,
+            'changes': [{'op': 'set_string', 'table': 'keeper', 'key': key, 'value': value}
+                        for key, value in settings.items()]}, timeout=90)
+        saved = json.loads(response)['data']
+        if saved['applied'] is not True or saved['dry_run'] is not False:
+            raise SmokeError('dashboard save did not apply')
+        receipt = saved['new_sha256']
+        if receipt != file_sha256(path):
+            raise SmokeError('server started a different declaration')
+    else:
+        create = [binary, 'keeper-create', '--base-path', str(base), '--host', '127.0.0.1',
+                  '--port', str(port), '--name', keeper, '--sandbox-profile', 'docker',
+                  '--sandbox-image', 'base', '--network-mode', 'none', '--no-skills',
+                  '--activation-mode', 'manual', '--create-only', '--instructions']
+        receipt = command([*create, role], env)
+        first = path.read_bytes()
+        again = subprocess.run([*create, 'Replace the first role.'], env=env, capture_output=True,
+                               text=True, timeout=90)
+        if again.returncode != 1 or path.read_bytes() != first:
+            raise SmokeError('create-only retry did not preserve the declaration')
+        print('FIRST_CHAT retry=refused declaration=unchanged', flush=True)
+    if tomllib.loads(path.read_text())['keeper']['instructions'] != role:
+        raise SmokeError('saved instructions differ from the requested role')
+    if not (base / '.masc' / 'keepers' / (keeper + '.json')).is_file():
+        raise SmokeError('no Keeper snapshot at the time creation returned')
+    print(f'FIRST_CHAT entry={entry} saved_role=ok initial_snapshot=present', flush=True)
+    return receipt
+
+
 def run(args):
     binary = str(Path(args.binary).resolve(strict=True))
     output = Path(args.output_dir).resolve()
@@ -868,7 +905,11 @@ def run(args):
                     manifest = {'name': keeper, 'sandbox_profile': profile,
                                 'skills': {'names': []}, 'activation_mode': 'manual',
                                 'instructions': 'Execute the isolated first-turn proof and report its actual result.'}
-                    if ssh:
+                    if args.casebook_entry:
+                        manifest['instructions'] += '\nCase ID ' + uuid.uuid4().hex
+                        creation = casebook_create(args.casebook_entry, binary, env, base, port,
+                                                   url, credential, keeper, manifest['instructions'])
+                    elif ssh:
                         creation = request(up_url, credential,
                             {**manifest, 'remote_endpoint': endpoint_name, 'network_mode': 'inherit'},
                             timeout=args.startup_timeout).decode()
@@ -918,6 +959,11 @@ def run(args):
                         raise SmokeError(fixture.error)
                     if fixture.proof is None or len(fixture.requests) != (3 if fixture.search_requested else 2):
                         raise SmokeError('expected exactly tool-request then actual ToolResult/final response')
+                    if args.casebook_entry:
+                        sent = json.dumps(fixture.requests[0]['messages'], ensure_ascii=False)
+                        if json.dumps(manifest['instructions'], ensure_ascii=False)[1:-1] not in sent:
+                            raise SmokeError('the first model request did not receive the saved role')
+                        print('FIRST_CHAT first_model_input=role_received', flush=True)
                     if args.backend == 'nerdctl_kata':
                         container_id, checkpoint, data = kata_proof(
                             args, fixture, base, output, docker_env, server)
@@ -990,6 +1036,7 @@ def run(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--casebook-entry', choices=('dashboard', 'cli'))
     parser.add_argument('--backend', choices=('docker', 'nerdctl_kata', 'remote_ssh'), default='docker')
     parser.add_argument('--guest-shim', help='Static Linux release shim (Kata also needs its .sha256 sidecar)')
     parser.add_argument('--binary', required=True)

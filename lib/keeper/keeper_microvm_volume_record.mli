@@ -279,6 +279,9 @@ val deleted : volume:string -> t option -> t option
 val origin_gone : volume:string -> t option -> t option
 (** {!leftover.origin_gone} for [volume], a leftover. *)
 
+val origin_returned : volume:string -> t option -> t option
+(** Clear {!leftover.origin_gone} for a volume whose origin was observed to return. *)
+
 val origin_seen : base_path:string -> t option -> t option
 (** {!leftover.origin_gone} is taken back where another folder is at the path: it
     was not gone, and may be out of sight again later. *)

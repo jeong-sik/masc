@@ -83,7 +83,7 @@ let test_config_schema_server_to_tui_roundtrip () =
           code_reviewer = \"review\"\n\
           [runtime.orders.primary]\n\
           max-context = 64000\n\
-          [fusion.presets.main]\n\
+          [workspace_only.presets.main]\n\
           seats = [\"local.sample\"]\n\
           [graphql_hive]\n\
           target = \"org/proj/prod\"\n\
@@ -128,6 +128,20 @@ let test_config_schema_server_to_tui_roundtrip () =
            "raw server payload never leaks secret"
            false
            (contains_substr ~needle:secret_val (Yojson.Safe.to_string raw_runtime_json));
+         let offered_value =
+           let open Yojson.Safe.Util in
+           let fields =
+             raw_runtime_json |> member "data" |> member "categories" |> to_list
+             |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+           in
+           fun key ->
+             List.find_opt (fun field -> member "full_key" field = `String key) fields
+             |> Option.map (member "current_value")
+         in
+         Alcotest.(check bool) "the server offers the order's written context limit" true
+           (offered_value "runtime.orders.primary.max-context" = Some (`Int 64000));
+         Alcotest.(check bool) "no setting edits a table outside the runtime schema" true
+           (Option.is_none (offered_value "workspace_only.presets.main.seats"));
          let decoded =
            match Wc.decode_config_schema raw_runtime_json with
            | Ok s -> s
@@ -172,15 +186,12 @@ let test_config_schema_server_to_tui_roundtrip () =
             Alcotest.fail "heartbeat.body_timeout_sec expected Field_float");
          Alcotest.(check bool) "heartbeat.body_timeout_sec value=Val_null" true
            (body_timeout.value = Wc.Val_null);
-         (* The Models screen changes the rest of what the server files with
-            the Fusion seats. *)
+         (* The Models screen changes the order and the provider. *)
          let is_read full_key =
            List.exists
              (fun (f : Wc.schema_field) -> String.equal f.full_key full_key)
              all_decoded_fields
          in
-         Alcotest.(check bool) "Settings keeps the Fusion seats" true
-           (is_read "fusion.presets.main.seats");
          List.iter
            (fun left_out ->
               Alcotest.(check bool) ("Settings leaves out " ^ left_out) false
@@ -592,7 +603,7 @@ let test_a_setting_says_what_it_holds () =
 ;;
 
 (* The settings screen says when a save applies. The name of a service, an
-   order, a preset or an SSH server is the operator's own word, so [server] and
+   order or an SSH server is the operator's own word, so [server] and
    [pool] name no part of the server here, and neither does the port of an SSH
    server. *)
 let test_a_save_names_when_its_table_applies () =
@@ -604,9 +615,6 @@ let test_a_save_names_when_its_table_applies () =
          (Candle_cfg_api.reload_scope_to_string
             (Candle_cfg_api.classify_runtime_key_reload_scope key)))
     [ "keeper_readers.operator_keepers", Candle_cfg_api.Hot_reload
-    ; "fusion.enabled", Candle_cfg_api.Hot_reload
-    ; "fusion.presets.trio.judge", Candle_cfg_api.Hot_reload
-    ; "fusion.presets.server.judge", Candle_cfg_api.Hot_reload
     ; "exec.ssh.endpoints.server.port", Candle_cfg_api.Hot_reload
     ; "providers.server.endpoint", Candle_cfg_api.Hot_reload
     ; "runtime.orders.pool.steps", Candle_cfg_api.Hot_reload
@@ -908,10 +916,9 @@ enabled = true
           (Some "true") (Config_boot_overrides.get_opt env)))
 ;;
 
-(* Three tables a save says are in force at once: who reads Operator Keepers
-   is asked of the configuration the save published, a deliberation loads
-   [fusion] as it starts, and a turn reads the Skill list the save published. *)
-let test_saved_readers_and_fusion_are_in_force () =
+(* The running configuration supplies the readers of Operator Keepers and
+   the Skill list a turn receives. Both take effect on save. *)
+let test_saved_readers_and_skills_are_in_force () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
     (* A catalogued pair, for the same reason as in the editor test. *)
@@ -928,13 +935,6 @@ max-concurrent = 1
 steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 [keeper_readers]
 operator_keepers = "admins"
-[fusion]
-enabled = true
-[fusion.presets.trio]
-panel = ["main"]
-panel_system_prompt = "Answer."
-judge = "main"
-judge_system_prompt = "Judge."
 |};
     let apply op =
       let decoded =
@@ -959,20 +959,12 @@ judge_system_prompt = "Judge."
         |> ignore
     in
     let readers () = Option.map Runtime_keeper_readers.spelling (Runtime.operator_keeper_readers ()) in
-    let fusion_enabled () =
-      match Fusion_config_loader.load ~base_path with
-      | Ok (policy : Fusion_policy.t) -> policy.enabled
-      | Error msg -> Alcotest.fail msg
-    in
     let save_readers value =
       apply (Wc.Set_scalar { table = "keeper_readers"; key = "operator_keepers"; value });
       Alcotest.(check (option string)) ("readers after saving " ^ value) (Some value) (readers ())
     in
     save_readers "everyone";
     save_readers "admins";
-    Alcotest.(check bool) "fusion before the save" true (fusion_enabled ());
-    apply (Wc.Set_bool { table = "fusion"; key = "enabled"; value = false });
-    Alcotest.(check bool) "fusion after the save" false (fusion_enabled ());
     let shown_skills () =
       match Server_skill_snapshot_runtime.lookup ~base_path with
       | Ok (Server_skill_snapshot_runtime.Ready { snapshot; config_path = _ }) ->
@@ -1385,9 +1377,9 @@ let () =
             `Quick
             test_runtime_editor_after_boot
         ; Alcotest.test_case
-            "saved Operator Keeper readers and Fusion are in force at once"
+            "saved Operator Keeper readers and skills are in force at once"
             `Quick
-            test_saved_readers_and_fusion_are_in_force
+            test_saved_readers_and_skills_are_in_force
         ; Alcotest.test_case
             "connector runtime schema, fail-closed validation, and slack.enabled hot-sync"
             `Quick

@@ -47,6 +47,11 @@ function another({ ink, ground }: Colours): string {
   const reads = (colour: string) => contrast(fromHex(colour)!, fromHex(ground)!), unlike = (colour: string) => distance(toRgb(fromHex(colour)!), toRgb(fromHex(ink)!))
   return top(OTHERS.toSorted((a, b) => reads(b) - reads(a)).slice(0, 2), unlike)!
 }
+/** A date or a time in a column that is far too narrow for it, beside a text. */
+const narrowed = (marked: (page: Right) => string) => added((_, page) => {
+  const columns = 'display:grid;grid-template-columns:20px 1fr;gap:8px;margin:16px 0;font-size:16px;overflow-wrap:anywhere'
+  return `<p ${PLANTED} style="${columns}"><b${marked(page)}>${oneOf(page, ['14일', '17:50', '2026'])}</b><span>${words(page, 12)}</span></p>`
+})
 const paler = (wanted: number) => (page: Right, { mark }: Both) => { const { ink, ground } = pair(page, mark); return `color:${thinned(ink, ground, wanted)}` }
 export const PLANTS: readonly Plant[] = [
   { kind: 'the lines of a text on each other', checks: ['tight'], unseen: 'lines that run into each other', plant: styled(() => 'line-height:.6') },
@@ -109,11 +114,9 @@ export const PLANTS: readonly Plant[] = [
     } },
   { kind: 'lines cut inside a Hangul word', checks: ['cut'], unseen: 'lines that end inside a word',
     plant: styled(() => 'word-break:break-all;max-width:11.4em', page => paragraph(page, 2, one => HANGUL.test(one.n.words) && isLong(one))) },
-  { kind: 'a date in a column that is too narrow for it', checks: ['cut'], unseen: 'words broken for want of room',
-    plant: added((_, page) => {
-      const columns = 'display:grid;grid-template-columns:20px 1fr;gap:8px;margin:16px 0;font-size:16px;overflow-wrap:anywhere'
-      return `<p ${PLANTED} style="${columns}"><b>${oneOf(page, ['14일', '17:50', '2026'])}</b><span>${words(page, 12)}</span></p>`
-    }) },
+  { kind: 'a date in a column that is too narrow for it', checks: ['cut'], unseen: 'words broken for want of room', plant: narrowed(() => '') },
+  { kind: 'a date broken in a part that is not read out', checks: ['cut'], unseen: 'words broken inside a picture',
+    plant: narrowed(page => oneOf(page, [' role="img" aria-label="Day"', ' aria-hidden="true"'])) },
   { kind: 'a column 3px out of line with the others', checks: [], unseen: 'edges that are nearly in line',
     plant: styled(() => 'margin-left:3px', page => {
       const inLine = (a: Both, b: Both) => a !== b && !!a.n.words && Math.abs(a.n.x - b.n.x) < 0.6 && Math.abs(a.w.x - b.w.x) < 0.6

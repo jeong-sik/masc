@@ -392,13 +392,7 @@ let out_ports_of_fact = function
    reach no cable but their own even when someone hands them to the engine. *)
 let out_port_matches_fact port fact =
   let ports = out_ports_of_fact fact in
-  let followed_by_the_host =
-    List.exists
-      (fun port ->
-        Option.is_some (FC.path_source_of_port port)
-        || FC.equal_out_port port FC.Out_owner_mention)
-      ports
-  in
+  let followed_by_the_host = List.exists FC.followed_by_host ports in
   (* The reviewer or the judge that a cable names is no part of its jack. *)
   List.exists (FC.equal_out_port (FC.port_as_written port)) ports
   || (FC.equal_out_port port FC.Out_all && not followed_by_the_host)
@@ -842,7 +836,7 @@ let validate_connector_cable (cable : cable) =
    once, so no other wake would be kept (RFC
    a-cable-brings-the-posts-that-call-the-owner D2). *)
 let validate_owner_mention_cable (cable : cable) =
-  let from_owner_mention = FC.equal_out_port cable.from_jack.port FC.Out_owner_mention in
+  let from_owner_mention = FC.requires_channel_filter cable.from_jack.port in
   match cable.filter with
   | Filter_channels _
     when from_owner_mention && FC.equal_wake_mode cable.wake FC.Wake_now ->

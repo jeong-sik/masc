@@ -240,6 +240,13 @@ val requires_operator_authority_out_port : out_port -> bool
 (** [out.owner_mention] or [out.tool_input]: a cable from it is an operator's to
     declare. *)
 
+val requires_channel_filter : out_port -> bool
+(** Posts that call the owner are taken from explicitly chosen channels. *)
+
+val followed_by_host : out_port -> bool
+(** The host follows these cables on the same Keeper. No event is
+    dispatched through the engine and no feedback behaviour is chosen. *)
+
 val required_refs_of_in_port : in_port -> ref_requirement
 
 (** When the receiving Keeper is woken for a cable delivery. *)

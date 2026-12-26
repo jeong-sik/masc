@@ -10,12 +10,12 @@ type cable_place =
       (** A cable is drawn between the card and this module, the one at the
           cable's other end. *)
 
-(* A Keeper's request and reply cables both return to the same Keeper.
-   Offer connector jacks only between a Keeper card and itself.
+(* A Keeper's request, reply, owner mention and tool cables return to
+   that Keeper. Offer these jacks only between a Keeper card and itself.
    The dock uses [Patchbay_drop_board.can_use_operator_ports] because
    it does not know who owns each card. Saving checks the actual pair
    of ports and the patch's authority for that Keeper. *)
-let offers_connector_path ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
+let offers_host_path ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
     (keeper_card : FC.module_addr) =
   match place with
   | In_a_splice -> false
@@ -29,8 +29,9 @@ let named_port key name =
    must describe the same inputs. The cable's writer filter is independent. *)
 let keeper_inputs ~place ctx card =
   let inbox = FC.In_keeper_inbox, "받은함" in
-  if offers_connector_path ~place ctx card then
-    [ inbox; FC.In_connector_turn, "채널 턴"; FC.In_connector_reply, "채널로 답장" ]
+  if offers_host_path ~place ctx card then
+    [ inbox; FC.In_connector_turn, "채널 턴"; FC.In_connector_reply, "채널로 답장"
+    ; FC.In_tool_run, "도구 실행" ]
   else [ inbox ]
 
 let default_wake_of_in_port = function
@@ -190,6 +191,56 @@ let legacy_output ({ owner; port } : FC.out_jack) =
   | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ -> false
 
+let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
+  let normalized_key =
+    match owner with
+    | FC.Mod_utility _
+      when (not (String.equal port_key "fire"))
+           && not (String.starts_with ~prefix:"branch:" port_key) ->
+        "branch:" ^ port_key
+    | FC.Mod_keeper _
+    | FC.Mod_group _
+    | FC.Mod_goal _
+    | FC.Mod_tasks
+    | FC.Mod_verifier
+    | FC.Mod_fusion _
+    | FC.Mod_board _
+    | FC.Mod_schedule _
+    | FC.Mod_addon _
+    | FC.Mod_tool _
+    | FC.Mod_utility _
+    | FC.Mod_walk _ ->
+        port_key
+  in
+  let raw =
+    Printf.sprintf "%s.out.%s" (FC.module_addr_to_string owner) normalized_key
+  in
+  match FC.parse_out_jack raw with
+  | Ok j when legacy_output j ->
+      Error (Patchbay_drop_intake.Invalid_answer { field_id = "out_port"; detail = "No event source for " ^ raw })
+  | Ok j -> Ok j
+  | Error detail -> Error (Patchbay_drop_intake.Invalid_answer { field_id = "out_port"; detail })
+
+(* Resolve a card's answer in exactly the same way when asking for a
+   port's extra fields and when committing the connection. *)
+let choose_output addr options answers =
+  match options, List.assoc_opt "out_port" answers with
+  | [ single ], None -> resolve_out_port_choice addr ~port_key:single.Patchbay_drop_intake.key
+  | _ :: _, (Some _ | None) ->
+      Result.bind (Patchbay_drop_intake.get_string_answer ~required:true "out_port" answers)
+        (fun port_key ->
+          Result.bind (resolve_out_port_choice addr ~port_key) (fun jack ->
+            if FC.followed_by_host jack.port
+               && not (List.exists
+                         (fun (opt : Patchbay_drop_intake.intake_option) -> String.equal opt.key port_key)
+                         options)
+            then Error (Patchbay_drop_intake.Commit_refused
+                          (Patchbay_drop_board.Refuse_no_compatible_ports (FC.out_jack_to_string jack)))
+            else Ok jack))
+  | [], (Some _ | None) ->
+      Error (Patchbay_drop_intake.Commit_refused
+               (Patchbay_drop_board.Refuse_no_compatible_ports (FC.module_addr_to_string addr)))
+
 let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patch_context)
     (addr : FC.module_addr) : Patchbay_drop_intake.intake_option list =
   let opt p label = { Patchbay_drop_intake.key = FC.out_port_to_string p; label } in
@@ -213,11 +264,12 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
         (* Last, so the output a Keeper card offers first stays the end of
            its turn. *)
         @
-        if offers_connector_path ~place ctx addr then
+        if offers_host_path ~place ctx addr then
           [
             named_port (FC.out_port_to_string FC.Out_connector_message) "채널 메시지";
             named_port (FC.out_port_to_string FC.Out_owner_mention) "주인을 부른 채널 글";
             named_port (FC.out_port_to_string (FC.Out_connector_answer { review = None })) "채널 답변";
+            named_port (FC.out_port_to_string (FC.Out_tool_input { judge = None })) "도구 호출";
           ]
         else [])
   | FC.Mod_group _ -> group_out_options
@@ -505,9 +557,7 @@ let keeper_inbox_required =
 
 (* A group with a variable quorum or a template to splice in has no
    concrete input yet. A host path cannot go through either. *)
-let requires_same_keeper (jack : FC.out_jack) =
-  Option.is_some (FC.path_source_of_port jack.port)
-  || FC.equal_out_port jack.port FC.Out_owner_mention
+let requires_same_keeper (jack : FC.out_jack) = FC.followed_by_host jack.port
 
 let can_reach_group jack =
   not (requires_same_keeper jack || FC.requires_keeper_inbox jack)
@@ -606,7 +656,7 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
    output is passed to [filter_in_options_for_out] again. *)
 let paired_outputs ~(ctx : Patchbay_drop_board.patch_context) ~src ~dst =
   match src with
-  | FC.Mod_keeper _ when offers_connector_path ~place:(At_an_end_facing dst) ctx src ->
+  | FC.Mod_keeper _ when offers_host_path ~place:(At_an_end_facing dst) ctx src ->
       let inputs =
         keeper_inputs ~place:(At_an_end_facing src) ctx dst
         |> List.map (fun (port, name) -> named_port (FC.in_port_to_string port) name)

@@ -55,7 +55,8 @@ type outcome =
 
 (** Drops [subject] on [target].
 
-    A cable the drop adds starts with no [when] filter and no gate. A cable
+    A new cable from [out.owner_mention] takes its [when] filter from an
+    explicit channel selection. Other new cables start with [any]. A cable
     spliced in two keeps the old cable's filter and gate on the half that
     leaves the same jack, so the splice does not widen when it fires.
 

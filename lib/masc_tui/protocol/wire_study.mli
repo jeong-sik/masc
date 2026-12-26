@@ -15,7 +15,11 @@ type fraction = { n : int; d : int }
 type measures = { score : fraction; participation : fraction; recovery : fraction }
 type citation = { source_id : string; pin : string; quote : string }
 type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
-type expectation = Choices of string list | Rubric of string list
+type expectation =
+  | Choices of string list
+  | Rubric of string list
+  | Withheld  (** The verdict voids or contradicts the original key and explanation. *)
+
 type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
 
 type card = {

@@ -50,14 +50,12 @@ let solution lang (card : Wire_study.card) =
     | None -> say "건너뜀" "Skipped"
   in
   let expected =
-    match card.verdict with
-    | Void -> []
-    | Correct | Incorrect | Skipped | Awaiting_judgment ->
-        match card.expected with
-        | Wire_study.Choices labels ->
-            [Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels]
-        | Wire_study.Rubric points ->
-            (Heading, say "채점 기준" "Rubric") :: List.map (fun p -> Text, "• " ^ p) points
+    match card.expected with
+    | Wire_study.Withheld -> []
+    | Choices labels ->
+        [Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels]
+    | Rubric points ->
+        (Heading, say "채점 기준" "Rubric") :: List.map (fun p -> Text, "• " ^ p) points
   in
   let quote (c : Wire_study.citation) =
     [ Caption, c.source_id ^ "  ·  " ^ c.pin; Text, "“" ^ c.quote ^ "”" ]

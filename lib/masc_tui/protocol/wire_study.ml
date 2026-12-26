@@ -16,7 +16,7 @@ type fraction = { n : int; d : int }
 type measures = { score : fraction; participation : fraction; recovery : fraction }
 type citation = { source_id : string; pin : string; quote : string }
 type verdict = Correct | Incorrect | Skipped | Awaiting_judgment | Void
-type expectation = Choices of string list | Rubric of string list
+type expectation = Choices of string list | Rubric of string list | Withheld
 type grading_problem = Grade_failed of string | Grants_changed | Body_unavailable | Exceeds_frame
 
 type card = {
@@ -108,6 +108,15 @@ let grading_problem fields =
                | _ -> Error ("unknown study delivery issue: " ^ problem))
       | _ -> Error ("unknown grading state: " ^ state)
 
+let conflicts_with_key verdict (response : Wire_approvals.ask_response) ids =
+  match verdict, response with
+  | (Correct | Incorrect), Ask_chose selected ->
+      let set = List.sort_uniq String.compare in
+      let same = List.equal String.equal (set ids) (set selected) in
+      same <> (verdict = Correct)
+  | (Correct | Incorrect), (Ask_wrote _ | Ask_skipped)
+  | (Skipped | Awaiting_judgment | Void), (Ask_chose _ | Ask_wrote _ | Ask_skipped) -> false
+
 let card ~field fields =
   let* item_id = required_nonblank_string fields "item_id" in
   let* topic = required_nonblank_string fields "topic" in
@@ -140,23 +149,32 @@ let card ~field fields =
     | "choices" ->
         let* ids = required_string_list key "choice_ids" in
         let* labels = map_result label ids in
-        if labels = [] then Error "missing study answer" else Ok (Choices labels)
+        if labels = [] then Error "missing study answer"
+        else if conflicts_with_key verdict given ids then Ok Withheld
+        else Ok (Choices labels)
     | "rubric" ->
         let* points = required_string_list key "points" in
         if points = [] then Error "missing study rubric" else Ok (Rubric points)
     | _ -> Error ("unknown study key: " ^ kind)
   in
+  let expected = if verdict = Void then Withheld else expected in
   let* judgments = required_list_field fields "judgments" in
-  let* rationale = match List.rev judgments with
-    | [] -> Ok None
-    | last :: _ -> Result.map Option.some (required_nonblank_string last "rationale")
+  let* judgment, rationale = match List.rev judgments with
+    | [] -> Ok (None, None)
+    | last :: _ ->
+        let* id = required_nonblank_string last "request_id" in
+        let* reason = required_nonblank_string last "rationale" in
+        Ok (Some (item_id, id), Some reason)
   in
-  let* explanation = optional_nonblank_string fields "explanation" in
+  let* explanation = match expected with
+    | Withheld -> Ok None
+    | Choices _ | Rubric _ -> optional_nonblank_string fields "explanation"
+  in
   let* sources = required_list_field fields "sources" in
   let* sources = decode_list "sources" citation sources in
   let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) choices in
-  Ok { item_id; topic; prompt; choices; response; expected;
-       verdict; grading_problem; rationale; explanation; sources }
+  Ok ({ item_id; topic; prompt; choices; response; expected;
+        verdict; grading_problem; rationale; explanation; sources }, judgment)
 
 let snapshot target json =
   let* _, body = unwrap_v2_or_raw json in
@@ -181,17 +199,31 @@ let snapshot target json =
   let questions = lane target.study.questions_lane in
   let review_lane = lane target.study.review_lane in
   let scores = lane target.study.measures_lane in
+  (* For repeated answers to one question, the review can carry the first
+     response while the graded row carries the last. Never reinstate a key
+     contradicted by that same judgment. Other attempts stay independent. *)
+  let withheld = Hashtbl.create 8 in
+  let review_card (card, judgment) =
+    if Option.exists (Hashtbl.mem withheld) judgment then
+      { card with expected = Withheld; explanation = None }
+    else card
+  in
   let rec read round review stats = function
     | [] ->
-        Ok (Results { round = List.rev round; review = List.rev review; measures = stats })
+        Ok (Results { round = List.rev round; review = List.rev_map review_card review; measures = stats })
     | row :: rest ->
         let* id = required_nonblank_string row "lane_id" in
         let* fields = required_object_field row "fields" in
         if String.equal id questions then
           let* ask_id = required_nonblank_string fields "ask_id" in
-          if String.equal ask_id target.ask_id then
-            let* answer = card ~field:"verdict" fields in
-            read (answer :: round) review stats rest
+          let selected = String.equal ask_id target.ask_id in
+          let* judgments = optional_list_field fields "judgments" in
+          if selected || judgments <> [] then
+            let* answer, judgment = card ~field:"verdict" fields in
+            (match answer.expected, judgment with
+             | Withheld, Some id -> Hashtbl.replace withheld id ()
+             | Withheld, None | (Choices _ | Rubric _), (Some _ | None) -> ());
+            read (if selected then answer :: round else round) review stats rest
           else read round review stats rest
         else if String.equal id review_lane then
           let* missed = card ~field:"latest" fields in

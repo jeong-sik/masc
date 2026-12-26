@@ -1073,7 +1073,7 @@ let test_study_observation () =
     | Latest_answer (Some target) -> target
     | Latest_answer None | Results _ -> Alcotest.fail "missing answer"
   in
-  let observe ?(grading = `Null) id kind =
+  let observe ?(grading = `Null) ?(written = false) id kind =
     let instance = `Assoc ["instance_id", `String id; "configuration", `Assoc ["id", `String "a"];
                            "runtime_presence", `String "live"] in
     let row lane fields =
@@ -1085,8 +1085,16 @@ let test_study_observation () =
          "choices":[{"choice_id":"x","label":"session"},
            {"choice_id":"y","label":"clock"}]},"response":{"kind":"chose","choice_ids":["y"]},
          "key":{"kind":"choices","choice_ids":["x"]},"explanation":"Only a posed session counts.",
-         "judgments":[{"rationale":"Earlier grade."},{"rationale":"This answer used time."}],
+         "judgments":[{"request_id":"g1","rationale":"Earlier grade."},
+                      {"request_id":"g2","rationale":"This answer used time."}],
          "sources":[{"source_id":"notes","pin":"demo@2","quote":"A posed session advances."}]}|}) in
+    let fields =
+      if not written then fields else
+        ("question", parse_json {|{"prompt":"Explain.","mode":"single","free_text":{"kind":"allowed"},"choices":[]}|})
+        :: ("response", parse_json {|{"kind":"wrote","text":"A clock."}|})
+        :: ("key", parse_json {|{"kind":"rubric","points":["Mention the session."]}|})
+        :: List.fold_left (fun f key -> List.remove_assoc key f) fields ["question"; "response"; "key"]
+    in
     let rows = [row "lessons" ["ask_id", `String "earlier"];
                 row "lessons" (["ask_id", `String "done"; "verdict", `String kind; "grading", grading] @ fields);
                 row "review" (("latest", `String kind) :: fields);
@@ -1106,6 +1114,12 @@ let test_study_observation () =
    | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
   Alcotest.(check bool) "a replacement instance cannot supply this grade" true
     (Result.is_error (observe "replaced" "incorrect"));
+  (match expect_ok "written feedback" (observe ~written:true "active" "incorrect") with
+   | Results { round = [{ expected = Rubric ["Mention the session."];
+                          rationale = Some "This answer used time.";
+                          explanation = Some "Only a posed session counts."; _ }];
+               review = [{ expected = Rubric _; explanation = Some _; rationale = Some _; _ }]; _ } -> ()
+   | Results _ | Latest_answer _ -> Alcotest.fail "a graded written answer keeps its rubric and explanation");
   let grading = parse_json {|{"state":"waiting","delivery":{"state":"grants_changed"}}|} in
   (match expect_ok "grade withheld" (observe ~grading "active" "awaiting_judgment") with
    | Results {round = [{verdict = Awaiting_judgment; grading_problem = Some Grants_changed; _}]; _} -> ()

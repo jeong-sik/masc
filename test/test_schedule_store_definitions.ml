@@ -598,10 +598,67 @@ let test_note_read_failure_is_not_schedule_absence () =
     (Workspace_core.read_text config (schedules_recovery_path config))
 ;;
 
+let test_unchanged_calendar_survives_missing_zone () =
+  with_workspace @@ fun config ->
+  let initial = insert_ok config (make_request ()) in
+  let state = read_state config in
+  let recurrence = Daily { hour = 9; minute = 0; second = 0; timezone = "Missing/Zone" } in
+  (* A previous host knew this region. The current one can still read
+     and edit the message, but must not schedule a new time in it. *)
+  let stored = { initial with recurrence } in
+  write_attempt_fixture config
+    { state with schedules = [stored]; version = state.version + 1 };
+  let payload = `Assoc ["kind", `String "consumer.note";
+                        "body", `Assoc ["text", `String "change the message"]] in
+  let update timing_update =
+    Schedule_service.update config ~authority:Operator_authority ~now:100. ~runner_tick_sec
+      ~schedule_id:stored.schedule_id ~requested_at:stored.requested_at
+      ~requested_by:stored.requested_by ~scheduled_by:stored.scheduled_by
+      ~due_at:(stored.due_at +. 60.) ~source:stored.source ~payload ~recurrence ~timing_update ()
+  in
+  let edited = match update Keep_timing with
+    | Ok row -> row
+    | Error error -> fail (Schedule_service.service_error_to_string error)
+  in
+  check (float 0.) "the saved instant is unchanged" stored.due_at edited.due_at;
+  check bool "the saved zone is unchanged" true (edited.recurrence = stored.recurrence);
+  check bool "the new content is stored" true (payload_to_yojson edited.payload = payload);
+  (match update Keep_recurrence with
+   | Error (Schedule_service.Store_error (Invalid_timing _)) -> ()
+   | Error error -> fail (Schedule_service.service_error_to_string error)
+   | Ok _ -> fail "moved a schedule in a missing zone");
+  check string "the refused edit did not replace the content" edited.schedule_instance_id
+    (current_candidate config ~schedule_id:stored.schedule_id).schedule_instance_id
+;;
+
+let test_due_edit_checks_the_current_calendar () =
+  with_workspace @@ fun config ->
+  let observed = insert_ok config (make_request ()) in
+  let update timing_update request =
+    update_request config ~authority:Operator_authority ~now:100. ~runner_tick_sec ~timing_update request
+  in
+  (* The first editor proposes an instant for a one-shot. Before that
+     write, a second editor changes the schedule to a daily wake. *)
+  let proposal = { (make_request ()) with due_at = max_unix_seconds -. 1. } in
+  check bool "the instant works for a one-shot" true (Result.is_ok (validate_new_timing proposal));
+  let recurrence = Daily { hour = 9; minute = 0; second = 0; timezone = "UTC" } in
+  let latest = store_ok "change recurrence" (update Replace_timing (make_request ~recurrence ())) in
+  (match update Keep_recurrence proposal with
+   | Error (Invalid_timing _) -> ()
+   | Error error -> fail (store_error_to_string error)
+   | Ok _ -> fail "accepted a daily wake with no later occurrence");
+  check string "the valid calendar was not replaced" latest.schedule_instance_id
+    (current_candidate config ~schedule_id:observed.schedule_id).schedule_instance_id
+;;
+
 let suites =
   [ ( "definitions"
     , [ test_case "change observer runs after unlock and skips noops" `Quick
             test_change_observer_runs_after_unlock_and_skips_noops
+      ; test_case "a message edit keeps a temporarily unavailable calendar" `Quick
+            test_unchanged_calendar_survives_missing_zone
+      ; test_case "a due-only edit checks the calendar under the ledger lock" `Quick
+            test_due_edit_checks_the_current_calendar
       ; test_case "change observer preserves caller cancellation" `Quick
             test_change_observer_preserves_caller_cancellation
       ; test_case "change observer revalidates after attempted write failure" `Quick

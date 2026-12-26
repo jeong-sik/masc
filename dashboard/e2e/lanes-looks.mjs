@@ -252,6 +252,66 @@ async function checkList(page) {
   record({ label: 'tab', initial: 'list', chosen: 'glass', restored: 'ink', reload: 'list', panel })
 }
 
+async function chooseDirectly(page, engine) {
+  await page.setViewportSize({width:1100,height:780})
+  const list = page.getByTestId('lanes-view-flows')
+  const root = page.getByTestId('lanes-workflows-root')
+  const toggle = page.getByRole('button',{ name: '그림 선택' })
+  await toggle.waitFor()
+  const area = await toggle.boundingBox()
+  assert.ok(area.width >= 24 && area.height >= 24)
+  await root.evaluate(node => {
+    window.seenPictures = []
+    window.gpuCalls = []
+    const make = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function(context) {
+      if (context === 'webgl' || context === 'webgl2') window.gpuCalls.push(context)
+      return make.apply(this, arguments)
+    }
+    new MutationObserver(records => {
+      for (const record of records) if (node.dataset.look) window.seenPictures.push(node.dataset.look)
+    }).observe(node, {attributes:true, attributeFilter:['data-look']})
+  })
+  await toggle.click()
+  await page.locator('.lk-looks').waitFor()
+  await page.keyboard.press('End')
+  const last = await page.evaluate(() => document.activeElement.getAttribute('data-testid'))
+  assert.equal(last, 'lanes-look-dusk')
+  await page.keyboard.press('Escape')
+  assert.equal(await toggle.evaluate(node => node === document.activeElement), true)
+  assert.equal(await list.getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.evaluate(() => window.tabProbe.chosen()),'list')
+  await toggle.click()
+  await page.getByTestId('lanes-look-quiet').click()
+  await page.locator('[data-look="quiet"] .lk-stage .scroll canvas').waitFor()
+  const gallery = page.locator('.lk-looks')
+  await gallery.waitFor({state:'hidden'})
+  if (engine === 'chromium') await page.screenshot({path:join(out,'direct-quiet.png')})
+  await list.click()
+  await toggle.waitFor()
+  await toggle.click()
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-testid')), 'lanes-look-quiet')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.locator('[data-look="dusk"] .lk-stage .scroll canvas').waitFor()
+  await gallery.waitFor({state:'hidden'})
+  if (engine === 'chromium') await page.screenshot({path:join(out,'direct-dusk.png')})
+  for (const [width,height] of [[980,780],[390,844],[1100,780]]) {
+    await page.setViewportSize({width,height})
+    if (width < 1040) await page.locator('[data-testid="lanes-view-flows"][aria-pressed="true"]').waitFor()
+    else await page.locator('[data-look="dusk"] .lk-stage .scroll canvas').waitFor()
+    assert.equal(await page.evaluate(() => window.tabProbe.chosen()), 'dusk')
+  }
+  const data = await page.evaluate(() => ({ gpu:window.gpuCalls, pictures:window.seenPictures,
+    saved: window.tabProbe.chosen(), overflow:document.documentElement.scrollWidth - innerWidth }))
+  record({ label:engine + '-direct',area,last,...data })
+  assert.equal(data.overflow,0)
+  assert.deepEqual(data.gpu, [])
+  assert.deepEqual([...new Set(data.pictures)], ['quiet','dusk'])
+  await page.reload()
+  await page.locator('[data-look="dusk"] .lk-stage .scroll canvas').waitFor()
+}
+
 async function keyboard(page, ids) {
   await page.setViewportSize({ width: 1380, height: 780 })
   const prevSheets = await page.evaluate(() => document.adoptedStyleSheets.length)
@@ -703,7 +763,13 @@ async function checkAmbient(page, id, engine) {
   const overlaps = lines.flatMap((a,i) => lines.slice(i+1).filter(b => a.left < b.right && a.right > b.left &&
     a.top < b.bottom && a.bottom > b.top).map(b => [a.word,b.word]))
   const outside = lines.filter(a => a.left < 0 || a.right > 1304 || a.top < 0 || a.bottom > 730)
-  await page.screenshot({ path: join(out, id + '-' + engine + '-focus.png') })
+  // Playwright's WebKit screenshot injects an inline style. Read this
+  // single canvas directly, keeping the same CSP and violation assertions.
+  const focusPath = join(out, id + '-' + engine + '-focus.png')
+  if (engine === 'webkit') {
+    const png = await page.locator('#stage .scroll canvas').evaluate(c => c.toDataURL('image/png').split(',')[1])
+    await writeFile(focusPath, Buffer.from(png, 'base64'))
+  } else await page.screenshot({ path: focusPath })
   await page.mouse.click(x+w/2,y+h/2)
   const clicked = await page.evaluate(() => window.probe.measure())
   const item = { label: id + '-' + engine + '-quiet', focus: after.pointed, initial: person.box, requests: after.requests,
@@ -725,6 +791,8 @@ async function run(engine, url, tab) {
   const browser = engine === chromium ? chrome : await engine.launch()
   try {
     const ids = await isolated(browser, url, page => page.evaluate(() => window.probe.ids))
+    try { await isolated(browser, new URL('?transfer', tab), page => chooseDirectly(page,engine.name())) }
+    catch (error) { report.failures.push(engine.name() + ' direct: ' + error.message); console.error(error) }
     for (const id of ['quiet', 'dusk']) {
       try { await isolated(browser, url, page => checkAmbient(page, id, engine.name())) }
       catch (error) { report.failures.push(engine.name() + ' ' + id + ': ' + error.message); console.error(error) }

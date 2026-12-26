@@ -7,6 +7,7 @@ open Masc
 
 module Channel = Keeper_process_channel
 module Host = Server_keeper_process_host
+module Lending = Server_keeper_lending
 module Lease = Keeper_process_lease
 module Link = Server_keeper_process_link
 module Paths = Server_keeper_process_paths
@@ -229,8 +230,11 @@ type server =
   ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   }
 
+let lend server = Lending.(start ~sw:server (reserve ~living:[]))
+
 let start { config; clock; net } ~executable ~server keeper_name =
-  Host.start ~sw:server ~clock ~net ~executable ~config ~keeper_name
+  let lending = lend server in
+  Host.start ~sw:server ~clock ~net ~executable ~config ~lending ~keeper_name
 ;;
 
 let held { config; _ } keeper_name =
@@ -387,7 +391,8 @@ let test_a_process_is_never_lost ({ clock; net; config } as here) ~masc =
    let host = start ~server cut in
    let pid = up here cut host in
    Alcotest.(check bool) "no fault on the way" true (Host.fault host = None);
-   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~keep:[ cut ];
+   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~lending:(lend server)
+     ~keep:[ cut ];
    Alcotest.(check bool) "a Keeper that is no more has no process" false (held here gone);
    Alcotest.(check (option int)) "the other one's goes on" (Some pid) (Host.pid host));
   Unix.rename
@@ -425,7 +430,12 @@ let play ~base_path ~keeper_name =
     ; pending_stimuli = 0
     }
   in
-  let hello () = Wire.Hello { keeper_name; pid = Unix.getpid (); projection } in
+  let hello () = Wire.Hello
+      { keeper_name
+      ; pid = Unix.getpid ()
+      ; projection
+      ; lending = { held = []; wanted = []; notes = [] }
+      } in
   let post ~author title : Wire.server_call =
     Board_tool
       { board_name = board_post
@@ -456,7 +466,7 @@ let play ~base_path ~keeper_name =
     let receive : Wire.to_keeper -> unit = function
       | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
       | Stop -> exit 0
-      | Standing _ | Deliver_stimulus _ | Submit_operation _ | Board_answer _ -> ()
+      | Standing _ | Deliver_stimulus _ | Submit_operation _ | Board_answer _ | Lending _ -> ()
     in
     let hello () =
       started link;

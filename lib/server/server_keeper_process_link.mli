@@ -26,6 +26,9 @@ val say : t -> Keeper_process_wire.to_server -> unit
 (** Without a connection nothing is sent: the next [hello] tells the server
     where things stand, and the server repeats what it still waits for. *)
 
+val say_after_hello : t -> Keeper_process_wire.to_server -> unit
+(** As {!say}, for what the hello covers: nothing is sent before it went out. *)
+
 val ask : t -> Keeper_process_wire.server_call -> Keeper_process_wire.call_answer
 (** Have the server do it, and wait for its answer across reconnects. *)
 

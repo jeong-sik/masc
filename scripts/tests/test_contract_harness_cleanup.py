@@ -38,6 +38,18 @@ class ContractHarnessCleanup(unittest.TestCase):
                     base_path, log_file = map(Path, result.stdout.splitlines())
                     self.assertEqual((base_path.exists(), log_file.exists()), (named, named))
 
+    def test_refuses_a_lasting_workspace_before_touching_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch, workspace = Path(tmp) / "scratch", Path(tmp) / "workspace"
+            scratch.mkdir()
+            workspace.mkdir()
+            result = subprocess.run(["bash", str(ROOT / "scripts/harness/contract/run_all.sh")],
+                                    env={"PATH": os.environ["PATH"], "TMPDIR": str(scratch),
+                                         "BASE_PATH": str(workspace)},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(list(workspace.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

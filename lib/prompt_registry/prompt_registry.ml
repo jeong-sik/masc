@@ -1041,7 +1041,10 @@ let read_override_file ~base_path =
    | exception Sys_error message ->
        Error (Prompt_override_persistence.Read_failed message))
   |> Result.map_error (fun error ->
-         Printf.sprintf "%s does not read: %s" path
+         Printf.sprintf
+           "%s does not read: %s. Repair the file, then restart the server so that it uses the \
+            prompts in it"
+           path
            (Prompt_override_persistence.error_to_string error))
 
 (* What the operator has saved, applied or not: an entry this process refuses

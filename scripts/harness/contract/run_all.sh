@@ -29,6 +29,15 @@ if [[ -z "${BASE_PATH:-}" ]]; then
   MADE_BASE_PATH="$(harness_mktemp_dir "masc-contract-workspace")"
   BASE_PATH="$MADE_BASE_PATH"
 fi
+# The contracts write tasks, posts and schedules, so refuse a workspace that is
+# not a temporary one before anything signs in to it.
+WORKSPACE="$(cd "$BASE_PATH" && pwd -P)"
+TMP_ROOT="$(cd "$(harness_tmp_root)" && pwd -P)"
+if [[ "$WORKSPACE" != "$TMP_ROOT"/* && "${CONTRACT_ALLOW_PERSISTENT_BASE:-0}" != "1" ]]; then
+  echo "FAIL: the contract harness writes in BASE_PATH, and ${WORKSPACE} is not below ${TMP_ROOT}" >&2
+  echo "Set CONTRACT_ALLOW_PERSISTENT_BASE=1 to run it in that workspace." >&2
+  exit 2
+fi
 MADE_LOG_FILE=""
 if [[ -z "${LOG_FILE:-}" ]]; then
   MADE_LOG_FILE="$(harness_mktemp_file "masc-contract-server" ".log")"

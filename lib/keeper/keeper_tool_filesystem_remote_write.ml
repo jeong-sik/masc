@@ -254,16 +254,17 @@ let append_in_place =
 
 (* A patch writes back a whole file made from the bytes this host received, so
    the endpoint replaces the file only while it holds those bytes. The name is
-   opened a second time here: another write may have put other bytes or another
-   file there since the read. The read's exit code does not say that all of its
-   bytes arrived, only that [cat] ended there; a read that lost its end fails
-   this check too. *)
+   opened a second time here: since the read, another write may have put other
+   bytes or another file there, or a command may have deleted it. The read's
+   exit code does not say that all of its bytes arrived, only that [cat] ended
+   there; a read that lost its end fails this check too. *)
 let patch_source_changed_exit = 4
 
 let patch_source_check ~source =
   Printf.sprintf
-    "s=$(sha256sum < \"./$b\") || drop; [ \"${s%%%% *}\" = %s ] || drop %d; "
-    (Agent_core_sha256.to_hex source) patch_source_changed_exit
+    "[ -e \"./$b\" ] || drop %d; s=$(sha256sum < \"./$b\") || drop; \
+     [ \"${s%%%% *}\" = %s ] || drop %d; "
+    patch_source_changed_exit (Agent_core_sha256.to_hex source) patch_source_changed_exit
 ;;
 
 let script_name = "masc-remote-write"

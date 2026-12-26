@@ -1154,7 +1154,11 @@ let test_patch_payload_replaces_only_the_bytes_that_were_read () =
       [ "a read that lost its end", "one two thre"; "a read of other bytes", "one two four!" ];
     check bool (name ^ ": the read of this file replaces it") true
       (payload argv_of ~dir ~file source = Unix.WEXITED 0);
-    check string (name ^ ": with the patched bytes") "patched" (read_file file)
+    check string (name ^ ": with the patched bytes") "patched" (read_file file);
+    Sys.remove file;
+    check bool (name ^ ": a file that is gone is not made again") true
+      (payload argv_of ~dir ~file source = changed);
+    check (array string) (name ^ ": and its folder stays empty") [||] (Sys.readdir dir)
   in
   let keeper_tree ~dir ~file mode =
     Keeper_tool_filesystem_remote_write.write_argv ~mode ~root:dir ~remote_path:file

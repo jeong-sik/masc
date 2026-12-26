@@ -133,6 +133,23 @@ test('a suggestion can be entered on its real port and channel when a second tra
   }
 })
 
+test('the next attack and its release need the same MIDI port, including a switch on the release tick', () => {
+  const lead = { ...part('source', []), ports: [{ tick: 1920, port: 1 }] }
+  const state = selection(lead)
+  state.draft = { tracks: [lead], parts: [] }
+  state.sections = [{ ...nextBar, tonic: 'C', scale: 'major', chord: 'C' }]
+  const entry = { ...note(64, 1920), channel: 0, port: 1 }
+  assert.ok(composition(state).ideas.length)
+  lead.ports.push({ tick: 2160, port: 2 })
+  assert.deepEqual(composition(state).ideas, [])
+  assert.equal(stepOccupancy(state.draft, lead, entry).kind, 'port')
+  lead.ports[1].tick = 2040
+  assert.deepEqual(composition(state).ideas, [])
+  lead.ports.push({ tick: 2160, port: 1 })
+  assert.ok(composition(state).ideas.length)
+  assert.equal(stepOccupancy(state.draft, lead, entry).kind, 'free')
+})
+
 test('a next note avoids a string still ringing or reserved by another strike during its duration', () => {
   const held = note(67, 1680, 480), soon = note(60, 2040, 240)
   const instrument = { ...guitar, tuning: [64, 59] }

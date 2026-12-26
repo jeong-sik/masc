@@ -37,6 +37,19 @@ test('a transition sounds the preceding bar, the current draft and only the tria
   assert.deepEqual(draft, before)
 })
 
+test('a transition cannot send the release of its trial to a different MIDI port', async () => {
+  const midi = midiSourceFromTracks([[
+    key(0, 0xc0, 27), key(0, 0x90, 76, 85), key(120, 0x80, 76, 0),
+    { tick: 2040, kind: 'meta', type: 0x21, data: [1] }, end(3840),
+  ]], { ppq: 480 })
+  const song = { kind: 'midi', midi, ...describePerformance({ kind: 'midi' }, midi), parts: [] }
+  const track = song.tracks[0]
+  const trial = { ...note(1920, 69, 240), id: 'new:audition', channel: 0, port: 0 }
+  await assert.rejects(transitionMidi(song, song, track, trial, []), /MIDI 포트/)
+  const short = await transitionMidi(song, song, track, { ...trial, duration: 60 }, [])
+  assert.deepEqual(notesOf(decode(short)), [[0, 76, 120], [1920, 69, 60]])
+})
+
 test('a comparison plays only the matched track of the other song at its own time resolution', async () => {
   const reference = project()
   const state = { song: { id: 'new', ppq: 960 }, track: { channel: 0, notes: [note(0, 60, 1440), note(2880, 61, 240)] },

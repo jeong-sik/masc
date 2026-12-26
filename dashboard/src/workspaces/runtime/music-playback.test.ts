@@ -464,6 +464,37 @@ it('reloads tuning before applying a capo when a remote save arrived with the se
   })))
 })
 
+it('refuses a move to a different MIDI port and a split attack and release before changing the draft', async () => {
+  const midi = midiSourceFromTracks([[
+    ...track(0, 'Lead', 60).slice(0, -1),
+    { tick: 2160, kind: 'meta', type: 0x21, data: [2] },
+    { tick: 3840, kind: 'meta', type: 0x2f, data: [] },
+  ]], { ppq: 480 })
+  const kept = savedSong(midi)
+  const { field, files } = await studio(kept.open(), 'Lead', kept.reply)
+  field('rollView').click()
+  const { pointer } = notesOf(field)
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  field('tick').value = '5'
+  field('apply').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('source port'))
+  expect(field('undo').disabled).toBe(true)
+  field('tick').value = '4'
+  field('duration').value = '0.5'
+  field('insert').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('MIDI 포트'))
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  field('tick').value = '4.5'
+  field('insert').click()
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes.map(n => [n.pitch, n.port])).toEqual([[60, 0], [60, 2]]))
+  field('stop').click()
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [2160, 60]]]))
+})
+
 it('plays a constant dynamic and a diminuendo from the same selection, with undo between them', async () => {
   const [name] = track(0, 'Lead', 64)
   const midi = midiSourceFromTracks([[name, ...[0, 480, 960].flatMap(tick => [

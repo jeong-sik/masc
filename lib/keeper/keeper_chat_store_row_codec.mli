@@ -1,5 +1,5 @@
-(** The JSON line of one chat row: writing a row, the ids it gets, and reading
-    its lifecycle fields back.
+(** The JSON line of one chat row: writing a row, the ids it gets, and the names
+    a stored row may have.
 
     [encode_line] writes a row as one JSON line. A row that comes without a
     [message_id] gets one from [mint_message_id], which joins the timestamp in
@@ -7,26 +7,8 @@
     process.
     [validate_row_fields] returns [Error] naming the first field of a stored
     row that the store does not know.
-    [parse_stream_lifecycle] and [parse_approval_lifecycle] read the
-    [stream_lifecycle] and [approval_lifecycle] fields of a stored row. A
-    value that does not decode is reported through
-    [report_persistence_read_drop] and read as [None].
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_types
-
-val parse_stream_lifecycle :
-  path:string ->
-  Yojson.Safe.t ->
-  stream_lifecycle_event list option
-
-val parse_approval_lifecycle :
-  path:string ->
-  Yojson.Safe.t ->
-  approval_lifecycle option
-
-val nonblank_string_of_json : Yojson.Safe.t option -> string option
-(** The text of a field that is present, is a string and is not only
-    whitespace. The text is returned as stored. *)
 
 val mint_message_id : ts:float -> string
 

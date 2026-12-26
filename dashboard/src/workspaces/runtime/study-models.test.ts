@@ -34,7 +34,8 @@ const source = [
     { key: 'provider-only', valueJson: '["permitted"]' },
   ] }),
 ]
-const settings = makeSettings({ services, orders: [makeOrder('study', source)], jobs: [grade] })
+const unconfigured = makeJob(author.name, [], { lacks: 'TABLE' })
+const settings = makeSettings({ services, orders: [makeOrder('study', source)], jobs: [grade, unconfigured] })
 const saved = makeSettings({ ...settings, revision: 'r2', jobs: [grade, makeJob(author.name, steps)] })
 
 beforeEach(() => {
@@ -52,7 +53,7 @@ function Setup() {
   return html`<${StudyModelFields} settings=${server.held.value} jobs=${jobs} behind=${false} />`
 }
 
-it('shows one installation, preserves a disabled job and sends just the selected order on confirmation', async () => {
+it('connects a job listed without a table and leaves the disabled job in the same installation alone', async () => {
   const view = render(html`<${Setup} />`)
   const button = within(view.container).getByRole<HTMLButtonElement>('button', { name: 'quiz-seoul/author 모델 연결' })
   expect(button.disabled).toBe(true)
@@ -90,12 +91,21 @@ it('never copies a changed order or overwrites an existing job when a save colli
   expect(server.sent).toHaveLength(1)
   const existing = makeSettings({ ...saved, revision: settings.revision })
   expect(connect.draw(existing)).toBeNull()
+  const followsDefault = makeJob(author.name, [], { followsDefault: true, lacks: 'MODEL' })
+  expect(connect.draw({ ...settings, jobs: [followsDefault] })).toBeNull()
+  expect(connect.draw({ ...settings, jobs: [makeJob(author.name, [], { enabled: false })] })).toBeNull()
   expect(connect.draw(makeSettings())).toBeNull()
   expect(connect.draw({ ...settings, services: [makeService('one', [])] })).toBeNull()
   expect(studyJobs('quiz-seoul', { 'other/author': {} })).toBeNull()
 })
 
-it('confirms a lost receipt from the installed job without submitting it again', async () => {
+it('fills the listed job in place and keeps the other jobs unchanged', () => {
+  const drawn = connectStudyJob(author, settings.revision, 'study').draw(settings)
+  expect(drawn?.jobs).toEqual([grade, expect.objectContaining({ name: author.name, steps, lacks: null })])
+})
+
+it('confirms a lost receipt for a job absent from the inventory without submitting it again', async () => {
+  server.begin({ ...settings, jobs: [grade] })
   server.next(() => {
     server.now = saved
     return { kind: 'failed', message: 'connection lost' }

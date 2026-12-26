@@ -116,6 +116,12 @@ export function stepsOf(settings: ModelSettings, chain: ChainRef): readonly Mode
   }
 }
 
+/** A running installation can advertise a job before it has settings.
+ *  A disabled job or one missing a model already has a table. */
+export function hasJobTable(job: ModelJob): boolean {
+  return job.lacks !== 'TABLE'
+}
+
 /** The steps a job was given. One that follows the default order has the steps of that order, and none of its own. */
 export const ownSteps = (job: ModelJob): readonly ModelStep[] => (job.followsDefault ? [] : job.steps)
 

@@ -6,7 +6,7 @@ import { useStoreRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
-import { orderNamed, type ModelJob, type ModelSettings } from '../models/model-types'
+import { hasJobTable, orderNamed, type ModelJob, type ModelSettings } from '../models/model-types'
 import { followModelSettings, isReadBehind, modelsLine, modelsRead } from '../models/models-read'
 import { refusalWords } from '../models/refusal-words'
 import { isUnheard, type Outcome } from '../models/save-line'
@@ -47,8 +47,8 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
   const chosen = choice?.revision === settings.revision ? orderNamed(settings, choice.name) : undefined
   const plan = chosen && studyOrder(settings, chosen)
   const options = settings.orders.filter(order => order.steps.length > 0)
-  const missing = jobs.filter(job => !settings.jobs.some(existing => existing.name === job.name))
-  const existing = settings.jobs.filter(job => jobs.some(output => output.name === job.name))
+  const existing = settings.jobs.filter(job => hasJobTable(job) && jobs.some(output => output.name === job.name))
+  const missing = jobs.filter(job => !existing.some(configured => configured.name === job.name))
   const busy = modelsLine.now.value
   const blocked = behind || typeof settings.changedRevision === 'string'
   const connect = async (job: StudyJob) => {

@@ -1,7 +1,7 @@
 import { isRecord } from '../../lib/type-guards'
 import { stepBody } from '../models/changes'
 import type { Edit } from '../models/edit'
-import { internalJobStep, orderNamed, serviceNamed, type ModelJob, type ModelOrder, type ModelSettings, type ModelStep } from '../models/model-types'
+import { hasJobTable, internalJobStep, orderNamed, serviceNamed, type ModelJob, type ModelOrder, type ModelSettings, type ModelStep } from '../models/model-types'
 import { chainWords } from '../models/words'
 
 export interface StudyJob {
@@ -52,13 +52,18 @@ export function connectStudyJob(job: StudyJob, revision: string, orderName: stri
     gone: { ko: '모델 설정이 바뀌었습니다. 연결할 순서를 다시 확인하세요.', en: 'Model settings changed. Check the order again.' },
     isUndrawn: true,
     draw: (settings: ModelSettings) => {
-      if (settings.revision !== revision || settings.jobs.some(entry => entry.name === name)) return null
+      if (settings.revision !== revision) return null
+      const current = settings.jobs.find(entry => entry.name === name)
+      if (current && hasJobTable(current)) return null
       const order = orderNamed(settings, orderName)
       const plan = order && studyOrder(settings, order)
       if (!plan) return null
       const added: ModelJob = { ...job, enabled: true, required: false, maxOutputTokens: null,
         followsDefault: false, steps: plan.steps, lacks: null, answersNow: null, resumesAt: null }
-      return { ...settings, jobs: [...settings.jobs, added] }
+      const jobs = current
+        ? settings.jobs.map(entry => entry === current ? added : entry)
+        : [...settings.jobs, added]
+      return { ...settings, jobs }
     },
     changes: (drawn) => {
       const added = drawn.jobs.find(entry => entry.name === name)

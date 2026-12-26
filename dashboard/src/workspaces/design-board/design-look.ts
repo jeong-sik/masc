@@ -4,9 +4,8 @@ import { useEffect, useRef, type PointerEvent } from 'react'
 import './design-look.css'
 import { html } from '../../lib/html'
 import type { Round } from './design-answers'
-import { shotOf, type Frame } from './design-frames'
+import { nameOf, shotOf, type Frame } from './design-frames'
 import type { Shelf } from './design-pictures'
-import { nameOf } from './design-stage'
 import type { Stand } from './design-stand'
 
 /** A tap brings a draft. A finger that stays this long only looks at it, and lets it go when it lifts. */

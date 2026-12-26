@@ -1,0 +1,224 @@
+/** Leaving a word at a place of a picture: the pins in the page, and what the beam offers for the place pointed at. */
+
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import './design-pinning.css'
+import { formatRelativeTime } from '../../lib/format-time'
+import { html } from '../../lib/html'
+import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import type { Shot, Word } from './design-answers'
+import type { Board } from './design-board'
+import type { Left } from './design-pins'
+
+/** The words that lie ready, each with the glass of its pin's head. */
+const READY = [
+  { say: '더 크게', glass: 'topaz' },
+  { say: '더 작게', glass: 'sapphire' },
+  { say: '답답합니다', glass: 'amethyst' },
+  { say: '빼 주세요', glass: 'onyx' },
+  { say: '이대로 두세요', glass: 'emerald' },
+] as const
+const glassOf = (say: string) => READY.find(ready => ready.say === say)?.glass
+
+type Place = Omit<Word, 'say'>
+
+/** What the person points at. */
+export type Pointed = { readonly kind: 'place'; readonly place: Place } | { readonly kind: 'word'; readonly word: Left }
+
+export interface Pinning {
+  readonly words: readonly Left[]
+  readonly pointed: Pointed | null
+  point(at: Pointed | null): void
+  /** Leaves this word where the person points. */
+  leave(say: string): void
+  takeBack(word: Left): Promise<string | null>
+  /** Sends once more what did not get there. */
+  send(): void
+}
+
+export function usePinning({ pins }: Board, design: string): Pinning {
+  const [at, point] = useState<Pointed | null>(null)
+  useEffect(() => { void pins.send(design) }, [pins, design])
+  const words = pins.of(design)
+  // A word is shown as it is now, and no more when it is gone.
+  const word = at?.kind === 'word' ? words.find(({ key }) => key === at.word.key) : undefined
+  const pointed = at?.kind !== 'word' ? at : word === undefined ? null : { kind: 'word' as const, word }
+
+  const pointing = pointed !== null
+  useEffect(() => {
+    if (!pointing) return
+    const close = (event: globalThis.KeyboardEvent) => {
+      if (!isDismissEscape(event)) return
+      event.preventDefault()
+      point(null)
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [pointing])
+
+  return {
+    words, pointed, point,
+    leave(say) {
+      if (at?.kind !== 'place') return
+      pins.leave(design, { ...at.place, say })
+      point(null)
+    },
+    takeBack: word => pins.takeBack(design, word),
+    send: () => { void pins.send(design) },
+  }
+}
+
+const within = (at: number, size: number) => Math.round(Math.max(0, Math.min(size - 1, at)))
+
+/** A point of the window as a place of the page that is drawn in this box, in the page's own pixels. */
+export const placeOn = ({ width, height }: Shot, box: DOMRect, left: number, top: number) => ({
+  x: within(((left - box.left) / box.width) * width, width),
+  y: within(((top - box.top) / box.height) * height, height),
+})
+
+/** From here to the right edge a tag has no room, so it hangs to the left. */
+const TAG_ROOM = 168
+
+const MOVES: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+}
+
+/** The pin in the person's hand. It can be drawn to another place, or moved with the arrow keys. */
+function PinInHand({ shot, scale, at, onMove }: {
+  shot: Shot; scale: number; at: Place; onMove: (to: { x: number; y: number }) => void
+}) {
+  const pin = useRef<HTMLButtonElement>(null)
+  /** How far from the place the finger took it. */
+  const grip = useRef({ left: 0, top: 0 })
+  useEffect(() => {
+    pin.current?.focus({ preventScroll: true })
+    // The beam has grown for the words, and may cover the place.
+    pin.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [at.x, at.y])
+  const page = () => pin.current!.parentElement!.getBoundingClientRect()
+  return html`
+    <button
+      ref=${pin} type="button" className="db-pin" data-in-hand="true" aria-label="핀. 화살표 키로 옮기고 엔터로 말을 고릅니다"
+      style=${{ left: at.x * scale, top: at.y * scale }}
+      onPointerDown=${(event: PointerEvent<HTMLButtonElement>) => {
+        if (event.button !== 0) return
+        const box = page()
+        grip.current = { left: event.clientX - box.left - at.x * scale, top: event.clientY - box.top - at.y * scale }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove=${(event: PointerEvent<HTMLButtonElement>) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+        onMove(placeOn(shot, page(), event.clientX - grip.current.left, event.clientY - grip.current.top))
+      }}
+      onKeyDown=${(event: KeyboardEvent<HTMLButtonElement>) => {
+        const move = MOVES[event.key]
+        if (move === undefined && event.key !== 'Enter') return
+        event.preventDefault()
+        if (move === undefined) { document.querySelector<HTMLElement>('.db-ready > button')?.focus(); return }
+        const by = event.shiftKey ? 40 : 8
+        onMove({ x: within(at.x + move[0] * by, shot.width), y: within(at.y + move[1] * by, shot.height) })
+      }}
+    ><i aria-hidden="true" /></button>`
+}
+
+/** The pins in the page of one draft, in the order in which the page is read. */
+export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; draft: number; shot: Shot; scale: number }) {
+  const { words, pointed, point } = pinning
+  const here = (at: Place) => at.draft === draft && at.frame === shot.frame
+  const open = pointed?.kind === 'word' ? pointed.word.key : undefined
+  return html`
+    ${words.filter(here).sort((one, other) => one.y - other.y || one.x - other.x).map(word => html`
+      <button
+        key=${word.key} type="button" className="db-pin" data-glass=${glassOf(word.say)} data-way=${word.way.kind}
+        data-turned=${(shot.width - word.x) * scale < TAG_ROOM || undefined}
+        aria-label=${`남긴 말: ${word.say}`} aria-expanded=${word.key === open}
+        style=${{ left: word.x * scale, top: word.y * scale }}
+        onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
+      ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
+    ${pointed?.kind === 'place' && here(pointed.place) && html`
+      <${PinInHand}
+        shot=${shot} scale=${scale} at=${pointed.place}
+        onMove=${(to: { x: number; y: number }) => point({ kind: 'place', place: { draft, frame: shot.frame, ...to } })}
+      />`}`
+}
+
+function Close({ onClose }: { onClose: () => void }) {
+  return html`
+    <button type="button" className="db-sign" aria-label="그만두기" title="그만두기" onClick=${onClose}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+    </button>`
+}
+
+function NewWord({ onSay, onClose }: { onSay: (say: string) => void; onClose: () => void }) {
+  const [own, setOwn] = useState('')
+  const said = own.trim()
+  return html`
+    <div className="db-hand" role="group" aria-label="이 자리에 남길 말">
+      <div className="db-ready">
+        ${READY.map(({ say, glass }) => html`
+          <button key=${say} type="button" className="db-tag" data-glass=${glass} onClick=${() => onSay(say)}>
+            <i aria-hidden="true" />${say}
+          </button>`)}
+      </div>
+      <div className="db-say">
+        <textarea
+          className="db-words" rows="1" aria-label="직접 쓰기" placeholder="직접 쓰기" enterKeyHint="send" value=${own}
+          onInput=${(event: { currentTarget: HTMLTextAreaElement }) => setOwn(event.currentTarget.value)}
+          onKeyDown=${(event: KeyboardEvent) => {
+            if (event.key !== 'Enter' || !isUnmodifiedKeyDown(event)) return
+            event.preventDefault()
+            if (said !== '') onSay(said)
+          }}
+        ></textarea>
+        <button type="button" className="db-key" disabled=${said === ''} onClick=${() => onSay(said)}>남기기</button>
+        <${Close} onClose=${onClose} />
+      </div>
+    </div>`
+}
+
+function LeftWord({ word: { say, way }, onTakeBack, onSend, onClose }: {
+  word: Left; onTakeBack: () => Promise<string | null>; onSend: () => void; onClose: () => void
+}) {
+  const [leaving, setLeaving] = useState(false)
+  const [stayed, setStayed] = useState<string | null>(null)
+  const words = useRef<HTMLDivElement>(null)
+  // The focus comes here, and goes back to the pin.
+  useEffect(() => {
+    const pin = document.querySelector<HTMLElement>('.db-pin[aria-expanded="true"]')
+    words.current?.focus({ preventScroll: true })
+    return () => pin?.focus({ preventScroll: true })
+  }, [])
+  const takeBack = async () => {
+    setLeaving(true)
+    setStayed(await onTakeBack())
+    setLeaving(false)
+  }
+  const trouble = way.kind === 'lost' || way.kind === 'refused' ? `아직 남기지 못했습니다. ${way.say}`
+    : stayed === null ? null : `빼지 못했습니다. ${stayed}`
+  return html`
+    <div ref=${words} className="db-hand db-said" role="group" aria-label="남긴 말" tabIndex=${-1}>
+      <p className=${glassOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>
+      ${way.kind === 'kept' && way.pin.on && html`<p className="db-quote">「${way.pin.on}」</p>`}
+      ${way.kind === 'kept' && html`<p className="db-quiet">${formatRelativeTime(way.pin.at)}</p>`}
+      <p className="db-note" role="status">${trouble}</p>
+      <div className="db-next">
+        ${way.kind === 'lost' && html`<button type="button" className="db-key" onClick=${onSend}>다시 보내기</button>`}
+        <button type="button" className="db-key db-soft" disabled=${leaving || way.kind === 'sending'} onClick=${takeBack}>
+          ${leaving ? '빼는 중' : '빼기'}
+        </button>
+        <${Close} onClose=${onClose} />
+      </div>
+    </div>`
+}
+
+/** What the beam offers for the place pointed at. */
+export function DesignWord({ pinning: { pointed, point, leave, takeBack, send } }: { pinning: Pinning }) {
+  const close = () => point(null)
+  switch (pointed?.kind) {
+    case undefined: return null
+    case 'place': return html`<${NewWord} onSay=${leave} onClose=${close} />`
+    case 'word': {
+      const { word } = pointed
+      return html`<${LeftWord} key=${word.key} word=${word} onTakeBack=${() => takeBack(word)} onSend=${send} onClose=${close} />`
+    }
+  }
+}

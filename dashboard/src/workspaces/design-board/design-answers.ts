@@ -71,16 +71,21 @@ export interface Round {
   readonly withdrawn: string | null
 }
 
-export interface Pin {
-  readonly id: number
+/** A word at a place of a draft: `x` and `y` are whole CSS pixels of the page in that frame. */
+export interface Word {
   readonly draft: number
   readonly frame: string
-  /** The place, in CSS pixels of the frame's page. */
   readonly x: number
   readonly y: number
+  readonly say: string
+}
+
+/** A word that the studio keeps. */
+export interface Pin extends Word {
+  readonly id: number
+  /** The element that lies there, and the words on it. */
   readonly mark?: string
   readonly on?: string
-  readonly say: string
   readonly at: number
 }
 
@@ -187,7 +192,7 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
   || 'The answer names a draft that was not shown'))
 
 const PinShape: WireSchema<Pin> = Schema.Struct({
-  id: FromOne, draft: FromOne, frame: Schema.NonEmptyString, x: Schema.Finite, y: Schema.Finite,
+  id: FromOne, draft: FromOne, frame: Schema.NonEmptyString, x: Schema.NonNegativeInt, y: Schema.NonNegativeInt,
   mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), say: Schema.String, at: Seconds,
 })
 
@@ -228,15 +233,19 @@ const PieceShape: WireSchema<Piece> = Schema.Struct({
   base64: Schema.NonEmptyString, next: Offset,
 })
 
-/** What each reading answers when it is confirmed. */
+/** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
   readonly picture: Piece
+  readonly pin: Pin
+  readonly unpin: null
 }
 
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
   picture: Schema.decodeUnknownSync(PieceShape),
+  pin: Schema.decodeUnknownSync(PinShape),
+  unpin: () => null,
 }

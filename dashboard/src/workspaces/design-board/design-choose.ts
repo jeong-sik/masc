@@ -5,11 +5,12 @@ import { html } from '../../lib/html'
 import { designBoardPath, designQuestionLink } from '../../routes/paths'
 import type { Facet, Round } from './design-answers'
 import type { Board } from './design-board'
-import { frameLike, framesOf, picturesIn, shotOf } from './design-frames'
+import { frameLike, framesOf, nameOf, picturesIn, shotOf } from './design-frames'
 import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
 import { forgetMarks, mark, marksOn, saysSomething, type Which } from './design-marks'
-import { DesignStage, nameOf } from './design-stage'
+import { DesignWord, usePinning } from './design-pinning'
+import { DesignStage, type Sheet } from './design-stage'
 import { useStand } from './design-stand'
 import { roundOf } from './design-store'
 
@@ -21,7 +22,8 @@ function Question({ board, round }: { board: Board; round: Round }) {
   const front = board.store.front.value
   const frames = framesOf(round)
   const [frame, setFrame] = useState(() => frameLike(frames, window.innerWidth)?.name ?? '')
-  const shots = round.order.flatMap(draft => shotOf(round, draft, frame) ?? [])
+  const sheets: readonly Sheet[] = round.order.map((draft, index) => ({ draft, name: nameOf(index), shot: shotOf(round, draft, frame) }))
+  const shots = sheets.flatMap(({ shot }) => shot ?? [])
   const single = round.order.length === 1
 
   const marks = marksOn(marksScope, round)
@@ -33,6 +35,8 @@ function Question({ board, round }: { board: Board; round: Round }) {
 
   const tall = Math.max(1, ...shots.map(shot => shot.height))
   const stand = useStand({ count: round.order.length, chosen, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const pinning = usePinning(board, round.design)
+  const pointing = pinning.pointed !== null
   const [hand, setHand] = useState<'folded' | 'open' | 'writes'>(() => (saysSomething(marks) ? 'open' : 'folded'))
 
   // The pictures of the frame on display come first. The rest are there before anybody turns to them.
@@ -74,19 +78,20 @@ function Question({ board, round }: { board: Board; round: Round }) {
   const card = front.kind === 'known' ? front.value.cards[round.design] : undefined
   const next = front.kind === 'known' ? front.value.waiting.find(one => one.ask !== round.ask && counter.waits(one)) : undefined
   return html`
-    <${DesignStage} shelf=${shelf} round=${round} frame=${frame} tall=${tall} stand=${stand} foot=${foot}>
+    <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       <h1>${round.question}</h1>
       ${card !== undefined && card.brief !== '' && html`<p>${card.brief}</p>`}
     <//>
     <footer className="db-beam">
-      ${open && hand !== 'folded' && html`
+      <${DesignWord} pinning=${pinning} />
+      ${!pointing && open && hand !== 'folded' && html`
         <${DesignHand}
           round=${round} marks=${marks} handIn=${handIn} locked=${locked} writes=${hand === 'writes'}
           onMark=${(change: { because?: readonly Facet[]; words?: string }) => mark(marksScope, round, change)}
           recipient=${counter.recipient(round)}
           onHandIn=${() => void counter.handIn(round)}
         />`}
-      ${!open && html`
+      ${!pointing && !open && html`
         <${DesignSaid} round=${round} said=${said} told=${handIn.kind === 'recorded' ? handIn.told : null} left=${marks.words.trim()}>
           ${next !== undefined && html`<a className="db-key" href=${`#${designQuestionLink(installationId, next)}`}>다음 물음</a>`}
           <a className="db-key db-soft" href=${`#${designBoardPath(installationId)}`}>볼 것</a>

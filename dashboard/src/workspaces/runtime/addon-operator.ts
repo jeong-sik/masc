@@ -18,9 +18,9 @@ export async function callOperator(
   return !signal.aborted && currentAdmin(epoch) && result.ok && isRecord(result.value) ? result.value : null
 }
 
-/** What the server says to a call that only reads the plugin. `null` when this session may not ask any more. The call
- *  is not given up once it is sent, and it leaves the pending reads of other screens as they are. */
-export async function readOperator(
+/** What the server says to a call that reads the plugin, or changes nothing outside it. `null` when this session may not
+ *  ask any more. The call is not given up once it is sent, and it leaves the pending reads of other screens as they are. */
+export async function askOperator(
   epoch: number, address: OperatorAddress, body: Record<string, unknown>,
 ): Promise<Result<unknown, ApiError> | null> {
   if (!currentAdmin(epoch)) return null

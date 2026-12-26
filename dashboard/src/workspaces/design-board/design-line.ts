@@ -4,7 +4,7 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
-import { readers, type Piece, type Results } from './design-answers'
+import { readers, type Piece, type Results, type Word } from './design-answers'
 
 /** What can be read, by the worker's name for it. */
 export interface Readings {
@@ -13,35 +13,49 @@ export interface Readings {
   readonly picture: { readonly sha: string; readonly from?: number }
 }
 
+/** What a person can do there. */
+export interface Acts {
+  readonly pin: { readonly design: string } & Word
+  readonly unpin: { readonly design: string; readonly id: number }
+}
+
 /** What was read, or what to tell the person about why it was not. */
 export type Reply<T> = Result<T, string>
+
+/** What became of an act. After `lost` it may be done or not, and the next reading of the design says which. */
+export type Became<T> =
+  | { readonly kind: 'done'; readonly value: T }
+  | { readonly kind: 'refused' | 'lost'; readonly say: string }
 
 /** Sends one action. `null` when this session may not ask any more. */
 export type Post = (action: Readonly<Record<string, unknown>>) => Promise<Result<unknown, ApiError> | null>
 
-function replyOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unknown) => T): Reply<T> {
-  if (answer === null) return err('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.')
-  if (!answer.ok) return err('디자인 스튜디오와 이어지지 않았습니다.')
+const refused = (more = '') => ({ kind: 'refused', say: `디자인 스튜디오가 거절했습니다.${more}` }) as const
+const lost = (say: string) => ({ kind: 'lost', say }) as const
+
+function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unknown) => T): Became<T> {
+  if (answer === null) return lost('이 계정으로는 디자인 스튜디오를 쓸 수 없습니다.')
+  if (!answer.ok) return answer.error.kind === 'validation' ? refused() : lost('디자인 스튜디오와 이어지지 않았습니다.')
   const { value } = answer
-  const unread = err('디자인 스튜디오의 답을 읽지 못했습니다.')
+  const unread = lost('디자인 스튜디오의 답을 읽지 못했습니다.')
   if (!isRecord(value)) return unread
   switch (value.status) {
     case 'confirmed':
       try {
-        return ok(read(value.result))
+        return { kind: 'done', value: read(value.result) }
       } catch (error) {
         if (!(error instanceof WireParseError)) throw error
         console.error('[design-board] An answer of the design studio does not fit:', error.message)
         return unread
       }
     case 'failed_before_effect':
-      return err(isRecord(value.result) && typeof value.result.message === 'string'
-        ? `디자인 스튜디오가 거절했습니다. ${value.result.message}`
-        : '디자인 스튜디오가 거절했습니다.')
+      return refused(isRecord(value.result) && typeof value.result.message === 'string' ? ` ${value.result.message}` : '')
     default:
       return unread
   }
 }
+
+const replyOf = <T>(became: Became<T>): Reply<T> => (became.kind === 'done' ? ok(became.value) : err(became.say))
 
 /** A piece of a kept file that somebody wants, and who takes the answer. */
 export interface Wanted {
@@ -52,6 +66,8 @@ export interface Wanted {
 
 export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
+  /** What a person does goes before everything that is only read. */
+  act<K extends keyof Acts>(kind: K, fields: Acts[K]): Promise<Became<Results[K]>>
   /** `next` says which piece to fetch whenever nobody waits for anything else. */
   fetchBetween(next: () => Wanted | undefined): void
   /** Something is wanted again. */
@@ -64,17 +80,18 @@ export interface Line {
  * time, and the pieces of pictures go last.
  */
 export function openLine(post: Post): Line {
-  const waiting: (() => Promise<void>)[] = []
+  type Call = () => Promise<void>
+  const acts: Call[] = []
+  const readings: Call[] = []
   let wanted: () => Wanted | undefined = () => undefined
   let busy = false
 
-  const send = async <K extends keyof Results>(kind: K, fields: Readings[K]) =>
-    replyOf(await post({ kind, ...fields }), readers[kind])
-  function next(): (() => Promise<void>) | undefined {
-    const reading = waiting.shift()
-    if (reading !== undefined) return reading
+  const send = async <K extends keyof Results>(kind: K, fields: object) => becameOf(await post({ kind, ...fields }), readers[kind])
+  function next(): Call | undefined {
+    const first = acts.shift() ?? readings.shift()
+    if (first !== undefined) return first
     const piece = wanted()
-    return piece && (async () => piece.take(await send('picture', { sha: piece.sha, from: piece.from })))
+    return piece && (async () => piece.take(replyOf(await send('picture', { sha: piece.sha, from: piece.from }))))
   }
   async function run() {
     if (busy) return
@@ -85,11 +102,13 @@ export function openLine(post: Post): Line {
       busy = false
     }
   }
+  const queued = <T>(row: Call[], call: () => Promise<T>) => new Promise<T>((resolve, reject) => {
+    row.push(() => call().then(resolve, reject))
+    void run()
+  })
   return {
-    read: (kind, fields) => new Promise((resolve, reject) => {
-      waiting.push(() => send(kind, fields).then(resolve, reject))
-      void run()
-    }),
+    read: (kind, fields) => queued(readings, async () => replyOf(await send(kind, fields))),
+    act: (kind, fields) => queued(acts, () => send(kind, fields)),
     fetchBetween: (source) => { wanted = source },
     wake: () => { void run() },
   }

@@ -229,12 +229,16 @@ before running it, download it first and review `/tmp/masc-install.sh`.
    account with a short probe.
 2. Choose a sandbox. Setup prepares the image, starts the workspace server, and
    opens the [dashboard](#dashboard) on [Patchbay](#patchbay).
-3. A new workspace starts with no Keepers. Click **+ Create Keeper** in
-   Patchbay's empty Keeper slot and give it a name and sandbox profile.
-4. In its chat, ask it to list its sandbox directory and post a task idea to the
-   Board. Open **Knowledge → Board** to verify the post, then connect a Patchbay
-   cable from an event output to the Keeper's input so work reaches it
-   automatically.
+3. In the empty Keeper slot on Patchbay, click **+ Keeper 만들기**. Name the Keeper
+   `scout`. In **개별 지시문** (instructions), enter “Complete the requested work
+   and report the result with supporting evidence.” This field is required.
+4. Choose the execution environment you prepared. For Docker, select the `base`
+   image. For a first conversation, try **언제 일하나 → 부르면 답하기** (Answers
+   when called). Click **만들기** to create the Keeper.
+5. Open `scout` under **Keepers** and ask it to list its sandbox directory.
+   Ask it to post a task idea to the Board and check **Knowledge → Board** for
+   the post. To give it work when an event arrives, connect the event output
+   to the Keeper's input on Patchbay.
 
 If setup stalls, run `masc doctor --base-path /path/to/your/workspace`. See
 [your first Keeper](docs/INSTALL.md#your-first-keeper-on-the-patchbay),

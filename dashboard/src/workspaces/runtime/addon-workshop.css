@@ -254,6 +254,18 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
 .lw-preview-head { flex-wrap: wrap; }
 .lw-plates { display: flex; align-items: center; gap: var(--sp-2); font-variant-numeric: tabular-nums; }
 .lw-plates button { min-height: 36px; }
+.lw-ask-id { color: var(--fg-2); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.lw-ask-id summary, .lw-rounds summary { cursor: pointer; }
+.lw-decision { display: grid; gap: var(--sp-2); min-width: 0; container-type: inline-size; }
+.lw-rounds { color: var(--fg-2); font-size: var(--fs-12); }
+.lw-rounds summary { font-weight: 600; }
+.lw-rounds ol { list-style: decimal; padding-left: 1.6em; margin: var(--sp-2) 0 0; }
+.lw-rounds li { padding: var(--sp-1) 0; border-top: 1px solid var(--line-1); }
+.lw-rounds li span { display: inline-block; min-width: 7em; }
+.lw-rounds li b { color: var(--warn-fg); margin-right: var(--sp-2); }
+.lw-rounds li[data-passed="true"] b { color: var(--ok-fg); }
+.lw-rounds small { font-size: inherit; }
+.lw-choose { justify-self: start; }
 .lw-view-count { margin-left: var(--sp-2); padding-left: var(--sp-2); border-left: 1px solid currentColor; }
 @media (max-width: 640px) {
   .lw-plates { order: 1; justify-content: space-between; width: 100%; }

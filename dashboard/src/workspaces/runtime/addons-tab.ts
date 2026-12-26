@@ -113,13 +113,13 @@ import {
 import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
-import { AddonWorkshop } from './addon-workshop'
+import { AddonWorkshop, DecisionPreview, workshopDecisions } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
-import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
+import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer, workshopRuns } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { impactTarget } from './addon-impact'
 import { ImpactChanges, InstalledChanges } from './addon-impact-view'
@@ -1214,6 +1214,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
+  const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
+    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, workshopRuns(selectedInstance.instance_id, rows))
+    : undefined
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
@@ -1577,9 +1580,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
       </div>
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
+        const decision = decisions?.get(ask.ask_id)
+        const preview = decision && selectedInstance && offer && html`
+          <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run}
+            target=${{ epoch, instance: selectedInstance, offer, enabled: canUseAddons && workshopUnavailable === null, refresh: () => void loadAddons('manual') }} />`
         return html`
           <${AddonAskCard}
-            key=${key}
+            key=${key} anchor=${decision?.anchor} preview=${preview}
             ask=${ask}
             draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
             isAdmin=${isAdmin}
@@ -2053,7 +2060,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${workshopVisible && selectedInstance && offer && html`
         <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
-          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} coverage=${payload?.coverage}
+          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} decisions=${decisions} coverage=${payload?.coverage}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
       `}

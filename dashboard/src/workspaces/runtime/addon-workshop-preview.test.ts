@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { AddonWorkshop } from './addon-workshop'
+import { AddonWorkshop, workshopDecisions } from './addon-workshop'
 import { matchesQuestion, previewSchema, readReceipt, submissionNote, workshopRuns, type QuestionRequest } from './addon-workshop-model'
 
 const preview = { schema: previewSchema, revision: 'a'.repeat(64) }
@@ -180,6 +180,25 @@ it('keeps archived reports visible when private reads are not available', () => 
     expect(screen.queryByRole('button', { name: '전체 페이지 미리보기' })).toBeNull()
   }
   expect(request).not.toHaveBeenCalled()
+})
+
+it('links only an unambiguous open question from the current installation to the reviewed run', () => {
+  const ask = { declaration_id: 'guide', title: 'Guide', ask_id: 'publish-1', asked_at: 1, keeper: null, context: null, questions: [] }
+  const old = { kind: 'review', ok: false, steps: 3, failed_steps: 3 }
+  const approved = { kind: 'review', ok: true, steps: 0, failed_steps: 0 }
+  const waiting = { ...row, fields: { ...row.fields, status: undefined, publication: null,
+    workshop: { ...progress, kind: 'waiting', ask_id: ask.ask_id, rounds: [old, approved],
+      delivery: { ...delivery, review: 'passed', job_url: null, upload: 'pending', publication: 'none' } } } }
+  const runs = workshopRuns('studio', [waiting])
+  expect(runs[0]!.progress.rounds?.map(item => [item.ok, item.failed])).toEqual([[false, 3], [true, 0]])
+  expect(workshopDecisions('guide', [ask], runs).get(ask.ask_id)?.run.id).toBe('one')
+  expect(workshopDecisions('unrelated', [ask], runs).size).toBe(0)
+  expect(workshopDecisions('guide', [{ ...ask, ask_id: 'other' }], runs).size).toBe(0)
+  expect(workshopDecisions('guide', [ask], [...runs, { ...runs[0]!, id: 'another' }]).size).toBe(0)
+  const conflict = { ...waiting, fields: { ...waiting.fields, dry: true } }
+  expect(workshopDecisions('guide', [ask], workshopRuns('studio', [conflict])).size).toBe(0)
+  const failed = { ...waiting, fields: { ...waiting.fields, workshop: { ...waiting.fields.workshop, delivery } } }
+  expect(workshopDecisions('guide', [ask], workshopRuns('studio', [failed])).size).toBe(0)
 })
 
 it('requests only the selected view and refuses a reply from another view of the same revision', async () => {

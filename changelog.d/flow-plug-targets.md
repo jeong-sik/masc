@@ -1,3 +1,4 @@
 ### Fixed
 
-- Clicking the right edge of a delivery label on the machine opens the same flow as its centre. The label and its pointer target use the same measured rectangle.
+- 기계에서 전송 표지의 오른쪽 끝을 눌러도 가운데를 누를 때와 같은 흐름이 열립니다.
+- 긴 안내 문구는 그림 안에 맞춰 줄을 바꿉니다. 촛불과 기계의 질문은 머리글과 조작부가 차지한 공간을 빼고 실제로 들어가는 글자 크기를 고릅니다.

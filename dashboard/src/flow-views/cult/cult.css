@@ -39,11 +39,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .layer.still * { transition: none; }
 .letter[hidden] { display: none; }
 .letter.off { opacity: 0.28; }
-.letter h3 { margin: 0; font: 400 17px/19px var(--name); color: #8e1638; white-space: nowrap; }
-.letter p { margin: 1px 0 0; font: 400 20px/1.2 var(--ko); word-break: keep-all; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.foot { margin-top: auto; padding: 0 2px 5px; display: flex; align-items: center; gap: 12px; }
+.letter h3 { flex: none; margin: 0; font: 400 17px/19px var(--name); color: #8e1638; white-space: nowrap; }
+.letter p { min-height: 0; margin: 1px 0 0; font: 400 20px/1.2 var(--ko); word-break: keep-all; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; }
+.foot { flex: none; margin-top: auto; padding: 0 2px 5px; display: flex; align-items: center; gap: 12px; }
 .foot b { flex: none; padding: 3px 15px 4px; border-radius: 13px 11px 14px 10px; background: var(--blood); box-shadow: 0 4px 0 #7d0a20; color: #fff0d2; font: 400 17px/1.2 var(--ko); white-space: nowrap; }
-.foot small { overflow: hidden; font: 700 13px/1.3 var(--small); color: #7d3042; text-overflow: ellipsis; white-space: nowrap; }
+.foot small { flex: 1; min-width: 0; overflow: hidden; font: 700 13px/1.3 var(--small); color: #7d3042; text-overflow: ellipsis; white-space: nowrap; }
 .say { z-index: 3; padding: 6px 14px 7px; border-radius: 15px 18px 14px 19px; background: var(--bone); box-shadow: 0 0 0 4px var(--ink); color: var(--ink); font: 400 17px/1.2 var(--name); }
 .say.refused { background: #ffb8c0; color: #6d0a20; font-family: var(--ko); font-size: 15px; }
 .say[hidden] { display: none; }

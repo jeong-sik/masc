@@ -2,7 +2,7 @@
 
 export interface Keyed<T> { readonly sync: (items: readonly T[]) => void; readonly each: (visit: (item: T, element: HTMLElement) => void) => void }
 
-export function keyed<T>(parent: HTMLElement, keyOf: (item: T) => string, make: (item: T) => HTMLElement, set: (item: T, element: HTMLElement) => void): Keyed<T> {
+export function keyed<T>(parent: HTMLElement, keyOf: (item: T) => string, make: (item: T) => HTMLElement, set: (item: T, element: HTMLElement, previous: T | undefined) => void): Keyed<T> {
   const made = new Map<string, { item: T; readonly element: HTMLElement }>()
   return {
     sync(items) {
@@ -11,13 +11,14 @@ export function keyed<T>(parent: HTMLElement, keyOf: (item: T) => string, make: 
         const key = keyOf(item)
         kept.add(key)
         let entry = made.get(key)
+        const previous = entry?.item
         if (entry === undefined) {
           entry = { item, element: make(item) }
           made.set(key, entry)
           parent.append(entry.element)
         }
         entry.item = item
-        set(item, entry.element)
+        set(item, entry.element, previous)
       }
       for (const [key, { element }] of made) if (!kept.has(key)) { element.remove(); made.delete(key) }
     },

@@ -7,6 +7,44 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { build, preview } from 'vite'
 
+async function checkQuestion(page, view) {
+  const selector = view === 'cult' ? '.letter:not([hidden]) p' : '.slip:not(.folded) p'
+  const change = async text => {
+    const target = await page.evaluate(value => window.question(value), text)
+    await page.waitForFunction(({ selector, text }) => {
+      const host = document.getElementById('stage').firstElementChild
+      return host.shadowRoot.querySelector(selector)?.textContent === text
+    }, { selector, text })
+    const bounds = await page.locator('#stage ' + selector).evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const parent = el.closest('.letter, .slip')
+      const head = parent.querySelector('h2, h3').getBoundingClientRect()
+      const foot = parent.querySelector('.foot')
+      const end = (foot ?? parent).getBoundingClientRect()
+      const style = getComputedStyle(el)
+      return {
+        x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, height: box.height,
+        headGap: box.top - head.bottom, bottomGap: (foot ? end.top : end.bottom) - box.bottom,
+        overflow: el.scrollWidth - el.clientWidth, size: parseFloat(style.fontSize),
+        line: parseFloat(style.lineHeight), clamped: Number(style.webkitLineClamp) > 0,
+      }
+    })
+    console.log(JSON.stringify({ view, question: target.id, ...bounds }))
+    assert.ok(bounds.width > 0 && bounds.height >= bounds.line - 1, view + ' hid the question')
+    assert.ok(bounds.headGap >= 0 && bounds.bottomGap >= 0 && bounds.overflow <= 1, view + ' covered a question control')
+    return { target, ...bounds }
+  }
+  const first = await change('보낼까요?')
+  const long = await change('소식이도착한후어느쪽으로전할까요'.repeat(32))
+  assert.ok(!first.clamped && long.clamped && first.size > long.size, view + ' did not adapt to wrapping')
+  const before = await page.evaluate(() => window.frameProbe().opens)
+  await page.mouse.click(long.x, long.y)
+  await page.waitForFunction(n => window.frameProbe().opens > n, before)
+  assert.deepEqual(await page.evaluate(() => window.frameProbe().opened), long.target)
+  const last = await change('다시 열까요?')
+  assert.ok(!last.clamped && last.size === first.size, view + ' retained a stale question size')
+}
+
 export async function checkFlowFrames(browser, base) {
   const initial = { width: 1304, height: 730 }
   const resized = { width: 1040, height: 620 }
@@ -81,6 +119,7 @@ export async function checkFlowFrames(browser, base) {
         assert.equal(centre.kind, 'flow')
         assert.deepEqual(edge, centre)
       }
+      if (view === 'machine' || view === 'cult') await checkQuestion(page, view)
       assert.deepEqual(await page.evaluate(() => window.closeView()), { mounted: 0, fonts: 0, sheets: 0 })
       assert.deepEqual(failures, [])
     } finally { await context.close() }

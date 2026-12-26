@@ -53,12 +53,12 @@
 .slip.folded { justify-content: center; padding: 0; flex-direction: column; gap: 5px; }
 .slip + .slip::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: radial-gradient(circle, rgb(var(--shade) / .75) 1.300px, transparent 1.700px) 0 0 / 3px 7px; }
 @keyframes print { from { translate: -60px; opacity: 0; } }
-.words { min-width: 0; flex: 1; }
-.slip h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; color: var(--ink-2); font: 600 15px/1 var(--narrow); white-space: nowrap; }
-.slip h2 b { font-weight: 600; }
+.words { min-width: 0; flex: 1; display: flex; flex-direction: column; max-height: 100%; }
+.slip h2 { flex: none; display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; color: var(--ink-2); font: 600 15px/15px var(--narrow); white-space: nowrap; }
+.slip h2 b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .slip em { font: 700 13px/1 var(--korean); color: #C01D10; white-space: nowrap; }
 .slip h2 i { font: 700 12px/1 var(--korean); color: var(--ink-2); }
-.slip p { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; line-height: 1.32; letter-spacing: -.03em; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.slip p { min-height: 0; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; font-weight: 700; line-height: 1.32; letter-spacing: -.03em; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .folded em { font-size: 12px; }
 .rest b { font: 700 20px/1 var(--figures); color: #C01D10; }
 

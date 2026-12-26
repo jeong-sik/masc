@@ -591,7 +591,7 @@ let reread_lane_addons (m : Model.t) =
         in
         let addons =
           if Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_addons_browser
-             && runtime.addon_view <> History && runtime.addon_view <> Catalog
+             && Runtime_state.without_logs runtime.addon_view <> History && runtime.addon_view <> Catalog
           then [ get_cmd e Cmd.Get_lane_addons;
                  get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
           else []

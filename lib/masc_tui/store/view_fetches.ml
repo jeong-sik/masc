@@ -1607,8 +1607,9 @@ let fetches_for_workspace ~force (m : Model.t) =
           (match m.runtime.addon_view with
           | History ->
               [] |> add_if (needs_read ~force m m.runtime.addon_history) Cmd.Get_addon_history
+          | Logs `History -> Addon_inspector_reads.requested ~force m
           | Catalog -> catalog_reqs
-          | Installations | Logs | Browser ->
+          | Installations | Logs `Current | Browser ->
               Addon_inspector_reads.requested ~force m
               |> add_if (needs_fetch ~force m.runtime.lane_addons) Cmd.Get_lane_addons
               |> add_if (needs_fetch ~force m.runtime.lane_addon_asks)

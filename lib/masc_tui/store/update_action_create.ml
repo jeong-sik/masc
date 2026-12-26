@@ -66,7 +66,7 @@ let in_runtime ~now (m : Model.t) =
   | Runtime_addons_browser -> (
       match m.runtime.addon_view with
       | Installations | Catalog -> open_addon_attach_modal m
-      | Logs | History | Browser -> m, [])
+      | Logs _ | History | Browser -> m, [])
   | Runtime_tools_usage -> (
       match m.runtime.tools_subview with
       | Tools_keeper_skills -> new_skill ~now m

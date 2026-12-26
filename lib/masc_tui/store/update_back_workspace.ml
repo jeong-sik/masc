@@ -48,7 +48,10 @@ let leave_pane (m : Model.t) =
   | Nav.Runtime
     when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
          && m.runtime.addon_view <> Installations ->
-      Addon_navigation.show Installations m
+      let destination = match m.runtime.addon_view with
+        | Logs `History -> Runtime_state.History
+        | Installations | History | Catalog | Browser | Logs `Current -> Runtime_state.Installations in
+      Addon_navigation.show destination m
   | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra | Nav.Runtime ->
       return_or_clear m
 

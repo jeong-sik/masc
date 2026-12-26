@@ -13,6 +13,7 @@ import { families } from '../src/faces.ts'
 import { openFonts, type WholeFonts } from '../src/fonts.ts'
 import { openFont } from '../src/sfnt.ts'
 import { decided } from './decided.ts'
+import { letterless } from './letterless.ts'
 
 const parcel = (name: string, text = name): Parcel => ({ name, data: Buffer.from(text) })
 

@@ -83,8 +83,8 @@ export interface Sheet extends Sized {
  * of its own is made smaller, and all of them are where there are too many.
  */
 export async function sets(browser: Browser, all: readonly (readonly Glimpse[])[]): Promise<Sheet> {
-  // No label is wider than two of its heights, or it has the room of both.
-  const NEAR = 8, STEP = 0.95, NAMED = LABEL * 2
+  // In the widest of the fonts that systems have for their own words, a letter of a label takes 0.7 of its size.
+  const NEAR = 8, STEP = 0.95, LETTER = 14
   const fitted = all.map(set => {
     const between = NEAR * (set.length - 1), wide = set.reduce((sum, { width }) => sum + width, 0)
     return { set, between, fits: Math.min(1, (EDGE - 2 * GAP - between) / wide) }
@@ -92,10 +92,14 @@ export async function sets(browser: Browser, all: readonly (readonly Glimpse[])[
   const lay = (scale: number) => {
     let x = GAP, y = GAP, high = 0, width = 0
     const cells = fitted.flatMap(({ set, between, fits }) => {
-      const drawn = set.map(({ picture, label, width, height, tall = 1, blur = 0 }) => ({ picture, label, tall, blur: blur * fits * scale, w: Math.max(1, Math.floor(width * fits * scale)), h: Math.max(1, Math.floor(height * fits * scale)) }))
-      const wide = drawn.reduce((sum, { w }) => sum + Math.max(w, NAMED), between)
+      const drawn = set.map(({ picture, label, width, height, tall = 1, blur = 0 }, i) => {
+        const w = Math.max(1, Math.floor(width * fits * scale)), h = Math.max(1, Math.floor(height * fits * scale))
+        // A label goes on over the next picture where that has none.
+        return { picture, label, tall, blur: blur * fits * scale, w, h, room: set[i + 1]?.label === '' ? w : Math.max(w, label.length * LETTER) }
+      })
+      const wide = drawn.reduce((sum, { room }) => sum + room, between)
       if (x > GAP && x + wide > EDGE - GAP) { x = GAP; y += high + GAP; high = 0 }
-      const placed = drawn.map(one => { const at = { ...one, x, y }; x += Math.max(one.w, NAMED) + NEAR; return at })
+      const placed = drawn.map(one => { const at = { ...one, x, y }; x += one.room + NEAR; return at })
       x += GAP - NEAR
       width = Math.max(width, x)
       high = Math.max(high, ...drawn.map(({ h }) => LABEL + h))

@@ -266,6 +266,12 @@ def picture(tools: Tools) -> None:
             say(f"  {language}: {hand.said}")
             for line in hand.seen.splitlines():
                 say(f"         | {line}")
+        for task, want in (("edit", {"order": "main"}), ("why", {"order": "main", "keeper": "planner"}), ("replace", {"from": "claude-opus-5-5", "to": "glm-5.3"}), ("phone", {})):
+            hand = browser.perform(running.server, f"picture-{task}", want, running.world.root / f"models-{task}.png",
+                                   language="ko", scale=2, fonts=tools.fonts)
+            say(f"  {task}: {hand.error or 'drawn'}")
+            for line in hand.seen.splitlines():
+                say(f"         | {line}")
 
 
 def dashboard(tools: Tools) -> None:

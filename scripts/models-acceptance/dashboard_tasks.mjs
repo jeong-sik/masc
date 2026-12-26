@@ -423,6 +423,48 @@ const tasks = {
     return { mails: await read(page.getByText('@')), heads, console: problems }
   },
 
+  /** The card of an order while a person picks a model in it. Nothing is saved. */
+  'picture-edit': async ({ order: name }) => {
+    await menu()
+    await click(step(name, 0))
+    await editor.waitFor()
+    await page.waitForTimeout(SETTLE_MS)
+    await page.setViewportSize({ width: 1440, height: 1400 })
+    await page.mouse.move(0, 0)
+    await order(name).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(SETTLE_MS)
+    frame = await order(name).boundingBox()
+  },
+  /** The card of an order once a person has pressed one of its Keepers. */
+  'picture-why': async ({ order: name, keeper: who }) => {
+    await menu()
+    await click(keeper(who))
+    await page.setViewportSize({ width: 1440, height: 1400 })
+    await page.mouse.move(0, 0)
+    await order(name).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(SETTLE_MS)
+    frame = await order(name).boundingBox()
+  },
+  /** The window that replaces a model everywhere, with what the new one does not take. Nothing is saved. */
+  'picture-replace': async ({ from, to }) => {
+    await menu()
+    await click(button('모든 곳에서 모델 바꾸기'))
+    await click(dialog.getByTestId('models-replace-from').filter({ has: page.getByText(from, { exact: true }) }))
+    await click(option(to, dialog))
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(SETTLE_MS)
+    frame = await dialog.boundingBox()
+  },
+  /** What a phone shows first. */
+  'picture-phone': async () => {
+    await menu()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => { for (const element of document.querySelectorAll('*')) if (element.scrollTop > 0) element.scrollTop = 0 })
+    await page.waitForTimeout(SETTLE_MS)
+    frame = { x: 0, y: 0, width: 390, height: 844 }
+  },
+
   // The four planted faults, as far as the screen lets a person go.
   'fault-service': async ({ order: name, service, model }) => {
     await menu()

@@ -3250,9 +3250,9 @@ let test_sandbox_d5_progressive_disclosure () =
     empty_wide.show_storage_card;
   Alcotest.(check bool) "empty has no storage alert lead" false
     empty_wide.storage_first;
-  Alcotest.(check int) "empty wide collapses to 1 quiet row" 1
+  Alcotest.(check int) "empty wide has a quiet row and pending report" 2
     empty_wide.top_height;
-  Alcotest.(check int) "empty compact collapses to 1 quiet row" 1
+  Alcotest.(check int) "empty compact has a quiet row and pending report" 2
     empty_compact.top_height;
   Alcotest.(check int) "empty lists 4 quiet empty groups" 4
     (List.length empty_wide.quiet_empty_groups);
@@ -3301,7 +3301,7 @@ let test_sandbox_d5_progressive_disclosure () =
     vm_only.storage_first;
   Alcotest.(check int) "vm_only lists 3 quiet empty groups" 3
     (List.length vm_only.quiet_empty_groups);
-  Alcotest.(check int) "vm_only top_height stays 6 (5 card + 1 quiet)" 6
+  Alcotest.(check int) "vm_only reserves the card, quiet row and pending report" 7
     vm_only.top_height;
   let vm_alert =
     Sandbox_inspection.summary_layout ~wide:true
@@ -3329,8 +3329,8 @@ let test_sandbox_d5_progressive_disclosure () =
     vm_alert_compact.storage_first;
   Alcotest.(check int) "compact vm_alert lists 3 quiet empty groups" 3
     (List.length vm_alert_compact.quiet_empty_groups);
-  Alcotest.(check int) "compact vm_alert reserves 2 borders + storage + vm + quiet"
-    5 vm_alert_compact.top_height;
+  Alcotest.(check int) "compact vm_alert reserves the pending report below the cards"
+    6 vm_alert_compact.top_height;
   (* A Keeper whose cleanup asks for a look is named above the list, and its
      own rows say why. *)
   let result ~keeper ~outcome ~needs_look : Sandboxes_graphql_t.keeper_cleanup_result =
@@ -3382,12 +3382,17 @@ let test_sandbox_d5_progressive_disclosure () =
   let with_left_volumes fields =
     { empty_snap with volume_gc_report = Some (`Assoc [ "left_volumes", `Assoc fields ]) }
   in
-  let left_volumes fields =
-    let snap = with_left_volumes fields in
+  let reading snap =
     let layout = Sandbox_inspection.summary_layout ~wide:false snap in
-    Sandbox_inspection.left_volumes snap
-    |> Option.map (fun state ->
-      state, List.exists snd layout.volume_lines)
+    Sandbox_inspection.left_volumes snap, List.map snd layout.volume_lines
+  in
+  let left_volumes fields = reading (with_left_volumes fields) in
+  let skipped =
+    { empty_snap with volume_gc_report =
+        Some (`Assoc [ "outcome", `String "skipped"; "reason", `String "no container service" ]) }
+  in
+  let no_count =
+    { empty_snap with volume_gc_report = Some (`Assoc [ "outcome", `String "failed" ]) }
   in
   let counts count size_bytes size_unknown records_not_read =
     [ "count", `Int count; "size_bytes", `Int size_bytes; "size_unknown", `Int size_unknown;
@@ -3399,17 +3404,27 @@ let test_sandbox_d5_progressive_disclosure () =
   let measured : Sandbox_inspection.observed_volumes =
     { count = 3; size_bytes = 2 * 1024 * 1024 * 1024; size_unknown = 1 }
   in
-  Alcotest.(check bool) "all records read and nothing left" true (counted 0 0 0 0 = None);
+  Alcotest.(check bool) "waiting for the first report" true
+    (reading empty_snap = (Sandbox_inspection.Report_pending, [ false ]));
+  Alcotest.(check bool) "skipping a pass does not count any volumes" true
+    (reading skipped = (Sandbox_inspection.Report_skipped, [ false ]));
+  Alcotest.(check bool) "a report without a count is not zero" true
+    (reading no_count = (Sandbox_inspection.Count_unavailable, [ true ]));
+  Alcotest.(check bool) "an inconsistent zero is not a complete count" true
+    (counted 0 0 1 0 = (Sandbox_inspection.Count_unavailable, [ true ]));
+  Alcotest.(check bool) "only a verified empty inventory is quiet" true
+    (counted 0 0 0 0 =
+       (Sandbox_inspection.Counted { count = 0; size_bytes = 0; size_unknown = 0 }, []));
   Alcotest.(check bool) "every record read, some sizes unknown" true
-    (counted 3 measured.size_bytes 1 0 = Some (Sandbox_inspection.Counted measured, false));
+    (counted 3 measured.size_bytes 1 0 = (Sandbox_inspection.Counted measured, [ false ]));
   Alcotest.(check bool) "an unreadable record precludes a zero total" true
     (counted 0 0 0 1 =
-       Some (Sandbox_inspection.Partially_read { records_not_read = 1; observed = None }, true));
+       (Sandbox_inspection.Partially_read { records_not_read = 1; observed = None }, [ true ]));
   Alcotest.(check bool) "warn and retain the observed subtotal" true
     (counted 3 measured.size_bytes 1 2 =
-       Some (Sandbox_inspection.Partially_read { records_not_read = 2; observed = Some measured }, true));
+       (Sandbox_inspection.Partially_read { records_not_read = 2; observed = Some measured }, [ true; true ]));
   Alcotest.(check bool) "no reading at all" true
-    (left_volumes [ "error", `String "no answer" ] = Some (Sandbox_inspection.Not_read "no answer", true));
+    (left_volumes [ "error", `String "no answer" ] = (Sandbox_inspection.Not_read "no answer", [ true ]));
   let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
     {
       empty_snap with
@@ -3459,8 +3474,8 @@ let test_sandbox_d5_progressive_disclosure () =
     catalog_unavail_wide.show_ssh_card;
   Alcotest.(check int) "catalog_unavailable lists only microVM 0 & Docker 0" 2
     (List.length catalog_unavail_wide.quiet_empty_groups);
-  Alcotest.(check int) "catalog_unavailable compact reserves 2 + ssh + storage + quiet"
-    5 catalog_unavail_compact.top_height;
+  Alcotest.(check int) "compact keeps SSH, storage, quiet groups and the pending report"
+    6 catalog_unavail_compact.top_height;
   (* Verify render invariants on loaded empty, compact alert, and catalog_unavailable snapshots *)
   List.iter
     (fun (label, snap) ->
@@ -3493,6 +3508,9 @@ let test_sandbox_d5_progressive_disclosure () =
         [ (140, 40); (100, 28); (90, 28) ])
     [
       ("Sandboxes/empty", empty_snap);
+      ("Sandboxes/skipped", skipped);
+      ("Sandboxes/no-count", no_count);
+      ("Sandboxes/complete-empty", with_left_volumes (counts 0 0 0 0));
       ("Sandboxes/records-unread", with_left_volumes (counts 0 0 0 1));
       ("Sandboxes/partial", with_left_volumes (counts 3 measured.size_bytes 1 2));
       ("Sandboxes/partial-with-alert", busy_partial);

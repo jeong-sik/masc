@@ -84,7 +84,8 @@ describe('useSlackAppChannels', () => {
   })
 
   function Names({ jacks }: { readonly jacks: readonly string[] }) {
-    const names = slackChannelNames(useSlackAppChannels(jacks.map((fromJack) => ({ fromJack }))))
+    const namesFor = slackChannelNames(useSlackAppChannels(jacks.map((fromJack) => ({ fromJack }))))
+    const names = namesFor({ fromJack: CALLS })
     return h('output', {}, [...names.values()].join(','))
   }
 
@@ -104,6 +105,19 @@ describe('useSlackAppChannels', () => {
   })
 })
 
+it('never borrows a name for an unread, failed or non-channel source', () => {
+  const namesFor = slackChannelNames(new Map<string, SlackAppChannels>([
+    ['desk', APP_CHANNELS], ['other', { kind: 'failed' }],
+  ]))
+  const id = 'C0987654321'
+  expect(namesFor({ fromJack: CALLS }).get(id)).toBe('ops')
+  for (const fromJack of [
+    'keeper:other.out.owner_mention', 'keeper:missing.out.owner_mention', 'keeper:desk.out.task_created',
+  ]) {
+    expect(namesFor({ fromJack }).has(id)).toBe(false)
+  }
+})
+
 it('names a passage line by the channel of the post that called the owner', async () => {
   const line = { at: 1_800_000_000, keeperName: 'desk', outcome: { kind: 'delivered' as const }, inQueue: false }
   const view = render(h(CablePassageLog, {
@@ -113,7 +127,10 @@ it('names a passage line by the channel of the post that called the owner', asyn
     toJack: 'keeper:desk.in.inbox',
     recordOldestAt: null,
     unreadableLines: 0,
-    channelNames: slackChannelNames(new Map([['desk', APP_CHANNELS]])),
+    channelNames: slackChannelNames(new Map<string, SlackAppChannels>([
+      ['desk', APP_CHANNELS],
+      ['other', { kind: 'ready', channels: [{ id: 'C0987654321', name: 'sales' }, { id: 'G0987', name: 'another' }] }],
+    ]))({ fromJack: CALLS }),
     read: async () => ok({
       kind: 'lines' as const,
       total: 2,

@@ -185,7 +185,7 @@ let cable_schema = all_fields [
     (fun mode -> `String (FC.wake_mode_to_string mode)) [FC.Wake_now; Wake_at_tick; Wake_carry; Wake_steer])];
   "exclude_actor", `Assoc ["type", `String "boolean"];
   "gate", `Assoc ["type", `List [`String "string"; `String "null"];
-                  "description", `String "A Patchbay gate e.g. group_has_idle:<group> or approval_clear. null for no gate."]
+                  "description", `String "Test at delivery, e.g. group_has_idle:<group> or approval_clear. A closed gate skips this signal without queuing it. Use null for no gate."]
 ]
 
 let tool name description input_schema respond : Tool.dynamic_tool =

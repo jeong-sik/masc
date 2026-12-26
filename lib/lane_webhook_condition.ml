@@ -51,13 +51,17 @@ let parse = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "webhook deliver_when must be a table keyed by JSON Pointer"
 
-let to_json clauses =
+let fields ~exact ~integer clauses =
   let field { pointer; predicate } =
     let value = match predicate with
-      | Exact text -> `String text
-      | Compare (op, n) -> `Assoc [comparison_name op, `Int n] in
+      | Exact text -> exact text
+      | Compare (op, n) -> integer (comparison_name op) n in
     Json_pointer.to_string pointer, value in
-  `Assoc (List.map field clauses)
+  List.map field clauses
+
+let to_json clauses =
+  `Assoc (fields ~exact:(fun text -> `String text)
+            ~integer:(fun name n -> `Assoc [name, `Int n]) clauses)
 
 let matches op order = match op with
   | Gt -> order > 0

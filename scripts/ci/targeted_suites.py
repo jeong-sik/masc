@@ -55,7 +55,7 @@ _SKIP_DIR_NAMES = frozenset(
 )
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
-_SCRIPT_SUFFIXES = frozenset({".cjs", ".js", ".mjs", ".py", ".sh"})
+_RUNTIME_SOURCE_SUFFIXES = frozenset({".cjs", ".css", ".html", ".js", ".mjs", ".py", ".sh"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
 
@@ -462,13 +462,16 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
 
     A suite in Python, Node or a shell runs from a `runtest-<name>` rule of
     `test/dune` and has no OCaml driver, so every file the rule depends on
-    counts. An OCaml suite counts the scripts it names. It does not count its
-    data: 500 suites name one prompt.
+    counts. OCaml suites count their scripts and page sources. Shared data
+    such as prompts would select hundreds of unrelated suites.
 
     CHANGED is compared with the names themselves, not with the files they
     match in the checkout: a suite whose file the pull request removed has to
     run, since only the run shows that it still needs the file.
     """
+    # Only the changed file has a meaningful suffix for a source_tree or a
+    # glob such as assets/*. Match removed inputs the same way as live ones.
+    sources = [path for path in changed if os.path.splitext(path)[1] in _RUNTIME_SOURCE_SUFFIXES]
     selected: dict[str, set[str]] = {}
     for directory in discover_dune_dirs(repo_root):
         for form in included_forms(str(repo_root / directory / "dune")):
@@ -476,19 +479,19 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
                 case "test" | "tests":
                     prefix = "" if directory == "test" else f"{directory}/"
                     suites = [prefix + name for name in stanza_test_names(form)]
-                    patterns = [
-                        pattern for pattern in _named_files(form, directory)
-                        if os.path.splitext(pattern)[1] in _SCRIPT_SUFFIXES
-                    ]
+                    candidates = sources
                 case "rule" if directory == "test":
                     suites = [
                         name[len("runtest-") :] for field in fields(form, "alias")
                         for name in atoms(field) if name.startswith("runtest-")
                     ]
-                    patterns = _named_files(form, directory) if suites else []
+                    candidates = changed
                 case _:
                     continue
-            files = {path for path in changed for pattern in patterns if _names(pattern, path)}
+            if not suites or not candidates:
+                continue
+            patterns = _named_files(form, directory)
+            files = {path for path in candidates if any(_names(pattern, path) for pattern in patterns)}
             for suite in suites if files else ():
                 selected.setdefault(suite, set()).update(files)
     return selected

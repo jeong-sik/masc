@@ -115,9 +115,10 @@ A suite is selected when its own source changed or when it uses a changed module
 Its sources are its driver and the modules of the same Dune stanza that the driver
 reaches, so a suite split into modules is selected as one file would be.
 A suite a rule of `test/dune` runs without an OCaml driver, in Python, Node or a
-shell, is selected when a file the rule names in `(deps ...)` changed. An OCaml
-suite is selected when a script it names there changed, but not its data: 500
-suites name one prompt.
+shell, is selected when a file the rule names in `(deps ...)` changed. OCaml
+suites also run when a declared script, HTML page or stylesheet changes.
+For `source_tree` and `glob_files`, Git's changed paths determine the file type
+even when the file was removed. Shared prompt data alone selects no suite.
 A constructor with the module's name is no use of it, and a change under
 `test/deps`, the fixtures suites share, selects no suite by itself: `type-check`
 compiles every suite that uses them.

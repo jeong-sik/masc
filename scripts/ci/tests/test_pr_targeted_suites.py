@@ -175,6 +175,31 @@ let _ = {tag|Keeper_invocation_contract|tag}
                              {"test/group/parent": ["test/group/child.cjs"]})
             self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]), {})
 
+    def test_an_ocaml_suite_uses_the_changed_filename_inside_a_tree_or_glob(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text("""
+(test (name skills) (deps (source_tree fixtures/skills)))
+(test (name page) (deps (glob_files ../assets/*)))
+""", encoding="utf-8")
+            script = Path("test/fixtures/skills/read/scripts/summarize.sh")
+            (root / script).parent.mkdir(parents=True)
+            (root / script).touch()
+            self.assertEqual(select_suites(root, [script]), {"skills": [script.as_posix()]})
+            (root / script).unlink()
+            self.assertEqual(select_suites(root, [script]), {"skills": [script.as_posix()]})
+            for name in ("client.mjs", "body.html", "page.css"):
+                with self.subTest(name=name):
+                    source = Path("assets", name)
+                    self.assertEqual(select_suites(root, [source]), {"page": [source.as_posix()]})
+            self.assertEqual(select_suites(root, [
+                Path("test/fixtures/skills/read/notes.md"),
+                Path("test/fixtures/skills-other/run.sh"),
+                Path("assets/cases.json"),
+                Path("assets/deep/client.mjs"),
+            ]), {})
+
     def test_a_suite_owns_the_stanza_modules_its_driver_reaches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

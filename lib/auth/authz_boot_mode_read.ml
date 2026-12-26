@@ -73,33 +73,54 @@ let read_login_clients ~base_path =
   B.check_config config |> Result.map (fun () -> members.login_clients)
 ;;
 
+(* A start opens the two files: it holds the lease, cuts a last line that never
+   ended and keeps a lock file next to each. A person asks beside a running
+   server too, so a look leaves the files as they are. *)
+type reading =
+  | Open
+  | Look
+
 type store_read =
   | Store_unreadable of string
   | No_store
   | Store_read of
       { path : I.Store_path.t
       ; state : S.State.t
+      ; recovered : S.recovered
       }
 
-let read_store ~config_dir ~base_path =
+let read_store_at reading store =
+  let path = (store : I.Store_path.t :> string) in
+  match P.of_path path with
+  | P.Not_there -> No_store
+  | P.Cannot_check detail ->
+    Store_unreadable (Printf.sprintf "the external store %s: %s" path detail)
+  | P.There ->
+    let init = S.State.empty in
+    let read =
+      match reading with
+      | Open ->
+        S.open_at_start ~path ~init ~step:S.apply
+        |> Result.map (fun ((_ : S.t), state, recovered) -> state, recovered)
+      | Look ->
+        S.look ~path ~init ~step:S.apply
+        |> Result.map (fun (state, (_ : S.State.t), recovered) -> state, recovered)
+    in
+    (match read with
+     | Error error -> Store_unreadable (S.open_error_to_string S.violation_to_string error)
+     | Ok ((_ : S.State.t), { S.contents = S.Missing; _ }) -> No_store
+     | Ok (state, ({ S.contents = S.Empty | S.Lines _; _ } as recovered)) ->
+       Store_read { path = store; state; recovered })
+;;
+
+let read_store reading ~config_dir ~base_path =
   match I.locate ~config_dir ~base_path with
   | Error error -> Store_unreadable (I.locate_error_to_string error)
   | Ok located ->
     (match I.read located with
      | Error error -> Store_unreadable (I.read_error_to_string error)
      | Ok None -> No_store
-     | Ok (Some store) ->
-       let path = (store : I.Store_path.t :> string) in
-       (match P.of_path path with
-        | P.Not_there -> No_store
-        | P.Cannot_check detail ->
-          Store_unreadable (Printf.sprintf "the external store %s: %s" path detail)
-        | P.There ->
-          (match S.open_at_start ~path ~init:S.State.empty ~step:S.apply with
-           | Error error -> Store_unreadable (S.open_error_to_string S.violation_to_string error)
-           | Ok (_store, _state, { S.contents = S.Missing; _ }) -> No_store
-           | Ok (_store, state, { S.contents = S.Empty | S.Lines _; _ }) ->
-             Store_read { path = store; state })))
+     | Ok (Some store) -> read_store_at reading store)
 ;;
 
 type log_read =
@@ -107,17 +128,23 @@ type log_read =
   | Log_cannot_check of string
   | Log_opened of (Authz_zone.Replay.t, string) result
 
-let read_log ~base_path ~state =
+let read_log reading ~base_path ~state =
   let path = L.path_of_base_path ~base_path in
   match P.of_path path with
   | P.Not_there -> Log_not_there
   | P.Cannot_check detail -> Log_cannot_check (Printf.sprintf "%s: %s" path detail)
   | P.There ->
-    (match
-       L.open_at_start ~path ~init:(Authz_zone.Replay.init ~changes:None state) ~step:Authz_zone.Replay.step
-     with
-     | Error error -> Log_opened (Error (L.open_error_to_string Authz_state.refusal_to_string error))
-     | Ok (_log, replay, _recovered) -> Log_opened (Ok replay))
+    let init = Authz_zone.Replay.init ~changes:None state in
+    let read =
+      match reading with
+      | Open ->
+        L.open_at_start ~path ~init ~step:Authz_zone.Replay.step
+        |> Result.map (fun ((_ : L.t), replay, (_ : L.recovered)) -> replay)
+      | Look ->
+        L.look ~path ~init ~step:Authz_zone.Replay.step
+        |> Result.map (fun (replay, (_ : Authz_record.head), (_ : L.recovered)) -> replay)
+    in
+    Log_opened (Result.map_error (L.open_error_to_string Authz_state.refusal_to_string) read)
 ;;
 
 type files =
@@ -126,14 +153,13 @@ type files =
   ; high_water : B.high_water
   }
 
-let read_files ~base_path ~config_dir =
-  let store = read_store ~config_dir ~base_path in
+let read_files_over reading ~base_path store =
   let state =
     match store with
-    | Store_read { path = _; state } -> state
+    | Store_read { path = _; state; recovered = _ } -> state
     | No_store | Store_unreadable _ -> S.State.empty
   in
-  let log = read_log ~base_path ~state in
+  let log = read_log reading ~base_path ~state in
   let log_mode =
     match log with
     | Log_not_there -> B.No_mode_event
@@ -146,11 +172,16 @@ let read_files ~base_path ~config_dir =
       B.Store_unreadable detail
     | No_store, (Log_not_there | Log_cannot_check _ | Log_opened _) -> B.Judged H.Absent
     | Store_read _, Log_opened (Ok replay) -> B.Judged (H.judge replay.Authz_zone.Replay.probe)
-    | Store_read { path = _; state }, Log_not_there -> B.Judged (H.judge (H.Probe.create state))
+    | Store_read { path = _; state; recovered = _ }, Log_not_there ->
+      B.Judged (H.judge (H.Probe.create state))
     | Store_read _, (Log_cannot_check _ | Log_opened (Error _)) ->
       B.Store_unreadable "it was not judged, because the authorization log cannot be read"
   in
   { store; log_mode; high_water }
+;;
+
+let read_files ~base_path ~config_dir =
+  read_files_over Open ~base_path (read_store Open ~config_dir ~base_path)
 ;;
 
 let input_and_members_of_files ~base_path { store = _; log_mode; high_water } =
@@ -158,11 +189,40 @@ let input_and_members_of_files ~base_path { store = _; log_mode; high_water } =
   { B.config; log_mode; high_water }, members
 ;;
 
-let input ~base_path ~config_dir =
-  let input, (_ : members) =
-    input_and_members_of_files ~base_path (read_files ~base_path ~config_dir)
-  in
+let input_of_files ~base_path files =
+  let input, (_ : members) = input_and_members_of_files ~base_path files in
   input
+;;
+
+let input ~base_path ~config_dir =
+  input_of_files ~base_path (read_files ~base_path ~config_dir)
+;;
+
+type changed = Changed_while_read
+
+(* The store only grows, so one that has as many lines as before has the same
+   lines. *)
+let same_store before after =
+  match before, after with
+  | Store_read before, Store_read after ->
+    I.Store_path.equal before.path after.path && before.recovered = after.recovered
+  | No_store, No_store | Store_unreadable _, Store_unreadable _ -> true
+  | Store_read _, (No_store | Store_unreadable _)
+  | No_store, (Store_read _ | Store_unreadable _)
+  | Store_unreadable _, (Store_read _ | No_store) -> false
+;;
+
+(* A server writes the store before the log and after it. When the store did
+   not move while the log was read, the two are of one moment. *)
+let look ~base_path ~config_dir =
+  let read_store () = read_store Look ~config_dir ~base_path in
+  let store = read_store () in
+  let input = input_of_files ~base_path (read_files_over Look ~base_path store) in
+  if same_store store (read_store ()) then Ok input else Error Changed_while_read
+;;
+
+let look_over ~base_path store =
+  input_of_files ~base_path (read_files_over Look ~base_path (read_store_at Look store))
 ;;
 
 type stop =
@@ -203,35 +263,8 @@ let refused_line ~base_path refusal =
     (Auth_credential_base.auth_config_file base_path)
 ;;
 
-(* The judgment knows no paths, and a rewound base path is put right by hand. *)
-let rewound_files ~base_path ~config_dir =
-  match I.locate ~config_dir ~base_path with
-  | Error error -> [ I.locate_error_to_string error ]
-  | Ok located ->
-    (match I.read located with
-     | Error error -> [ I.read_error_to_string error ]
-     | Ok None -> []
-     | Ok (Some store) ->
-       [ Printf.sprintf
-           "the external store is %s: restore it and the folders auth and accounts in %s from \
-            backups of the same moment, or delete the store file to set up the accounts of this \
-            workspace again"
-           (store : I.Store_path.t :> string)
-           (Common.masc_dir_from_base_path ~base_path)
-       ])
-;;
-
-let messages ~base_path ~config_dir (input : B.input) = function
-  | Refuse (first, rest) ->
-    let files =
-      match first with
-      | B.Rewound_before_bootstrap -> rewound_files ~base_path ~config_dir
-      | B.Authorization_log_unreadable _
-      | B.Accounts_turned_off
-      | B.External_store_unreadable _
-      | B.Config_unreadable _ -> []
-    in
-    B.refusal_to_string first, List.map B.refusal_to_string rest @ files
+let reasons (input : B.input) = function
+  | Refuse (first, rest) -> B.refusal_to_string first, List.map B.refusal_to_string rest
   | Authorization_uncertain ->
     let first =
       match input.high_water with
@@ -240,10 +273,63 @@ let messages ~base_path ~config_dir (input : B.input) = function
          cannot be read (AuthorizationUncertain); no server serves the workspace until it can be"
       | B.Judged (_ : H.t) ->
         "the authorization log made Multi_account and the external store does not confirm it \
-         (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
-         build has no recovery procedure that makes them agree"
+         (AuthorizationUncertain); no server serves the workspace until the two agree"
     in
     first, high_water_detail input.high_water
+;;
+
+(* Whether [masc auth status] has a next step for the stop. A config.json that
+   does not decode is a file that a person corrects, and the reason names it. *)
+let is_about_the_files = function
+  | Authorization_uncertain -> true
+  | Refuse (first, rest) ->
+    List.exists
+      (function
+        | B.Authorization_log_unreadable _
+        | B.Rewound_before_bootstrap
+        | B.Accounts_turned_off
+        | B.External_store_unreadable _ -> true
+        | B.Config_unreadable _ -> false)
+      (first :: rest)
+;;
+
+(* The judgment knows no paths, and somebody who began again over a deleted
+   [.masc] does not know that this file is there. *)
+let store_that_is_left ~base_path ~config_dir =
+  match I.locate ~config_dir ~base_path with
+  | Error error -> [ I.locate_error_to_string error ]
+  | Ok located ->
+    (match I.read located with
+     | Error error -> [ I.read_error_to_string error ]
+     | Ok None -> []
+     | Ok (Some store) ->
+       [ "the external store is " ^ (store : I.Store_path.t :> string) ])
+;;
+
+let messages ~base_path ~config_dir input stop =
+  let first, rest = reasons input stop in
+  let files =
+    match stop with
+    | Refuse (B.Rewound_before_bootstrap, (_ : B.refusal list)) ->
+      store_that_is_left ~base_path ~config_dir
+    | Refuse
+        ( ( B.Authorization_log_unreadable _
+          | B.Accounts_turned_off
+          | B.External_store_unreadable _
+          | B.Config_unreadable _ )
+        , (_ : B.refusal list) )
+    | Authorization_uncertain -> []
+  in
+  let next =
+    if is_about_the_files stop
+    then
+      [ Printf.sprintf
+          "`masc auth status --base-path %s` says what the files hold and what to do next"
+          (Filename.quote base_path)
+      ]
+    else []
+  in
+  first, rest @ files @ next
 ;;
 
 type multi_account =
@@ -283,7 +369,7 @@ let boot ~base_path ~config_dir =
   match decide input, files.store with
   | Boot_auto_bootstrap, (Store_unreadable _ | No_store | Store_read _) ->
     Ok (Needs_auto_bootstrap { base_path; login_clients = members.login_clients })
-  | Boot_multi_account, Store_read { path; state = _ } ->
+  | Boot_multi_account, Store_read { path; state = _; recovered = _ } ->
     Ok
       (Multi_account
          { base_path

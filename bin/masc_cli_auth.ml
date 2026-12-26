@@ -761,7 +761,7 @@ let cmd =
         $ port
         $ github_client_id)
   in
-  let doc = "Set up multi-account authorization on this workspace." in
+  let doc = "Set up, check and recover the accounts of this workspace." in
   let service_credential_cmd =
     let lease_note =
       `P
@@ -810,7 +810,10 @@ let cmd =
   in
   Cmd.group
     (Cmd.info "auth" ~doc)
-    [ bootstrap_cmd
+    [ Masc_cli_auth_recovery.status_cmd
+    ; Masc_cli_auth_recovery.recover_cmd
+    ; Masc_cli_auth_recovery.forget_cmd
+    ; bootstrap_cmd
     ; invite_cmd
     ; preview_cmd
     ; Masc_cli_pat.cmd

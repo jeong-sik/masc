@@ -232,10 +232,10 @@ let author_is_an_admin ~held t (author : Author.t) =
   | Author.System_maintenance -> false
 ;;
 
-let revoke_admin t ~author ~held ~user_id =
+let revoke_admin t ~author ~held ~given_up ~user_id =
   if not (author_is_an_admin ~held t author)
   then Error (Revoker_is_not_an_admin author)
-  else if not (User_id.Set.mem user_id t.admins)
+  else if not (given_up || User_id.Set.mem user_id t.admins)
   then Error (Not_an_admin user_id)
   else (
     let after =

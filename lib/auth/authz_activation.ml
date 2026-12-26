@@ -324,18 +324,36 @@ let check_auto_bootstrap_ready ~base_path ~config_dir =
   | B.Not_decoded detail -> Error (Auto_refused ("config.json unreadable: " ^ detail))
 ;;
 
+(* A first start that was cut off left an install record. The start after it
+   goes on with the store that the record names, which holds no answer
+   ([check_auto_bootstrap_ready]), so it leaves no second file behind. *)
 let resolve_auto_store_path ~base_path ~config_dir ~external_store =
+  let failed error = Auto_bootstrap_failed error in
   match external_store with
   | Some path -> Ok path
   | None ->
-    (match I.locate ~config_dir ~base_path with
-     | Error error ->
-       Error (Auto_bootstrap_failed (Authz_bootstrap.Install_record_not_located error))
-     | Ok I.No_config_dir -> Error (Auto_bootstrap_failed Authz_bootstrap.No_config_dir)
-     | Ok (I.Located record) ->
-       (match I.default_external_store_path record with
-        | Ok store -> Ok (store : I.Store_path.t :> string)
-        | Error problem -> Error (Auto_default_store_invalid problem)))
+    let* located =
+      Result.map_error
+        (fun error -> failed (Authz_bootstrap.Install_record_not_located error))
+        (I.locate ~config_dir ~base_path)
+    in
+    (match located with
+     | I.No_config_dir -> Error (failed Authz_bootstrap.No_config_dir)
+     | I.Located record ->
+       let* named =
+         Result.map_error
+           (fun error -> failed (Authz_bootstrap.Install_record_unreadable error))
+           (I.read located)
+       in
+       let* store =
+         match named with
+         | Some store -> Ok store
+         | None ->
+           Result.map_error
+             (fun problem -> Auto_default_store_invalid problem)
+             (I.new_external_store_path record)
+       in
+       Ok (store : I.Store_path.t :> string))
 ;;
 
 let auto_bootstrap

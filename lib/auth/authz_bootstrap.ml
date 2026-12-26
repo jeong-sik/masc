@@ -223,14 +223,14 @@ let same_file left right =
    exist yet, and then its path is compared as spelled, after the links in the
    part that exists are resolved: a spelling that differs in the case of a name
    that does not exist yet gets past. *)
-let outside_installation request ~(store : Store_path.t) ~record_file =
+let outside_installation ~base_path ~(store : Store_path.t) ~record_file =
   let path = (store :> string) in
   let invalid problem = Error (External_store_path_invalid { path; problem }) in
-  let log_directory = Filename.dirname (Log.path_of_base_path ~base_path:request.base_path) in
+  let log_directory = Filename.dirname (Log.path_of_base_path ~base_path) in
   if same_file path record_file || Fs_compat.same_path path record_file
   then invalid Is_install_record
   else if
-    reaches_directory ~dir:request.base_path path
+    reaches_directory ~dir:base_path path
     || reaches_directory ~dir:log_directory path
   then invalid Inside_base_path
   else Ok ()
@@ -324,7 +324,8 @@ let store_permissions = 0o600
    the call fail when the path holds anything, a link included. The call that
    makes the file is a plain open: a process that dies here leaves no file or an
    empty one, and both are met by calling again. *)
-let create_store path =
+let create_store store =
+  let path = (store : Store_path.t :> string) in
   let not_created detail = External_store_not_created { path; detail } in
   let* () =
     match Fs_compat.mkdir_p (Filename.dirname path) with
@@ -388,7 +389,7 @@ type prepared =
 let prepare request =
   let* store = valid_store_path request.external_store in
   let* located, record_file = locate request in
-  let* () = outside_installation request ~store ~record_file in
+  let* () = outside_installation ~base_path:request.base_path ~store ~record_file in
   let* recorded = read_record located in
   let* store_present = store_present ~recorded store in
   let* log = open_empty_log request.base_path in
@@ -400,7 +401,7 @@ let write { request; store = new_store; located; recorded; store_present; log; n
   let path = (new_store :> string) in
   let* () = record_unchanged located ~recorded in
   let* () = write_install_record located new_store in
-  let* () = if store_present then Ok () else create_store path in
+  let* () = if store_present then Ok () else create_store new_store in
   let* store =
     match named with
     | Some (named, opened) when Store_path.equal named new_store -> Ok opened

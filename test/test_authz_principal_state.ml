@@ -348,7 +348,9 @@ let two_admins () =
 
 let nobody_held (_ : User_id.t) = false
 
-let revoke ?(held = nobody_held) t ~by user_id = P.revoke_admin t ~author:(as_person by) ~held ~user_id
+let revoke ?(held = nobody_held) t ~by user_id =
+  P.revoke_admin t ~author:(as_person by) ~held ~given_up:false ~user_id
+;;
 
 let check_revocation_refused label expected result =
   match result with
@@ -597,7 +599,7 @@ let who_may_revoke () =
       check_revocation_refused
         label
         expected
-        (P.revoke_admin t ~author ~held:nobody_held ~user_id:bob))
+        (P.revoke_admin t ~author ~held:nobody_held ~given_up:false ~user_id:bob))
     [ ( "the local operator"
       , Author.Local_operator
       , "the local operator is not an Admin, and only an Admin revokes an Admin assignment" )

@@ -39,6 +39,7 @@ module Hash : sig
   val of_hex : string -> t option
   val to_hex : t -> string
   val equal : t -> t -> bool
+  val compare : t -> t -> int
 end
 
 (** What a record is about. Each kind admits only certain authors; see

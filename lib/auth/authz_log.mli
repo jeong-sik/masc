@@ -112,6 +112,15 @@ val open_at_start
   -> step:('state -> Authz_record.t -> ('state, 'reason) result)
   -> (t * 'state * recovered, 'reason open_error) result
 
+(** The records the file holds now, folded as {!open_at_start} folds them, and
+    the head after the last one. The file is not locked and not changed: see
+    {!Authz_jsonl_file.Make.look}. *)
+val look
+  :  path:string
+  -> init:'state
+  -> step:('state -> Authz_record.t -> ('state, 'reason) result)
+  -> ('state * Authz_record.head * recovered, 'reason open_error) result
+
 (** Runs [f] inside the zone of [t], with the head of the log at that moment,
     and returns what [f] returns. A stopped log is not entered: the result is
     [Error] and [f] does not run, so no caller gets a head that is not trusted.

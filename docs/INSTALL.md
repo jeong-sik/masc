@@ -974,6 +974,10 @@ that folder. If you do not need the data, run the same command once more after
 the link is gone. It then deletes them too, and MASC no longer starts on that
 data.
 
+If you deleted `.masc` by hand, the install record and the authorization store
+are still there, and no new workspace starts in that folder. Remove them with
+`masc auth forget --base-path PATH --with-store`.
+
 ### Existing workspace needs attention
 
 `masc setup` checks existing Keeper profiles and Goal state before initializing the

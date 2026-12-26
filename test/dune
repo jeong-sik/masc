@@ -5614,6 +5614,7 @@
 
 (include stanzas/test_authz_boot_mode.inc)
 (include stanzas/test_authz_boot_mode_read.inc)
+(include stanzas/test_authz_recovery.inc)
 (include stanzas/test_runtime_account_access.inc)
 (include stanzas/test_runtime_account_access_multi.inc)
 (include stanzas/test_runtime_person_side_table.inc)

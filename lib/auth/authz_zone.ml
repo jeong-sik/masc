@@ -65,11 +65,12 @@ module Replay = struct
       }
   ;;
 
-  (* A block whose head the log no longer holds started when a writer opened
-     the log ([finish]), so a record written after that may close or cancel
-     it, and the block starts before that record. A record cannot name an
-     intent that begins after it: the digest of the intent covers the hash of
-     the record the intent began at, and so the record itself. *)
+  (* A record can close or cancel a block that the replay has not reached. The
+     head that the block starts at may be gone from the log: the block started
+     when a writer opened the log ([finish]). It may also lie further on: a
+     store that {!Authz_recovery} made starts every block at the end of the
+     log. The writer of the record held the block, so it starts before the
+     record. *)
   let step replay (record : R.t) =
     let closed = Authz_state.closed_by record in
     let named, unreached =

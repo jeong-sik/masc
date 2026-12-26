@@ -1,0 +1,194 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+
+let now = Clock.Mono.of_ns 1_000_000_000L
+
+let key (model : Model.t) key =
+  Update.step ~now model (Msg.Key_event { key; mods = Keymap.Input.no_mods })
+
+let receive (model : Model.t) reply =
+  Update.step ~now model (Msg.Http_reply { epoch = model.epoch; reply })
+
+let notice (model : Model.t) event =
+  Update.step ~now model
+    (Msg.Sse_event { epoch = model.epoch; event =
+      Msg.Sse_observer_delivery { cursor = None; decoded = Wire_observer.Event event } })
+
+let questions_changed m =
+  notice m (Wire_observer.Observation_changed { topic = `Installation_asks; scope = `Workspace })
+
+let grade_changed m =
+  notice m (Wire_observer.Dataset_changed { dataset = `Lane_addons; keeper = None })
+
+let posted commands =
+  List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands)
+
+let study_read commands =
+  List.find_map (function
+    | Cmd.Http_get { req = Cmd.Get_study request; _ } -> Some request
+    | _ -> None) (Cmd.flatten commands)
+
+let request commands =
+  match study_read commands with
+  | None -> Alcotest.fail "missing study read"
+  | Some request -> request
+
+let shown model =
+  Option.fold ~none:None
+    ~some:(fun (p : Study_session.position) -> Some p.card.item_id)
+    (Study_session.current model.Model.runtime.study_session)
+
+let session ?(auth_session = Rbac.admin_session) workspace =
+  let m = Model.initial ~auth_session ~cols:112 ~rows:32 () in
+  { m with nav = { m.nav with workspace } }
+
+let presentation : Wire_lane_addons.study =
+  { instance_id = "worker-7"; questions_lane = "questions";
+    review_lane = "missed"; measures_lane = "totals" }
+
+let ask : Wire_lane_addons.lane_addon_ask_row =
+  { declaration_id = "learning"; ask_id = "round"; title = "Course"; asked_at = 1.;
+    context = None; asked_for = None; study = Some presentation;
+    questions =
+      [{ question_id = "q"; header = "h"; prompt = "What changed?";
+         mode = Wire_approvals.Ask_single; allow_free_text = false; free_text_hint = None;
+         choices = [{ choice_id = "a"; label = "one"; description = None };
+                    { choice_id = "b"; label = "two"; description = None }] }];
+    resolution = Wire_approvals.Ask_open }
+
+let with_ask m =
+  fst (receive m (Msg.Reply_lane_addon_asks (Ok [ask])))
+
+let opened m =
+  let model, commands = key (with_ask m) (Keymap.Input.Function 7) in
+  Alcotest.(check bool) "opening does not answer or read the keys" true
+    (not (posted commands) && Option.is_none (study_read commands));
+  model
+
+let submitted () =
+  let model = opened (session Nav.Knowledge) in
+  let picked, _ = key model (Keymap.Input.Char "b") in
+  let next, commands = key picked Keymap.Input.Enter in
+  Alcotest.(check bool) "answer goes to the declaration, with its chosen id" true
+    (List.exists (function
+      | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer
+           { declaration_id = "learning"; ask_id = "round";
+             answers = ["q", Wire_approvals.Ask_chose ["b"]] }; _ } -> true
+      | _ -> false) (Cmd.flatten commands));
+  next
+
+let receipt model =
+  receive model (Msg.Reply_lane_addon_ask_answer
+    { declaration_id = "learning"; ask_id = "round"; result = Ok () })
+
+let card item_id verdict : Wire_study.card =
+  { item_id; topic = "Wiki"; prompt = "What changed?"; choices = ["one"; "two"];
+    response = Some ["two"]; expected = Wire_study.Choices ["one"]; verdict;
+    sources = [{ source_id = "wiki"; pin = "demo@1"; quote = "one" }];
+    grading_problem = None; rationale = None }
+
+let report review : Wire_study.report =
+  { round = [card "current" Incorrect]; review; measures =
+      Some { score = { n = 2; d = 3 }; participation = { n = 3; d = 4 };
+             recovery = { n = 1; d = 2 } } }
+
+let answer model (read : Wire_study.request) reply =
+  receive model (Msg.Reply_study { generation = read.generation; result = Ok reply })
+
+let test_notice () =
+  List.iter (fun workspace ->
+    let base = session workspace in
+    let model, reads = questions_changed base in
+    let asks = Cmd.Get_lane_addon_asks { include_resolved = false } in
+    Alcotest.(check bool) "reads pending questions at entry and on a change" true
+      (Cmd.reads asks (View_fetches.bootstrap_fetches base) && Cmd.reads asks reads);
+    let waiting, _ = questions_changed model in
+    let reread, catch_up = receive waiting (Msg.Reply_lane_addon_asks (Ok [])) in
+    Alcotest.(check bool) "a notice during the read is not lost" true (Cmd.reads asks catch_up);
+    let ready = with_ask reread in
+    Alcotest.(check bool) "an arrival leaves the current workspace and keyboard alone" true
+      (Nav.equal_workspace ready.nav.workspace workspace && Option.is_none ready.nav.overlay
+       && Option.is_some (Study_window.announced ready));
+    let next = opened ready in
+    Alcotest.(check bool) "the footer's key opens the pending question in place" true
+      (Nav.equal_workspace next.nav.workspace workspace
+       && match next.ask_modal with
+          | Some { lane_addon_declaration_id = Some "learning"; _ } -> true
+          | _ -> false))
+    Nav.all_workspaces;
+  let base = session Nav.Keepers in
+  let drafts = base.drafts |> Drafts.set_active_keeper "k"
+    |> Drafts.set_focus true |> Drafts.insert_text "draft" in
+  let writing, _ = key (with_ask { base with drafts }) (Keymap.Input.Function 7) in
+  Alcotest.(check bool) "an editor retains the keyboard and draft" true
+    (Option.is_none writing.nav.overlay && Drafts.is_focused writing.drafts
+     && String.equal (Drafts.current_draft writing.drafts).text "draft")
+
+let test_answers_and_review () =
+  let model = submitted () in
+  let refreshed, _ = receive model (Msg.Reply_lane_addon_asks (Ok [])) in
+  let waiting, reads = receipt refreshed in
+  let first = request reads in
+  Alcotest.(check bool) "the recorded answer opens its own worker even after it leaves the queue"
+    true (Study_window.active waiting
+          && match first.query with
+             | Snapshot { declaration_id = "learning"; ask_id = "round";
+                          study = { instance_id = "worker-7"; _ }; _ } -> true
+             | _ -> false);
+  let changed, more = grade_changed waiting in
+  Alcotest.(check bool) "updates during a read do not fork more reads" true
+    (Option.is_none (study_read more));
+  let missed = card "missed" Incorrect and remaining = card "remaining" Skipped in
+  let initial = report [missed; remaining] in
+  let published, deferred = answer changed first (Results initial) in
+  let second = request deferred in
+  Alcotest.(check (option string)) "the current round comes first" (Some "current") (shown published);
+  let reviewing, _ = key published Keymap.Input.Tab in
+  let turned, effects = key reviewing (Keymap.Input.Char " ") in
+  Alcotest.(check bool) "recalling an answer does not grade it" true
+    (not reviewing.runtime.study_session.revealed && turned.runtime.study_session.revealed
+     && shown turned = Some "missed" && not (posted effects));
+  let reordered, _ = answer turned second (Results (report [remaining; missed])) in
+  Alcotest.(check (option string)) "the open card follows its item" (Some "missed") (shown reordered);
+  let reading, reads = grade_changed reordered in
+  let replaced, _ = answer reading (request reads) (Results (report [remaining])) in
+  Alcotest.(check bool) "a recovered item leaves the next answer hidden" true
+    (shown replaced = Some "remaining" && not replaced.runtime.study_session.revealed);
+  let closed, _ = key replaced Keymap.Input.Escape in
+  let _, later = grade_changed closed in
+  Alcotest.(check bool) "closing returns to Knowledge and stops reading grades" true
+    (Option.is_none closed.nav.overlay && Nav.equal_workspace closed.nav.workspace Nav.Knowledge
+     && Option.is_none (study_read later))
+
+let test_history_and_failures () =
+  let left, _ = key (submitted ()) Keymap.Input.Escape in
+  let settled, reads = receipt left in
+  Alcotest.(check bool) "late ACK does not take over the screen" true
+    (Option.is_none settled.nav.overlay && Option.is_none (study_read reads));
+  let latest, reads = key settled (Keymap.Input.Function 9) in
+  let history = request reads in
+  let target : Wire_study.target =
+    { declaration_id = "learning"; ask_id = "round"; title = "Course"; study = presentation } in
+  let reading, reads = answer latest history (Latest_answer (Some target)) in
+  let pending = request reads in
+  let failed, _ = receive reading (Msg.Reply_study
+    { generation = pending.generation; result = Error (Msg.Decode_error "invalid data") }) in
+  Alcotest.(check bool) "a failure has no invented score" true
+    (match failed.runtime.study_session.page with Failed _ -> true | _ -> false);
+  let retrying, reads = key failed (Keymap.Input.Char "r") in
+  let stale, _ = answer retrying pending (Results (report [])) in
+  Alcotest.(check bool) "a stale reply cannot replace a new read" true
+    (Option.is_none (shown stale) && (request reads).generation <> pending.generation);
+  let worker = session ~auth_session:Rbac.worker_session Nav.Work in
+  let denied, cmds = key worker (Keymap.Input.Function 9) in
+  Alcotest.(check bool) "only an operator can open study" true
+    (Option.is_none denied.nav.overlay && Option.is_none (study_read cmds)
+     && not (Rbac_policy.can_fetch_get worker.auth_session (Cmd.Get_study history)))
+
+let () =
+  Alcotest.run "study"
+    [ "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice];
+      "result", [Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
+                 Alcotest.test_case "history, late replies, retries and access" `Quick test_history_and_failures] ]

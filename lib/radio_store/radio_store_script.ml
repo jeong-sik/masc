@@ -573,21 +573,31 @@ let withdraw db id ~reason ~at =
   let* kept = there db id in
   give_up db kept ~reason ~at
 
-(* After the station has dropped all expired pieces, the other half of an
-   approved pair might still be waiting. Never change an end already recorded. *)
-let cancel_pair db kept ~reason ~at =
-  let id (piece : Piece.kept) = piece.piece.pc_id in
-  let* () =
-    change db
-      "UPDATE segments SET status = 'cancelled', ends_at = ? WHERE status = 'queued' AND id IN (?, ?)"
-      [ Db.real at; Db.text_or_null (Option.map id kept.voice); Db.text_or_null (Option.map id kept.song) ] in
-  Result.map ignore (give_up db kept ~reason ~at)
+type removal = Expired | Withdraw of string
 
-let cancel_unplayed db id ~reason ~at =
+(* A rollback of the clock can leave either half waiting. Report exactly
+   the pieces this change removed, including a younger introduction. *)
+let cancel_pair db kept removal ~at =
+  let reason, ending = match removal with
+    | Expired -> Piece.expired, None
+    | Withdraw reason -> reason, Some at in
+  let drop (piece : Piece.kept) =
+    let id = piece.piece.pc_id in
+    let+ changed =
+      Database.change db
+        "UPDATE segments SET status = 'cancelled', ends_at = COALESCE(?, ends_at) \
+         WHERE status = 'queued' AND id = ?"
+        [ Column.real_or_null ending; Db.text id ] in
+    if changed = 1 then Some id else None in
+  let* removed = Masc_result_list.map drop (List.filter_map Fun.id [ kept.voice; kept.song ]) in
+  let* (_ : bool) = give_up db kept ~reason ~at in
+  Ok (List.filter_map Fun.id removed)
+
+let cancel_unplayed db id removal ~at =
   let* scripts =
     found (Database.reading db)
       "s.state = 'queued' AND (s.voice_segment_id = ?1 OR s.track_segment_id = ?1)" [ Db.text id ] in
-  Masc_result_list.iter (fun kept -> cancel_pair db kept ~reason ~at) scripts
+  Result.map List.concat (Masc_result_list.map (fun kept -> cancel_pair db kept removal ~at) scripts)
 
 let recover_notices db ~installation ~now =
   let* () = restore_invitations db ~installation in
@@ -598,9 +608,9 @@ let recover_notices db ~installation ~now =
       "s.state = 'queued' AND voice.status = 'cancelled' AND voice.started_at IS NULL" [] in
   let dropped (piece : Piece.kept) = Playout.never_played (Piece.oldest ~now) piece.piece in
   let recover kept =
-    if Option.fold ~none:false ~some:dropped kept.voice then cancel_pair db kept ~reason:Piece.expired ~at:now
-    else Ok () in
-  Masc_result_list.iter recover scripts
+    if Option.fold ~none:false ~some:dropped kept.voice then cancel_pair db kept Expired ~at:now
+    else Ok [] in
+  Result.map List.concat (Masc_result_list.map recover scripts)
 
 let withdraw_channel db ~channel ~reason ~at =
   let* there = at_work (Database.reading db) ~channel in

@@ -40,13 +40,15 @@ let queue db ~now =
         [ Db.text id ] in
     if changed = 1 then Ok () else Error "the queue changed during expiry" in
   let* () = Masc_result_list.iter drop ids in
-  let* () = Masc_result_list.iter (Panel.expire_piece db ~now) ids in
-  let* () = Masc_result_list.iter (Script.cancel_unplayed db ~reason:Piece.expired ~at:now) ids in
-  Ok ids
+  let* pairs = Masc_result_list.map (fun id -> Script.cancel_unplayed db id Script.Expired ~at:now) ids in
+  let removed = ids @ List.concat pairs in
+  let* () = Masc_result_list.iter (Panel.expire_piece db ~now) removed in
+  Ok removed
 
 let on_boot db ~installation ~outputs ~now =
   let* ids = queue db ~now in
   let* () = Panel.withdraw_unheard db ~now in
   let* () = Signals.outputs_changed db ~outputs ~now in
-  let* () = Script.recover_notices db ~installation ~now in
-  Ok ids
+  let* pairs = Script.recover_notices db ~installation ~now in
+  let* () = Masc_result_list.iter (Panel.expire_piece db ~now) pairs in
+  Ok (ids @ pairs)

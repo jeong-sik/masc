@@ -180,13 +180,17 @@ val withdraw_channel :
   Radio_store_database.writing -> channel:string -> reason:string -> at:float -> (unit, string) result
 (** Every script that nobody has heard. *)
 
-val cancel_unplayed : Radio_store_database.writing -> string -> reason:string -> at:float -> (unit, string) result
-(** The piece was cancelled. Take its companion off the queue and withdraw
-    the script if its words were never heard. *)
+type removal = Expired | Withdraw of string
 
-val recover_notices : Radio_store_database.writing -> installation:string -> now:float -> (unit, string) result
+val cancel_unplayed : Radio_store_database.writing -> string -> removal -> at:float -> (string list, string) result
+(** The piece was cancelled. Take its companion off the queue and withdraw
+    the script if its words were never heard. Return the ids removed here.
+    Expiry does not give an unheard recording a new retention period. *)
+
+val recover_notices : Radio_store_database.writing -> installation:string -> now:float -> (string list, string) result
 (** On a restart, restore the event names of undelivered invitations and
-    withdraw scripts left queued after their words expired. *)
+    withdraw scripts left queued after their words expired. Return the
+    ids of any companions that were still waiting. *)
 
 (** {1 What was heard of them} *)
 

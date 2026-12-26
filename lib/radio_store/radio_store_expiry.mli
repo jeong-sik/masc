@@ -4,7 +4,8 @@
 val queue : Radio_store_database.writing -> now:float -> (string list, string) result
 (** Removes expired pieces on all channels, including songs introduced by
     expired words. Returns the ids to forget outside the database after
-    commit. No question, script receipt or notice is retired separately. *)
+    commit, including any companions removed by the script desk. Every
+    question and reply in this set loses its pending notice. *)
 
 val on_boot :
   Radio_store_database.writing -> installation:string -> outputs:string list -> now:float ->

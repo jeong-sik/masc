@@ -630,7 +630,9 @@ let test_large_request_over_tls () =
     Ssl.load_verify_locations ctx cert "";
     Ssl.set_verify ctx [ Ssl.Verify_peer ] None;
     Ssl.set_context_alpn_protos ctx [ Material.alpn_http1 ];
-    let context = Eio_ssl.Context.create ~ctx sender in
+    let context =
+      Eio_ssl.Context.create ~ctx (sender :> Eio_unix.Net.stream_socket_ty Eio.Resource.t)
+    in
     Ssl.set_host (Eio_ssl.Context.ssl_socket context) "localhost";
     Eio_ssl.connect context
   in

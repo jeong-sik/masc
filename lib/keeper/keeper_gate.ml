@@ -239,11 +239,11 @@ let decide_after_observation request ~observe =
      | Observed_refused { status; stderr; refusal_kind } ->
        (* Review 5192723206: no refusal the box's own setup channel can
           report justifies allowing without the judge — every refusal is
-          the box NOT applying and the program never starting, and the ack
-          channel cannot see attempts after "A" anyway (that needs SECCOMP_RET_USER_NOTIF or audit
-          logs, a separate observation path). Until that path exists the
-          main-line rule holds: every refused observe keeps the judge, and
-          the refusal travels to the judge for weighing. *)
+          the box NOT applying and the program never starting, so it says
+          nothing about what the program would have reached. (What a started
+          program was refused is in its own receipt.) Every refused observe
+          keeps the judge, and the refusal travels to the judge for
+          weighing. *)
        let () =
          Log.Keeper.info
            ~keeper_name:request.keeper_name

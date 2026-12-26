@@ -196,11 +196,10 @@ type refusal_kind = Keeper_approval_queue_rules_types.observed_refusal_kind =
 (** What one run of the request inside the executor's box came back as.
     The caller that owns the sandbox runs it; the Gate only
     decides when to ask, and what each answer means. Since review
-    5192723206 no refusal answer allows on its own: the box's ack channel
-    can only report the box failing to apply, never the payload being
-    blocked after "A", so every {!Observed_refused} keeps the judge under
-    every network mode until a path can observe attempts (a separate
-    observation channel). *)
+    5192723206 no refusal answer allows on its own: a program whose box was
+    refused never started, so the refusal says nothing about what it would
+    have reached. Every {!Observed_refused} keeps the judge under every
+    network mode. *)
 type observation =
   | Observed_result of boxed_execution
       (** Any payload result with an acknowledged enforced box. The result

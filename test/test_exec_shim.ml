@@ -255,7 +255,7 @@ let test_observe_support_is_consistent () =
 
 let test_user_notif_support_is_consistent () =
   (* Task-1568 (#36032 follow-up, review 5192723206): the capability probe
-     for a future observation path. Same invariant as
+     for the listener that records what a payload tried. Same invariant as
      [test_observe_support_is_consistent] — false off Linux — plus the
      probe must never raise: it forks and waits on a throwaway child that
      runs no payload, so an exception here means the fork/wait bookkeeping

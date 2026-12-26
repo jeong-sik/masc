@@ -24,8 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: tiles }
-          - { os: macos-26, what: tiles }
+          - { os: macos-26, what: specimen }
+          - { os: ubuntu-24.04, what: pageless }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

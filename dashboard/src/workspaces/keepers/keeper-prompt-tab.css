@@ -271,7 +271,7 @@
   background: var(--warn-fg);
 }
 
-.kpt-meter-fill[data-level='high'] {
+.kpt-meter-fill[data-level='bad'] {
   background: var(--err-fg);
 }
 

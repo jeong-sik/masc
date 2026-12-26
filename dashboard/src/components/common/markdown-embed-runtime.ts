@@ -371,7 +371,7 @@ function synthesizeAttachmentRef(
     url: cleanUrl,
     mime_type: mimeType.split(';', 1)[0]?.trim() || 'application/octet-stream',
     kind,
-    bytes: 0,
+    bytes: null,
     width: null,
     height: null,
     filename: null,

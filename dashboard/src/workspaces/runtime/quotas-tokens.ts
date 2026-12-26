@@ -21,7 +21,6 @@ import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import {
-  hourInput,
   hourlyTokens,
   rankRuntimesByInput,
   tokenTotals,
@@ -33,8 +32,14 @@ import { formatCompactNumber } from './types'
 import './quotas-overview.css'
 import './quotas-tokens.css'
 
-function count(value: number | null): string {
-  return value === null ? '보고 없음' : formatCompactNumber(value)
+function count(value: number | null, missing = false): string {
+  if (value === null) return '보고 없음'
+  return `${formatCompactNumber(value)}${missing ? ' (일부)' : ''}`
+}
+
+/** One part of an hour's input: not known when the input is not. */
+function inputPart(hour: HourTokens, value: number): string {
+  return count(hour.input === null ? null : value, hour.inputMissing)
 }
 
 function pct(value: number | null): string {
@@ -95,8 +100,9 @@ function niceCeiling(value: number): number {
   return 10 * magnitude
 }
 
-interface HoverHour {
+interface HourTooltipProps {
   readonly hour: HourTokens
+  readonly bucketMinutes: number
   /** The hovered bar's middle, in percent of the chart's width. */
   readonly xPct: number
 }
@@ -104,41 +110,42 @@ interface HoverHour {
 /** Beyond these, the tooltip opens away from the chart's edge. */
 const TIP_EDGE_PCT = 20
 
-function HourTooltip(props: { readonly hover: HoverHour; readonly bucketMinutes: number }) {
-  const { hour, xPct } = props.hover
-  const input = hourInput(hour)
-  const perMinute = hour.minutes > 0 ? input / hour.minutes : null
+function HourTooltip(props: HourTooltipProps) {
+  const { hour, xPct } = props
+  const perMinute = hour.input !== null && hour.minutes > 0 ? hour.input / hour.minutes : null
   const end = hour.startSec + props.bucketMinutes * 60
   const side = xPct < TIP_EDGE_PCT ? 'qo-tip-start' : xPct > 100 - TIP_EDGE_PCT ? 'qo-tip-end' : ''
   return html`
     <div className=${`qo-tip ${side}`} role="status" style=${{ left: `${xPct}%` }}>
       <strong>${hourLabel(hour.startSec)}–${hourLabel(end)}${hour.minutes < props.bucketMinutes ? ` (${Math.round(hour.minutes)}분)` : ''}</strong>
       <dl>
-        <dt>입력</dt><dd className="mono tnum">${formatCompactNumber(input)}</dd>
-        <dt><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt><dd className="mono tnum">${formatCompactNumber(hour.cacheRead)}</dd>
-        <dt><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt><dd className="mono tnum">${formatCompactNumber(hour.fresh)}</dd>
-        <dt><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음</dt><dd className="mono tnum">${formatCompactNumber(hour.unsplit)}</dd>
-        <dt>출력</dt><dd className="mono tnum">${formatCompactNumber(hour.output)}</dd>
+        <dt>입력</dt><dd className="mono tnum">${count(hour.input, hour.inputMissing)}</dd>
+        <dt><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</dt><dd className="mono tnum">${inputPart(hour, hour.cacheRead)}</dd>
+        <dt><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</dt><dd className="mono tnum">${inputPart(hour, hour.fresh)}</dd>
+        <dt><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음</dt><dd className="mono tnum">${inputPart(hour, hour.unsplit)}</dd>
+        <dt>출력</dt><dd className="mono tnum">${count(hour.output, hour.outputMissing)}</dd>
         <dt>턴</dt><dd className="mono tnum">${hour.turns}</dd>
-        <dt>분당 입력</dt><dd className="mono tnum">${perMinute === null ? '—' : formatCompactNumber(perMinute)}</dd>
+        <dt>분당 입력</dt><dd className="mono tnum">${perMinute === null ? '—' : count(perMinute, hour.inputMissing)}</dd>
       </dl>
     </div>
   `
 }
 
 function HourChart(props: { readonly hours: readonly HourTokens[]; readonly bucketMinutes: number }) {
-  const [hover, setHover] = useState<HoverHour | null>(null)
+  // A refresh can fill in a missing count while the pointer stays put.
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const hovered = hoverIndex === null ? undefined : props.hours[hoverIndex]
   const box = useRef<HTMLDivElement | null>(null)
   const width = useBoxWidth(box)
   const plotWidth = width - CHART_LEFT
   const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM
-  const max = niceCeiling(props.hours.reduce((m, hour) => Math.max(m, hourInput(hour)), 0))
+  const max = niceCeiling(props.hours.reduce((m, hour) => Math.max(m, hour.input ?? 0), 0))
   const slot = plotWidth / Math.max(props.hours.length, 1)
   const barWidth = Math.max(slot - BAR_GAP, 1)
   const y = (value: number) => CHART_TOP + plotHeight - (value / max) * plotHeight
   const ticks = [0, max / 2, max]
   return html`
-    <div className="qo-chart" ref=${box} onMouseLeave=${() => setHover(null)}>
+    <div className="qo-chart" ref=${box} onMouseLeave=${() => setHoverIndex(null)}>
       <svg
         width=${width}
         height=${CHART_HEIGHT}
@@ -167,6 +174,7 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
             ['qo-part-unsplit-fill', hour.unsplit],
           ]
           let base = 0
+          const marker = hour.input === null ? '?' : hour.inputMissing ? '*' : null
           const label = new Date(hour.startSec * 1000).getHours() % X_LABEL_EVERY_HOURS === 0
           return html`
             <g key=${hour.startSec}>
@@ -177,6 +185,7 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
                 base += value
                 return html`<rect key=${cls} className=${cls} x=${x} y=${top} width=${barWidth} height=${Math.max(h - (h > BAR_GAP ? BAR_GAP / 2 : 0), 0.5)}></rect>`
               })}
+              ${marker && html`<text className="qo-axis" x=${x + barWidth / 2} y=${Math.max(CHART_TOP, y(hour.input ?? 0) - BAR_GAP)} textAnchor="middle">${marker}</text>`}
               ${label && html`<text className="qo-axis" x=${x + barWidth / 2} y=${CHART_HEIGHT - 6} textAnchor="middle">${hourLabel(hour.startSec)}</text>`}
               <rect
                 className="qo-hit"
@@ -184,13 +193,16 @@ function HourChart(props: { readonly hours: readonly HourTokens[]; readonly buck
                 y=${CHART_TOP}
                 width=${slot}
                 height=${plotHeight}
-                onMouseEnter=${() => setHover({ hour, xPct: ((CHART_LEFT + index * slot + slot / 2) / width) * 100 })}
+                onMouseEnter=${() => setHoverIndex(index)}
               ></rect>
             </g>
           `
         })}
       </svg>
-      ${hover !== null && html`<${HourTooltip} hover=${hover} bucketMinutes=${props.bucketMinutes} />`}
+      ${hoverIndex !== null && hovered !== undefined && html`
+        <${HourTooltip} hour=${hovered} bucketMinutes=${props.bucketMinutes}
+          xPct=${((CHART_LEFT + hoverIndex * slot + slot / 2) / width) * 100} />
+      `}
     </div>
   `
 }
@@ -204,11 +216,11 @@ function hourColumns(bucketMinutes: number): readonly DataTableColumn<HourTokens
       sortable: true,
       sortValue: (hour) => hour.startSec,
     },
-    { id: 'input', header: '입력', accessor: (hour) => formatCompactNumber(hourInput(hour)), numeric: true, sortable: true, sortValue: hourInput },
-    { id: 'cache', header: '캐시 읽기', accessor: (hour) => formatCompactNumber(hour.cacheRead), numeric: true },
-    { id: 'fresh', header: '새 입력', accessor: (hour) => formatCompactNumber(hour.fresh), numeric: true },
-    { id: 'unsplit', header: '나뉘지 않음', accessor: (hour) => formatCompactNumber(hour.unsplit), numeric: true },
-    { id: 'output', header: '출력', accessor: (hour) => formatCompactNumber(hour.output), numeric: true },
+    { id: 'input', header: '입력', accessor: (hour) => count(hour.input, hour.inputMissing), numeric: true, sortable: true, sortValue: (hour) => hour.input ?? -1 },
+    { id: 'cache', header: '캐시 읽기', accessor: (hour) => inputPart(hour, hour.cacheRead), numeric: true },
+    { id: 'fresh', header: '새 입력', accessor: (hour) => inputPart(hour, hour.fresh), numeric: true },
+    { id: 'unsplit', header: '나뉘지 않음', accessor: (hour) => inputPart(hour, hour.unsplit), numeric: true },
+    { id: 'output', header: '출력', accessor: (hour) => count(hour.output, hour.outputMissing), numeric: true },
     { id: 'turns', header: '턴', accessor: (hour) => hour.turns, numeric: true },
   ]
 }
@@ -311,6 +323,9 @@ function TokensBody(props: {
         <span><i className="qo-swatch qo-part-cache" aria-hidden="true"></i>캐시 읽기</span>
         <span><i className="qo-swatch qo-part-fresh" aria-hidden="true"></i>새 입력</span>
         <span><i className="qo-swatch qo-part-unsplit" aria-hidden="true"></i>나뉘지 않음 (캐시를 보고하지 않음)</span>
+        ${hours.kind === 'hours' && hours.hours.some((hour) => hour.inputMissing) && html`
+          <span>? 입력 보고 없음 · * 일부 모델만 입력 보고</span>
+        `}
         <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-tokens-table-toggle" />
       </div>
       ${hours.kind === 'hours'

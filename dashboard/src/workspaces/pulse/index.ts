@@ -66,6 +66,7 @@ import {
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
 import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
+import { formatDueAt } from '../keepers/keeper-status-sentence'
 import { keeperPhaseLabel } from '../keepers/keeper-health'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
@@ -215,7 +216,7 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             ${rest && html`
               <div className="pulse-keeper-error-row">
                 <strong>모델 휴식</strong>: ${rest.runtime_id ?? row.runtime_id ?? '미확인'}
-                ${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}
+                ${rest.release_at ? ` · 해제 ${formatDueAt(rest.release_at)}` : ''}
                 ${rest.release_basis ? ` (${rest.release_basis})` : ''}
               </div>
             `}

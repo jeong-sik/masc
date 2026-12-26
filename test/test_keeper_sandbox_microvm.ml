@@ -6114,18 +6114,17 @@ let test_admitted_borrow_is_cancellation_protected () =
 ;;
 
 let test_workspace_scoped_volume_removal_and_protection () =
-  let base_path = temp_dir "ws-alpha-" in
   let keeper_name = "retired-agent" in
-  let scoped_work =
-    match M.scoped_work_volume_name ~base_path ~keeper_name with
-    | Ok v -> v
-    | Error detail -> Alcotest.fail detail
+  let fresh_workspace prefix =
+    let base_path = temp_dir prefix in
+    let name make =
+      match make ~base_path ~keeper_name with
+      | Ok v -> v
+      | Error detail -> Alcotest.fail detail
+    in
+    base_path, name M.scoped_work_volume_name, name M.scoped_build_volume_name
   in
-  let scoped_build =
-    match M.scoped_build_volume_name ~base_path ~keeper_name with
-    | Ok v -> v
-    | Error detail -> Alcotest.fail detail
-  in
+  let base_path, scoped_work, scoped_build = fresh_workspace "ws-alpha-" in
   let other_work =
     match M.scoped_work_volume_name ~base_path:"/tmp/ws-beta" ~keeper_name with
     | Ok v -> v
@@ -6249,7 +6248,7 @@ let test_workspace_scoped_volume_removal_and_protection () =
      beside it. Removal deletes that one and still releases the claim, or the
      removed Keeper's workspace would stay on the marker. No Keeper of this
      name was removed here before this one. *)
-  Sys.remove (Masc.Keeper_microvm_volume_record.path ~base_path ~keeper_name);
+  let base_path, scoped_work, scoped_build = fresh_workspace "ws-first-removal-" in
   let shared_remaining = ref [ scoped_build; foreign_legacy ] in
   let shared_deleted = ref [] in
   let releases = ref 0 in
@@ -6474,7 +6473,26 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
   written (finish ~base_path ~created_at:second ~present:[ work ]);
   Alcotest.(check bool) "an unrecorded volume of the removed Keeper is set aside" true
     (Volume_record.withheld (volume_record ~base_path ~keeper_name) ~volume:work);
-  Sys.remove (Volume_record.path ~base_path ~keeper_name);
+  (* Losing a committed record is different from starting in a fresh folder.
+     A remaining preservation file permits neither removal nor adoption. *)
+  let primary = Volume_record.path ~base_path ~keeper_name in
+  Sys.remove primary;
+  let no_command ~timeout_sec:_ _ =
+    Alcotest.fail "a missing primary must stop recovery before any container command"
+  in
+  Alcotest.(check bool) "removal cannot finish from the preservation file" true
+    (Result.is_error
+       (Runtime.finish_apple_volume_removal_with ~run:no_command ~timeout_sec:5.0
+          ~base_path ~keeper_name ~created_at:second ~sandbox_image:"base"));
+  Alcotest.(check bool) "no work volume is offered to another Keeper" true
+    (Result.is_error
+       (M.resolve_apple_volume_names_with ~base_path ~keeper_name ~created_at:second
+          ~list:(fun () -> Ok [ work ])));
+  Alcotest.(check bool) "no replacement record was invented" false (Sys.file_exists primary);
+  Alcotest.(check bool) "the recovery evidence still prevents treating this as a new folder" true
+    (Result.is_error (Volume_record.load ~base_path ~keeper_name));
+  let base_path = temp_dir "ws-other-keeper-" in
+  let work = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
   written (finish ~base_path ~created_at:second ~present:[ work ]);
   written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:work);
   written (finish ~base_path ~created_at:second ~present:[ work ]);

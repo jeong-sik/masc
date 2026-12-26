@@ -13,6 +13,8 @@ module Nat :
 
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 type research =
@@ -85,3 +87,20 @@ val asked_now :
 
 val asked_before :
   (string * string) list -> desk option list -> (desk * string) list
+
+val occurrence : bool -> bool -> int -> int -> bool
+
+val assignment : string option -> string -> string option -> string option
+
+val editor_line : bool -> bool -> bool
+
+val active_desk : bool -> int -> int -> bool
+
+type access =
+| Ended
+| Outside_team
+| May_edit
+
+val open_to_edit : int -> int -> bool -> string option -> string -> access
+
+val unavailable : (string -> bool) -> string list -> string list

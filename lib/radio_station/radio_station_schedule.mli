@@ -36,6 +36,11 @@ val today : Iana_zone.t -> Radio_station_config.channel -> int -> occurrence lis
     earliest first. An hour the clock skips that day is given for a later
     day. *)
 
+val future : Iana_zone.t -> Radio_station_config.channel -> after:int -> occurrence list
+(** As for {!today}, keeping only starts strictly after the given
+    instant. The next occurrence of a show already in progress is
+    normally tomorrow's. No occurrences on a closed channel. *)
+
 val next : Iana_zone.t -> Radio_station_config.channel -> after:int -> occurrence option
 (** The programme that starts next after the instant. None on a closed
     channel. *)

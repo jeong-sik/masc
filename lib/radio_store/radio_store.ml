@@ -37,4 +37,6 @@ module Excerpt = Radio_store_excerpt
 module Research = Radio_store_research
 module Briefs = Radio_store_briefs
 module Commissions = Radio_store_commissions
+module Shows = Radio_store_shows
+module Show_songs = Radio_store_show_songs
 module Clock = Radio_store_clock

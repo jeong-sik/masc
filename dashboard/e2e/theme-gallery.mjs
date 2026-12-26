@@ -209,9 +209,10 @@ async function scenario(origin, mobile) {
     }
     await choose('dark')
     assert.equal((await inspect(page, mobile)).background, original.background)
+    await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
+    await checkMusicScore(page, choose, directory, size)
     await visit(ROUTE.lanes, '.ln-spot-card')
     await capture(page, size + '-default')
-    await checkMusicScore(page, choose, directory, size)
     if (mobile) await checkNarrowBar(page)
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {

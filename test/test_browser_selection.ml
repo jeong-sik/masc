@@ -30,7 +30,7 @@ let test_space_presence () =
     check bool "unavailable Space is excluded from automatic browse" true
       (choose observed=Error Selection.No_available_browser);
     check bool "missing/unknown Space preserves the connected transport identity" true
-      (Selection.target ~verb:Lane.Tabs_list ~snapshot:observed (route ego)=Ok (Selection.Connected ego));
+      (Selection.target ~verb:Lane.Tabs_list ~snapshot:observed (route ego)=Ok ego);
     selected {route=route ego;reason=Selection.Explicit_browser}
       (Selection.choose ~verb:Lane.Tabs_list ~bound:false ~snapshot:observed (Selection.Exact (route ego))))
     [O.Missing;O.Unknown (O.Transport_unavailable "offline")];
@@ -121,7 +121,7 @@ let test_target_from_snapshot () =
   check bool "a client the snapshot does not hold has left" true
     (target {empty with live_clients=[first]} (route second)=Error (Lane.Selected_client_disconnected second.client_id));
   check bool "a named client is that client" true
-    (target {empty with live_clients=[first;second]} (route second)=Ok (Selection.Connected second));
+    (target {empty with live_clients=[first;second]} (route second)=Ok second);
   check bool "a lane that is off refuses new work" true
     (target {empty with live_activity=Lane.Disabled;live_clients=[first]} (route first)
      =Error (Lane.Activity_rejected (Lane.Lane_off Lane.Lane_name.Live)));
@@ -133,8 +133,8 @@ let test_space_binding () =
   let original=client "1" Lane.Ego_task_space in
   let space : Lane.ego_space = {id=51;name="SDK Space"} in
   let original={original with space=Some space} in
-  let make info=Binding.of_browser {Selection.route=route info;reason=Selection.Explicit_browser}
-    (Selection.Connected info) in
+  let make info=Binding.of_client {Selection.route=route info;reason=Selection.Explicit_browser}
+    info in
   let binding=make original in
   let renamed=make {original with space=Some {space with name="Renamed Space"}} in
   let replaced=make {original with space=Some {space with id=52}} in

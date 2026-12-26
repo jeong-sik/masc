@@ -192,13 +192,12 @@ let client_conflict gathered id =
 let selection_snapshot t = gather t ~reach:(fun _ -> true) |> Result.map (fun gathered -> gathered.published,gathered.selection)
 (* The service a chosen browser is run on. A client two services list cannot
    be told apart, so it is refused rather than sent to one of them. *)
-let served_for gathered = function
-  | Browser_selection.Connected (client:Browser_lane.client_info) ->
-      let id=Browser_lane.client_id_to_string client.client_id in
-      (match List.filter_map (fun (holder,served) -> if String.equal holder id then Some served else None) gathered.holders with
-       | [served] -> Ok served
-       | [] -> Error "no attached browser Add-on lists that browser client"
-       | _::_::_ -> Error "more than one attached browser Add-on lists that browser client, so it is not used")
+let served_for gathered (client:Browser_lane.client_info) =
+  let id=Browser_lane.client_id_to_string client.client_id in
+  match List.filter_map (fun (holder,served) -> if String.equal holder id then Some served else None) gathered.holders with
+  | [served] -> Ok served
+  | [] -> Error "no attached browser Add-on lists that browser client"
+  | _::_::_ -> Error "more than one attached browser Add-on lists that browser client, so it is not used"
 (* RFC-browser-ego-spaces 4.3. The runtime attaches the installation and
    waits for its worker; the connection it lists is read here, on a handle
    acquired after the attach so it holds the new service. A connection is
@@ -540,18 +539,16 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
         | Exact (Browser_lane.Live_route None) -> Ok () in
       let* selected=Browser_selection.choose ~required_actions ~verb ~bound:(Browser_selection.bound verb) ~snapshot preference
         |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
-      let* browser=Browser_selection.target ~verb ~snapshot selected.route
+      let* client=Browser_selection.target ~verb ~snapshot selected.route
         |> Result.fold ~ok:Result.ok ~error:(fun error -> refuse (Browser_lane.selection_error_message error)) in
-      let* ()=match browser with
-        | Browser_selection.Connected client ->
-            Browser_addon_observation.check_ego_identity gathered.ego_identities client
-            |> Result.map_error (fun detail -> Tool_result.make_err
-                ~tool_name:Browser_addon_tool.definition.name ~start_time
-                ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect detail) in
-      let* ()=Browser_selection.require required_actions browser
+      let* ()=Browser_addon_observation.check_ego_identity gathered.ego_identities client
+        |> Result.map_error (fun detail -> Tool_result.make_err
+            ~tool_name:Browser_addon_tool.definition.name ~start_time
+            ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect detail) in
+      let* ()=Browser_selection.require required_actions client
         |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
-      let* served=served_for gathered browser |> Result.fold ~ok:Result.ok ~error:refuse in
-      Ok (Browser_binding.of_browser selected browser,served)
+      let* served=served_for gathered client |> Result.fold ~ok:Result.ok ~error:refuse in
+      Ok (Browser_binding.of_client selected client,served)
 (* Run the command once on the chosen service and route. *)
 let invoke ?upload_id t served binding verb ~start_time =
   let grant=match upload_id with None -> []|Some id -> ["uploadId",`String id] in

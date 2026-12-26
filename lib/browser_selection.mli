@@ -22,21 +22,18 @@ val choose : ?required_actions:Browser_capabilities.operation list ->
 val bound : Browser_lane.verb -> bool
 (** The verb addresses a tab or document a browser already showed, so an
     automatic choice could land on another browser. *)
-type browser = Connected of Browser_lane.client_info
-(** The concrete browser a chosen route names in the snapshot. *)
 val target : verb:Browser_lane.verb -> snapshot:snapshot -> Browser_lane.route ->
-  (browser, Browser_lane.selection_error) result
+  (Browser_lane.client_info, Browser_lane.selection_error) result
 (** The browser the route names, with the refusals a worker gives for the
     same route: a lane that is off, a client that is not connected, and a live
     lane without a client ID while none or several are connected. The worker
     checks the route again before it dispatches. *)
-val require : Browser_capabilities.operation list -> browser -> (unit, error) result
+val require : Browser_capabilities.operation list -> Browser_lane.client_info -> (unit, error) result
 (** Check the chosen browser's implemented operations. Explicit routes remain
     explicit even if unsupported. *)
-val bind : selected -> browser -> selected
+val bind : selected -> Browser_lane.client_info -> selected
 (** Carry the chosen browser's concrete identity into receipts. An explicit
     live lane without a client ID becomes the client the snapshot named. *)
-val backend_of_browser : browser -> Browser_capabilities.backend
 val reason_to_wire : reason -> string
 val to_json : selected -> Yojson.Safe.t
 val error_to_json : error -> Yojson.Safe.t

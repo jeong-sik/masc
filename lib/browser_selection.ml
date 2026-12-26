@@ -16,12 +16,8 @@ let route_fields = function
   | Lane.Live_route client -> ["lane",`String "live";"clientId",(match client with
       | Some id -> `String (Lane.client_id_to_string id) | None -> `Null)]
 let to_json selected = `Assoc (route_fields selected.route @ ["reason",`String (reason_to_wire selected.reason)])
-type browser = Connected of Lane.client_info
-let route_of_browser = function
-  | Connected info -> Lane.Live_route (Some info.client_id)
-let backend_of_browser = function
-  | Connected info -> Browser_capabilities.Connected info.transport
-let bind selected browser = {selected with route=route_of_browser browser}
+let route_of_client (info : Lane.client_info) = Lane.Live_route (Some info.client_id)
+let bind selected info = {selected with route=route_of_client info}
 let operations_json actions = `List (List.map (fun action -> `String (Browser_capabilities.operation_name action)) actions)
 let error_message = function
   | Binding_required -> "This tab or document belongs to a browser. Repeat its observed lane and clientId."
@@ -74,37 +70,36 @@ let choose_candidates ~verb ~bound ~snapshot preference =
     (* An ego connection carries the operator's ego profile, whose cookies
        every task space shares. *)
     one Existing_login (connected Lane.Ego_task_space)
-let effective_missing backend required =
-  let missing=Browser_capabilities.missing_operations backend required in
+let effective_missing (info : Lane.client_info) required =
+  let missing=Browser_capabilities.missing_operations info.transport required in
   List.filter (fun operation -> List.mem operation missing) required
 let choose ?(required_actions=[]) ~verb ~bound ~snapshot preference =
   match preference with
   | Exact _ -> choose_candidates ~verb ~bound ~snapshot preference
   | Automatic when bound || required_actions=[] -> choose_candidates ~verb ~bound ~snapshot preference
   | Automatic ->
-    let missing backend = effective_missing backend required_actions in
-    let candidates = List.map (fun (info : Lane.client_info) ->
-        Lane.Live_route (Some info.client_id),missing (Browser_capabilities.Connected info.transport)) snapshot.live_clients in
+    let missing info = effective_missing info required_actions in
+    let candidates = List.map (fun info -> route_of_client info,missing info) snapshot.live_clients in
     let filtered = {snapshot with
-      live_clients=List.filter (fun (info : Lane.client_info) -> missing (Browser_capabilities.Connected info.transport)=[]) snapshot.live_clients} in
+      live_clients=List.filter (fun info -> missing info=[]) snapshot.live_clients} in
     (match choose_candidates ~verb ~bound ~snapshot:filtered preference with
      | Error No_available_browser -> Error (Required_actions_unavailable {required=required_actions;candidates})
      | (Ok _ | Error (Binding_required | Ambiguous_browsers _ | Required_actions_unavailable _ | Unsupported_required_actions _)) as result -> result)
-let require required browser =
-  match effective_missing (backend_of_browser browser) required with
+let require required info =
+  match effective_missing info required with
   | [] -> Ok ()
-  | missing -> Error (Unsupported_required_actions {route=route_of_browser browser;missing})
+  | missing -> Error (Unsupported_required_actions {route=route_of_client info;missing})
 let target ~verb ~snapshot route =
   match Lane.activity_rejection_with ~activity:snapshot.live_activity (Lane.route_lane_name route) verb with
   | Some rejection -> Error (Lane.Activity_rejected rejection)
   | None -> match route with
     | Lane.Live_route (Some id) ->
       (match List.find_opt (fun (info : Lane.client_info) -> Uuidm.equal info.client_id id) snapshot.live_clients with
-       | Some info -> Ok (Connected info)
+       | Some info -> Ok info
        | None -> Error (Lane.Selected_client_disconnected id))
     | Lane.Live_route None ->
       match snapshot.live_clients with
-      | [info] -> Ok (Connected info)
+      | [info] -> Ok info
       | [] -> Error Lane.No_live_client
       | _ :: _ :: _ as several ->
         Error (Lane.Ambiguous_clients (List.map (fun (info : Lane.client_info) -> info.client_id) several

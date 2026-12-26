@@ -160,12 +160,9 @@ let selected_tab plan=match plan.selection with
 let project_read plan ~binding ~started ~page =
   let selected=Browser_binding.selected binding in
   let lane_name=source_name selected.route in
-  let check_provenance provenance=match Browser_binding.backend binding,provenance with
-    | Browser_capabilities.Connected Browser_lane.Ego_task_space,Some _ -> Ok ()
-    | Connected Ego_task_space,None -> Error "Ego tab is missing its Page provenance"
-    | Safari_unavailable,None -> Ok ()
-    | Safari_unavailable,Some _ ->
-      Error "Ego Page provenance requires an Ego connection" in
+  let check_provenance provenance=match Browser_binding.transport binding,provenance with
+    | Browser_lane.Ego_task_space,Some _ -> Ok ()
+    | Browser_lane.Ego_task_space,None -> Error "Ego tab is missing its Page provenance" in
   let rec check_tabs = function
     | [] -> Ok ()
     | (tab:tab)::rest -> let* ()=check_provenance tab.ego_page in check_tabs rest in

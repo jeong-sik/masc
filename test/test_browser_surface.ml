@@ -20,9 +20,9 @@ let test_live_scene_and_capture_state_their_connection () =
   let info : Browser_lane.client_info =
     {client_id;browser=Browser_lane.Ego_lite;version="fixture";transport=Browser_lane.Ego_task_space;
      engine_version="fixture";space=Some {Browser_lane.id=61;name="fixture Space"}} in
-  let binding = Masc.Browser_binding.of_browser
+  let binding = Masc.Browser_binding.of_client
     {Browser_selection.route=Browser_lane.Live_route (Some client_id);reason=Browser_selection.Explicit_browser}
-    (Browser_selection.Connected info) in
+    info in
   let forged = ["clientId",`String "forged";"transport",`String "carrier_pigeon"] in
   let viewport = `Assoc ["documentId",`String "fixture";"width",`Int 800;"height",`Int 600;
     "scrollX",`Int 0;"scrollY",`Int 0] in
@@ -56,11 +56,11 @@ let tab id url active = `Assoc ["id", `Int id; "title", `String "Page";
 let connected =
   let client_id = match Browser_lane.client_id_of_string "40000000-0000-4000-8000-000000000002" with
     | Ok id -> id | Error detail -> fail detail in
-  Masc.Browser_binding.of_browser
+  Masc.Browser_binding.of_client
     {Browser_selection.route=Browser_lane.Live_route (Some client_id);reason=Browser_selection.Explicit_browser}
-    (Browser_selection.Connected {client_id;browser=Browser_lane.Ego_lite;version="fixture";
+    {client_id;browser=Browser_lane.Ego_lite;version="fixture";
       transport=Browser_lane.Ego_task_space;engine_version="fixture";
-      space=Some {Browser_lane.id=62;name="fixture Space"}})
+      space=Some {Browser_lane.id=62;name="fixture Space"}}
 let page_of id = `Assoc ["tabId", `Int id; "url", `String "https://example.org/page";
   "title", `String "Page"; "text", `String "Observed page"; "chars", `Int 13; "truncated", `Bool false]
 (* What the host's tab read does with the browser's two answers

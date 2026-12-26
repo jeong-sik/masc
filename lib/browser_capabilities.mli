@@ -1,9 +1,7 @@
-(** Public browser-tool reachability for one concrete browser adapter.
+(** Public browser-tool reachability for one live connection's transport.
     This catalog performs no discovery, grants no admission and never switches
     browsers. Available means implemented, not that a session/page is ready or
     that an application accepted an effect. *)
-type backend = Connected of Browser_lane.live_transport
-  | Safari_unavailable
 type operation =
   | List_tabs | Open_tab | Close_tab | Activate_tab | List_windows | Create_window | Close_window
   | Navigate | Follow_link | Back | Forward | Reload | Stop_loading
@@ -29,12 +27,12 @@ val operation_of_wire : string -> operation option
 val parse_required_actions : Yojson.Safe.t -> (operation list, string) result
 (** An explicit array of distinct public operation names, parsed once before
     discovery or session dispatch. Unknown operations are never defaulted. *)
-val support : backend -> operation -> support
-val missing_operations : backend -> operation list -> operation list
+val support : Browser_lane.live_transport -> operation -> support
+val missing_operations : Browser_lane.live_transport -> operation list -> operation list
 (** Conditional operations are implemented with the catalog's listed
     constraints. This does not establish session readiness or effect success. *)
-val catalog : backend -> entry list
-val to_json : backend -> constraints_for:operation list -> Yojson.Safe.t
+val catalog : Browser_lane.live_transport -> entry list
+val to_json : Browser_lane.live_transport -> constraints_for:operation list -> Yojson.Safe.t
 (** Includes unavailable families rather than advertising blanket browser
     automation. No arbitrary JavaScript/debug-protocol escape hatch is exposed.
     A Conditional row lists its constraints only when its operation is in

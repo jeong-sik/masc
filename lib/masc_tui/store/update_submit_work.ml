@@ -216,6 +216,8 @@ let seconds_per_delay_unit = function
   | 'd' -> Some 86400
   | _ -> None
 
+let decimal_digits = String.for_all (fun c -> c >= '0' && c <= '9')
+
 (* A delay is a whole count and one unit, [90s], [10m], [2h] or [1d]. Anything
    else is refused rather than read as a guess. *)
 let parse_schedule_delay raw =
@@ -229,8 +231,7 @@ let parse_schedule_delay raw =
   else
     let digits = String.sub text 0 (len - 1) in
     let count =
-      if String.for_all (fun c -> c >= '0' && c <= '9') digits then
-        int_of_string_opt digits
+      if decimal_digits digits then int_of_string_opt digits
       else None
     in
     match (count, seconds_per_delay_unit text.[len - 1]) with
@@ -238,30 +239,56 @@ let parse_schedule_delay raw =
         Ok (n * unit_sec)
     | Some _, Some _ | Some _, None | None, Some _ | None, None -> refused
 
+(* Read the clock spelling here. The shared recurrence parser owns ranges,
+   calendar dates and time zones. Seconds default to zero as in the tool. *)
+let parse_daily_clock ~timezone clock =
+  let invalid = Error "Use a daily time such as 09:00 or 09:00:30" in
+  let pair text =
+    if String.length text = 2 && decimal_digits text then int_of_string_opt text
+    else None
+  in
+  let time hh mm second =
+    match pair hh, pair mm, second with
+    | Some hour, Some minute, Some second ->
+        Ok (Wire_schedules.Daily { hour; minute; second; timezone })
+    | _ -> invalid
+  in
+  match String.split_on_char ':' clock with
+  | [ hh; mm ] -> time hh mm (Some 0)
+  | [ hh; mm; ss ] -> time hh mm (pair ss)
+  | _ -> invalid
+
 let parse_schedule_repeat raw =
   let words =
-    String.split_on_char ' ' (String.lowercase_ascii (String.trim raw))
+    String.split_on_char ' ' raw
     |> List.filter (fun w -> not (String.equal w ""))
   in
-  match words with
-  | [ "once" ] -> Ok Wire_schedules.Repeat_once
+  let parts =
+    match words with
+    | [] -> []
+    | kind :: args -> String.lowercase_ascii kind :: args
+  in
+  match parts with
+  | [ "once" ] -> Ok Wire_schedules.One_shot
   | [ "every"; delay ] ->
       let* interval_sec = parse_schedule_delay delay in
-      Ok (Wire_schedules.Repeat_every { interval_sec })
+      Ok (Wire_schedules.Interval { interval_sec })
+  | [ "daily"; clock; timezone ] -> parse_daily_clock ~timezone clock
+  | [ "cron"; minute; hour; day; month; weekday; timezone ] ->
+      let expression = String.concat " " [ minute; hour; day; month; weekday ] in
+      Ok (Wire_schedules.Cron { expression; timezone })
   | _ ->
-      Error
-        (Printf.sprintf "\"%s\" is not a repeat such as once or every 1h" raw)
+      Error "Use once, every 1h, daily 09:00 KST or cron 0 9 * * 1-5 UTC"
 
 let create_schedule form =
   let* repeat = parse_schedule_repeat (Form.text form "recurrence") in
   let* first_due_in_sec =
-    parse_schedule_delay (Form.text form "first_run_in")
+    match Form.optional_text form "first_run_in" with
+    | None -> Ok None
+    | Some delay -> Result.map Option.some (parse_schedule_delay delay)
   in
-  Form.post form
-    (Cmd.Post_schedule_create
-       {
-         keeper_name = Form.text form "keeper";
-         message = Form.text form "prompt";
-         first_due_in_sec;
-         repeat;
-       })
+  let* request =
+    Wire_schedules.make_schedule_create ~keeper_name:(Form.text form "keeper")
+      ~message:(Form.text form "prompt") ~first_due_in_sec ~repeat
+  in
+  Form.post form (Cmd.Post_schedule_create request)

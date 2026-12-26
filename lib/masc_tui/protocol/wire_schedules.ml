@@ -767,35 +767,61 @@ let decode_schedule_history (query : schedule_history_query) json =
         in
         Ok { request; runs; prior_runs; retention = Some retention }
 
-type schedule_repeat =
-  | Repeat_once
-  | Repeat_every of { interval_sec : int }
+type schedule_repeat = Schedule_recurrence.recurrence =
+  | One_shot
+  | Interval of { interval_sec : int }
+  | Daily of { hour : int; minute : int; second : int; timezone : string }
+  | Cron of { expression : string; timezone : string }
 
 type schedule_create_request = {
   keeper_name : string;
   message : string;
-  first_due_in_sec : int;
+  first_due_in_sec : int option;
   repeat : schedule_repeat;
 }
 
-(* The route validates the body against the [masc_schedule_create] tool
-   schema, which takes no other field (config/tools/masc_schedule_create.toml).
-   The first due time is a delay, so it counts from the server's clock and
-   not the terminal's. *)
+let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
+  let* repeat = Schedule_recurrence.validate_recurrence repeat in
+  let* () =
+    match first_due_in_sec with
+    | Some delay ->
+        if delay > 0 then Ok () else Error "The first delay must be positive"
+    | None -> (
+        match repeat with
+        | Daily _ | Cron _ -> Ok ()
+        | One_shot | Interval _ ->
+            Error "Enter a first delay such as 10m for once or every")
+  in
+  Ok { keeper_name; message; first_due_in_sec; repeat }
+
 let encode_schedule_create (req : schedule_create_request) =
-  let recurrence =
+  let due =
+    match req.first_due_in_sec with
+    | None -> []
+    | Some seconds -> [ ("due_in_sec", `Int seconds) ]
+  in
+  let settings =
     match req.repeat with
-    | Repeat_once -> [ ("recurrence_kind", `String "one_shot") ]
-    | Repeat_every { interval_sec } ->
+    | One_shot -> []
+    | Interval { interval_sec } ->
+        [ ("recurrence_interval_sec", `Int interval_sec) ]
+    | Daily { hour; minute; second; timezone } ->
         [
-          ("recurrence_kind", `String "interval");
-          ("recurrence_interval_sec", `Int interval_sec);
+          ("recurrence_hour", `Int hour);
+          ("recurrence_minute", `Int minute);
+          ("recurrence_second", `Int second);
+          ("recurrence_timezone", `String timezone);
+        ]
+    | Cron { expression; timezone } ->
+        [
+          ("recurrence_cron", `String expression);
+          ("recurrence_timezone", `String timezone);
         ]
   in
   `Assoc
     ([
        ("keeper_name", `String req.keeper_name);
        ("message", `String req.message);
-       ("due_in_sec", `Int req.first_due_in_sec);
+       ("recurrence_kind", `String (Schedule_recurrence.recurrence_kind_to_string req.repeat));
      ]
-    @ recurrence)
+    @ due @ settings)

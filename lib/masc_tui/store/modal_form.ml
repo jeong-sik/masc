@@ -90,8 +90,8 @@ let inline_modal_for kind =
           {
             Model.key = "recurrence";
             label =
-              Say.make ~ko:"반복 (once 또는 every 1h)"
-                ~en:"Repeat (once or every 1h)";
+              Say.make ~ko:"반복 (once, every, daily, cron)"
+                ~en:"Repeat (once, every, daily, cron)";
             value = "every 1h";
             required = true;
             secret = false;
@@ -99,9 +99,10 @@ let inline_modal_for kind =
           {
             Model.key = "first_run_in";
             label =
-              Say.make ~ko:"첫 실행까지 (예: 10m)" ~en:"First run in (e.g. 10m)";
+              Say.make ~ko:"첫 실행까지 (once, every 필수)"
+                ~en:"First run in (required for once and every)";
             value = "";
-            required = true;
+            required = false;
             secret = false;
           };
           {
@@ -1137,14 +1138,12 @@ let modal_field_help ~key =
            ~en:"64 lowercase hex characters")
   | "recurrence" ->
       Some
-        (Say.make
-           ~ko:"예: once, every 30m, every 2h, daily"
-           ~en:"e.g. once, every 30m, every 2h, daily")
+        (Say.literal "once · every 30m · daily 09:00 KST · cron 0 9 * * 1-5 UTC")
   | "first_run_in" ->
       Some
         (Say.make
-           ~ko:"예: now, 5m, 1h, 300s"
-           ~en:"e.g. now, 5m, 1h, 300s")
+           ~ko:"30s, 5m, 1h, 1d. daily와 cron은 비우면 다음 예약 시각에 시작합니다."
+           ~en:"30s, 5m, 1h, 1d. Leave blank for the next daily or cron time.")
   | "query" ->
       Some
         (Say.make

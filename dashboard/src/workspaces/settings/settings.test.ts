@@ -16,7 +16,8 @@ import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import type { WorkspaceInspectPayload } from '../types'
 import { SettingsWorkspace } from './index'
 import { observerHeaders } from '../../../fixtures/observer/headers'
-import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { observerConnected, startObserverStream, stopObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { SETTINGS_PAGES, settingsPagePath } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
@@ -729,6 +730,51 @@ describe('workspaces/settings', () => {
       logLevel = 'error'
       events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'runtime_config_changed', ts_unix: 1_700_000_100 })}\n\n`))
       await vi.waitFor(() => expect(shown()).toBe('error'), { timeout: 3000 })
+    } finally {
+      stopObserverStream()
+      await stream
+    }
+  })
+
+  it('reads what somebody else saved while a save of its own ran and failed', async () => {
+    let logLevel = 'info'
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/config/patch' && init?.method === 'POST') {
+        const heard = new Promise<void>((resolve) => { const off = subscribeObserverFrames(() => { off(); resolve() }) })
+        logLevel = 'error'
+        events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'runtime_config_changed', ts_unix: 1_700_000_100 })}\n\n`))
+        await heard
+        // The notice is taken up, and passed over, while the save still runs.
+        await flushUi(WORK_READ_COALESCE_MS + 50)
+        return jsonResponse({ error: { code: 'internal', message: 'disk full' } }, 500)
+      }
+      if (!String(input).startsWith('/api/v1/config/schema')) return jsonResponse({})
+      const [records, connectors] = SAMPLE_SCHEMA.categories
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+        data: {
+          ...SAMPLE_SCHEMA,
+          file_sha256: `sha256-${logLevel}`,
+          categories: [{ ...records!, fields: [{ ...records!.fields[0]!, current_value: logLevel }] }, connectors],
+        },
+      })
+    }) as typeof fetch
+    const stream = startObserverStream({ autoReconnect: false, fetchImpl: async () =>
+      new Response(new ReadableStream<Uint8Array>({ start: (c) => { events = c } }), { headers: observerHeaders }) })
+    try {
+      await vi.waitFor(() => expect(observerConnected.value).toBe(true))
+      render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      const select = await vi.waitFor(() => {
+        const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+        expect(el).not.toBeNull()
+        return el!
+      }, { timeout: 3000 })
+      fireEvent.change(select, { target: { value: 'debug' } })
+      fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button'))
+        .find((button) => button.textContent?.trim() === '저장')!)
+      // The bar names the edit whose value has changed in the file.
+      await vi.waitFor(() => expect(container.querySelector('.set-save-bar-notices li')).not.toBeNull(), { timeout: 3000 })
     } finally {
       stopObserverStream()
       await stream

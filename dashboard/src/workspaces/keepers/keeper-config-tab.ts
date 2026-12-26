@@ -50,12 +50,14 @@ import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
-import { keeperSettingsCategories, SETTINGS_CARD_TITLE } from './keeper-config-copy'
+import { keeperSettingsCategories, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SETTINGS_CARD_TITLE } from './keeper-config-copy'
 import { KeeperConfigSections } from './keeper-config-sections'
 import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
+import { KeeperChatApprovalCard } from './keeper-chat-approval-card'
 import { KeeperOrderCard } from './keeper-order-card'
+import { toolApprovalModeOf } from './keeper-tool-approval-modes'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperSecretsCard } from './keeper-secrets-card'
 import { KeeperSlackBot, KeeperSlackCards, KeeperSlackPeople } from './keeper-slack-cards'
@@ -569,6 +571,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             drafts=${drafts}
             problems=${problems}
             showKeys=${showKeys}
+            asksInChat=${toolApprovalModeOf(keeperName) === 'auto'}
             disabled=${editLocked}
             onEdit=${(key: string, value: KeeperFieldDraft) => {
               if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
@@ -624,6 +627,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </div>
         `}
       </section>
+      ${!adminLocked && schema && html`
+        <${KeeperChatApprovalCard}
+          key=${`approval-${keeperName}`} keeperName=${keeperName}
+          clientToolsUnlimited=${allFields.some((field) => field.full_key === NATIVE_TOOLS_FIELD && field.current_value === NATIVE_WITHOUT_LIMITS)}
+        />
+      `}
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       `}
 

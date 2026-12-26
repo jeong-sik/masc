@@ -1,5 +1,6 @@
 import type { ConfigCategorySpec, ConfigFieldSpec } from '../../api/config-schema'
 import { currentUiLang, resolveCopy } from '../../lib/copy'
+import { ROUTE } from '../../routes/paths'
 import type { SettingsPageId } from '../settings/settings-catalog'
 import { KEEPER_ORDER_FIELD } from './keeper-config-value'
 
@@ -18,6 +19,9 @@ const JOINED: Readonly<Record<string, string>> = { economy_connectors: 'sandbox_
 /** The card between the model order and the schedules, which stand on the same screen. */
 export const SETTINGS_CARD_TITLE = { ko: '지시문 · 동작', en: 'Instructions & Behavior' }
 export const INSTRUCTIONS_FIELD = 'keeper.instructions'
+/** The tools a client such as Claude Code comes with, and the choice that lets it run commands and change files. */
+export const NATIVE_TOOLS_FIELD = 'keeper.tools.native'
+export const NATIVE_WITHOUT_LIMITS = 'full'
 
 const placeOf = (category: ConfigCategorySpec): number => {
   const place = CATEGORY_ORDER.indexOf(category.id)
@@ -93,7 +97,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.always_allow', {
     label: '도구 승인 생략',
-    description: '켜면 이 Keeper의 도구 호출이 승인을 기다리지 않습니다.',
+    description: '켜면 이 Keeper가 명령 실행, 파일 고치기, 외부 서비스에 쓰기를 승인 없이 합니다. 다른 도구를 쓰기 전에 묻는 것은 아래 「대화 중 승인」이 정합니다.',
   }],
   ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '명령을 실행할 때 쓰는 연결입니다. 등록한 SSH 서버에서 고릅니다.' }],
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: 'Claude Code나 Codex가 처음부터 가진 도구입니다.' }],
@@ -102,7 +106,7 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.tools.attached_allow', { label: '허용할 연동 도구', description: '연결된 서비스의 도구 이름을 쉼표로 구분하세요.' }],
   ['keeper.voice_always_allow', {
     label: '음성 출력 승인 생략',
-    description: '켜면 승인 없이 재생합니다. 끄면 모든 Keeper의 승인 방식을 따릅니다. 마이크 권한은 그대로입니다.',
+    description: '켜면 승인 없이 재생합니다. 꺼도 「도구 승인 생략」이나 음성 설정 파일의 gate.always_allow가 켜져 있으면 승인 없이 재생합니다. 마이크 권한은 그대로입니다.',
   }],
   ['keeper.telemetry_feedback_enabled', {
     label: '추론 통계를 다음 턴에 포함',
@@ -122,8 +126,12 @@ export const SETTING_FOR_ALL: Readonly<Record<string, { readonly page: SettingsP
   'keeper.microvm_memory': { page: 'sandbox', section: 'microvm' },
   'keeper.microvm_cpus': { page: 'sandbox', section: 'microvm' },
   'keeper.remote_endpoint': { page: 'sandbox', section: 'ssh' },
-  'keeper.always_allow': { page: 'access', section: 'approval' },
-  'keeper.voice_always_allow': { page: 'access', section: 'approval' },
+}
+
+/** The same for a choice that stands on a screen outside the settings: how approvals are given is chosen beside them. */
+export const SCREEN_FOR_ALL: Readonly<Record<string, string>> = {
+  'keeper.always_allow': ROUTE.workInbox,
+  'keeper.voice_always_allow': ROUTE.workInbox,
 }
 
 type NamedField = Pick<ConfigFieldSpec, 'full_key' | 'label' | 'description'>

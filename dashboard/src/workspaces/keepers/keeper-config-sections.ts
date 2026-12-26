@@ -11,10 +11,12 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { openScreenLabel } from '../../routes/screen-name'
 import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
-import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, SETTING_FOR_ALL } from './keeper-config-copy'
+import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SCREEN_FOR_ALL, SETTING_FOR_ALL } from './keeper-config-copy'
 import { changedKeeperField, choiceFits, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
+import { APPROVAL_WORDS } from './keeper-tool-approval-modes'
 import './keeper-config-sections.css'
 
 const TEXT_FIELD_ROWS = 8
@@ -186,6 +188,8 @@ interface KeeperConfigSectionsProps {
   readonly broughtTo: RefObject<string | null>
   readonly disabled: boolean
   readonly showKeys: boolean
+  /** The Keeper asks in its chat, and then its client's own tools only read, whatever is chosen for them. */
+  readonly asksInChat: boolean
   readonly drafts: Readonly<Record<string, KeeperFieldDraft>>
   readonly problems: readonly KeeperFieldProblem[]
   readonly onEdit: (key: string, value: KeeperFieldDraft) => void
@@ -195,7 +199,7 @@ interface KeeperConfigSectionsProps {
 const UNDER_THE_CARD_TITLE = 'keepers_autonomy'
 
 /** Every group of a Keeper's settings, one under another: they are saved together, so they are read together. */
-export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, problems, onEdit, disabled, showKeys }: KeeperConfigSectionsProps) {
+export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, problems, onEdit, disabled, showKeys, asksInChat }: KeeperConfigSectionsProps) {
   const id = useId()
   const [openDefaults, setOpenDefaults] = useState<ReadonlySet<string>>(new Set())
   const pendingFocus = useRef<string | null>(null)
@@ -231,6 +235,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
     const draft = drafts[key]
     const copy = keeperFieldCopy(field)
     const forAll = SETTING_FOR_ALL[key]
+    const screenForAll = SCREEN_FOR_ALL[key]
     const target = `${id}-${key}`
     const showKey = showKeys && copy.label !== key
     const unrestricted = usesAllowList(field) && keeperValue(field, draft) === null
@@ -259,6 +264,10 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
           ${forAll && html`<${SettingsLink} page=${forAll.page} section=${forAll.section} newTab />`}
+          ${screenForAll && html`<a href=${`#${screenForAll}`} target="_blank" rel="noopener">${openScreenLabel(screenForAll)} ↗</a>`}
+          ${key === NATIVE_TOOLS_FIELD && asksInChat && keeperValue(field, draft) === NATIVE_WITHOUT_LIMITS && html`
+            <div className="ap-error sev-warn" role="status" data-testid="keeper-native-held-back">지금은 「${configChoiceWord(key, 'read')}」으로 씁니다. 아래 「대화 중 승인」을 「${APPROVAL_WORDS.yolo}」으로 바꿔야 「${configChoiceWord(key, NATIVE_WITHOUT_LIMITS)}」 쓰고, 그때는 승인 없이 명령을 실행하고 파일을 고칩니다.</div>
+          `}
           ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
           ${reloadNotice && html`
             <span className="kp-pill" data-tone=${reloadNotice.tone} title=${reloadNotice.detail}>${reloadNotice.label}</span>

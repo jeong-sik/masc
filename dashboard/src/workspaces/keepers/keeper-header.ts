@@ -55,9 +55,11 @@ import {
   observeRosterContextPct,
 } from './keeper-roster-view'
 import {
+  APPROVAL_WORDS,
   followKeeperToolApprovalModes,
   loadKeeperToolApprovalModes,
   TOOL_APPROVAL_MODES_KEY,
+  toolApprovalModeOf,
 } from './keeper-tool-approval-modes'
 import { KEEPER_ACTION } from './keeper-action-words'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
@@ -176,9 +178,6 @@ function undoneText(answer: Readonly<Record<string, unknown>>): string | null {
   return typeof why === 'string' ? why : say('끝내지 못했습니다.', 'It was not done.')
 }
 
-/** How this Keeper asks about a tool in its chat. What the Gate decides is decided there either way. */
-const APPROVAL_WORDS = { auto: '규칙에 따라 묻기', yolo: '대화에서 묻지 않음 (YOLO)' } as const
-
 const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
 
 /** How many slots the header gives the marks of the Keeper's attached services. */
@@ -285,9 +284,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     return followKeeperToolApprovalModes()
   }, [isMember, epoch])
 
-  const approvalMode = isMember && operatorOwned && approvalModesObs.kind === 'value'
-    ? (approvalModesObs.data.overrides[keeper.name] ?? approvalModesObs.data.defaultMode)
-    : null
+  const approvalMode = isMember && operatorOwned ? toolApprovalModeOf(keeper.name) : null
   const approvalModeRestoreError = isMember && operatorOwned && approvalModesObs.kind === 'value'
     ? approvalModesObs.data.restoreError
     : null
@@ -587,7 +584,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 triggerTitle=${[
                   status.says,
                   waitingSummary?.primary_reason ?? waitingUnavailable?.reason,
-                  approvalMode === 'yolo' ? `도구 승인: ${APPROVAL_WORDS.yolo}` : null,
+                  approvalMode === 'yolo' ? `대화 중 승인: ${APPROVAL_WORDS.yolo}` : null,
                   approvalModeRestoreError ? APPROVAL_RESTORE_WARNING : null,
                 ].filter(Boolean).join(' · ')}
               >
@@ -620,9 +617,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 <${LastProviderRequest} keeper=${keeper} />
                 ${approvalMode !== null && html`
                   <div className="kp-meta-row">
-                    <span className="kp-meta-key">도구 승인</span>
+                    <span className="kp-meta-key">대화 중 승인</span>
                     <span className="kp-meta-val">
                       ${approvalMode === 'yolo' ? '⚠ ' : ''}${APPROVAL_WORDS[approvalMode]}
+                      ${canAdminLifecycle && html` · <a className="kp-models-link" href=${`#${keeperPath(keeper.name, 'config')}`}>${say('설정에서 고치기', 'Change it in Settings')}</a>`}
                     </span>
                   </div>
                 `}

@@ -73,7 +73,7 @@ import {
   isKeeperPathResting,
   observeRosterContextPct,
 } from './keeper-roster-view'
-import { decodeToolApprovalModes } from './keeper-tool-approval-modes'
+import { APPROVAL_WORDS, decodeToolApprovalModes } from './keeper-tool-approval-modes'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 import {
@@ -5292,7 +5292,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       const status = hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
       expect(status.textContent).toContain('⚠ 묻지 않음')
-      expect(status.title).toContain('도구 승인: 대화에서 묻지 않음')
+      expect(status.title).toContain(APPROVAL_WORDS.yolo)
       expect(status.title).toContain('승인 모드 복구 오류')
       expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
     })

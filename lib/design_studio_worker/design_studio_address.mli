@@ -19,6 +19,9 @@ val version_of_text : string -> Design_records_laws.version option
 val mark_of_text : string -> (string, string) result
 (** [e12], or [e12/e3] for the third element of the part that [e12] asks for. *)
 
+val marks : (string * string) Argument_shape.t
+(** An element that is in two drafts: its mark in the first and in the second. *)
+
 val draft : string -> int -> string
 val element : string -> int -> string -> string
 val version : Design_records_laws.version -> string

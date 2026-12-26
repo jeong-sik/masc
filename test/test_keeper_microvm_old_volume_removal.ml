@@ -480,6 +480,25 @@ let test_a_leftover_made_elsewhere () =
        Unix.rmdir other;
        Alcotest.check outcomes "and when it is out of sight again" [ first, "held" ] (delete ());
        ok (say other);
+       let run_with_origin_return ~timeout_sec argv =
+         match argv with
+         | [ "container"; "list"; "--all"; "--format"; "json" ] ->
+           Unix.mkdir other 0o700;
+           run machine ~timeout_sec argv
+         | _ -> run machine ~timeout_sec argv
+       in
+       (match
+          Removal.delete ~run:run_with_origin_return ~timeout_sec:5.0 ~base_path ~image:"image"
+            ~keeper_here:(keeper_here machine) ~volumes:[ first ]
+        with
+        | [ _, Removal.Held [ Old.Another_workspace_at path ] ] ->
+          Alcotest.(check string) "the returning origin holds deletion" other path
+        | _ -> Alcotest.fail "expected deletion to be held by the returning origin");
+       Alcotest.check names "no volume removal was attempted" [] machine.deleted;
+       Unix.rmdir other;
+       Alcotest.check outcomes "the returning origin withdrew the confirmation"
+         [ first, "held" ] (delete ());
+       ok (say other);
        Alcotest.check outcomes "the operator says that path is gone" [ first, "deleted" ]
          (delete ());
        Alcotest.check names "the one in use stays" [ own ~base_path "alice" ] machine.volumes)

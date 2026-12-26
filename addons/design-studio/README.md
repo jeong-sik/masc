@@ -45,11 +45,16 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
 
-A design belongs to the Keeper that made it, and no other Keeper reads or
-changes it.
+By default, only the Keeper that created a design can read or change it.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.
+
+`design_read` brings a short guide on how to write a page. The Skill
+[design-studio](skills/design-studio/SKILL.md) comes with the package and goes
+further: how to find a direction in the subject, what gives a page its form, the
+language of a foundation line by line, Korean type, and what is different about a
+card, a poster, a slide or a screen to work with.
 
 ## What it takes and what it sends
 
@@ -77,5 +82,6 @@ Everything lies in the state folder of the installation.
 | `drawn`, `fonts` | Pictures of the drafts, and fonts that were fetched. Both can be deleted while masc is stopped. They are made and fetched again. |
 
 The lane `design/drafts` has a row for each of the newest hundred drafts, and
-the output `drafts` rings once for each new one. A row says which draft it is
-and who made it. Whoever gets the bell reads the draft with `design_read`.
+the output `drafts` rings once for each new one. A row names the draft and
+its creator. The creator can read the draft with `design_read`. Receiving
+the signal does not grant another Keeper access to the draft.

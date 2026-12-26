@@ -35,10 +35,11 @@ val package_files : id -> file list
     signal-triggers and vst-phrase packages carry their [lane.toml] alone. The
     candle-appraiser, operator-quiz and trpg-table packages carry their
     [lane.toml] and the exact-output schemas under [schemas], which the
-    manifest names, and the trpg-table package its Skill under [skills]. The
-    music-studio and design-studio packages carry their [lane.toml] and, when
-    the build had them, the files of [studio] ([scripts/build-music-studio.sh])
-    and of [engine] ([scripts/build-design-studio.sh]). *)
+    manifest names. The trpg-table and design-studio packages carry their Skill
+    under [skills]. The music-studio and design-studio packages carry their
+    [lane.toml] and, when the build had them, the files of [studio]
+    ([scripts/build-music-studio.sh]) and of [engine]
+    ([scripts/build-design-studio.sh]). *)
 
 val manifest_name : id -> string
 (** The manifest file in the package: [lane.toml] for the packages

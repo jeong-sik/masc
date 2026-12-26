@@ -63,3 +63,6 @@ THEN
   direction. More rounds polish a weak one.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
+
+MORE is in the skill design-studio: directions when drafts come out alike, what gives a page its form, every
+line of a foundation, Korean type, cards, posters, slides and screens to work with.

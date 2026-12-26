@@ -79,7 +79,7 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     }
     if (well) note(check, [0, 1], '', undefined)
   }
-  each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
+  each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" at ${at(l)} cannot be seen: its box or the page ends there`)
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
   each('covered', seen, l => l.covered, MILLIONTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.ceil(by * 100)}% of it`)
   each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, MILLIONTHS, l => `something lies over a word in "${l.text}" at ${at(l)}`)

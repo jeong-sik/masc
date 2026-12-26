@@ -26,6 +26,7 @@ import {
 import { createIsland, type Island } from '../../lib/island'
 import { isMobileViewport } from '../../shell/shell-state'
 import { DialogOverlay } from './dialog'
+import { useWorkspacePlayback } from './use-workspace-playback'
 import './rich-code-preview.css'
 
 export interface ImageHotspot {
@@ -57,6 +58,7 @@ export type MediaLightboxContent =
       readonly kind: 'video'
       readonly src: string
       readonly poster?: string | null
+      readonly workspaceEpoch?: number
     }
 
 export const LIGHTBOX_ZOOM_STEPS = [50, 75, 100, 150, 200, 300, 400] as const
@@ -154,6 +156,8 @@ function LightboxBody({
   const [zoom, setZoom] = useState<LightboxZoomMode>({ kind: 'fit' })
   const [angle, setAngle] = useState(0)
   const [failed, setFailed] = useState(false)
+  const video = content.kind === 'video' ? content : null
+  const videoRef = useWorkspacePlayback<HTMLVideoElement>(video?.src ?? null, video?.workspaceEpoch)
   const [expanded, setExpanded] = useState(false)
   const close = useRef<HTMLButtonElement>(null)
   const info = useRef<HTMLButtonElement>(null)
@@ -391,6 +395,7 @@ function LightboxBody({
             : content.kind === 'video'
               ? html`
                   <video
+                    ref=${videoRef}
                     className="att-video-modal-el"
                     data-testid="lightbox-video"
                     tabIndex=${0}
@@ -398,7 +403,7 @@ function LightboxBody({
                     controls
                     playsInline
                     preload="metadata"
-                    src=${content.src}
+                    src=${content.workspaceEpoch === undefined ? content.src : undefined}
                     poster=${content.poster ?? undefined}
                   />
                 `

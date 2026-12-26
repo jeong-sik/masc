@@ -62,16 +62,17 @@ it('says the order in use, lists the others on demand, and saves the one that is
   expect((await view.findByTestId('models-undo')).textContent).toContain('planner Keeper를 「review」 순서로 옮겼습니다.')
 })
 
-it('folds the orders nobody uses, as the Models screen does', async () => {
-  const example = makeExample()
-  serve({ ...example, orders: [...example.orders, makeOrder('old', [opus]), makeOrder('seat', [opus], { fusionSeats: ['judge'] }), makeOrder('older', [glm])] })
+it('keeps the spare order visible and assigns an unused order after unfolding it', async () => {
+  const example = makeExample({ spareOrder: 'backup' })
+  const orders = [...example.orders, makeOrder('old', [opus]), makeOrder('backup', [opus]), makeOrder('older', [glm])]
+  const sent = serve({ ...example, orders })
   const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
   const { list } = await openList(view)
-  expect(list.getAllByRole('button').map(words)).toEqual(['review1. opus high', 'seat1. opus high', '쓰는 Keeper가 없는 순서 2개 보기'])
-  fireEvent.click(list.getByRole('button', { name: '쓰는 Keeper가 없는 순서 2개 보기' }))
-  expect(list.getAllByRole('button').map(words)).toEqual([
-    'review1. opus high', 'seat1. opus high', '쓰는 Keeper가 없는 순서 접기', 'old1. opus high', 'older1. glm',
-  ])
+  expect(list.getByRole('button', { name: /^backup/ })).toBeTruthy()
+  expect(list.queryByRole('button', { name: /^older/ })).toBeNull()
+  fireEvent.click(list.getByRole('button', { expanded: false }))
+  fireEvent.click(list.getByRole('button', { name: /^older/ }))
+  await waitFor(() => expect(sent).toEqual([{ expected_revision: 'r1', changes: [{ change: 'assign', keepers: ['planner'], order: 'older' }] }]))
 })
 
 it('has a Keeper with an order of its own follow the default again without naming one', async () => {

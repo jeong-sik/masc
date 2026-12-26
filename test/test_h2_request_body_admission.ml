@@ -892,10 +892,10 @@ let test_installation_owner_reads () = with_gateway (fun ~fx ~base_path ~clock h
   write_file manifest (package_manifest "Reports" ^ "[world.outputs.report]\nall_lanes=true\n");
   let storage = install_package ~base_path "private-storage" "Storage" in
   write_file storage (package_manifest "Storage" ^ "[world]\nshared_storage=true\n");
-  let install path id extra =
+  let install ?(records = "") path id extra =
     write_file (Filename.concat directory (id ^ ".toml"))
-      (Printf.sprintf "id=%S\nrun_id=\"demo\"\nenabled=false\nmanifest_path=%S\n%s\n[binding]\nsources=[]\n"
-         id path extra)
+      (Printf.sprintf "id=%S\nrun_id=\"demo\"\nenabled=false\nmanifest_path=%S\n%s\n[binding]\nsources=[]\n%s"
+         id path extra records)
   in
   let inbox keeper = Printf.sprintf {|[[webhooks]]
 id="intake"
@@ -908,7 +908,15 @@ secret_name="signing"
   install manifest "shared" "";
   install manifest "mine" (inbox "alice");
   install manifest "theirs" (inbox "bob");
-  install storage "operator" "operator_authority=true";
+  install ~records:{|[[binding.records]]
+kind="repository"
+source_id="changes"
+repository_id="private-project"
+paths=["private/folder/"]
+[[binding.records]]
+kind="wiki"
+source_id="manual"
+|} storage "operator" "operator_authority=true";
   (match Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory with
    | Ok () -> () | Error detail -> fail detail);
   let get headers path =
@@ -943,7 +951,18 @@ secret_name="signing"
       404 (get member_headers (inspect id)).status) ["theirs"; "operator"; "unknown"];
   let all = inventory operator_headers in
   check (list string) "the operator sees all four declarations" ["mine"; "operator"; "shared"; "theirs"] all;
-  List.iter (fun id -> ignore (read operator_headers (inspect id))) all;
+  List.iter (fun id ->
+    let data = read operator_headers (inspect id) in
+    if String.equal id "operator" then (
+      let open Yojson.Safe.Util in
+      let inputs = member "items" data |> to_list |> List.filter_map (fun item ->
+        if member "kind" item = `String "input" then Some (member "name" item |> to_string) else None) in
+      check (list string) "an operator sees the names of the granted inputs"
+        ["changes"; "manual"] (List.sort String.compare inputs);
+      let wire = Yojson.Safe.to_string data in
+      List.iter (fun name ->
+        check bool "grant selectors stay out of the feature list" false
+          (String_util.contains_substring wire name)) ["private-project"; "private/folder/"])) all;
   let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let shown = read headers (inspect "mine") in
   let removal = Yojson.Safe.to_string (`Assoc [

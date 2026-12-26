@@ -118,17 +118,15 @@ let source = function
   | Lane_output {id; installation_id; output_id} ->
       item Input id ~detail:(String.concat " / " (installation_id :: Option.to_list output_id))
 
-let record grant =
-  let detail = match grant with
-    | Lane_addon_records.Board _ -> "Board"
-    | Repository _ -> "저장소"
-    | Wiki _ -> "Wiki"
-    | Github_pulls _ -> "GitHub PR"
-  in
-  item Input (Lane_addon_records.source_id grant) ~detail
+let record = function
+  | Lane_addon_records.Board {source_id; _} -> item Input source_id ~detail:"Board"
+  | Repository {source_id; _} -> item Input source_id ~detail:"저장소"
+  | Wiki {source_id} -> item Input source_id ~detail:"Wiki"
+  | Github_pulls {source_id; _} -> item Input source_id ~detail:"GitHub PR"
 
-let bindings (d : Installation.declaration) =
+let bindings ~operator (d : Installation.declaration) =
   match Sources.parse d.binding, Lane_addon_records.grants_of_binding d.binding with
+  | Ok sources, Ok (_ :: _) when not operator -> List.map source sources, false
   | Ok sources, Ok records -> List.map source sources @ List.map record records, true
   | Error _, _ | Ok _, Error _ -> [], false
 
@@ -217,7 +215,7 @@ let unresolved (d : Installation.declaration) =
 let installation ~(declaration : Installation.declaration) ~peers ~observation
     ~(patchbay : Patchbay_addon_impact.t) ~subscriptions ~schedules ~operator ~complete =
   let d = declaration in
-  let inputs, inputs_read = bindings d in
+  let inputs, inputs_read = bindings ~operator d in
   let consumers, peers_read = dependents d peers in
   let subscribed (s : Lane_addon_subscription.subscription) =
     if String.equal s.installation_id d.id && String.equal s.run_id d.run_id then

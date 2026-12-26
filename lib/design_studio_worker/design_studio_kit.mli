@@ -61,6 +61,14 @@ val wearing : t -> keeper:string -> string -> (Drafts.t list, Reply.refusal) res
 (** The drafts that were given the whole foundation of the one with this
     address, of the designs that this Keeper comes into. *)
 
+(** What helps when the engine gives no answer. *)
+type remedy =
+  | Another_text of Protocol.no  (** What was asked about is at fault. *)
+  | Another_try
+  | The_operator
+
+val remedy : Engine.trouble -> remedy
+
 val ask : t -> 'a Protocol.question -> ('a, Reply.refusal) result
 
 val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result

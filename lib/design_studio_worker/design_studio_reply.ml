@@ -25,6 +25,8 @@ let some names =
 
 type refusal = Wrong of string | Down of string
 
+let for_the_operator = "Only the operator can mend that, so tell them."
+
 let call tool arguments = tool ^ " " ^ Yojson.Safe.to_string (`Assoc arguments)
 
 (* -- One text. -- *)

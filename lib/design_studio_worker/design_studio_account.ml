@@ -54,17 +54,18 @@ let mend address line =
 
 (* The same page comes out the same, so that nobody is sent to draw it again. *)
 let what_to_do address trouble =
-  let again = [ Tools.to_look [ address ] ^ " tries again" ] in
-  match trouble with
-  | Engine.Refused no ->
+  let look = Tools.to_look [ address ] in
+  match Kit.remedy trouble with
+  | Another_text no ->
     (match no.why with
      | Protocol.Unsettled -> [ mend address any_line ]
-     | Too_heavy -> []
-     | Bad_question | Unreadable | Not_applied | No_browser | Browser_ended | No_place | Bytes_differ | Fault -> again)
-  | Not_here _ | Starting | Not_yet | Took_too_long _ | Broke_off _ | Another_build _ -> again
+     | Bad_question | Unreadable | Not_applied | No_browser | Browser_ended | Too_heavy | No_place | Bytes_differ
+     | Fault -> [])
+  | Another_try -> [ look ^ " tries again" ]
+  | The_operator -> [ Printf.sprintf "%s After that %s draws it." Reply.for_the_operator look ]
 
 let not_drawn address = function
-  | Drawings.Records why -> why, []
+  | Drawings.Records why -> why, [ Reply.for_the_operator ]
   | Flawed flaw ->
     let why, lines = of_a_flaw flaw in
     why, lines @ [ mend address (line_to_send flaw) ]
@@ -93,18 +94,23 @@ let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
   | Some parent, Some change ->
     let asked draft = { Drawings.draft; brief = design.brief } in
     let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read (Kit.address draft) ~what:Tools.Report) in
+    let unanswered why trouble = match Kit.remedy trouble with
+      | Another_text _ -> why
+      | Another_try -> later why
+      | The_operator -> Printf.sprintf "%s. %s" why Reply.for_the_operator in
     let has_no_drawing trouble =
       let address = Kit.address parent in
       let why = Printf.sprintf "%s has no drawing: %s" address (fst (not_drawn address trouble)) in
       match trouble with
       | Drawings.Goes_on -> later why
-      | Records _ | Flawed _ | Unanswered _ -> why in
+      | Records _ | Flawed _ -> why
+      | Unanswered trouble -> unanswered why trouble in
     let* before, after = Result.map_error has_no_drawing
         (Drawings.pair kit.drawings ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
     (match List.split (facts_of_both before.drawn after.drawn) with
      | [], _ -> Error "the two were drawn at other frames"
      | first, second ->
-       let+ difference = Result.map_error (fun trouble -> later (Engine.words_of trouble))
+       let+ difference = Result.map_error (fun trouble -> unanswered (Engine.words_of trouble) trouble)
            (Engine.ask kit.engine ~until:kit.until (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
        after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 

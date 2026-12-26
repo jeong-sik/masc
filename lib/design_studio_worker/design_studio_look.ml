@@ -74,10 +74,20 @@ let take (kit : Kit.t) shot ~scale =
      | None -> drawn_anew kit shot ~scale)
   | (None | Some _), _ -> drawn_anew kit shot ~scale
 
-let missed called = function
+(* A line for each of them, since several can be missing. *)
+let missed called trouble =
+  let is_not_drawn way =
+    let why, (_ : string list) = Account.not_drawn called trouble in
+    String.concat " " (Reply.clipped (Printf.sprintf "%s is not drawn: %s." called why) :: way) in
+  match trouble with
   | Drawings.Goes_on -> called ^ " is still being drawn. The same call shows it later."
-  | (Records _ | Flawed _ | Unanswered _) as trouble ->
-    Reply.clipped (Printf.sprintf "%s is not drawn: %s." called (fst (Account.not_drawn called trouble)))
+  | Flawed _ -> is_not_drawn []
+  | Records _ -> is_not_drawn [ Reply.for_the_operator ]
+  | Unanswered trouble ->
+    is_not_drawn (match Kit.remedy trouble with
+        | Another_text _ -> []
+        | Another_try -> [ "The same call tries again." ]
+        | The_operator -> [ Reply.for_the_operator ])
 
 let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
   let* shots = Masc_result_list.map (shot kit ~keeper ~frame ~at) subjects in

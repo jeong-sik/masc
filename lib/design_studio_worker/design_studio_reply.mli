@@ -37,6 +37,9 @@ type refusal =
   | Wrong of string  (** Somebody can ask in another way. *)
   | Down of string  (** Something on this machine does not work. *)
 
+val for_the_operator : string
+(** After what no call of a Keeper mends. *)
+
 val call : string -> (string * Yojson.Safe.t) list -> string
 (** A call of a tool, as a Keeper writes it. *)
 

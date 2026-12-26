@@ -114,18 +114,29 @@ let wearing kit ~keeper address =
 
 (* -- The engine. -- *)
 
-(* Whether the question was wrong, and not the engine. *)
-let is_about_the_text = function
-  | Protocol.Unreadable | Not_applied | Unsettled | No_place -> true
-  | Bad_question | No_browser | Browser_ended | Too_heavy | Bytes_differ | Fault -> false
+type remedy =
+  | Another_text of Protocol.no
+  | Another_try
+  | The_operator
+
+let remedy = function
+  | Engine.Refused no ->
+    (match no.why with
+     | Protocol.Unreadable | Not_applied | Unsettled | No_place | Too_heavy -> Another_text no
+     | Browser_ended | Bytes_differ -> Another_try
+     (* The worker asks in a way that this engine does not know. *)
+     | Bad_question | No_browser | Fault -> The_operator)
+  | Starting | Not_yet | Took_too_long _ | Broke_off _ -> Another_try
+  | Not_here _ | Another_build _ -> The_operator
 
 let ask kit question =
-  Result.map_error (function
-      | Engine.Refused no when is_about_the_text no.why -> Reply.Wrong (String.concat "\n" no.say)
-      | (Starting | Not_yet) as trouble ->
-        Down (String.capitalize_ascii (Engine.words_of trouble) ^ ". Send the same call again.")
-      | (Not_here _ | Refused _ | Took_too_long _ | Broke_off _ | Another_build _) as trouble ->
-        Down (Printf.sprintf "The engine of Design Studio gave no answer: %s." (Engine.words_of trouble)))
+  Result.map_error (fun trouble ->
+      let down more =
+        Reply.Down (Printf.sprintf "%s. %s" (String.capitalize_ascii (Engine.words_of trouble)) more) in
+      match remedy trouble with
+      | Another_text no -> Reply.Wrong (String.concat "\n" no.say)
+      | Another_try -> down "Send the same call again."
+      | The_operator -> down Reply.for_the_operator)
     (Engine.ask kit.engine ~until:kit.until question)
 
 let frames kit ~known given =

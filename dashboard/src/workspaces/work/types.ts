@@ -285,6 +285,7 @@ export async function callMcpToolViaCore(
       code: 'tool_rejected',
       message: errMsg,
       retryable: false,
+      body: resultObj,
     })
   }
 

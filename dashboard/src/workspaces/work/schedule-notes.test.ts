@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   authSession, bumpSessionEpoch, canWriteWorkspaceContent, currentSessionEpoch, resetAuthStateForTests,
 } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ScheduleNotesPanel } from './schedule-notes-panel'
@@ -24,7 +25,7 @@ const oldest = { ...latest, has_more_older: false, next_before_note_id: null, no
 const saved = { status: 'ok', note_count: 3, note: added }
 const afterSave = { ...latest, total_count: 3, next_before_note_id: '3', notes: [added] }
 type Call = { readonly name: string; readonly arguments: Record<string, unknown> }
-type Reply = { readonly data: unknown; readonly error?: boolean }
+type Reply = { readonly data: unknown; readonly error?: boolean; readonly failureClass?: string; readonly facts?: unknown }
 let calls: Call[]
 let respond: (call: Call) => Reply | Promise<Reply>
 
@@ -37,10 +38,17 @@ beforeEach(() => {
     if (!String(input).endsWith('/mcp')) return Response.json({})
     const rpc: { id: string; params: Call } = JSON.parse(String(init?.body))
     calls.push(rpc.params)
-    const { data, error } = await respond(rpc.params)
+    const { data, error, failureClass, facts } = await respond(rpc.params)
     return Response.json({
       jsonrpc: '2.0', id: rpc.id,
-      result: { isError: error === true, content: [{ type: 'text', text: JSON.stringify(data) }] },
+      result: {
+        isError: error === true,
+        content: [{ type: 'text', text: JSON.stringify(data) }],
+        structuredContent: facts,
+        _meta: failureClass && {
+          'com.github.yousleepwhen.masc/call': { tool: rpc.params.name, failure_class: failureClass },
+        },
+      },
     })
   }))
 })
@@ -70,9 +78,15 @@ it('reads byte-limited pages using the exclusive anchor and offers no write in a
   await view.findByText(earlier.body)
   expect(view.queryByText(recent.body)).toBeNull()
   expect(view.queryByRole('button', { name: '이전 메모 보기' })).toBeNull()
+  act(() => rereadMountedViews())
+  await waitFor(() => expect(calls).toHaveLength(3))
+  const anchor = { ...target, before_note_id: '2' }
+  expect(calls[2]?.arguments).toEqual(anchor)
+  await waitFor(() => expect((view.getByRole('button', { name: '최근 메모 다시 읽기' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(view.queryByText(recent.body)).toBeNull()
   fireEvent.click(view.getByRole('button', { name: '최근 메모 다시 읽기' }))
   await view.findByText(recent.body)
-  expect(calls.map(c => c.arguments)).toEqual([target, { ...target, before_note_id: '2' }, target])
+  expect(calls.map(c => c.arguments)).toEqual([target, anchor, anchor, target])
   expect(calls.every(c => c.name === 'masc_schedule_notes_list')).toBe(true)
 })
 
@@ -98,6 +112,30 @@ it('sends one append without claiming an author and rereads only after the match
   await view.findByText('Next step')
   expect(input.value).toBe('')
   expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list'])
+})
+
+it.each([
+  { failureClass: 'policy_rejection', refused: true },
+  { failureClass: 'workflow_rejection', refused: true },
+  { failureClass: 'runtime_failure', refused: false },
+  { failureClass: 'workflow_rejection', facts: { effect_disposition: 'effect_outcome_unknown' }, refused: false },
+  { facts: { effect_disposition: 'proven_pre_effect' }, refused: true },
+])('distinguishes a refusal from an unknown outcome with identical error text %#', async ({ refused, ...metadata }) => {
+  const view = openPanel()
+  await view.findByText(recent.body)
+  respond = () => ({ error: true, data: { error: 'No receipt' }, ...metadata })
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: added.body } })
+  fireEvent.submit(input.closest('form')!)
+  const alert = await view.findByRole('alert')
+  expect(alert.textContent?.includes('다시 보내기 전')).toBe(!refused)
+  expect(input.value).toBe(added.body)
+  respond = () => ({ data: refused ? latest : afterSave })
+  fireEvent.click(view.getByRole('button', { name: '최근 메모 다시 읽기' }))
+  if (!refused) await view.findByText('Next step')
+  await waitFor(() => expect(calls.map(c => c.name)).toEqual([
+    'masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list',
+  ]))
 })
 
 it.each([

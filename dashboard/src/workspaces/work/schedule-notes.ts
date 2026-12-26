@@ -1,3 +1,4 @@
+import type { ApiError } from '../../core/transport'
 import { unixSecondsToDate } from '../../lib/format-time'
 import { isCount, isNonBlank, isRecord } from '../../lib/type-guards'
 import { parseActorKind, type ScheduleActorKind } from './schedule-observation'
@@ -57,4 +58,20 @@ export function readNotesPage(value: unknown, scheduleId: string, before: string
 export function confirmsScheduleNote(value: unknown, scheduleId: string, body: string): boolean {
   return isRecord(value) && value.status === 'ok' && isCount(value.note_count)
     && value.note_count > 0 && readNote(value.note, scheduleId)?.body === body
+}
+
+// handle_note_add returns policy and workflow refusals before any append.
+// A store error can leave the result unknown, even with an MCP error reply.
+export function refusedScheduleNote(error: ApiError): boolean {
+  if (error.kind === 'forbidden' || error.kind === 'unauthorized' || error.kind === 'csrf_rejected') return true
+  const result = error.body
+  if (error.kind !== 'validation' || error.code !== 'tool_rejected' || !isRecord(result)) return false
+  const facts = result.structuredContent
+  if (isRecord(facts) && Object.hasOwn(facts, 'effect_disposition')) {
+    return facts.effect_disposition === 'proven_pre_effect'
+  }
+  if (!isRecord(result._meta)) return false
+  const call = result._meta['com.github.yousleepwhen.masc/call']
+  return isRecord(call) && call.tool === 'masc_schedule_note_add'
+    && (call.failure_class === 'policy_rejection' || call.failure_class === 'workflow_rejection')
 }

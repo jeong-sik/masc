@@ -1,17 +1,17 @@
-import { useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { html } from '../../lib/html'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { scheduleTime, type ScheduleActorKind } from './schedule-observation'
-import { confirmsScheduleNote, readNotesPage, type ScheduleNotesPage } from './schedule-notes'
+import { confirmsScheduleNote, readNotesPage, refusedScheduleNote, type ScheduleNotesPage } from './schedule-notes'
 import { callMcpToolViaCore } from './types'
 
 const authorLabel: Record<ScheduleActorKind, string> = {
   human_operator: '사용자', automated_actor: '에이전트', system: '시스템',
 }
 
-type SaveNotice = { readonly kind: 'saved' } | { readonly kind: 'unconfirmed'; readonly message: string }
+type SaveNotice = { readonly kind: 'saved' } | { readonly kind: 'refused' | 'unconfirmed'; readonly message: string }
 
 export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWrite, targetStillCurrent }: {
   readonly epoch: number
@@ -23,6 +23,7 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
 }) {
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState<ScheduleNotesPage | null>(null)
+  const pageStart = useRef<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [notice, setNotice] = useState<SaveNotice | null>(null)
@@ -33,6 +34,7 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
 
   function load(before: string | null) {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+    pageStart.current = before
     setError(null)
     return read.run(async (signal, wanted) => {
       const args = before === null ? target : { ...target, before_note_id: before }
@@ -47,7 +49,7 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
   // No notification identifies the notes of a particular schedule. Keep a
   // single server page, and re-read on reopen or after a stream gap.
   useUnnamedReads(() => {
-    if (open && !write.inFlight()) void load(null)
+    if (open && !write.inFlight()) void load(pageStart.current)
   })
   function toggle() {
     if (open) {
@@ -71,8 +73,12 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
       setNotice(null)
       const result = await callMcpToolViaCore('masc_schedule_note_add', { ...target, body })
       if (!wanted()) return
-      if (!result.ok || !confirmsScheduleNote(result.value.parsed, scheduleId, body)) {
-        setNotice({ kind: 'unconfirmed', message: result.ok ? '메모 저장을 확인할 수 없습니다.' : result.error.message })
+      if (!result.ok) {
+        setNotice({ kind: refusedScheduleNote(result.error) ? 'refused' : 'unconfirmed', message: result.error.message })
+        return
+      }
+      if (!confirmsScheduleNote(result.value.parsed, scheduleId, body)) {
+        setNotice({ kind: 'unconfirmed', message: '메모 저장을 확인할 수 없습니다.' })
         return
       }
       setDraft('')
@@ -111,6 +117,9 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
           </form>
         `}
         ${notice?.kind === 'saved' && html`<span role="status">메모를 남겼습니다.</span>`}
+        ${notice?.kind === 'refused' && html`
+          <div className="wk-notice wk-notice--err" role="alert">메모를 남길 수 없습니다. ${notice.message}</div>
+        `}
         ${notice?.kind === 'unconfirmed' && html`
           <div className="wk-notice wk-notice--err" role="alert">
             ${notice.message} 다시 보내기 전에 최근 메모를 확인해 주세요.

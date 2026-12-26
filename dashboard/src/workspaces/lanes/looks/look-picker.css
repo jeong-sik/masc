@@ -1,8 +1,12 @@
 /* The wardrobe: the button in the view bar and the pictures it opens. */
 
 .lk-wardrobe {
-  position: relative;
   display: inline-flex;
+}
+
+.lk-choose {
+  min-width: var(--btn-h);
+  justify-content: center;
 }
 
 .lk-swatch {
@@ -25,16 +29,19 @@
 }
 
 .lk-looks {
+  /* The whole view bar contains the grid. Its title, buttons and rows
+     can move during a view change without moving the grid out of bounds. */
   position: absolute;
   z-index: var(--z-dropdown);
   top: calc(100% + var(--sp-2));
-  left: 0;
+  inset-inline: 0;
+  margin-inline: auto;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: repeat(var(--lk-in-a-row), minmax(0, var(--lk-tile)));
   gap: var(--lk-gap);
   width: max-content;
-  max-width: calc(100vw - 2 * var(--lk-edge));
-  max-height: calc(100dvh - 160px);
+  max-width: calc(100% - 2 * var(--lk-edge));
   padding: var(--lk-gap);
   overflow-y: auto;
   border-radius: 22px;

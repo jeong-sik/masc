@@ -1,8 +1,6 @@
 /**
- * The wardrobe of the Lanes screen: one button beside the list and the patchbay.
- *
- * It names the look that is worn, and opens the pictures of all. From the list and the patchbay a press puts the look
- * on again, unless that look could not be drawn: then the pictures are the way to another.
+ * From the list and the patchbay, the name reopens the last picture. The arrow lets a reader pick another
+ * without mounting the first one. Within a picture the whole button opens the gallery for browsing.
  */
 
 import { signal } from '@preact/signals-react'
@@ -12,8 +10,9 @@ import {
 } from 'react'
 import { html } from '../../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../../lib/keyboard'
-import { FIRST_LANES_PICTURE, LANES_LOOK_PREFS } from '../../../lib/user-prefs'
-import { viewportWidth } from '../../../shell/shell-state'
+import { FLOW_VIEW_IDS as IDS } from '../../../lib/flow-view-ids'
+import { FIRST_LANES_PICTURE } from '../../../lib/user-prefs'
+import { viewportHeight, viewportWidth } from '../../../shell/shell-state'
 import { LOOKS, type LookEntry, type LookId } from '../../../flow-views/catalogue'
 import './look-frame.css'
 import './look-picker.css'
@@ -23,7 +22,6 @@ export function dressOf({ ground, ink, accent }: LookEntry): CSSProperties & Rea
   return { '--lk-ground': ground, '--lk-ink': ink, '--lk-accent': accent }
 }
 
-const IDS = LANES_LOOK_PREFS.filter((id): id is LookId => id !== 'list')
 const TILE_PX = 168
 const GAP_PX = 12
 const EDGE_PX = 12
@@ -32,6 +30,14 @@ const EDGE_PX = 12
 function inARow(count: number, width: number): number {
   const room = Math.max(1, Math.floor((width - 2 * EDGE_PX - GAP_PX) / (TILE_PX + GAP_PX)))
   return Math.ceil(count / Math.ceil(count / room))
+}
+
+/** Scroll only the picker when focus returns to a tile below the fold. */
+function revealTile(panel: HTMLElement, tile: HTMLElement) {
+  const top = tile.offsetTop - GAP_PX
+  const bottom = tile.offsetTop + tile.offsetHeight + GAP_PX
+  if (top < panel.scrollTop) panel.scrollTop = top
+  else if (bottom > panel.scrollTop + panel.clientHeight) panel.scrollTop = bottom - panel.clientHeight
 }
 
 /** The look worn last in this tab, to come back to from the list. */
@@ -56,12 +62,15 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
   readonly onChoose: (id: LookId) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [barWidth, setBarWidth] = useState<number | null>(null)
   const width = open ? viewportWidth.value : 0
+  const height = open ? viewportHeight.value : 0
   // CSS and arrow keys use the very same live column count.
-  const across = open ? inARow(IDS.length, width) : null
+  const across = open ? inARow(IDS.length, barWidth ?? width) : null
   const shut = () => setOpen(false)
   const box = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
+  const arrow = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const panelId = useId()
   useEffect(() => { if (chosen !== null) wornLast.value = chosen }, [chosen])
@@ -69,17 +78,37 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
   const opens = worn || failed
 
   useLayoutEffect(() => {
-    if (!open || panel.current === null) return
-    // It hangs from the button, and moves to the left where the window ends.
-    const from = box.current?.getBoundingClientRect().left ?? 0
-    panel.current.style.left = `${Math.min(0, width - EDGE_PX - from - panel.current.offsetWidth)}px`
-  }, [open, width, named])
+    const menu = panel.current
+    if (!open || !menu) return
+    let bar: Element | null = null
+    const place = () => {
+      // The view bar can change size even with the window held still.
+      // Measure the containing block, outside the entrance animation.
+      if (bar !== menu.offsetParent) {
+        if (bar) layout.unobserve(bar)
+        bar = menu.offsetParent
+        if (bar) layout.observe(bar)
+      }
+      setBarWidth(bar?.clientWidth || null)
+      const top = bar ? bar.getBoundingClientRect().top + bar.clientTop : 0
+      menu.style.maxHeight = `${Math.max(0, height - top - menu.offsetTop - EDGE_PX)}px`
+      const focused = document.activeElement
+      if (focused instanceof HTMLButtonElement && menu.contains(focused)) revealTile(menu, focused)
+    }
+    const layout = new ResizeObserver(place)
+    layout.observe(menu)
+    place()
+    return () => layout.disconnect()
+  }, [open, width, height, named, worn, failed])
   useLayoutEffect(() => {
     if (!open || panel.current === null) return
     const tiles = [...panel.current.querySelectorAll('button')]
-    const at = tiles.find((tile) => tile.getAttribute('aria-pressed') === 'true') ?? tiles[0]
-    at?.focus({ preventScroll: true })
-  }, [open])
+    const at = tiles[IDS.indexOf(named)] ?? tiles[0]
+    if (at !== undefined) {
+      at.focus({ preventScroll: true })
+      revealTile(panel.current, at)
+    }
+  }, [open, named])
   useEffect(() => {
     if (!open) return undefined
     const onPress = (event: PointerEvent) => {
@@ -94,7 +123,8 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
     if (isDismissEscape(event)) {
       event.preventDefault()
       shut()
-      button.current?.focus()
+      const trigger = arrow.current ?? button.current
+      trigger?.focus()
       return
     }
     const tiles = [...panel.current?.querySelectorAll<HTMLElement>('button') ?? []]
@@ -120,16 +150,36 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
         ref=${button}
         type="button"
         className="ln-view-btn"
-        data-testid=${opens ? 'lanes-looks' : `lanes-look-${named}`}
+        data-testid=${opens ? 'lanes-looks' : open ? 'lanes-reopen-look' : `lanes-look-${named}`}
         aria-pressed=${worn}
-        aria-expanded=${opens || open ? open : undefined}
-        aria-controls=${open ? panelId : undefined}
-        onClick=${() => { if (open) shut(); else if (opens) setOpen(true); else onChoose(named) }}
+        aria-expanded=${opens ? open : undefined}
+        aria-controls=${opens && open ? panelId : undefined}
+        onClick=${() => {
+          if (opens) setOpen(!open)
+          else {
+            shut()
+            onChoose(named)
+          }
+        }}
       >
         <span className="lk-swatch" style=${dressOf(LOOKS[named])} aria-hidden="true"><${Small} look=${LOOKS[named]} /></span>
         ${LOOKS[named].name}
         ${opens && html`<span className="lk-chevron" aria-hidden="true"></span>`}
       </button>
+      ${!opens && html`
+        <button
+          ref=${arrow}
+          type="button"
+          className="ln-view-btn lk-choose"
+          aria-label="그림 선택"
+          title="그림 선택"
+          aria-expanded=${open}
+          aria-controls=${open ? panelId : undefined}
+          onClick=${() => setOpen(!open)}
+        >
+          <span className="lk-chevron" aria-hidden="true"></span>
+        </button>
+      `}
       ${open && html`
         <div
           ref=${panel}
@@ -147,7 +197,13 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
               style=${dressOf(LOOKS[id])}
               data-testid=${`lanes-look-${id}`}
               aria-pressed=${chosen === id}
-              onClick=${() => onChoose(id)}
+              onClick=${() => {
+                if (!opens) {
+                  shut()
+                  button.current?.focus({ preventScroll: true })
+                }
+                onChoose(id)
+              }}
             >
               <${Small} look=${LOOKS[id]} />
               <span>${LOOKS[id].name}</span>

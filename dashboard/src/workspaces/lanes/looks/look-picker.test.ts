@@ -6,8 +6,9 @@ import { h } from '../../../lib/html'
 import type { LookId } from '../../../flow-views/catalogue'
 
 const NAMES = ['one', 'two', 'three', 'four', 'five', 'six']
+vi.mock('../../../lib/flow-view-ids', () => ({ FLOW_VIEW_IDS: NAMES }))
 vi.mock('../../../lib/user-prefs', async (real) => ({
-  ...await real<object>(), LANES_LOOK_PREFS: ['list', ...NAMES], FIRST_LANES_PICTURE: 'four',
+  ...await real<object>(), FIRST_LANES_PICTURE: 'four',
 }))
 vi.mock('../../../flow-views/catalogue', () => ({
   LOOKS: Object.fromEntries(NAMES.map((name) => [name, { name, ground: 'black', ink: 'white', accent: 'gold', load: vi.fn() }])),
@@ -23,7 +24,7 @@ function Bar({ failed = false }: { readonly failed?: boolean }) {
   const onChoose = (id: LookId) => { wore(id); setChosen(id) }
   return h('div', null, h(LookPicker, { chosen, worn: chosen !== null && !failed, failed: chosen !== null && failed, onChoose }), h('button', { type: 'button', onClick: () => setChosen(null) }, '목록'))
 }
-/** The one button of the wardrobe. It comes before everything else here. */
+/** The name and swatch come first. */
 const bar = () => { const [first] = screen.getAllByRole('button'); if (first === undefined) throw new Error('no button'); return first }
 const tile = (name: string) => screen.getByTestId(`lanes-look-${name}`)
 const isOpen = () => screen.queryByRole('group') !== null
@@ -64,6 +65,57 @@ describe('LookPicker', () => {
     press(bar())
     press(tile('four'))
     expect(wore).toHaveBeenLastCalledWith('four')
+  })
+
+  it('can dismiss the gallery from the list without choosing and return focus to its arrow', () => {
+    render(h(Bar, {}))
+    const arrow = screen.getByRole('button', { name: '그림 선택' })
+    press(arrow)
+    expect(isOpen()).toBe(true)
+    key('End')
+    expect(document.activeElement).toBe(tile('six'))
+    key('Escape')
+    expect(isOpen()).toBe(false)
+    expect(document.activeElement).toBe(arrow)
+    expect(wore).not.toHaveBeenCalled()
+  })
+
+  it('follows the rendered bar when it changes width without a window resize', () => {
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private read: () => void) {}
+      observe(element: Element) { observers.set(element, this.read) }
+      unobserve(element: Element) { observers.delete(element) }
+      disconnect() { for (const [element, read] of observers) if (read === this.read) observers.delete(element) }
+    })
+    try {
+      viewportWidth.value = 1050
+      render(h(Bar, {}))
+      const trigger = screen.getByRole('button', { name: '그림 선택' })
+      press(trigger)
+      key('End')
+      const menu = screen.getByRole('group', { name: '모습' })
+      const header = trigger.parentElement?.parentElement
+      const resize = observers.get(menu)
+      if (!header || !resize) throw new Error('the open grid must follow its rendered size')
+      vi.spyOn(menu, 'offsetParent', 'get').mockReturnValue(header)
+      const width = vi.spyOn(header, 'clientWidth', 'get').mockReturnValue(800)
+      act(resize)
+      const resizeBar = observers.get(header)
+      if (!resizeBar) throw new Error('the bar must be observed')
+      for (const [room, above] of [[800, 'three'], [546, 'four'], [800, 'three']] as const) {
+        width.mockReturnValue(room)
+        act(resizeBar)
+        expect(document.activeElement).toBe(tile('six'))
+        key('ArrowUp')
+        expect(document.activeElement).toBe(tile(above))
+        key('ArrowDown')
+      }
+      key('Escape')
+      expect(observers.size).toBe(0)
+      expect(document.activeElement).toBe(trigger)
+      expect(wore).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('goes from picture to picture by key, wears one by Enter only, and gives the focus back on Escape', () => {

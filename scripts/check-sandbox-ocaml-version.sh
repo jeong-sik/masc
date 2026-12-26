@@ -2,7 +2,7 @@
 # check-sandbox-ocaml-version.sh
 #
 # Fails when the OCaml compiler sandbox-images/ocaml/Dockerfile installs is not
-# the one masc.opam requires. pr-python-bin-free.yml runs it on every PR.
+# the one masc.opam requires. pr-python-bin-free.yml checks changes to either input.
 #
 # Rationale: the image starts from `ocaml/opam:ubuntu-24.04-ocaml-5.5`, whose
 # switch carries ocaml-base-compiler 5.5.0 and pins the package to it. #34143

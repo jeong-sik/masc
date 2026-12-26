@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -13,9 +14,20 @@ import tempfile
 import zipfile
 
 from release_behavior import load_profile
+from release_pr_checks import check_problem, read_checks
+from release_ref import version_tag
 
 PLATFORMS = ('macos-arm64', 'linux-x64', 'linux-arm64')
 COMPANIONS_MANIFEST = Path(__file__).resolve().parents[1] / 'release-companions.json'
+GITHUB_REVIEWS_PATH = Path(__file__).resolve().parents[1] / 'review' / 'github-reviews.py'
+
+
+def load_github_reviews(path=GITHUB_REVIEWS_PATH):
+    spec = importlib.util.spec_from_file_location('github_reviews', path)
+    require(spec is not None and spec.loader is not None, f'Cannot load review evaluator: {path}')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_release_executable_names(manifest_path=COMPANIONS_MANIFEST):
@@ -40,6 +52,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
+REVIEWS = load_github_reviews()
+
+
 def validate_run(run, repo, commit, run_id):
     require(run['id'] == run_id, 'RC run identity changed')
     require(run['repository']['full_name'] == repo, 'RC belongs to another repository')
@@ -50,28 +65,151 @@ def validate_run(run, repo, commit, run_id):
     require(run['status'] == 'completed' and run['conclusion'] == 'success', 'Release candidate verification has not succeeded')
 
 
-def check_tag_ancestor(repo, commit, main='main'):
-    """A release tag must name a commit main already contains.
+def candidate_ref(run: dict[str, object], tag: str) -> str:
+    head = run['head_branch']
+    if not isinstance(head, str):
+        raise ValueError('Missing RC ref')
+    ref = f'refs/tags/{tag}' if head == tag else f'refs/heads/{head}'
+    require(version_tag(ref) == tag, 'RC ref and version tag disagree')
+    return ref
 
-    v0.77.0 was tagged on a release bump that never reached main: the same
-    bump landed on main as a different commit (#54183), so
-    `git merge-base --is-ancestor v0.77.0 origin/main` answers 1 and
-    `git describe`/release-note ranges split. Publishing a tag whose commit is
-    not a main ancestor is refused here, before anything is staged.
-    """
-    comparison = api(repo, f'compare/{commit}...{main}')
-    behind = comparison['behind_by']
-    ahead = comparison['ahead_by']
-    require(
-        behind == 0,
-        f'version tag commit {commit} is not an ancestor of {main}: '
-        f'compare {commit}...{main} reports behind_by={behind}, ahead_by={ahead}; '
-        f'`git merge-base --is-ancestor {commit} origin/{main}` would exit 1, '
-        f'so a tag here would not be a main ancestor')
+
+def is_release_branch_for_tag(branch: object, tag: str) -> bool:
+    if not isinstance(branch, str) or not branch:
+        return False
+    try:
+        return version_tag(f'refs/heads/{branch}') == tag
+    except ValueError:
+        return False
+
+
+def commits_outside_main(repo: str, commit: str) -> list[str]:
+    pages = api(repo, f'compare/main...{commit}?per_page=100', pages=True)
+    require(isinstance(pages, list) and bool(pages) and all(isinstance(page, dict) for page in pages),
+            'Unexpected compare response from GitHub')
+    ahead_by = pages[0].get('ahead_by')
+    require(type(ahead_by) is int and ahead_by >= 0, 'Unexpected compare ahead_by count')
+    shas: list[str] = []
+    for page in pages:
+        commits = page.get('commits')
+        require(isinstance(commits, list), 'Unexpected compare commits list')
+        for row in commits:
+            require(isinstance(row, dict), 'Unexpected compare commit entry')
+            shas.append(REVIEWS.sha(row.get('sha'), 'release-branch commit SHA'))
+    require(len(shas) == ahead_by and len(set(shas)) == ahead_by,
+            f'Cannot verify all {ahead_by} release-branch commits outside main (API returned {len(shas)})')
+    if ahead_by > 0:
+        require(commit in shas, f'Candidate commit {commit} missing from compare/main...{commit}')
+    return shas
+
+
+def pr_covers_release_commits(repo: str, pr: object, tag: str, branch_shas: set[str]) -> bool:
+    if not isinstance(pr, dict):
+        return False
+    base = pr.get('base')
+    head = pr.get('head')
+    if not isinstance(base, dict) or not isinstance(head, dict):
+        return False
+    base_repo = base.get('repo')
+    if not isinstance(base_repo, dict) or base_repo.get('full_name') != repo:
+        return False
+    base_ref = base.get('ref')
+    head_ref = head.get('ref')
+    head_sha = head.get('sha')
+    state = pr.get('state')
+    merged_at = pr.get('merged_at')
+    is_merged = state == 'closed' and isinstance(merged_at, str) and bool(merged_at)
+    # Path 1: PR merged into a release branch for this version.
+    if is_release_branch_for_tag(base_ref, tag):
+        return is_merged and pr.get('merge_commit_sha') in branch_shas
+    # A reviewed release PR can remain Draft through publication.
+    if base_ref == 'main' and is_release_branch_for_tag(head_ref, tag):
+        head_repo = head.get('repo')
+        if not isinstance(head_repo, dict) or head_repo.get('full_name') != repo:
+            return False
+        return (state == 'open' or is_merged) and head_sha in branch_shas
+    return False
+
+
+def pr_problem(repo: str, pr, number: int, head_sha: str, required: frozenset[str]) -> str | None:
+    pages = api(repo, f'pulls/{number}/reviews?per_page=100', pages=True)
+    require(isinstance(pages, list) and all(isinstance(page, list) for page in pages),
+            f'Unexpected reviews response for PR #{number}')
+    reviews = [review for page in pages for review in page]
+    verdict = REVIEWS.evaluate(pr, reviews, head=head_sha)
+    if not verdict['approval_ids'] or verdict['change_requests'] or verdict['ambiguous_review_ids']:
+        return 'No unambiguous independent approval'
+    current = read_checks(repo, number)
+    if (current['headRefName'] != pr['head']['ref'] or current['baseRefName'] != pr['base']['ref']
+            or current['state'] != ('OPEN' if pr['state'] == 'open' else 'MERGED')):
+        return 'PR changed during verification'
+    if current['baseRefName'] == 'main' and current['reviewDecision'] != 'APPROVED':
+        return 'PR lacks approval for main'
+    # Retargeting a stack layer can expand its diff at the same head.
+    # Ordinary pushes to the base branch do not retarget a PR.
+    changes = current['timelineItems']['nodes']
+    if not isinstance(changes, list):
+        return 'Missing PR base change history'
+    if changes:
+        retargeted = REVIEWS.submitted_at(changes[-1]['createdAt'])
+        if not any(review['id'] in verdict['approval_ids']
+                   and REVIEWS.submitted_at(review['submitted_at']) > retargeted for review in reviews):
+            return 'PR needs independent approval after its last base change'
+    return check_problem(current, head_sha, required,
+                         lambda: api(repo, f'pulls/{number}/files?per_page=100', pages=True))
+
+
+def check_branch_commits_reviewed(repo: str, tag: str, commit: str) -> None:
+    branch_commits = commits_outside_main(repo, commit)
+    if not branch_commits:
+        return
+    rules = api(repo, 'rules/branches/main?per_page=100', pages=True)
+    required = frozenset(check['context'] for page in rules for rule in page
+                         if rule['type'] == 'required_status_checks'
+                         for check in rule['parameters']['required_status_checks'])
+    require(required, 'Cannot establish the required checks for main')
+    branch_shas = set(branch_commits)
+    review_cache: dict[tuple[int, str], str | None] = {}
+    unapproved: list[str] = []
+    for sha in branch_commits:
+        pages = api(repo, f'commits/{sha}/pulls?per_page=100', pages=True)
+        require(isinstance(pages, list) and all(isinstance(page, list) for page in pages),
+                f'Unexpected pull requests response for commit {sha}')
+        pulls = [pr for page in pages for pr in page]
+        problems: list[str] = []
+        for pr in pulls:
+            if not pr_covers_release_commits(repo, pr, tag, branch_shas):
+                continue
+            number, _, head = REVIEWS.pr_identity(pr)
+            key = (number, head)
+            if key not in review_cache:
+                review_cache[key] = pr_problem(repo, pr, number, head, required)
+            problem = review_cache[key]
+            if problem is None:
+                break
+            problems.append(f'#{number} {problem}')
+        else:
+            unapproved.append(f"{sha} ({', '.join(problems) or 'no matching PR'})")
+    require(not unapproved,
+            'Release branch commits outside main lack an independently approved, checked PR: '
+            + ', '.join(unapproved))
+
+
+def check_candidate(repo: str, run: dict[str, object], tag: str, commit: str) -> None:
+    ref = candidate_ref(run, tag)
+    if ref == f'refs/tags/{tag}':
+        # A tag-only dispatch has no independently selected release branch.
+        comparison = api(repo, f'compare/{commit}...main')
+        require(comparison['behind_by'] == 0, 'A tag-only RC must already be in main')
+        return
+    branch = api(repo, f'git/ref/{ref.removeprefix("refs/")}')
+    require(branch['ref'] == ref and branch['object']['type'] == 'commit'
+            and branch['object']['sha'] == commit, f'RC branch {ref} moved after verification')
+    check_branch_commits_reviewed(repo, tag, commit)
 
 
 def check_tag(repo, tag, commit):
-    require(tag.startswith('v') and '/' not in tag, 'Expected a version tag')
+    version_tag(f'refs/tags/{tag}')
     obj = api(repo, f'git/ref/tags/{tag}')['object']
     seen = set()
     while obj['type'] == 'tag':
@@ -79,13 +217,13 @@ def check_tag(repo, tag, commit):
         seen.add(obj['sha'])
         obj = api(repo, f"git/tags/{obj['sha']}")['object']
     require(obj['type'] == 'commit' and obj['sha'] == commit, 'Version tag target changed')
-    check_tag_ancestor(repo, commit)
 
 
 def checked_run(repo, commit, run_id, tag):
     check_tag(repo, tag, commit)
     run = api(repo, f'actions/runs/{run_id}')
     validate_run(run, repo, commit, run_id)
+    check_candidate(repo, run, tag, commit)
     pages = api(repo, f'actions/workflows/release-candidate.yml/runs?head_sha={commit}&per_page=100', pages=True)
     runs = [row for page in pages for row in page['workflow_runs'] if row['head_sha'] == commit]
     require(runs and max(row['id'] for row in runs) == run_id, 'A newer RC exists for this commit')
@@ -133,8 +271,9 @@ def download(repo, artifact, destination):
         extract_archive(archive, artifact, destination)
 
 
-def validate_receipt(receipt, run, repo):
+def validate_receipt(receipt, run, repo, tag):
     require(receipt['schema_version'] == 2 and receipt['commit'] == run['head_sha'], 'RC receipt commit/schema mismatch')
+    require(receipt['ref'] == candidate_ref(run, tag), 'RC receipt ref differs from the verified ref')
     require(receipt['run_attempt'] == run['run_attempt'], 'RC receipt is from another attempt')
     require(receipt['run_url'] == f"https://github.com/{repo}/actions/runs/{run['id']}", 'RC receipt run mismatch')
     require(receipt['checks_passed'] is True and receipt['published'] is False,
@@ -187,7 +326,7 @@ def prepare(repo, commit, run_id, tag, output, checkout):
     distribution = select_artifact(artifacts, f"release-distribution-{run_id}", run)
     download(repo, receipt_artifact, output / 'receipt')
     receipt = json.loads((output / 'receipt/candidate-verification.json').read_text())
-    validate_receipt(receipt, run, repo)
+    validate_receipt(receipt, run, repo, tag)
     download(repo, distribution, output / 'assets')
     validate_distribution(output / 'assets', checkout)
     # RC checked this exact body, including its compare link and run URL.
@@ -223,5 +362,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, KeyError, StopIteration, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, StopIteration, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'Release publication refused: {error}') from error

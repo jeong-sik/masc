@@ -14,8 +14,9 @@ on:
   workflow_call:
     inputs:
       suite:
+        description: 'Selected suite names. Only manual dispatch accepts an empty list.'
         type: string
-        default: ""
+        required: true
 
 permissions:
   contents: read
@@ -29,6 +30,12 @@ jobs:
     # This is hang safety, not the size goal or a two-minute limit for targeted checks.
     timeout-minutes: 180
     steps:
+      - name: Refuse a missing PR suite list before any setup
+        if: github.event_name != 'workflow_dispatch' && inputs.suite == ''
+        run: |
+          echo "::error::No suites received. Check checkout and suite selection in changes, then re-run all jobs."
+          exit 1
+
       - name: Free disk space
         if: inputs.suite == ''
         # Linking every test executable of the full suite is disk-heavy, and

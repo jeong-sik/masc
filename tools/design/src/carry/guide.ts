@@ -110,11 +110,14 @@ export interface Told {
   readonly files: ReadonlySet<string>
   /** Where a picture lies for a page beside the folder. */
   readonly address: (picture: string) => string | undefined
+  /** How large the pictures and the pages for paper are, a sentence each. */
+  readonly printed: readonly string[]
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, files, address, lost }: Told): string {
+export function guide({ name, version, decided, components, called, files, address, printed, lost }: Told): string {
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
+  const sizes = (folder: string) => printed.filter(line => line.startsWith(folder)).map(prose).join(' ')
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
     ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with one style sheet for both. An element gives way to its markup, so it is for a page that no framework draws`] : []),
@@ -133,6 +136,8 @@ export function guide({ name, version, decided, components, called, files, addre
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
+    ['images/', `has the drawings without loss, each once as large as it is and once larger, for print. ${sizes('images/')}`],
+    ['print/', `has them as PDFs for a printer. Letters are letters there and their fonts are inside, so words can be selected, and everything that is not named below is sharp at any size. ${sizes('print/')}`],
     ['story.txt', 'tells where the design came from and who chose it.'],
     ['release.json', 'names every file with its SHA-256.'],
   ] as const

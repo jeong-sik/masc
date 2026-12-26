@@ -1,6 +1,7 @@
 // What this program answers, a function for each question.
 import { afar, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
+import { print, type Printed } from '../carry/print.ts'
 import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
 import { MARK, TooMuch } from '../expand.ts'
@@ -129,7 +130,13 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     async carry({ draft, page, pictures, name, version, story }) {
       const { html, specimen, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
+      // A page that goes on below its screen is not printed.
+      const printed = await Promise.all(pictures.map(p => frameOf(p.frame)).filter(f => f.fixed).map(f => inTurn(() => print(eyes, drawn, f)).catch((problem: unknown): Printed => {
+        // One that takes too much is no reason to go without the rest.
+        if (!(problem instanceof Refused) || problem.why !== 'too_heavy') throw problem
+        return { files: [], lost: [{ in: 'print/', what: nameOf(f), outcome: 'dropped', say: `There is no picture or page for print: ${problem.message}.` }], say: [] }
+      })))
+      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings, printed }, fonts).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
     lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),

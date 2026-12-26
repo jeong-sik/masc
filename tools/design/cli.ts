@@ -3,6 +3,7 @@
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
 //   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
+//   node tools/design/cli.ts carry poster.html slow-bread@1.0.0 --frames 1080x1350 --print 297x420mm@300 --bleed 3   one that goes to a printer
 //   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css, a .json of tokens or a DESIGN.md, and a page again with its names in it; of a picture, colours to begin one with
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
@@ -25,6 +26,8 @@ import { parseArgs } from 'node:util'
 import { afar } from './src/board.ts'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
 import { placeOf, put } from './src/carry/folder.ts'
+import { print, type Printed, type Wish } from './src/carry/print.ts'
+import { readSize } from './src/carry/sizes.ts'
 import { type Browser, startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -65,6 +68,7 @@ const { positionals, values } = parseArgs({
     out: { type: 'string', default: 'drawn' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
     lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' }, state: { type: 'string' }, stress: { type: 'string' }, moments: { type: 'string' }, cases: { type: 'string' }, at: { type: 'string' }, far: { type: 'boolean', default: false },
     colour: { type: 'string' }, type: { type: 'string' }, scale: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
+    print: { type: 'string' }, bleed: { type: 'string', default: '0' },
   },
 })
 const say = (line: string) => process.stdout.write(`${line}\n`)
@@ -140,8 +144,20 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Ha
   } finally { await browser.close() }
 }
 
+/** What a release is to have for paper. */
+function wished(): Wish {
+  const { print: size } = values, bleed = Number(values.bleed)
+  if (!(bleed >= 0)) stop(`"${values.bleed}" is not how much is to be cut off; write it in mm, such as 3`)
+  return { bleed, size: size === undefined ? undefined : readSize(size) ?? stop(`"${size}" is not a size for print; write 4320x5400 for px, or 297x420mm@300 for paper and dots to an inch`) }
+}
+
 async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
-  const started = performance.now(), draft = await draftAt(sheet), made = await drawing(make => make(draft))
+  const started = performance.now(), draft = await draftAt(sheet), wish = wished()
+  const { made, printed } = await drawing(async (make, _hand, _jobOf, browser) => {
+    const made = await make(draft), printed: Printed[] = []
+    for (const { seen: { frame } } of made.shown) if (release && frame.fixed) printed.push(await print(browser, made.page, frame, wish))
+    return { made, printed }
+  })
   await mkdir(values.out, { recursive: true })
   const stem = join(values.out, basename(sheet, extname(sheet)))
   await writeFile(`${stem}.page.html`, made.page)
@@ -153,7 +169,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
-  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
+  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })), printed })
 }
 
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
@@ -175,6 +191,7 @@ async function pack(release: Release): Promise<void> {
   const { files, lost } = await carry(release, openFonts(values.fonts))
   await put(values.out, release, files)
   process.stdout.write(linesOf(lost))
+  for (const { say: lines } of release.printed) lines.forEach(say)
   say(`${files.length} files in ${join(placeOf(values.out, release), release.name)}, and beside it all of them as one .tar`)
 }
 

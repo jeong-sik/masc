@@ -151,7 +151,10 @@ let publications ~base_path ~since ~seen audience =
     if after = latest.revision then Ok (positions, items)
     else
       let* latest_at = timestamp latest.created_at in
-      if earlier since latest_at then Ok (Ids.add id (Revision latest.revision) positions, items)
+      (* The latest timestamp bounds the whole history only for a single
+         revision. A later publication can carry an earlier wall clock. *)
+      if latest.revision = 1 && earlier since latest_at then
+        Ok (Ids.add id (Revision latest.revision) positions, items)
       else
         let* state, history = Reports.revisions_with_share ~base_path ~id
           |> Result.map_error Reports.share_error_message in

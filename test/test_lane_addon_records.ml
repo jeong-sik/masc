@@ -157,6 +157,31 @@ let artifact_revisions (config : Masc.Workspace.config) =
   let _, _, rows = page config shared after in
   check string "only the new revision" (id ^ "@3") (Pin.to_text (only rows).pin)
 
+let publication_clock_rollback (config : Masc.Workspace.config) =
+  let base_path = config.base_path in
+  let report, first = publish ~base_path "inside the window" in
+  let id = report.id in
+  let report, second = publish ~base_path ~previous:(id, first.revision) "after clock rollback" in
+  (* Keep the published bodies and revision order. Only the clock changes. *)
+  let dated = { report with revisions =
+    [ { second with created_at = "2026-01-01T09:00:00Z" };
+      { first with created_at = "2026-01-01T10:00:00Z" } ] } in
+  let dir = Filename.concat (Masc.Workspace.masc_dir config) "published_artifacts" in
+  Fs_compat.save_file (Filename.concat dir (id ^ ".json"))
+    (Yojson.Safe.to_string (Masc.Published_artifact.to_json dated));
+  let since time = match Time_codec.parse_rfc3339 time with
+    | Ok at -> Records.Since at | Error _ -> fail "window start" in
+  no_changes (page config private_reports (since "2026-01-01T10:00:01Z"));
+  let start = since "2026-01-01T09:30:00Z" in
+  no_changes (page config shared start);
+  let next, complete, rows = page ~max_bytes:1 config private_reports start in
+  check bool "the newer revision is still pending" false complete;
+  check string "the in-window publication was not skipped" (id ^ "@1") (Pin.to_text (only rows).pin);
+  let after, complete, rows = page config private_reports next in
+  check bool "read to the latest revision" true complete;
+  check string "resume follows publication order" (id ^ "@2") (Pin.to_text (only rows).pin);
+  no_changes (page config private_reports after)
+
 let missing_publication (config : Masc.Workspace.config) =
   let base_path = config.base_path in
   let body = "retained publication" in
@@ -231,6 +256,7 @@ let () =
         ; test_case "world record permissions are explicit" `Quick world_permissions ] )
     ; ( "study"
       , [ test_case "publication visibility, paging and exact citations" `Quick (workspace artifact_revisions)
+        ; test_case "a clock rollback cannot hide an earlier publication" `Quick (workspace publication_clock_rollback)
         ; test_case "an unreadable publication remains pending" `Quick (workspace missing_publication)
         ; test_case "a Task release restores its creation clock" `Quick (workspace task_changes)
         ; test_case "a changed Goal gets its own citation" `Quick (workspace goal_changes) ] ) ]

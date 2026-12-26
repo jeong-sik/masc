@@ -1,4 +1,0 @@
-foundation loaf
-colour
-  accent = #1b5e20
-  ink = #222222

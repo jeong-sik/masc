@@ -181,6 +181,22 @@ printf 'left\n'|sh}
     (Filename.quote marker) write_left_entry_script
 ;;
 
+(* The workspace may have left for a different reason since the inventory read
+   its entry. Only withdraw the exact missing-folder decision that was seen. *)
+let volume_withdraw_gone_script_with ~marker =
+  Printf.sprintf
+    {sh|set -eu
+marker=%s
+entry=$(dirname "$marker")/%s/$MASC_VOLUME_LEFT_NAME
+if ! printf '%%s\n' "$MASC_VOLUME_GONE_ENTRY" | cmp -s - "$entry"; then
+  printf 'changed\n'
+  exit 0
+fi
+rm "$entry"
+printf 'withdrawn\n'|sh}
+    (Filename.quote marker) volume_left_dir_name
+;;
+
 (* One JSON object: the marker, or null when there is none, and what the
    workspaces that left wrote. The host decodes it whole. *)
 let volume_workspaces_read_script_with ~marker =
@@ -318,13 +334,27 @@ let apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant =
     ~keeper_name ~volume_name ~image volume_claim_add_script
 ;;
 
-let left_entry_env ~claimant ~reason ~at =
+let left_entry ~claimant ~reason ~at =
   let entry =
     `Assoc [ "workspace", `String claimant; "reason", `String reason; "at", `String at ]
   in
+  Yojson.Safe.to_string entry
+;;
+
+let left_entry_env ~claimant ~reason ~at =
   [ volume_left_name_env_var, volume_left_name ~claimant
-  ; volume_left_entry_env_var, Yojson.Safe.to_string entry
+  ; volume_left_entry_env_var, left_entry ~claimant ~reason ~at
   ]
+;;
+
+let apple_volume_withdraw_gone_argv ~keeper_name ~volume_name ~image ~claimant ~at =
+  apple_volume_claim_run_argv
+    ~env:
+      [ volume_left_name_env_var, volume_left_name ~claimant
+      ; "MASC_VOLUME_GONE_ENTRY", left_entry ~claimant ~reason:"workspace_gone" ~at
+      ]
+    ~keeper_name ~volume_name ~image
+    (volume_withdraw_gone_script_with ~marker:volume_claim_marker_guest_path)
 ;;
 
 let apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at =

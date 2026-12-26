@@ -697,12 +697,16 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
            (run (Scripts.apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant)
               ~script:(Scripts.volume_claim_add_script_with ~marker))
        in
-       let leave claimant =
+       let leave ?(reason = "copy") claimant =
          Alcotest.(check string) "it says so" "left\n"
            (run
               (Scripts.apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant
-                 ~reason:"copy" ~at:copied_at)
+                 ~reason ~at:copied_at)
               ~script:(Scripts.volume_leave_script_with ~marker))
+       in
+       let withdraw_gone claimant at =
+         run (Scripts.apple_volume_withdraw_gone_argv ~keeper_name ~volume_name ~image ~claimant ~at)
+           ~script:(Scripts.volume_withdraw_gone_script_with ~marker)
        in
        let workspaces label ~claimed ~left =
          let found =
@@ -727,6 +731,15 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
        workspaces "both left" ~claimed:[ here; other ] ~left:(List.sort compare [ here; other ]);
        claim here;
        workspaces "one returned" ~claimed:[ here; other ] ~left:[ other ];
+       leave ~reason:"workspace_gone" here;
+       Alcotest.(check string) "a later confirmation stands" "changed\n"
+         (withdraw_gone here created_at);
+       Alcotest.(check string) "the missing folder returned" "withdrawn\n"
+         (withdraw_gone here copied_at);
+       Alcotest.(check string) "an explicit departure stands" "changed\n"
+         (withdraw_gone other copied_at);
+       workspaces "only the matching absence was withdrawn" ~claimed:[ here; other ] ~left:[ other ];
+       Alcotest.(check string) "neither claim was rewritten" before (read marker);
        write
          (Filename.concat root
             (Filename.concat ".masc-volume-left" (Scripts.volume_left_name ~claimant:here)))

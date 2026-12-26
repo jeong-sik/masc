@@ -2324,6 +2324,14 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
        | _ -> fail "missing study address on the open question");
       check bool "the operator can still submit" true (Result.is_ok (answer config "first"));
       check_private ();
+      let directory = Lane_addon_declaration_files.configuration_directory config in
+      write (Filename.concat directory "quiz.toml") ("enabled=false\n" ^ declaration);
+      ignore (reconcile config directory);
+      let helper = Lane_addon_sources.Keeper "helper" in
+      check bool "the replacement declaration itself is shared" true
+        (Lane_addon_binding_visibility.reads_declaration (Lane_addon_instance.manager config)
+           ~access:helper "quiz");
+      check_private ();
       match groups Lane_addon_sources.Operator_configuration with
       | [{rows = ["first", (_, Keeper_ask.Answered_by _)]; _}] -> ()
       | _ -> fail "lost operator answer")

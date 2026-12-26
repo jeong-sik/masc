@@ -469,14 +469,16 @@ type question_group = {
 }
 
 let installation_questions ~config ~access =
-  Eio_context.run_on_owner_domain (fun () ->
+  (* A log survives removal and reuse of its declaration id. No event
+     records the audience at the time the question was posed. A replacement
+     declaration therefore cannot authorize access to the log. *)
+  match access with
+  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok []
+  | Operator_configuration ->
+    Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
     let store = m.Lane_addon_instance.store in
-    let visible = Lane_addon_binding_visibility.reads_declaration m ~access in
     let* ids = Lane_addon_instance.offload (fun () -> Lane_addon_asks.declarations store) in
-    (* Only open logs this reader can see. The configuration may change while
-       those files are read, so check the audience again on the owner domain. *)
-    let ids = List.filter visible ids in
     let* groups = Lane_addon_instance.offload (fun () ->
       let rec loop acc = function
         | [] -> Ok (List.rev acc)
@@ -494,6 +496,5 @@ let installation_questions ~config ~access =
           | None -> false) live with
       | [entry] -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
       | [] | _ :: _ :: _ -> None in
-    Ok (List.filter_map (fun (declaration_id, rows) ->
-        if visible declaration_id then Some {declaration_id; rows; study = study_for declaration_id}
-        else None) groups))
+    Ok (List.map (fun (declaration_id, rows) ->
+        {declaration_id; rows; study = study_for declaration_id}) groups))

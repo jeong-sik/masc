@@ -47,7 +47,8 @@ type question_group = {
 
 val installation_questions :
   config:Workspace.config -> access:Lane_addon_sources.access -> (question_group list, string) result
-(** This reader's declarations and questions, by declaration id, in the order asked. *)
+(** The operator's private question log, grouped by declaration id. Other
+    callers see no entries, including after a declaration id changes hands. *)
 
 val host_issue_to_json : Lane_addon_instance.host_issue -> Yojson.Safe.t
 (** The [issue] of an instance's [host_requests] in the inspect payload. *)

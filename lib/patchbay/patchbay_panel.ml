@@ -40,9 +40,10 @@ let text = function
   | Otoml.TomlString value when String.trim value <> "" -> Ok value
   | _ -> Error "must be a non-blank string"
 
+(* The editor reads both counts through GraphQL Int. *)
 let positive = function
-  | Otoml.TomlInteger n when n > 0 -> Ok n
-  | _ -> Error "must be a positive integer"
+  | Otoml.TomlInteger n when n > 0 && n <= Int32.to_int Int32.max_int -> Ok n
+  | _ -> Error "must be a positive GraphQL Int"
 
 let seconds = function
   | Otoml.TomlFloat value when Float.is_finite value && value > 0. -> Ok value
@@ -113,7 +114,7 @@ let write buf { preset; role } =
     string "instructions" seat.instructions;
     if seat.web_tools then line "web_tools" "true";
     Option.iter (int "max_output_tokens") seat.max_output_tokens;
-    Option.iter (fun s -> line "timeout_s" (Printf.sprintf "%.17g" s)) seat.timeout_s
+    Option.iter (fun s -> line "timeout_s" (Printf.sprintf "%.16e" s)) seat.timeout_s
   in
   match role with
   | Input -> header input

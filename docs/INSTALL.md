@@ -891,6 +891,10 @@ Versions after `v0.92.0` no longer answer some GraphQL fields and HTTP routes. I
 app or a monitoring script outside masc reads them, follow
 [the guide from 0.92.0 to 0.93.0 (Korean)](guides/upgrade-0.92-to-0.93.ko.md)
 **before you install one**. Install the TUI together with the server.
+They also start the official clients in another folder, make a new container for each
+Docker Keeper, and sync no repository registered in a Keeper's folder. If a Keeper uses
+a Docker, SSH or microVM sandbox or answers through an official client, follow the same
+guide **before you install one**.
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,

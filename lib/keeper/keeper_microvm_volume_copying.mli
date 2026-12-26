@@ -72,11 +72,11 @@ val go_on_without_copy :
   created_at:string ->
   record:Keeper_microvm_volume_record.t option ->
   (unit, string) result
-(** [record] is the one for which the question was saved. If it changed,
-    refuse the cleanup. After a copy made [while_working] stopped, the record does not name it as
-    being made any more, and it is deleted; one that cannot be deleted stays on
-    the list of leftovers. Nothing when there is no such copy. The caller knows
-    that no copy is running. *)
+(** [record] is the one for which the question was saved. Confirm the same
+    owner and the original volume after stopping the helper. A missing original
+    leaves the copy pending for the next decision. A failed check also keeps
+    the marker and returns [Error]. Only after confirmation does an unfinished
+    destination become a leftover that may be deleted. *)
 
 val tell_the_original :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> image:string ->

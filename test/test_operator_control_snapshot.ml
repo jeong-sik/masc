@@ -1251,6 +1251,182 @@ let test_a_faults_words_are_for_who_may_read_the_keeper () =
         (String.equal stranger (raised administrator)))
 ;;
 
+let latest_ring_seq () =
+  match Log.Ring.recent ~limit:1 () with
+  | entry :: _ -> entry.Log.Ring.seq
+  | [] -> -1
+;;
+
+let dashboard_log_messages ~since_seq =
+  Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"Dashboard" ~since_seq ()
+  |> List.map (fun (entry : Log.Ring.entry) -> entry.Log.Ring.message)
+;;
+
+(* Shared Dashboard logs emit only stable failure classifications, never raw
+   Keeper failure text or unreadable file bytes, while authorized diagnostic
+   paths retain original details. *)
+let test_shared_logs_emit_failure_classification_without_raw_details () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let dir = temp_dir () in
+  let previous_runtime = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_registry.For_testing.clear ();
+      Runtime_config_commit.For_testing.restore previous_runtime;
+      cleanup_dir dir)
+    (fun () ->
+      init_runtime_default_for_snapshot dir;
+      let config = Workspace.default_config dir in
+      ignore (Workspace.init config ~agent_name:None);
+      let unread_meta_keeper = "unread-meta" in
+      let unread_queue_keeper = "unread-queue" in
+      let row_raise_keeper = "row-raise" in
+      Masc_test_rbac_fixture.with_fixture
+        ~base_path:config.base_path
+        ~operator_keepers:[ unread_meta_keeper; row_raise_keeper ]
+      @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+      Masc_test_rbac_fixture.create_person_keeper accounts
+        ~owner:accounts.worker_user_id
+        ~keeper_id:unread_queue_keeper
+        ~engine_name:unread_queue_keeper;
+      let saved = function
+        | Ok () -> ()
+        | Error detail -> Alcotest.fail detail
+      in
+      let meta_secret = "heron-metadata-secret-token" in
+      let queue_secret = "lantern-queue-secret-token" in
+      let trust_secret = "quartz-trust-secret-token" in
+      let metadata = Keeper_types_profile.keeper_meta_path config in
+      saved (Fs_compat.save_file_atomic (metadata unread_meta_keeper) meta_secret);
+      let make_meta name =
+        match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+        | Ok meta -> meta
+        | Error detail -> Alcotest.fail detail
+      in
+      let queue_meta = make_meta unread_queue_keeper in
+      let row_raise_meta = make_meta row_raise_keeper in
+      saved (Keeper_meta_store.replace_snapshot config queue_meta);
+      saved (Keeper_meta_store.replace_snapshot config row_raise_meta);
+      let queue_snapshot_path =
+        Filename.concat
+          (Filename.concat
+             (Common.keepers_runtime_dir_of_base ~base_path:config.base_path)
+             unread_queue_keeper)
+          Keeper_event_queue_persistence.snapshot_filename
+      in
+      Fs_compat.mkdir_p (Filename.dirname queue_snapshot_path);
+      saved (Fs_compat.save_file_atomic queue_snapshot_path queue_secret);
+      let session user role =
+        Keeper_access.Caller
+          { (Masc_test_deps.operator_caller ()) with
+            Auth_gate.principal = Authz_types.Principal.Human user
+          ; role
+          }
+      in
+      let administrator = session accounts.admin_user_id Masc_domain.Admin in
+      let owner = session accounts.worker_user_id Masc_domain.Worker in
+      (* 1. Digest shared logs classify unreadable metadata and event-queue
+         errors without quoting raw file contents. *)
+      let since_digest = latest_ring_seq () in
+      let digest_json =
+        match Operator_control.digest_json ~caller:owner config with
+        | Ok json -> json
+        | Error detail -> Alcotest.fail detail
+      in
+      let digest_read_errors =
+        Yojson.Safe.Util.(digest_json |> member "read_errors" |> to_list |> List.map to_string)
+      in
+      Alcotest.(check bool) "digest names unreadable metadata" true
+        (List.mem (Printf.sprintf "Keeper %s metadata" unread_meta_keeper) digest_read_errors);
+      Alcotest.(check bool) "digest names unreadable event queue" true
+        (List.mem (Printf.sprintf "Keeper %s event queue" unread_queue_keeper) digest_read_errors);
+      let digest_logs = dashboard_log_messages ~since_seq:since_digest in
+      Alcotest.(check bool) "digest shared log classifies metadata read failure" true
+        (List.exists
+           (fun msg ->
+              String_util.contains_substring msg
+                (Printf.sprintf "operator digest: Keeper %s metadata did not read (meta_read_failed, count=1)"
+                   unread_meta_keeper))
+           digest_logs);
+      Alcotest.(check bool) "digest shared log classifies event-queue read failure" true
+        (List.exists
+           (fun msg ->
+              String_util.contains_substring msg
+                (Printf.sprintf "operator digest: Keeper %s event queue did not read (event_queue_read_failed, count=1)"
+                   unread_queue_keeper))
+           digest_logs);
+      Alcotest.(check bool) "digest shared log omits raw metadata content" false
+        (List.exists (fun msg -> String_util.contains_substring msg meta_secret) digest_logs);
+      Alcotest.(check bool) "digest shared log omits raw event-queue content" false
+        (List.exists (fun msg -> String_util.contains_substring msg queue_secret) digest_logs);
+      (* 2. Compact trust failure logs only stable exception class while
+         preserving raw detail only when [words=true]. *)
+      let since_trust = latest_ring_seq () in
+      let failing_source ~meta:_ = failwith trust_secret in
+      let obs_authorized, _ =
+        Operator_control_snapshot_trust.observe_row
+          ~words:true ~source:failing_source ~config ~meta:queue_meta
+      in
+      let obs_unauthorized, _ =
+        Operator_control_snapshot_trust.observe_row
+          ~words:false ~source:failing_source ~config ~meta:queue_meta
+      in
+      (match obs_authorized.completeness with
+       | Dashboard_projection_read.Partial detail ->
+         Alcotest.(check bool) "authorized trust diagnostic retains raw detail" true
+           (String_util.contains_substring detail trust_secret)
+       | Dashboard_projection_read.Complete ->
+         Alcotest.fail "expected Partial completeness for failing trust source");
+      (match obs_unauthorized.completeness with
+       | Dashboard_projection_read.Partial detail ->
+         Alcotest.(check bool) "unauthorized trust diagnostic omits raw detail" false
+           (String_util.contains_substring detail trust_secret)
+       | Dashboard_projection_read.Complete ->
+         Alcotest.fail "expected Partial completeness for unauthorized failing trust source");
+      let trust_logs = dashboard_log_messages ~since_seq:since_trust in
+      Alcotest.(check bool) "trust shared log classifies exception" true
+        (List.exists
+           (fun msg ->
+              String_util.contains_substring msg
+                (Printf.sprintf "operator snapshot trust compact failed for keeper %s: Failure"
+                   unread_queue_keeper))
+           trust_logs);
+      Alcotest.(check bool) "trust shared log omits raw exception text" false
+        (List.exists (fun msg -> String_util.contains_substring msg trust_secret) trust_logs);
+      (* 3. keepers_json fiber error logs stable exception classification while
+         keeping original details only for an authorized reader's snapshot. *)
+      Runtime_config_commit.For_testing.restore previous_runtime;
+      let since_snapshot = latest_ring_seq () in
+      let snapshot_unread_detail caller =
+        let open Yojson.Safe.Util in
+        match
+          Operator_control.snapshot_json ~caller ~view:"keepers" config
+          |> member "keepers"
+          |> member Keeper_snapshot_unread.section_field
+          |> to_list
+          |> List.find_opt (fun entry -> entry |> member "name" |> to_string = row_raise_keeper)
+        with
+        | Some entry -> entry |> member "detail" |> to_string
+        | None -> Alcotest.fail "expected row_raise_keeper to be reported unread"
+      in
+      let unauthorized_detail = snapshot_unread_detail owner in
+      let authorized_detail = snapshot_unread_detail administrator in
+      Alcotest.(check bool) "authorized snapshot retains original fiber exception detail" false
+        (String.equal unauthorized_detail authorized_detail);
+      let snapshot_logs = dashboard_log_messages ~since_seq:since_snapshot in
+      Alcotest.(check bool) "snapshot fiber shared log classifies exception" true
+        (List.exists
+           (fun msg ->
+              String_util.contains_substring msg
+                (Printf.sprintf "keepers_json fiber error (%s): Failure" row_raise_keeper))
+           snapshot_logs);
+      Alcotest.(check bool) "snapshot fiber shared log omits raw exception text" false
+        (List.exists
+           (fun msg -> String_util.contains_substring msg authorized_detail)
+           snapshot_logs))
+;;
+
 let test_an_unread_metadata_file_keeps_the_other_rows () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -1312,6 +1488,8 @@ let () =
             test_a_keeper_whose_row_raises_is_reported_unread
         ; Alcotest.test_case "a fault's words are for who may read the Keeper" `Quick
             test_a_faults_words_are_for_who_may_read_the_keeper
+        ; Alcotest.test_case "shared logs emit failure classification without raw details" `Quick
+            test_shared_logs_emit_failure_classification_without_raw_details
         ; Alcotest.test_case "an unread metadata file keeps the other rows" `Quick
             test_an_unread_metadata_file_keeps_the_other_rows
         ] );

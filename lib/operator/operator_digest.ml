@@ -59,14 +59,44 @@ let keeper_attention_summary ~name ~reason ~runtime_blocker_summary =
       (Keeper_types_profile.short_preview ~max_len:160 summary)
   | None -> Printf.sprintf "%s: %s" name reason
 
-(* What the digest could not read, by name. Why it did not read goes to the
-   log: a decoder quotes the file, and a Keeper's queue holds what other
-   people wrote. *)
+(* What the digest could not read, by name. Shared logs record only a stable
+   failure classification so a decoder or queue error never copies a Keeper's
+   raw file or queue text into the shared dashboard log; original details stay
+   on the authorized diagnostic paths. *)
+type read_failure_class =
+  | Event_queue_read_error of Keeper_event_queue_persistence.snapshot_read_error_kind
+  | Approval_queue_storage_error
+  | Approval_queue_entry_storage_error
+  | Turn_trace_changed
+  | Turn_store_unreadable of Keeper_runtime_trust_turn.issue
+  | Turn_read_partial
+  | Roster_read_failed
+  | Meta_not_current
+  | Meta_read_failed
+
+let read_failure_class_to_string = function
+  | Event_queue_read_error kind ->
+    "event_queue_"
+    ^ Keeper_event_queue_persistence.snapshot_read_error_kind_to_string kind
+  | Approval_queue_storage_error -> "approval_queue_storage_error"
+  | Approval_queue_entry_storage_error -> "approval_queue_entry_storage_error"
+  | Turn_trace_changed -> "trace_changed"
+  | Turn_store_unreadable issue -> Keeper_runtime_trust_turn.issue_to_wire issue
+  | Turn_read_partial -> "turn_read_partial"
+  | Roster_read_failed -> "roster_read_failed"
+  | Meta_not_current -> "meta_not_current"
+  | Meta_read_failed -> "meta_read_failed"
+
 let unread what = function
   | [] -> []
-  | details ->
-    Log.Dashboard.warn "operator digest: %s did not read: %s" what
-      (String.concat "; " details);
+  | classes ->
+    let labels =
+      classes
+      |> List.map read_failure_class_to_string
+      |> List.sort_uniq String.compare
+    in
+    Log.Dashboard.warn "operator digest: %s did not read (%s, count=%d)" what
+      (String.concat ", " labels) (List.length classes);
     [ what ]
 
 (* Waiting connector messages are read off the event queue, not off the
@@ -87,7 +117,8 @@ let connector_attention_pending_selections ~base_path ~keeper_name =
   in
   let read_errors =
     List.map
-      (fun (error : Keeper_event_queue_persistence.snapshot_read_error) -> error.message)
+      (fun (error : Keeper_event_queue_persistence.snapshot_read_error) ->
+         Event_queue_read_error error.kind)
       snapshot.read_errors
     |> unread (Printf.sprintf "Keeper %s event queue" keeper_name) in
   let selections = snapshot.Keeper_event_queue_persistence.pending
@@ -165,13 +196,12 @@ let connector_attention_projection ~base_path ~keeper_name =
    they are counted at one moment, and a queue that does not read is one unread
    thing however many Keepers there are. *)
 let approval_queue_attention ~base_path =
-  let details = List.map Keeper_approval_queue_result.storage_error_to_string in
   match
     Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace ~base_path
   with
   | Error error ->
     ( (fun ~keeper_name:_ -> Keeper_status_bridge.Approval_queue_unavailable error)
-    , unread "approval queue" (details [ error ]) )
+    , unread "approval queue" [ Approval_queue_storage_error ] )
   | Ok (entries, entry_errors) ->
     let waiting ~keeper_name =
       List.filter
@@ -180,8 +210,14 @@ let approval_queue_attention ~base_path =
         entries
       |> List.length
     in
+    let entry_classes =
+      List.map
+        (fun (_ : Keeper_approval_queue_result.storage_error) ->
+           Approval_queue_entry_storage_error)
+        entry_errors
+    in
     ( (fun ~keeper_name -> Keeper_status_bridge.Approval_queue_ready (waiting ~keeper_name))
-    , unread "part of the approval queue" (details entry_errors) )
+    , unread "part of the approval queue" entry_classes )
 
 let keeper_attention ~words ~approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
   let approval_queue = approval_queue ~keeper_name:meta.name in
@@ -191,7 +227,15 @@ let keeper_attention ~words ~approval_queue config (meta : Keeper_meta_contract.
   let read_errors =
     match Keeper_status_bridge.read_completeness reading with
     | Dashboard_projection_read.Complete -> []
-    | Partial detail -> unread (Printf.sprintf "Keeper %s latest turn" meta.name) [ detail ]
+    | Partial _ ->
+      let failure_class =
+        if Keeper_status_bridge.trace_changed reading then Turn_trace_changed
+        else
+          match reading.turn.issue with
+          | Some issue -> Turn_store_unreadable issue
+          | None -> Turn_read_partial
+      in
+      unread (Printf.sprintf "Keeper %s latest turn" meta.name) [ failure_class ]
   in
   let attention, (_ : Dashboard_projection_read.completeness) =
     Keeper_status_bridge.attention_of_reading meta reading approval_queue
@@ -257,7 +301,7 @@ let keeper_attention_items ~caller config =
   let keeper_names, listing_errors =
     match Keeper_meta_store.keeper_names_result config with
     | Ok names -> names, []
-    | Error detail -> [], unread "Keeper roster" [ detail ]
+    | Error _ -> [], unread "Keeper roster" [ Roster_read_failed ]
   in
   let approval_queue, approval_errors =
     approval_queue_attention ~base_path:config.Workspace.base_path
@@ -271,8 +315,10 @@ let keeper_attention_items ~caller config =
       in
       keeper_attention ~words ~approval_queue config meta
     | Ok Meta_absent -> None, []
-    | Ok (Meta_not_current detail) | Error detail ->
-      None, unread (Printf.sprintf "Keeper %s metadata" name) [ detail ]
+    | Ok (Meta_not_current _) ->
+      None, unread (Printf.sprintf "Keeper %s metadata" name) [ Meta_not_current ]
+    | Error _ ->
+      None, unread (Printf.sprintf "Keeper %s metadata" name) [ Meta_read_failed ]
   in
   let connector_attention keeper_name =
     connector_attention_projection ~base_path:config.base_path ~keeper_name

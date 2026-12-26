@@ -93,7 +93,7 @@ let with_keeper_slot ~sem ~name f =
              name
              wait_ms
              work_ms
-             (Printexc.to_string exn);
+             (Operator_control_snapshot_trust.failure_class_of_exn exn);
          raise exn)
 ;;
 
@@ -374,7 +374,10 @@ let keepers_json ~caller ~profile_snapshot ~keeper_names (config : Workspace.con
               | Eio.Cancel.Cancelled _ as e -> raise e
               | exn ->
                 let detail = Printexc.to_string exn in
-                Log.Dashboard.error "keepers_json fiber error (%s): %s" name detail;
+                Log.Dashboard.error
+                  "keepers_json fiber error (%s): %s"
+                  name
+                  (Operator_control_snapshot_trust.failure_class_of_exn exn);
                 Keeper_unread
                   { Keeper_snapshot_unread.name
                   ; reason =
@@ -404,9 +407,9 @@ let keepers_json ~caller ~profile_snapshot ~keeper_names (config : Workspace.con
   in
   let declarations =
     match Keeper_meta_store.persisted_keeper_names_result config with
-    | Error detail ->
+    | Error _ ->
       Log.Dashboard.warn
-        "operator snapshot leaves out the Keepers only declared: %s" detail;
+        "operator snapshot leaves out the Keepers only declared: persisted_keeper_names_unreadable";
       []
     | Ok persisted_names ->
       (* A metadata row may have been removed after this projection read it.

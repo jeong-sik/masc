@@ -105,7 +105,7 @@ val snapshot_json :
     an unread ledger in [board_attention_status] and an unread backlog in
     [workspace]. A trust section that did not read is [null], and the Keepers
     that are only declared are left out when the Keeper directory does not
-    list; the log says why.
+    list; the shared log records the failure classification.
 
     [caller] is who reads it. Every Keeper has its row. The row of a Keeper
     that [caller] may not read ({!Keeper_access_scope.Private_read}) says the

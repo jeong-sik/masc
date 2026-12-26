@@ -37,12 +37,7 @@
   provider whose cache goes by the start of a text reads that part from it when the next question
   follows soon. In 83 saved questions of one afternoon it is 39% of the text. It is 12% in the old
   order.
-
-### Fixed
-
-- With the setting on, judges also see the names, inputs and outcomes of calls to attached
-  services, the Skill reader and the tool listing. The `skill_applicability` service keeps its
-  original input in either setting.
-- A question about opening a picture or file uses the calls known at reader setup. With the
-  setting on, it can include later calls up to the moment the reader asks. The retained original
-  never includes returned text.
+- With it on, judges also see the names, inputs and outcomes of calls to attached services, the
+  Skill reader and the tool listing, and a question about opening a picture or file can include the
+  calls that ended after the reader was set up. What the tools gave back is not kept with the
+  original of that question. The `skill_applicability` service gets the same input either way.

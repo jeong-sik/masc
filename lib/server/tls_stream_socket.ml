@@ -1,5 +1,7 @@
 (** See [tls_stream_socket.mli]. *)
 
+let record_bytes = 16_384
+
 module Socket = struct
   type tag = [ `Generic ]
 
@@ -10,7 +12,13 @@ module Socket = struct
 
   let read_methods = []
   let single_read t dst = Eio.Flow.single_read t.tls dst
-  let single_write t bufs = Eio.Flow.single_write t.tls bufs
+
+  let single_write t bufs =
+    Eio.Flow.single_write
+      t.tls
+      (Server_connection_socket.head_within ~room:record_bytes bufs)
+  ;;
+
   let copy t ~src = Eio.Flow.copy src t.tls
 
   (* tls-eio treats [`All] as [`Send]: it writes close_notify and leaves the

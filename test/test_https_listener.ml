@@ -524,6 +524,77 @@ let test_first_bytes_of_the_other_protocol_are_not_served () =
     ]
 ;;
 
+(* [flow], calling [wrote] at each write to it. *)
+let telling_writes ~wrote flow =
+  let module Telling = struct
+    type t = unit
+
+    let read_methods = []
+    let single_read () buffer = Eio.Flow.single_read flow buffer
+
+    let single_write () buffers =
+      wrote ();
+      Eio.Flow.write flow buffers;
+      Cstruct.lenv buffers
+    ;;
+
+    let copy () ~src = Eio.Flow.Pi.simple_copy ~single_write () ~src
+    let shutdown () command = Eio.Flow.shutdown flow command
+  end
+  in
+  Eio.Resource.T
+    ( ()
+    , Eio.Resource.handler
+        (Eio.Resource.H (Eio.Resource.Close, fun () -> Eio.Resource.close flow)
+         :: Eio.Resource.bindings (Eio.Flow.Pi.two_way (module Telling))) )
+;;
+
+(* The session encrypts what one write gives it before any of it reaches the
+   socket. A body of several records therefore has to reach the socket in as
+   many writes: the connection's fiber stops between two of them only. *)
+let test_a_long_write_leaves_record_by_record () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  with_tmp_dir @@ fun dir ->
+  let server_config =
+    match Material.tls_config (self_signed ~now:(now ()) dir) with
+    | Ok tls -> tls
+    | Error reason -> fail reason
+  in
+  let client_config =
+    match Tls.Config.client ~authenticator () with
+    | Ok config -> config
+    | Error (`Msg reason) -> fail reason
+  in
+  let server_end, client_end = Eio_unix.Net.socketpair_stream ~sw () in
+  let writes = ref 0 in
+  let server, client =
+    Eio.Fiber.pair
+      (fun () ->
+        Tls_eio.server_of_flow
+          server_config
+          (telling_writes ~wrote:(fun () -> incr writes) server_end))
+      (fun () -> Tls_eio.client_of_flow client_config client_end)
+  in
+  let full_records = 3 in
+  let body =
+    String.init
+      ((full_records * Tls_stream_socket.record_bytes) + 5)
+      (fun i -> Char.chr (i mod 251))
+  in
+  let received = Cstruct.create (String.length body) in
+  writes := 0;
+  Eio.Fiber.both
+    (fun () ->
+      Eio.Flow.write
+        (Tls_stream_socket.wrap ~on_send_shutdown:ignore server)
+        [ Cstruct.of_string body ])
+    (fun () -> Eio.Flow.read_exact client received);
+  check bool "the peer reads the body whole and in order" true
+    (String.equal body (Cstruct.to_string received));
+  check int "one write under the session for each record" (full_records + 1) !writes
+;;
+
 let test_h2_settings () =
   let config = Server_bootstrap_http.h2_config () in
   check bool "server push is never advertised" false config.H2.Config.enable_server_push;
@@ -548,6 +619,8 @@ let () =
     ; ( "listener"
       , [ test_case "ALPN picks h2 or httpun" `Quick test_alpn_dispatch
         ; test_case "h2 settings: push off, library defaults" `Quick test_h2_settings
+        ; test_case "a long write leaves record by record" `Quick
+            test_a_long_write_leaves_record_by_record
         ; test_case "a handshake that is not completed is given up at the bound" `Quick
             test_handshake_not_completed_is_given_up
         ; test_case "a peer that keeps a closed session open is cut at the bound" `Quick

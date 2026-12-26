@@ -199,6 +199,50 @@ it('plays the TAB entry on its chosen string, loops the duplicated bar and saves
   })))
 })
 
+it('moves a staff head, then cuts, pastes and repeats it on the same string in TAB', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
+    { id: 'open', tick: 0, pitch: 64, velocity: 87, duration: 240 },
+  ] }
+  const instrument = { tuning: [64, 59, 55, 50, 45, 40], clef: 'treble8', capo: 0, frets: 24 }
+  const staves = [{ id: part.id, instrument, positions: [{ id: 'open', string: 2 }] }]
+  const { field, command, heard } = await studio({ id: 'copy', title: 'Copy', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase' }, midi), tracks: [], parts: [part],
+    sheet: { clock: null, endTick: 0, sections: [], staves } }, 'Guitar')
+  const paper = field('paper')
+  Object.defineProperties(paper, { clientWidth: { value: 900 }, clientHeight: { value: 600 },
+    setPointerCapture: { value() {} } })
+  field('scoreView').click()
+  const head = paper.querySelector<SVGRectElement>('[data-part=staff] .ms-sheet-hit')!
+  const x = Number(head.getAttribute('x')) + Number(head.getAttribute('width')) / 2
+  const y = Number(head.getAttribute('y')) + Number(head.getAttribute('height')) / 2
+  const drag = (stop: 'pointercancel' | 'pointerup') => {
+    const init = { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y }
+    head.dispatchEvent(new PointerEvent('pointerdown', init))
+    paper.dispatchEvent(new PointerEvent('pointermove', { ...init, clientY: y - 5 }))
+    paper.dispatchEvent(new PointerEvent(stop, { ...init, clientY: y - 5 }))
+  }
+  drag('pointercancel')
+  expect(field('save').disabled).toBe(true)
+  drag('pointerup')
+  field('profile').value = 'tab'
+  field('profile').dispatchEvent(new Event('change'))
+  for (const key of ['x', 'v', 'd']) {
+    paper.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true }))
+  }
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([65, 65]))
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({
+    op: 'save', parts: [expect.objectContaining({ notes: [
+      expect.objectContaining({ pitch: 65, tick: 0 }), expect.objectContaining({ pitch: 65, tick: 480 }),
+    ] })],
+    sheet: expect.objectContaining({ staves: [expect.objectContaining({ positions: [
+      expect.objectContaining({ string: 2 }), expect.objectContaining({ string: 2 }),
+    ] })] }),
+  })))
+})
+
 it('keeps the draft unchanged on an impossible fret and inserts the next note from the fretboard with the capo', async () => {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
   const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [] }

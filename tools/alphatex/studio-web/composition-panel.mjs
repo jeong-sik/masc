@@ -24,7 +24,7 @@ function passage({ firstBar, lastBar }) {
 
 function caption(text) {
   const node = document.createElement('span')
-  node.textContent = text
+  node.textContent = String(text)
   return node
 }
 

@@ -2,7 +2,7 @@ import { checkedInstrument, tunings } from '../studio-sheet.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { barsSelection, selectionSpan } from './proposal-audition.mjs'
 
-const choice = (text, value) => new Option(text, String(value))
+const choice = (text, value) => new Option(String(text), String(value))
 const clefs = { treble8: '기타 𝄞 8vb', bass8: '베이스 𝄢 8vb', treble: '높은음자리표', bass: '낮은음자리표' }
 const durationNames = ['온음표', '2분음표', '4분음표', '8분음표', '16분음표', '32분음표', '64분음표']
 

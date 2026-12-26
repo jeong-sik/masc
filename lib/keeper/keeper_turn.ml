@@ -478,7 +478,8 @@ let handle_keeper_msg_admitted
        let in_client = Keeper_turn_resume.goes_on_in_client resume in
        let asked_approvals = ref [] in
        let deferred_lane = ref None in
-       let failure_release_at = ref None in
+       let lane_terminal_error = ref None in
+       let runtime_attempt_errors = ref [] in
        let last_checkpoint = ref None in
        let asked_to_start_over = ref false in
        let operation_start : Keeper_walk_deferral.operation_start =
@@ -571,8 +572,13 @@ let handle_keeper_msg_admitted
                      { operation_id; start = operation_start }
                ; on_deferred = (fun lane -> deferred_lane := Some lane)
                }
+             ~on_runtime_attempt_failed:(fun ~runtime_id ~dispatch ~error ->
+               runtime_attempt_errors
+               := ({ runtime_id; dispatch; error }
+                   : Keeper_unified_turn_types.runtime_attempt_error)
+                  :: !runtime_attempt_errors)
              ~on_runtime_lane_terminal_error:(fun terminal ->
-               failure_release_at := terminal.failure_release_at)
+               lane_terminal_error := Some terminal)
              ~on_produced_checkpoint:(fun ~runtime_id:_ ~attempt:_ history ->
                last_checkpoint
                := Some
@@ -601,7 +607,8 @@ let handle_keeper_msg_admitted
          ; repetition
          ; asked_approvals = !asked_approvals
          ; deferred_lane = !deferred_lane
-         ; failure_release_at = !failure_release_at
+         ; lane_terminal_error = !lane_terminal_error
+         ; runtime_attempt_errors = List.rev !runtime_attempt_errors
          ; last_checkpoint = !last_checkpoint
          ; asked_to_start_over = !asked_to_start_over
          })

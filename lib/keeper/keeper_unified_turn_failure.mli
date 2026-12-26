@@ -45,13 +45,12 @@ val record_failure_observation
 
 (** Record a failed chat-lane turn the way the autonomous lane records its
     own: a provider rest leaves every observation as it was, and any other
-    failure goes through {!record_failure_observation}. The chat lane names
-    no failed candidate, so the cause carries no runtime id and no other
-    candidate's cause. *)
+    failure goes through {!record_failure_observation}. *)
 val record_chat_turn_failure
-  :  ?failure_release_at:float
-  -> config:Workspace.config
+  :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option
+  -> lane_terminal_error:Keeper_lane_walk.lane_terminal_error option
+  -> runtime_attempt_errors:Keeper_unified_turn_types.runtime_attempt_error list
   -> Agent_core.Error.t
   -> unit

@@ -65,6 +65,15 @@ type keeper_cycle_failed_runtime_attribution =
   ; attempts : runtime_attempt_error list
   }
 
+let terminal_error_origin = function
+  | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
+    Terminal_error_from
+      { runtime_id = terminal.origin_runtime_id
+      ; attempt = terminal.origin_attempt
+      }
+  | None -> Terminal_error_not_from_a_candidate
+;;
+
 let keeper_cycle_failed_runtime_attribution
       ~entry_deferred_runtime_lane
       ~deferred_runtime_lane
@@ -88,15 +97,6 @@ let keeper_cycle_failed_runtime_attribution
     | Some (hint : Keeper_walk_order.deferred_runtime_lane) -> hint.next_runtime_id
     | None -> "none"
   in
-  let terminal_error_origin =
-    match lane_terminal_error with
-    | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
-      Terminal_error_from
-        { runtime_id = terminal.origin_runtime_id
-        ; attempt = terminal.origin_attempt
-        }
-    | None -> Terminal_error_not_from_a_candidate
-  in
   (* A cycle that took a deferred suffix runs its execution under the
      suffix's first runtime; the lane it was budgeted under is the
      assignment that deferred it. *)
@@ -108,7 +108,7 @@ let keeper_cycle_failed_runtime_attribution
   { reported_runtime
   ; lane_runtime_id
   ; deferred_next_runtime_id
-  ; terminal_error_origin
+  ; terminal_error_origin = terminal_error_origin lane_terminal_error
   ; attempts = runtime_attempt_errors
   }
 ;;
@@ -140,8 +140,11 @@ let runtime_attempt_errors_to_string (attempts : runtime_attempt_error list) =
    for the wrong cure: one key without credit, after seven accounts that are not
    signed in. The causes of the whole walk come before it, so a cut text keeps
    them. *)
-let walk_causes_prefix (turn_state : turn_state) =
-  match turn_state.lane_terminal_error, turn_state.runtime_attempt_errors with
+let walk_causes_prefix
+      ~(lane_terminal_error : Keeper_lane_walk.lane_terminal_error option)
+      ~(runtime_attempt_errors : runtime_attempt_error list)
+  =
+  match lane_terminal_error, runtime_attempt_errors with
   | None, _ | Some _, ([] | [ _ ]) -> ""
   | Some _, (_ :: _ :: _ as attempts) ->
     let module Kind = Keeper_request_failure.Failure_kind in

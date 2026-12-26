@@ -201,7 +201,7 @@ let pending_first_json = function
   | None -> `Null
 
 let approval_state_json ~queue_state ~pending_approval_projection
-    ~latest_approval_audit =
+    ~latest_approval_audit ~approval_audit_unavailable =
   let latest_rule_match =
     Option.bind latest_approval_audit (fun json ->
         match json_member "rule_match" json with
@@ -219,11 +219,12 @@ let approval_state_json ~queue_state ~pending_approval_projection
     | None -> "unavailable"
     | Some pending_approval_count when pending_approval_count > 0 -> "pending"
     | Some _ -> (
-        match latest_event_kind with
-        | Some "resolved" -> "resolved"
-        | Some "gate_allowed" -> "allowed"
-        | Some _ -> "observed"
-        | None -> "idle")
+        match latest_event_kind, approval_audit_unavailable with
+        | Some "resolved", _ -> "resolved"
+        | Some "gate_allowed", _ -> "allowed"
+        | Some _, _ -> "observed"
+        | None, Some (_ : string) -> "unavailable"
+        | None, None -> "idle")
   in
   `Assoc
     [
@@ -556,6 +557,7 @@ let project_turn ~words ~meta (raw : _ raw_observations) =
     approval_state_json ~queue_state
       ~pending_approval_projection:raw.pending_approval_projection
       ~latest_approval_audit:raw.latest_approval_audit
+      ~approval_audit_unavailable:raw.approval_audit_unavailable
   in
   let fields =
     trust_model_json_fields model

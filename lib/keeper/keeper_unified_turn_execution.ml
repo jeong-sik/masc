@@ -611,7 +611,10 @@ let run (ctx : ctx)
          { reply = result.Keeper_agent_run.response_text; turn_outcome = result.turn_outcome }
      | Error error ->
        Keeper_autonomous_stream.Failed
-         (walk_causes_prefix turn_state ^ Agent_core.Error.to_string error));
+         (walk_causes_prefix
+            ~lane_terminal_error:turn_state.lane_terminal_error
+            ~runtime_attempt_errors:turn_state.runtime_attempt_errors
+          ^ Agent_core.Error.to_string error));
   result, turn_state
 )
 

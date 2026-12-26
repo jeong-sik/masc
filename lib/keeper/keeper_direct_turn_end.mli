@@ -11,7 +11,10 @@ type run =
   ; asked_approvals : string list  (** The approvals the run stopped for. *)
   ; deferred_lane : Keeper_walk_order.deferred_runtime_lane option
       (** The lane a failed run left the request to. *)
-  ; failure_release_at : float option
+  ; lane_terminal_error : Keeper_lane_walk.lane_terminal_error option
+      (** The model's error the walk ended on. *)
+  ; runtime_attempt_errors : Keeper_unified_turn_types.runtime_attempt_error list
+      (** Every model that failed, in walk order. *)
   ; last_checkpoint : (Keeper_turn_history.snapshot, string) result option
       (** The last history a runtime kept, also when the run failed after it. *)
   ; asked_to_start_over : bool

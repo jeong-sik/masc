@@ -16,9 +16,11 @@ export function measure(sight: Sight): Measured[] {
   note('blank', [blank ? 1 : 0, 1], 'nothing is to be seen: the picture has one colour from edge to edge', undefined)
   const past = (list: readonly string[]) => (list.length ? ` at ${list.join(', ')}` : '')
   note('spill', [facts.spill, 1], `the page runs ${facts.spill}px past the right edge${past(facts.spilling)}`, facts.spilling[0])
-  if (frame.fixed) { const by = Math.max(0, facts.height - frame.height); note('below', [by, 1], `the drawing runs ${by}px below its frame`, undefined) }
-  else if (facts.end !== null) {
-    const below = lines.filter(l => !l.drawn && isBelow(l, facts)), [first] = below, by = Math.max(0, ...below.map(l => l.lost))
+  const below = lines.filter(l => !l.drawn && isBelow(l, facts)), [first] = below, by = Math.max(0, ...below.map(l => l.lost))
+  if (frame.fixed) {
+    const over = Math.round(Math.max(by, facts.low - frame.height))
+    note('below', [over, 1], `the drawing runs ${over}px below its frame`, undefined)
+  } else if (facts.end !== null) {
     note('below', inParts(by, HUNDREDTHS), first ? `the page cannot be scrolled, but goes on for ${by}px below the screen, from "${first.text}" at ${first.at}` : '', undefined)
   }
   measureWords(sight, note)

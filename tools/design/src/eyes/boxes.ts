@@ -49,15 +49,18 @@ export interface Boxes {
   /** Boxes with more to the side than they show. */
   readonly sideways: readonly { readonly at: string; readonly by: number }[]
   readonly moves: readonly number[]
+  /** Where the lowest thing ends that shows, words not counted. */
+  readonly low: number
   readonly spilling: readonly string[]
 }
 
 export function readBoxes(tools: Inside): Boxes {
-  const { root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
+  const { root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
   const moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
   const FAINT = 0.05
+  let low = 0
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
   const sideOf = (s: CSSStyleDeclaration, k: (typeof SIDES)[number]) => (s[`border${k}Style`] === 'none' || paint(s[`border${k}Color`])[3] < FAINT ? 0 : parseFloat(s[`border${k}Width`]))
@@ -119,6 +122,8 @@ export function readBoxes(tools: Inside): Boxes {
         radius: Math.min(parseFloat(s.borderTopLeftRadius) || 0, r.height / 2), shadow, depth: above,
       })
     }
+    const part = both(onPage(r), viewOf(e).open)
+    if ((fill[3] > FAINT || s.backgroundImage !== 'none' || border.some(Boolean) || /^(img|svg|video|canvas)$/.test(tag)) && extent(part)) low = Math.max(low, part.bottom)
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth })
     const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
     if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
@@ -147,5 +152,5 @@ export function readBoxes(tools: Inside): Boxes {
       i = Math.max(end, i + 1)
     }
   }
-  return { boxes, runs, controls, figures, pictures, sideways, moves: [...moves], spilling }
+  return { boxes, runs, controls, figures, pictures, sideways, moves: [...moves], low, spilling }
 }

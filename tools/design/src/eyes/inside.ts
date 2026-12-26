@@ -172,5 +172,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, stays, end, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, isBehind, kids, meant, placeOf }
+  return { root, width, stays, end, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf }
 }

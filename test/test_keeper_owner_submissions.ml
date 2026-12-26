@@ -1131,7 +1131,7 @@ let test_text_from_a_bound_number_is_one_owner_operation () =
          ~keeper_name:meta.name ~actor_name:"fixture"
      with
      | Ok _ -> ()
-     | Error detail -> fail detail);
+     | Error _ -> fail "the number was not bound");
     let text ~rowid number : Imessage_chat_db.inbound_row =
       { rowid
       ; text = "The road is closed."

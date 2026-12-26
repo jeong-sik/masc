@@ -6,6 +6,7 @@ import type { Check, Measured } from './eyes/checks.ts'
 import { type Emptied, empty, enlarge, type Grown, grow, placeAround, texts } from './eyes/content.ts'
 import { type Drawing, type Seen, TALLEST } from './eyes/look.ts'
 import { PHOTOGRAPH } from './eyes/photographs.ts'
+import { KEPT_WHOLE } from './eyes/reading.ts'
 import { MARK, OF } from './expand.ts'
 import { anywhere, fresh } from './fresh.ts'
 import type { Stress } from './protocol.ts'
@@ -83,9 +84,9 @@ function answered(lists: readonly Emptied[], words: ReadonlyMap<string, string>)
 const CHANCE: ReadonlySet<Check> = new Set(['lone', 'loose', 'uneven'])
 const TAKEN: ReadonlySet<Check> = new Set(['picture', 'picture.named'])
 /** A flaw that this program brought about, and not the page. */
-const ours = (stress: Stress, { check }: Measured, { lines }: Seen): boolean => CHANCE.has(check) || (stress === 'empty' && TAKEN.has(check)) ||
-  // A name without a space can only be broken where there is none.
-  (stress === 'long' && check === 'cut' && !lines.some(l => l.cut && !l.kept))
+const ours = (stress: Stress, { check, like }: Measured): boolean => CHANCE.has(check) || (stress === 'empty' && TAKEN.has(check)) ||
+  // A name that is wider than its line can only be broken where it has no space.
+  (stress === 'long' && check === 'cut' && like !== KEPT_WHOLE)
 
 export async function under({ browser, drawing, seen, dress, lang }: Stage, { stress, at, scale: wanted }: Other): Promise<Stressed | Unchanged> {
   if (at !== undefined && !await drawing.run((selector: string) => !!document.querySelector(selector), `[${MARK}="${at}"]`)) return { missing: true }
@@ -97,5 +98,5 @@ export async function under({ browser, drawing, seen, dress, lang }: Stage, { st
   const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), region = place ? clipped(place, then.whole) : then.whole
   const scale = Math.min(wanted, TALLEST / Math.max(region.width, region.height)), size = { width: Math.round(region.width * scale), height: Math.round(region.height * scale) }
   const picture = await fold(browser, { ...size, picture: await drawing.picture(region, scale) })
-  return { done, flaws: fresh(seen.measured, then.measured, anywhere).filter(m => !ours(stress, m, then)), shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
+  return { done, flaws: fresh(seen.measured, then.measured, anywhere).filter(m => !ours(stress, m)), shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }
 }

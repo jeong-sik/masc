@@ -62,6 +62,8 @@ export const isCovered = (l: Lettered) => (l.covered ?? 0) > HIDDEN
 /** A number that is told beside the least that is needed. Rounded, one that falls just short would be told as enough. */
 export const cutTo = (value: number, digits: number): number => Math.floor(value * 10 ** digits) / 10 ** digits
 const times = (n: number) => (n > 1 ? `, ${n}x` : '')
+/** The style that keeps a word whole. Lines that end inside a word although all of it would fit have the want of it in common. */
+export const KEPT_WHOLE = 'keep-all'
 const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
 
 /** The page ends before this line, and cannot be scrolled down to it. */
@@ -139,7 +141,7 @@ export function measureWords(sight: Sight, note: Notes): void {
   if (cut.length < lines.length) note('cut', [0, 1], '', undefined)
   for (const here of Map.groupBy(cut, ({ l, has }) => JSON.stringify([has === null ? null : at(l), note.meantAt('cut', l.by)])).values()) {
     const worst = most(here, over), { l, word, wide, has } = worst, those = here.length > 1 ? `${here.length} lines end inside a word, one of them` : 'a line ends'
-    if (has === null) note('cut', [here.length, 1], `${those} inside "${word}" at ${at(l)}; set word-break: keep-all`, l.by, 'keep-all')
+    if (has === null) note('cut', [here.length, 1], `${those} inside "${word}" at ${at(l)}; set word-break: ${KEPT_WHOLE}`, l.by, KEPT_WHOLE)
     else note('cut', [over(worst), 1], `"${word}" at ${at(l)} is broken over lines: it is ${wide}px wide and has ${has}px there`, l.by, at(l))
   }
 

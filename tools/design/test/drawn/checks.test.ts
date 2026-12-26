@@ -161,14 +161,16 @@ async function see(browser: Browser, body: string): Promise<Seen> {
 }
 
 test('each kind of damage is told by its name, and what only looks like it is not', { skip: !program }, async () => {
-  const browser = await startBrowser(program!)
+  const browser = await startBrowser(program!), amiss: string[] = []
   try {
+    // Fonts differ from one system to the next, so a run tells of all pages and with what was said.
     for (const [what, told, body] of PAGES) {
       const { measured } = await see(browser, body)
       const broken = CHECKS.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
-      assert.deepEqual(broken, told, what)
+      if (JSON.stringify(broken) !== JSON.stringify(told)) amiss.push(`${what}: ${JSON.stringify(told)} was to be told, and there is ${JSON.stringify(measured.filter(m => broken.includes(m.check)).map(m => `${m.check} ${m.value.join('/')}: ${m.say}`))}`)
     }
   } finally { await browser.close() }
+  assert.deepEqual(amiss, [])
 })
 
 test('words that cannot be measured are told as not looked at, and not as free of faults', { skip: !program }, async () => {

@@ -16,6 +16,20 @@ function panel() {
   return { layer, show }
 }
 
+it('switches between an unread report and two-digit counts on the same module', () => {
+  const { layer, show } = panel()
+  const base = flow('one', 0, [['ana', 12]])
+  const report = (delivered: number | null) => {
+    show({ ...base, delivered })
+    const number = layer.querySelector('.mod .number')
+    return [number?.classList.contains('unknown'), number?.textContent]
+  }
+  expect(report(null)).toEqual([true, '모름'])
+  expect(report(12)).toEqual([false, '12'])
+  expect(report(null)).toEqual([true, '모름'])
+  expect(report(0)).toEqual([false, '0'])
+})
+
 it('removes a stale sender portrait when a second cable comes from another address', () => {
   const { layer, show } = panel()
   const base = flow('one', 0, [['ana', 2], ['bob', 3]])

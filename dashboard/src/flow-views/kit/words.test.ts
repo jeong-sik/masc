@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { lengthParts, lengthText } from '../duration'
 import { fitLines, fitName, spanOf, sumOf, type Measure } from './words'
 
 const measure: Measure = (text, font) => [...text].length * Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 12) * 0.5
@@ -53,6 +54,12 @@ describe('fitLines', () => {
 
 it('sumOf never takes what is not known for none', () => {
   expect([[2, 3], [2, null], [null, null], []].map(sumOf)).toEqual([{ n: 5, least: false }, { n: 2, least: true }, null, { n: 0, least: false }])
+})
+
+it('retains the clock field while the sentence drops zero minutes or residual seconds', () => {
+  expect([59.9, 60, 3599, 3600, 3661, 86400].map(lengthText)).toEqual(['59초', '1분', '59분', '1시간', '1시간 1분', '24시간'])
+  expect(lengthParts(3600).map(part => part.digits)).toEqual(['1', '00'])
+  expect(lengthParts(61).map(part => part.digits)).toEqual(['1', '01'])
 })
 
 it('spanOf counts whole units', () => {

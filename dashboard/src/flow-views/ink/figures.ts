@@ -1,5 +1,6 @@
 /** Numbers are written, not typeset: a few strokes of the brush for each digit, in the order a hand makes them. */
 
+import { amountParts } from '../kit/words'
 import { randomOf } from '../kit/seeds'
 import { lerp, type Ink, type Point, type Strokes } from './brush'
 
@@ -25,6 +26,16 @@ const TURNING = new Set(['8', '9'])
 const GAP = 0.05
 
 export const numberWidth = (text: string, h: number): number => ([...text].reduce((sum, c) => sum + (DIGITS[c]?.[1] ?? 0) + GAP, -GAP)) * h
+
+// Reserve the actual widest digit for each position so a live counter can change in place.
+const widest = Math.max(...Array.from({ length: 10 }, (_, digit) => DIGITS[digit]?.[1] ?? 0))
+
+export function countAtUnitHeight(n: number): { readonly text: string; readonly width: number } {
+  const parts = amountParts(n)
+  const width = parts.reduce((sum, { type, value }) => sum + (type === 'integer'
+    ? value.length * (widest + GAP) : numberWidth(value, 1) + GAP), -GAP)
+  return { text: parts.map(part => part.value).join(''), width }
+}
 
 /** `y` is the top of the digits, and `weight` half the width of the brush for their height. */
 export function writeNumber(into: Strokes, text: string, x: number, y: number, h: number, weight = 0.078, ink: Partial<Ink> = {}): void {

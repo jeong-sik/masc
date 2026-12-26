@@ -56,7 +56,8 @@ export function sceneForHand(scene: FlowScene, hand: Pick<LookHand, 'edits' | 'o
 }
 
 function isField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)
 }
 
 function sheetOf(text: string): CSSStyleSheet {

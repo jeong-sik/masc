@@ -3,7 +3,7 @@
 import { arrivals } from '../kit/arrivals'
 import { flowOf, handOn, type Pull } from '../kit/hand'
 import { lightingOf, type Lighting } from '../kit/lighting'
-import { measuring } from '../kit/words'
+import { amount, measuring } from '../kit/words'
 import { openGl, type Drawing, type LookStage, type StageSize, type Thing } from '../look'
 import { receiverKey, type FlowScene } from '../scene'
 import { boardOn } from './board'
@@ -148,5 +148,5 @@ function nameOf(plan: Plan, lit: Thing | null): { readonly text: string; readonl
   }
   if (plan.titles.some((t) => t.peak.flow.id === lit.id && !t.clipped) || plan.stones.some((s) => s.flow.id === lit.id && s.name !== null)) return null
   const flow = plan.peaks.find((p) => p.flow.id === lit.id)?.flow ?? plan.stones.find((s) => s.flow.id === lit.id)?.flow
-  return flow === undefined ? null : { text: flow.delivered === null ? flow.name : `${flow.name} ${flow.delivered.toLocaleString('ko-KR')}`, x: box.x, y: box.y - 36, refused: false }
+  return flow === undefined ? null : { text: flow.delivered === null ? flow.name : `${flow.name} ${amount(flow.delivered)}`, x: box.x, y: box.y - 36, refused: false }
 }

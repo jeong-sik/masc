@@ -22,7 +22,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, what: words }
+          - { os: macos-26, what: bare }
+          - { os: ubuntu-24.04, what: main }
+          - { os: macos-26, what: main }
+          - { os: ubuntu-24.04, what: fonts }
+          - { os: macos-26, what: states }
+          - { os: macos-26, what: stress }
+          - { os: ubuntu-24.04, what: moments }
+          - { os: macos-26, what: moments }
+          - { os: macos-26, what: twice }
+          - { os: macos-26, what: afar }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}
@@ -46,7 +55,7 @@ jobs:
         run: node node_modules/typescript/bin/tsc -p .
       - name: Tests
         if: always()
-        run: if [ -f run/no-tests ]; then echo "none this time"; else node --test 'test/**/*.test.ts'; fi
+        run: if [ -f run/no-tests ]; then echo "none this time"; else node --test --test-timeout=900000 'test/**/*.test.ts'; fi
       - name: What is asked for this time
         if: always()
         run: |

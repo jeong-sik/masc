@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>늦은볕</title>
+<style>
+/* 낮에는 빛이 밖에 있고 사람은 그늘진 점이다. 해가 지면 빛은 안에 있고 사람은 불빛이다. */
+:root{
+  color-scheme:light dark;
+  --glow1:#ffbf3f; --glow2:#fccd62; --glow3:#fbdf98; --glow4:#fae5b0;   /* 해 지기 전 하늘 */
+  --dusk0:#dbe4ec; --dusk1:#c6d2dd;                                     /* 해 진 뒤 하늘 */
+  --ink:#1a1f28; --ink2:#43454a; --rule:#1a1f2870;
+  --hot:#a92606; --walk:#1a1f28;
+  --person:#1a1f28; --halo:0 0 0 0 transparent;
+  --shell:#33271b; --shellink:#f1e3cb;
+  --wall:#fffdf8; --bed:#f8d68d; --bedink:#271804; --bedno:#6b4a1a;
+  --free:#c6b79f; --freeno:#6a5b49;
+  --fill:#1a1f28; --fillink:#ffffff;
+  --gable:#fffdf8; --doorway:#fffdf8; --doorhalo:none; --spill:transparent; --ground:transparent;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --glow1:#b85a25; --glow2:#87401f; --glow3:#5f3423; --glow4:#4a2d26;
+    --dusk0:#18213a; --dusk1:#0f1629;
+    --ink:#fdf5e8; --ink2:#e2d3be; --rule:#fdf5e866;
+    --hot:#ff9057; --walk:#e2d3be;
+    --person:#ffd984; --halo:0 0 12px 4px #ffcf6a5c;
+    --shell:#080b13; --shellink:#d8cab5;
+    --wall:#4c2d17; --bed:#8f5724; --bedink:#fff5df; --bedno:#fbe9ca;
+    --free:#9a7448; --freeno:#e3cba4;
+    --fill:#ffe2a6; --fillink:#291603;
+    --gable:#3a2211; --doorway:#ffcf7c; --doorhalo:0 0 22px 3px #ffb45a73; --spill:#ffb45a66; --ground:#ffcf7c;
+  }
+}
+
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  min-height:100vh;
+  font:400 16px/21px "IBM Plex Sans KR",sans-serif;
+  color:var(--ink);background:var(--shell);word-break:keep-all;
+}
+ol{list-style:none}
+h1,h2,h3,i,em{font:inherit}
+button,input{font:inherit;color:inherit}
+time,b{font-variant-numeric:tabular-nums}
+.name{font-family:"Hahmlet",serif;font-weight:700;letter-spacing:-.03em;line-height:1;white-space:nowrap}
+.name span{font-family:"IBM Plex Sans KR",sans-serif;font-weight:500;letter-spacing:0}
+.sum{font-weight:500;line-height:1;white-space:nowrap}
+.sum b{font-family:"Hahmlet",serif;font-weight:700;letter-spacing:-.02em;line-height:1;margin-left:.1em}
+.hot{color:var(--hot)}
+
+/* ───────── 하늘 ─────────
+   가로가 시간이다. 해 진 시각(17:18)이 0 이고 --m 은 거기서 몇 분인지다. 17:00 은 -18, 지금은 23.
+   색이 꺾이는 자리가 해 진 시각이고, 그 선이 산장 지붕 꼭대기로 떨어진다. */
+.scene{
+  min-height:100vh;display:flex;flex-direction:column;
+  background:
+    linear-gradient(90deg,transparent var(--edge),var(--dusk0) var(--edge),var(--dusk1) 100%),
+    radial-gradient(var(--glow-size) at 0 var(--glow-at),var(--glow1) 0,var(--glow2) 35%,var(--glow3) 70%,var(--glow4) 100%);
+}
+.wrap{width:var(--page);margin:0 auto}
+.at{left:calc(var(--s) + var(--m) * var(--u))}
+.axis{position:relative}
+.mark{position:absolute;white-space:nowrap}
+
+.leg{position:absolute;top:calc(var(--y) - var(--h) / 2);height:var(--h);background:var(--walk)}
+.leg.walk{--h:2px;left:var(--start);width:calc(var(--s) - var(--start) + var(--b) * var(--u));background:linear-gradient(90deg,transparent,var(--walk) 50px)}
+.leg.over{--h:var(--bar);left:calc(var(--s) + var(--a) * var(--u));width:calc((var(--b) - var(--a)) * var(--u));background:var(--hot)}
+.leg.ahead{--h:2px;left:calc(var(--s) + var(--a) * var(--u));width:calc((var(--b) - var(--a)) * var(--u));background:repeating-linear-gradient(90deg,var(--walk) 0 3px,transparent 3px 8px)}
+
+/* 길 위는 올 시각, 길 아래는 주고받은 말 */
+.due{position:absolute;top:calc(var(--y) - var(--up));padding-left:8px;font-size:15px;line-height:18px;white-space:nowrap}
+.due::before{content:"";position:absolute;left:0;top:2px;width:2px;height:calc(var(--up) + 8px);background:var(--walk)}
+.over ~ .due::before{background:var(--hot)}
+.said{position:absolute;top:calc(var(--y) + var(--down));padding-left:9px;white-space:nowrap}
+.said b,.lead b{font-weight:600}
+.lead{position:absolute;left:var(--start);top:calc(var(--y) + var(--down));white-space:nowrap}
+.said em{font-style:normal;margin-left:-.1em}
+.said::after{content:"";position:absolute;left:0;top:calc(var(--down) * -1);width:2px;height:calc(var(--down) + 19px);background:var(--ink)}
+.said::before{content:"";position:absolute;z-index:1;left:calc(1px - var(--dot) / 2);top:calc(var(--down) * -1 - var(--dot) / 2);width:var(--dot);height:var(--dot);border:3px solid var(--ink);border-radius:50%;background:var(--dusk0)}
+
+/* 사람 하나에 불빛 하나 */
+.lamp{display:block;width:var(--lamp);height:var(--lamp);border-radius:50%;background:var(--person);box-shadow:var(--halo)}
+.lamps .lamp{box-shadow:0 0 0 2.5px var(--dusk0),var(--halo)}
+.lamps{position:absolute;top:calc(var(--y) - var(--lamp) / 2);left:calc(var(--s) + 23 * var(--u));display:flex;gap:4px;transform:translateX(-100%);padding-right:7px}
+
+.late{white-space:nowrap;line-height:1}
+.late b{letter-spacing:-.02em;line-height:1;font-weight:600}
+.first .late b{font-weight:700}
+
+button{border:2px solid var(--ink);border-radius:6px;background:none;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer}
+button:focus-visible{outline:3px solid var(--person);outline-offset:2px}
+.do{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.do button{height:var(--btn)}
+.do .main{background:var(--fill);border-color:var(--fill);color:var(--fillink)}
+.do p{display:grid;place-items:center;font-weight:500;white-space:nowrap}
+
+.write{display:flex;align-items:center;gap:8px;border-bottom:1.5px solid var(--rule)}
+.write input{flex:1;min-width:0;height:100%;border:0;background:none;outline:0}
+.write input::placeholder{color:var(--ink2);opacity:1}
+.write button{border:0;padding:0 2px;height:100%}
+.write:focus-within{border-color:var(--ink)}
+
+/* ───────── 산장 ─────────
+   위층 18자리, 아래층 22자리를 같은 너비로 그린 단면. 위층이 네 자리 좁아서 지붕이 된다. */
+.hut{position:relative}
+.upper{position:relative;padding:0 9.0909%}
+.upper::before{content:"";position:absolute;inset:0 calc(var(--eave) * -1) -10px;background:var(--shell);clip-path:polygon(50% 0,calc(100% - var(--ox)) var(--oy),100% 100%,0 100%,var(--ox) var(--oy))}
+.upper::after{content:"";position:absolute;inset:12px calc(var(--in) * -1) 0;background:linear-gradient(var(--gable),var(--wall) 60%);clip-path:polygon(50% 0,calc(100% - var(--ix)) var(--iy),100% 100%,0 100%,var(--ix) var(--iy))}
+.upper > *{position:relative;z-index:1}
+.lower{position:relative;margin-top:10px;background:var(--wall);box-shadow:0 0 0 10px var(--shell)}
+.sign{position:absolute !important;left:0;right:0;text-align:center;font-family:"Hahmlet",serif;font-weight:700;line-height:1;letter-spacing:.1em;text-indent:.1em}
+.floor{display:flex;justify-content:space-between;align-items:center}
+.floor h3{font-weight:600}
+
+.beds{display:grid;grid-template-columns:repeat(var(--cols),1fr)}
+.bed{position:relative;grid-column:span var(--n,1)}
+.bed.on{background:var(--bed);color:var(--bedink)}
+.bed.on + .bed.on{box-shadow:-2px 0 0 var(--wall)}
+.bed strong{position:relative;display:block;font-family:"Hahmlet",serif;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
+.bed small{position:relative;display:block;letter-spacing:-.02em}
+.slots{position:absolute;inset:0;display:grid;grid-template-columns:repeat(var(--n,1),1fr)}
+.slots i{display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:10px 0 9px;font-size:14px;line-height:1;color:var(--bedno);font-variant-numeric:tabular-nums}
+.slots i::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--person);box-shadow:var(--halo)}
+.off .slots{border:1.5px solid var(--free);border-left:0}
+.off .slots i{color:var(--freeno)}
+.off .slots i::before{background:none;box-shadow:inset 0 0 0 1.5px var(--free)}
+.next .slots{border:2.5px solid var(--person)}
+.next .slots i{color:var(--ink);font-weight:600;padding:9px 0 8px}
+.next .slots i::before{box-shadow:inset 0 0 0 2px var(--person)}
+.note{font-weight:600;color:var(--hot);white-space:nowrap}
+.bed .note{position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%)}
+
+/* 문 앞: 왔지만 아직 자리가 없는 사람 */
+.door .name .lamp{display:inline-block;margin-left:.35em;vertical-align:.02em}
+.door button{border-color:var(--person)}
+.door div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+
+.earth{background:var(--shell);color:var(--shellink)}
+
+/* ───────── 노트북 ───────── */
+@media (min-width:1200px){
+  :root{
+    --page:1144px; --s:440px; --u:10px; --start:210px; --edge:calc(50% - 132px);
+    --glow-size:760px 640px; --glow-at:660px;
+    --up:40px; --bar:6px; --dot:18px; --lamp:12px; --btn:44px;
+    --eave:20px; --ox:72px; --oy:55px; --in:4px; --ix:62px; --iy:54px;
+  }
+  .axis{height:96px}
+  .axis h1{position:absolute;left:0;top:23px;font-size:19px}
+  .sum b{font-size:34px}
+  .mark.set{top:63px;padding-left:12px;font-size:17px}
+  .mark.now{top:22px;bottom:0;padding-left:16px;border-left:2px solid var(--ink);font-size:17px}
+  .mark.now time{display:block;font-weight:600;font-size:36px;line-height:1;letter-spacing:-.01em;margin-bottom:5px}
+
+  .team{position:relative;height:112px;--y:46px;--down:34px}
+  .team .name{position:absolute;left:0;top:calc(var(--y) - .5em);font-size:40px}
+  .team .name span{font-size:20px}
+  .team .from{position:absolute;left:0;top:calc(var(--y) + var(--down));color:var(--ink2);white-space:nowrap}
+  .late{position:absolute;top:var(--y);transform:translateY(-50%);margin-left:16px;font-size:20px}
+  .late b{font-size:36px}
+  .track::after{content:"";position:absolute;top:0;bottom:0;left:calc(var(--s) + 23 * var(--u));width:2px;background:var(--ink)}
+  .do{position:absolute;right:0;width:232px;top:calc(var(--y) - var(--btn) / 2);font-size:18px}
+  .do p{font-size:17px}
+  .write{position:absolute;right:0;left:calc(var(--s) + 23 * var(--u) + 18px);top:calc(var(--y) + var(--down) - 7px);height:35px}
+
+  /* 오래 늦은 팀은 크게, 아직 시각이 안 된 팀은 작게 */
+  .first{height:140px;--y:58px;--down:44px;--bar:10px;--dot:22px;--lamp:16px;--btn:52px}
+  .first .name{font-size:56px}
+  .first .name span{font-size:24px}
+  .first .late{font-size:26px}
+  .first .late b{font-size:56px}
+  .first .do{font-size:19px}
+  .early{height:108px}
+  .early .name{font-size:33px}
+  .early .late{font-size:18px}
+  .early .late b{font-size:27px}
+
+  .in{position:relative;display:grid;grid-template-columns:880px 1fr;column-gap:32px;margin-top:auto;padding-top:20px}
+  .in > .sum{position:absolute;left:0;top:2px;font-size:19px}
+  .upper{padding-top:72px}
+  .sign{top:34px;font-size:27px}
+  .floor{height:34px;font-size:16px}
+  .floor h3{font-size:17px}
+  .lower .floor{padding:0 10px}
+  .up{--cols:18} .down{--cols:22}
+  .bed{height:100px}
+  .bed.on{padding:25px 0 0 8px}
+  .bed strong{font-size:20px;line-height:25px}
+  .bed small{font-size:15px;line-height:20px}
+  .lower::after{content:"";position:absolute;right:-10px;bottom:0;width:10px;height:86px;background:var(--doorway);box-shadow:var(--doorhalo);clip-path:inset(-30px -30px 0 0)}
+
+  .door{position:relative;isolation:isolate;align-self:end;padding-bottom:12px;--lamp:13px}
+  .door::before{content:"";position:absolute;z-index:-1;left:-22px;right:-68px;bottom:0;height:190px;background:radial-gradient(100% 100% at 0 100%,var(--spill),transparent 80%)}
+  .door::after{content:"";position:absolute;z-index:-1;left:-22px;right:-68px;bottom:0;height:3px;background:linear-gradient(90deg,var(--ground),transparent 82%)}
+  .door .name{font-size:28px;margin-bottom:8px}
+  .door .name span{font-size:18px}
+  .door p{line-height:23px}
+  .door div{margin-top:10px}
+  .door button{height:44px;font-size:17px}
+  .earth{font-size:15px;padding:10px 0 9px}
+}
+/* 화면이 낮은 노트북 */
+@media (min-width:1200px) and (max-height:859px){
+  .axis{height:88px}
+  .axis h1{top:17px} .mark.set{top:57px} .mark.now{top:16px}
+  .team{height:100px;--y:40px;--down:31px}
+  .first{height:122px;--y:50px;--down:39px}
+  .early{height:98px}
+  .in{padding-top:8px} .in > .sum{top:0}
+  .upper{padding-top:60px} .sign{top:28px;font-size:24px}
+  .floor{height:30px}
+  .bed{height:92px} .bed.on{padding-top:22px}
+}
+
+/* ───────── 휴대폰: 같은 그림을 세로로 쌓는다 ───────── */
+@media (max-width:1199px){
+  :root{
+    --page:min(100vw - 40px,560px); --s:50%; --u:calc(var(--page) / 66); --start:0px; --edge:50%;
+    --glow-size:330px 1000px; --glow-at:700px;
+    --y:29px; --up:29px; --down:13px; --bar:6px; --dot:16px; --lamp:10px; --btn:52px;
+    --eave:14px; --ox:26px; --oy:50px; --in:4px; --ix:24px; --iy:50px;
+  }
+  .axis{height:106px}
+  .axis h1{position:absolute;left:0;top:20px;font-size:17px}
+  .sum b{font-size:30px}
+  .axis .sum b{display:block;font-size:42px;margin:8px 0 0}
+  .mark.now{left:auto;right:0;top:20px;text-align:right;font-size:16px;line-height:1}
+  .mark.now time{display:block;font-weight:600;font-size:36px;line-height:1;letter-spacing:-.01em;margin-bottom:6px}
+  .mark.set{left:calc(50% + 9px);bottom:1px}
+
+  .team{display:grid;grid-template-columns:1fr auto;align-items:baseline;padding:12px 0 4px;--btn:48px}
+  .team > *{grid-column:1/-1}
+  .team .name{grid-column:1;font-size:36px}
+  .team .name span{font-size:19px}
+  .team .late{grid-column:2;grid-row:1;font-size:18px}
+  .late b{font-size:32px}
+  .team .from{margin-top:8px;color:var(--ink2)}
+  .track{position:relative;height:63px;margin-top:8px}
+  .track::after{content:"";position:absolute;top:calc(var(--y) - 10px);left:calc(var(--s) + 23 * var(--u));width:2px;height:20px;background:var(--ink)}
+  .due{font-size:16px}
+  .due.edge{left:auto;right:calc(50% - var(--m) * var(--u));padding:0 9px 0 0}
+  .due.edge::before{left:auto;right:0}
+  .lamps{gap:2px;padding-right:4px}
+  .do{margin-top:8px;font-size:19px}
+  .do p{font-size:18px;height:var(--btn)}
+  .write{margin-top:3px;height:42px;font-size:17px}
+
+  .first{--bar:9px;--dot:18px;--lamp:13px;--btn:52px;padding:14px 0 8px}
+  .first .name{font-size:46px}
+  .first .name span{font-size:21px}
+  .first .late{font-size:20px}
+  .first .late b{font-size:44px}
+  .early .name{font-size:32px}
+  .early .late b{font-size:27px}
+
+  .in{display:flex;flex-direction:column}
+  .door{order:1;--lamp:12px;padding-top:26px}
+  .in > .sum{order:2;font-size:17px;margin:44px 0 -4px}
+  .hut{order:3}
+  .door .name{font-size:36px;margin-bottom:10px}
+  .door .name span{font-size:19px}
+  .door p{font-size:17px;line-height:25px}
+  .door div{margin-top:12px}
+  .door button{height:52px;font-size:19px}
+
+  .upper{padding-top:68px}
+  .sign{top:32px;font-size:25px}
+  .floor{height:34px}
+  .lower .floor{padding:0 8px}
+  .up{--cols:9} .down{--cols:11}
+  .bed{height:62px}
+  .bed.on{height:112px;padding:26px 0 0 7px}
+  .bed strong{font-size:18px;line-height:23px}
+  .bed small{font-size:14px;line-height:18px}
+  .slots i{font-size:14px}
+  .earth{padding:16px 0 26px}
+}
+</style>
+</head>
+<body>
+<main class="scene">
+
+  <section class="wrap" aria-labelledby="out">
+    <header class="axis">
+      <h1 class="sum" id="out">아직 안 온 세 팀 <b>13명</b></h1>
+      <p class="mark set at" style="--m:0"><time>17:18</time> 해 짐</p>
+      <p class="mark now at" style="--m:23"><time>17:41</time>해 진 지 23분</p>
+    </header>
+
+    <ol>
+      <li class="team first">
+        <h2 class="name">오하늘 <span>4명</span></h2>
+        <p class="late hot at" style="--m:23"><b>41분</b> 지남</p>
+        <p class="from">북쪽 계곡, 12:00 떠남</p>
+        <div class="track">
+          <i class="leg walk" style="--b:-18"></i>
+          <i class="leg over" style="--a:-18;--b:23"></i>
+          <p class="due at" style="--m:-18"><time>17:00</time> 올 시각</p>
+          <p class="said at" style="--m:2"><time>17:20</time> 전화, <b>안 받음</b></p>
+          <span class="lamps" aria-hidden="true"><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i></span>
+        </div>
+        <div class="do"><button class="main" type="button">다시 전화</button><button type="button">도착</button></div>
+        <form class="write"><time>17:41</time><input aria-label="오하늘 팀이 뭐라고 했는지" placeholder="뭐라고 했는지"><button type="button">적기</button></form>
+      </li>
+
+      <li class="team">
+        <h2 class="name">유담 <span>2명</span></h2>
+        <p class="late hot at" style="--m:23"><b>11분</b> 지남</p>
+        <p class="from">북쪽 계곡, 떠난 시각 모름</p>
+        <div class="track">
+          <i class="leg over" style="--a:12;--b:23"></i>
+          <p class="due at" style="--m:12"><time>17:30</time> 올 시각</p>
+          <p class="lead">같은 길로 온 팀 <b>서지안, 배도현</b></p>
+          <span class="lamps" aria-hidden="true"><i class="lamp"></i><i class="lamp"></i></span>
+        </div>
+        <div class="do"><p>연락처 없음</p><button type="button">도착</button></div>
+        <form class="write"><input aria-label="유담 팀 일 적기" placeholder="적기"></form>
+      </li>
+
+      <li class="team early">
+        <h2 class="name">제갈은호 <span>7명</span></h2>
+        <p class="late at" style="--m:32"><b>9분</b> 남음</p>
+        <p class="from">남쪽 임도, 13:10 떠남</p>
+        <div class="track">
+          <i class="leg walk" style="--b:23"></i>
+          <i class="leg ahead" style="--a:23;--b:32"></i>
+          <p class="due edge at" style="--m:32"><time>17:50</time> 올 시각</p>
+          <p class="said at" style="--m:-13"><time>17:05</time> 문자<em>「쉼터 지났어요」</em></p>
+          <span class="lamps" aria-hidden="true"><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i><i class="lamp"></i></span>
+        </div>
+        <div class="do"><button type="button">전화</button><button type="button">도착</button></div>
+        <form class="write"><input aria-label="제갈은호 팀이 뭐라고 했는지 적기" placeholder="적기"></form>
+      </li>
+    </ol>
+  </section>
+
+  <section class="wrap in" aria-labelledby="inside">
+    <h2 class="sum" id="inside">온 여섯 팀 <b>21명</b></h2>
+
+    <div class="hut">
+      <div class="upper">
+        <p class="sign">늦은볕</p>
+        <div class="floor"><h3>위층</h3><p>빈자리 9</p></div>
+        <ol class="beds up">
+          <li class="bed on" style="--n:4"><span class="slots"><i>1</i><i>2</i><i>3</i><i>4</i></span><strong>서지안</strong><small>4명 16:12</small></li>
+          <li class="bed on" style="--n:2"><span class="slots"><i>5</i><i>6</i></span><strong>노아름</strong><small>2명 16:25</small><span class="note">땅콩 알레르기</span></li>
+          <li class="bed on" style="--n:3"><span class="slots"><i>7</i><i>8</i><i>9</i></span><strong>문세라</strong><small>3명 16:31</small></li>
+          <li class="bed off next"><span class="slots"><i>10</i></span></li>
+          <li class="bed off"><span class="slots"><i>11</i></span></li>
+          <li class="bed off"><span class="slots"><i>12</i></span></li>
+          <li class="bed off"><span class="slots"><i>13</i></span></li>
+          <li class="bed off"><span class="slots"><i>14</i></span></li>
+          <li class="bed off"><span class="slots"><i>15</i></span></li>
+          <li class="bed off"><span class="slots"><i>16</i></span></li>
+          <li class="bed off"><span class="slots"><i>17</i></span></li>
+          <li class="bed off"><span class="slots"><i>18</i></span></li>
+        </ol>
+      </div>
+      <div class="lower">
+        <div class="floor"><h3>아래층</h3><p>빈자리 11</p></div>
+        <ol class="beds down">
+          <li class="bed on" style="--n:6"><span class="slots"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i></span><strong>배도현</strong><small>6명 15:48</small></li>
+          <li class="bed on" style="--n:5"><span class="slots"><i>7</i><i>8</i><i>9</i><i>10</i><i>11</i></span><strong>한여름솔</strong><small>5명 17:22</small></li>
+          <li class="bed off next"><span class="slots"><i>12</i></span></li>
+          <li class="bed off"><span class="slots"><i>13</i></span></li>
+          <li class="bed off"><span class="slots"><i>14</i></span></li>
+          <li class="bed off"><span class="slots"><i>15</i></span></li>
+          <li class="bed off"><span class="slots"><i>16</i></span></li>
+          <li class="bed off"><span class="slots"><i>17</i></span></li>
+          <li class="bed off"><span class="slots"><i>18</i></span></li>
+          <li class="bed off"><span class="slots"><i>19</i></span></li>
+          <li class="bed off"><span class="slots"><i>20</i></span></li>
+          <li class="bed off"><span class="slots"><i>21</i></span></li>
+          <li class="bed off"><span class="slots"><i>22</i></span></li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="door">
+      <h2 class="name">탁민재 <span>1명</span><i class="lamp" aria-hidden="true"></i></h2>
+      <p>17:36 옴, 자리 아직</p>
+      <p class="note">무릎이 아프다고 함</p>
+      <div><button type="button">아래층 12로</button><button type="button">위층 10으로</button></div>
+    </div>
+  </section>
+
+  <footer class="earth"><p class="wrap">오늘 예약 아홉 팀 34명</p></footer>
+</main>
+</body>
+</html>

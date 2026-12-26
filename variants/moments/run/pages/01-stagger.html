@@ -1,0 +1,20 @@
+<style>
+main { padding: var(--edge); display: grid; gap: var(--gap) }
+h1 { font: 400 var(--title-size)/1.05 var(--title-face) }
+li { padding: 14px 0; border-bottom: 1px solid var(--ink); list-style: none }
+ul { padding: 0 }
+@keyframes rise { from { opacity: 0; translate: 0 24px } }
+h1 { animation: rise var(--slow) var(--ease) backwards }
+.lead { animation: rise var(--slow) var(--ease) .2s backwards }
+li { animation: rise var(--slow) var(--ease) backwards; animation-delay: calc(400ms + var(--i) * 80ms) }
+footer { margin-top: 900px; animation: rise var(--slow) var(--ease) 1.4s backwards }
+@media (prefers-reduced-motion: reduce) { h1, .lead, li, footer { animation: none } }
+</style>
+<main>
+  <h1>여섯 시 첫 배</h1>
+  <p class="lead">어판장은 새벽 다섯 시에 불을 켭니다.</p>
+  <ul>
+    <li style="--i:0">월요일 고등어</li><li style="--i:1">화요일 갈치</li><li style="--i:2">수요일 쉼</li><li style="--i:3">목요일 오징어</li><li style="--i:4">금요일 전복</li>
+  </ul>
+  <footer>부두 끝 두 번째 문</footer>
+</main>

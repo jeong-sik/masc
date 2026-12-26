@@ -106,9 +106,9 @@ export function PaletteFiles() {
         ko: '브라우저에 저장하지 못했습니다. 새로고침하면 변경 내용이 사라집니다.',
         en: 'Could not save to this browser. Changes will be lost on reload.',
       })}</p>`}
-      <span role="status">${notice}</span>
+      <span aria-live="polite">${notice}</span>
       ${palettes.map(p => html`
-        <div className="dl-files-row" key=${p.id}>
+        <div className="dl-files-row" key=${p.id} role="group" aria-label=${p.name}>
           <span className="dl-file-name">${p.name} <small className="ap-muted">${p.id}</small></span>
           <button type="button" className="btn-ghost" onClick=${() => download(p)}>
             ${resolveCopy({ ko: '내보내기', en: 'Export' })}

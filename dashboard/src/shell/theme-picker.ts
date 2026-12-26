@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type MouseEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import { DialogOverlay } from '../components/common/dialog'
+import { PaletteFiles } from '../components/palette-files'
 import { ThemeChoices } from '../components/theme-choices'
 import { selectedChoice } from '../lib/local-palettes'
 import { resolveCopy } from '../lib/copy'
@@ -36,6 +37,7 @@ export function ThemePicker(): ReactElement {
             aria-label=${resolveCopy({ ko: '닫기', en: 'Close' })}><${ShellIcon} name="x" /></button>
         </header>
         <${ThemeChoices} selectedRef=${selected} onChoose=${close} />
+        <${PaletteFiles} />
       <//>
     `, document.body)}
   `

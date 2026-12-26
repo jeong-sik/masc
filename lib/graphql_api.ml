@@ -1597,9 +1597,8 @@ let execution =
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)
 (* ------------------------------------------------------------------------- *)
 
-(* Eagerly built at module initialization (zero disk I/O) so OCaml 5 domains
-   never race on Stdlib.Lazy.force. *)
-let schema_meta : Graphql_schema_meta.t =
+(* 7 MB, read by the server's GraphQL route and by no Keeper process. *)
+let schema_meta = Built_once.make @@ fun () : Graphql_schema_meta.t ->
   match Graphql_parser.parse Graphql_schema_meta.introspection_query with
   | Error err -> invalid_arg ("internal introspection parse failed: " ^ err)
   | Ok doc ->
@@ -1611,14 +1610,15 @@ let schema_meta : Graphql_schema_meta.t =
            invalid_arg
              ("internal introspection failed: " ^ Yojson.Basic.to_string err))
 
-let cached_sdl : string = Graphql_schema_meta.sdl schema_meta
+let cached_sdl =
+  Built_once.make (fun () -> Graphql_schema_meta.sdl (Built_once.get schema_meta))
 
-let sdl () = cached_sdl
+let sdl () = Built_once.get cached_sdl
 
 let validate_document ?(allow_mutations = true) ?operation_name
     (doc : Graphql_parser.document) =
   Result.map ignore
-    (Graphql_schema_meta.validate_document schema_meta ~allow_mutations
+    (Graphql_schema_meta.validate_document (Built_once.get schema_meta) ~allow_mutations
        ?operation_name doc)
 
 (* ------------------------------------------------------------------------- *)
@@ -1763,7 +1763,7 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
       | Error err -> Error err
       | Ok doc -> (
           match
-            Graphql_schema_meta.validate_document schema_meta ~allow_mutations
+            Graphql_schema_meta.validate_document (Built_once.get schema_meta) ~allow_mutations
               ?operation_name doc
           with
           | Error err -> Error err
@@ -1905,7 +1905,7 @@ let usage_entries () =
     ~on_problem:(fun problem ->
       Log.Server.warn "graphql_hive: usage not recorded: %s"
         (Graphql_hive_usage_entries.problem_to_string problem))
-    (Graphql_schema_meta.coordinate_schema schema_meta)
+    (Graphql_schema_meta.coordinate_schema (Built_once.get schema_meta))
 
 let usage_record entries observation =
   match
@@ -1973,7 +1973,7 @@ let handle_query_http ~config ~caller ~sources ?usage_client ?document_id ~allow
               body follows (RFC §3.4 "세는 것"). *)
            let response =
            (match
-              Graphql_schema_meta.validate_variables schema_meta op
+              Graphql_schema_meta.validate_variables (Built_once.get schema_meta) op
                 raw_vars
             with
             | Error err -> error_http_response `OK err

@@ -1,8 +1,23 @@
 ;; Eio-native server with HTTP/2 support (OCaml 5.x Effects)
 ;; Uses h2-eio for unlimited SSE streams per connection (no browser 6-conn limit)
 
+; Every Keeper runs this binary in a process of its own. A position-independent
+; executable is relocated when it starts, and that writes a private copy of the
+; whole data section, 36 MB, into each process. Linked at a fixed address, the
+; processes share those pages. macOS has only position-independent executables.
+(rule
+ (targets main_eio_link_flags.sexp)
+ (enabled_if (= %{system} linux))
+ (action (write-file %{targets} "(-ccopt -no-pie)")))
+
+(rule
+ (targets main_eio_link_flags.sexp)
+ (enabled_if (<> %{system} linux))
+ (action (write-file %{targets} "()")))
+
 (executable
  (name main_eio)
+ (link_flags (:standard (:include main_eio_link_flags.sexp)))
  (modules main_eio
    masc_cli_account_login masc_cli_auth masc_cli_browser_lane_setup masc_cli_build_commit
    masc_cli_carried_addon_setup masc_cli_checkpoint_inspect masc_cli_client_path

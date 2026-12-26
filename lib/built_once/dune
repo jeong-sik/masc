@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+(library
+ (name masc_built_once)
+ (public_name masc.built_once)
+ (wrapped false)
+ (modules built_once)
+ (libraries threads.posix))

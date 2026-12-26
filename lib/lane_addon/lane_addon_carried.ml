@@ -98,8 +98,8 @@ let describe id =
     String.concat "-" [name; revision; String.sub digest 0 folder_digest_length] in
   {name; delivery; files; digest; manifest; manifest_id; revision; folder_name}
 
-let catalog = List.map (fun id -> id, describe id) all
-let descriptor id = List.assoc id catalog
+let catalog = List.map (fun id -> id, Built_once.make (fun () -> describe id)) all
+let descriptor id = Built_once.get (List.assoc id catalog)
 let name id = (descriptor id).name
 let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
 let package_files id = (descriptor id).files

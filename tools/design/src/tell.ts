@@ -2,57 +2,63 @@
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
 import { cssName } from './css.ts'
-import { nameOf } from './frames.ts'
+import { quoted } from './difference/say.ts'
+import type { Frame, Seen } from './eyes/look.ts'
+import { sayUnread } from './eyes/unread.ts'
+import { few } from './few.ts'
+import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
 import { verdictOf } from './verdict.ts'
 
-const MOST_OF_A_KIND = 4
+const MOST_OF_A_KIND = 4, MOST_IN_A_LINE = 12, MOST_OF_AN_ADDRESS = 100
 /** A list with what is left out told, so that a short one is not read as all. */
-const some = (lines: readonly string[]) => [...lines.slice(0, MOST_OF_A_KIND), ...(lines.length > MOST_OF_A_KIND ? [`and ${lines.length - MOST_OF_A_KIND} more`] : [])]
+const some = (lines: readonly string[], most = MOST_OF_A_KIND) => [...lines.slice(0, most), ...(lines.length > most ? [`and ${lines.length - most} more`] : [])]
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
-/** What the draft refers to and is not there. */
-export const lackingIn = ({ unnamed, missing, parts, refused }: Made): string[] => [
-  ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
-  ...missing.map(name => `there is no asset named ${name}`),
-  ...parts.unknown.map(name => `there is no part named ${name}`),
-  ...parts.circular.map(name => `the part ${name} contains itself`),
-  ...some(refused.map(address => `nothing outside the sheet is loaded: ${address.slice(0, 100)}`)),
-]
+/** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
+export function lackingIn({ shown, unnamed, missing, parts, refused }: Made): string[] {
+  const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
+  const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
+  return [
+    ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
+    ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
+    ...[...files].filter(([address]) => !told.has(address)).map(([, name]) => `there is no picture named ${name}: send its file in pictures`),
+    ...parts.unknown.map(name => `there is no part named ${name}: send it in parts`),
+    ...parts.circular.map(name => `the part ${name} contains itself`),
+    ...some(refused.filter(address => !told.has(address) && !files.has(address)).map(address => `nothing outside the page is loaded: ${quoted(address, MOST_OF_AN_ADDRESS)}`)),
+  ]
+}
 
 function sayStray({ property, value, at, times, nearest }: Stray): string {
-  const hint = nearest ? `; ${partOf(`var(${cssName(nearest.name)})`, nearest.share)} ${nearest.same ? 'looks the same' : 'is the nearest'}` : ''
+  const isOne = nearest?.names.length === 1, looks = nearest?.same ? `${isOne ? 'looks' : 'look'} the same` : `${isOne ? 'is' : 'are'} the nearest`
+  const hint = nearest ? `; ${partOf(few(nearest.names.map(name => `var(${cssName(name)})`)), nearest.share)} ${looks}` : ''
   return `${property}: ${value} (${at}${times > 1 ? `, ${times}x` : ''})${hint}`
 }
 
-function unmeasuredNotes(shown: Made['shown']): string[] {
-  const byKey = new Map<string, { readonly check: string; readonly lines: number; readonly why: string; readonly frames: string[] }>()
-  for (const { seen: { frame, unmeasured } } of shown) {
-    const at = nameOf(frame)
-    for (const u of unmeasured) {
-      const key = `${u.check}|${u.lines}|${u.why}`, prev = byKey.get(key)
-      if (prev) { if (!prev.frames.includes(at)) prev.frames.push(at) }
-      else byKey.set(key, { check: u.check, lines: u.lines, why: u.why, frames: [at] })
-    }
-  }
-  return [...byKey.values()].map(({ check, lines, why, frames }) =>
-    `${frames.length < shown.length ? `${frames.join(', ')}: ` : ''}${check}: ${lines} ${lines === 1 ? 'line was' : 'lines were'} not measured (${why})`)
-}
+/** The name of a poster says how large it is, unless it has more rows than a picture can have. */
+const drawnAt = ({ frame, whole }: Seen) => (frame.fixed && whole.height === frame.height ? nameOf(frame) : `${nameOf(frame)} (${whole.width}x${whole.height}px)`)
+const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking, scripts }: Made): string[] => [
-  ...shown.flatMap(({ seen: { frame, facts, whole } }) => (!frame.fixed && facts.height > whole.height ? [`the page is ${facts.height}px long at ${nameOf(frame)}, and only its first ${whole.height}px were drawn`] : [])),
+export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacking, scripts }: Made): string[] => [
+  ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
+  ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
+  ...shown.flatMap(({ seen: { frame, room } }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
   ...(scripts ? ['scripts and event handlers in the sheet do not run in the drawing or in page.html'] : []),
-  ...group('not measured', unmeasuredNotes(shown)),
+  ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
+    .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
   ...group('fonts', [
-    ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
-    ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
+    ...fonts.filter(f => !f.named).map(f => `no style gives some words a font; this browser sets them in "${f.drew}", and another can take a different one`),
+    ...fonts.filter(f => f.named && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
+    ...fonts.filter(f => f.named && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
     ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
     ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
   ]),
-  ...(bounds.some(b => b.sort !== 'house') || stray.some(s => s.nearest) ? group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))) : []),
+  ...group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))),
+  ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
+  ...sayUnread(shown.map(s => s.seen.unread)),
 ]
 
 /** The readings that break a promise, and those that would if its author did not want them so. */
@@ -63,15 +69,22 @@ function judged(bound: Bound): { readonly kind: 'kept' | 'broken' | 'unmeasured'
   return { kind, by: verdict.kind === 'broken' ? verdict.by : [], meant: meant.kind === 'broken' ? meant.by : [] }
 }
 
+/** With what was measured nearest to its bound, so that one that only just holds is seen. */
+function withItsMeasure({ text, readings }: Bound): string {
+  const nearest = readings.find(r => r.meant === undefined)
+  return nearest ? `${text} (${nearest.say})` : text
+}
+
 export function tell(made: Made): string {
   const all = made.bounds.map(bound => ({ bound, ...judged(bound) })), own = all.filter(b => b.bound.sort !== 'house'), house = all.filter(b => b.bound.sort === 'house')
   const broken = own.filter(b => b.kind === 'broken'), kept = own.filter(b => b.kind === 'kept'), unmeasured = own.filter(b => b.kind === 'unmeasured')
   return [
-    `drawn at ${made.shown.map(({ seen }) => `${nameOf(seen.frame)} (${seen.whole.width}x${seen.whole.height}px)`).join(', ')}`,
+    `drawn at ${made.shown.map(({ seen }) => drawnAt(seen)).join(', ')}`,
     ...(broken.length ? group(`promises: ${broken.length} of ${own.length} broken`, broken.map(({ bound, by }) => `keep ${bound.text}: ${by[0]!.say}`)) : []),
-    ...(kept.length ? [`promises: ${kept.length === own.length ? `all ${kept.length}` : kept.length} kept`] : []),
+    ...(kept.length ? [`promises kept: ${some(kept.map(({ bound }) => withItsMeasure(bound)), MOST_IN_A_LINE).join(' · ')}`] : []),
     ...group('nothing in the drawing to hold these against', unmeasured.map(({ bound }) => `keep ${bound.text}`)),
-    ...group('to fix', [...house.flatMap(({ by }) => some(by.map(r => r.say))), ...lackingIn(made)]),
+    // What is not there can be why something else looks wrong.
+    ...group('to fix', [...lackingIn(made), ...house.flatMap(({ by }) => some(by.map(r => r.say)))]),
     ...group('meant by its author', all.flatMap(({ meant }) => some(meant.map(r => `${r.say} (${r.meant})`)))),
     ...notesOn(made),
   ].join('\n')

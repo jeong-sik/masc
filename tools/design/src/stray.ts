@@ -1,13 +1,15 @@
 // Values a sheet writes out although its foundation has a name for them, or
-// has none yet. The nearest name is told, so that the author can use it.
-import { type Colour, distance, fromHex, fromRgb, toRgb } from './colour.ts'
+// has none yet. The nearest name is told, so that the author can use it, and
+// none where every name stands for another colour.
+import { type Colour, distance, fromHex, fromRgb, toHex, toRgb } from './colour.ts'
 import type { Span } from './expression.ts'
 import type { Written } from './eyes/styles.ts'
 import type { Values } from './values.ts'
 
-/** The name whose value lies nearest, and whether it would look the same in its place. */
+/** What has the nearest value, and whether it would look the same in its place. */
 export interface Nearest {
-  readonly name: string
+  /** More than one where they have the same value. Only the author knows which of them is meant. */
+  readonly names: readonly [string, ...string[]]
   /** How much of its colour, from 0 to 1, where the value lets its ground through and the name does not. */
   readonly share?: number
   readonly same: boolean
@@ -29,18 +31,30 @@ function colourOf(text: string): Colour | undefined {
 
 // Distances below which two values look the same: in OKLab, in px, and in ms.
 const SAME_COLOUR = 0.02, SAME_NUMBER = 0.01
+// A paper with a tint of its own lies up to here from the white that is written out in its place. On 64 pages
+// that models drew, 346 written colours looked like no name of their page. 176 of them had one nearer than
+// this, and by eye few of the others were meant to be the name that was the nearest.
+const NEAR_COLOUR = 0.07
 
 export interface Named { readonly name: string; readonly colour: Colour }
+interface Off { readonly name: string; readonly off: number; readonly value: string }
+/** The nearest, and all others with its value. */
+function first(some: readonly Off[]): Pick<Nearest, 'names'> & { readonly off: number } | undefined {
+  const [one, ...others] = some.toSorted((a, b) => a.off - b.off)
+  return one && { names: [one.name, ...new Set(others.filter(o => o.value === one.value && o.name !== one.name).map(o => o.name))], off: one.off }
+}
 /** One that lets its ground through is another colour than one that does not, but it can be a share of it. */
 export function nearestColour(wanted: Colour, named: readonly Named[], alike: number): Nearest | undefined {
-  const rgb = toRgb(wanted), first = (some: readonly Named[]) => some.map(({ name, colour }) => ({ name, off: distance(toRgb(colour), rgb) })).sort((a, b) => a.off - b.off)[0]
-  const whole = first(named.filter(n => Math.abs(n.colour.a - wanted.a) < SAME_NUMBER)), solid = first(named.filter(n => n.colour.a > 1 - SAME_NUMBER))
+  const rgb = toRgb(wanted), among = (some: readonly Named[]) => first(some.map(({ name, colour }) => ({ name, off: distance(toRgb(colour), rgb), value: toHex(colour) })))
+  const whole = among(named.filter(n => Math.abs(n.colour.a - wanted.a) < SAME_NUMBER)), solid = among(named.filter(n => n.colour.a > 1 - SAME_NUMBER))
   // A name for the colour itself comes before a share of another.
-  if (whole && (whole.off < alike || !solid || whole.off <= solid.off)) return { name: whole.name, same: whole.off < alike }
-  return solid && { name: solid.name, share: wanted.a, same: solid.off < alike }
+  if (whole && (whole.off < alike || !solid || whole.off <= solid.off)) return { names: whole.names, same: whole.off < alike }
+  return solid && { names: solid.names, share: wanted.a, same: solid.off < alike }
 }
 
+/** None where nothing has a name. */
 export function strays(written: readonly Written[], values: Values): Stray[] {
+  if (!values.size) return []
   const named = [...values].map(([name, settled]) => ({ name, ...settled }))
   // A space can be as wide as letters are high, and is no name for them.
   const sizes = named.filter(n => n.facet === 'scale')
@@ -48,10 +62,11 @@ export function strays(written: readonly Written[], values: Values): Stray[] {
   const far = ({ narrow, wide }: Span, size: number) => Math.max(Math.abs(narrow - size), Math.abs(wide - size))
   const sized = (size: number | undefined, unit: 'px' | 'ms', among: typeof named): Nearest | undefined => {
     if (size === undefined) return undefined
-    const [first] = among.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: far(light, size) }] : [])).sort((a, b) => a.off - b.off)
-    return first && { name: first.name, same: first.off < SAME_NUMBER }
+    const one = first(among.flatMap(({ name, light }) => (light.kind === 'number' && light.unit === unit ? [{ name, off: far(light, size), value: `${light.narrow} ${light.wide}` }] : [])))
+    return one && { names: one.names, same: one.off < SAME_NUMBER }
   }
   const colours = named.flatMap(({ name, light, dark }) => [light, dark].flatMap(v => (v?.kind === 'colour' ? [{ name, colour: v.colour }] : [])))
-  const coloured = (colour: Colour | undefined) => colour && nearestColour(colour, colours, SAME_COLOUR)
+  const near = (colour: Colour) => { const rgb = toRgb(colour); return colours.filter(c => distance(toRgb(c.colour), rgb) < NEAR_COLOUR) }
+  const coloured = (colour: Colour | undefined) => colour && nearestColour(colour, near(colour), SAME_COLOUR)
   return written.map(w => ({ ...w, nearest: w.sort === 'colour' ? coloured(colourOf(w.value)) : w.sort === 'size' ? sized(w.pixels, 'px', sizes) : w.sort === 'time' ? sized(inMs(w.value), 'ms', named) : undefined }))
 }

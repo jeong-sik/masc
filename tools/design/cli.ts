@@ -86,7 +86,7 @@ async function draw(sheet: string): Promise<void> {
       await writeFile(`${name}.webp`, picture); await writeFile(`${name}.glance.webp`, glance)
     }
     await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
-    await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline(seen, foundation?.values)).join('\n\n')}\n`)
+    await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, foundation?.values)).join('\n\n')}\n`)
     say(tell(made))
     say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
   } finally { await browser.close() }

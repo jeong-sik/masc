@@ -71,8 +71,8 @@ frame, and again after every edit. There is one promise about a thing.
 | Measure | What is measured |
 |---|---|
 | `contrast(A, B)` | The contrast of A on the ground B, from 1 to 21. B must be opaque in both light and dark modes |
-| `area(A)` | The percentage of the picture painted in A. A must be opaque in both light and dark modes |
-| `hues` | Families of hue that are seen; greys do not count |
+| `area(A)` | The percentage of the picture painted in A. What a photograph shows does not count. A must be opaque in both light and dark modes |
+| `hues` | Families of hue that are seen; greys and photographs do not count |
 | `faces` `weights` | Different families, and weights, in which words are set |
 | `lead` | The line height of running text, as a multiple of its size |
 | `sizes` | Different sizes of words |

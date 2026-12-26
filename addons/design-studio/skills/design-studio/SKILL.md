@@ -78,10 +78,12 @@ nothing.
 ## 4. Draw, look, repair, stop
 
 1. Draw early. Write the foundation and the skeleton, draw them, and bring in the rest with `design_edit`,
-   pictures one at a time. The first drawing tells more than a long plan does. Ask for every width that the
-   page has to hold, the narrowest of `screen` too: what stands well at 390 can still collide at 360.
+   pictures one at a time. The first drawing tells more than a long plan does. Ask for every width that you
+   want to see. The narrowest of `screen` and the widths where your rules change are measured too, without a
+   picture: what stands well at 390 can still collide at 360.
 2. Read the report from the top. What stands under `to fix` was measured, not judged. Repair it, or mark it
-   as meant: `data-meant="overlap: the ticket is torn here"`.
+   as meant: `data-meant="overlap: the ticket is torn here"`. `not looked at here` names what nothing
+   measured, such as words that come into view when somebody scrolls. Look at those places yourself.
 3. Look at the whole picture once, small, as somebody who has just come in. Is the thing seen first the one
    that you decided on? Is anything on it that you would not miss? Does a half of it stand empty? Then look
    at each thing that you drew yourself once, large: a nail can look like an eye. A silent report does not

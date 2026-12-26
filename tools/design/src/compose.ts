@@ -103,6 +103,14 @@ export function expand(): Expanded {
   }
   build(document.body, [])
   for (const t of document.querySelectorAll('template[data-part]')) t.remove()
+  if (used.size) {
+    // A grid keeps an empty place for the words of a tag that had no box of its own, also when the tag is gone. One that is laid out from nothing does not.
+    const root = document.documentElement, { display } = root.style
+    root.style.display = 'none'
+    root.getBoundingClientRect()
+    root.style.display = display
+    if (!root.getAttribute('style')) root.removeAttribute('style')
+  }
   const unknown = new Set([...document.body.querySelectorAll('*')].map(e => e.localName).filter(n => n.includes('-') && !(document.querySelector(n)?.namespaceURI ?? '').endsWith('svg')))
   return { used: [...used], unknown: [...unknown], circular: [...circular] }
 }

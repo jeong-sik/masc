@@ -5,7 +5,7 @@ import { flowOf, handOn, type Pull } from '../kit/hand'
 import { lightingOf, type Lighting } from '../kit/lighting'
 import { measuring } from '../kit/words'
 import { openGl, type Drawing, type LookStage, type StageSize, type Thing } from '../look'
-import type { FlowScene } from '../scene'
+import { receiverKey, type FlowScene } from '../scene'
 import { boardOn } from './board'
 import { easelOn } from './easel'
 import { labelsIn } from './labels'
@@ -63,7 +63,7 @@ export function mount(stage: LookStage): Drawing {
     board.set(things.map((t) => t.item), now)
     const running = new Set(waves.map((w) => w.key))
     waves = [...waves, ...arrivals(before, next).flatMap(({ flow, end, count }) => {
-      const key = `${flow}>${end}`, last = waves.reduce((at, w) => w.key === key ? Math.max(at, w.at + WAVE_GAP_MS) : at, now)
+      const key = receiverKey(flow, end), last = waves.reduce((at, w) => w.key === key ? Math.max(at, w.at + WAVE_GAP_MS) : at, now)
       return Array.from({ length: running.has(key) ? 1 : Math.min(MOST_WAVES, count) }, (_, i): Wave => ({ key, at: last + i * WAVE_GAP_MS }))
     })]
     stale = true

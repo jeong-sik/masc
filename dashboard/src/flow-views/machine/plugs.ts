@@ -1,5 +1,6 @@
 /** Plugs and tags on the keys: what a hand can take hold of at the end of a cable. */
 
+import { branchKey } from '../scene'
 import { el, keyed, put } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
 import type { Lead, Trunk } from './cables'
@@ -16,7 +17,7 @@ export interface Plugs {
 
 export function plugsIn(layer: HTMLElement): Plugs {
   const colours = (part: HTMLElement, { trunk }: Plug) => { const hue = hueFor(trunk); for (const [name, value] of [['--main', hue.main], ['--deep', hue.deep], ['--light', hue.light]] as const) part.style.setProperty(name, value) }
-  const key = ({ trunk, lead }: Plug) => `${lead.flow}|${lead.end}|${lead.keeper}|${trunk.laying ? 'laying' : ''}`
+  const key = ({ trunk, lead }: Plug) => JSON.stringify([branchKey(lead.flow, lead.end, lead.keeper), trunk.laying])
   const caps = keyed<Plug>(layer, key, () => el('i', 'plug'), (plug, cap) => {
     const { lead } = plug, size = `${lead.r * 2}px`
     cap.className = `plug${lead.torn ? ' torn' : lead.idle || lead.quiet ? ' faint' : ''}`

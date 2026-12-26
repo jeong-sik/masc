@@ -5,7 +5,7 @@ import { flowOf, handOn, type Pull } from '../kit/hand'
 import { lightingOf } from '../kit/lighting'
 import { measuring } from '../kit/words'
 import { openGl, type Drawing, type LookStage, type StageSize, type Thing } from '../look'
-import type { FlowScene } from '../scene'
+import { receiverKey, type FlowScene } from '../scene'
 import type { Beam } from './beams'
 import { cartoonOf } from './cartoon'
 import { etchFoot, etchPane, type Etching } from './etch'
@@ -118,7 +118,7 @@ export function mount(stage: LookStage): Drawing {
     ;({ plan, held, scene, size } = made)
     beams = [...plan.light.beams, ...unfinished(plan, scene.laying, new Map(scene.flows?.map((f) => [f.id, f.tint])))]
     sparks = stage.still.value ? [] : [...sparks.filter((s) => time - s.at < SPARK_LASTS), ...came.flatMap(({ flow, end, count }) =>
-      Array.from({ length: Math.min(MOST_SPARKS, count) }, (_, i): Spark => ({ key: `${flow}>${end}`, at: time + i * SPARK_GAP })))]
+      Array.from({ length: Math.min(MOST_SPARKS, count) }, (_, i): Spark => ({ key: receiverKey(flow, end), at: time + i * SPARK_GAP })))]
     news = [...news, ...came.map(({ flow, count }) => ({ flow, count, at: unix }))]
     hand.ground(groundOf(plan, scene))
     labels.place(scene, plan)

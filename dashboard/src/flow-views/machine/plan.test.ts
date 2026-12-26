@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { MUCH_BACKLOG, type FlowScene, type SceneEnd } from '../scene'
+import { branchKey, MUCH_BACKLOG, type FlowScene, type SceneEnd } from '../scene'
 import { NOW, end, flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
-import { FIGURE_ROW, freshLines, lineOf, NO_LINES, plugRow } from './cables'
+import { FIGURE_ROW, freshLines, NO_LINES, plugRow } from './cables'
 import { reachedBy } from './display'
 import { boxOf, groundOf, planOf, type Held } from './plan'
 import type { Rect } from './type'
@@ -173,8 +173,19 @@ describe('a line that is new', () => {
     expect([...freshLines(freshLines(NO_LINES, null), two).fresh]).toEqual([])
   })
 
+  it('keeps the address when a member is reached both personally and through a group', () => {
+    const personal = flow('a|b', 0, [['c', 1]])
+    const team: SceneEnd = { kind: 'group', key: 'group:team', title: 'c', keepers: ['c'] }
+    const added = { ...personal, receivers: [...personal.receivers, ...personal.receivers.map(r => ({ ...r, end: team }))] }
+    const before = freshLines(NO_LINES, [personal])
+    const sameText = flow('a', 0, [['b|c', 1]])
+    const updated = freshLines(before, [added, sameText])
+    expect(updated.fresh).toEqual(new Set([branchKey('a|b', team.key, 'c'), branchKey('a', end('b|c').key, 'b|c')]))
+    expect(freshLines(updated, [personal]).fresh.size).toBe(0)
+  })
+
   it('is one that came later, also over a time in which the flows could not be read', () => {
     const later = freshLines(freshLines(freshLines(NO_LINES, two), null), [...two, flow('h', 2, [['one', 0]])])
-    expect([...later.fresh]).toEqual([lineOf('h', 'one')])
+    expect([...later.fresh]).toEqual([branchKey('h', end('one').key, 'one')])
   })
 })

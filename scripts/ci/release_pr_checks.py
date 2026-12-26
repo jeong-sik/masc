@@ -21,7 +21,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           nodes {
             ... on CheckRun {
               name status conclusion
-              checkSuite { workflowRun { event file { path } } }
+              checkSuite { workflowRun { runNumber event file { path } } }
             }
           }
         }
@@ -33,6 +33,7 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 
 class WorkflowRun(TypedDict):
+    runNumber: int
     event: str
     file: dict[str, str]
 
@@ -85,21 +86,30 @@ def check_problem(pr: PullRequest, head: str, required: frozenset[str],
     contexts = rollup['contexts']
     if contexts['pageInfo']['hasNextPage'] is not False:
         return f'Incomplete PR checks at {head}'
+    # A restack can leave several suites on one SHA (#53686). Read one
+    # current workflow run as a unit, never a passing job from an older run.
+    runs: dict[int, list[CheckRun]] = {}
+    for row in contexts['nodes']:
+        suite = row.get('checkSuite')
+        run = suite['workflowRun'] if suite else None
+        if (run and run['event'] == 'pull_request'
+                and run['file']['path'] == '.github/workflows/pr-type-check.yml'):
+            runs.setdefault(run['runNumber'], []).append(row)
+    if not runs:
+        return f'No PR type-check workflow at {head}'
+    latest = runs[max(runs)]
     skipped: set[str] = set()
     for name in sorted(required):
-        matches = [row for row in contexts['nodes'] if row.get('name') == name]
-        if len(matches) != 1:
-            return f'Missing or ambiguous {name} check at {head}'
-        check = matches[0]
-        run = check['checkSuite']['workflowRun']
-        if (not run or run['event'] != 'pull_request'
-                or run['file']['path'] != '.github/workflows/pr-type-check.yml'
-                or check['status'] != 'COMPLETED'):
-            return f'No completed PR job for {name} at {head}'
-        if check['conclusion'] == 'SKIPPED' and name in ('type-check', 'rocq-proofs'):
-            skipped.add(name)
-        elif check['conclusion'] != 'SUCCESS':
-            return f'Required {name} check did not pass at {head}'
+        matches = [row for row in latest if row['name'] == name]
+        if not matches:
+            return f'Missing {name} in PR workflow run {max(runs)} at {head}'
+        for check in matches:
+            if check['status'] != 'COMPLETED':
+                return f'No completed PR job for {name} at {head}'
+            if check['conclusion'] == 'SKIPPED' and name in ('type-check', 'rocq-proofs'):
+                skipped.add(name)
+            elif check['conclusion'] != 'SUCCESS':
+                return f'Required {name} check did not pass at {head}'
     if not skipped:
         return None
     # A lower stack layer can report skipped jobs even when it changes inputs.

@@ -107,9 +107,9 @@ def review_row(
 
 
 def check_run(name: str, conclusion: str = "SUCCESS", *, status: str = "COMPLETED",
-              event: str = "pull_request", path: str = PR_WORKFLOW) -> dict[str, object]:
+              event: str = "pull_request", path: str = PR_WORKFLOW, number: int = 1) -> dict[str, object]:
     return {"name": name, "status": status, "conclusion": conclusion,
-            "checkSuite": {"workflowRun": {"event": event, "file": {"path": path}}}}
+            "checkSuite": {"workflowRun": {"runNumber": number, "event": event, "file": {"path": path}}}}
 
 
 class Publication(unittest.TestCase):
@@ -250,7 +250,7 @@ class Publication(unittest.TestCase):
             ("checks_head", OTHER), ("truncated", True),
             ("check_overrides", {"headRefOid": OTHER}), ("check_overrides", {"baseRefName": "other"}),
             ("check_overrides", {"state": "CLOSED"}), ("check_overrides", {"statusCheckRollup": None}),
-            ("checks", self.checks[1:]), ("checks", [*self.checks, check_run("changes")]),
+            ("checks", self.checks[1:]),
         ):
             with self.subTest(key=key, value=value), patch.object(self, key, value), self.assertRaises(ValueError):
                 self.check()
@@ -261,6 +261,24 @@ class Publication(unittest.TestCase):
         ):
             with (self.subTest(job=job), patch.object(self, "checks", [job, *self.checks[1:]]),
                   self.assertRaises(ValueError)):
+                self.check()
+
+    def test_a_restack_uses_one_complete_latest_run(self) -> None:
+        older = self.checks
+        newer = [check_run(name, number=2) for name in REQUIRED]
+        self.checks = [*older, *newer, check_run("changes", number=2)]
+        self.check()
+        self.checks = [*newer, check_run("changes", "FAILURE"), *older[1:],
+                       check_run("changes", "CANCELLED", event="workflow_dispatch", number=3)]
+        self.check()
+        for latest in (
+            newer[1:], [check_run("stop-older-heads", number=2)],
+            [*newer, check_run("changes", "FAILURE", number=2)],
+            [check_run("changes", "CANCELLED", number=2), *newer[1:]],
+            [check_run("changes", status="QUEUED", number=2), *newer[1:]],
+        ):
+            self.checks = [*latest, *older]
+            with self.subTest(latest=latest), self.assertRaises(ValueError):
                 self.check()
 
     def test_skipped_jobs_need_their_own_path_evidence(self) -> None:

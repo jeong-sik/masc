@@ -753,7 +753,13 @@ module For_testing = struct
     park_unreadable_meta_before_rematerialization ~now config name
 end
 
-let load_or_materialize_boot_meta (ctx : _ context) name
+(* The periodic sweep and a just-saved declaration can arrive together.
+   The mutex is in memory, outside the manifest and intake locks. The second
+   reader must see the first one's metadata before deciding to materialize. *)
+let with_boot_lock config name =
+  File_lock_eio.with_mutex (keeper_meta_path config name ^ ".autoboot")
+
+let load_boot_meta_locked ?saved_sha256 (ctx : _ context) name
     : (boot_meta_resolution, string) result =
   let result =
     match ensure_keeper_meta_and_defaults ctx.config name with
@@ -768,7 +774,8 @@ let load_or_materialize_boot_meta (ctx : _ context) name
             Log.Keeper.info
               "bootstrapping declarative keeper %s from %s"
               name toml_path;
-            park_unreadable_meta_before_rematerialization ctx.config name;
+            if Option.is_none saved_sha256 then
+              park_unreadable_meta_before_rematerialization ctx.config name;
             match declarative_materialization_defaults ctx.config name with
             | Error err -> Error err
             | Ok defaults -> (
@@ -776,8 +783,11 @@ let load_or_materialize_boot_meta (ctx : _ context) name
               | Some refusal -> Error refusal
               | None ->
               let result =
-                Keeper_turn.handle_keeper_up ctx
-                  (declarative_materialization_args name defaults)
+                match saved_sha256 with
+                | Some sha256 -> Keeper_turn_up.start_declaration ctx ~name ~sha256
+                | None ->
+                  Keeper_turn.handle_keeper_up ctx
+                    (declarative_materialization_args name defaults)
               in
             if not (tool_result_success result) then
               Error
@@ -819,6 +829,48 @@ let load_or_materialize_boot_meta (ctx : _ context) name
          } as original_error) -> Error original_error
   in
   remember_boot_meta_result ctx.config name result
+
+let load_or_materialize_boot_meta (ctx : _ context) name =
+  with_boot_lock ctx.config name (fun () -> load_boot_meta_locked ctx name)
+
+let saved_declaration_allows_start ~base_path ~name ~sha256 =
+  match load_declarative_materialization_defaults_or_merged ~base_path ~name ~toml_edits:[] with
+  | Error error ->
+    Log.Keeper.warn ~keeper_name:name "cannot read the new Keeper's declaration: %s"
+      (keeper_toml_load_error_to_string error);
+    false
+  | Ok { manifest_snapshot = Declarative_manifest_missing; _ } -> false
+  | Ok { manifest_snapshot = Declarative_manifest_present saved; profile_defaults } ->
+    String.equal saved.sha256 sha256
+    && Option.is_none (autoboot_exclusion_reason_of_reads ~meta:None ~profile:(Ok profile_defaults))
+
+(* This is the supervisor's first visit to a new operator declaration. A
+   prior installation, a manual Keeper or a shutdown belongs to the usual
+   lifecycle paths. Never repair, unpause or replace anything on this visit. *)
+let start_new_operator (ctx : _ context) ~name ~sha256 =
+  let config = ctx.config in
+  let base_path = config.base_path in
+  match Runtime_account_access.engine_keeper_admission name with
+  | Runtime_account_access.Unregistered_keeper | Owner_disabled _
+  | Authz_uncertain | Active_person_keeper _ -> ()
+  | Registered_operator_keeper ->
+    match Keeper_owner_registry.get ~base_path ~keeper_name:name with
+    | Ok _ | Error (Inventory_not_installed _ | Inventory_stopping
+                    | Owner_unavailable _ | Owner_initialization_failed _) -> ()
+    | Error (Owner_not_found _) ->
+      match read_meta_presence config name with
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name:name "cannot check the new Keeper's metadata: %s" detail
+      | Ok (Meta_present _ | Meta_not_current _) -> ()
+      | Ok Meta_absent ->
+        if not (Keeper_registry.is_registered ~base_path name)
+           && Option.is_none (Keeper_shutdown_intake_fence.shutdown_operation_id ~base_path ~keeper_name:name)
+           && saved_declaration_allows_start ~base_path ~name ~sha256
+        then
+          match load_boot_meta_locked ~saved_sha256:sha256 ctx name with
+          | Ok _ -> ()
+          | Error detail ->
+            Log.Keeper.warn ~keeper_name:name "could not start the saved declaration: %s" detail
 
 (* The running keepers a sweep keeps in step with their TOML. One that is no
    longer admitted is stopped here instead.
@@ -890,7 +942,7 @@ let sync_running_declarations (config : Workspace.config) names =
     restarting them with exponential backoff. *)
 type supervisor_sweep_slot =
   | Starting of Pulse.t
-  | Running of Pulse.t
+  | Running of { pulse : Pulse.t; start : name:string -> sha256:string -> unit }
 
 let supervisor_sweeps : (string, supervisor_sweep_slot) Hashtbl.t =
   Hashtbl.create 4
@@ -903,16 +955,35 @@ let supervisor_sweep_running base_path =
   with_sweeps_ro (fun () ->
     match Hashtbl.find_opt supervisor_sweeps base_path with
     | Some (Starting _) -> true
-    | Some (Running pulse) -> Pulse.is_alive pulse
+    | Some (Running { pulse; _ }) -> Pulse.is_alive pulse
     | None -> false)
 
 let stop_supervisor_sweep base_path =
   with_sweeps_rw (fun () ->
     match Hashtbl.find_opt supervisor_sweeps base_path with
-    | Some (Starting pulse | Running pulse) ->
+    | Some (Starting pulse | Running { pulse; _ }) ->
       Pulse.shutdown pulse;
       Hashtbl.remove supervisor_sweeps base_path
     | None -> ())
+
+let start_created_keeper ~base_path ~name ~sha256 =
+  let start =
+    with_sweeps_ro (fun () ->
+      match Hashtbl.find_opt supervisor_sweeps base_path with
+      | Some (Running { pulse; start }) when Pulse.is_alive pulse -> Some start
+      | None | Some (Starting _ | Running _) -> None)
+  in
+  (* The definition is already durable. Keep a failed start on the same
+     boot report as the sweep so the client still gets its write receipt. *)
+  match start with
+  | None -> ()
+  | Some run ->
+    (try run ~name ~sha256 with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn ->
+       let error = Printexc.to_string exn in
+       record_boot_meta_failure ~base_path ~name ~cause:Materialization_failed ~config_error:None ~error;
+       Log.Keeper.error ~keeper_name:name "start after saving the declaration raised: %s" error)
 
 let start_supervisor_sweep ctx =
   let base_path = ctx.config.base_path in
@@ -993,7 +1064,7 @@ let start_supervisor_sweep ctx =
       with_sweeps_rw (fun () ->
         match Hashtbl.find_opt supervisor_sweeps base_path with
         | Some (Starting _) -> false
-        | Some (Running existing) when Pulse.is_alive existing -> false
+        | Some (Running { pulse; _ }) when Pulse.is_alive pulse -> false
         | Some (Running _) | None ->
           Hashtbl.replace supervisor_sweeps base_path (Starting p);
           true)
@@ -1019,7 +1090,11 @@ let start_supervisor_sweep ctx =
         with_sweeps_rw (fun () ->
           match Hashtbl.find_opt supervisor_sweeps base_path with
           | Some (Starting cur) when cur == p ->
-            Hashtbl.replace supervisor_sweeps base_path (Running p);
+            let start ~name ~sha256 =
+              with_boot_lock ctx.config name (fun () ->
+                if Pulse.is_alive p then start_new_operator ctx ~name ~sha256)
+            in
+            Hashtbl.replace supervisor_sweeps base_path (Running { pulse = p; start });
             true
           | Some (Starting _) | Some (Running _) | None -> false)
       in

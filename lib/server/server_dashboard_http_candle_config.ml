@@ -1009,7 +1009,7 @@ let snapshots_dir_for_base_path ~base_path =
   Filename.concat res.config_root.path "snapshots"
 ;;
 
-let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_str () =
+let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_str () =
   let base_path = config.Workspace.base_path in
   match Yojson.Safe.from_string body_str with
   | exception Yojson.Json_error msg ->
@@ -1374,7 +1374,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                               ; "diff_hunks", `List diff_hunks
                               ; ( "validation_warnings"
                                 , `List (List.map (fun w -> `String w) warnings) )
-                              ]))
+                              ]), None)
                      else (
                        match register_created_owner () with
                        | Error _ as refused -> refused
@@ -1565,7 +1565,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                       ; "diff_hunks", `List diff_hunks
                                       ; ( "validation_warnings"
                                         , `List (List.map (fun w -> `String w) warnings) )
-                                      ]))))))))
+                                      ]),
+                                  (match target with
+                                   | Target_keeper_create -> Some (create_name, after_sha256)
+                                   | Target_keeper _ | Target_runtime | Target_group _ -> None))))))))
        in
        if dry_run
        then run_patch ()
@@ -1692,6 +1695,23 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
   | _ -> error_result Env.Invalid_param "request body must be a JSON object"
 ;;
 
+(* Starting a Keeper reads and locks its declaration again. Leave the worker
+   and all three configuration locks before entering the supervisor. *)
+let config_patch_json ?now ~config ~actor ~caller ~body_str () =
+  let result =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      apply_config_patch ?now ~config ~actor ~caller ~body_str ())
+  in
+  Result.map
+    (fun (json, created) ->
+       Option.iter
+         (fun (name, sha256) ->
+            Keeper_runtime.start_created_keeper ~base_path:config.Workspace.base_path ~name ~sha256)
+         created;
+       json)
+    result
+;;
+
 let respond_result ~req reqd = function
   | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
   | Error (status, json) ->
@@ -1725,9 +1745,6 @@ let add_routes router =
             let config = Mcp_server.workspace_config state in
             (* Read on the request fiber: the pool domain below has no binding. *)
             let caller = Server_auth_context.current () in
-            let result =
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                config_patch_json ~config ~actor ~caller ~body_str ())
-            in
+            let result = config_patch_json ~config ~actor ~caller ~body_str () in
             respond_result ~req reqd result))
 ;;

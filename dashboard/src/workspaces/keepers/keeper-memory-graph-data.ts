@@ -116,7 +116,8 @@ export type KeeperMemoryJournalEntrySummary =
       readonly source_kind: string
       readonly added: number
       readonly removed: number
-      readonly retained: number
+      /** Null when the Keeper's memory file does not read or does not match the journal. */
+      readonly retained: number | null
       readonly invalidated: number
     }
   | { readonly ok: false; readonly structural_id: string; readonly error: string }

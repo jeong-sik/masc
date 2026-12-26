@@ -182,7 +182,7 @@ type memory_journal_entry = {
   source_kind : string option;
   added : int;
   removed : int;
-  retained : int;
+  retained : int option;
   invalidated : int;
   error : string option;
 }
@@ -233,14 +233,16 @@ let decode_memory_journal_entry json =
     | `Float f -> int_of_float f
     | _ -> 0
   in
-  let added, removed, retained, invalidated =
+  let* added, removed, retained, invalidated =
     match optional_object_field json "change" with
     | Ok (Some c) ->
-        ( count_list_or_int c "added",
-          count_list_or_int c "removed",
-          Wire_common.int_or_0_kc c "retained",
-          count_list_or_int c "invalidated" )
-    | Ok None | Error _ -> (0, 0, 0, 0)
+        let* retained = optional_int_field c "retained" in
+        Ok
+          ( count_list_or_int c "added",
+            count_list_or_int c "removed",
+            retained,
+            count_list_or_int c "invalidated" )
+    | Ok None | Error _ -> Ok (0, 0, None, 0)
   in
   let* error = optional_nonblank_string json "error" in
   Ok

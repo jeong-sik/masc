@@ -356,9 +356,10 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
               in
               let st = if e.ok then "OK" else "ERR" in
               let out = Option.value ~default:"-" e.outcome in
+              let retained = Option.fold ~none:"?" ~some:string_of_int e.retained in
               push
-                (Printf.sprintf "  [%s] %s %s (+%d/-%d ret=%d inv=%d) %s" st
-                   rev_s out e.added e.removed e.retained e.invalidated
+                (Printf.sprintf "  [%s] %s %s (+%d/-%d ret=%s inv=%d) %s" st
+                   rev_s out e.added e.removed retained e.invalidated
                    e.structural_id);
               Option.iter (fun err -> push ("    err: " ^ err)) e.error)
             j.entries;

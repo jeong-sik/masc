@@ -150,12 +150,13 @@ let recent_inline ~keepers_dir ~keeper_id ~limit =
              | Error err -> running, (offset, Error err) :: acc
              | Ok c ->
                let retained, next = step running c in
-               next, (offset, Ok (c, retained)) :: acc)
+               next, (offset, Ok (c, Some retained)) :: acc)
           (initial, []) rows
         |> snd
       in
       match closing with
-      | Error _ as error -> error
+      | Error _ ->
+        Ok (List.rev_map (fun (at, row) -> at, Result.map (fun c -> c, None) row) newest)
       | Ok None -> Ok (List.rev (walk advance !before (List.rev newest)))
       | Ok (Some count) ->
         let undo running (c : Librarian_log.commit) =

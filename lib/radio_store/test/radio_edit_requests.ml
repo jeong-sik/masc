@@ -27,6 +27,35 @@ let speech text profile =
   let* table = Option.to_result ~none:"no speech" (Table.find document "speech") in
   Config.speech station.local_voices "speech" table
 
+(* Place a second editor or a sync failure at an actual durability boundary.
+   No scheduling, timeout or polling determines which edit wins. *)
+type event = Another of string | File_sync | Directory_sync | Observe
+
+let observed path ~was text event =
+  let* event = match event with
+    | `List [ `String "another"; `String text ] -> Ok (Another text)
+    | `String "file" -> Ok File_sync
+    | `String "directory" -> Ok Directory_sync
+    | `Null -> Ok Observe
+    | _ -> Error "unknown sync event" in
+  let intervention = ref (Ok ()) in
+  let fsync descriptor =
+    let kind = (Unix.fstat descriptor).st_kind in
+    match event, kind with
+    | File_sync, Unix.S_REG | Directory_sync, Unix.S_DIR ->
+      raise (Unix.Unix_error (Unix.EIO, "fsync", path))
+    | Another other, Unix.S_REG ->
+      Unix.fsync descriptor;
+      intervention := Edit.save None path ~was other
+    | (File_sync | Directory_sync | Observe | Another _), _ -> Unix.fsync descriptor in
+  let transfer, answer = Addon_records.Writes.observe ~fsync (fun writes -> Edit.save (Some writes) path ~was text) in
+  let* () = !intervention in
+  let changed = match transfer with
+    | Lane_action_laws.Not_attempted -> "nothing"
+    | Started -> "started"
+    | Completed -> "done" in
+  Ok (`Assoc [ "changed", `String changed; "saved", `Bool (Result.is_ok answer) ])
+
 let act db = function
   | `List [ `String "settings"; `String text ] ->
     Result.map (fun settings -> `Assoc (List.map (fun (key, value) -> key, shown value) settings)) (Edit.settings text)
@@ -39,4 +68,6 @@ let act db = function
     Result.map words (Edit.speaker text name speech)
   | `List [ `String "save settings"; `String path; `String was; `String text ] ->
     Result.map (fun () -> `Null) (Edit.save None path ~was text)
+  | `List [ `String "observe save"; `String path; `String was; `String text; event ] ->
+    observed path ~was text event
   | request -> Radio_outside_requests.act db request

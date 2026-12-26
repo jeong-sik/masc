@@ -101,10 +101,10 @@ val record_consumed_resolution_replay :
     the presentation acknowledgement required before the wake event may be
     drained.
 
-    Each row's [call_summary] is copied from the approval's request row
-    ({!Keeper_chat_store.approval_request_call_summary}): the producer stated
-    that line once, on the Gate request ({!Keeper_gate.request}), and this
-    queue never derives one from the stored input. *)
+    Each row's [call_summary] and [held_tool] are copied from the approval's
+    request row ({!Keeper_chat_store.approval_request_lifecycle}): the producer
+    stated the line once, on the Gate request ({!Keeper_gate.request}), and
+    this queue never derives one from the stored input. *)
 val ensure_resolution_chat_projection :
   base_path:string ->
   keeper_name:string ->

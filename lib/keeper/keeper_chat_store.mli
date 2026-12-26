@@ -89,6 +89,11 @@ type stream_lifecycle_event = Keeper_chat_types.stream_lifecycle_event =
 type approval_lifecycle = Keeper_chat_types.approval_lifecycle =
   { approval_id : string
   ; tool_name : string option
+  ; held_tool : string option
+        (** When [tool_name] is a review that holds another tool's call, that
+            tool ({!Keeper_gate.held_tool}). Every later phase row copies it
+            from the request row, like [call_summary], and like it the field
+            takes no part in whether two rows agree. *)
   ; phase : Keeper_approval_lifecycle.approval_lifecycle_phase
   ; artifact_ref : Tool_output.artifact_ref option
   ; call_summary : string option
@@ -96,7 +101,7 @@ type approval_lifecycle = Keeper_chat_types.approval_lifecycle =
             typed input ({!Keeper_gate.request.call_summary}), whole: fitting
             it to a pane is the renderer's decision. About the approval, not
             the phase, so the request row carries the statement and every
-            later phase row copies it ({!approval_request_call_summary}); a
+            later phase row copies it ({!approval_request_lifecycle}); a
             row then reads on its own when the pane loads a history window
             that does not include the request. [None] when the tool stated
             nothing or no request row exists to copy from. *)
@@ -360,17 +365,16 @@ val approval_continuation_settled :
     The append-once index answers. [false] when the index was not read, which
     is logged. *)
 
-val approval_request_call_summary :
+val approval_request_lifecycle :
   base_dir:string ->
   keeper_name:string ->
   approval_id:string ->
-  string option
-(** The [call_summary] the approval's request row carries, as stored
-    (redacted). The request row is the one row written with the producer's
-    statement in hand; every later phase row of the same approval copies
-    this so each reads the same line on its own. [None] when no request row
-    exists for the approval, the producer stated nothing, or the row was not
-    read, which is logged. *)
+  approval_lifecycle option
+(** The approval's request row, as stored (redacted). It is the one row
+    written with the request in hand; every later phase row of the same
+    approval copies [call_summary] and [held_tool] from it, so each reads on
+    its own. [None] when no request row exists for the approval or the row was
+    not read, which is logged. *)
 
 (** {1 I/O} *)
 

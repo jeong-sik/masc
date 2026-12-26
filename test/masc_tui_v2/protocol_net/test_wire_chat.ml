@@ -810,12 +810,14 @@ let test_agui_chat_stream_and_history_provenance () =
     [ ( "approval_lifecycle"
       , `Assoc
           [ "approval_id", `String "appr-1"; "phase", `String phase
-          ; "tool_name", `String "masc_exec"; "decided_by", `String "auto_judge" ] ) ]
+          ; "tool_name", `String "masc_exec"; "held_tool", `String "WebSearch"
+          ; "decided_by", `String "auto_judge" ] ) ]
   in
   Alcotest.(check bool) "a step of an approval is not a broadcast" true
     (expect_ok "approval step" (system_row (step "resolved_approved"))
      = [ Wire_chat_history.Role_approval
            { tool_name = Some "masc_exec"
+           ; held_tool = Some "WebSearch"
            ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
            ; decided_by = Some Keeper_approval_lifecycle.Auto_judge
            ; call_summary = None } ]);

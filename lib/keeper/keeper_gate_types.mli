@@ -61,6 +61,15 @@ val scoped_review : string -> scoped_review option
     ordinary Gate decides. *)
 
 val is_scoped_review : string -> bool
+
+val held_tool_key : string
+(** The field of a review's input that names the tool of the call it holds. *)
+
+val held_tool : operation:string -> input:Yojson.Safe.t -> string option
+(** The tool of the call a review holds. The review is stored under an operation
+    of its own ({!scoped_review_operation}), which does not say what was asked.
+    [None] for every operation the ordinary Gate decides: there the operation
+    is the call. *)
 val connector_reaction_gate_operation : string
 val connector_thread_gate_operation : string
 val connector_slack_session_gate_operation : string

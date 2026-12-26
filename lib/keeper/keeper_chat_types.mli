@@ -60,6 +60,11 @@ type stream_lifecycle_event =
 type approval_lifecycle =
   { approval_id : string
   ; tool_name : string option
+  ; held_tool : string option
+        (** When [tool_name] is a review that holds another tool's call, that
+            tool ({!Keeper_gate.held_tool}). Every later phase row copies it
+            from the request row, like [call_summary], and like it the field
+            takes no part in whether two rows agree. *)
   ; phase : Keeper_approval_lifecycle.approval_lifecycle_phase
   ; artifact_ref : Tool_output.artifact_ref option
   ; call_summary : string option
@@ -67,7 +72,7 @@ type approval_lifecycle =
             typed input ({!Keeper_gate.request.call_summary}), whole: fitting
             it to a pane is the renderer's decision. About the approval, not
             the phase, so the request row carries the statement and every
-            later phase row copies it ([approval_request_call_summary]); a
+            later phase row copies it ([approval_request_lifecycle]); a
             row then reads on its own when the pane loads a history window
             that does not include the request. [None] when the tool stated
             nothing or no request row exists to copy from. *)

@@ -445,7 +445,7 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
   let arguments = Keeper_approval_request_fingerprint.canonical_request_json review.input in
   let question review =
     `Assoc
-      [ "tool", `String review.tool_name
+      [ Gate.held_tool_key, `String review.tool_name
       ; "arguments", `String (Keeper_tool_approval_policy.printed_input ~redact_text arguments)
       ; "fingerprint", `String (fingerprint review.input)
       ; "effect", `String (Word.effect_name review.target.kind)
@@ -465,7 +465,7 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     ; input = question review
     ; operation = Gate.scoped_review_operation (review_for review.answerer)
     ; effect_kind = review.target.kind
-    ; call_summary = Some (redact_text (review.tool_name ^ " · " ^ because review))
+    ; call_summary = Some (redact_text (because review))
     ; causal_context
     ; task_id = Option.map Keeper_id.Task_id.to_string turn.meta.current_task_id
     ; continuation_channel = turn.continuation

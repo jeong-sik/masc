@@ -45,6 +45,9 @@ type chat_peer =
 (** One step an approval has passed. *)
 type approval_step = {
   tool_name : string option;
+  held_tool : string option;
+      (** When [tool_name] is a review that holds another tool's call, that
+          tool. *)
   phase : Keeper_approval_lifecycle.approval_lifecycle_phase;
   decided_by : Keeper_approval_lifecycle.decision_source option;
       (** On a decision, who made it. [None] when the server did not know. *)

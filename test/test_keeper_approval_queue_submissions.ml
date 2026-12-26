@@ -382,6 +382,55 @@ let test_call_summary_is_stated_once_and_copied () =
          (rows_of unstated))
 ;;
 
+(* A review is queued under an operation of its own. Its rows name the tool of
+   the call it holds; a [tool] field in any other call's input is that call's
+   own argument and names nothing. Each review here holds its own tool: the
+   queue takes two reviews of one input for one question. *)
+let test_rows_of_a_review_name_the_held_tool () =
+  let base_path = temp_dir () in
+  let keeper_name = "queue-held-tool" in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_path)
+    (fun () ->
+       ignore (install_exn ~base_path);
+       ensure_keeper_exists ~base_path ~keeper_name;
+       let rows_of ~tool tool_name =
+         let approval_id =
+           match
+             AQ.submit_pending ~origin:Keeper_approval_origin.unavailable
+               ~keeper_name ~tool_name
+               ~input:(`Assoc [ "tool", `String tool ])
+               ~call_summary:None ~base_path ()
+           with
+           | Ok submission -> submission.Masc.Keeper_approval_queue_result.approval_id
+           | Error error ->
+             Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         in
+         (match
+            AQ.ensure_resolution_chat_projection ~base_path ~keeper_name ~approval_id
+              ~tool_name:(Some tool_name) ~decision:(Rule_types.Decision.Reject "test")
+          with
+          | Ok () -> ()
+          | Error detail -> Alcotest.fail detail);
+         Chat_store.load_all ~base_dir:base_path ~keeper_name
+         |> List.filter_map (fun (message : Chat_store.chat_message) ->
+           Option.bind message.approval_lifecycle (fun lifecycle ->
+             if String.equal lifecycle.Chat_store.approval_id approval_id
+             then Some lifecycle.Chat_store.held_tool
+             else None))
+       in
+       List.iter
+         (fun (review, tool) ->
+            Alcotest.(check (list (option string)))
+              "the request and the decision name the held tool"
+              [ Some tool; Some tool ]
+              (rows_of ~tool (Gate.scoped_review_operation review)))
+         Gate.[ Person_only, "WebSearch"; Judge_first, "WebFetch" ];
+       Alcotest.(check (list (option string)))
+         "an ordinary call holds no other tool" [ None; None ]
+         (rows_of ~tool:"WebSearch" "tool_execute"))
+;;
+
 let test_multiple_resolution_projections_keep_fifo_order () =
   let base_path = temp_dir () in
   let keeper_name = "queue-projection-fifo" in
@@ -1549,6 +1598,8 @@ let suites =
             "stated once on submission and copied onto every later row"
             `Quick
             test_call_summary_is_stated_once_and_copied
+        ; Alcotest.test_case "rows of a review name the held tool" `Quick
+            test_rows_of_a_review_name_the_held_tool
       ] )
   ; ( "submissions and order"
     , [ Alcotest.test_case

@@ -41,6 +41,7 @@ let parse_approval_lifecycle ~path = function
     let approval_id = ref None in
     let phase = ref None in
     let tool_name = ref None in
+    let held_tool = ref None in
     let artifact_ref_json = ref None in
     let call_summary = ref None in
     let decided_by = ref None in
@@ -50,6 +51,7 @@ let parse_approval_lifecycle ~path = function
          | "approval_id" -> if Option.is_none !approval_id then approval_id := Some value
          | "phase" -> if Option.is_none !phase then phase := Some value
          | "tool_name" -> if Option.is_none !tool_name then tool_name := Some value
+         | "held_tool" -> if Option.is_none !held_tool then held_tool := Some value
          | "artifact_ref" ->
            if Option.is_none !artifact_ref_json then artifact_ref_json := Some value
          | "call_summary" -> if Option.is_none !call_summary then call_summary := Some value
@@ -102,6 +104,7 @@ let parse_approval_lifecycle ~path = function
                Some
                  { approval_id
                  ; tool_name
+                 ; held_tool = nonblank_string_of_json !held_tool
                  ; phase
                  ; artifact_ref
                  ; call_summary = nonblank_string_of_json !call_summary

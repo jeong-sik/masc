@@ -173,6 +173,7 @@ let approval_lifecycle_to_json lifecycle =
      ; "phase", `String (approval_lifecycle_phase_to_label lifecycle.phase)
      ]
      @ Json_util.string_field_if_present "tool_name" lifecycle.tool_name
+     @ Json_util.string_field_if_present "held_tool" lifecycle.held_tool
      @ Json_util.string_field_if_present "call_summary" lifecycle.call_summary
      @ Json_util.string_field_if_present "decided_by"
          (Option.map decision_source_to_string lifecycle.decided_by)

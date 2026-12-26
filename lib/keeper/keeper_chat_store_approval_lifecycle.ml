@@ -16,7 +16,7 @@ open Keeper_chat_store_transcript_load
    fact: the producing tool states it once from its typed input, on the Gate
    request ([Keeper_gate.request.call_summary]); the request row is written
    with that statement, the store redacts it before writing, and every later
-   phase row copies the stored line back ([approval_request_call_summary]).
+   phase row copies the stored line back ([approval_request_lifecycle]).
    The same approval_id therefore never carries two different facts under it,
    and two rows for the same slot differ in it for exactly two reasons that
    are not conflicts: a request row that was never written or carried no
@@ -27,6 +27,9 @@ open Keeper_chat_store_transcript_load
    without a summary is not backfilled by a later writer that has one, the
    same way [tool_name] is not. Pinned by
    test/test_keeper_chat_store_approval_summary.ml.
+
+   [held_tool] is copied from the request row the same way and is not compared
+   for the same reason.
 
    [decided_by] is not compared either: a writer that no longer finds the
    decision in the approval store writes the row without it. *)
@@ -320,16 +323,16 @@ let approval_continuation_settled ~base_dir ~keeper_name ~approval_id =
     false
 ;;
 
-(* The request row is written by the queue with the producer's statement in
-   hand ([Keeper_gate.request.call_summary]); no later writer has the
-   producer, so every later phase row copies the line from here. Read from the
-   stored row, so the copy carries the redaction the store applied. *)
-let approval_request_call_summary ~base_dir ~keeper_name ~approval_id =
+(* The request row is written by the queue with the request in hand
+   ([Keeper_gate.request]); no later writer has it, so every later phase row
+   copies what the request said from here. Read from the stored row, so the
+   copy carries the redaction the store applied. *)
+let approval_request_lifecycle ~base_dir ~keeper_name ~approval_id =
   match
     approval_lifecycle_at_slot ~base_dir ~keeper_name ~approval_id
       ~transcript_slot:Approval_request
   with
-  | Ok request -> Option.bind request (fun ((_ : string), lifecycle) -> lifecycle.call_summary)
+  | Ok request -> Option.map snd request
   | Error detail ->
     unread_approval ~keeper_name ~approval_id detail;
     None

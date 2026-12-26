@@ -23,7 +23,10 @@ type t = {
   warn : string -> unit;
 }
 
-val serve : _ Eio.Time.clock -> t -> _ Eio.Net.listening_socket -> 'a
-(** At most 4,096 bytes are taken from a listener, within five seconds. One who
+val serve :
+  _ Eio.Time.clock -> t -> max_connections:int -> max_line_bytes:int -> _ Eio.Net.listening_socket -> 'a
+(** The station supplies its connection budget and input line bound.
+    The initial and subsequent request headers each have five seconds.
+    At most 4,096 body bytes are taken from a listener, within five seconds. One who
     takes nothing for fifteen seconds is cut off. What a page raises is told to
     [warn], and the listener hears only that something went wrong. *)

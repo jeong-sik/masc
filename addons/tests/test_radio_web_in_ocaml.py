@@ -443,6 +443,25 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await asyncio.wait_for(reader.read(), PATIENCE), b"")
             writer.close()
 
+    async def test_idle_and_incomplete_connections_release_their_places(self) -> None:
+        async with stations(self) as both:
+            async def closed(first: bytes, *, reuse: bool = False) -> None:
+                reader, writer = await asyncio.open_connection("127.0.0.1", both.ocaml)
+                try:
+                    writer.write(first)
+                    await writer.drain()
+                    if reuse:
+                        reply = await asyncio.wait_for(page_of(reader, only_head=False), PATIENCE)
+                        self.assertEqual(reply.status, 200)
+                    self.assertEqual(await asyncio.wait_for(reader.read(), PATIENCE), b"")
+                finally:
+                    writer.close()
+
+            current = written("GET", "/mark.svg", [("Host", both.host)])
+            await asyncio.gather(closed(current[:-2]), closed(current, reuse=True),
+                                 closed(b"GET /mark.svg HTTP/1.1\r\nX-Padding: " + b"a" * 8192))
+            self.assertEqual((await both.both("GET", "/mark.svg")).status, 200)
+
     async def test_the_same_parts_of_a_recording(self) -> None:
         rng = random.Random(1)
         for recording, size in (("song.mp3", 11), ("song.flac", 700_003), ("song.mp3", 256 * 1024)):

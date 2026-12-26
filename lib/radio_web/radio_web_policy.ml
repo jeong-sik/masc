@@ -19,11 +19,13 @@ let read file =
   | Ok token -> token
   | Error _ -> None
 
+let same_stamp previous current = previous.file = current.file && previous.folder = current.folder
+
 let apple_token t =
   Option.iter
     (fun path ->
        let now = stamp path in
-       if now <> t.stamp then begin
+       if not (Option.equal same_stamp now t.stamp) then begin
          t.token <- Option.bind now (fun _ -> read path);
          t.stamp <- now
        end) t.path;

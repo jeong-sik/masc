@@ -279,7 +279,7 @@ Inductive move (name : Type) :=
 Arguments Comes {name} who.
 Arguments Leaves {name} place.
 
-Fixpoint without {name : Type} (place : nat) (here : list name)
+Fixpoint without {name : Type} (place : nat) (here : list name) {struct here}
   : list name :=
   match here with
   | [] => []

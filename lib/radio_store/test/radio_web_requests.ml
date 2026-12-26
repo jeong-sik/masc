@@ -115,7 +115,7 @@ let serve db scene =
       (match Eio.Net.listening_addr socket with
        | `Tcp (_, port) -> print_endline (Yojson.Safe.to_string (`Assoc [ "listening", `Int port ]))
        | `Unix _ -> failwith "the test server needs a TCP socket");
-      Eio.Fiber.first (fun () -> Server.serve clock server socket) (fun () -> Eio.Promise.await stopped));
+      Eio.Fiber.first (fun () -> Server.serve clock server ~max_connections:16 ~max_line_bytes:8192 socket) (fun () -> Eio.Promise.await stopped));
     Ok (names (List.rev !warned)))
 
 let act db request =

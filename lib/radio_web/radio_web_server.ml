@@ -153,7 +153,7 @@ let linger clock body =
   match Eio.Time.with_timeout clock patience_to_leave forget with
   | Ok () | Error `Timeout | exception (End_of_file | Failure _ | Eio.Io _) -> ()
 
-let respond t clock disk ~connection ~peer request body =
+let respond t clock disk ~connection ~peer ~next request body =
   let headers = Http.Header.to_list (Http.Request.headers request) in
   let meth = Http.Request.meth request and target = Http.Request.resource request in
   let only_head = meth = `HEAD and text = announces_text headers in
@@ -177,12 +177,34 @@ let respond t clock disk ~connection ~peer request body =
   `Expert (response, fun _in out ->
     send (push clock connection out);
     if text then linger clock body;
-    if ends then raise Finished)
+    if ends then raise Finished else next ())
 
-let serve clock t socket =
+(* Cohttp calls the handler only after it has read the headers. Arm the
+   deadline on accept and again after each keep-alive response, never during
+   a body, a recording or the live event stream. *)
+let awaiting_headers clock connection =
+  let begun, start = Eio.Promise.create () in
+  Eio.Fiber.fork_daemon ~sw:connection (fun () ->
+    let received () = Eio.Promise.await begun; Ok () in
+    match Eio.Time.with_timeout clock patience_to_read received with
+    | Ok () -> `Stop_daemon
+    | Error `Timeout -> if Eio.Promise.is_resolved begun then `Stop_daemon else raise Too_slow);
+  start
+
+let serve clock t ~max_connections ~max_line_bytes socket =
   let disk = Eio.Semaphore.make readers in
-  let callback ((connection, peer), _) request body = respond t clock disk ~connection ~peer request body in
-  Cohttp_eio.Server.run socket (Cohttp_eio.Server.make_response_action ~callback ())
+  let handle socket peer =
+    Eio.Switch.run (fun connection ->
+      let input = Eio.Buf_read.of_flow ~max_size:max_line_bytes socket in
+      let waiting = ref (awaiting_headers clock connection) in
+      let next () = waiting := awaiting_headers clock connection in
+      let callback _ request body =
+        Eio.Promise.resolve !waiting ();
+        respond t clock disk ~connection ~peer ~next request body in
+      let server = Cohttp_eio.Server.make_response_action ~callback () in
+      Eio.Buf_write.with_flow socket (fun output ->
+        Cohttp_eio.Server.callback server (connection, peer) input output)) in
+  Eio.Net.run_server ~max_connections socket handle
     ~on_error:(function
-      | Finished | Too_slow | Eio.Io (Eio.Net.E _, _) -> ()
+      | Finished | Too_slow | Eio.Buf_read.Buffer_limit_exceeded | Eio.Io (Eio.Net.E _, _) -> ()
       | problem -> t.warn (Printexc.to_string problem))

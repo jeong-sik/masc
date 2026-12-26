@@ -129,9 +129,13 @@ so equal clocks, regressing clocks and tool-heavy turns do not create gaps.
 Each raw file slice retains the existing 4 MiB resource window; a row larger than that window
 is an explicit error and is never silently skipped. A malformed row rejects its
 whole page. The dashboard retains loaded pages through tail refresh and live
-appends. Transient or malformed-page failures preserve its last successful
-cursor for retry. A stale cursor retires the retained pages and reloads the
-current tail; the next explicit request starts from the newest file prefix.
+appends. When a tail refresh has no row that is on screen, it reads the pages
+before the tail, at most three of 400 rows, until one has, and shows the rows
+between. When none has, or one of them is malformed, it retires the retained
+pages and begins again at the tail. Transient or malformed-page failures
+preserve its last successful cursor for retry. A stale cursor retires the
+retained pages and reloads the current tail; the next explicit request starts
+from the newest file prefix.
 
 ## Non-goals
 

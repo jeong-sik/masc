@@ -509,7 +509,8 @@ let named_keeper ~field key fields =
     if Keeper_config.validate_name name
     then Ok name
     else Error (field, Keeper_config.invalid_name_error name)
-  | _ -> Error (field, field ^ " must be a Keeper name")
+  | Some _ -> Error (field, field ^ " must be a string")
+  | None -> Error (field, field ^ " is required")
 ;;
 
 let parse_target_json fields =

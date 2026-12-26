@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Folio API 요금</title>
+<!-- 주의: 분당 요청 수, 동시 작업 수는 예시 값입니다. 출시 전 확정이 필요합니다. Scale 플랜의 기본 요금(250,000 페이지 이내)은 입력에 없어 표기하지 않았습니다. -->
+<style>
+:root{
+  --paper:#F3EEE4;
+  --paper-2:#E8E0CE;
+  --ink:#1A1915;
+  --mute:#736B5E;
+  --red:#D6402A;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--paper)}
+body{
+  width:1280px;margin:0 auto;color:var(--ink);
+  font-family:"Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif;
+  line-height:1.6;-webkit-font-smoothing:antialiased;
+}
+.serif{font-family:"Noto Serif KR","Iowan Old Style",Georgia,serif}
+.mono{font-family:ui-monospace,"JetBrains Mono","SF Mono",Menlo,monospace;font-variant-numeric:tabular-nums}
+.wrap{padding:0 72px}
+.eyebrow{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute)}
+
+/* header */
+header{display:flex;justify-content:space-between;align-items:center;height:76px;border-bottom:1.5px solid var(--ink)}
+.logo{font-family:"Noto Serif KR",Georgia,serif;font-size:24px;font-weight:700;letter-spacing:-.02em}
+.logo i{font-style:normal;color:var(--red)}
+nav a{color:var(--ink);text-decoration:none;font-size:15px;margin-left:32px}
+nav a.on{border-bottom:2px solid var(--red);padding-bottom:2px}
+.btn{display:inline-block;background:var(--ink);color:var(--paper);padding:12px 22px;font-size:15px;text-decoration:none;border:none}
+
+/* hero */
+.hero{display:grid;grid-template-columns:1fr 430px;gap:64px;padding:88px 0 80px}
+.hero h1{font-size:68px;line-height:1.14;font-weight:700;letter-spacing:-.025em;margin:20px 0 28px}
+.hero h1 em{font-style:normal;background:linear-gradient(transparent 62%,rgba(214,64,42,.28) 62%)}
+.lede{font-size:19px;color:#4A443B;max-width:560px}
+.hero-cta{margin-top:40px;display:flex;gap:14px;align-items:center}
+.ghost{font-size:15px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:2px}
+
+.receipt{
+  background:#FBF8F1;border:1.5px solid var(--ink);padding:28px 30px 26px;align-self:start;margin-top:24px;
+  box-shadow:6px 6px 0 var(--ink);position:relative;
+}
+.receipt .r-head{display:flex;justify-content:space-between;font-size:12px;letter-spacing:.08em;color:var(--mute);padding-bottom:14px;border-bottom:1px dashed var(--ink)}
+.receipt .r-row{display:grid;grid-template-columns:1fr auto;gap:4px;padding:16px 0;border-bottom:1px dashed #b9b09e}
+.receipt .r-row b{font-size:16px;font-weight:600}
+.receipt .r-row small{grid-column:1/3;font-size:13px;color:var(--mute)}
+.receipt .r-row .amt{font-size:18px;text-align:right}
+.receipt .r-total{display:flex;justify-content:space-between;align-items:baseline;padding-top:18px;font-size:15px}
+.receipt .r-total span.big{font-size:34px;font-weight:700;color:var(--red)}
+.stamp{
+  position:absolute;right:-18px;top:-22px;transform:rotate(9deg);
+  border:2.5px solid var(--red);color:var(--red);padding:6px 12px;font-weight:700;font-size:14px;letter-spacing:.06em;background:var(--paper);
+}
+
+/* plans */
+.plans-head{display:flex;justify-content:space-between;align-items:end;border-top:1.5px solid var(--ink);padding-top:22px}
+.plans-head h2{font-size:38px;font-weight:700;letter-spacing:-.02em}
+.plans-head p{color:var(--mute);font-size:15px;max-width:420px;text-align:right}
+.plans{display:grid;grid-template-columns:1fr 1fr 1fr;margin-top:36px;border:1.5px solid var(--ink)}
+.plan{padding:40px 36px 36px;position:relative;display:flex;flex-direction:column}
+.plan + .plan{border-left:1.5px solid var(--ink)}
+.plan .name{font-size:14px;letter-spacing:.12em;text-transform:uppercase;font-weight:700}
+.plan .price{font-size:64px;font-weight:700;letter-spacing:-.03em;margin:18px 0 4px;line-height:1}
+.plan .price small{font-size:18px;font-weight:500;letter-spacing:0;color:var(--mute);margin-left:6px}
+.plan .unit{font-size:16px;color:#3f3930;margin-bottom:26px;min-height:26px}
+.plan ul{list-style:none;border-top:1px solid var(--ink)}
+.plan li{display:flex;justify-content:space-between;padding:13px 0;border-bottom:1px dashed #b5ab98;font-size:15px}
+.plan li span:last-child{font-family:ui-monospace,"JetBrains Mono",monospace;font-weight:600}
+.plan .cta{margin-top:auto;padding-top:30px}
+.plan .cta a{display:block;text-align:center;padding:14px;border:1.5px solid var(--ink);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+.plan.team{background:var(--ink);color:var(--paper)}
+.plan.team .unit{color:#d9d1bf}
+.plan.team .price small{color:#bdb49f}
+.plan.team ul{border-top-color:var(--paper)}
+.plan.team li{border-bottom-color:#4b463c}
+.plan.team .cta a{background:var(--red);border-color:var(--red);color:#fff}
+.plan.team .flag{position:absolute;top:-14px;left:36px;background:var(--red);color:#fff;font-size:12px;font-weight:700;letter-spacing:.08em;padding:4px 10px}
+
+/* per-page compare */
+.compare{display:grid;grid-template-columns:400px 1fr;gap:72px;padding:110px 0 40px;align-items:start}
+.compare h2{font-size:44px;font-weight:700;letter-spacing:-.025em;line-height:1.2;margin:14px 0 22px}
+.compare p.desc{color:#4A443B;font-size:16px}
+.compare p.desc + p.desc{margin-top:14px}
+.bars{border-top:1.5px solid var(--ink)}
+.bar-row{padding:28px 0;border-bottom:1px solid var(--ink)}
+.bar-row .top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
+.bar-row .top b{font-size:20px}
+.bar-row .top .v{font-size:26px;font-weight:700}
+.track{height:22px;background:var(--paper-2);position:relative}
+.fill{height:100%;background:var(--ink)}
+.fill.red{background:var(--red)}
+.bar-row .note{margin-top:10px;font-size:13px;color:var(--mute)}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--mute);margin-top:12px}
+
+/* limits */
+.limits{padding:72px 0 0}
+.limits table{width:100%;border-collapse:collapse;margin-top:28px;font-size:16px}
+.limits th,.limits td{text-align:left;padding:18px 16px;border-bottom:1px solid var(--ink)}
+.limits thead th{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);font-weight:600;border-bottom:1.5px solid var(--ink)}
+.limits td.num{font-family:ui-monospace,"JetBrains Mono",monospace;font-weight:600;font-size:17px}
+.limits td.num.hl{color:var(--red)}
+.limits .foot{font-size:13px;color:var(--mute);margin-top:14px}
+
+/* sample + faq */
+.bottom{display:grid;grid-template-columns:1fr 1fr;gap:72px;padding:96px 0 100px;align-items:start}
+.bottom h2{font-size:38px;font-weight:700;letter-spacing:-.02em;line-height:1.2;margin:14px 0 20px}
+pre{
+  background:var(--ink);color:#EDE6D6;padding:28px 30px;font-size:14.5px;line-height:1.75;
+  font-family:ui-monospace,"JetBrains Mono","SF Mono",Menlo,monospace;overflow:hidden
+}
+pre .k{color:#E9A48F}
+pre .s{color:#B9D3A1}
+pre .c{color:#7d7666}
+.faq{border-top:1.5px solid var(--ink)}
+.faq details{border-bottom:1px solid var(--ink);padding:22px 0}
+.faq summary{font-size:19px;font-weight:600;cursor:pointer;list-style:none;display:flex;justify-content:space-between}
+.faq summary::after{content:"+";font-family:ui-monospace,monospace;color:var(--red);font-size:22px}
+.faq details[open] summary::after{content:"–"}
+.faq details p{margin-top:12px;color:#4A443B;font-size:16px}
+
+footer{border-top:1.5px solid var(--ink);display:flex;justify-content:space-between;padding:30px 0 40px;font-size:14px;color:var(--mute)}
+footer .logo{font-size:18px;color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="logo">Folio<i>.</i></div>
+  <nav>
+    <a href="#">문서</a>
+    <a href="#">예제</a>
+    <a class="on" href="#">요금</a>
+    <a href="#">상태</a>
+    <a href="#" class="btn" style="margin-left:32px">API 키 발급</a>
+  </nav>
+</header>
+
+<section class="hero">
+  <div>
+    <p class="eyebrow mono">PDF → JSON API · Pricing</p>
+    <h1 class="serif">PDF 를 넣으면 JSON 이 나옵니다.<br>요금도 <em>페이지</em> 한 단위로만 셉니다.</h1>
+    <p class="lede">표, 양식, 스캔본까지 구조화된 JSON 으로 돌려드립니다. 계산 방법은 하나입니다. 처리한 PDF 페이지 수.</p>
+    <div class="hero-cta">
+      <a class="btn" href="#">무료로 시작</a>
+      <a class="ghost" href="#">샘플 요청 보기</a>
+    </div>
+  </div>
+
+  <div class="receipt">
+    <div class="stamp">PAID</div>
+    <div class="r-head mono"><span>FOLIO RECEIPT</span><span>2026.12</span></div>
+    <div class="r-row">
+      <b>invoice_0412.pdf</b><span class="amt mono">3 pp</span>
+      <small>Team 플랜 · 페이지당 $0.00245</small>
+    </div>
+    <div class="r-row">
+      <b>contract_scan_07.pdf</b><span class="amt mono">12 pp</span>
+      <small>Team 플랜 · 페이지당 $0.00245</small>
+    </div>
+    <div class="r-row">
+      <b>기타 문서 (Hobby)</b><span class="amt mono">$0.00</span>
+      <small>월 500 페이지까지 무료</small>
+    </div>
+    <div class="r-total">
+      <span>예상 페이지 요금</span>
+      <span class="big mono">$0.0392</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="plans-head">
+    <h2 class="serif">플랜</h2>
+    <p>한도 안에서는 0원, 넘치면 페이지 단위로 올라갑니다. 숨은 단위는 없습니다.</p>
+  </div>
+
+  <div class="plans">
+    <article class="plan">
+      <div class="name">Hobby</div>
+      <div class="price mono">$0</div>
+      <div class="unit">월 500 페이지까지 무료</div>
+      <ul>
+        <li><span>월 페이지</span><span>500</span></li>
+        <li><span>분당 요청</span><span>5</span></li>
+        <li><span>동시 작업</span><span>1</span></li>
+        <li><span>JSON 출력</span><span>포함</span></li>
+      </ul>
+      <div class="cta"><a href="#">무료로 시작</a></div>
+    </article>
+
+    <article class="plan team">
+      <div class="flag">가장 많이 선택</div>
+      <div class="name">Team</div>
+      <div class="price mono">$49<small>/ 월</small></div>
+      <div class="unit">월 20,000 페이지 포함</div>
+      <ul>
+        <li><span>월 페이지</span><span>20,000</span></li>
+        <li><span>페이지당 실효가</span><span>$0.00245</span></li>
+        <li><span>분당 요청</span><span>60</span></li>
+        <li><span>동시 작업</span><span>5</span></li>
+      </ul>
+      <div class="cta"><a href="#">Team 시작하기</a></div>
+    </article>
+
+    <article class="plan">
+      <div class="name">Scale</div>
+      <div class="price mono">$0.0018<small>/ 페이지</small></div>
+      <div class="unit">250,000 페이지 초과분부터 과금</div>
+      <ul>
+        <li><span>초과 단가</span><span>$0.0018</span></li>
+        <li><span>적용 기준</span><span>250,000+</span></li>
+        <li><span>분당 요청</span><span>600</span></li>
+        <li><span>동시 작업</span><span>50</span></li>
+      </ul>
+      <div class="cta"><a href="#">Scale 시작하기</a></div>
+    </article>
+  </div>
+</section>
+
+<section class="compare">
+  <div>
+    <p class="eyebrow mono">Per-page cost</p>
+    <h2 class="serif">페이지당 얼마인지,<br>한 줄로 비교하세요.</h2>
+    <p class="desc">Hobby 는 500 페이지까지 0원입니다. Team 은 $49 을 20,000 페이지로 나눈 값이고, Scale 은 250,000 페이지를 넘긴 분량부터 적용되는 단가입니다.</p>
+    <p class="desc">대량 처리라면 단가가 낮아지는 지점이 Scale 입니다.</p>
+  </div>
+
+  <div class="bars">
+    <div class="bar-row">
+      <div class="top"><b>Hobby</b><span class="v mono">$0</span></div>
+      <div class="track"><div class="fill" style="width:2%"></div></div>
+      <div class="note">월 500 페이지까지 무료. 한도를 넘으면 Team 이 필요합니다.</div>
+    </div>
+    <div class="bar-row">
+      <div class="top"><b>Team</b><span class="v mono">$0.00245</span></div>
+      <div class="track"><div class="fill" style="width:100%"></div></div>
+      <div class="note">$49 ÷ 20,000 페이지 = $0.00245 / 페이지 (실효가)</div>
+    </div>
+    <div class="bar-row">
+      <div class="top"><b>Scale</b><span class="v mono red" style="color:var(--red)">$0.0018</span></div>
+      <div class="track"><div class="fill red" style="width:73.5%"></div></div>
+      <div class="note">250,000 페이지 초과분부터 적용. Team 대비 약 27% 낮습니다.</div>
+    </div>
+    <div class="axis mono"><span>$0</span><span>$0.00245</span></div>
+  </div>
+</section>
+
+<section class="limits">
+  <p class="eyebrow mono">Rate limits</p>
+  <h2 class="serif" style="font-size:38px;font-weight:700;margin-top:12px;letter-spacing:-.02em">요청 한도</h2>
+  <table>
+    <thead>
+      <tr><th>플랜</th><th>분당 요청</th><th>동시 작업</th><th>월 페이지</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Hobby</td><td class="num">5</td><td class="num">1</td><td class="num">500</td></tr>
+      <tr><td>Team</td><td class="num">60</td><td class="num">5</td><td class="num">20,000</td></tr>
+      <tr><td>Scale</td><td class="num hl">600</td><td class="num hl">50</td><td class="num">250,000+</td></tr>
+    </tbody>
+  </table>
+  <p class="foot">※ 분당 요청과 동시 작업 수는 예시 값이며 출시 전 확정이 필요합니다.</p>
+</section>
+
+<section class="bottom">
+  <div>
+    <p class="eyebrow mono">Response</p>
+    <h2 class="serif">응답은 이렇게 생겼습니다.</h2>
+    <pre><span class="c">// POST /v1/parse  → 200 OK</span>
+{
+  <span class="k">"file"</span>: <span class="s">"invoice_0412.pdf"</span>,
+  <span class="k">"pages"</span>: <span class="c">3</span>,
+  <span class="k">"tables"</span>: [
+    {
+      <span class="k">"page"</span>: <span class="c">2</span>,
+      <span class="k">"rows"</span>: [
+        [<span class="s">"품목"</span>, <span class="s">"수량"</span>, <span class="s">"금액"</span>],
+        [<span class="s">"노트북 스탠드"</span>, <span class="s">"2"</span>, <span class="s">"58,000"</span>]
+      ]
+    }
+  ]
+}</pre>
+  </div>
+
+  <div>
+    <p class="eyebrow mono">FAQ</p>
+    <h2 class="serif">자주 묻는 질문</h2>
+    <div class="faq">
+      <details open>
+        <summary>페이지는 어떻게 세나요?</summary>
+        <p>PDF 의 물리적 페이지 한 장을 1 페이지로 셉니다. 스캔본도 같은 단위입니다.</p>
+      </details>
+      <details>
+        <summary>Team 의 페이지당 가격은 얼마인가요?</summary>
+        <p>월 $49 을 20,000 페이지로 나눈 $0.00245 입니다. 페이지 수가 적을수록 실효 단가는 올라갑니다.</p>
+      </details>
+      <details>
+        <summary>Scale 은 언제부터 $0.0018 이 적용되나요?</summary>
+        <p>250,000 페이지를 넘긴 분량부터 페이지당 $0.0018 이 적용됩니다.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="logo">Folio<span style="color:var(--red)">.</span></div>
+  <div>© Folio · 요금은 부가세 별도 기준 예시입니다</div>
+</footer>
+
+</div>
+</body>
+</html>

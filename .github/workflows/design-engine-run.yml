@@ -22,10 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: line }
-          - { os: macos-26, what: line }
-          - { os: ubuntu-24.04, what: line-moving }
-          - { os: ubuntu-24.04, what: line-words }
+          - { os: ubuntu-24.04, what: wraprows }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

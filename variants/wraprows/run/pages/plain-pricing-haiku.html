@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280">
+<title>Pricing – PDF to JSON API</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --ink: #111827;
+    --muted: #5b6472;
+    --line: #e3e6eb;
+    --accent: #2457e6;
+    --accent-ink: #ffffff;
+    --accent-soft: #eaf0ff;
+    --ok: #137a4b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1280px;
+    margin: 0 auto;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .wrap { padding: 0 48px; }
+  header.top {
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 48px;
+  }
+  .brand { font-weight: 700; font-size: 18px; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 28px; font-size: 15px; }
+  nav a.current { color: var(--ink); font-weight: 600; }
+
+  .hero { text-align: center; padding: 72px 48px 40px; }
+  .eyebrow { color: var(--accent); font-weight: 600; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+  h1 { font-size: 44px; line-height: 1.15; margin: 14px 0 16px; letter-spacing: -0.02em; }
+  .lead { color: var(--muted); font-size: 18px; max-width: 680px; margin: 0 auto; }
+
+  .plans {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+    padding: 24px 48px 16px;
+  }
+  .plan {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 32px 28px;
+    display: flex;
+    flex-direction: column;
+  }
+  .plan.featured { border: 2px solid var(--accent); position: relative; }
+  .badge {
+    position: absolute; top: -13px; left: 28px;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+  }
+  .plan h2 { font-size: 20px; }
+  .plan .desc { color: var(--muted); font-size: 14px; margin-top: 4px; min-height: 42px; }
+  .price { margin: 22px 0 4px; display: flex; align-items: baseline; gap: 6px; }
+  .price .amt { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; }
+  .price .per { color: var(--muted); font-size: 15px; }
+  .unit { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  .btn {
+    display: block; text-align: center; text-decoration: none;
+    padding: 12px 16px; border-radius: 8px; font-weight: 600; font-size: 15px;
+    border: 1px solid var(--accent); color: var(--accent); background: var(--surface);
+    margin-bottom: 24px;
+  }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .plan ul { list-style: none; border-top: 1px solid var(--line); padding-top: 20px; }
+  .plan li { font-size: 15px; padding: 6px 0 6px 24px; position: relative; color: var(--ink); }
+  .plan li::before { content: "✓"; position: absolute; left: 0; color: var(--ok); font-weight: 700; }
+
+  section.block { padding: 48px 48px 0; }
+  section.block h3 { font-size: 26px; letter-spacing: -0.01em; margin-bottom: 8px; }
+  section.block > p.sub { color: var(--muted); margin-bottom: 24px; }
+
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    font-size: 15px;
+  }
+  th, td { padding: 14px 20px; text-align: left; border-bottom: 1px solid var(--line); }
+  th { background: #fafbfc; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.plan-col { font-weight: 600; }
+  .muted { color: var(--muted); }
+  .tag { display: inline-block; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+
+  .notes { margin: 20px 0 0; color: var(--muted); font-size: 13px; }
+  .notes li { margin-left: 18px; }
+
+  .faq { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .faq div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px; }
+  .faq h4 { font-size: 16px; margin-bottom: 6px; }
+  .faq p { color: var(--muted); font-size: 15px; }
+
+  footer.cta {
+    margin: 56px 48px 48px;
+    background: var(--ink);
+    color: #fff;
+    border-radius: 16px;
+    padding: 40px 48px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  footer.cta h3 { font-size: 24px; }
+  footer.cta p { color: #c4cad4; margin-top: 4px; }
+  footer.cta .btn { margin: 0; background: #fff; color: var(--ink); border-color: #fff; padding: 14px 28px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">PDF→JSON API</div>
+  <nav>
+    <a href="#">Docs</a>
+    <a href="#">API Reference</a>
+    <a href="#" class="current">Pricing</a>
+    <a href="#">Sign in</a>
+  </nav>
+</header>
+
+<div class="hero">
+  <div class="eyebrow">Pricing</div>
+  <h1>Pay per page. Start free.</h1>
+  <p class="lead">Convert PDFs into structured JSON with one endpoint. Compare per-page cost and rate limits across plans before you commit.</p>
+</div>
+
+<div class="plans">
+  <article class="plan">
+    <h2>Hobby</h2>
+    <p class="desc">For side projects and evaluation.</p>
+    <div class="price"><span class="amt">$0</span><span class="per">/ month</span></div>
+    <div class="unit">500 pages / month included</div>
+    <a class="btn" href="#">Start for free</a>
+    <ul>
+      <li>500 pages per month</li>
+      <li>Effective cost: $0 per page</li>
+      <li>Standard rate limit: <strong>[req/min — TBD]</strong></li>
+      <li>Community support</li>
+    </ul>
+  </article>
+
+  <article class="plan featured">
+    <span class="badge">MOST POPULAR</span>
+    <h2>Team</h2>
+    <p class="desc">For production apps with steady document volume.</p>
+    <div class="price"><span class="amt">$49</span><span class="per">/ month</span></div>
+    <div class="unit">20,000 pages / month included · $0.00245 per page</div>
+    <a class="btn primary" href="#">Choose Team</a>
+    <ul>
+      <li>20,000 pages per month</li>
+      <li>Effective cost: $0.00245 per page</li>
+      <li>Higher rate limit: <strong>[req/min — TBD]</strong></li>
+      <li>Email support, 1 business day SLA</li>
+    </ul>
+  </article>
+
+  <article class="plan">
+    <h2>Scale</h2>
+    <p class="desc">For high-volume pipelines and data platforms.</p>
+    <div class="price"><span class="amt">$0.0018</span><span class="per">/ page</span></div>
+    <div class="unit">Billed per page after 250,000 pages</div>
+    <a class="btn" href="#">Contact sales</a>
+    <ul>
+      <li>Usage beyond 250,000 pages at $0.0018 per page</li>
+      <li>Lowest per-page cost of any plan</li>
+      <li>Highest rate limit: <strong>[req/min — TBD]</strong></li>
+      <li>Priority support and dedicated channel</li>
+    </ul>
+  </article>
+</div>
+
+<section class="block">
+  <h3>Compare per-page cost and limits</h3>
+  <p class="sub">Effective cost is the plan price divided by included pages. Rate limits apply per API key.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Plan</th>
+        <th class="num">Monthly price</th>
+        <th class="num">Included pages</th>
+        <th class="num">Effective cost per page</th>
+        <th class="num">Overage rate</th>
+        <th class="num">Rate limit</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="plan-col">Hobby</td>
+        <td class="num">$0</td>
+        <td class="num">500</td>
+        <td class="num">$0.000</td>
+        <td class="num muted">Not available</td>
+        <td class="num">[TBD]</td>
+      </tr>
+      <tr>
+        <td class="plan-col">Team <span class="tag">Popular</span></td>
+        <td class="num">$49</td>
+        <td class="num">20,000</td>
+        <td class="num">$0.00245</td>
+        <td class="num muted">[TBD]</td>
+        <td class="num">[TBD]</td>
+      </tr>
+      <tr>
+        <td class="plan-col">Scale</td>
+        <td class="num">Custom</td>
+        <td class="num">Pages beyond 250,000</td>
+        <td class="num">$0.0018 (marginal)</td>
+        <td class="num">$0.0018 / page</td>
+        <td class="num">[TBD]</td>
+      </tr>
+    </tbody>
+  </table>
+  <ul class="notes">
+    <li>Per-page cost for Scale is shown as the marginal rate on usage above 250,000 pages.</li>
+    <li>Pages are counted per successfully processed PDF page. Failed requests are not billed.</li>
+    <li>Rate limits shown as [TBD] are pending final confirmation.</li>
+  </ul>
+</section>
+
+<section class="block">
+  <h3>Frequently asked questions</h3>
+  <p class="sub">Quick answers before you pick a plan.</p>
+  <div class="faq">
+    <div>
+      <h4>What counts as a page?</h4>
+      <p>Each page of a PDF sent to the API is one billable page. Pages that fail processing are not charged.</p>
+    </div>
+    <div>
+      <h4>Can I move between plans?</h4>
+      <p>Yes. Upgrade or downgrade at any time. Changes take effect on your next billing cycle.</p>
+    </div>
+    <div>
+      <h4>What happens if I exceed my included pages?</h4>
+      <p>On Team, usage beyond 20,000 pages is billed at the Scale overage rate. Contact sales for volume terms.</p>
+    </div>
+    <div>
+      <h4>Do rate limits differ by plan?</h4>
+      <p>Yes. Each plan has its own requests-per-minute limit per API key, shown in the comparison table above.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="cta">
+  <div>
+    <h3>Ready to turn PDFs into JSON?</h3>
+    <p>Start with 500 free pages every month. No credit card required.</p>
+  </div>
+  <a class="btn" href="#">Get your API key</a>
+</footer>
+
+</body>
+</html>

@@ -131,10 +131,10 @@ let unfinished_sibling () =
 ;;
 
 let unfinished_item_done_survives_echo () =
-  let check output_fields =
+  let check ~done_seen output_fields =
     let state, acc = start () in
     let cut = unfinished_call state acc [ "{}" ] in
-    done_item state acc 1 cut;
+    if done_seen then done_item state acc 1 cut;
     feed state acc "response.completed"
       (response_event (("status", `String "completed") :: output_fields));
     let response = result acc in
@@ -145,8 +145,11 @@ let unfinished_item_done_survives_echo () =
     Alcotest.(check bool) "completed response ends the turn" true
       (response.stop_reason = EndTurn)
   in
-  check [];
-  check [ "output", `List [] ];
+  List.iter
+    (fun done_seen ->
+       check ~done_seen [];
+       check ~done_seen [ "output", `List [] ])
+    [ false; true ];
   let echo =
     `Assoc
       [ "type", `String "function_call"
@@ -156,13 +159,20 @@ let unfinished_item_done_survives_echo () =
       ; "arguments", `String "{}"
       ]
   in
-  check [ "output", `List [ echo ] ]
+  check ~done_seen:true [ "output", `List [ echo ] ];
+  let state, acc = start () in
+  let _ = unfinished_call state acc [ "{}" ] in
+  terminal state acc [ echo ];
+  let response = result acc in
+  Alcotest.(check bool) "a terminal item can still finish an open call" true
+    (response.stop_reason = StopToolUse
+     && response.content = [ ToolUse { id = "cut"; name = "test"; input = `Assoc [] } ])
 ;;
 
-let sibling_done_without_output () =
+let check_sibling_done_without_output ~done_seen pieces =
   let state, acc = start () in
-  let cut = unfinished_call state acc [ "{}" ] in
-  done_item state acc 1 cut;
+  let cut = unfinished_call state acc pieces in
+  if done_seen then done_item state acc 1 cut;
   done_item state acc 2 call;
   let response = response_event [ "status", `String "completed" ] in
   let events, _ =
@@ -174,6 +184,14 @@ let sibling_done_without_output () =
        (function MessageDelta { stop_reason = Some StopToolUse; _ } -> true | _ -> false)
        events);
   Alcotest.(check bool) "only the sibling is replayed" true (equal_items (replay acc) [ call ])
+;;
+
+let sibling_done_without_output () =
+  List.iter
+    (fun pieces ->
+       check_sibling_done_without_output ~done_seen:false pieces;
+       check_sibling_done_without_output ~done_seen:true pieces)
+    [ []; [ {|{"q":|} ]; [ "{}" ] ]
 ;;
 
 let conflicting_phase ()=let state,acc=start()in done_item state acc 0(item ~phase:(`String"commentary")["same"]);terminal state acc[item ~phase:(`String"final_answer")["same"]];match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"a completed item changed its phase"

@@ -26,16 +26,16 @@ export interface Labels {
 }
 
 /** How many work. Null when that was not read: a paused Keeper is known to rest, and says nothing about the others. */
-export function howMany({ keepers }: FlowScene): { readonly number: string; readonly words: string } | null {
+export function howMany({ keepers }: FlowScene): { readonly number: string; readonly lines: readonly string[] } | null {
   const { kind, running, unread } = activityCount(keepers)
   if (kind === 'unknown') return null
-  return { number: runningCount(running, unread, amount), words: `/ ${amount(keepers.length)}명이\n일합니다` }
+  return { number: runningCount(running, unread, amount), lines: [`/ ${amount(keepers.length)}명이`, '일합니다'] }
 }
 
-const unseenWords = ({ keepers }: FlowScene): string => `Keeper ${amount(keepers.length)}명\n작업 상태 모름`
+const unseenLines = ({ keepers }: FlowScene) => [`Keeper ${amount(keepers.length)}명`, '작업 상태 모름']
 
 export function vigilWidth(scene: FlowScene, measure: Measure): number {
-  const known = howMany(scene), lines = (known?.words ?? unseenWords(scene)).split('\n')
+  const known = howMany(scene), lines = known?.lines ?? unseenLines(scene)
   return Math.max(...lines.map((line) => measure(line, `600 15px ${FACE.korean}`))) + (known === null ? 0 : measure(known.number, `700 58px ${FACE.number}`) + 10) + 24
 }
 
@@ -73,7 +73,7 @@ export function labelsIn(layer: HTMLElement, portrait: (keeper: string) => HTMLI
       stands.place(plan, (keeper) => known.get(keeper)?.activity !== 'unobserved')
       const count = howMany(scene)
       put(vigil.firstElementChild, count?.number ?? '')
-      put(vigil.lastElementChild, count?.words ?? unseenWords(scene))
+      put(vigil.lastElementChild, (count?.lines ?? unseenLines(scene)).join('\n'))
       more.hidden = plan.strip.more === null
       if (plan.strip.more !== null) { put(more, `외 ${plan.strip.more.asks.length}건`); at(more, plan.strip.more.x, plan.strip.more.y) }
       nobody.hidden = scene.keepers.length > 0

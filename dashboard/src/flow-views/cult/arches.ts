@@ -5,7 +5,9 @@
  */
 
 import { onlySource, type SceneFlow } from '../scene'
-import { clamp, homesOf, longestPart, reachesOf, runs, sum, type Reach } from './people'
+import type { Measure } from '../kit/words'
+import { roomForName } from './fonts'
+import { clamp, homesOf, reachesOf, runs, sum, type Reach } from './people'
 
 /** A moon at least this large has horns, and a ring that shows the day. */
 export const HORNED = 38
@@ -70,9 +72,6 @@ export function districtsOf(flows: readonly SceneFlow[]): District[] {
   return districts
 }
 
-/** A long name gets more of the row than a short one. */
-const roomFor = (name: string): number => clamp(0.86, 0.56 + 0.075 * longestPart(name), 1.25)
-
 interface Item { readonly w: number; readonly n: number; readonly sleeper: string | null; readonly channel: Reach | null }
 
 /** The most in the middle, the least outside: wax that spreads out of one moon does not cross itself. */
@@ -94,7 +93,7 @@ export interface VaultWish {
   readonly seat: { readonly from: number; readonly to: number }
 }
 
-export function vaultOf({ flows, onFloor, sleepers, left, right, r: most, seat }: VaultWish): Vault {
+export function vaultOf({ flows, onFloor, sleepers, left, right, r: most, seat }: VaultWish, measure: Measure): Vault {
   const busiest = busiestOf(flows), known = [...flows].sort((a, b) => (b.delivered ?? -1) - (a.delivered ?? -1)), brought = known.filter((f) => f.delivered !== 0)
   const feedsFloor = (f: SceneFlow) => reachesOf(f).some((r) => runs(r) && onFloor.has(r.keeper))
   let up = brought.filter((f) => (f.delivered ?? busiest) >= busiest * LEAST_SHARE || feedsFloor(f)).slice(0, MOST_MOONS)
@@ -103,18 +102,21 @@ export function vaultOf({ flows, onFloor, sleepers, left, right, r: most, seat }
   let r = most
   const room = right - left
 
+  // Reuse the measurements across the different layouts considered below.
+  const widths = new Map([...sleepers].map(name => [name, roomForName(name, 'gallery', measure)]))
   for (let pitch = seat.from, fewer = 0, tries = 0; ; tries++) {
+    const roomFor = (name: string) => clamp(seat.to, widths.get(name) ?? seat.to, Math.max(seat.to, pitch))
     const homes = homesOf(up)
     const wants = districtsOf(up).map((district) => {
       const people = new Set<string>(), byFlow = new Map<SceneFlow, Item[]>(district.flows.map((f) => [f, []]))
       for (const flow of district.flows) for (const reach of reachesOf(flow)) {
         const home = homes.get(reach.keeper)
         if (onFloor.has(reach.keeper)) { if (runs(reach) && home !== undefined && district.flows.includes(home)) byFlow.get(flow)?.push({ w: wide(reach.n, r, busiest) + 12, n: reach.n ?? 0, sleeper: null, channel: reach }) }
-        else if (sleepers.has(reach.keeper) && home === flow && !people.has(reach.keeper)) { people.add(reach.keeper); byFlow.get(flow)?.push({ w: Math.max(pitch * roomFor(reach.keeper), wide(reach.n, r, busiest) + 6), n: reach.n ?? 0, sleeper: reach.keeper, channel: null }) }
+        else if (sleepers.has(reach.keeper) && home === flow && !people.has(reach.keeper)) { people.add(reach.keeper); byFlow.get(flow)?.push({ w: Math.max(roomFor(reach.keeper), wide(reach.n, r, busiest) + 6), n: reach.n ?? 0, sleeper: reach.keeper, channel: null }) }
       }
       for (const name of sleepers) {
         const home = homes.get(name)
-        if (home !== undefined && district.flows.includes(home) && !people.has(name)) { people.add(name); byFlow.get(home)?.push({ w: pitch * roomFor(name), n: 0, sleeper: name, channel: null }) }
+        if (home !== undefined && district.flows.includes(home) && !people.has(name)) { people.add(name); byFlow.get(home)?.push({ w: roomFor(name), n: 0, sleeper: name, channel: null }) }
       }
       const moonWidths = district.flows.map((f) => { const own = radiusOf(f, r, busiest); return own >= HORNED ? own * 2.44 : Math.max(2 * own + 16, 58) })
       return { ...district, moonWidths, byFlow, seated: people.size > 0 }

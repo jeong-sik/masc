@@ -5,7 +5,7 @@ import { floorOf, hallOf, type Held } from './hall'
 
 const SIZE = { width: 1670, height: 950 }
 const names = (count: number, from = 0) => Array.from({ length: count }, (_, i) => `k${String(from + i).padStart(3, '0')}`)
-const hall = (at: FlowScene, held: Held | null = null, unix = NOW) => hallOf(at, SIZE, unix, held)
+const hall = (at: FlowScene, held: Held | null = null, unix = NOW) => hallOf(at, SIZE, unix, held, text => [...text].length * 7)
 const placeOf = (held: Held, name: string) => held.hall.seats[held.at.indexOf(name)]?.place
 
 /** Three work, forty rest, and one flow feeds a few of both. */
@@ -13,6 +13,16 @@ const people = [...names(3).map((n) => working(n, 4)), ...names(40, 3).map((n) =
 const flows = [flow('big', 1, [['k000', 90], ['k005', 40], ['k006', 30]]), flow('small', 2, [['k001', 9]])]
 
 describe('hallOf', () => {
+  it('gives two equally long names room according to their rendered widths', () => {
+    const sleepers = ['iiiiii', 'WWWWWW']
+    const facts = scene([...names(25).map(name => working(name)), ...sleepers.map(name => keeper(name))], [])
+    const layout = hallOf(facts, SIZE, NOW, null, text =>
+      [...text].reduce((sum, letter) => sum + (letter === 'W' ? 14 : 4), 0))
+    const [narrow, wide] = sleepers.map(name => layout.hall.crypt?.seats.find(s => s.sleeper === name))
+    if (!narrow || !wide) throw new Error('expected both names in the lower row')
+    expect(wide.w).toBeGreaterThan(narrow.w)
+  })
+
   it('gives everybody one seat, however many come', () => {
     for (const count of [1, 14, 60, 200]) {
       const held = hall(scene([...names(count).map((n, i) => i % 3 === 0 ? working(n, i) : keeper(n))], flows)), seated = held.at.filter((n) => n !== null)

@@ -10,9 +10,6 @@ const NOT_MUCH = 13
 export const clamp = (low: number, value: number, high: number): number => Math.min(high, Math.max(low, value))
 export const sum = (numbers: readonly number[]): number => numbers.reduce((a, b) => a + b, 0)
 
-/** How many letters the widest part of a name has, for places that make room for it. */
-export const longestPart = (name: string): number => Math.max(...name.split(/[-_.]/).map((part) => part.length))
-
 export const needsFloor = (k: SceneKeeper): boolean => k.activity === 'turning' || (k.backlog ?? 0) >= PILE
 
 export const isWide = (k: SceneKeeper, was: boolean): boolean => (k.backlog ?? 0) >= (was ? NOT_MUCH : MUCH_BACKLOG)

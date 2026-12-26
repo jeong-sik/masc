@@ -8,6 +8,7 @@
  */
 
 import type { StageSize } from '../look'
+import type { Measure } from '../kit/words'
 import { randomOf } from '../kit/seeds'
 import { byWork } from '../kit/places'
 import type { FlowScene, SceneFlow, SceneKeeper } from '../scene'
@@ -91,7 +92,7 @@ function linesOf(size: Pick<StageSize, 'width' | 'height'>, asks: boolean, crypt
 }
 
 /** `kept` is the floor as it stands, when only the vault above it is made anew. */
-function sorted(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, wide: ReadonlySet<string>, key: string, kept: readonly (string | null)[] | null): Held {
+function sorted(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, wide: ReadonlySet<string>, key: string, kept: readonly (string | null)[] | null, measure: Measure): Held {
   const { width, height } = size, { keepers } = scene, flows = scene.flows ?? [], asks = (scene.asks?.length ?? 0) > 0
   const usable = width - 2 * SIDE, homes = homesOf(flows), s = scaleOf(height)
   const standing = keepers.filter(needsFloor).sort(byWork)
@@ -109,14 +110,14 @@ function sorted(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, uni
   const busiest = busiestOf(flows)
   // One letter in a day is no sun: the busiest moon grows with what it brought.
   const r = Math.min(width * 0.084, height * (sleepers.length > 0 ? 0.14 : 0.17)) * clamp(0.62, (busiest / 400) ** 0.14, 1)
-  const vault = vaultOf({ flows, onFloor, sleepers: new Set(height < HIGH_FOR_GALLERY ? [] : sleepers), left: SIDE - 8, right: width - SIDE + 8, r, seat: { from: 62 * clamp(0.8, width / 1670, 1.1), to: 44 } })
+  const vault = vaultOf({ flows, onFloor, sleepers: new Set(height < HIGH_FOR_GALLERY ? [] : sleepers), left: SIDE - 8, right: width - SIDE + 8, r, seat: { from: 62 * clamp(0.8, width / 1670, 1.1), to: 44 } }, measure)
   const upstairs = new Set(vault.seats.map((seat) => seat.sleeper)), groupOf = new Map(keepers.map((k) => [k.name, k.group ?? '']))
   // In the crypt those a small moon feeds stand next to it, and the others after them.
   const fed = new Map(vault.below.flatMap((f) => reachesOf(f).filter(runs).map((r) => [r.keeper, r.n ?? 1] as const)))
   const crypt = cryptOf({
     flows: vault.below, width, bottom: height, s,
     sleepers: sleepers.filter((name) => !upstairs.has(name)).sort((a, b) => (fed.get(b) ?? 0) - (fed.get(a) ?? 0) || (groupOf.get(a) ?? '').localeCompare(groupOf.get(b) ?? '') || a.localeCompare(b)),
-  })
+  }, measure)
   const lines = { ...linesOf(size, asks, crypt?.top ?? height - 2, vault.seats.length > 0), moon: vault.r }
 
   // Everybody would like to stand below the wax that comes to them.
@@ -188,13 +189,13 @@ function rehung({ hall }: Held, flows: readonly SceneFlow[], key: string): Hall 
 }
 
 /** `before` is the last answer. `steady` says that a hand holds something: nobody is sorted now. */
-export function hallOf(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, before: Held | null, steady = false): Held {
+export function hallOf(scene: FlowScene, size: Pick<StageSize, 'width' | 'height'>, unix: number, before: Held | null, measure: Measure, steady = false): Held {
   const key = JSON.stringify([size.width, size.height, (scene.flows ?? []).map((f) => f.id).sort()])
-  const again = () => sorted(scene, size, unix, before?.wide ?? new Set(), key, null)
+  const again = () => sorted(scene, size, unix, before?.wide ?? new Set(), key, null, measure)
   if (before === null || before.hall.width !== size.width || before.hall.height !== size.height) return again()
   // A flow that comes or goes moves the arches, and not those who work below them. The first flows find a hall without wax.
   const same = before.hall.key === key ? before.hall : rehung(before, scene.flows ?? [], key)
-  const held = same !== null ? { ...before, hall: same } : before.hall.vault.main === null ? again() : { ...sorted(scene, size, unix, before.wide, key, before.at.slice(0, before.hall.floor)), out: before.out }
+  const held = same !== null ? { ...before, hall: same } : before.hall.vault.main === null ? again() : { ...sorted(scene, size, unix, before.wide, key, before.at.slice(0, before.hall.floor), measure), out: before.out }
 
   const { lines } = held.hall, hall = { ...held.hall, lines: { ...lines, band: bandOf(lines.s, (scene.asks?.length ?? 0) > 0) } }, known = new Map(scene.keepers.map((k) => [k.name, k]))
   const at = held.at.map((name) => name !== null && known.has(name) ? name : null), out = new Map<string, number>()

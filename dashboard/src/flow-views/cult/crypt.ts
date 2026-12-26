@@ -1,7 +1,8 @@
 /** The crypt: small flows with those who sleep around them, everybody else, and the flows that rest. */
 
 import type { SceneFlow } from '../scene'
-import { tailStart } from '../kit/words'
+import type { Measure } from '../kit/words'
+import { roomForName } from './fonts'
 import { homesOf } from './people'
 
 export interface CryptSeat { readonly x: number; readonly y: number; readonly w: number; readonly sleeper: string | null }
@@ -31,10 +32,7 @@ export interface CryptWish {
   readonly s: number
 }
 
-/** The room a name takes in two lines of small letters. */
-const nameWidth = (name: string): number => { const at = tailStart(name); return 7 + 6.2 * Math.max(at, 1.15 * (name.length - at)) }
-
-export function cryptOf({ flows, sleepers, width, bottom, s }: CryptWish): Crypt | null {
+export function cryptOf({ flows, sleepers, width, bottom, s }: CryptWish, measure: Measure): Crypt | null {
   if (flows.length === 0 && sleepers.length === 0) return null
   const left = sleepers.length === 0 ? 16 : COUNT_W, right = width - 14, count = sleepers.length + SPARE
   const awake = flows.filter((f) => f.delivered !== 0), resting = flows.filter((f) => f.delivered === 0)
@@ -46,7 +44,7 @@ export function cryptOf({ flows, sleepers, width, bottom, s }: CryptWish): Crypt
     const room = right - left - drawerWidth(resting.length, listed) - awake.length * MOON_W
     if ((listed && !listsFit(resting.length)) || room / count < least) continue
     const names = least === NAMED_W, top = bottom - tall, feet = top + (names ? tall * 0.54 : tall - 7)
-    const wishes = sleepers.map((name) => names ? Math.max(44, nameWidth(name)) : FACE_W), asked = wishes.reduce((a, b) => a + b, 0) + SPARE * 44, extra = Math.max(0, Math.min(30, (room - asked) / count)), tight = Math.min(1, room / asked)
+    const wishes = sleepers.map((name) => names ? Math.max(44, roomForName(name, 'crypt', measure)) : FACE_W), asked = wishes.reduce((a, b) => a + b, 0) + SPARE * 44, extra = Math.max(0, Math.min(30, (room - asked) / count)), tight = Math.min(1, room / asked)
     const homes = homesOf(awake), seats: CryptSeat[] = [], moons: CryptMoon[] = [], seated = new Set<string>()
     let x = left
     const sit = (sleeper: string | null, wish: number) => { const w = wish * tight + extra; seats.push({ x: x + w / 2, y: feet, w, sleeper }); x += w }

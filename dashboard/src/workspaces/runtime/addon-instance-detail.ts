@@ -8,7 +8,8 @@
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { Fragment, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
-import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
+import { isServingWorker, type LaneAddonInstanceRow, type LaneAddonReadingSpec } from './types'
+import { AddonPage, pageAddress, type AddonPageReading } from './addon-page'
 import { isRecord } from '../../lib/type-guards'
 
 const ROWS_PER_LANE = 5
@@ -50,6 +51,8 @@ export function readingValue(reading: LaneAddonReadingSpec, fields: unknown): Re
   switch (reading.format) {
     case 'text':
       return typeof value === 'string' ? { kind: 'value', text: value } : mismatch
+    case 'url':
+      return typeof value === 'string' && pageAddress(value) ? { kind: 'value', text: value } : mismatch
     case 'boolean':
       return typeof value === 'boolean' ? { kind: 'value', text: value ? '예' : '아니오' } : mismatch
     case 'number':
@@ -64,6 +67,26 @@ export function readingValue(reading: LaneAddonReadingSpec, fields: unknown): Re
     default:
       return mismatch
   }
+}
+
+/** A retained or stopping worker cannot offer a current page. A lane with conflicting latest rows is ambiguous. */
+export function currentPages(instance: LaneAddonInstanceRow, rows: readonly Json[]): AddonPageReading[] {
+  if (!isServingWorker(instance)) return []
+  return (instance.package?.presentation?.readings ?? []).flatMap(reading => {
+    if (reading.format !== 'url') return []
+    const lane = `${instance.instance_id}/${reading.lane_id}`
+    let at = -Infinity
+    let latest: Json | null = null
+    for (const row of rows) {
+      if (row.kind !== 'value' || row.lane_id !== lane || typeof row.observed_at !== 'number'
+        || !Number.isFinite(row.observed_at) || row.observed_at < at) continue
+      latest = row.observed_at === at ? null : row
+      at = row.observed_at
+    }
+    if (!latest) return []
+    const value = readingValue(reading, latest.fields)
+    return value.kind === 'value' ? [{ label: reading.label, address: value.text }] : []
+  })
 }
 
 // Translate familiar presentation labels and units only. Keep the original
@@ -81,21 +104,20 @@ const readingUnits = new Map([['requests', '건'], ['batches', '묶음'], ['rows
 
 export function readingCaption(spec: LaneAddonReadingSpec) {
   return {
-    label: readingLabels.get(spec.label) ?? spec.label,
-    suffix: spec.unit ? ' ' + (readingUnits.get(spec.unit) ?? spec.unit) : '',
+    label: spec.format === 'url' ? spec.label : readingLabels.get(spec.label) ?? spec.label,
+    suffix: spec.format !== 'url' && spec.unit ? ' ' + (readingUnits.get(spec.unit) ?? spec.unit) : '',
   }
 }
 
-export function LaneAddonReadings({ instance, rows }: {
+export function LaneAddonReadings({ instance, rows, pages = currentPages(instance, rows) }: {
   readonly instance: LaneAddonInstanceRow
   readonly rows: readonly Json[]
+  readonly pages?: readonly AddonPageReading[]
 }) {
   const presentation = instance.package?.presentation
   const readings = presentation?.readings ?? []
   const description = presentation?.description ?? null
-  const exportedTools = Array.isArray(instance.package?.exported_tools)
-    ? instance.package.exported_tools.filter((t): t is string => typeof t === 'string' && t.trim() !== '')
-    : []
+  const exportedTools = instance.package?.exported_tools ?? []
   const ownedRows = rows.filter(
     (row) => typeof row.lane_id === 'string' && row.lane_id.startsWith(`${instance.instance_id}/`),
   )
@@ -156,9 +178,11 @@ export function LaneAddonReadings({ instance, rows }: {
                                 <${Fragment} key=${reading.path.join('.')}>
                                   <dt style=${{ color: 'var(--fg-3)' }}>${label}</dt>
                                   <dd style=${{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                                    ${value.kind === 'value'
-                                      ? value.text + suffix
-                                      : `표시 불가 · ${value.reason}`}
+                                    ${value.kind === 'unavailable' ? `표시 불가 · ${value.reason}`
+                                      : reading.format === 'url'
+                                        ? html`<${AddonPage} label=${label} address=${value.text}
+                                            current=${pages.some(page => page.label === reading.label && page.address === value.text)} />`
+                                        : value.text + suffix}
                                   </dd>
                                 <//>
                               `

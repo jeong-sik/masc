@@ -16,7 +16,7 @@
 run 전체를 다시 시작하는 경계로 이 조건을 유지한다.
 
 `can_resume_after_tools`는 도구 결과 저장 횟수의 존재 여부를 보고,
-`attempt_runtime_candidates`에 `tool_results_saved`로 전달된다. 같은 경로에서
+`Keeper_lane_walk.run`에 `tool_results_saved`로 전달된다. 같은 경로에서
 재개 가능한 실패라면 `Resume_operation_checkpoint`가 채팅 operation을
 재개하도록 미룬다. `keeper_agent_run.ml`도 이 분기에서 턴 기록을 열어 둔다.
 자율 레인의 `lane_retry_continuation`은 `Restart_cycle`이라 이 분기에 들지

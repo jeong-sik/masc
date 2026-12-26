@@ -16,8 +16,7 @@ status: reference
 
 Candle은 Keeper가 Goal의 기여에 대해 받는 화폐다. 원장에 남은 사실로 잔액·소유권·
 착용·공급량을 계산하고, 화폐는 초상화 장신구 구매에 쓴다. 운영자 지급과 Keeper 간
-선물도 현재 구현에 포함된다. Candle 마스코트·/about 애니메이션 자체는 화폐 기능과
-별개다. Board Karma 역시 별도 도메인이다.
+선물도 현재 구현에 포함된다. Board Karma는 별도 도메인이다.
 
 권위 순서는 명시적 운영자 결정과 [헌법](../constitution.xml), 채택된 정책, 현재
 인터페이스·구현이다. [초기 RFC](../rfc/RFC-goal-candle-ledger.md)는 Draft이며 과거
@@ -184,7 +183,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 |---|---|---|
 | CND-API-01 | Keeper의 balance/catalog/purchase/equip/gift 도구를 제공한다. 자기 지갑 identity는 내부 턴 또는 MCP bearer의 owner Keeper에서 얻는다 | 구현. 일반 client 이름만으로 대체 불가 |
 | CND-API-02 | 공개 공급량·잔액은 정확한 십진 문자열로 전달한다. 0·없음·Disabled를 숫자0으로 합치지 않는다 | 구현 |
-| CND-API-03 | Item 읽기는 CanReadState와 workspace/존재를 검증한다. mismatch409, malformed400, 없는 Keeper404, ledger 오류503을 구별한다 | 구현 |
+| CND-API-03 | Item 읽기는 Keeper 비공개 읽기 권한과 workspace/존재를 검증한다. mismatch409, malformed400, 없는 Keeper404, ledger 오류503을 구별한다 | 구현 |
 | CND-API-04 | HTTP portrait는 읽기 권한·크기·화풍·preview·기대 장비를 검증한다. 기대 장비 mismatch를 ETag304보다 먼저 거절한다 | 구현 |
 | CND-API-05 | 화면용 observation과 Keeper balance 조회는 정책 append·행 복구를 하지 않는다. 변경된 HalfLifeSet은 금전·장착 writer만 발행한다 | 구현 |
 | CND-API-06 | summary/개인 계정/portrait를 한 응답의 일관된 authoritative observation으로 만든다. 서로 다른 시점의 설정·원장으로 금액과 장비를 합치지 않는다 | 구현. 전체 시스템 linearizability 보장과 다름 |
@@ -198,7 +197,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 | keeper_candle_purchase | item, 선택적 expected_price_milli 0 이상 정수 상한, 선택적 equip 불리언 | 실제 구매 금액, 구매 뒤 계정, equipped. `equip: true`면 같은 사건에서 착용한다 |
 | keeper_candle_equip | slot=face/neck/head/hand/base/back, item=id 또는 default | 현재 equipment와 changed. 소유권 구매는 하지 않음 |
 | keeper_candle_gift | to + (amount_milli와 reason 또는 item); item에는 reason 불가 | 송수신자·이전 내역·양쪽 잔액. 두 이전 종류를 한 요청에 섞지 않음 |
-| GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
+| GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, Keeper 비공개 읽기 권한 | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
 | GET /api/v1/keepers/{name}/portrait.png | 정사각 초상화 size(16–512, 기본 160). scene=chapel 또는 eclipse는 16:9 전경이며 size는 너비(64–960, 기본 960). style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
 | GET /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | Keeper 비공개 읽기 권한. 최초 방문은 서버 현지 시각으로 시점을 정한다. 이후 `?moment=<Unix ms>`로 같은 방문을 조회 | empty, missing, in_progress, ready 또는 outcome_unknown. 그림 생성 호출은 POST에서 수행 |
 | POST /api/v1/keepers/{name}/memory-scenes/{chapel 또는 eclipse} | 직전에 받은 moment와 revision, 해당 Keeper의 이미지 생성 권한 | 해당 판본의 모델 그림을 한 번 요청. 기억이나 모델이 바뀐 판본은 409로 거절 |

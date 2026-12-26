@@ -437,6 +437,9 @@ let runtime_config_raw_query_field =
 
 let gate_connector_names_query_field =
   Schema.io_field "gateConnectorNames"
+    ~doc:
+      "Stored connector names for administrators. Pass nextAfterId unchanged as afterId. \
+       For the channel IDs a Keeper's Slack app knows, use gateSlackAppChannels."
     ~typ:(Schema.non_null Graphql_gate_connectors.gate_connector_names_typ)
     ~args:
       Arg.
@@ -636,9 +639,10 @@ let keeper_waiting_inventory_query_field =
       with
       | Error msg -> Error msg
       | Ok live ->
+          let caller = Keeper_access.Caller live.Graphql_request_context.caller in
           Graphql_keeper_waits.read_readable_keeper ~name:__FUNCTION__ live keeper (fun () ->
               Server_keeper_waiting_inventory.keeper_summary_for_keeper
-                live.Graphql_request_context.workspace_config ~keeper_name:keeper))
+                ~caller live.Graphql_request_context.workspace_config ~keeper_name:keeper))
 
 let keeper_tool_stats_query_field =
   Schema.io_field "keeperToolStats"
@@ -890,8 +894,8 @@ let tool_quality_query_field =
         Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"toolQuality"
       with
       | Error msg -> Error msg
-      | Ok _live ->
-          Graphql_tool_quality.read_tool_quality
+      | Ok live ->
+          live.Graphql_request_context.tool_quality
             (Tool_quality.bounded_sampling ?n ?window_hours ()))
 
 let tool_series_query_field =
@@ -1019,7 +1023,7 @@ let gate_slack_app_channels_query_field =
       "The channels the Keeper's own Slack app is in, by name, as the app \
        learned them since it last opened. Empty while no app of the \
        Keeper has opened. A channel whose name Slack did not give is not \
-       listed."
+       listed. The id is the channel ID to use when selecting channels for this Keeper."
     ~typ:
       (Schema.non_null
          (Schema.list (Schema.non_null Graphql_gate_connectors.gate_connector_name_mapping_typ)))

@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for who can read a Slack conversation, as the host
+;; may tell a judge (proofs/slack_audience/SlackAudienceLaws.v).
+
+(library
+ (name masc_slack_audience_laws)
+ (public_name masc.slack_audience_laws)
+ (wrapped false))

@@ -233,7 +233,7 @@ let toggle_expand ~now (m : Model.t) =
           | Nav.Runtime -> (
               match m.runtime.active_tab with
               | Nav.Runtime_addons_browser ->
-                  if m.nav.pane_index = 1 && not m.runtime.addon_catalog_mode
+                  if m.nav.pane_index = 1 && m.runtime.addon_view = Browser
                   then
                     ( {
                         m with

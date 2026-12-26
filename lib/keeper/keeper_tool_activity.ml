@@ -11,7 +11,6 @@ let emit_tool_exec
       ~task_id
       ()
   =
-  let board_tool = Option.is_some (Tool_name.Board_name.of_string tool_name) in
   try
     ignore
       (Activity_graph.emit
@@ -27,16 +26,31 @@ let emit_tool_exec
                ; "duration_ms", `Int duration_ms
                ; ( "typed_outcome"
                  , match typed_outcome with
-                   | Some outcome when not board_tool -> Keeper_tool_outcome.to_json outcome
-                   | Some _ -> `Null
+                   | Some
+                       (( Keeper_tool_outcome.Progress
+                        | Keeper_tool_outcome.No_progress
+                            { reason = Keeper_tool_outcome.No_work_available } ) as
+                        outcome) ->
+                     Keeper_tool_outcome.to_json outcome
+                   (* A reason and a resource are text of the call, and every
+                      signed-in reader is given this row. *)
+                   | Some
+                       ( Keeper_tool_outcome.No_progress
+                           { reason = Keeper_tool_outcome.Resource_conflict _ }
+                       | Keeper_tool_outcome.Error _ )
                    | None -> `Null )
                ; "provider", `String provider
                ; "keeper_name", `String meta.name
                ; "keeper_turn_id", Json_encode.int_opt keeper_turn_id
                ; "agent_core_turn", `Int agent_core_turn
-               ; "task_id", Json_encode.string_opt task_id
+               ; ( "task_id"
+                   (* A Task tool's id is the model's own argument, which can hold
+                      any words. *)
+                 , Option.bind task_id (fun raw ->
+                     Result.to_option (Keeper_id.Task_id.of_string raw))
+                   |> Option.map Keeper_id.Task_id.to_string
+                   |> Json_encode.string_opt )
                ; "source", `String "keeper_in_turn"
-               ; "tool_io_redacted", `Bool board_tool
                ])
          ~tags:[ "tool"; "keeper"; (if success then "success" else "failure") ]
          ()

@@ -10,7 +10,6 @@ set -euo pipefail
 
 BASE_PATH="$(pwd)"
 ALLOW_EMPTY_WORKSPACE=0
-RUNTIME_ABSENT_BEFORE_LEASE=0
 RUNTIME_CONFIG_ONLY=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -56,7 +55,7 @@ reject_symlinks_below() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base-path)
-      [[ $# -ge 2 ]] || fail "--base-path requires a value"
+      [[ $# -ge 2 && "$2" == *[![:space:]]* ]] || fail "--base-path requires a value"
       BASE_PATH="$2"
       shift 2
       ;;
@@ -66,10 +65,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --runtime-config-only)
       RUNTIME_CONFIG_ONLY=1
-      shift
-      ;;
-    --runtime-absent-before-lease)
-      RUNTIME_ABSENT_BEFORE_LEASE=1
       shift
       ;;
     -h|--help)
@@ -106,6 +101,14 @@ PREFLIGHT_HELPER_COMMIT="$("$PREFLIGHT_HELPER" build-commit)" \
 [[ -n "$PREFLIGHT_HELPER_COMMIT" ]] \
   || fail "typed deployment preflight helper reported an empty build commit: $PREFLIGHT_HELPER"
 
+# The folder masc itself serves under this name: a link to a workspace and its
+# .masc folder both name that workspace.
+workspace_resolution="$("$PREFLIGHT_HELPER" resolve-workspace --base-path "$BASE_PATH")" \
+  || fail "typed deployment preflight helper could not resolve the workspace: $BASE_PATH"
+workspace_root="$(sed -n 's/^root=//p' <<<"$workspace_resolution")"
+[[ -d "$workspace_root" ]] || fail "base path is not a directory: $BASE_PATH"
+BASE_PATH="$workspace_root"
+
 # A build that narrows a runtime.toml key refuses the live file on boot, and
 # the part that key belongs to goes empty: #39040 left every Keeper without
 # Skills (#39311). The helper judges the file this workspace's server reads
@@ -135,20 +138,6 @@ run_gate() {
   local keeper_meta_count=0
   local in_progress_count_total=0
 
-  [[ -d "$BASE_PATH" && ! -L "$BASE_PATH" ]] \
-    || fail "base path is not an exact directory: $BASE_PATH"
-  if [[ "$RUNTIME_ABSENT_BEFORE_LEASE" -eq 1 \
-        && "$ALLOW_EMPTY_WORKSPACE" -ne 1 ]]; then
-    fail "workspace runtime was absent before lease acquisition: $runtime_root (wrong --base-path? pass --allow-empty-workspace only for an intentional new workspace)"
-  fi
-  if [[ ! -e "$runtime_root" && ! -L "$runtime_root" ]]; then
-    if [[ "$ALLOW_EMPTY_WORKSPACE" -eq 1 ]]; then
-      printf '[runtime-deployment-preflight] OK: base_path=%s empty_workspace=allowed\n' \
-        "$BASE_PATH"
-      return
-    fi
-    fail "workspace runtime not found: $runtime_root (wrong --base-path? pass --allow-empty-workspace only for an intentional new workspace)"
-  fi
   [[ -d "$runtime_root" && ! -L "$runtime_root" ]] \
     || fail "workspace runtime is not an exact directory: $runtime_root"
 
@@ -265,13 +254,17 @@ run_gate() {
 # alone and takes no lease. A refusal here stops nothing. The full gate checks
 # the file again under the lease, because it can change in between.
 if [[ "$RUNTIME_CONFIG_ONLY" -eq 1 ]]; then
-  [[ -d "$BASE_PATH" && ! -L "$BASE_PATH" ]] \
-    || fail "base path is not an exact directory: $BASE_PATH"
   check_runtime_config "$RUNTIME_CONFIG_NEXT_BEFORE_STOP"
   printf '[runtime-deployment-preflight] OK: base_path=%s runtime_config_only=1%s\n' \
     "$BASE_PATH" "$(helper_identity)"
   exit 0
 fi
+
+# A workspace is a folder that holds .masc/config, as for masc itself. Taking the
+# lease below makes .masc and never .masc/config, so a wrong path is refused
+# before the lease, under it, and on every later run.
+[[ -d "$BASE_PATH/.masc/config" || "$ALLOW_EMPTY_WORKSPACE" -eq 1 ]] \
+  || fail "no workspace at $BASE_PATH: $BASE_PATH/.masc/config is not a folder (wrong --base-path? pass --allow-empty-workspace only for an intentional new workspace)"
 
 if [[ -n "${MASC_DEPLOYMENT_LEASE_OWNER_PID:-}" ]]; then
   "$PREFLIGHT_HELPER" \
@@ -280,11 +273,6 @@ if [[ -n "${MASC_DEPLOYMENT_LEASE_OWNER_PID:-}" ]]; then
     --owner-pid "$MASC_DEPLOYMENT_LEASE_OWNER_PID" \
     || fail "inherited BasePath lease proof is invalid"
 else
-  runtime_root="$BASE_PATH/.masc"
-  runtime_absent_before_lease=0
-  if [[ ! -e "$runtime_root" && ! -L "$runtime_root" ]]; then
-    runtime_absent_before_lease=1
-  fi
   helper_args=(
     lease-run
     --base-path "$BASE_PATH"
@@ -294,9 +282,6 @@ else
   )
   if [[ "$ALLOW_EMPTY_WORKSPACE" -eq 1 ]]; then
     helper_args+=(--allow-empty-workspace)
-  fi
-  if [[ "$runtime_absent_before_lease" -eq 1 ]]; then
-    helper_args+=(--runtime-absent-before-lease)
   fi
   exec "$PREFLIGHT_HELPER" "${helper_args[@]}"
 fi

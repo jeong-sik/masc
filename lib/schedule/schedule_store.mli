@@ -37,7 +37,12 @@ type mutation_authority =
     Both current-row and replacement ownership are checked under the ledger
     mutation lock; an earlier observation grants no authority. *)
 
-type recovery_cause = Primary_missing | Primary_unusable
+type recovery_cause =
+  | Primary_missing
+  | Primary_unusable
+  | Finished_unusable
+      (** The ledger can be read, but the file of finished schedules beside it
+          cannot. *)
 
 type queue_check = Before_withdrawal | After_withdrawal
 
@@ -129,8 +134,9 @@ type store_error =
   | Persistence_failed of string
   | Primary_ledger_unavailable of recovery_cause
       (** A readable recovery mirror is available, but the primary is missing
-          or unreadable. The mirror is observation only: no mutation, startup
-          recovery or runner tick may promote it to authoritative state. *)
+          or unreadable, or the file of finished schedules is unreadable. The
+          mirror is observation only: no mutation, startup recovery or runner
+          tick may promote it to authoritative state. *)
   | Corrupt_ledger of
       { primary_err : string
       ; recovery_err : string option
@@ -216,8 +222,9 @@ val read_state_observed :
 (** The same read as [read_state_result], retaining whether the primary or
     recovery mirror supplied it. A recovered state's counts are observations
     of that mirror, not authoritative totals or bounds on the missing primary.
-    [Primary_unusable] includes read, JSON and ledger-schema failures; raw
-    diagnostics remain in the store's existing warning/error channel. *)
+    [Primary_unusable] and [Finished_unusable] include read, JSON and
+    ledger-schema failures; raw diagnostics remain in the store's existing
+    warning/error channel. *)
 
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
 (** What one of the two files holds. [read_state] joins them. *)
@@ -267,7 +274,9 @@ val insert_request :
   ?passes_per_run:int ->
   Schedule_domain.schedule_request ->
   (Schedule_domain.schedule_request, store_error) result
-(** Stores a new [Scheduled] request. [passes_per_run] is
+(** Stores a new [Scheduled] request. An active row or a retained note
+    reserves its stable ID under the ledger lock. An unreadable note log
+    prevents insertion. [passes_per_run] is
     {!Schedule_domain.interval_fires_as_declared}'s. *)
 
 type timing_update = Replace_timing | Keep_timing | Keep_recurrence
@@ -502,6 +511,7 @@ val prune_completed :
     If neither changes, no ledger write is made. *)
 
 val append_note :
+  ?expected_instance_id:string ->
   Workspace_utils.config ->
   schedule_id:string ->
   author_id:string ->
@@ -515,7 +525,8 @@ val append_note :
     commits the note log alone. A readable
     mirror without primary authority returns [Primary_ledger_unavailable];
     unreadable ledger and mirror return [Corrupt_ledger]. An absent schedule
-    returns [Schedule_not_found].
+    returns [Schedule_not_found]. Supply the instance the caller was
+    authorized for to refuse a replacement under the same lock.
 
     Notes are keyed by the stable
     [schedule_id], not the per-instance id, so a definition replacement
@@ -525,6 +536,13 @@ val append_note :
 type notes_read_error =
   | Corrupt_notes_log of string
   | Corrupt_notes_ledger of read_error
+
+val read_notes_for_request_result :
+  Workspace_utils.config ->
+  Schedule_domain.schedule_request ->
+  (Schedule_domain.schedule_note list option, notes_read_error) result
+(** Reads the note history only for the instance the caller authorized.
+    [None] means the primary ledger did not confirm it after the read. *)
 
 val read_notes_for_schedule_result :
   Workspace_utils.config ->

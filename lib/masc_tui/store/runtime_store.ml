@@ -214,7 +214,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
             (if moved then 0 else t.Runtime_state.connector_binding_scroll_offset);
         }
   | Nav.Runtime_addons_browser ->
-      if t.Runtime_state.addon_catalog_mode then
+      if t.Runtime_state.addon_view = Catalog then
         if pane_index = 1 then
           let max_scroll = Lazy.force max_detail_scroll in
           let detail_scroll_offset =
@@ -239,6 +239,10 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
             addon_catalog_scroll_offset;
             Runtime_state.detail_scroll_offset = 0;
           }
+      else if pane_index = 1 && t.addon_view <> Browser then
+        let detail_scroll_offset = Store_scroll.clamp_scroll
+            ~max_scroll:(Lazy.force max_detail_scroll) (t.detail_scroll_offset + delta) in
+        { t with detail_scroll_offset }
       else if pane_index = 1 then
         match t.Runtime_state.browser_right_focus with
         | `Clients ->
@@ -267,6 +271,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
             }
         | `Tabs ->
             let len = List.length (Runtime_browser_store.filtered_browser_tabs t) in
+            if len = 0 then t else
             let browser_tab_selected_index =
               Text_util.clamp_index len (t.Runtime_state.browser_tab_selected_index + delta)
             in
@@ -275,8 +280,9 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
                 ~scroll:t.Runtime_state.browser_tab_scroll_offset browser_tab_selected_index
             in
             { t with Runtime_state.browser_tab_selected_index; browser_tab_scroll_offset }
+      else if t.addon_selected_index < 0 && delta = 0 then t
       else
-        let len = List.length (Runtime_addons_store.filtered_addon_instances t) in
+        let len = List.length (Runtime_addon_rows.rows t) in
         let addon_selected_index =
           Text_util.clamp_index len (t.Runtime_state.addon_selected_index + delta)
         in
@@ -284,7 +290,10 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
           Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.Runtime_state.addon_scroll_offset
             addon_selected_index
         in
-        { t with Runtime_state.addon_selected_index; addon_scroll_offset }
+        let moved = t.addon_selected_index <> addon_selected_index in
+        { t with addon_selected_index; addon_scroll_offset;
+          detail_scroll_offset = (if moved then 0 else t.detail_scroll_offset);
+          addon_view = (if moved then Runtime_state.without_logs t.addon_view else t.addon_view) }
 
 let set_filter filter_query t =
   {
@@ -305,6 +314,8 @@ let set_filter filter_query t =
     Runtime_state.pp_selected_index = 0;
     Runtime_state.pp_scroll_offset = 0;
     Runtime_state.addon_selected_index = 0;
+    Runtime_state.addon_catalog_selected_index = 0;
+    Runtime_state.addon_catalog_scroll_offset = 0;
     Runtime_state.addon_scroll_offset = 0;
     Runtime_state.browser_client_selected_index = 0;
     Runtime_state.browser_client_scroll_offset = 0;
@@ -367,6 +378,8 @@ let mark_stale_all ~now t =
     browser_lane = Observed.invalidate t.Runtime_state.browser_lane;
     browser_tabs = Runtime_state.String_map.map Observed.invalidate t.Runtime_state.browser_tabs;
     lane_addons = Observed.invalidate t.Runtime_state.lane_addons;
+    addon_history = Observed.invalidate t.Runtime_state.addon_history;
+    addon_detail = None;
     lane_addon_asks = Observed.invalidate t.Runtime_state.lane_addon_asks;
     addon_package_catalog = Observed.invalidate t.Runtime_state.addon_package_catalog;
     addon_package_preview = Observed.invalidate t.Runtime_state.addon_package_preview;

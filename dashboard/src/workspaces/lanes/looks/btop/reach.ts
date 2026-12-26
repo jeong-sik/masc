@@ -1,15 +1,14 @@
 /** Which Keeper a flow reaches, and with how much. */
 
-import type { LanesScene, SceneFlow, SceneWaiting } from '../scene'
+import { directKeeper, type LanesScene, type SceneFlow, type SceneWaiting } from '../scene'
 
 export interface Reach {
   readonly flow: SceneFlow
   /** `SceneEnd.key` of the module it stands in. */
   readonly end: string
+  readonly personal: boolean
   /** What came there in the last day. Null when it is not known. */
   readonly count: number | null
-  /** How many Keepers stand there and share it. */
-  readonly shared: number
   readonly day: SceneFlow['day']
   /** Nothing came. */
   readonly silent: boolean
@@ -21,7 +20,9 @@ export function reachOf(flows: readonly SceneFlow[]): ReadonlyMap<string, readon
   const found = new Map<string, Reach[]>()
   for (const flow of flows) for (const { end, delivered, day, waiting } of flow.receivers) for (const keeper of end.keepers) {
     const list = found.get(keeper) ?? []
-    list.push({ flow, end: end.key, count: delivered, shared: end.keepers.length, day, silent: delivered === 0, waiting: end.keepers.length === 1 ? waiting : null })
+    const personal = directKeeper(end) === keeper
+    list.push({ flow, end: end.key, personal, count: personal ? delivered : null, day: personal ? day : null,
+      silent: delivered === 0, waiting: personal ? waiting : null })
     found.set(keeper, list)
   }
   return found

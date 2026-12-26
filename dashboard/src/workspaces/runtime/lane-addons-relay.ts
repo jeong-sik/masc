@@ -10,6 +10,7 @@ import type { LaneAddonsRelayQuery } from '../../__generated__/LaneAddonsRelayQu
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { isStringArray } from '../../lib/type-guards'
 import { expectWireRecord } from '../../lib/wire-decode'
 import type {
   LaneAddonApplication,
@@ -161,6 +162,12 @@ function mapRowKind(kind: string): 'event' | 'value' | 'relation' {
   }
 }
 
+/** A package as a worker record or a declaration carries it. */
+function mapPackage(raw: unknown, context: string): NonNullable<LaneAddonInstanceRow['package']> {
+  const pkg = expectWireRecord(raw, context)
+  return { ...pkg, exported_tools: isStringArray(pkg.exported_tools) ? pkg.exported_tools : null }
+}
+
 function mapConfiguration(
   config: NonNullable<
     Extract<LaneAddonsRelayQuery['response']['laneAddons'], { __typename: 'LaneAddonsSnapshot' }>['configuration']
@@ -170,10 +177,7 @@ function mapConfiguration(
     const parsedPkg = parseJson(d.packageJson, `declarations.${d.declarationId}.packageJson`)
     const pkg = parsedPkg === undefined
       ? undefined
-      : (expectWireRecord(
-          parsedPkg,
-          `laneAddons.declarations.${d.declarationId}.package`,
-        ) as NonNullable<LaneAddonInstanceRow['package']>)
+      : mapPackage(parsedPkg, `laneAddons.declarations.${d.declarationId}.package`)
     const visibility = parseJson(d.visibilityJson, `declarations.${d.declarationId}.visibilityJson`)
     const binding = parseJson(d.bindingJson, `declarations.${d.declarationId}.bindingJson`)
     return {
@@ -183,6 +187,7 @@ function mapConfiguration(
       instance_id: d.instanceId ?? null,
       source_revision: d.sourceRevision ?? null,
       desired_revision: d.desiredRevision ?? null,
+      applied_revision: d.appliedRevision ?? null,
       application: mapApplication(d.application),
       title: d.title ?? null,
       ui_category: mapUiCategory(d.uiCategory),
@@ -229,12 +234,14 @@ export async function fetchLaneAddonsRelay(
     return err(decodeFailed('애드온 응답 형식을 확인할 수 없습니다.'))
   }
   try {
-    const instances = root.instances.map((item, idx) =>
-      expectWireRecord(
-        parseJson(item.rawJson, `instances[${idx}].rawJson`),
-        `laneAddons.instances[${idx}]`,
-      ) as unknown as LaneAddonInstanceRow,
-    )
+    const instances = root.instances.map((item, idx): LaneAddonInstanceRow => {
+      const context = `laneAddons.instances[${idx}]`
+      const row = expectWireRecord(parseJson(item.rawJson, `instances[${idx}].rawJson`), context)
+      return {
+        ...(row as unknown as LaneAddonInstanceRow),
+        ...(row.package === undefined ? {} : { package: mapPackage(row.package, `${context}.package`) }),
+      }
+    })
     const rows = root.rows.map((row, idx): Record<string, unknown> => {
       const parsedFields = parseJson(row.fieldsJson, `rows[${idx}].fieldsJson`)
       const fields = parsedFields === undefined || parsedFields === null

@@ -81,7 +81,7 @@ let fits_ceiling_for ctx descriptor =
   Tool_projection.within_ceiling ~model_projection:(result_projection_for ctx descriptor)
 ;;
 
-let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
+let handle_filesystem ?prepared_file ctx descriptor args =
   match descriptor.Keeper_tool_descriptor.runtime_handler with
   | Tool_read_file ->
     Some
@@ -99,7 +99,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
          ?continuation_channel:ctx.continuation_channel
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant
-         ?prepared_edit ?prepared_write
+         ?prepared_file
          ~args
          ())
   | Tool_ide_annotate ->
@@ -271,6 +271,15 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
 
+(* The address other machines open. A person reads the link in a channel, so a
+   server without this address gives none, rather than one that opens on this
+   machine alone. *)
+let public_base () =
+  Option.map
+    (fun (base : Public_base_url.t) -> base.text)
+    (Env_config_core.masc_http_base_url_opt ())
+;;
+
 let handle_in_process ctx descriptor args =
   let name = descriptor.Keeper_tool_descriptor.internal_name in
   match descriptor.Keeper_tool_descriptor.runtime_handler with
@@ -330,7 +339,9 @@ let handle_in_process ctx descriptor args =
   | Tool_identity_link ->
     Some
       (Keeper_identity_link.handle ~config:ctx.config ~keeper_name:ctx.meta.name
-         ~dashboard_url:Notify.dashboard_url ~args)
+         ~dashboard_url:(fun screen ->
+           Option.map (fun base -> base ^ Dashboard_link.path screen) (public_base ()))
+         ~args)
   (* A read is held to the ceiling of the projection this call's result
      crosses, as a tool that pages its output is. *)
   | Tool_identity_resource ->
@@ -349,10 +360,10 @@ let handle_in_process ctx descriptor args =
          ~args ())
   | Tool_artifact_draft ->
     Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path
-      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~keeper:ctx.meta.name ~args ())
+      ~public_base:(public_base ()) ~keeper:ctx.meta.name ~args ())
   | Tool_artifact_publish ->
     Some (Keeper_artifact_publish.handle ~base_path:ctx.config.base_path
-      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~author:ctx.meta.name ~args)
+      ~public_base:(public_base ()) ~author:ctx.meta.name ~args)
   | Tool_skill_publish ->
     Some
       (Keeper_skill_publish.handle
@@ -713,20 +724,9 @@ let handle_in_process ctx descriptor args =
   | Tool_ide_annotate -> None
 ;;
 
-let session_record_unwritten ~descriptor ~effect_disposition detail =
-  let data =
-    `Assoc
-      [ "ok", `Bool false
-      ; "error", `String "session_record_unwritten"
-      ; "tool", `String descriptor.Keeper_tool_descriptor.internal_name
-      ; "detail", `String detail
-      ]
-  in
-  Keeper_tool_execution.failure_data
-    ~class_:Tool_result.Runtime_failure
-    ~effect_disposition
-    ~message:(Yojson.Safe.to_string data)
-    data
+let session_record_unwritten ~descriptor =
+  Keeper_tool_execution.session_record_unwritten
+    ~tool_name:descriptor.Keeper_tool_descriptor.internal_name
 ;;
 
 (* [handle] hands itself to the shell-ir owner as a value: a masc stage
@@ -764,7 +764,7 @@ let after_the_call (ctx : context) ~descriptor call_effect answered =
 (* The writers of a call's result go on the session record before the result
    goes back ({!Keeper_tool_entry}): those known before the call, before it
    runs; those its handler names, after it ran. *)
-let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
+let rec handle ?prepared_file ctx ~descriptor ~args =
   (* Choose the owner once for both the session record and Execute. A
      deferred command gets a new factory from the call's meta. A foreground
      guest uses the turn's frozen factory, including its network override. *)
@@ -793,7 +793,7 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
   | Ok () ->
     let run () =
       match descriptor.Keeper_tool_descriptor.executor with
-      | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
+      | Filesystem -> handle_filesystem ?prepared_file ctx descriptor args
       | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in

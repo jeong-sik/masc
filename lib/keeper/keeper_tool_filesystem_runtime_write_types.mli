@@ -12,8 +12,7 @@
     [Fs_compat.Publication_recovery.t].
     [file_write_attempt] is the result of one attempt to write: the target
     stayed unchanged, the write succeeded with its change evidence, the Gate
-    authorized the attempt that follows, the Gate deferred it, or it failed.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    authorized the attempt that follows, the Gate deferred it, or it failed. *)
 
 type created_directory_commit = {
   component : string;

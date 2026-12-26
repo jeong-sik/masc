@@ -16,9 +16,16 @@
     Provider ids may be reused in a subsequent sealed scope; identity equality
     is not a response-boundary test for downstream consumers.
 
-    Exact tool quarantine is write-once per stream occurrence. The bridge keeps
-    the first typed quarantine kind for freeze checks; later content events at
-    that scope/index are suppressed and cannot overwrite the first failure. *)
+    Exact tool quarantine is write-once per stream occurrence: later content
+    events at that scope/index are suppressed and cannot overwrite the first
+    failure.
+
+    {!Keeper_chat_bridge_state} is what the bridge remembers. Its siblings each
+    read one part of a response: {!Keeper_chat_bridge_content} the text and the
+    reasoning, {!Keeper_chat_bridge_media} generated media,
+    {!Keeper_chat_bridge_tools} the tool calls, and
+    {!Keeper_chat_bridge_failure} what a failure does to all of them. This
+    module decides which events are read and what each reaches. *)
 
 type state
 (** Per-stream correlation state for AGENT_CORE content block indices. *)
@@ -77,9 +84,6 @@ val fail_stream : state -> reason:string -> translated_event
     came after the last response had stopped. A no-op after an attempt reported
     its own failure, whether it cut the stream (incomplete, repeating) or
     poisoned the scope: that failure is diagnosed once. *)
-(** Reads the generated-media wire cap once, so every decision in this stream
-    is made against one number even if an operator edits the env var while it
-    runs. *)
 
 val terminal_message_had_text : state -> bool
 (** [true] when the last completed provider message (or the currently open

@@ -47,10 +47,6 @@ let validate_keeper_profile ~path body =
   |> Result.map (fun _ -> ())
   |> Result.map_error Masc.Keeper_types_profile.keeper_toml_load_error_to_string
 
-let preflight_base_path base_path =
-  let normalized = Env_config.normalize_masc_base_path_input base_path in
-  if Filename.is_relative normalized then Filename.concat (Sys.getcwd ()) normalized else normalized
-
 let workspace_preflight_at_root ~root =
   let check path validate =
     let present = try let (_ : Unix.stats) = Unix.lstat path in Ok true with
@@ -73,20 +69,14 @@ let workspace_preflight_at_root ~root =
       ~config_root:(Filename.concat root Config_dir_resolver.config_dirname)
   in
   let keeper_issues =
-    match Unix.opendir directory with
-    | handle ->
-      let names = Fun.protect ~finally:(fun () -> Unix.closedir handle) (fun () ->
-        let rec collect acc = match Unix.readdir handle with
-          | name -> collect (name :: acc)
-          | exception End_of_file -> acc in
-        collect []) in
-      names |> List.sort String.compare
-      |> List.filter (fun name -> Filename.check_suffix name ".toml")
-      |> List.concat_map (fun name -> let path = Filename.concat directory name in
-        check path (validate_keeper_profile ~path))
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> []
-    | exception Unix.Unix_error (error, _, _) ->
-      [{path = directory; kind = Unreadable_state; detail = Unix.error_message error}]
+    match Masc.Keeper_types_profile_toml.keeper_toml_files directory with
+    | Ok paths ->
+      List.concat_map (fun path -> check path (validate_keeper_profile ~path)) paths
+    | Error Directory_missing -> []
+    | Error ((Not_a_directory | Directory_unread _) as error) ->
+      [{path = directory; kind = Unreadable_state;
+        detail = Masc.Keeper_types_profile_toml.keeper_directory_error_to_string
+          ~dir:directory error}]
   in
   let stores = [Goal_store.goals_filename, validate_json Goal_store.validate_state_json;
                 Goal_verification.verifications_filename, validate_json Goal_verification.validate_state_json;
@@ -105,7 +95,7 @@ let workspace_preflight_at_root ~root =
   | issues -> Workspace_needs_attention issues
 
 let workspace_preflight ~base_path =
-  let requested_root = Filename.concat (preflight_base_path base_path) Common.masc_dirname in
+  let requested_root = Filename.concat base_path Common.masc_dirname in
   (* Deployment may link .masc to a volume. Resolve that root once, then apply
      owned-child checks below the physical root rather than through the link. *)
   let unreadable detail = Workspace_needs_attention
@@ -137,7 +127,7 @@ let workspace_preflight_json ~base_path preflight =
     | Workspace_needs_attention issues -> "needs_attention", issues in
   `Assoc ["status", `String status; "read_only", `Bool true;
     "scope", `String "keeper_goal_state_schema";
-    "base_path", `String (preflight_base_path base_path);
+    "base_path", `String base_path;
     "issues", `List (List.map (fun issue -> `Assoc [
       "path", `String issue.path;
       "kind", `String (match issue.kind with Invalid_state -> "invalid_state" | Unreadable_state -> "unreadable_state");
@@ -466,7 +456,6 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         require_valid_workspace_config base_path;
         require_compatible_workspace base_path;
         require_ok "Workspace initialization" initialize;
-        let base_path = Unix.realpath base_path in
         print_endline (start_line (Printf.sprintf "Preparing %s" base_path));
         (* The workspace's own config root: the one setup initialized, the
            one whose runtime.toml the model check reads, and the one the

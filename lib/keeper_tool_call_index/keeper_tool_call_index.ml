@@ -6,9 +6,9 @@
 
 open Result.Syntax
 
-(* Bumped when the schema below changes. A file that does not carry this
-   number is deleted and rebuilt: the index is derived, so there is nothing
-   to migrate. *)
+(* Bumped when a file made with the earlier schema could not answer a read
+   below. A file that does not carry this number is deleted and rebuilt: the
+   index is derived, so there is nothing to migrate. *)
 let schema_version = 9
 
 let database_path ~ledger_dir =
@@ -29,7 +29,6 @@ CREATE TABLE IF NOT EXISTS rows (
   PRIMARY KEY (ledger_path, ledger_offset)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rows_keeper_ts ON rows(keeper_name, ts);
-CREATE INDEX IF NOT EXISTS rows_keeper_append ON rows(keeper_name, ledger_path, ledger_offset);
 CREATE INDEX IF NOT EXISTS rows_ts ON rows(ts);
 CREATE INDEX IF NOT EXISTS rows_keeper_execution ON rows(keeper_name, execution_id);
 CREATE INDEX IF NOT EXISTS rows_codebase_ts ON rows(codebase, ts, ledger_path, ledger_offset);
@@ -147,55 +146,10 @@ let with_store f = Cross_context_mutex.with_lock store_lock (fun () -> blocking 
 
 (* [generation] names one continuous append run of a file. A rewrite or
    shrink that a read finds under the same path and inode starts a new run, so
-   a position held from the old run never covers a row of the new one. *)
-type position =
-  { path : string; device : int; inode : int; generation : string; offset : int }
-type frontier = position list
-type 'a positioned = { position : position; value : 'a }
-type 'a batch = { frontier : frontier; retained : frontier; rows : 'a positioned list }
-
+   a cursor left from the old run never vouches for a row of the new one. *)
 let new_generation =
   let generate = Uuidm.v4_gen (Random.State.make_self_init ()) in
   fun () -> Uuidm.to_string (generate ())
-
-let empty_frontier = []
-let identity (p : position) = p.path, p.device, p.inode, p.generation
-let covers frontier (position : position) =
-  List.exists (fun (held : position) ->
-    identity held = identity position && held.offset >= position.offset) frontier
-
-let merge_frontiers left right =
-  List.fold_left (fun held (position : position) ->
-    let offset = List.fold_left (fun offset (previous : position) ->
-      if identity previous = identity position then max offset previous.offset else offset)
-      position.offset held in
-    { position with offset } :: List.filter (fun previous -> identity previous <> identity position) held)
-    left right
-  |> List.sort (fun a b -> compare (identity a) (identity b))
-
-let equal_frontiers left right = left = right
-let frontier_to_json frontier =
-  `List (List.map (fun (p : position) -> `Assoc
-    [ "path", `String p.path; "device", `Int p.device; "inode", `Int p.inode;
-      "generation", `String p.generation; "offset", `Int p.offset ]) frontier)
-
-let frontier_of_json = function
-  | `List rows ->
-    let rec decode acc = function
-      | [] -> Ok (merge_frontiers [] acc)
-      | `Assoc fields :: rest ->
-        (match List.assoc_opt "path" fields, List.assoc_opt "device" fields,
-           List.assoc_opt "inode" fields, List.assoc_opt "generation" fields,
-           List.assoc_opt "offset" fields with
-         | Some (`String path), Some (`Int device), Some (`Int inode),
-           Some (`String generation), Some (`Int offset)
-           when path <> "" && generation <> "" && offset >= 0 ->
-           decode ({ path; device; inode; generation; offset } :: acc) rest
-         | _ -> Error "invalid tool-call ledger position")
-      | _ -> Error "invalid tool-call ledger position"
-    in
-    decode [] rows
-  | _ -> Error "tool-call ledger frontier is not an array"
 
 type cursor =
   { boundary : int
@@ -1463,7 +1417,7 @@ let map_locations ?(wants = Fun.const true) ~files ~f locations =
         if refused (tool_of_row json)
         then rows_of_file channel ~path acc rest
         else (
-          match project (fun () -> f location json) with
+          match project (fun () -> f json) with
           | Some value -> rows_of_file channel ~path (value :: acc) rest
           | None -> rows_of_file channel ~path acc rest)
     | ([] | _ :: _) as rest -> Ok (acc, rest)
@@ -1492,7 +1446,7 @@ let map_locations ?(wants = Fun.const true) ~files ~f locations =
   by_file [] locations
 ;;
 
-let rows_of_locations ~files locations = map_locations ~files ~f:(fun _ json -> Some json) locations
+let rows_of_locations ~files locations = map_locations ~files ~f:(fun json -> Some json) locations
 
 let with_index_opt ~on_scan ~store:ledger ~read =
   with_store (fun () ->
@@ -1500,12 +1454,9 @@ let with_index_opt ~on_scan ~store:ledger ~read =
     let attempt () =
       try
         let* store = get_store ~ledger_dir in
-        (* Refresh only this ledger's directory listings. On a coarse clock a
-           new segment can leave the directory stat unchanged, even before
-           the first inspection of the new current file. *)
-        let paths_now ~refresh =
+        let paths_now () =
           match
-            Dated_jsonl.range_day_file_paths_result ~refresh ledger ~since:"1970-01-01"
+            Dated_jsonl.range_day_file_paths_result ledger ~since:"1970-01-01"
               ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
           with
           | Ok paths -> paths
@@ -1525,8 +1476,8 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         in
         File_lock_eio.with_durable_lock
           ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
-            let advance_snapshot ~refresh =
-              let paths = paths_now ~refresh in
+            let advance_snapshot () =
+              let paths = paths_now () in
               let* cursors = read_cursors store in
               let expected_names =
                 List.fold_left
@@ -1539,16 +1490,16 @@ let with_index_opt ~on_scan ~store:ledger ~read =
               let reading = read ~files store in
               (* A previous read can finish after a rename and before the
                  writer recreates the current file. Every known inode may
-                 still match, so only a fresh listing can reveal that name. *)
-              let after = paths_now ~refresh:true in
+                 still match, so only another listing can reveal that name. *)
+              let after = paths_now () in
               if List.equal String.equal paths after then reading else raise Ledger_moved
             in
             (* Give a concurrent rotation a fresh snapshot. If that snapshot
                also moves, yield the shared lock and preserve the index. *)
-            match advance_snapshot ~refresh:false with
+            match advance_snapshot () with
             | result -> result
             | exception Ledger_moved ->
-              (match advance_snapshot ~refresh:true with
+              (match advance_snapshot () with
                | result -> result
                | exception Ledger_moved ->
                  raise (Ledger_unavailable "ledger moved again during a fresh read")))
@@ -1596,7 +1547,7 @@ let latest_by_keeper ~store ~keeper_names ~project =
             | name :: rest ->
               reset_stmt stmt;
               let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
-              let* values = map_locations ~files ~f:(fun _ row -> Some (project row)) locations in
+              let* values = map_locations ~files ~f:(fun row -> Some (project row)) locations in
               let rows = match values with
                 | [] -> rows
                 | value :: _ -> String_map.add name value rows
@@ -1682,7 +1633,7 @@ let fold_spans ~store ~start ~wants ~f =
           let* (_ : unit list) =
             map_locations ~files locations
               ~wants:(fun tool -> wants ~keeper_name ~tool)
-              ~f:(fun _ row ->
+              ~f:(fun row ->
                 accumulated := f !accumulated ~keeper_name row;
                 None)
           in
@@ -1709,7 +1660,7 @@ let fold_by_execution_ids ~store ~keeper_name ~execution_ids ~init ~f =
       let* locations = select_identity_locations ~sql:select_execution_sql index
           ~keeper_name ~identities:execution_ids in
       let accumulated = ref (Ok init) in
-      let* _ = map_locations ~files ~f:(fun _ row ->
+      let* _ = map_locations ~files ~f:(fun row ->
         accumulated := (let* value = !accumulated in f value row);
         None) locations in
       Ok !accumulated) in
@@ -1717,7 +1668,7 @@ let fold_by_execution_ids ~store ~keeper_name ~execution_ids ~init ~f =
     folded
 ;;
 
-let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
+let addressed_rows ~store ~codebase ~keeper_names ~limit ~offset =
   if limit <= 0 || offset < 0 then Error "invalid addressed-row pagination"
   else with_index ~store ~read:(fun ~files index ->
     let* invalid = single_int index.db ~operation:"check observation integrity"
@@ -1727,22 +1678,18 @@ let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
     if invalid <> 0 then raise (Ledger_unavailable "canonical tool observation metadata is invalid")
     else if ambiguous <> 0 then raise (Ledger_unavailable "canonical tool observation execution identity is ambiguous")
     else
+      (* The Keepers are part of the query, so a row of another Keeper neither
+         shortens a page nor shifts the next one. *)
       let sql =
         "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
-         FROM rows WHERE codebase = ?"
-        ^ (match keeper_name with None -> "" | Some _ -> " AND keeper_name = ?")
-        ^ " ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ? OFFSET ?" in
+         FROM rows WHERE codebase = ? AND keeper_name IN (SELECT value FROM json_each(?)) \
+         ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ? OFFSET ?" in
+      let names = Yojson.Safe.to_string (Json_encode.string_list keeper_names) in
       let* locations = with_stmt index.db ~operation:"select addressed observations" sql (fun stmt ->
         let* () = bind_text index.db ~operation:"bind observation query" stmt 1 codebase in
-        let* next_idx =
-          match keeper_name with
-          | None -> Ok 2
-          | Some name ->
-            let* () = bind_text index.db ~operation:"bind observation query" stmt 2 name in
-            Ok 3
-        in
-        let* () = bind_int index.db ~operation:"bind observation query" stmt next_idx limit in
-        let* () = bind_int index.db ~operation:"bind observation query" stmt (next_idx + 1) offset in
+        let* () = bind_text index.db ~operation:"bind observation query" stmt 2 names in
+        let* () = bind_int index.db ~operation:"bind observation query" stmt 3 limit in
+        let* () = bind_int index.db ~operation:"bind observation query" stmt 4 offset in
         Result.map List.rev (collect_locations ~require_execution:true index stmt)) in
       let* rows = rows_of_locations ~files locations in
       let* () = List.fold_left (fun acc row ->
@@ -1769,7 +1716,7 @@ let fold_by_answer_source ~store ~keeper_name ~source_id ~init ~f =
         ~keeper_name ~identities:[source_id] in
     let accumulated = ref (Ok init) in
     let source_matches = ref true in
-    let* _ = map_locations ~files ~f:(fun _ row ->
+    let* _ = map_locations ~files ~f:(fun row ->
       (match answer_source_ids_of_row row with
        | Some sources when List.mem source_id sources ->
            accumulated := (let* value = !accumulated in f value row)
@@ -1780,66 +1727,6 @@ let fold_by_answer_source ~store ~keeper_name ~source_id ~init ~f =
     (* A caller's semantic refusal does not mean SQLite is stale. Preserve the
        valid derived index instead of rebuilding the entire ledger on each poll. *)
     folded
-;;
-
-let select_frontier store ~keeper_name =
-  let sql =
-    "SELECT r.ledger_path, c.device, c.inode, c.generation, MAX(r.ledger_offset) FROM rows r \
-     JOIN cursors c ON c.ledger_path = r.ledger_path WHERE r.keeper_name = ? \
-     GROUP BY r.ledger_path, c.device, c.inode, c.generation ORDER BY r.ledger_path" in
-  with_stmt store.db ~operation:"select frontier" sql (fun stmt ->
-    let* () = bind_text store.db ~operation:"bind frontier" stmt 1 keeper_name in
-    let rec loop acc =
-      match Sqlite3.step stmt with
-      | Sqlite3.Rc.ROW ->
-        if Sqlite3.column_count stmt <> 5 then
-          Error "select frontier: unexpected column types"
-        else
-          (match
-             ( text_cell (Sqlite3.column stmt 0)
-             , int_cell (Sqlite3.column stmt 1)
-             , int_cell (Sqlite3.column stmt 2)
-             , text_cell (Sqlite3.column stmt 3)
-             , int_cell (Sqlite3.column stmt 4) )
-           with
-           | Some path, Some device, Some inode, Some generation, Some offset ->
-             loop ({path; device = Int64.to_int device; inode = Int64.to_int inode;
-               generation; offset = Int64.to_int offset} :: acc)
-           | _ -> Error "select frontier: unexpected column types")
-      | Sqlite3.Rc.DONE -> Ok (merge_frontiers [] acc)
-      | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select frontier" rc)
-    in loop [])
-
-let current_frontier ~store ~keeper_name =
-  with_index ~store ~read:(fun ~files:_ index ->
-    select_frontier index ~keeper_name)
-
-let rows_after ~store ~keeper_name ~after ~project =
-  with_index ~store ~read:(fun ~files index ->
-    let* frontier = select_frontier index ~keeper_name in
-    let sql =
-      "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
-       FROM rows WHERE keeper_name = ? AND ledger_path = ? AND ledger_offset > ? \
-       AND ledger_offset <= ? ORDER BY ledger_offset DESC" in
-    let* batches =
-      with_stmt index.db ~operation:"select after frontier" sql (fun stmt ->
-        List.fold_left (fun acc (head : position) ->
-          let* batches = acc in
-          let from = List.fold_left (fun offset (prior : position) ->
-            if identity prior = identity head && prior.offset <= head.offset
-            then max offset prior.offset else offset) (-1) after in
-          reset_stmt stmt;
-          let* () = bind_text index.db ~operation:"bind frontier range" stmt 1 keeper_name in
-          let* () = bind_text index.db ~operation:"bind frontier range" stmt 2 head.path in
-          let* () = bind_int index.db ~operation:"bind frontier range" stmt 3 from in
-          let* () = bind_int index.db ~operation:"bind frontier range" stmt 4 head.offset in
-          let* locations = collect_locations index stmt in
-          let locations = List.rev locations in
-          let* positioned = map_locations ~files locations ~f:(fun (_, offset, _, _, _, _) row ->
-            Option.map (fun value -> { position = {head with offset}; value }) (project row)) in
-          Ok (positioned :: batches)) (Ok []) frontier) in
-    let retained = List.filter (covers frontier) after in
-    Ok {frontier; retained; rows = List.concat batches})
 ;;
 
 module For_testing = struct

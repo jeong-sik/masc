@@ -17,8 +17,8 @@ export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없�
 
 /** Said of a save that got no answer, while the settings cannot be read either. */
 export const UNHEARD: BilingualCopy = {
-  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.',
-  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Read again.',
+  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 불러오기]를 누르면 확인합니다.',
+  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Reload.',
 }
 
 /** Who goes by an order, as the subject of a sentence. `null` when nobody does. */
@@ -32,23 +32,23 @@ export function usersWords(keepers: number, jobs: number): BilingualCopy | null 
 
 /** `null` is the choice that leaves the effort to the service. */
 export function effortWords(effort: string | null): BilingualCopy {
-  return effort === null ? { ko: '서비스에 맡기기', en: 'Up to the service' } : same(effort)
+  return effort === null ? { ko: '제공자에 맡기기', en: 'Up to the service' } : same(effort)
 }
 
 /** The effort that turns thinking off. */
 export const NO_EFFORT = 'none'
 
 export const EFFORT_NOT_TAKEN: BilingualCopy = {
-  ko: '이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.',
-  en: 'This model does not take this effort. Choose another one.',
+  ko: '이 모델이 지원하지 않는 추론 강도입니다. 다른 값을 선택하세요.',
+  en: 'This model does not support this reasoning effort. Choose another one.',
 }
 export const CANNOT_JUDGE: BilingualCopy = { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
 
-export const THINKING_ON: BilingualCopy = { ko: '생각 켬', en: 'thinking on' }
+export const THINKING_ON: BilingualCopy = { ko: '사고 켬', en: 'thinking on' }
 
 /** What is said after a model's name: how hard it thinks, when the step sets that. */
 export function modelManner({ effort, thinking }: { readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy | null {
-  if (effort === NO_EFFORT || thinking === false) return { ko: '생각 끔', en: 'thinking off' }
+  if (effort === NO_EFFORT || thinking === false) return { ko: '사고 끔', en: 'thinking off' }
   return typeof effort === 'string' ? same(effort) : null
 }
 
@@ -59,18 +59,18 @@ export function modelWords(step: { readonly model: string; readonly effort?: str
 
 /** Said of what a step had set, when the model chosen for it does not take that. */
 export const mannerLostWords = ({ ko, en }: BilingualCopy): string =>
-  say(`이 모델은 지금 칸의 추론 설정(${ko})을 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the reasoning setting of this step (${en}). It is left out.`)
+  say(`이 모델은 지금 단계의 추론 설정(${ko})을 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the reasoning setting of this step (${en}). It is left out.`)
 
 /** What a step sends along with each call belongs to its service, so it is left behind when the step goes to another one. */
 export function leftBehindWords(values: ModelStep['request']): string {
   const list = [...new Set(values.map(({ key, valueJson }) => `${key} ${valueJson}`))].join(', ')
-  return say(`함께 보내던 값(${list})은 새 서비스로 가져가지 않습니다.`, `The values sent along (${list}) do not go to another service.`)
+  return say(`요청 옵션(${list})은 새 제공자로 가져가지 않습니다.`, `The request options (${list}) do not go to another service.`)
 }
 
 /** Said of the accounts some steps name, which are of the service they go away from. */
 export function accountsLeftWords(labels: readonly string[]): string {
   const list = [...new Set(labels)].join(', ')
-  return say(`칸에 따로 적은 계정(${list})은 새 서비스로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
+  return say(`단계에 따로 적은 계정(${list})은 새 제공자로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
 }
 
 /** What an account costs, by who sends the bill. */
@@ -81,7 +81,7 @@ export function billingWords(billing: ModelAccount['billing']): BilingualCopy {
     case 'API_KEY':
       return { ko: 'API 요금', en: 'Pay per use' }
     case 'LOCAL':
-      return { ko: '내 컴퓨터', en: 'Your machine' }
+      return { ko: '로컬', en: 'Local' }
     default: {
       const unnamed: '%future added value' = billing
       void unnamed
@@ -150,7 +150,7 @@ export function seatWords(seat: SeatName): { readonly name: BilingualCopy; reado
       return {
         name: { ko: '이미지 만들기', en: 'Making images' },
         about: {
-          ko: 'Keeper가 이미지를 생성할 때 부릅니다. Keeper의 모델이 직접 생성할 수 있으면 그 모델이 먼저입니다.',
+          ko: 'Keeper가 이미지를 생성할 때 호출합니다. Keeper의 모델이 직접 생성할 수 있으면 그 모델이 먼저입니다.',
           en: 'Called when a Keeper generates images. The Keeper’s own model comes first when it can.',
         },
       }
@@ -302,6 +302,12 @@ export function clockWords(at: number, now: number): BilingualCopy {
     ko: `${target.getMonth() + 1}월 ${target.getDate()}일 ${time}`,
     en: `${target.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${time}`,
   }
+}
+
+/** When an account that rests is called again, `at` in Unix seconds. */
+export function backWords(at: number, now: number): BilingualCopy {
+  const when = clockWords(at, now)
+  return { ko: `${when.ko}에 다시 사용 가능합니다`, en: `Available again ${when.en}` }
 }
 
 const AGO = { ko: new Intl.RelativeTimeFormat('ko'), en: new Intl.RelativeTimeFormat('en') }

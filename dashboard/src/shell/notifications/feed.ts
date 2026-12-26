@@ -27,7 +27,7 @@ import type {
   RuntimeAlertsFeed,
   TaskFeedItem,
 } from './diff'
-import { isRecord } from '../../lib/type-guards'
+import { isRecord, isStringArray } from '../../lib/type-guards'
 import { firstLineTitle } from '../../lib/first-line-title'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
@@ -246,7 +246,7 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
     if (
       typeof raw.lane_id !== 'string'
       || raw.lane_id === ''
-      || !isNames(models)
+      || !isStringArray(models)
       || !releaseAtValid
       || !releaseModelValid
       || !releasePaired

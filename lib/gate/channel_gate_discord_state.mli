@@ -44,14 +44,14 @@ val bind :
   channel_id:string ->
   keeper_name:string ->
   actor_name:string ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
 (** Create or update a channel→keeper binding, append an audit
     event, and return the resulting binding row as JSON. *)
 
 val unbind :
   channel_id:string ->
   actor_name:string ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
 (** Remove a channel→keeper binding, append an audit event, and
     return the removed binding row as JSON. *)
 
@@ -59,7 +59,7 @@ val unbind_if_keeper :
   channel_id:string ->
   expected_keeper_name:string ->
   actor_name:string ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
 (** Atomically remove a binding only while it still belongs to the expected
     Keeper. *)
 
@@ -68,7 +68,7 @@ val bind_target :
   keeper_name:string ->
   stance:Channel_gate_discord_binding.stance ->
   actor_name:string ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
 (** Create or replace the row of a channel or a server with its stance, append
     an audit event, and return the connector status. {!bind} is this with a
     channel target and the default stance. *)
@@ -88,10 +88,9 @@ val unbind_target :
   target:Channel_gate_discord_binding.target ->
   actor_name:string ->
   unit ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
 (** Remove the row of a channel or a server. With [expected_keeper_name] the
-    row goes only while that Keeper still owns it ("binding changed"
-    otherwise); a missing row is "binding not found". *)
+    row goes only while that Keeper still owns it. *)
 
 (** {1 In-process gateway support}
 
@@ -205,6 +204,12 @@ val bound_targets :
 
 val bound_targets_result :
   keeper_name:string -> (bound_targets, binding_lookup_error) result
+
+val bound_targets_of_keepers_result :
+  keeper_names:string list ->
+  ((string * bound_targets) list, binding_lookup_error) result
+(** Everything bound to each of [keeper_names], in that order, all from one
+    reading of the binding store. *)
 
 val configured_channel_ids_result :
   unit -> (string list, binding_lookup_error) result

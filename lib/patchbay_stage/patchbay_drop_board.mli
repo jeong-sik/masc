@@ -7,10 +7,9 @@ type utility_decl = {
 }
 
 type walk_decl = { walk_id : Patchbay_first_class.slug }
-(** A walk the patch declares in [[walks]]. The dock reads which walks
-    exist. Which cables a walk may hold is judged when the patch is saved
-    (RFC a-patch-cable-runs-a-named-keeper-walk §3.10): a wiring is drawn
-    one cable at a time, and the rules hold only for the finished one. *)
+(** A walk the patch declares in [[walks]]. The dock checks that a walk
+    exists and that this cable can join its two jacks. Saving checks the
+    entire wiring, including the reviewer and the return path. *)
 
 type addon_catalog_entry = {
   run_id : string;

@@ -112,11 +112,9 @@ type harness_verdict_row = {
   task_id : string;
   task_title : string;
   agent_name : string;
-  gate : string;
   decision : harness_verdict_decision;
   reason : string;
   evaluator_runtime : string;
-  fallback_reason : string option;
   notes_hash : string;
 }
 
@@ -137,19 +135,15 @@ type harness_calibration = {
   false_positive_count : int;
   false_negative_count : int;
   agreement_rate : float option;
-  fallback_count : int;
   distinct_runtime_count : int;
   verdicts_with_generator_runtime : int;
   distinct_runtime_rate : float option;
-  recent_fallback_reasons : string list;
   unreadable_record_count : int;
 }
 
 type harness_health = {
   generated_at : float;
   scope_note : string;
-  evaluator_status : string;
-  fallback_ratio : float option;
   last_signal_at : float option;
   calibration : harness_calibration;
   recent_verdicts : harness_verdict_row list;

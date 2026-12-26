@@ -1,6 +1,7 @@
 /** One order: its steps, and the Keepers that walk it. A Keeper from another card can be dropped on it. */
 
 import { useState, type DragEvent } from 'react'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { Answers } from './answers'
 import { useAsking } from './asking'
@@ -12,18 +13,18 @@ import { OrderKeepers, useMoveKeeper } from './order-keepers'
 import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
 import { CardNote } from './save-note'
 import { OrderWindow } from './window-choice'
-import { clockWords, fusionPresets, say } from './words'
+import { backWords, fusionPresets, say } from './words'
 
 /** What the server says of an order nobody can answer. Its steps, right above, say why. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
   const { stored, now } = useModels()
   const saved = orderNamed(stored, order.name)
   if (!saved || saved.answersNow || saved.steps.length === 0 || !stored.running) return null
-  const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
+  const back = typeof saved.resumesAt === 'number' ? backWords(saved.resumesAt, now) : null
   return html`
     <p className="mdl-stuck">
-      ${say('지금은 이 순서로 답할 수 없습니다.', 'Nothing in this order can answer right now.')}
-      ${back && ` ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}`}
+      ${say('지금은 이 순서로 응답할 수 없습니다.', 'Nothing in this order can answer right now.')}
+      ${back && ` ${resolveCopy(back)}.`}
     </p>
   `
 }
@@ -96,8 +97,8 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
           : html`
             <div className="mdl-card-title">
               <h3>${order.name}</h3>
-              ${shown.defaultOrder === order.name && html`<span className="mdl-mark">${say('따로 정하지 않은 Keeper', 'Default')}</span>`}
-              ${shown.spareOrder === order.name && html`<span className="mdl-mark">${say('다른 순서가 막혔을 때', 'When another order fails')}</span>`}
+              ${shown.defaultOrder === order.name && html`<span className="mdl-mark">${say('기본 순서', 'Default')}</span>`}
+              ${shown.spareOrder === order.name && html`<span className="mdl-mark">${say('예비 순서', 'Spare')}</span>`}
             </div>
             <${OrderWindow} order=${order} />
           `}

@@ -43,31 +43,6 @@ val initial_session_title_of_turn :
     blank prompts return [None] so existing session titles are never
     overwritten. *)
 
-(** A file a reply carries, as the channel will show it. *)
-type outgoing_file =
-  { filename : string
-  ; title : string option
-  ; content_type : string
-  ; size_bytes : int
-  ; stand_in : Keeper_chat_review.block option
-      (** The description of an upload substitute, when one is selected. *)
-  }
-
-(** All a run leaves for the channel, before any of it is sent. *)
-type outgoing_reply =
-  { stage : Keeper_chat_run_signal.reply_stage
-      (** For the host's refusal notice. Never included in the draft. *)
-  ; text : string
-      (** The visible answer with private file references removed. Empty
-          for a run that ended without one. *)
-  ; blocks : Keeper_chat_review.block list
-      (** Descriptions and public destinations without transport credentials. *)
-  ; files : outgoing_file list
-      (** Only files selected for upload, with masked labels. *)
-  ; unavailable_files : int
-      (** Distinct read and masking failures. No private metadata or diagnostics. *)
-  }
-
 val adapter_loop :
   authorize:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -85,7 +60,7 @@ val adapter_loop :
   events:Keeper_chat_events.t ->
   ?base_path:string ->
   ?base_url:string ->
-  release_reply:(outgoing_reply -> (unit, string) result) option ->
+  release_reply:(Keeper_chat_slack_release.reply -> (unit, string) result) option ->
   ?on_upload:(Connector_upload.t -> unit) ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->
@@ -158,7 +133,7 @@ val adapter_loop :
     [Tool_context_block] stays out of the conversation.
 
     [base_url] identifies the local server for attachment URLs. The default
-    is {!Env_config_core.masc_http_base_url_result}. Failed uploads and missing
+    is {!Env_config_runtime.Transport.local_base_url}. Failed uploads and missing
     files never post a local URL. After a text that arrived, one message
     reports the number of missing files ({!Keeper_chat_left_out}). A missing
     file fails a media-only reply and any reply where this notice fails.
@@ -188,7 +163,7 @@ val adapter_loop :
     result adds uncertainty. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
     answer the channel received in full, including tables and charts
-    extracted from its text ({!Keeper_chat_reply_draft.answer_turn}).
+    extracted from its text ({!Keeper_chat_reply_draft.delivery}).
     A failed or partial send, a status, a rich message alone and an error
     notice carry [None].
     A supplementary file failure leaves the received text and its [answer]
@@ -221,125 +196,3 @@ val adapter_loop :
     cards as errors. The callback defaults to a no-op.
 
     The loop exits after one turn. *)
-
-module For_testing : sig
-  val approval_poster :
-    keeper_name:string ->
-    clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-    token:string ->
-    pending:(unit -> bool) ->
-    permitted:(unit -> bool) ->
-    (unit -> bool) option
-
-  val escape_mrkdwn_text : string -> string
-
-  val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
-
-  val link_block_json :
-    url:string -> title:string -> description:string option -> Yojson.Safe.t
-
-  val content_blocks_of_text :
-    ?allow_subteam:bool -> ?mentionable:string list -> string -> Yojson.Safe.t list
-  (** The blocks an answer's text becomes; nobody is mentionable by default
-      and strict [<!subteam^S...>] tokens stay intact unless
-      [~allow_subteam:false]. *)
-
-  val message_blocks_of_text :
-    mention_user_ids:string list -> string -> Yojson.Safe.t list
-
-  val final_message_blocks :
-    content:string -> event_blocks:Yojson.Safe.t list -> Yojson.Safe.t list
-  (** Merge text-derived blocks with explicitly emitted rich event blocks in
-      final delivery order. *)
-
-  val build_session_status_body :
-    channel:string ->
-    thread_ts:string ->
-    ?title:string ->
-    status:Keeper_chat_slack_post.session_status ->
-    unit ->
-    string
-  (** Pure agents.sessions.setStatus JSON builder used to prove session status
-      and optional initial session title encoding. *)
-
-  val task_display_mode_of_chunks :
-    Slack_chat_stream.chunk list -> Slack_chat_stream.task_display_mode option
-  (** Production [chat.startStream] task_display_mode selection helper. *)
-
-  val make_initial_title_status_sender :
-    ?initial_session_title:string ->
-    send:(?title:string -> status:Keeper_chat_slack_post.session_status -> unit -> (unit, Keeper_chat_slack_post.error) result) ->
-    unit ->
-    (status:Keeper_chat_slack_post.session_status -> (unit, Keeper_chat_slack_post.error) result)
-  (** Production once-only initial session title consumption wrapper used by
-      {!adapter_loop}. *)
-
-  val build_message_body :
-    ?allow_subteam:bool ->
-    ?mentionable:string list ->
-    channel:string ->
-    content:string ->
-    blocks:Yojson.Safe.t list ->
-    ?thread_ts:string ->
-    unit ->
-    string
-  (** Pure chat.postMessage JSON builder used to prove deferred replies retain
-      the originating Slack thread. *)
-
-  type stream_transport = Keeper_chat_slack_stream.stream_transport =
-    { start_stream :
-        chunks:Slack_chat_stream.chunk list -> (string, Slack_chat_stream.error) result
-    ; append_stream :
-        ts:string ->
-        chunks:Slack_chat_stream.chunk list ->
-        (unit, Slack_chat_stream.error) result
-    ; stop_stream :
-        wait:Slack_chat_stream.rate_limit_wait ->
-        ts:string ->
-        chunks:Slack_chat_stream.chunk list ->
-        blocks:Yojson.Safe.t list ->
-        session_status:Keeper_chat_slack_post.session_status ->
-        (unit, Slack_chat_stream.error) result
-    ; delete_stream : ts:string -> (unit, Keeper_chat_slack_post.error) result
-    }
-
-  val adapter_loop :
-    keeper_name:string ->
-    ?mentionable:string list ->
-    ?extra_mentionable:(unit -> string list) ->
-    events:Keeper_chat_events.t ->
-    ?stream_transport:Keeper_chat_slack_stream.stream_transport ->
-    ?begin_post:((Slack_rest_client.post_state -> unit) -> unit) ->
-    send_plain:(content:string -> (unit, Keeper_chat_slack_post.error) result) ->
-    send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, Keeper_chat_slack_post.error) result) ->
-    ?post_approval:
-      (wait:Slack_rest_client.rate_limit_wait ->
-       content:string -> blocks:Yojson.Safe.t list -> (string, Keeper_chat_slack_post.error) result) ->
-    ?update_approval:
-      (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, Keeper_chat_slack_post.error) result) ->
-    ?approval_registry:Keeper_tool_approval_registry.t ->
-    ?approval_channel_id:string ->
-    ?approval_registration:string ->
-    ?set_activity_status:(status:Keeper_chat_slack_post.session_status -> (unit, Keeper_chat_slack_post.error) result) ->
-    ?session_turn:Slack_session_turn.t ->
-    ?now:(unit -> float) ->
-    ?base_path:string ->
-    ?upload_files:
-      (on_sharing:(Slack_rest_client.post_state -> unit) ->
-       Slack_rest_client.upload_file_spec list ->
-       (string list, Slack_rest_client.upload_failure) result) ->
-    ?file_snapshot:(unit -> Keeper_secret_redaction.t) ->
-    ?base_url:string ->
-    ?release_reply:(outgoing_reply -> (unit, string) result) ->
-    ?on_upload:(Connector_upload.t -> unit) ->
-    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
-    ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->
-    unit ->
-    unit
-  (** Test seam for the outbound transport. Without [stream_transport] the
-      answer goes out through [send_blocks] as a plain message. Activity
-      failures never settle terminal delivery. [begin_post] plays the
-      authorization and rate-limit stages of a mock message, stream start
-      or stop. It defaults to a single authorized attempt. [file_snapshot]
-      supplies the masking policy for this loop only. *)
-end

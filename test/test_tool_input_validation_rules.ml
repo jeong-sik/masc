@@ -178,6 +178,62 @@ let test_invalid_string_to_integer () =
     Alcotest.(check bool) "mentions count" true (string_contains msg "count")
   | Pass | Proceed _ -> Alcotest.fail "Expected Reject for non-coercible string"
 
+(* A client may write a whole number as 5.0, and the schema calls that an
+   integer. The handlers read [`Int] and take any other form for a field that
+   was left out, so the accepted call carries the integer. *)
+let test_a_whole_number_reaches_a_host_handler_as_an_integer () =
+  let integer = `Assoc [ "type", `String "integer" ] in
+  let schema : Yojson.Safe.t =
+    `Assoc
+      [ "type", `String "object"
+      ; ( "properties"
+        , `Assoc
+            [ "count", integer
+            ; "limit", `Assoc [ "type", `List [ `String "integer"; `String "null" ] ]
+            ; "ratio", `Assoc [ "type", `String "number" ]
+            ; "lines", `Assoc [ "type", `String "array"; "items", integer ]
+            ; ( "rows"
+              , `Assoc
+                  [ "type", `String "array"
+                  ; ( "items"
+                    , `Assoc
+                        [ "type", `String "object"
+                        ; "properties", `Assoc [ "line", integer ]
+                        ; "additionalProperties", `Bool false
+                        ] )
+                  ] )
+            ] )
+      ; "additionalProperties", `Bool false
+      ]
+  in
+  let call (whole : int -> Yojson.Safe.t) : Yojson.Safe.t =
+    `Assoc
+      [ "rows", `List [ `Assoc [ "line", whole 7 ] ]
+      ; "count", whole 5
+      ; "limit", whole 3
+      ; "lines", `List [ whole 1; whole 2 ]
+      ; "ratio", `Float 2.0
+      ]
+  in
+  let sent = call (fun value -> `Float (Float.of_int value)) in
+  let check contract =
+    Tool_input_contract.check_arguments ~contract ~schema ~name:"whole_numbers"
+      ~args:sent
+  in
+  (match check Tool_input_contract.Host_tool with
+   | Ok (prepared, Tool_input_contract.Accepted_normalized) ->
+     Alcotest.(check string) "every declared integer is one, and nothing else changed"
+       (Yojson.Safe.to_string (call (fun value -> `Int value)))
+       (Yojson.Safe.to_string prepared)
+   | Ok (_, (Tool_input_contract.Accepted_empty_schema | Accepted_valid | Accepted_external_subset))
+     -> Alcotest.fail "the change to the arguments is not reported"
+   | Error rejection -> Alcotest.fail rejection.Tool_input_contract.message);
+  match check Tool_input_contract.External_export with
+  | Ok (forwarded, (_ : Tool_input_contract.accepted)) ->
+    Alcotest.(check bool) "the worker of an export gets the number as it was written" true
+      (Yojson.Safe.equal sent forwarded)
+  | Error rejection -> Alcotest.fail rejection.Tool_input_contract.message
+
 (* ================================================================ *)
 (* Test: correct types pass without coercion                        *)
 (* ================================================================ *)
@@ -785,6 +841,8 @@ let suites =
       ; Alcotest.test_case "int -> number (widening)" `Quick test_coerce_int_to_number
       ; Alcotest.test_case "Intlit -> Int (normalize)" `Quick test_coerce_intlit_to_integer
       ; Alcotest.test_case "non-numeric string -> reject" `Quick test_invalid_string_to_integer
+      ; Alcotest.test_case "a whole number reaches a host handler as an integer" `Quick
+        test_a_whole_number_reaches_a_host_handler_as_an_integer
       ] )
   ; ( "correct_types"
     , [ Alcotest.test_case "string passes" `Quick test_correct_string

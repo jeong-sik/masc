@@ -31,7 +31,7 @@ val emit_tool_exec :
     predicate); [meta.name] is carried for the payload-side identity fallback.
     [keeper_turn_id] is the absolute Keeper-lane turn and [agent_core_turn] is the
     model/tool-loop step inside it; task identity is carried separately and is
-    never substituted for either turn id. Typed outcome JSON is preserved
-    without reconstructing a string category, except Board tools omit that
-    payload on the public bus because error/resource text can contain private
-    Board data; their metadata carries [tool_io_redacted=true]. *)
+    never substituted for either turn id. Every signed-in reader is given the
+    event, so an outcome that carries text of the call, an error's reason or a
+    conflicting resource, is written as null, and so is a [task_id] that is not
+    a well-formed id; [success] still says how the call ended. *)

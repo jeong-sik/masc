@@ -351,6 +351,8 @@ let describe_stop rejected_to_string = function
     Printf.sprintf "request not sent: negative body limit %d" limit
   | Not_sent Masc_http_client.Pool.No_resolved_addresses ->
     "request not sent: no resolved addresses"
+  | Not_sent Masc_http_client.Pool.Not_an_http_address ->
+    "request not sent: not an http address"
 ;;
 
 let stop_reason_to_string reason = describe_stop result_to_string reason

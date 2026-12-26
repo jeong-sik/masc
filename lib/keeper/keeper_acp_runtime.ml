@@ -657,6 +657,7 @@ let run_without_lifecycle
   in
   let launch : Keeper_acp_host.launch =
     { keeper_name
+    ; base_path
     ; runtime_id
     ; tool_surface_sha256
     ; cwd = native_cwd
@@ -668,6 +669,7 @@ let run_without_lifecycle
     ; git_author_environment
     ; kept_home
     ; keeps_session
+    ; resumed_session
     }
   in
   let blocks_of_prompt text =

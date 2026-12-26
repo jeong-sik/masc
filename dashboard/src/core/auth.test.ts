@@ -22,18 +22,31 @@ import {
   resetAuthStateForTests,
   resolveWorkspaceUrl,
   sameOriginBasePath,
-  scheduleForbiddenRoleRecheck,
+  recheckSession,
   selectWorkspace,
   sessionEpoch,
   wipeTransientSecrets,
   workspaceTargets,
 } from './auth'
+import { makeSignedInSession } from '../test-support/auth-session'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+/** Headers and bytes arrive, but this stream stays open even after the request is cancelled. */
+function unfinishedJson(payload: unknown) {
+  let finish!: () => void
+  const response = new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)))
+      finish = () => controller.close()
+    },
+  }))
+  return { response, finish }
 }
 
 describe('core/auth', () => {
@@ -582,6 +595,17 @@ describe('core/auth', () => {
     }
   })
 
+  it('is signed out once another tab has signed out', () => {
+    authSession.value = makeSignedInSession()
+    const dispose = installAuthLifecycleGuards()
+    try {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'masc.core.account_marker', newValue: null }))
+      expect(authSession.value.kind).toBe('signed_out')
+    } finally {
+      dispose()
+    }
+  })
+
   it('bumps sessionEpoch and exits signed-in state on visibilitychange when session expires or workspace_id drifts', async () => {
     let sessionAlive = true
     const serverWorkspace = 'ws-initial'
@@ -616,7 +640,7 @@ describe('core/auth', () => {
       document.dispatchEvent(new Event('visibilitychange'))
       await new Promise((r) => setTimeout(r, 0))
 
-      expect(authSession.value.kind).toBe('account_changed')
+      expect(authSession.value.kind).toBe('signed_out')
       expect(currentSessionEpoch()).toBe(epochBeforeVis + 1)
       expect(getActiveCsrfToken()).toBeNull()
     } finally {
@@ -681,7 +705,66 @@ describe('core/auth', () => {
     expect(currentSessionEpoch()).toBe(epochBeforeDrift + 1)
   })
 
-  it('reconciles whoami drift and throttles scheduleForbiddenRoleRecheck on 403 demotions', async () => {
+  it.each(['/auth/session', '/api/v1/auth/whoami'])('can refresh CSRF again after the %s body stalled', async (path) => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const stalled = unfinishedJson(null)
+    const answer: typeof fetch = async (input) => {
+      if (String(input) === '/auth/session') return jsonResponse({ user_id: session.accountId, csrf_token: 'fresh' })
+      if (String(input) === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: session.accountId }, role: session.role })
+      }
+      throw new Error(`Unexpected request to ${input}`)
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const completed = vi.fn()
+      void refreshSessionCsrf((input) =>
+        String(input) === path ? Promise.resolve(stalled.response) : answer(input),
+      ).then(completed)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(stalled.response.bodyUsed).toBe(true)
+      await vi.runOnlyPendingTimersAsync()
+      expect(completed).toHaveBeenCalledWith(null)
+      expect(authSession.peek()).toEqual(session)
+      expect(await refreshSessionCsrf(answer)).toBe('fresh')
+      expect(getActiveCsrfToken()).toBe('fresh')
+    } finally {
+      stalled.finish()
+      vi.useRealTimers()
+    }
+  })
+
+  it('can check the next refusal after the previous whoami body stalled', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const epoch = currentSessionEpoch()
+    const stalled = unfinishedJson({ principal: { kind: 'human', id: 'another-person' }, role: 'worker' })
+    const first = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => stalled.response)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      recheckSession(first)
+      await vi.advanceTimersByTimeAsync(0)
+      const signal = first.mock.calls[0]?.[1]?.signal
+      expect(stalled.response.bodyUsed).toBe(true)
+      expect(signal?.aborted).toBe(false)
+
+      await vi.runOnlyPendingTimersAsync()
+      expect(signal?.aborted).toBe(true)
+      expect(authSession.peek()).toEqual(session)
+      expect(currentSessionEpoch()).toBe(epoch)
+
+      recheckSession(async () => new Response(null, { status: 401 }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(authSession.peek().kind).toBe('signed_out')
+      expect(currentSessionEpoch()).toBe(epoch + 1)
+    } finally {
+      stalled.finish()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reconciles whoami drift and throttles recheckSession on 403 demotions', async () => {
     authSession.value = {
       kind: 'signed_in',
       accountId: 'acct-reconcile',
@@ -702,12 +785,12 @@ describe('core/auth', () => {
     expect(reconcileSessionWhoami(epoch0, 'acct-reconcile', 'admin')).toBe(true)
     expect(currentSessionEpoch()).toBe(epoch0)
 
-    // scheduleForbiddenRoleRecheck demotes role on 200 whoami and respects cooldown
+    // recheckSession demotes role on 200 whoami and respects cooldown
     const recheckFetch = vi.fn(async () =>
       jsonResponse({ principal: { kind: 'human', id: 'acct-reconcile' }, role: 'worker' }),
     )
-    scheduleForbiddenRoleRecheck(recheckFetch as unknown as typeof fetch)
-    scheduleForbiddenRoleRecheck(recheckFetch as unknown as typeof fetch) // throttled
+    recheckSession(recheckFetch as unknown as typeof fetch)
+    recheckSession(recheckFetch as unknown as typeof fetch) // throttled
     await vi.waitFor(() => {
       expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
     })
@@ -721,7 +804,7 @@ describe('core/auth', () => {
     expect(getActiveCsrfToken()).toBeNull()
     expect(currentSessionEpoch()).toBe(epochBeforeUnrec + 1)
 
-    // Unsupported role in scheduleForbiddenRoleRecheck also fails closed to unavailable & clears CSRF
+    // Unsupported role in recheckSession also fails closed to unavailable & clears CSRF
     resetAuthStateForTests()
     authSession.value = {
       kind: 'signed_in',
@@ -737,7 +820,7 @@ describe('core/auth', () => {
     const badRoleFetch = vi.fn(async () =>
       jsonResponse({ principal: { kind: 'human', id: 'acct-recheck-bad' }, role: 'unknown_future_role' }),
     )
-    scheduleForbiddenRoleRecheck(badRoleFetch as unknown as typeof fetch)
+    recheckSession(badRoleFetch as unknown as typeof fetch)
     await vi.waitFor(() => {
       expect(authSession.value.kind).toBe('unavailable')
     })

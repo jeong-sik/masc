@@ -36,6 +36,10 @@ val read : Addon_database.row -> int -> (kept option, string) result
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val playing : Radio_store_database.t -> channel:string -> (kept option, string) result
+(** The single row marked playing. Its end may already have passed at the
+    instant being observed. *)
+
 val heard_in :
   Radio_store_database.t -> channel:string -> thread:string -> words_only:bool -> most:int ->
   (kept list, string) result

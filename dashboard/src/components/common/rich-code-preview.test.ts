@@ -19,7 +19,8 @@ import {
   resolvePeleThemeVars,
   richCodeKind,
 } from './rich-code-preview'
-import { StructuredChartView, parseChartFenceJson } from './structured-chart'
+import { parseChartFenceJson } from '../../lib/chart-block'
+import { StructuredChartView } from './structured-chart'
 import diagramFenceTags from '../../lib/diagram-fence-tags.json'
 
 // Minimal valid SMF Format 0 MIDI file (1 track, middle C quarter note, 120 BPM).
@@ -36,6 +37,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-dashboard-look')
 })
 
 function exercisePreview(button: HTMLElement) {
@@ -277,6 +279,36 @@ describe('Pele 33-type diagram support & theme variables', () => {
     expect(errCard.querySelector('pre code')?.textContent).toContain('totally_unknown_directive')
   })
 
+  it('repaints an open diagram when only the picture is hidden and restored', async () => {
+    const style = document.createElement('style')
+    style.textContent = `
+      .rich-code-card { --fg-1: #111111; }
+      html[data-dashboard-look="ink"] .rich-code-card { --fg-1: #203e54; }
+    `
+    document.head.append(style)
+    const root = document.documentElement
+    root.dataset.dashboardLook = 'ink'
+    try {
+      const view = render(html`
+        <${RichCodePreviewCard} kind="diagram" lang="mermaid" source=${'flowchart LR\n  A --> B'} />
+      `)
+      const image = await view.findByRole('img', {}, { timeout: 10000 })
+      const foreground = () => {
+        const url = image.getAttribute('src') ?? ''
+        const xml = decodeURIComponent(url.slice(url.indexOf(',') + 1))
+        const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').querySelector('svg')
+        return svg?.style.getPropertyValue('--pele-fg')
+      }
+      expect(foreground()).toBe('#203e54')
+      await act(async () => { delete root.dataset.dashboardLook })
+      expect(foreground()).toBe('#111111')
+      await act(async () => { root.dataset.dashboardLook = 'ink' })
+      expect(foreground()).toBe('#203e54')
+    } finally {
+      style.remove()
+    }
+  })
+
   it('mounts and cleans up rich previews cleanly via enhanceRichCode', async () => {
     const root = document.createElement('div')
     root.innerHTML = '<pre><code class="language-chart">{"type":"bar","title":"Q1","labels":["A","B"],"series":[{"label":"Rev","values":[10,20]}]}</code></pre>'
@@ -309,6 +341,36 @@ describe('Structured charts (line / bar / area / pie) & markdown-blocks fence pa
 
     expect(parseChartFenceJson('{ invalid json')).toBeNull()
     expect(parseChartFenceJson('{"title":"No series"}')).toBeNull()
+  })
+
+  it('shows the source, and no chart, when a value is missing or the type is not a chart the server draws', () => {
+    const chart = {
+      type: 'line', title: '응답 시간', labels: ['월', '화', '수'],
+      series: [{ label: 'p95', values: [12, 20, 30] }],
+    }
+    const shown = (fields: Record<string, unknown>) => {
+      cleanup()
+      const source = JSON.stringify({ ...chart, ...fields })
+      const view = render(html`<${RichCodePreviewCard} kind="chart" source=${source} />`)
+      return view.queryByTestId('structured-chart') ? 'chart'
+        : view.getByTestId('chart-error-card').textContent!.includes(source) ? 'source' : 'nothing'
+    }
+    expect(shown({})).toBe('chart')
+    // Without the gap the 30 of 수 would be drawn under 화.
+    expect(shown({ series: [{ label: 'p95', values: [12, null, 30] }] })).toBe('source')
+    expect(shown({ series: [chart.series[0], { label: 'p99' }] })).toBe('source')
+    expect(shown({ type: 'scatter' })).toBe('source')
+    expect(shown({ title: undefined })).toBe('source')
+    expect(shown({ labels: ['월', null, '수'] })).toBe('source')
+  })
+
+  it('reads the type under each of its names, and a number as a label', () => {
+    const fence = (fields: Record<string, unknown>) => parseChartFenceJson(JSON.stringify({
+      title: '연도별 주문', labels: [2025, 0.5], series: [{ label: '주문', values: [3, 5] }], ...fields,
+    }))
+    for (const name of ['type', 'chart_type', 'chartType', 'kind']) {
+      expect(fence({ [name]: 'bar' })).toMatchObject({ chartType: 'bar', labels: ['2025', '0.5'] })
+    }
   })
 
   it('renders line, bar, area, and pie charts with negative/decimal ticks, X labels, and interactive hover readout', () => {

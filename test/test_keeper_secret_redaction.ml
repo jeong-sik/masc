@@ -208,6 +208,7 @@ let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
       ~keeper_name
   in
   let direct () = R.snapshot ~base_path:base ~keeper_name in
+  let turn_start () = R.snapshot_waiting ~base_path:base ~keeper_name in
   let first = direct () in
   let jobs_before = listing_jobs () in
   Alcotest.(check bool) "unchanged files give the snapshot this domain holds" true
@@ -222,6 +223,11 @@ let test_the_waiting_snapshot_lists_the_files_on_the_pool () =
     (R.redact_text rebuilt ("b=" ^ second_secret)) second_secret;
   Alcotest.(check bool) "both forms hold one snapshot" true
     (R.For_testing.shares_compiled_patterns rebuilt (direct ()));
+  let jobs_before = listing_jobs () in
+  Alcotest.(check bool) "a turn start is given that snapshot too" true
+    (R.For_testing.shares_compiled_patterns rebuilt (turn_start ()));
+  Alcotest.(check int) "a turn start lists the files in one pool job" 1
+    (listing_jobs () - jobs_before);
   let jobs_before = listing_jobs () in
   let stdout, _, _ =
     Execute.redact_execute_output ~base_path:base ~keeper_name
@@ -470,6 +476,25 @@ let test_execute_output_redacts_github_hosts_scalar () =
   not_contains "GitHub token hidden from combined output" output token;
   Alcotest.(check string) "empty stderr remains empty" "" stderr;
   contains "GitHub token redaction marker present" stdout "[REDACTED]"
+
+(* The bare token is what a command prints and what gh sends, whatever stands
+   behind it in the file. *)
+let test_execute_output_redacts_a_token_with_a_comment_behind_it () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let token = "classic-token-without-structural-prefix" in
+  let hosts = Filename.concat base "hosts.yml" in
+  write_file hosts
+    ("github.com: # work\n  user: keeper-user\n  oauth_token: " ^ token ^ " # new\n");
+  let stdout, _stderr, _output =
+    Execute.redact_execute_output_with_additional_secret_files
+      ~additional_secret_files:[ hosts ]
+      ~base_path:base
+      ~keeper_name:"github-comment"
+      ~stdout:(token ^ "\n")
+      ~stderr:""
+  in
+  Alcotest.(check string) "only the mask is left" "[REDACTED]\n" stdout
 
 let test_stream_redacts_github_hosts_scalar_across_chunks () =
   let base = temp_dir () in
@@ -1802,6 +1827,8 @@ let () =
             test_stream_redaction_hides_secret_across_chunks;
           Alcotest.test_case "redacts GitHub hosts scalar from Execute output" `Quick
             test_execute_output_redacts_github_hosts_scalar;
+          Alcotest.test_case "redacts a GitHub token with a comment behind it" `Quick
+            test_execute_output_redacts_a_token_with_a_comment_behind_it;
           Alcotest.test_case "redacts streamed GitHub scalar across chunks" `Quick
             test_stream_redacts_github_hosts_scalar_across_chunks;
           Alcotest.test_case "identity toggle leaves credentials masked" `Quick

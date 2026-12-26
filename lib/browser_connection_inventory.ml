@@ -37,7 +37,7 @@ type t = {client_rows:Yojson.Safe.t list; issues:issue list; browse:decision}
 module Instance_set = Set.Make (String)
 let snapshot (published:Browser_addon_observation.published) : S.snapshot =
   {live_activity=B.Enabled;live_clients=published.clients;live_space_presence=published.space_presence}
-let decide snapshot verb = match S.choose ~verb ~bound:false ~snapshot S.Automatic with
+let decide snapshot = match S.choose ~bound:false ~snapshot S.Automatic with
   | Ok selected -> Selected selected | Error error -> Refused error
 let breaks_completeness (issue : issue)=match issue with
   | Ego_user_owned_space _ | Ego_space_missing _ | Ego_end_unconfirmed _ -> false
@@ -75,16 +75,16 @@ let build ~observations ~issues =
   let pairs=List.filter (fun (_,client,_) -> not (List.exists (Browser_addon_observation.conflicts_with client) conflicts)) pairs in
   (* An ego Space that is refused or ended is a lane fact the worker answered completely, not
      a missing observation: it stays listed as an issue but does not make
-     the inventory incomplete, so a healthy client of another transport on
-     the same worker is still chosen automatically. *)
+     the inventory incomplete, so a healthy client on the same worker is
+     still chosen automatically. *)
   let incomplete=List.exists breaks_completeness issues in
   let browse=match incomplete,observations with
     | true,_ -> Incomplete
-    | false,[observation] -> decide (snapshot observation.published) B.Tabs_list
+    | false,[observation] -> decide (snapshot observation.published)
     | false,([]|_::_::_) ->
       let snapshot:S.snapshot={live_activity=B.Enabled;live_clients=List.map (fun (_,client,_) -> client) pairs;
         live_space_presence=List.concat_map (fun observation -> observation.published.space_presence) observations} in
-      (match decide snapshot B.Tabs_list with
+      (match decide snapshot with
        | Refused S.No_available_browser -> Worker_scope_required
        | Selected _|Refused (Binding_required|Ambiguous_browsers _|Required_actions_unavailable _|Unsupported_required_actions _) as value -> value
        | Incomplete|Worker_scope_required -> Worker_scope_required) in

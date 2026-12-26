@@ -45,9 +45,28 @@ test('proposal delivery awaits the exact durable Keeper receipt and retries with
   })
   const signal = new AbortController().signal
   assert.equal(bindArrangementPort(url.replace(origin, 'https://elsewhere.example'), signal), undefined)
-  const port = bindArrangementPort(url, signal)
+  await assert.rejects(bindArrangementPort(url, signal).notify(request), /권한/)
+  let granted = true, unavailable = false
+  const access = {
+    async list(id, offset, bound) {
+      assert.equal(id, request.project_id)
+      assert.equal(bound, signal)
+      if (!offset) return { items: ['other'], next_offset: 1 }
+      assert.equal(offset, 1)
+      if (unavailable) throw new Error('Invalid Keeper page')
+      return { items: granted ? [request.keeper] : ['another'], next_offset: null }
+    },
+  }
+  const port = bindArrangementPort(url, signal, access)
   await assert.rejects(port.notify(request), /다른 Keeper/)
   responseFor = null
+  granted = false
+  await assert.rejects(port.notify(request), /초대한 Keeper/)
+  granted = true
+  unavailable = true
+  await assert.rejects(port.notify(request), /Invalid Keeper page/)
+  assert.equal(deliveries.length, 1)
+  unavailable = false
   await port.notify(request)
   assert.deepEqual(deliveries[0], deliveries[1])
   assert.equal(await port.delivery(request), 'waiting')

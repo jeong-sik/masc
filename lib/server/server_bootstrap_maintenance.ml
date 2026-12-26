@@ -1184,7 +1184,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                      Keeper_chat_journal_audit.Registry_unanswered
                        (Keeper_owner_registry.command_error_to_string error))
               in
-              let results, audited =
+              let { Keeper_chat_journal_audit.verdicts; unlisted; audited } =
                 Keeper_chat_journal_audit.sweep
                   ~base_dir
                   ~lookback_sec:(2. *. Masc_time_constants.hour)
@@ -1193,6 +1193,10 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                   ()
               in
               chat_journal_audited := audited;
+              List.iter
+                (fun { Keeper_chat_journal_audit.folder; reason } ->
+                   Log.Keeper.error "chat-journal-audit cannot list %s: %s" folder reason)
+                unlisted;
               List.iter
                 (fun (keeper, operation_id, verdict) ->
                    let line () =
@@ -1214,7 +1218,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
                          ]
                        ();
                      Log.Keeper.error "%s" (line ()))
-                results
+                verdicts
             with
             | Eio.Cancel.Cancelled _ as e -> raise e
             | exn ->

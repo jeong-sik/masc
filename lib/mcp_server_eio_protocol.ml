@@ -174,9 +174,11 @@ let message_resource_ids =
   dedup_strings (core_status_resource_ids @ [ "messages"; "messages.json" ])
 ;;
 
-let resource_id_of_uri uri =
-  let resource_id, _uri = Mcp_server.parse_masc_resource_uri uri in
-  resource_id
+(* A client can subscribe to any text, also to one that names no resource. *)
+let names_one_of resource_ids uri =
+  match Mcp_server.parse_masc_resource_uri uri with
+  | Some (resource_id, (_ : Uri.t)) -> List.mem resource_id resource_ids
+  | None -> false
 ;;
 
 let affected_resource_ids_for_tool tool_name =
@@ -209,7 +211,7 @@ let maybe_emit_resource_notifications ~success ~tool_name =
                (fun uri () acc ->
                   if
                     resource_is_dynamic uri
-                    && List.mem (resource_id_of_uri uri) affected_ids
+                    && names_one_of affected_ids uri
                   then (session_id, uri) :: acc
                   else acc)
                uris
@@ -226,7 +228,7 @@ let maybe_emit_resource_notifications ~success ~tool_name =
     List.iter
       (fun uri ->
          if resource_is_dynamic uri
-            && List.mem (resource_id_of_uri uri) affected_ids
+            && names_one_of affected_ids uri
          then
            Mcp_subscriptions.notify_resource_updated ~uri
              (resource_updated_notification uri))
@@ -340,7 +342,10 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
   let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Config.raw_all_tool_schemas in
   let permitted ~principal access =
-      let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
+      let serving = Lane_addon_exports.serving_now ~config ~access in
+      (* Goes over every exported tool, for its name and for its permission. *)
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
+      let reading = Lane_addon_exports.exports_of_serving ~reserved serving in
       (* One role and permission-set narrowing, from the gate, answer every name below. *)
       (* Retained tool metadata owns known permissions even when execution is
          supplied by an Add-on. Unknown package tools use the generic Lane
@@ -374,17 +379,11 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
       access, principal, reserved,
       ({ exports; conflicts; unready } : Lane_addon_exports.export_snapshot) in
   let admitted () =
-    let access = match bearer.role with
-      | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
-      | Masc_domain.Worker ->
-          (match Keeper_meta_store.read_meta_resolved config bearer.agent_name with
-           | Ok (Some (keeper, _)) -> Lane_addon_sources.Keeper keeper
-           | Ok None | Error _ -> Lane_addon_sources.Unauthenticated)
-      | Masc_domain.Player -> Lane_addon_sources.Unauthenticated in
-    let principal = match access with
-      | Lane_addon_sources.Keeper keeper -> Lane_addon_call_context.Keeper keeper
-      | Operator_configuration | Unauthenticated ->
-          Lane_addon_call_context.Authenticated_agent bearer.agent_name in
+    let access =
+      Mcp_server_eio_caller_identity.lane_access bearer ~owner_keeper:(fun () ->
+        Mcp_server_eio_caller_identity.resolve_owner_keeper_identity config
+          bearer.agent_name) in
+    let principal = Mcp_server_eio_caller_identity.lane_principal ~access bearer in
     permitted ~principal access in
   match profile with
   | Managed_agent | Operator_remote ->

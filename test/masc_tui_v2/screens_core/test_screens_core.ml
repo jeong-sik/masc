@@ -980,6 +980,37 @@ let test_short_account_overlay_draws_the_selected_account () =
   let last = press (Keymap.Input.Char "G") next in
   check_visible ~label:"G selects the last account" ~expected:"own-23" last
 
+(* The line about a checkpoint used to be drawn but not counted, so End stopped
+   one row above the last one. *)
+let test_queue_drawer_scrolls_to_its_last_row () =
+  let cols, rows = 100, 16 in
+  let initial = populated_model ~cols ~rows ~lang:Say.Lang_en in
+  let keeper = Model.target_keeper_key initial in
+  let checkpoints : Wire_keeper_checkpoints.keeper_checkpoints_inventory =
+    { keeper; trace_id = "trace-1"; current_status = "ok"; current = None;
+      current_error_kind = None; current_error_detail = None; history = [];
+      history_errors = [] }
+  in
+  let model =
+    { initial with
+      nav = { initial.nav with overlay = Some (Nav.Queue_context Nav.Drawer_context) };
+      keeper_context =
+        Keeper_context_store.apply_checkpoints ~observed_at:Clock.Mono.zero ~keeper
+          checkpoints initial.keeper_context }
+  in
+  let at_end, _ =
+    Update.step ~now:Clock.Mono.zero model
+      (Msg.Key_event { key = Keymap.Input.End; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "the drawer scrolls" true (at_end.nav.queue_scroll_offset > 0);
+  match List.rev (Queue_drawer.rows at_end Nav.Drawer_context) with
+  | Queue_drawer_page.Text (_, words) :: _ ->
+      let body = Queue_drawer_page.body_on_screen at_end in
+      let grid, _ = render_full ~model:at_end ~cols ~rows in
+      assert_contains ~label:"the last row stands at the bottom" ~needle:words
+        (grid_row_text grid (Rect.bottom body - 1))
+  | _ -> Alcotest.fail "the last row is not a line of text"
+
 (* ---------- Tests ---------- *)
 
 let test_compact_chrome_auto_fold () =
@@ -1077,6 +1108,67 @@ let test_pulse_populated_and_empty () =
           assert_clean_grid ~label:lbl_e g_empty)
         viewports)
     [ Say.Lang_ko; Say.Lang_en ]
+
+(* A list that was not read is not called empty. *)
+let test_an_unread_list_is_not_called_empty () =
+  let initial ~cols ~rows =
+    Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+  in
+  let text ~cols ~rows model =
+    grid_all_text (fst (render_full ~model ~cols ~rows))
+  in
+  let failed =
+    Observed.failed ~reason:"http 503" ~retryable:true ~at:Clock.Mono.zero
+  in
+  let unread = initial ~cols:140 ~rows:40 in
+  let wide = text ~cols:140 ~rows:40 in
+  let with_board board =
+    { unread with knowledge = { unread.knowledge with board } }
+  in
+  assert_not_contains ~label:"unread Board" ~needle:"No active signal threads"
+    (wide unread);
+  assert_not_contains ~label:"unread Board" ~needle:"Hot · 0" (wide unread);
+  assert_contains ~label:"failed Board" ~needle:"http 503" (wide (with_board failed));
+  assert_contains ~label:"empty Board" ~needle:"No active signal threads"
+    (wide
+       (with_board
+          (obs
+             { Wire_board.posts = []; count = 0; sort_by = "recent";
+               signal_only = true })));
+  let schedules (m : Model.t) =
+    wide
+      { m with
+        nav =
+          { m.nav with overlay = Some (Nav.Queue_context Nav.Drawer_schedules) } }
+  in
+  assert_not_contains ~label:"unread schedules" ~needle:"No schedules registered"
+    (schedules unread);
+  assert_contains ~label:"empty schedules" ~needle:"No schedules registered"
+    (schedules
+       { unread with
+         work =
+           Work_store.apply_schedules ~observed_at:Clock.Mono.zero ([], None)
+             unread.work });
+  let small = text ~cols:60 ~rows:18 in
+  let micro = initial ~cols:60 ~rows:18 in
+  assert_not_contains ~label:"unread queue" ~needle:"0 pending" (small micro);
+  let all_read =
+    { micro with
+      work =
+        micro.work
+        |> Work_store.apply_asks ~observed_at:Clock.Mono.zero []
+        |> Work_store.apply_tool_approvals ~observed_at:Clock.Mono.zero []
+        |> Work_store.apply_gate_snapshot ~observed_at:Clock.Mono.zero
+             empty_gate_snapshot
+        |> Work_store.apply_planning ~observed_at:Clock.Mono.zero
+             { goals = []; tasks = [] } }
+  in
+  assert_contains ~label:"read queue" ~needle:"Action Queue: 0 pending"
+    (small all_read);
+  let asks_failed = { all_read with work = { all_read.work with asks = failed } } in
+  assert_not_contains ~label:"failed queue" ~needle:"0 pending" (small asks_failed);
+  assert_contains ~label:"failed queue" ~needle:"Action Queue: read failed"
+    (small asks_failed)
 
 let test_all_7_overlays () =
   let viewports = [ (140, 40); (90, 28); (60, 18) ] in
@@ -2158,6 +2250,7 @@ let test_setup_key_inline_modal_masks_secret () =
       submitting = false;
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
+      addon_preview_at_open = None;
       skill_target_at_open = None;
       skill_preview_id = None;
       note_prefill_id = None;
@@ -2601,6 +2694,8 @@ let () =
             test_compact_chrome_auto_fold;
           Alcotest.test_case "short account overlay draws the selected account" `Quick
             test_short_account_overlay_draws_the_selected_account;
+          Alcotest.test_case "the Keeper drawer scrolls to its last row" `Quick
+            test_queue_drawer_scrolls_to_its_last_row;
           Alcotest.test_case "micro 60x18 cockpit guard and <40x12 blocker" `Quick
             test_micro_viewport_guard;
           Alcotest.test_case "round1 local clock format & 90x28 compact fit"
@@ -2614,6 +2709,8 @@ let () =
         [
           Alcotest.test_case "populated and empty Pulse at 140x40, 110x32, 90x28 KO & EN"
             `Quick test_pulse_populated_and_empty;
+          Alcotest.test_case "a list that was not read is not called empty" `Quick
+            test_an_unread_list_is_not_called_empty;
           Alcotest.test_case "Pulse selection sync and scroll windows"
             `Quick test_pulse_selection_scroll_and_velocity_units;
           Alcotest.test_case "v2.5 5-company Pulse selection sync"

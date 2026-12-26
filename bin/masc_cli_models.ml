@@ -37,12 +37,6 @@ let private_request () =
 (* RFC-0482 §3.2: the server that runs the workspace is the one writer. *)
 let with_workspace ?(find = Remote.find) ~base_path ~port run =
   let* _ = or_unavailable (Runtime_model_catalog_boot.select_standalone ()) in
-  let* base_path =
-    match Unix.realpath base_path with
-    | path -> Ok path
-    | exception Unix.Unix_error (error, _, _) ->
-      unavailable (Printf.sprintf "%s: %s" base_path (Unix.error_message error))
-  in
   Remote.with_client (fun ~clock ->
     let* target = or_unavailable (find ~clock ~base_path ~port) in
     run ~clock ~base_path target)
@@ -485,22 +479,20 @@ let one_can_work ~clock ~base_path ~port (config : Schema.config) runtimes lanes
 ;;
 
 let last_check ~base_path ~port =
-  let base_path = Unix.realpath base_path in
-  let loaded =
-    let* runtimes, _, _, _, lanes =
-      Runtime_model_catalog_boot.load_standalone_list
+  let works =
+    let* (start : Runtime_config_load.as_server) =
+      Runtime_model_catalog_boot.load_standalone_as_server
         ~config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
       |> Result.map_error (fun detail ->
         Server_runtime_bootstrap.config_load_failure_diagnostic ~detail)
     in
-    let+ { Check.config; content = _ } = Check.settings ~base_path in
-    config, runtimes, lanes
-  in
-  let works =
-    let* config, runtimes, lanes = loaded in
+    Option.iter prerr_endline (Runtime_config_load.goes_past_text start);
+    let { source_config; runtimes; lanes; _ } : Runtime_config_load.materialized_config =
+      start.loaded
+    in
     if
       Remote.with_client (fun ~clock ->
-        one_can_work ~clock ~base_path ~port config runtimes lanes)
+        one_can_work ~clock ~base_path ~port source_config runtimes lanes)
     then Ok ()
     else Error "No model Keepers would call answered. Run masc setup to connect another."
   in

@@ -9,6 +9,7 @@
  */
 
 import './account-ux.css'
+import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useState, type ReactElement } from 'react'
@@ -184,6 +185,7 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
         const ref = refOf(acc) ?? pid
         const kind = ACCOUNT_KINDS.find((k) => k === acc.kind) ?? null
         const number = shownNumber(numbers.get(ref))
+        const phrase = accountPhrase(accountName(pid, integrations), numbers.get(ref))
         const trouble = accountTrouble(acc)
         const isChecking = checking === ref
         return html`
@@ -213,7 +215,15 @@ export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef
                 <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>${resolveCopy({ ko: '다시 로그인', en: 'Sign in again' })}</button>
               `}
               ${acc.kind !== 'login' && html`
-                <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>${resolveCopy({ ko: '제거', en: 'Remove' })}</button>
+                <${ConfirmButton}
+                  label=${resolveCopy({ ko: `${phrase} 제거`, en: `Remove ${phrase}` })}
+                  question=${resolveCopy({
+                    ko: '이 서버에서 키를 지웁니다. 다시 쓰려면 키를 새로 넣어야 합니다.',
+                    en: 'Removes the key from this server. To use it again, you enter it anew.',
+                  })}
+                  className="btn-ghost ap-provider-row-remove"
+                  onConfirm=${() => onRemove(ref, pid)}
+                >${resolveCopy({ ko: '제거', en: 'Remove' })}<//>
               `}
             </div>
             ${isChecking && html`

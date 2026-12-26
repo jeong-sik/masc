@@ -23,13 +23,13 @@ let newly (before : Models_save.t) (after : Models_save.t) =
   | Quiet | Sending _ | Rereading _ | Settling _ -> None
   | Unanswered { sent = { action = Connect _ as action; _ }; since = _ } ->
       Some (action, Account No_answer)
-  | Unanswered { sent = { action = Change _ | Take_back | Read_file; _ }; _ } -> None
+  | Unanswered { sent = { action = Change _ | Go _ | Read_file; _ }; _ } -> None
   | Stopped { action; why } -> (
       match action, why with
       | Connect _, _ -> Some (action, Account (not_connected why))
-      | (Change _ | Take_back | Read_file), Refused { refusals; on } when was_sent ->
+      | (Change _ | Go _ | Read_file), Refused { refusals; on } when was_sent ->
           Some (action, Change { refusals; on })
-      | ( (Change _ | Take_back | Read_file)
+      | ( (Change _ | Go _ | Read_file)
         , (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) ) ->
           None)
 

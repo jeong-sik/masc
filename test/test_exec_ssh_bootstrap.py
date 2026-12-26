@@ -119,9 +119,9 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
         path.write_text("#!/bin/sh\n" + body)
         path.chmod(0o755)
 
-    def run_bootstrap(self, *args, confirmation="SHA256:fixture\n"):
+    def run_bootstrap(self, *args, confirmation="SHA256:fixture\n", base_path=None):
         return subprocess.run(
-            [BINARY, "--base-path", str(self.root), "--endpoint", "fixture",
+            [BINARY, "--base-path", str(base_path or self.root), "--endpoint", "fixture",
              "--shim", str(self.shim), *args],
             input=confirmation, text=True, capture_output=True, env=self.env)
 
@@ -192,6 +192,26 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
         self.assertTrue((self.workspace / "tenants/north/keepers/keeper-a").is_dir())
         self.assertFalse((self.workspace / "keeper-a").exists())
 
+    # The server goes by what the endpoint declares, so a run whose tenant only
+    # the options name gives the lines that make the server use it.
+    def test_a_tenant_of_the_options_comes_with_its_declaration(self):
+        (self.remote / "use-fixture-home").touch()
+        first = self.run_bootstrap(
+            "--tenant", "north", "--corporation", "research", "--keeper", "keeper-a"
+        )
+        self.assertEqual(first.returncode, 0, first.stderr)
+        declaration = [line for line in first.stdout.splitlines() if line.startswith("tenant_")]
+        path = self.root / ".masc/config/runtime.toml"
+        path.write_text(path.read_text() + "\n".join(declaration) + "\n")
+        shutil.rmtree(self.workspace)
+        second = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertTrue(
+            (self.workspace / "tenants/north/corps/research/keepers/keeper-a").is_dir()
+        )
+        self.assertFalse((self.workspace / "keeper-a").exists())
+        self.assertNotIn("tenant_remote_home", second.stdout)
+
     def test_incomplete_tenant_declaration_is_rejected_before_ssh(self):
         path = self.root / ".masc/config/runtime.toml"
         path.write_text(path.read_text() + 'tenant_id = "north"\n')
@@ -199,6 +219,26 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("tenant_remote_home", result.stderr)
         self.assertFalse(self.events.exists())
+
+    # The default workspace declares the endpoint, the named one does not.
+    def test_the_endpoint_of_another_workspace_is_not_taken(self):
+        record = self.root / "user-config/masc/default-base-path"
+        record.parent.mkdir(parents=True)
+        record.write_text(f"{self.root}\n")
+        self.env["XDG_CONFIG_HOME"] = str(self.root / "user-config")
+        named = self.root / "named"
+        named.mkdir()
+        result = self.run_bootstrap("--keeper", "keeper-a", base_path=named)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.events.exists())
+        self.assertFalse((self.workspace / "keeper-a").exists())
+
+    # The server looks for a Keeper of a corporation inside a tenant only.
+    def test_a_corporation_without_its_tenant_is_rejected_before_ssh(self):
+        result = self.run_bootstrap("--corporation", "research", "--keeper", "keeper-a")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.events.exists())
+        self.assertFalse(self.workspace.exists())
 
     def test_reinstall_keeps_host_tool_environment(self):
         self.config.write_text(

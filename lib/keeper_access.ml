@@ -112,12 +112,16 @@ let pat_operates_operator_keepers (caller : asker) =
     false
 ;;
 
+let operates (caller : asker) =
+  admin_session_of caller || pat_operates_operator_keepers caller
+;;
+
 (* On an Operator Keeper every scope but [Private_read] changes the Keeper or
    reads its sandbox, so such a PAT also needs [Manage_own_keeper] there. The
    judgment asks it, not the route: a turn over chat/stream or an AG-UI run
    does not look at the method. *)
 let check_authenticated_operator ~(caller : asker) ~scope =
-  let operates = admin_session_of caller || pat_operates_operator_keepers caller in
+  let operates = operates caller in
   match scope with
   | Private_read -> operates || (operator_keepers_shared () && holds_read_state caller)
   | Private_mutate | Sandbox_or_stop | Operator_admin ->
@@ -247,6 +251,69 @@ let check_in_process ~caller ~scope ~keeper =
        check ~state ~caller ~scope ~keeper)
 ;;
 
+(* The authorization state this process judges by, or [None] while no zone is
+   published or its log cannot be trusted. *)
+let published_state () =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.No_keeper_access
+  | Runtime_account_access.Test_operator_access -> None
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> None
+     | Ok trusted -> Some (trusted :> Authz_zone.snapshot).Authz_zone.state)
+;;
+
+let operates_in_process ~caller =
+  match caller with
+  | Caller authenticated -> operates (asker_of_authenticated authenticated)
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Operator_keeper_turn
+  | Unresolved_turn -> false
+  | Slack_linked_person person ->
+    (match published_state () with
+     | None -> false
+     | Some state ->
+       Authz_state.acts state person && operates (asker_of_person state person))
+;;
+
+let owned_keeper_names ~state (caller : Auth_gate.authenticated) =
+  match caller.Auth_gate.principal with
+  | Authz_types.Principal.Human user_id ->
+    Authz_keeper_state.owned_by state.Authz_state.keepers user_id
+    |> List.map (fun (_keeper_id, (keeper : Authz_keeper_state.keeper)) ->
+      Authz_types.Engine_name.to_string keeper.engine_name)
+  | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> []
+;;
+
+let operator_keeper_names ~state =
+  Authz_keeper_state.operator_engine_names state.Authz_state.keepers
+  |> List.map Authz_types.Engine_name.to_string
+;;
+
+let visible_keeper_names ~state (caller : Auth_gate.authenticated) =
+  let owned = owned_keeper_names ~state caller in
+  if is_admin_session caller
+  then List.sort_uniq String.compare (owned @ operator_keeper_names ~state)
+  else owned
+;;
+
+let board_reader_owning (caller : Auth_gate.authenticated) owned_keeper_ids =
+  Masc_board_handlers.Board_access.Workspace_member
+    { actor_id = Auth_gate.actor_of_principal caller.Auth_gate.principal; owned_keeper_ids }
+;;
+
+let board_reader ~state caller =
+  board_reader_owning caller (visible_keeper_names ~state caller)
+;;
+
+let board_reader_in_process caller =
+  board_reader_owning
+    caller
+    (match published_state () with
+     | None -> []
+     | Some state -> visible_keeper_names ~state caller)
+;;
+
 type denial =
   | Denied_access
   | Denied_pat_lacks_own_keeper
@@ -317,6 +384,12 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
           answer (judged ~caller ~scope (holds_admin ~caller))
         | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
           answer (judge ~state ~caller ~scope ~keeper)))
+;;
+
+let caller_of_person id =
+  match Authz_types.User_id.of_string id with
+  | Ok person -> Slack_linked_person person
+  | Error (_ : Authz_id.error) -> Unresolved_turn
 ;;
 
 let caller_of_keeper_turn keeper_name =

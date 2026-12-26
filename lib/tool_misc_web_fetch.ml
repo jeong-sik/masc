@@ -1,4 +1,5 @@
 open Tool_args
+module Http_url = Tool_local_runtime_http.Http_url
 
 let default_timeout_sec = 15
 let default_max_chars = 50_000
@@ -72,15 +73,14 @@ let description_of document =
   | Some _ as description -> description
   | None -> meta_content document "name" "description"
 
-(** URL validation *)
+(* See the interface. *)
 let valid_url url =
-  let trimmed = String.trim url in
-  if String.equal trimmed "" then false
-  else
-    let uri = Uri.of_string trimmed in
-    match Uri.scheme uri |> Option.map String.lowercase_ascii with
-    | Some "http" | Some "https" -> true
-    | _ -> false
+  match
+    Option.bind (Url_text.read (String.trim url)) Uri.scheme
+    |> Option.map String.lowercase_ascii
+  with
+  | Some ("http" | "https") -> true
+  | Some _ | None -> false
 
 (* Boundary: web content decides what gets fetched next, so a request
    must not reach the loopback surface (MASC's own API included), the
@@ -115,7 +115,11 @@ let blocked_ip_reason ip =
    [/] is refused. And curl built with libidn2 maps a non-ASCII host through
    UTS46 — a fullwidth [ｔ] in [localhosｔ] becomes [localhost] — so a host
    with any byte outside [A-Za-z0-9.:-] is refused; punycode names remain
-   fetchable as written. *)
+   fetchable as written.
+
+   The host and the port read here must also be the ones in the text
+   ({!Url_text.read_as_written}): curl is given the text, and the pin is made
+   of what was read. *)
 let host_bytes_are_ascii_name host =
   String.for_all
     (function
@@ -142,33 +146,59 @@ let strip_trailing_dot host =
   let n = String.length host in
   if n > 1 && host.[n - 1] = '.' then String.sub host 0 (n - 1) else host
 
-let blocked_destination_reason url =
-  let uri = Uri.of_string (String.trim url) in
+(* A cited source is a name, not permission to connect to its address. *)
+let parsed_host { Http_url.uri; host; text } =
   match Uri.userinfo uri with
-  | Some _ -> Some "URL userinfo is not fetchable"
-  | None -> (
-      match Uri.host uri with
-      | None -> Some "URL has no host"
-      | Some host ->
-          let path = Uri.path uri in
-          let lowered = strip_trailing_dot (String.lowercase_ascii host) in
-          if not (String.equal path "" || String.starts_with ~prefix:"/" path)
-          then Some "URL authority was not fully parsed"
-          else if String.equal lowered "" || String.equal lowered "." then
-            Some "URL has no host"
-          else if not (host_bytes_are_ascii_name lowered) then
-            Some "host contains bytes outside [A-Za-z0-9.:-]"
-          else if
-            String.equal lowered "localhost"
-            || String.ends_with ~suffix:".localhost" lowered
-          then Some "localhost is not fetchable"
-          else (
-            match Ipaddr.of_string lowered with
-            | Ok ip -> blocked_ip_reason ip
-            | Error _ ->
-                if non_canonical_numeric_host lowered then
-                  Some "numeric host is not a canonical IP literal"
-                else None (* DNS name; admitted by its resolved addresses *)))
+  | Some _ -> Error "URL userinfo is not fetchable"
+  | None ->
+      let path = Uri.path uri in
+      let lowered = strip_trailing_dot (String.lowercase_ascii host) in
+      if not (String.equal path "" || String.starts_with ~prefix:"/" path)
+      then Error "URL authority was not fully parsed"
+      else if String.equal lowered "." then Error "URL has no host"
+      else if not (host_bytes_are_ascii_name lowered) then
+        Error "host contains bytes outside [A-Za-z0-9.:-]"
+      else if Option.is_none (Url_text.read_as_written text) then
+        Error ("the server is not read as it is written: " ^ Url_text.readable_server)
+      else Ok lowered
+
+let source_host text =
+  Option.bind (Http_url.of_string text) (fun url -> Result.to_option (parsed_host url))
+
+let blocked_destination_reason url =
+  match parsed_host url with
+  | Error reason -> Some reason
+  | Ok host ->
+    if String.equal host "localhost" || String.ends_with ~suffix:".localhost" host
+    then Some "localhost is not fetchable"
+    else (
+      match Ipaddr.of_string host with
+      | Ok ip -> blocked_ip_reason ip
+      | Error _ ->
+        if non_canonical_numeric_host host then
+          Some "numeric host is not a canonical IP literal"
+        else None (* DNS name; admitted by its resolved addresses *))
+
+(* A URL that passed the literal check above. The call's URL and every
+   redirect hop are read here once, and what was read is what is resolved and
+   fetched. *)
+module Destination : sig
+  type t = private Http_url.t
+
+  val of_string : what:string -> string -> (t, string) result
+end = struct
+  type t = Http_url.t
+
+  let of_string ~what text =
+    match Http_url.of_string text with
+    | None -> Error (what ^ " must be a valid http or https URL")
+    | Some url -> (
+        match blocked_destination_reason url with
+        | Some reason -> Error (what ^ " rejected: " ^ reason)
+        | None -> Ok url)
+end
+
+type destination = Destination.t
 
 let longest_nonempty nodes =
   List.fold_left
@@ -772,10 +802,23 @@ type shown =
 (* The answer about a page but for its text, and how the text is stored. *)
 type fetched =
   { shown : shown
+  ; requested_url : string
+  ; source_url : string
   ; before_text : (string * Yojson.Safe.t) list
   ; after_text : (string * Yojson.Safe.t) list
   ; offload : string -> (string * (unit, string) result, string) result
   }
+
+(* Fetching determines the source. Publication can write a blob, expose
+   its address in the index, and put the answer in the workspace cache.
+   A Keeper must first record all sources, including those of other pages
+   in the same search, before any of those writes. *)
+type 'a prepared = { source_urls : string list; publish : unit -> 'a }
+
+let ready ?(source_urls = []) value = { source_urls; publish = Fun.const value }
+
+let map_prepared f answer =
+  { source_urls = answer.source_urls; publish = (fun () -> f (answer.publish ())) }
 
 let with_full_text_stored fetched =
   match fetched.shown with
@@ -798,7 +841,8 @@ let answer_of fetched ~max_chars =
   in
   Tool_args.ok_assoc
     (List.concat
-       [ fetched.before_text
+       [ [ "url", `String fetched.requested_url; "final_url", `String fetched.source_url ]
+       ; fetched.before_text
        ; [ "text", `String text
          ; "content_chars", `Int (String_util.utf8_length text)
          ; "truncated", `Bool truncated
@@ -997,9 +1041,6 @@ type fetch_response =
   ; body : string
   }
 
-let resolve_redirect_url ~base_url target =
-  Uri.resolve "" (Uri.of_string base_url) (Uri.of_string target) |> Uri.to_string
-
 let redirect_status = function
   | Some status -> status >= 300 && status < 400
   | None -> false
@@ -1008,7 +1049,7 @@ let fetch_response_of_http_response ~request_url ~redirect_count
     (response : Tool_local_runtime_http.http_get_response) =
   { http_status = response.http_status
   ; final_url =
-      Option.value response.effective_url ~default:request_url
+      Option.value response.effective_url ~default:request_url.Http_url.text
       |> String.trim
   ; redirect_count
   ; content_type = response.content_type
@@ -1016,49 +1057,39 @@ let fetch_response_of_http_response ~request_url ~redirect_count
   ; body = response.body
   }
 
-let validate_redirect_target target =
-  if not (valid_url target) then
-    Error "redirect target must be a valid http or https URL"
-  else (
-    match blocked_destination_reason target with
-    | Some reason -> Error ("redirect target rejected: " ^ reason)
-    | None -> Ok ())
+let validate_redirect_target = Destination.of_string ~what:"redirect target"
 
 (* A DNS name is fetchable only at the addresses the
    outbound policy admitted for it, and curl is pinned to exactly those, so a
    second lookup inside curl cannot answer with a different address. *)
-let pinned_resolution url =
-  let uri = Uri.of_string (String.trim url) in
-  match Uri.host uri with
-  | None -> Error (Destination_refused Outbound_address.Missing_host)
-  | Some host -> (
-      match Ipaddr.of_string host with
-      | Ok _ ->
-          (* An IP literal names its own address and the literal check
-             admitted it; curl makes no lookup for it. *)
-          Ok None
-      | Error _ -> (
-          match Eio_context.get_net_opt () with
-          | None -> Error Resolution_unavailable
-          | Some net -> (
-              match
-                Eio_context.run_on_owner_domain (fun () ->
-                    Outbound_address.resolve_allowed_host ~net uri)
-              with
-              | Error refusal -> Error (Destination_refused refusal)
-              | Ok [] -> Error (Destination_refused Outbound_address.No_address)
-              | Ok (first :: rest) ->
-                  Ok
-                    (Some
-                       { Tool_local_runtime_http.host
-                       ; port = Outbound_address.port_of_uri uri
-                       ; first_address = Public_address.of_eio first
-                       ; other_addresses =
-                           List.map Public_address.of_eio rest
-                       }))))
+let pinned_resolution { Http_url.uri; host; text = _ } =
+  match Ipaddr.of_string host with
+  | Ok _ ->
+      (* An IP literal names its own address and the literal check
+         admitted it; curl makes no lookup for it. *)
+      Ok None
+  | Error _ -> (
+      match Eio_context.get_net_opt () with
+      | None -> Error Resolution_unavailable
+      | Some net -> (
+          match
+            Eio_context.run_on_owner_domain (fun () ->
+                Outbound_address.resolve_allowed_host ~net uri)
+          with
+          | Error refusal -> Error (Destination_refused refusal)
+          | Ok [] -> Error (Destination_refused Outbound_address.No_address)
+          | Ok (first :: rest) ->
+              Ok
+                (Some
+                   { Tool_local_runtime_http.host
+                   ; port = Outbound_address.port_of_uri uri
+                   ; first_address = Public_address.of_eio first
+                   ; other_addresses = List.map Public_address.of_eio rest
+                   })))
 
-let default_http_fetch ~timeout_sec ~headers ~max_response_bytes url =
-  let rec loop ~redirect_count request_url =
+let default_http_fetch ~timeout_sec ~headers ~max_response_bytes destination =
+  let rec loop ~redirect_count (destination : Destination.t) =
+    let request_url = (destination :> Http_url.t) in
     match pinned_resolution request_url with
     | Error failure -> Error failure
     | Ok pinned_resolution ->
@@ -1084,22 +1115,28 @@ let default_http_fetch ~timeout_sec ~headers ~max_response_bytes url =
         | Some redirect_url ->
             if redirect_count >= max_redirects then Error Redirect_limit_exceeded
             else
-              let next_url =
-                resolve_redirect_url ~base_url:request_url redirect_url
+              let next =
+                match Url_text.resolve ~base:request_url.Http_url.uri redirect_url with
+                | None -> Error "redirect target cannot be read"
+                | Some target -> validate_redirect_target (Uri.to_string target)
               in
-              match validate_redirect_target next_url with
+              match next with
               | Error reason -> Error (Invalid_redirect reason)
-              | Ok () -> loop ~redirect_count:(redirect_count + 1) next_url)
+              | Ok next -> loop ~redirect_count:(redirect_count + 1) next)
     | Ok response ->
         Ok (fetch_response_of_http_response ~request_url ~redirect_count response)
   in
-  loop ~redirect_count:0 url
+  loop ~redirect_count:0 destination
 
 let http_fetch_cell = Atomic.make default_http_fetch
 
 let current_http_fetch () = Atomic.get http_fetch_cell
 
 let with_http_fetch_for_test http_fetch f =
+  let http_fetch ~timeout_sec ~headers ~max_response_bytes destination =
+    http_fetch ~timeout_sec ~headers ~max_response_bytes
+      (destination : Destination.t :> Http_url.t).Http_url.text
+  in
   let previous = Atomic.exchange http_fetch_cell http_fetch in
   Stdlib.Fun.protect
     ~finally:(fun () -> Atomic.set http_fetch_cell previous)
@@ -1123,7 +1160,7 @@ let with_http_get_for_test http_get f =
     f
 
 (** Main fetch implementation *)
-let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at_unix =
+let fetch_impl ~base_path ~destination ~timeout_sec ~extract_mode ~max_chars ~fetched_at_unix =
   let headers =
     [
       ( "User-Agent",
@@ -1133,7 +1170,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
       ("Accept-Language", "en-US,en;q=0.8,ko;q=0.7");
     ]
   in
-  match (current_http_fetch ()) ~timeout_sec ~headers ~max_response_bytes url with
+  match (current_http_fetch ()) ~timeout_sec ~headers ~max_response_bytes destination with
   | Error failure -> Error failure
   | Ok response -> (
       match response.http_status with
@@ -1163,7 +1200,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                   offload_full_text ?base_path ~source_url:response.final_url
                     ~title:page.title ~fetched_at_unix
                 in
-                let shown =
+                let show () =
                   if total_chars <= max_chars
                   then Whole { text = page.text; stored = None }
                   else
@@ -1171,7 +1208,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                     on_pool (fun () ->
                       Window (cut (stored_text ~offloaded page.text) ~max_chars))
                 in
-                Ok (response, status, content_kind, page, shown, offload))
+                Ok (response, status, content_kind, page, show, offload))
       | Some status -> Error (Http_status status)
       | None -> Error No_http_status)
 
@@ -1192,7 +1229,7 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
 let max_chars_of args =
   max 1 (min max_chars_cap (get_int args "maxChars" default_max_chars))
 
-let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result) result =
+let fetch ?base_path ~tool_name ~start_time args : (fetched prepared, Tool_result.result) result =
   let url = String.trim (get_string args "url" "") in
   let timeout = max 1 (min 60 (get_int args "timeout" default_timeout_sec)) in
   let max_chars = max_chars_of args in
@@ -1207,12 +1244,9 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
          ~start_time
          message)
   in
-  if not (valid_url url) then
-    make_workflow_err "url must be a valid http or https URL"
-  else
-    match blocked_destination_reason url with
-    | Some reason -> make_workflow_err ("url rejected: " ^ reason)
-    | None ->
+  match Destination.of_string ~what:"url" url with
+  | Error reason -> make_workflow_err reason
+  | Ok destination ->
     match extract_mode_of_string extract_mode_raw with
     | None -> make_workflow_err "extractMode must be one of: markdown, text"
     | Some extract_mode ->
@@ -1229,21 +1263,19 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
           [ cache_scope; url; Int.to_string timeout; extract_mode_label; Int.to_string max_chars ]
       in
       match cache_lookup key now with
-      | Some cached -> Ok cached
+      | Some cached -> Ok (ready ~source_urls:[cached.source_url] cached)
       | None ->
-        (match fetch_impl ~base_path ~url ~timeout_sec:timeout ~extract_mode ~max_chars
+        (match fetch_impl ~base_path ~destination ~timeout_sec:timeout ~extract_mode ~max_chars
                  ~fetched_at_unix:(Tool_timing.started_at start_time) with
                     | Ok
                         ( response
                         , http_status
                         , content_kind
                         , page
-                        , shown
+                        , show
                         , offload ) ->
                         let before_text =
                           [
-                            ("url", `String url);
-                            ("final_url", `String response.final_url);
                             ("http_status", `Int http_status);
                             ("redirect_count", `Int response.redirect_count);
                             ("extract_mode", `String extract_mode_label);
@@ -1269,9 +1301,16 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                           | Some d -> [ ("description", `String d) ]
                           | None -> [])
                         in
-                        let fetched = { shown; before_text; after_text; offload } in
-                        cache_store key fetched now;
-                        Ok fetched
+                        let source_url = response.final_url in
+                        let publish () =
+                          let fetched =
+                            { shown = show (); requested_url = url; source_url
+                            ; before_text; after_text; offload }
+                          in
+                          cache_store key fetched now;
+                          fetched
+                        in
+                        Ok { source_urls = [source_url]; publish }
          | Error failure ->
            let metadata =
              match failure with
@@ -1290,12 +1329,16 @@ let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result)
                 ?metadata
                 (fetch_failure_to_string failure)))
 
-let handle ?base_path ~fits_ceiling ~tool_name ~start_time args : Tool_result.result =
+let prepare ?base_path ~fits_ceiling ~tool_name ~start_time args =
   match fetch ?base_path ~tool_name ~start_time args with
-  | Error failed -> failed
-  | Ok fetched ->
-    let data =
-      widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
-        ~store:with_full_text_stored ~answer:answer_of fetched
-    in
-    Tool_result.make_ok ~tool_name ~start_time ~data ()
+  | Error failed -> ready failed
+  | Ok page ->
+    map_prepared (fun fetched ->
+      let data =
+        widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
+          ~store:with_full_text_stored ~answer:answer_of fetched
+      in
+      Tool_result.make_ok ~tool_name ~start_time ~data ()) page
+
+let handle ?base_path ~fits_ceiling ~tool_name ~start_time args =
+  (prepare ?base_path ~fits_ceiling ~tool_name ~start_time args).publish ()

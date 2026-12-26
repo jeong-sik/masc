@@ -37,7 +37,10 @@ val attachments_to_yojson : Keeper_chat_store.attachment list -> Yojson.Safe.t
 
 val parse_attachments :
   Yojson.Safe.t -> (Keeper_chat_store.attachment list, string) result
-(** Parse optional [attachments] from a request object. Accepts both upload-first
+(** Parse optional [attachments] from a request object. Where
+    {!Attachment_store.mime_of_string} names the media type, it decides the
+    kind before the sender's [type]; a video type leaves the sender's word, as
+    its container may hold sound alone. Accepts both upload-first
     canonical [att_<64hex>] references (where [data] may be omitted) and legacy
     inline base64 attachments. *)
 
@@ -59,13 +62,16 @@ val normalize_user_blocks :
 
 val hydrate_attachments :
   base_path:string ->
+  readers:string list ->
   attachments:Keeper_chat_store.attachment list ->
   user_input_block list ->
   (Keeper_chat_store.attachment list, string) result
 (** Resolve any upload-first [att_<64hex>] ids referenced in [user_blocks] or
     [attachments] against {!Attachment_store}, promoting them to [Durable] and
     filling canonical metadata so persisted chat history rows carry complete
-    [attachments] arrays without inline base64. *)
+    [attachments] arrays without inline base64. [readers] are the names the
+    sender goes by: an id the sender may not read is refused like an absent
+    one, and then no file is changed ({!Attachment_store.promote_to_durable}). *)
 
 val fallback_message :
   attachments:Keeper_chat_store.attachment list -> user_input_block list -> string

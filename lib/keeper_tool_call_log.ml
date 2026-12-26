@@ -455,7 +455,7 @@ type append_entry =
   ; keeper_name : string
   ; tool_name : string
   ; trace_id : string option
-  ; json : Yojson.Safe.t
+  ; row : Dated_jsonl.row
   }
 
 let append_queue_capacity = 4096
@@ -693,12 +693,12 @@ let append_to_store_result ~committed (entry : append_entry) =
     Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry)
     (fun () ->
   try
-    let outcome = Dated_jsonl.append_rotating
+    let outcome = Dated_jsonl.append_rotating_row
       ~on_committed:(fun () ->
         committed := true;
         notify_written { canonical_masc_root = entry.canonical_masc_root;
                          keeper_name = entry.keeper_name })
-      entry.store ~max_current_file_bytes:max_current_segment_bytes entry.json in
+      entry.store ~max_current_file_bytes:max_current_segment_bytes entry.row in
     (match outcome with
      | Dated_jsonl.Appended_to_current | Dated_jsonl.Appended_after_rotation _ -> ()
      | Dated_jsonl.Skipped_by_append_guard -> raise Dated_jsonl.Append_guard_skipped
@@ -1050,8 +1050,9 @@ let log_call
       let committed =
       to_the_end @@ fun () ->
       (* The row is a function of the call: masking, bounding and repairing
-         its texts reads no state that changes. *)
-      let safe_json = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         its texts reads no state that changes. It is written out here too,
+         so the append has only the file left to touch. *)
+      let row = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       (* No ambient turn-context fallback. Both production
          callers (keeper_hooks_agent_core, mcp_server_eio_call_tool) pass their
          run identity explicitly; filling [None] from a keeper-name-keyed
@@ -1508,9 +1509,9 @@ let log_call
          byte sequences (truncated UTF-8, binary output from subprocess
          captures) that would corrupt the JSONL file and cause downstream
          readers — including the dashboard — to silently skip entire rows. *)
-      Inference_utils.sanitize_json_utf8 json)
+      Dated_jsonl.row (Inference_utils.sanitize_json_utf8 json))
       in
-      let entry = { store; base_path; canonical_masc_root; keeper_name; tool_name; trace_id; json = safe_json } in
+      let entry = { store; base_path; canonical_masc_root; keeper_name; tool_name; trace_id; row } in
       if requires_commit
       then Some (append_to_store_result ~committed:(ref false) entry)
       else (
@@ -1553,18 +1554,11 @@ let index_rows ?keeper_name ~n () : (Yojson.Safe.t list, index_error) result =
         (Keeper_tool_call_index.recent_rows ~store ?keeper_name ~n ()))
 ;;
 
-let current_frontier ~keeper_name =
-  match store () with
-  | None -> Error (Index_unavailable "tool-call ledger is not initialized")
-  | Some store ->
-    Keeper_tool_call_index.current_frontier ~store ~keeper_name
-    |> Result.map_error (fun detail -> Index_unavailable detail)
-
-let read_addressed ~base_path ~codebase ?keeper_name ~limit ~offset () =
+let read_addressed ~base_path ~codebase ~keeper_names ~limit ~offset =
   try
     let store = Dated_jsonl.open_store
         (location (Common.masc_dir_from_base_path ~base_path)) in
-    Keeper_tool_call_index.addressed_rows ~store ~codebase ?keeper_name ~limit ~offset ()
+    Keeper_tool_call_index.addressed_rows ~store ~codebase ~keeper_names ~limit ~offset
     |> Result.map_error (fun detail -> Index_unavailable detail)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn

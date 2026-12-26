@@ -649,6 +649,78 @@ let test_goal_upsert_checks_expected_workspace () =
   check string "a trimmed ID alias is not replaced or duplicated" padded_before (Fs_compat.load_file path)
 ;;
 
+let test_edit_compares_the_goal_that_was_opened () =
+  with_workspace ~now:calendar_fixture_now @@ fun config ->
+  let name = "masc_goal_upsert" in
+  let schema = (Tool_definition_embedded.schema name).input_schema in
+  let dispatch args =
+    Masc_test_deps.dispatch_workspace_as_person (workspace_ctx config) ~name ~args
+  in
+  let accepted fields =
+    match Tool_input_validation.validate_args ~schema ~name ~args:(`Assoc fields) () with
+    | Error refusal -> fail (Tool_result.message refusal)
+    | Ok prepared ->
+      (match dispatch prepared with
+       | None -> fail "goal upsert was not handled"
+       | Some result -> Yojson.Safe.Util.member "goal" (parse_json_result result))
+  in
+  let refused fields =
+    let before = goal_files config in
+    ignore (expect_error (dispatch (`Assoc fields)));
+    check bool "rejection changed neither store nor mirror" true (before = goal_files config)
+  in
+  let initial =
+    match upsert_goal_in_phase config ~title:"Under review" Goal_phase.Awaiting_confirmation with
+    | Ok goal -> goal
+    | Error error -> fail (Goal_store.write_error_to_string error)
+  in
+  let id = "id", `String initial.id in
+  let expected row =
+    Yojson.Safe.Util.to_assoc row
+    |> List.filter (fun (key, _) ->
+      List.mem key [ "criterion_revision"; "priority"; "due_date"; "phase"; "resume_phase" ])
+  in
+  let read row = "expected_goal", `Assoc (expected row) in
+  let opened = Goal_store.goal_to_yojson initial in
+  let date = "due_date", `String "2028-02-29" in
+  let dated = accepted [ id; read opened; date ] in
+  check string "date persisted" "2028-02-29" (get_string_field dated "due_date");
+  check string "proof still applies" initial.criterion_revision
+    (get_string_field dated "criterion_revision");
+  check string "confirmation still pending" "awaiting_confirmation" (get_string_field dated "phase");
+  let rename = "title", `String "Revised condition" in
+  refused [ id; read opened; rename ];
+  let promoted = accepted [ id; read dated; "priority", `Int 1 ] in
+  refused [ id; read dated; "due_date", `Null ];
+  let cleared = accepted [ id; read promoted; "due_date", `Null ] in
+  check bool "explicit null cleared the date" true
+    (Yojson.Safe.Util.member "due_date" cleared = `Null);
+  let revised = accepted [ id; read cleared; rename ] in
+  check string "changed criterion reopens proof" "executing" (get_string_field revised "phase");
+  check bool "a different revision" false
+    (String.equal initial.criterion_revision (get_string_field revised "criterion_revision"));
+  let replace key value = `Assoc ((key, value) :: List.remove_assoc key (expected revised)) in
+  let edit expected = [ id; "expected_goal", expected; date ] in
+  refused (edit (replace "criterion_revision" (`String initial.criterion_revision)));
+  refused (edit (replace "phase" (`String "completed")));
+  refused (edit (`Assoc (List.remove_assoc "due_date" (expected revised))));
+  refused (edit (`Assoc (date :: expected revised)));
+  refused [ id; read revised; read revised; date ];
+  refused [ id; read revised; "if_absent", `Bool true; date ];
+  let complete =
+    [ read revised; rename; "measure", Yojson.Safe.Util.member "measure" revised
+    ; "procedure", `String "read the results" ]
+  in
+  refused complete;
+  refused (("id", `String "does-not-exist") :: complete);
+  match Goal_store.find_goal config ~goal_id:initial.id with
+  | Goal_store.Goal_found stored ->
+    check string "the accepted title remains" "Revised condition" stored.title;
+    check int "priority survived the other edits" 1 stored.priority;
+    check (option string) "the date remains cleared" None stored.due_date
+  | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> fail "missing Goal after editing"
+;;
+
 let test_metadata_edit_survives_event_recording_failure () =
   List.iter (fun phase ->
     with_workspace ~now:calendar_fixture_now @@ fun config ->
@@ -1573,6 +1645,8 @@ let () =
             test_a_refusing_confirmation_step_keeps_the_confirmation_retryable
         ; test_case "upsert and list" `Quick test_goal_upsert_and_list
         ; test_case "upsert checks expected workspace" `Quick test_goal_upsert_checks_expected_workspace
+        ; test_case "edit compares the Goal the caller saw" `Quick
+            test_edit_compares_the_goal_that_was_opened
         ; test_case "different callers share a Goal without private delivery" `Quick
             test_callers_share_a_goal_without_private_delivery
         ; test_case "list preserves source failure" `Quick test_goal_list_preserves_source_failure

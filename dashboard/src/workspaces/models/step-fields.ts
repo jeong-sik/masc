@@ -47,7 +47,7 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
           '이 모델의 추론 강도를 모르는 계정이 있습니다. 고른 값을 그대로 보냅니다.',
           'Not every account knows which efforts this model takes. The one you choose is sent as it is.',
         )
-      : say('이 서비스는 받는 강도를 알려 주지 않습니다.', 'This service does not say which ones it takes.')
+      : say('이 제공자는 지원하는 추론 강도를 알려 주지 않습니다.', 'This service does not specify supported reasoning effort levels.')
   return html`
     <${Field} label=${label} note=${note}>
       <${SegmentedControl}
@@ -67,7 +67,7 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
 type ThinkingChoice = 'service' | 'on' | 'off'
 
 function ThinkingField({ draft, thinks, onChange }: FieldProps & { readonly thinks: Thinks }) {
-  const label = say('생각하기', 'Thinking')
+  const label = say('사고 모드', 'Thinking')
   const thinking = isOff(draft, thinks) ? false : draft.thinking
   const value: ThinkingChoice = thinking === null ? 'service' : thinking ? 'on' : 'off'
   return html`
@@ -103,7 +103,7 @@ function AccountsField({ draft, service, onChange }: FieldProps & { readonly ser
     onChange({ ...draft, accounts: rest.length === named.length ? [...named, name] : rest.length === 0 ? null : rest })
   }
   return html`
-    <${Field} label=${label} note=${named !== null && named.length > 1 ? say('누른 차례대로 부릅니다.', 'Called in the order you press them.') : undefined}>
+    <${Field} label=${label} note=${named !== null && named.length > 1 ? say('누른 차례대로 호출합니다.', 'Called in the order you press them.') : undefined}>
       <div className="mdl-toggles" role="group" aria-label=${label}>
         ${inService > 0 && html`
           <button
@@ -168,16 +168,16 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
       ${(isUnreadable || isUnsaid) && html`
         <p className="mdl-hint">
           ${isUnreadable
-            ? say('200k, 1M, 262144 처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')
-            : say('이 서비스가 이 모델의 컨텍스트 크기를 알려 주지 않습니다.', 'The service does not say it for this model.')}
+            ? say('200k, 1M, 262144처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')
+            : say('이 제공자가 이 모델의 컨텍스트 크기를 알려 주지 않습니다.', 'The service does not say it for this model.')}
         </p>
       `}
       ${saved === null && typeof draft.listed?.takesTools !== 'boolean' && uses.includes('order') && html`<p className="mdl-hint">${say('Keeper는 도구를 씁니다. 도구를 쓰는 모델만 넣으세요.', 'Keepers use tools, so choose a model that takes them.')}</p>`}
       ${isAsked && html`
-        <span className="mdl-label">${say('도구를 쓰는 모델인가요?', 'Does it use tools?')}</span>
+        <span className="mdl-label">${say('도구를 사용하는 모델입니까?', 'Does it use tools?')}</span>
         <${SegmentedControl}
           className="mdl-choices"
-          ariaLabel=${say('도구를 쓰는 모델인가요?', 'Does it use tools?')}
+          ariaLabel=${say('도구를 사용하는 모델입니까?', 'Does it use tools?')}
           value=${tools === null ? '' : tools ? 'yes' : 'no'}
           options=${[{ value: 'yes', label: say('네', 'Yes') }, { value: 'no', label: say('아니요', 'No') }]}
           onChange=${(next: ToolsChoice) => change(text, next === 'yes')}
@@ -209,7 +209,7 @@ function FoundOn({ draft }: { readonly draft: StepDraft }) {
       // It names them already, so they are off.
       return html`<p className="mdl-reach">${draft.foundOn?.every((name) => draft.accounts?.includes(name))
         ? say(`이 모델을 찾은 ${words.ko} 계정이 꺼져 있습니다. 그 계정을 켜세요.`, `${words.en}, where this model was found, is off. Turn it on.`)
-        : say(`이 칸은 ${words.ko} 계정을 부르지 않습니다. 계정에서 고르세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
+        : say(`이 단계는 ${words.ko} 계정을 호출하지 않습니다. 계정에서 선택하세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
     case 'calls_others':
       return html`<p className="mdl-hint">${passedWords(words)}</p>`
   }
@@ -218,14 +218,14 @@ function FoundOn({ draft }: { readonly draft: StepDraft }) {
 /** Values such as a temperature that go out with each call. They are written elsewhere; here they can be seen and dropped. */
 function RequestField({ draft, onChange }: FieldProps) {
   return html`
-    <${Field} label=${say('함께 보내는 값', 'Sent along')}>
+    <${Field} label=${say('요청 옵션', 'Request options')}>
       <div className="mdl-toggles">
         ${draft.request.map((value) => html`
           <span key=${value.key} className="mdl-value">
             ${value.key} ${value.valueJson}
             <button
               type="button" className="mdl-value-drop"
-              aria-label=${say(`${value.key} 값 빼기`, `Drop ${value.key}`)}
+              aria-label=${say(`${value.key} 값 제거`, `Drop ${value.key}`)}
               onClick=${() => onChange({ ...draft, request: draft.request.filter((entry) => entry.key !== value.key) })}
             ><${ShellIcon} name="x" size=${11} /></button>
           </span>

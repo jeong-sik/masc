@@ -1156,6 +1156,140 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     (detail |> member "wakes" |> index 0 |> member "dispatchReceipt"
     |> member "installationId" |> to_string)
 
+(* A schedule of a Keeper its reader may not read changes nothing in their
+   answers: not a row, not a count, not where a page ends, not what its id
+   says. *)
+let test_scheduled_automation_holds_what_its_reader_may_read () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_rbac_fixture.with_fixture ~base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:"personal" ~engine_name:"personal";
+  let session_of user role =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.principal = Authz_types.Principal.Human user
+    ; role
+    }
+  in
+  let person = session_of accounts.worker_user_id Masc_domain.Worker in
+  let admin = session_of accounts.admin_user_id Masc_domain.Admin in
+  let insert_wake ~schedule_id ~due_at keeper_name message =
+    insert_schedule config ~schedule_id ~due_at
+      ~payload:
+        (`Assoc
+          [ "kind", `String Schedule_supported_kinds.keeper_wake
+          ; ( "body"
+            , `Assoc
+                [ "keeper_name", `String keeper_name
+                ; "message", `String message
+                ] )
+          ])
+      ()
+  in
+  let page ?cursor caller =
+    exec_ok ~config ~caller
+      (Printf.sprintf
+         {|{ scheduledAutomation%s {
+               ... on ScheduledAutomationPage {
+                 requestCount requestLimit truncated keeperTargets nextCursor
+                 counts { scheduled due running succeeded failed cancelled expired }
+                 wakeCounts { retained running succeeded failed activeWithFailedNewestWake }
+                 fsm { state activeCount terminalCount nextDueAtUnix }
+                 requests {
+                   scheduleId
+                   definition { ... on ScheduleKeeperWakeDefinition { keeperName message } }
+                 }
+               }
+             } }|}
+         (match cursor with
+          | None -> ""
+          | Some cursor -> Printf.sprintf "(cursor: %S)" cursor))
+    |> member "data" |> member "scheduledAutomation"
+  in
+  let ids answer =
+    answer |> member "requests" |> to_list
+    |> List.map (fun row -> row |> member "scheduleId" |> to_string)
+  in
+  let (_ : Schedule_domain.schedule_request) =
+    insert_wake ~schedule_id:"sched-personal" ~due_at:900.0 "personal"
+      "words for the person"
+  in
+  let alone = page person in
+  Alcotest.(check (list string)) "a member reads their Keeper's schedule"
+    [ "sched-personal" ] (ids alone);
+  (* The fleet's rows are due earlier and fill a page by themselves. One more
+     has already failed, so a wake is on record too. *)
+  let failing =
+    insert_wake ~schedule_id:"sched-fleet-failed" ~due_at:200.0 "fleet"
+      "words for the fleet"
+  in
+  let waiting =
+    List.init (alone |> member "requestLimit" |> to_int) (fun index ->
+      insert_wake
+        ~schedule_id:(Printf.sprintf "sched-fleet-%d" index)
+        ~due_at:(300.0 +. Float.of_int index)
+        "fleet" "words for the fleet")
+  in
+  let (_ : Schedule_store.state * int) =
+    store_ok "refresh_due"
+      (Schedule_store.refresh_due config ~now:201.0
+         ~retention_days:Schedule_store.terminal_schedule_retention_days)
+  in
+  let (_ : Schedule_domain.schedule_request) =
+    store_ok "fail_due_candidate"
+      (Schedule_store.fail_due_candidate config ~now:201.0 ~candidate:failing
+         ~error:"not delivered")
+  in
+  check_json "the fleet's schedules change nothing in the member's page" alone
+    (page person);
+  let rec pages ?cursor caller =
+    let answer = page ?cursor caller in
+    match answer |> member "nextCursor" |> to_string_option with
+    | None -> [ ids answer ]
+    | Some cursor -> ids answer :: pages ~cursor caller
+  in
+  Alcotest.(check (list (list string)))
+    "an administrator's pages hold the fleet's schedules alone"
+    [ List.map
+        (fun (request : Schedule_domain.schedule_request) -> request.schedule_id)
+        waiting
+    ; [ "sched-fleet-failed" ]
+    ]
+    (pages admin);
+  let by_id caller schedule_id =
+    exec_ok ~config ~caller
+      (Printf.sprintf
+         {|{ scheduledAutomation(scheduleId: %S) {
+               __typename
+               ... on ScheduledAutomationNotFound { scheduleId }
+               ... on ScheduledAutomationDetail {
+                 request { definition { ... on ScheduleKeeperWakeDefinition { message } } }
+               }
+             } }|}
+         schedule_id)
+    |> member "data" |> member "scheduledAutomation"
+  in
+  List.iter
+    (fun (label, caller, schedule_id) ->
+      check_json label
+        (`Assoc
+          [ "__typename", `String "ScheduledAutomationNotFound"
+          ; "scheduleId", `String schedule_id
+          ])
+        (by_id caller schedule_id))
+    [ "an id nobody has", person, "sched-nobody"
+    ; "the id of an Operator Keeper's schedule, asked by a member", person
+    , "sched-fleet-failed"
+    ; "the id of a member's schedule, asked by an administrator", admin
+    , "sched-personal"
+    ];
+  Alcotest.(check string) "a member opens their Keeper's schedule by its id"
+    "words for the person"
+    (by_id person "sched-personal" |> member "request" |> member "definition"
+    |> member "message" |> to_string)
+
 let test_scheduled_automation_corrupt_store_sanitizes_host_paths () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
@@ -1209,6 +1343,8 @@ let () =
             "definitions, recurrences, filters, v2 cursor parity, and exact detail"
             `Quick
             test_scheduled_automation_page_definitions_filters_pagination_and_detail
+        ; Alcotest.test_case "a page and an id answer what the reader may read"
+            `Quick test_scheduled_automation_holds_what_its_reader_may_read
         ; Alcotest.test_case
             "corrupt schedule store returns sanitized unavailable" `Quick
             test_scheduled_automation_corrupt_store_sanitizes_host_paths

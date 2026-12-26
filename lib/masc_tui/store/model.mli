@@ -141,6 +141,8 @@ type server_identity = {
   mismatch_state : mismatch_state;
   last_mismatch_epoch : Epoch.t option;
   autostart_attempted : bool;
+  start_failure : string option;
+      (** Why the last start of a local server failed, until one answers. *)
 }
 
 type discord_source = {
@@ -179,6 +181,7 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
+  addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   (** Skill edit and delete bind to this source and revision when opened.
       [None] cannot acquire a target from a later catalog or read reply. *)
@@ -433,6 +436,10 @@ val drawer_queue :
 val target_keeper : t -> string option
 (** The keeper the composer and the Ctrl+T drawer address: the composer's
     active keeper, else the selected roster keeper. *)
+
+val target_keeper_key : t -> string
+(** {!target_keeper}, or {!Drafts.default_keeper_key} when no Keeper is chosen:
+    what is typed then is kept under that key. *)
 
 val wardrobe_target : keeper:string -> t -> Wire_wardrobe.target option
 

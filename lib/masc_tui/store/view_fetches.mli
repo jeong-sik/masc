@@ -65,6 +65,9 @@ val provider_accounts_fetch : Model.t -> Cmd.t list
     refused. A notice that moves the list marks the slot stale and asks for
     this where the list is drawn. *)
 
+val personal_keepers_fetch : Model.t -> Cmd.t list
+(** The same for the list of the Keepers the person made. *)
+
 val candle_account_fetches : Model.t -> Cmd.t list
 (** Refresh the visible Keeper wardrobe and its Candle ledger. *)
 

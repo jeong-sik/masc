@@ -115,14 +115,14 @@ let test_an_unreadable_finished_file_is_kept () =
   let broken = "{unreadable finished file" in
   Workspace_core.write_text config finished_path broken;
   (match read_state_observed config with
-   | Ok (state, Recovery_mirror Primary_unusable) ->
+   | Ok (state, Recovery_mirror Finished_unusable) ->
      check (list string) "what can still run is read from the mirror" [ live ]
        (List.map (fun (request : schedule_request) -> request.schedule_id) state.schedules)
-   | Ok (_, (Primary_ledger | Uninitialized | Recovery_mirror Primary_missing)) ->
-     fail "the unreadable file went unreported"
+   | Ok (_, (Primary_ledger | Uninitialized | Recovery_mirror (Primary_missing | Primary_unusable)))
+     -> fail "the finished file was not named"
    | Error err -> fail (read_error_to_string err));
   (match cancel_request config ~schedule_id:live with
-   | Error (Primary_ledger_unavailable Primary_unusable) -> ()
+   | Error (Primary_ledger_unavailable Finished_unusable) -> ()
    | Error err -> fail (store_error_to_string err)
    | Ok _ -> fail "a mutation was accepted beside an unreadable finished file");
   check string "its bytes are kept" broken (Workspace_core.read_text config finished_path)

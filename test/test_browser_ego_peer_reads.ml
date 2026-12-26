@@ -436,6 +436,8 @@ let test_network_log_rebuilds_every_row () =
     ["a query value is refused", network_answer ~rows:[network_row ~url:"http://a.test/x?token=secret" ()] ();
      "a user in the address is refused", network_answer ~rows:[network_row ~url:"http://user:pw@a.test/x" ()] ();
      "a fragment is refused", network_answer ~rows:[network_row ~url:"http://a.test/x#t" ()] ();
+     "a host the uri library cannot read is refused",
+       network_answer ~rows:[network_row ~url:"https://99999999999999999999.example.com/x" ()] ();
      "a scheme-only address not marked cut is refused", network_answer ~rows:[network_row ~url:"data:" ()] ();
      "header values instead of names are refused",
        network_answer ~rows:[obj ["method",str "GET";"url",str "http://a.test/";"urlCut",`Bool false;"timestamp",`Int 1;

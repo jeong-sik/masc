@@ -23,22 +23,22 @@ import { isRecord } from '../../lib/type-guards'
 
 const CLIENTS_PATH = '/api/v1/dashboard/browser-lane/clients'
 const READ_PATH = '/api/v1/dashboard/browser-lane/read'
+const UNREADABLE_TABS = '브라우저가 보낸 탭 정보를 읽을 수 없습니다.'
 
 function decodeInventory(raw: unknown): BrowserClientsPayload {
   const rec = expectWireRecord(raw, CLIENTS_PATH)
-  const clients = expectRecordElements<BrowserClientRow>(
-    expectRequiredArrayField(rec, 'clients', CLIENTS_PATH), 'clients', CLIENTS_PATH,
-  )
-  const ids = new Set<string>()
-  for (const client of clients) {
-    if (browserConnection(client) === null || ids.has(client.clientId)
-      || typeof client.browser !== 'string' || typeof client.version !== 'string' || typeof client.transport !== 'string') {
+  const clients: BrowserClientRow[] = []
+  for (const row of expectRecordElements(expectRequiredArrayField(rec, 'clients', CLIENTS_PATH), 'clients', CLIENTS_PATH)) {
+    const connection = browserConnection(row)
+    const { browser, version } = row
+    if (connection === null || clients.some(({ clientId }) => clientId === connection.clientId)
+      || typeof browser !== 'string' || typeof version !== 'string') {
       throw new Error('브라우저 연결 정보를 확인할 수 없습니다.')
     }
-    ids.add(client.clientId)
+    clients.push({ clientId: connection.clientId, space: connection.space, browser, version })
   }
   if (typeof rec.inventoryComplete !== 'boolean') throw new Error('브라우저 목록의 완전성을 확인할 수 없습니다.')
-  const inventoryIssues = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'inventoryIssues', CLIENTS_PATH)
+  const inventoryIssues = expectOptionalRecordArrayField(rec, 'inventoryIssues', CLIENTS_PATH)
     .map((issue) => ({
       kind: expectRequiredStringField(issue, 'kind', CLIENTS_PATH),
       instanceId: typeof issue.instanceId === 'string' ? issue.instanceId : undefined,
@@ -67,12 +67,13 @@ function decodeTabs(raw: unknown, status: number, target: BrowserConnection): Ta
     ? space !== undefined : !isRecord(space) || space.id !== target.space.id)) {
     throw new Error('응답의 브라우저 연결이 선택한 작업 공간과 다릅니다.')
   }
-  const tabs = expectRecordElements<BrowserTabRow>(expectRequiredArrayField(data, 'tabs', READ_PATH), 'tabs', READ_PATH)
-  if (rec.ok !== true || (data.complete !== undefined && typeof data.complete !== 'boolean')
-    || tabs.some((tab) => !Number.isSafeInteger(tab.id) || typeof tab.title !== 'string'
-      || typeof tab.url !== 'string' || typeof tab.active !== 'boolean')) {
-    throw new Error('브라우저가 보낸 탭 정보를 읽을 수 없습니다.')
-  }
+  if (rec.ok !== true || (data.complete !== undefined && typeof data.complete !== 'boolean')) throw new Error(UNREADABLE_TABS)
+  const tabs = expectRecordElements(expectRequiredArrayField(data, 'tabs', READ_PATH), 'tabs', READ_PATH)
+    .map(({ id, title, url, active }) => {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof title !== 'string'
+        || typeof url !== 'string' || typeof active !== 'boolean') throw new Error(UNREADABLE_TABS)
+      return { id, title, url, active }
+    })
   return { tabs, complete: data.complete !== false, readAt: Date.now() }
 }
 

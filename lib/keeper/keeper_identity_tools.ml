@@ -1594,7 +1594,8 @@ let send_renewal ~attachment ~token_post ~discover ~base_path ~(provider : Provi
     | Error (Keeper_oauth_discovery.Transport _ as err) ->
       Error (Renew_transient (Keeper_oauth_discovery.error_to_string err))
     | Error
-        (( Keeper_oauth_discovery.Bad_mcp_url _
+        (( Keeper_oauth_discovery.Bad_mcp_url
+         | Keeper_oauth_discovery.Bad_authorization_server _
          | Keeper_oauth_discovery.Not_published _
          | Keeper_oauth_discovery.Rejected _
          | Keeper_oauth_discovery.Malformed _
@@ -2012,9 +2013,9 @@ let run_read ~transports ~(config : Workspace.config) ~keeper_name ~(provider : 
   with_session ~errors:read_session_errors ~transports ~config ~keeper_name ~provider ~account
     ~request:(fun ~attachment:_ ~presented ~client ~post ->
       (match Mcp_client.offers client with
-       | { Mcp_client_offer.resources = false; _ } ->
+       | { Mcp_client_offer.resources = false } ->
          Error (Read_refused "that service publishes no resources")
-       | { Mcp_client_offer.resources = true; _ } ->
+       | { Mcp_client_offer.resources = true } ->
          (match read with
           | Read_document { uri } ->
             Mcp_client.read_resource ~post client ~uri |> Result.map read_answer_of_contents

@@ -86,10 +86,24 @@ let query_param request key =
   query_param_from_target request.Httpun.Request.target key
 ;;
 
+(* [int_of_string_opt] alone also reads [0x10], [1_000] and [+5]. *)
+let decimal_int raw =
+  let digits =
+    if String.starts_with ~prefix:"-" raw then String.sub raw 1 (String.length raw - 1) else raw
+  in
+  if (not (String.equal digits "")) && String.for_all Char.Ascii.is_digit digits
+  then int_of_string_opt raw
+  else None
+
+let int_param ~name = function
+  | None -> Ok None
+  | Some raw ->
+    (match decimal_int raw with
+     | Some value -> Ok (Some value)
+     | None -> Error (name ^ " must be an integer"))
+
 let int_query_param request key ~default =
-  match query_param request key with
-  | None -> default
-  | Some s -> (Option.value ~default:default (int_of_string_opt s))
+  int_param ~name:key (query_param request key) |> Result.map (Option.value ~default)
 
 let unix_window request =
   let bound key =

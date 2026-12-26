@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { AttachmentRef } from '../../api/attachments'
-import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
 import { KeeperChatTab } from './keeper-chat-tab'
@@ -99,6 +99,7 @@ function makeKeeper(): KeeperRosterItem {
 }
 
 beforeEach(() => {
+  bumpSessionEpoch()
   resetAuthStateForTests()
   authSession.value = makeSignedInSession({ role: 'admin', accountId: 'admin-1' })
 })
@@ -385,6 +386,82 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('keeps what is written to each Keeper while its chat is away, until the session ends', async () => {
+    const file = new File(['%PDF-1.4'], 'note.pdf', { type: 'application/pdf' })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      Response.json(new URL(String(input), window.location.origin).pathname === '/api/v1/attachments'
+        ? { ...ATT_USER, filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size }
+        : { messages: [], operations: [], rows: [], has_more: false, next_cursor: null })))
+    const open = (name: string) =>
+      render(html`<${KeeperChatTab} keeper=${{ ...makeKeeper(), name }} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const written = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력').value
+    const chip = () => screen.queryByTestId('attachment-chip')?.getAttribute('data-status')
+    const asksBeforeLeaving = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+    const scout = open('scout')
+    expect(asksBeforeLeaving()).toBe(false)
+    fireEvent.input(screen.getByLabelText('Keeper 채팅 입력'), { target: { value: 'not sent yet' } })
+    fireEvent.drop(screen.getByTestId('attachment-composer'), { dataTransfer: { files: [file], types: ['Files'] } })
+    await waitFor(() => expect(chip()).toBe('ready'))
+    scout.unmount()
+
+    const reviewer = open('reviewer')
+    expect(written()).toBe('')
+    expect(chip()).toBeUndefined()
+    reviewer.unmount()
+    expect(asksBeforeLeaving()).toBe(true)
+
+    open('scout')
+    expect(written()).toBe('not sent yet')
+    expect(chip()).toBe('ready')
+    act(() => { bumpSessionEpoch() })
+    expect(written()).toBe('')
+    expect(chip()).toBeUndefined()
+    expect(asksBeforeLeaving()).toBe(false)
+  })
+
+  it('waits for an upload before it sends, and brings the file back when the server refuses the message', async () => {
+    const shown = new Set<string>()
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: () => {
+        const url = `blob:${crypto.randomUUID()}`
+        shown.add(url)
+        return url
+      },
+      revokeObjectURL: (url: string) => shown.delete(url),
+    }))
+    let finishUpload!: (response: Response) => void
+    const upload = new Promise<Response>((finish) => { finishUpload = finish })
+    let chatPostCount = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), window.location.origin)
+      if (pathname === '/api/v1/attachments') return upload
+      if (pathname === '/api/v1/keepers/chat/stream') {
+        chatPostCount += 1
+        return Response.json({ error: 'refused' }, { status: 403 })
+      }
+      return Response.json({ messages: [], operations: [], rows: [], has_more: false, next_cursor: null })
+    }))
+    const view = render(html`<${KeeperChatTab} keeper=${makeKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    fireEvent.drop(view.getByTestId('attachment-composer'), {
+      dataTransfer: { files: [new File([PNG_BYTES], 'shot.png', { type: 'image/png' })], types: ['Files'] },
+    })
+    const send = () => fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
+    const status = () => view.queryByTestId('attachment-chip')?.getAttribute('data-status')
+    expect(status()).toBe('uploading')
+    send()
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    finishUpload(Response.json(ATT_USER))
+    await waitFor(() => expect(status()).toBe('ready'))
+    expect(chatPostCount).toBe(0)
+    send()
+    await view.findByText('refused', { exact: false })
+    expect(chatPostCount).toBe(1)
+    expect(status()).toBe('ready')
+    expect(shown).toContain(view.getByTestId('attachment-chip').querySelector('img')!.src)
+  })
+
   it('blocks KeeperChatTab submit when a draft attachment failed to upload and preserves the failed chip', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     let chatPostCount = 0
@@ -431,17 +508,12 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     const textarea = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '실패한 첨부와 함께 전송 시도' } })
 
-    const queueBtn = view.getByRole('button', { name: '보내기 ↵' }) as HTMLButtonElement
-    const steerBtn = view.getByRole('button', { name: '끼어들기 ⌘↵' }) as HTMLButtonElement
-    expect(queueBtn.disabled).toBe(true)
-    expect(steerBtn.disabled).toBe(true)
     expect(view.getByTestId('attachment-error-blocker').textContent).toContain('재시도하거나 제거')
 
-    // Pressing Enter must also block submit without clearing the failed chip
+    // No way of sending may go through or clear the failed chip
+    fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
+    fireEvent.click(view.getByRole('button', { name: '끼어들기 ⌘↵' }))
     fireEvent.keyDown(textarea, { key: 'Enter' })
-    await waitFor(() => {
-      expect(view.container.textContent).toContain('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 전송하세요.')
-    })
     expect(chatPostCount).toBe(0)
     expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('error')
     expect(textarea.value).toBe('실패한 첨부와 함께 전송 시도')

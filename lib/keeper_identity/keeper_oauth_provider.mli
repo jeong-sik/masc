@@ -152,7 +152,8 @@ type t = private {
           Calendar). A search screen matches them as well as [id] and
           {!label}. Absent is the empty list. *)
   mcp_url : string;
-      (** The only endpoint declared. Everything else about the exchange --
+      (** The only endpoint declared: an {!Https_address.t}, or the loopback
+          address of a {!No_credential} server. Everything else about the exchange --
           where to authorize, where to redeem, what scopes exist, whether a
           client has to be registered by hand -- is what this server's
           well-known documents answer, and asking beats shipping a copy that

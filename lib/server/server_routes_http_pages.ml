@@ -282,20 +282,19 @@ let serve_playground_asset name _request reqd =
   | None ->
       Http.Response.not_found reqd
 
-(* The tag policy lives with the responder that emits it, so the HTML route
-   here and the JSON responses share one definition rather than two copies
-   that agree until one is edited. *)
-let dashboard_etag_hex_chars = Http.Response.etag_hex_chars
-let dashboard_etag_of_body = Http.Response.etag_of_body
-
 let dashboard_index_cache_control = "no-store, max-age=0, must-revalidate"
 
 let serve_dashboard_index request reqd =
   match Web_dashboard.load_dashboard_asset "index.html" with
   | Ok { Web_dashboard.body; version = _ } ->
-      Http.Response.html_cached
-        ~etag:(dashboard_etag_of_body body)
-        ~request body reqd
+      let body, encoding_headers =
+        Http_response_payload.compress_body_on_cpu
+          ~accept_encoding:(Httpun.Headers.get request.Httpun.Request.headers "accept-encoding")
+          body
+      in
+      Http.Response.html
+        ~headers:(("cache-control", dashboard_index_cache_control) :: encoding_headers)
+        body reqd
   | Error _ ->
     Http.Response.html
       ~status:`Service_unavailable
@@ -711,7 +710,7 @@ let with_graphql_caller state reqd f =
             (fun keeper ->
               Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper)
         ; keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name
-        ; board_reader = Server_auth_context.board_reader_of ~state:authz_state caller
+        ; board_reader = Keeper_access.board_reader ~state:authz_state caller
         ; reads_attachment =
             Server_auth_context.may_read_attachment ~state:authz_state ~caller
         ; authz_state

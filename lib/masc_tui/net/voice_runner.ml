@@ -464,13 +464,13 @@ let http_and_local_backend ~io ~clock ~endpoint =
         if String.length wav_bytes = 0 then Error "recorded audio file is empty"
         else
           match
-            Http_client.post_raw ~io ~clock ~timeout_sec:30.0
+            Http_client.post_response_until_answer ~io ~clock
               ~content_type:"audio/wav" ~body:wav_bytes endpoint
               ~path:voice_transcribe_path
           with
           | Error err -> Error (Http_client.http_error_to_string err)
-          | Ok body -> (
-              match Yojson.Safe.from_string body with
+          | Ok response -> (
+              match Yojson.Safe.from_string response.body with
               | json -> Wire_common.required_nonblank_string json "text"
               | exception Yojson.Json_error msg ->
                   Error ("invalid transcribe JSON: " ^ msg)))

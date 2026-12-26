@@ -135,6 +135,18 @@ let keep_store_facts lease =
     Log.Server.warn
       "store facts are read from the files each time: the BasePath lease just taken is not held"
 
+(* A server that was killed leaves its lock records behind. This process holds
+   the lease that server held, so it need not wait for them to expire. *)
+let begin_writer_tenure lease =
+  match Takeover.begin_writer_tenure lease with
+  | Takeover.Writer_tenure_begun -> ()
+  | Takeover.Writer_lease_not_held ->
+    Log.Server.warn
+      "a lock that a killed server left is waited for until it expires: the BasePath lease just taken is not held"
+  | Takeover.Kernel_boot_unnamed ->
+    Log.Server.warn
+      "a lock that a killed server left is waited for until it expires: this system names no boot of its kernel"
+
 (* OCaml read its event-directory environment before entering ML, so the
    default needs a same-process exec before any thread, sampler, or scheduler.
    The lease is handed to the image that follows instead of being released
@@ -362,6 +374,7 @@ let run ?schema_observation ?(record_default = false)
   let workspace, base_path = canonical_workspace ~cli_base_path in
   let lease = acquire_lease ~previous_owner base_path in
   keep_store_facts lease;
+  begin_writer_tenure lease;
   prepare_runtime_events ~lease base_path;
   (* In the process that serves, and still before any thread: only threads
      started after this get the priority. *)

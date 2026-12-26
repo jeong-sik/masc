@@ -6,7 +6,7 @@ import cards from './cards.css?inline'
 import css from './ink.css?inline'
 import { hexOf, textColour } from './inks'
 import dokdo from '../fonts/dokdo.woff2?url&no-inline'
-import yeonsung from '../fonts/yeonsung.woff2?url&no-inline'
+import yeonsung from '../../../../assets/fonts/yeonsung.woff2?url&no-inline'
 import brush from '../fonts/brush.woff2?url&no-inline'
 
 export { css }

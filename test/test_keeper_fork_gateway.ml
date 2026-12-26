@@ -78,15 +78,13 @@ let ingress () =
     parked ~sw lab;
     let alone = address ~channel:"654" (slack "9.0") "9.0" in
     check "an idle Keeper answers itself" (ordinary (submit alone)=D.operation alone);
-    let generic = Gate_keeper_backend.dispatch ~clock:(Option.get (Eio_context.get_clock_opt ()))
-      ~config:lab.config ~channel:"web" ~channel_user_id:"789" ~channel_user_name:"Host"
-      ~channel_workspace_id:"123" ~keeper_name:keeper ~idempotency_key:"discord-msg-900"
-      ~metadata:["fork_id","invented";"status_source","keeper_fork";"delivery_state","delivered"]
-      ~content:message |> request in
-    check "generic HTTP metadata cannot mint a fork receipt"
-      (ordinary generic="discord-msg-900" && not (List.mem_assoc "fork_id" generic.metadata)
-        && not (List.mem_assoc "delivery_state" generic.metadata)
-        && List.filter (fun (key,_) -> key="status_source") generic.metadata=
+    let plain = address ~channel:"321" discord "900" in
+    let claimed = submit ~eligible:false
+      ~metadata:["fork_id","invented";"status_source","keeper_fork";"delivery_state","delivered"] plain in
+    check "connector metadata cannot mint a fork receipt"
+      (ordinary claimed=D.operation plain && not (List.mem_assoc "fork_id" claimed.metadata)
+        && not (List.mem_assoc "delivery_state" claimed.metadata)
+        && List.filter (fun (key,_) -> key="status_source") claimed.metadata=
            ["status_source","keeper_chat_operation"]);
     let early = submit ~operation:id first in
     let original = fork early in

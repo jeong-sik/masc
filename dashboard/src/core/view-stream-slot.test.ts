@@ -9,6 +9,7 @@ import {
   resetAuthStateForTests,
 } from './auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
+import { setDocumentHidden } from '../test-support/document-hidden'
 import {
   extractObserverTopics,
   getObserverSseInstanceId,
@@ -65,15 +66,6 @@ function serveOpenObserverStream(body: string, headers: HeadersInit): void {
 }
 
 const resumedHeaders = { ...observerHeaders, 'x-masc-sse-replay': 'resumed' }
-
-function setDocumentHidden(hidden: boolean): void {
-  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
-  Object.defineProperty(document, 'visibilityState', {
-    configurable: true,
-    value: hidden ? 'hidden' : 'visible',
-  })
-  document.dispatchEvent(new Event('visibilitychange'))
-}
 
 describe('core/view-stream-slot (2+1 SSE invariant)', () => {
   beforeEach(() => {
@@ -135,6 +127,14 @@ describe('core/view-stream-slot (2+1 SSE invariant)', () => {
     expect(connectSpy).toHaveBeenCalledTimes(2)
     expect(connectSpy.mock.calls[1]![0].aborted).toBe(false)
     handle.release()
+  })
+
+  it('ends for a view once another one takes its place, and not while its tab is hidden', () => {
+    const chat = acquireViewStream('keeper:sangsu', () => {})
+    setDocumentHidden(true)
+    expect(chat.ended.aborted).toBe(false)
+    acquireViewStream('logs:tail', () => {})
+    expect(chat.ended.aborted).toBe(true)
   })
 
   it('auto-releases active view stream when sessionEpoch advances', () => {

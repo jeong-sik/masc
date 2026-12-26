@@ -14,8 +14,10 @@
 (test
  (name test_server_accounts_engine)
  (modules test_server_accounts_engine)
+ (deps test_keeper_autonomous_result_recovery.exe (source_tree %{workspace_root}/config/prompts))
  (libraries
   alcotest
+  autonomous_result_fixture
   eio
   eio.unix
   eio_main

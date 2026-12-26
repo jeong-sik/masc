@@ -107,8 +107,8 @@ it('says that the server refuses the settings above the way to a first order, an
   const lastAnswered = { runtimeId: 'claude.opus', model: 'opus', effort: 'high', at: 0 }
   serve(makeSettings({ defaultOrder: null, running: false, refusal: 'no order is called "main"', keepers: [makeKeeper('planner', null, { followsDefault: true, lastAnswered })] }))
   const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
-  expect(await view.findByText('서버가 이 설정을 받지 않아서 답하지 않습니다.')).toBeTruthy()
-  expect(view.getByText(/^마지막 답: .*opus high$/)).toBeTruthy()
+  expect(await view.findByText('서버가 이 설정을 받지 않아서 응답하지 않습니다.')).toBeTruthy()
+  expect(view.getByText(/^마지막 응답: .*opus high$/)).toBeTruthy()
   expect(view.getByText(/아직 모델 순서가 없습니다/)).toBeTruthy()
 })
 

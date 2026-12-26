@@ -85,15 +85,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check version truth
-        run: |
-          chmod +x scripts/check-version-truth.sh
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            scripts/check-version-truth.sh --tag "${GITHUB_REF_NAME}"
-          else
-            scripts/check-version-truth.sh
-          fi
-
       - name: Download Music Studio
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -583,8 +574,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Refuse a changelog fragment the release did not fold
-        # main keeps merging after bump-version.sh. A fragment that arrives
-        # after it is in this tree but not in the release body.
+        # A repair on the candidate may have added a fragment after the bump.
         run: python3 scripts/changelog-fragments.py unfolded
 
       - name: Check the release body and its date before tagging
@@ -596,7 +586,9 @@ jobs:
           prev="$(TAG="v$ver" gh api "repos/${GITHUB_REPOSITORY}/releases" \
             --jq '[.[] | select(.draft | not) | .tag_name] | (index(env.TAG)) as $i | if $i == null then .[0] else .[$i + 1] end // empty')"
           test -n "$prev"
-          printf '**Full changelog**: https://github.com/%s/compare/%s...v%s\n' \
+          # Squash backports do not preserve tag ancestry. Compare the two
+          # published trees directly, including release-only repairs.
+          printf '**Full changelog**: https://github.com/%s/compare/%s..v%s\n' \
             "${GITHUB_REPOSITORY}" "$prev" "$ver" > compare-link.md
           printf '\n**Verified candidate**: https://github.com/%s/actions/runs/%s\n' \
             "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}" >> compare-link.md

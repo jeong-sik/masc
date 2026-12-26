@@ -55,6 +55,9 @@ type error =
       ; message : string
       ; data : Yojson.Safe.t option
       ; refusal : Llm_provider.Retry.signal_refusal option
+      ; answer_or_tool_began : bool
+          (** The host had sent a part of its answer or started a tool call
+              before this error. [false] outside {!prompt}. *)
       }
   | Timeout of Runtime_timeout_payload.t
   | Process_exited of
@@ -70,6 +73,7 @@ type error =
       ; message : string
       ; refusal : Llm_provider.Retry.signal_refusal option
           (** The same reading of [message] an [Rpc_error] gets. *)
+      ; answer_or_tool_began : bool  (** As in [Rpc_error]. *)
       }
       (** [session/prompt] answered with a stop reason, and the host's own
           session record says the prompt failed. [kimi acp] answers a prompt

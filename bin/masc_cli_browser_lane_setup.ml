@@ -353,13 +353,10 @@ let run
          (match server_port with
           | Error message -> refuse message
           | Ok server_port ->
-            (match Unix.realpath base_path with
-             | exception Unix.Unix_error _ -> install_with file
-             | real_base_path ->
             let routed =
               Masc_cli_runtime_config_remote.with_client (fun ~clock ->
                 match
-                  Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path
+                  Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path
                     ~port:server_port
                 with
                 | Error message -> `Refused message
@@ -372,7 +369,7 @@ let run
             (match routed with
              | `Refused message -> refuse message
              | `Local -> install_with file
-             | `Installed code -> code))))
+             | `Installed code -> code)))
 
 open Cmdliner
 

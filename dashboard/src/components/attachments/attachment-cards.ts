@@ -18,7 +18,7 @@
  *   requests before user click; activates sandboxed `youtube-nocookie.com` iframe.
  */
 
-import { html } from '../../lib/html'
+import { h, html } from '../../lib/html'
 import {
   type ReactNode,
   type RefObject,
@@ -34,7 +34,7 @@ import {
   type AttachmentRef,
 } from '../../api/attachments'
 import { MusicOpenButton } from '../common/music-open'
-import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { MidiScorePlayer, formatPlaybackTime } from '../common/alphatab-score'
 import { copyToClipboard } from '../common/copyable-code'
 import { preventRepeatedEnter } from '../../lib/keyboard'
@@ -272,20 +272,49 @@ export function MidiAttachmentCard({
   `
 }
 
-export interface AudioAttachmentCardProps {
+interface PlaybackCardProps {
   readonly attachment: AttachmentRef
   readonly workspaceEpoch?: number
 }
 
-export function AudioAttachmentCard({
-  attachment,
-  workspaceEpoch = currentSessionEpoch(),
-}: AudioAttachmentCardProps) {
+type PlaybackSource = { readonly attachment: AttachmentRef; readonly epoch: number }
+
+// A URL can stay the same across logins. Give the player, poster, open
+// lightbox and waveform one lifetime, including outside AttachmentGallery.
+function playbackCard({ attachment, workspaceEpoch }: PlaybackCardProps, player: (props: PlaybackSource) => ReactNode) {
   const epoch = sessionEpoch.value
-  const currentWorkspace = workspaceEpoch === epoch
+  if (workspaceEpoch !== undefined && workspaceEpoch !== epoch) return null
+  return h(player, { key: JSON.stringify([epoch, attachment.url]), attachment, epoch })
+}
+
+// Own the object URL from creation, even if unmounted before React
+// commits the state update. State updaters must have no side effects.
+function usePlaybackUrl() {
+  const active = useRef<string | null>(null)
+  const [url, setUrl] = useState<string | null>(null)
+  const replace = useCallback((blob: Blob | null) => {
+    const next = blob && URL.createObjectURL(blob)
+    revokeUrlSafe(active.current)
+    active.current = next
+    setUrl(next)
+  }, [])
+  useEffect(() => () => {
+    revokeUrlSafe(active.current)
+    active.current = null
+  }, [])
+  return [url, replace] as const
+}
+
+export type AudioAttachmentCardProps = PlaybackCardProps
+
+export function AudioAttachmentCard(props: AudioAttachmentCardProps) {
+  return playbackCard(props, AudioPlayer)
+}
+
+function AudioPlayer({ attachment, epoch }: PlaybackSource) {
   const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
   const audioRef = useRef<HTMLAudioElement>(null)
-  const [srcUrl, setSrcUrl] = useState<string | null>(null)
+  const [srcUrl, setAudio] = usePlaybackUrl()
   const [wavePeaks, setWavePeaks] = useState<readonly number[] | null>(null)
   const [currentTime, setCurrentTime] = useState(0)
   const [durationSec, setDurationSec] = useState<number | null>(null)
@@ -296,11 +325,7 @@ export function AudioAttachmentCard({
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    return () => revokeUrlSafe(srcUrl)
-  }, [srcUrl])
-
-  useEffect(() => {
-    if (!currentWorkspace || !inView) return
+    if (!isEpochCurrent(epoch) || !inView) return
     const ctrl = new AbortController()
     setLoading(true)
     setError(null)
@@ -316,11 +341,7 @@ export function AudioAttachmentCard({
           return
         }
         const blob = res.value.blob
-        const nextUrl = URL.createObjectURL(blob)
-        setSrcUrl((prev) => {
-          revokeUrlSafe(prev)
-          return nextUrl
-        })
+        setAudio(blob)
         if (blob.size > 0 && blob.size <= WAVEFORM_MAX_FILE_BYTES && typeof blob.arrayBuffer === 'function') {
           void blob.arrayBuffer().then(async (buf) => {
             if (ctrl.signal.aborted) return
@@ -337,9 +358,7 @@ export function AudioAttachmentCard({
         if (!ctrl.signal.aborted) setLoading(false)
       })
     return () => ctrl.abort()
-  }, [attachment.url, currentWorkspace, inView, attempt])
-
-  if (!currentWorkspace) return null
+  }, [attachment.url, epoch, inView, attempt, setAudio])
 
   const badge = audioFormatBadge(attachment.mime_type, attachment.filename)
   const origin = formatAttachmentOrigin(attachment.origin)
@@ -414,10 +433,7 @@ export function AudioAttachmentCard({
           onDurationChange=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onTimeUpdate=${(e: SyntheticEvent) => syncAudioTiming(e.currentTarget as HTMLAudioElement)}
           onError=${() => {
-            setSrcUrl((prev) => {
-              revokeUrlSafe(prev)
-              return null
-            })
+            setAudio(null)
             setWavePeaks(null)
             setDurationSec(null)
             setError('브라우저에서 이 오디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
@@ -436,24 +452,20 @@ export function AudioAttachmentCard({
   `
 }
 
-export interface VideoAttachmentCardProps {
-  readonly attachment: AttachmentRef
-  readonly workspaceEpoch?: number
+export type VideoAttachmentCardProps = PlaybackCardProps
+
+export function VideoAttachmentCard(props: VideoAttachmentCardProps) {
+  return playbackCard(props, VideoPlayer)
 }
 
-export function VideoAttachmentCard({
-  attachment,
-  workspaceEpoch = currentSessionEpoch(),
-}: VideoAttachmentCardProps) {
-  const epoch = sessionEpoch.value
-  const currentWorkspace = workspaceEpoch === epoch
+function VideoPlayer({ attachment, epoch }: PlaybackSource) {
   const [hostRef, inView] = useInViewOnce<HTMLDivElement>()
   const videoRef = useRef<HTMLVideoElement>(null)
   const retry = useRef<HTMLButtonElement>(null)
   const cardTitle = useRef<HTMLDivElement>(null)
   const returnToRetry = useRef(false)
-  const [videoUrl, setVideoUrl] = useState<string | null>(null)
-  const [posterUrl, setPosterUrl] = useState<string | null>(null)
+  const [videoUrl, setVideo] = usePlaybackUrl()
+  const [posterUrl, setPoster] = usePlaybackUrl()
   const [naturalDims, setNaturalDims] = useState<{ readonly w: number; readonly h: number } | null>(
     attachment.width && attachment.height ? { w: attachment.width, h: attachment.height } : null,
   )
@@ -472,15 +484,12 @@ export function VideoAttachmentCard({
     if (document.activeElement === document.body) retry.current?.focus()
   }, [videoUrl])
 
-  useEffect(() => () => revokeUrlSafe(videoUrl), [videoUrl])
-  useEffect(() => () => revokeUrlSafe(posterUrl), [posterUrl])
-
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = playbackRate
   }, [playbackRate, videoUrl])
 
   useEffect(() => {
-    if (!currentWorkspace || !inView) return
+    if (!isEpochCurrent(epoch) || !inView) return
     const ctrl = new AbortController()
     setLoading(true)
     setError(null)
@@ -492,11 +501,7 @@ export function VideoAttachmentCard({
           setError(res.error.message)
           return
         }
-        const nextUrl = URL.createObjectURL(res.value.blob)
-        setVideoUrl((prev) => {
-          revokeUrlSafe(prev)
-          return nextUrl
-        })
+        setVideo(res.value.blob)
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return
@@ -514,16 +519,12 @@ export function VideoAttachmentCard({
     })
       .then((res) => {
         if (ctrl.signal.aborted || !res.ok) return
-        const nextPoster = URL.createObjectURL(res.value.blob)
-        setPosterUrl((prev) => {
-          revokeUrlSafe(prev)
-          return nextPoster
-        })
+        setPoster(res.value.blob)
       })
       .catch(() => undefined)
 
     return () => ctrl.abort()
-  }, [attachment.url, currentWorkspace, inView, attempt])
+  }, [attachment.url, epoch, inView, attempt, setPoster, setVideo])
 
   const handleDownload = useCallback(async () => {
     if (downloading) return
@@ -536,8 +537,6 @@ export function VideoAttachmentCard({
       setDownloading(false)
     }
   }, [attachment, downloading])
-
-  if (!currentWorkspace) return null
 
   const badge = videoFormatBadge(attachment.mime_type, attachment.filename)
   const dims = naturalDims ? `${naturalDims.w}×${naturalDims.h}` : null
@@ -587,10 +586,8 @@ export function VideoAttachmentCard({
                     // A late decode failure removes both the player and its opener.
                     returnToRetry.current = zoomOpen || document.activeElement === videoRef.current
                     setZoomOpen(false)
-                    setVideoUrl((prev) => {
-                      revokeUrlSafe(prev)
-                      return null
-                    })
+                    setVideo(null)
+                    setPoster(null)
                     setError('브라우저에서 이 비디오 형식을 디코딩하지 못했습니다. 다운로드하여 확인하세요.')
                   }}
                 />

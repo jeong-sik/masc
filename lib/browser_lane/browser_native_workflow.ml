@@ -77,10 +77,10 @@ let url text =
   if has_forbidden_url_chars text then
     Error "workflow navigation requires an absolute HTTP(S) URL"
   else
-    let uri = Uri.of_string text in
-    match Uri.scheme uri, Uri.host uri with
-    | Some ("http" | "https"), Some host when host <> "" -> Ok text
-    | (None | Some _), (None | Some _) -> Error "workflow navigation requires an absolute HTTP(S) URL"
+    match Option.map (fun uri -> Uri.scheme uri, Uri.host uri) (Url_text.read text) with
+    | Some (Some ("http" | "https"), Some host) when host <> "" -> Ok text
+    | None | Some ((None | Some _), (None | Some _)) ->
+      Error "workflow navigation requires an absolute HTTP(S) URL"
 let element_state = function
   | "attached" -> Ok Attached | "detached" -> Ok Detached | "visible" -> Ok Visible | "hidden" -> Ok Hidden
   | _ -> Error "unknown native element state"
@@ -300,12 +300,12 @@ let step_of_json value =
       let* ()=arguments ["url"] in
       let* raw=string_field "url" fields in
       let* url =
-        match Uri.scheme (Uri.of_string raw) with
-        | None ->
+        match Option.map Uri.scheme (Url_text.read raw) with
+        | Some None ->
           if has_forbidden_url_chars raw then
             Error "workflow fetch URL must not contain control characters or surrounding whitespace"
           else Ok raw
-        | Some _ -> url raw
+        | None | Some (Some _) -> url raw
       in
       Ok (Fetch url)
     | "download.cancel" ->

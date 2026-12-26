@@ -252,13 +252,14 @@ let saved settings : Models_edit.t -> Say.t = function
            ~ko:(Printf.sprintf "%s 모델을 %s 모델로 모두 바꿨습니다." model with_.model)
            ~en:(Printf.sprintf "Replaced %s with %s everywhere." model with_.model))
   | Move_account { service; account; by } -> account_moved settings ~service ~account by
-  | Keep_aside { account; _ } ->
+  | Keep_aside { service; account } ->
       let label = Models_words.account settings account in
+      let service = Models_words.service settings service in
       Say.concat ~sep:" "
         [
           Say.make
-            ~ko:(Printf.sprintf "「%s」 계정을 기본 순서에서 제외했습니다." label)
-            ~en:(Printf.sprintf "Excluded “%s” from default rotation." label);
+            ~ko:(Printf.sprintf "「%s」 계정을 %s 계정 순서에서 제외했습니다." label service)
+            ~en:(Printf.sprintf "Excluded “%s” from the %s account order." label service);
           Models_words.only_where_chosen;
         ]
   | Put_in_order { service; account } ->
@@ -275,7 +276,7 @@ let saved settings : Models_edit.t -> Say.t = function
   | Start_from { service; start = By_keeper } ->
       let service = Models_words.service settings service in
       Say.make
-        ~ko:(service ^ " 계정을 Keeper마다 분산 배정합니다.")
+        ~ko:(service ^ " 계정을 Keeper별로 분산 배정합니다.")
         ~en:(Printf.sprintf "Keepers are now distributed across %s accounts." service)
   | Leave_default { job; without } ->
       let who = owner (In_job job) in

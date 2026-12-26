@@ -13,7 +13,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 1
+export const PROTOCOL = 2
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -168,10 +168,8 @@ export type Ask = Question['ask']
 
 export interface Shown {
   readonly frame: string
-  /** In pixels of the page. */
   readonly width: number
   readonly height: number
-  /** Of a narrow frame it has more pixels than the page, up to two for each. */
   readonly picture: Sha
   /** The picture cut into columns, at a size that a model reads. */
   readonly glance: Sha
@@ -235,19 +233,17 @@ export interface Changed {
 }
 
 export interface Answers {
-  readonly hello: { readonly engine: string; readonly browser?: string; /** Why there is none. */ readonly none?: string }
+  readonly hello: { readonly engine: string } & (
+    | { readonly browser: string; readonly none?: never }
+    | { readonly browser?: never; readonly none: No }
+  )
   readonly read: Foundation
   readonly changes: { readonly changes: readonly Change[] }
   /** Each as `Shown` names it. */
   readonly frames: { readonly frames: readonly string[] }
   /** `in` is the part whose markup it is, when the sheet does not hold it itself. */
   readonly element: { readonly text: string; readonly in?: string }
-  /**
-   * `marks` are those of every element that is both in the text before and in
-   * the one after, as [before, after]: of the sheet, and of each part that was
-   * changed. In the other parts every mark stands for itself. `edited` are the
-   * keys that `differ` will call what was written.
-   */
+  /** `marks` are those of every element that is in both texts, as [before, after]; `edited` are the keys that `differ` will call what was written. */
   readonly edit: {
     readonly sheet: string
     readonly parts: readonly { readonly name: string; readonly text: string }[]
@@ -277,9 +273,8 @@ export type Why =
   /** Names have values that do not go together, such as the mix of a colour and a length. */
   | 'unsettled'
   | 'no_browser'
-  /** It went away, or was ended when a page had not been drawn for minutes. The same question may have an answer the next time. */
   | 'browser_ended'
-  /** The page needs more work or memory than a drawing may take, and would need it again. */
+  /** The page needs more time or memory than a drawing may take. */
   | 'too_heavy'
   /** No such element in the drawing. */
   | 'no_place'

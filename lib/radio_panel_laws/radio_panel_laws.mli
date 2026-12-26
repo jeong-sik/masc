@@ -163,3 +163,12 @@ type letter = { lt_channel : string option; lt_thread : string option;
                 lt_guest : string option; lt_host : string option }
 
 val addressed : string -> letter -> ask -> bool
+
+type duty =
+| Regular
+| Newsroom
+| Relief
+
+val duty_of : bool -> bool -> duty
+
+val standalone : piece -> duty -> bool -> bool -> bool -> bool

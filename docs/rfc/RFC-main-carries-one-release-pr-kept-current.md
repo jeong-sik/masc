@@ -3,7 +3,7 @@ rfc: "main-carries-one-release-pr-kept-current"
 title: "main 에는 늘 최신인 릴리즈 PR 하나가 있고, 그 PR 을 병합하면 릴리즈가 잘린다"
 status: Draft
 created: 2026-11-27
-updated: 2026-11-28
+updated: 2026-12-26
 author: claude
 supersedes: []
 superseded_by: null
@@ -11,6 +11,12 @@ related: []
 ---
 
 # main 에는 늘 최신인 릴리즈 PR 하나가 있고, 그 PR 을 병합하면 릴리즈가 잘린다
+
+> 아래 글은 버전 올림 PR을 먼저 `main`에 병합하는 초안이다.
+> 2026-12-26 운영자 요청으로 [PR #63319](https://github.com/jeong-sik/masc/pull/63319)에서
+> 릴리스 브랜치에서 검증·발행한 뒤 최신 `main`에 백포트하는 방식을 제안했다.
+> 제안한 절차는 [릴리스 안내서](../guides/RELEASE-FREEZE.md)와
+> [발행 검증 방법](../RELEASE-EVIDENCE.md)에 정리했다.
 
 ## 0. 요약
 
@@ -22,7 +28,7 @@ PR 이 낡지 않으니 main 을 세울 일이 없다. 릴리즈를 자를 때�
 고정하는 동안에도 main 은 병합을 받는다. 그 사이 들어온 PR 은 병합 직전의 rebase 와 re-bump 로 이번 버전에 접는다.
 
 - D1: 워크플로가 main 의 최신 커밋에서 `scripts/bump-version.sh` 를 돌려, 릴리즈 PR 하나를 열거나 갱신한다.
-- D2: 컷은 릴리즈 PR 을 hold 하고, main tip 으로 rebase·re-bump 한 head 로 검사·승인을 받은 뒤 손으로 병합하는 일이다. 병합 커밋에 태그를 달고 RC 를 돌린다. 태그 커밋은 main 에 있으니 `check_tag_ancestor` 를 그대로 통과한다.
+- D2: 컷은 릴리즈 PR 을 hold 하고, main tip 으로 rebase·re-bump 한 head 로 검사·승인을 받은 뒤 손으로 병합하는 일이다. 병합 커밋에 태그를 달고 RC 를 돌린다.
 - D3: 릴리즈 흐름은 `MASC_RELEASE_FREEZE` 를 읽지도 쓰지도 않는다. 이 변수는 운영자의 장애 브레이크로만 남는다.
 - D4: 릴리즈 범위는 언제 병합하느냐와 feature flag 로 정한다. 태그 트리에 접지 않은 조각이 남으면 RC 가 실패하고, 다시 접어 태그를 옮긴다. 같은 버전을 다시 내지 않기로 하면 다음 버전이 조각을 접을 때 실패가 끝난다(D2).
 
@@ -43,7 +49,7 @@ PR 이 낡지 않으니 main 을 세울 일이 없다. 릴리즈를 자를 때�
 - 리더 세션 기록은 규칙(「`MASC_RELEASE_FREEZE` 는 운영자 비상 브레이크 전용」)을 읽고도 "지난 6번의 릴리즈가 모두 동결을 썼다"를 따랐다.
 - 지시문이나 규칙을 고쳐도 같은 압력이 남는다. 버전 올림 PR 이 낡는 구조가 그대로이기 때문이다.
 
-### 1.2 릴리즈 브랜치로 돌아가지 않는 이유
+### 1.2 과거 릴리즈 브랜치에서 생긴 문제
 
 이 저장소는 릴리즈 브랜치를 이미 써 봤다.
 
@@ -53,7 +59,7 @@ PR 이 낡지 않으니 main 을 세울 일이 없다. 릴리즈를 자를 때�
 
 main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은 커밋으로 들어오지 않는다.
 
-## 2. 결정
+## 2. 이 초안이 제안하는 절차
 
 ### D1. 릴리즈 PR 은 워크플로가 만든다
 
@@ -98,7 +104,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
   2. 그 태그로 `release-candidate.yml` 을 dispatch 한다.
   3. `release-hold` 라벨을 뗀다.
 - 발행(`release.yml`)은 지금처럼 운영자 승인 뒤에 돌린다. RC run id 를 넘기는 방식도 그대로다.
-- 태그 커밋은 main 의 조상이라 `check_tag_ancestor` 를 바꾸지 않는다.
+- 이 초안에서는 태그를 main에 붙이므로 `check_tag_ancestor`를 통과한다.
 - `changelog-fragments.py unfolded` 가 아닌 이유로 RC 가 실패하면 지금처럼 앞으로 간다. main 에서 고치고, 릴리즈 PR 이 다음 patch 로 다시 만들어지고, 그걸 병합한다.
 - `changelog-fragments.py unfolded` 가 실패하면 같은 버전을 다시 접는다(re-fold). 이때 태그는 이미 있다.
   1. main tip 에서 re-fold 브랜치를 만들고(이미 만든 것이 있으면 main tip 으로 rebase 하고) `scripts/bump-version.sh <같은 버전>` 을 다시 돌린다. 절 제목 날짜는 새 커밋의 UTC 날짜로 맞춘다.
@@ -126,7 +132,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 
 ## 3. 바뀌지 않는 것
 
-- main 은 squash 병합만 받는다. 태그는 main 의 조상 커밋에만 단다(`check_tag_ancestor`).
+- main 은 squash 병합만 받는다.
 - 조각 형식과 `check`·`folded` 검사는 그대로다. `changelog-fragments.py unfolded` 는 태그 트리에 접히지 않은 조각이 남으면 실패한다(D4).
 - RC 세 축(compile·behavior·installation)과 발행 절차, 운영자의 발행 승인은 그대로다.
 - 릴리즈 PR 도 다른 PR 처럼 작성자 외 1계정 승인 뒤 병합된다.
@@ -163,7 +169,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 |---|---|---|---|---|
 | 지금(손으로 만든 버전 올림 PR) | 리더가 건다 | 컷, rebase, 재생성, 동결 관리 | 없음 | 동결 압력이 남는다 |
 | 이 RFC(늘 최신인 릴리즈 PR) | 없음 | hold 라벨, rebase·re-bump, full CI·승인, 병합 스크립트 | 워크플로·스크립트 추가, 토큰 | 채택 제안 |
-| 릴리즈 브랜치 + 백포트 | 없음 | 브랜치 자르기, 백포트, main 으로 되돌리기 | `check_tag_ancestor` 완화, 노트 범위 계산 변경 | 1.2 의 문제가 돌아온다. LTS 가 필요해지면 다시 본다 |
+| 릴리즈 브랜치 + 백포트 | 없음 | 후보 검토, 발행, 백포트 | 브랜치 전용 커밋의 승인과 필수 검사 확인, 두 태그의 변경 비교 | [PR #63319의 제안](https://github.com/jeong-sik/masc/pull/63319) |
 
 참고한 제품: release-please 는 "Rather than continuously releasing what's landed to your default branch, release-please maintains Release PRs"이고 "These Release PRs are kept up-to-date as additional work is merged" 다. 병합하면 changelog 를 고치고, 커밋에 태그를 달고, GitHub Release 를 만든다(https://github.com/googleapis/release-please). 이 RFC 는 태그·RC 까지만 자동으로 하고 발행은 운영자 승인으로 남긴다.
 

@@ -20,14 +20,13 @@ let test_name_grammar () =
 
 let test_only_an_http_origin_builds_a_link () =
   List.iter
-    (fun (why, bad) -> check bool why false (I.is_http_public_base_url bad))
+    (fun (why, bad) -> check bool why true (Result.is_error (Public_base_url.parse bad)))
     [ ("scheme missing", "masc.example.com")
     ; ("non-http scheme", "ftp://masc.example.com")
     ; ("uppercase scheme", "HTTP://masc.example.com")
     ; ("host missing", "http://")
     ; ("empty host with path", "http:///play")
     ; ("path present", "https://masc.example.com/subpath")
-    ; ("trailing slash", "https://masc.example.com/")
     ; ("query present", "https://masc.example.com?x=1")
     ; ("fragment present", "https://masc.example.com#frag")
     ; ("userinfo present", "https://user@masc.example.com")
@@ -37,13 +36,19 @@ let test_only_an_http_origin_builds_a_link () =
     ; ("invalid octal IPv4", "http://09")
     ; ("overflowing IPv4", "http://4294967296")
     ; ("bad port", "https://masc.example.com:99999")
+    ; ("port 0", "https://masc.example.com:0")
     ; ("blank in base URL", "https://masc.example.com /play")
     ];
+  let text_of written =
+    Result.map (fun (base : Public_base_url.t) -> base.text) (Public_base_url.parse written)
+  in
   List.iter
-    (fun good -> check bool good true (I.is_http_public_base_url good))
+    (fun good -> check (result string string) good (Ok good) (text_of good))
     [ "http://127.0.0.1"; "http://[::1]:8935"; "https://masc.example.com"
     ; "http://127.1"; "http://0177.0.0.1"; "http://0x7f000001"
-    ; "http://127.0.0.1." ]
+    ; "http://127.0.0.1."; "http://[::ffff:127.0.0.1]:8935" ];
+  check (result string string) "spaces and a trailing slash are dropped"
+    (Ok "https://masc.example.com") (text_of " https://masc.example.com/ ")
 
 let test_a_keeper_name_is_taken_in_any_capitals () =
   check bool "a keeper's name" true (I.is_keeper_name ~keepers:[ "minsu" ] (name "minsu"));

@@ -17,6 +17,7 @@ type inbound
 val inbound_connection : inbound -> connection
 val output_id : inbound -> string
 val deliver_when : inbound -> Lane_webhook_condition.t
+val event_key : inbound -> Lane_webhook_event_key.t option
 type outbound
 val outbound_connection : outbound -> connection
 val action_id : outbound -> string

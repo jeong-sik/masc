@@ -5,18 +5,14 @@ let column = Table.column
 
 let addon_instances =
   [
-    column "addon" ~header:(Say.make ~ko:"Add-on" ~en:"Add-on")
+    column "addon" ~header:(Say.make ~ko:"이름" ~en:"Name")
       ~priority:0 ~min_width:14 ~weight:3;
-    column "pres" ~header:(Say.make ~ko:"상태" ~en:"Pres")
-      ~priority:1 ~min_width:5 ~max_width:8 ~weight:1;
-    column "phase" ~header:(Say.make ~ko:"단계" ~en:"Phase")
-      ~priority:1 ~min_width:5 ~max_width:9 ~weight:1;
-    column "exec" ~header:(Say.make ~ko:"실행" ~en:"Exec")
-      ~priority:2 ~min_width:6 ~max_width:10 ~weight:1;
-    column "obs" ~header:(Say.make ~ko:"관측/행" ~en:"Obs#/Rows")
-      ~priority:2 ~min_width:8 ~max_width:12 ~weight:1 ~align:Table.Right;
-    column "decl" ~header:(Say.make ~ko:"선언" ~en:"Decl")
-      ~priority:3 ~min_width:7 ~max_width:12 ~weight:1;
+    column "state" ~header:(Say.make ~ko:"상태" ~en:"State")
+      ~priority:1 ~min_width:8 ~max_width:12 ~weight:1;
+    column "package" ~header:(Say.make ~ko:"패키지" ~en:"Package")
+      ~priority:2 ~min_width:10 ~weight:2;
+    column "rows" ~header:(Say.make ~ko:"출력 행" ~en:"Rows")
+      ~priority:3 ~min_width:7 ~max_width:10 ~weight:1 ~align:Table.Right;
   ]
 
 let addon_packages =

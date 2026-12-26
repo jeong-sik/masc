@@ -5,30 +5,11 @@ module StringMap = Map.Make (String)
 let harness_health_cache_ttl_s = 60.0
 let harness_health_cache_max_entries = 64
 
-type harness_rail_status =
-  | Hrs_healthy
-  | Hrs_warning
-  | Hrs_stale
-  | Hrs_idle
-[@@deriving enumerate]
-
-let harness_rail_status_name = function
-  | Hrs_healthy -> "HEALTHY"
-  | Hrs_warning -> "WARNING"
-  | Hrs_stale -> "STALE"
-  | Hrs_idle -> "IDLE"
-
 type harness_evaluation_gate =
   | Heg_structured_tool
   | Heg_invalid_verdict
   | Heg_evaluator_unavailable
 [@@deriving enumerate]
-
-let harness_evaluation_gate_of = function
-  | Task.Anti_rationalization.Structured_tool -> Heg_structured_tool
-  | Task.Anti_rationalization.Invalid_verdict -> Heg_invalid_verdict
-  | Task.Anti_rationalization.Evaluator_unavailable ->
-      Heg_evaluator_unavailable
 
 let harness_evaluation_gate_name = function
   | Heg_structured_tool -> "STRUCTURED_TOOL"
@@ -68,9 +49,6 @@ let harness_evaluation_gate_typ =
 let harness_max_recent_verdicts = 8
 let harness_max_signal_scan = 500
 let harness_calibration_scan_rows = 5000
-let harness_max_failure_reasons = 5
-let harness_evaluator_stale_after_s = 12. *. Masc_time_constants.hour
-let harness_evaluator_fallback_warning_ratio = 0.8
 
 let harness_scope_note =
   "The safety harness tracks supporting evaluator and long-running continuity \
@@ -92,46 +70,31 @@ type harness_model_identity_observation = {
   hmio_unobserved_causes : harness_model_identity_unobserved_causes;
 }
 
-type harness_gate_count = {
-  hgc_gate : harness_evaluation_gate;
-  hgc_count : int;
-}
-
 type harness_calibration_stats = {
   hcs_total_verdicts : int;
   hcs_approve_count : int;
   hcs_reject_count : int;
-  hcs_gate_distribution : harness_gate_count list;
   hcs_labeled_count : int;
   hcs_false_positive_count : int;
   hcs_false_negative_count : int;
   hcs_agreement_rate : float option;
-  hcs_fallback_count : int;
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
   hcs_distinct_runtime_rate : float option;
   hcs_model_identity_observation : harness_model_identity_observation;
-  hcs_recent_fallback_reasons : string list;
   hcs_unreadable_record_count : int;
 }
 
-type harness_health_overview = {
-  hho_evaluator_status : harness_rail_status;
-  hho_last_signal_at : float option;
-  hho_stale_at : float option;
-  hho_fallback_ratio : float option;
-}
+type harness_health_overview = { hho_last_signal_at : float option }
 
 type harness_verdict_row = {
   hvr_timestamp : float;
   hvr_task_id : string;
   hvr_task_title : string;
   hvr_agent_name : string;
-  hvr_gate : harness_evaluation_gate;
   hvr_decision : harness_verdict_decision;
   hvr_reason : string;
   hvr_evaluator_runtime : string;
-  hvr_fallback_reason : string option;
   hvr_notes_hash : string;
 }
 
@@ -301,29 +264,14 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
   in
   let ( approve_count,
         reject_count,
-        structured_count,
-        invalid_count,
-        unavailable_count,
-        fallback_count,
-        recent_fallback_reasons,
         verdicts_with_generator,
         distinct_runtime_count ) =
     List.fold_left
-      (fun (ac, rc, sc, ic, uc, fc, fbr, vwg, drc)
-           (record : Eval_calibration.verdict_record) ->
+      (fun (ac, rc, vwg, drc) (record : Eval_calibration.verdict_record) ->
         let ac', rc' =
           match record.verdict with
           | Task.Anti_rationalization.Approve _ -> (ac + 1, rc)
           | Task.Anti_rationalization.Reject _ -> (ac, rc + 1)
-        in
-        let sc', ic', uc', evaluator_failed =
-          match record.gate with
-          | Task.Anti_rationalization.Structured_tool ->
-              (sc + 1, ic, uc, false)
-          | Task.Anti_rationalization.Invalid_verdict ->
-              (sc, ic + 1, uc, true)
-          | Task.Anti_rationalization.Evaluator_unavailable ->
-              (sc, ic, uc + 1, true)
         in
         let vwg', drc' =
           match record.generator_runtime with
@@ -336,31 +284,11 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
                 else drc )
           | Some _ | None -> (vwg, drc)
         in
-        let fc' = if evaluator_failed then fc + 1 else fc in
-        let fbr' =
-          if evaluator_failed && List.length fbr < harness_max_failure_reasons
-          then
-            match record.fallback_reason with
-            | Some reason when not (String.equal reason "") -> reason :: fbr
-            | Some _ | None -> fbr
-          else fbr
-        in
-        (ac', rc', sc', ic', uc', fc', fbr', vwg', drc'))
-      (0, 0, 0, 0, 0, 0, [], 0, 0)
+        (ac', rc', vwg', drc'))
+      (0, 0, 0, 0)
       window.verdicts
   in
   let total_verdicts = List.length window.verdicts in
-  (* Matches StringMap.bindings order on Task.Anti_rationalization.gate_to_string:
-     evaluator_unavailable < invalid_verdict < structured_tool. *)
-  let gate_distribution =
-    [ (Heg_evaluator_unavailable, unavailable_count)
-    ; (Heg_invalid_verdict, invalid_count)
-    ; (Heg_structured_tool, structured_count)
-    ]
-    |> List.filter_map (fun (gate, count) ->
-           if count > 0 then Some { hgc_gate = gate; hgc_count = count }
-           else None)
-  in
   let verdict_hashes =
     newest_by_hash
       (fun (record : Eval_calibration.verdict_record) -> record.notes_hash)
@@ -455,17 +383,14 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
     hcs_total_verdicts = total_verdicts;
     hcs_approve_count = approve_count;
     hcs_reject_count = reject_count;
-    hcs_gate_distribution = gate_distribution;
     hcs_labeled_count = labeled_total;
     hcs_false_positive_count = false_pos;
     hcs_false_negative_count = false_neg;
     hcs_agreement_rate = agreement_rate;
-    hcs_fallback_count = fallback_count;
     hcs_verdicts_with_generator_runtime = verdicts_with_generator;
     hcs_distinct_runtime_count = distinct_runtime_count;
     hcs_distinct_runtime_rate = distinct_runtime_rate;
     hcs_model_identity_observation = model_identity_observation;
-    hcs_recent_fallback_reasons = List.rev recent_fallback_reasons;
     hcs_unreadable_record_count = window.unreadable_rows;
   }
 
@@ -526,34 +451,7 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
     | (item : Eval_calibration.verdict_record) :: _ -> Some item.timestamp
     | [] -> None
   in
-  let fallback_ratio =
-    if calibration.hcs_total_verdicts = 0 then 0.0
-    else
-      float_of_int calibration.hcs_fallback_count
-      /. float_of_int calibration.hcs_total_verdicts
-  in
-  let evaluator_status =
-    if calibration.hcs_total_verdicts = 0 then Hrs_idle
-    else
-      match verdict_last with
-      | Some ts when now -. ts > harness_evaluator_stale_after_s -> Hrs_stale
-      | Some _ | None ->
-          if fallback_ratio > harness_evaluator_fallback_warning_ratio then
-            Hrs_warning
-          else Hrs_healthy
-  in
-  let overview =
-    {
-      hho_evaluator_status = evaluator_status;
-      hho_last_signal_at = verdict_last;
-      hho_stale_at =
-        Option.map
-          (fun ts -> ts +. harness_evaluator_stale_after_s)
-          verdict_last;
-      hho_fallback_ratio =
-        (if calibration.hcs_total_verdicts = 0 then None else Some fallback_ratio);
-    }
-  in
+  let overview = { hho_last_signal_at = verdict_last } in
   let recent_verdicts =
     List.map
       (fun (item : Eval_calibration.verdict_record) ->
@@ -565,11 +463,9 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
           hvr_task_id = item.task_id;
           hvr_task_title = item.task_title;
           hvr_agent_name = item.agent_name;
-          hvr_gate = harness_evaluation_gate_of item.gate;
           hvr_decision;
           hvr_reason;
           hvr_evaluator_runtime = item.evaluator_runtime;
-          hvr_fallback_reason = item.fallback_reason;
           hvr_notes_hash = item.notes_hash;
         })
       trimmed_recent
@@ -582,13 +478,6 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
     hhs_recent_verdicts = recent_verdicts;
     hhs_recent_verdicts_unreadable_count = recent_window.unreadable_rows;
   }
-
-let harness_rail_status_typ =
-  Schema.enum "HarnessRailStatus"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (harness_rail_status_name v) ~value:v)
-         all_of_harness_rail_status)
 
 let harness_verdict_decision_typ =
   Schema.enum "HarnessVerdictDecision"
@@ -652,19 +541,6 @@ let harness_model_identity_observation_typ =
             o.hmio_unobserved_causes)
       ]
 
-let harness_gate_count_typ =
-  Schema.obj "HarnessGateCount"
-    ~fields:
-      [ Schema.field "gate"
-          ~typ:(Schema.non_null harness_evaluation_gate_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : harness_gate_count) -> g.hgc_gate)
-      ; Schema.field "count"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : harness_gate_count) -> g.hgc_count)
-      ]
-
 let harness_calibration_stats_typ =
   Schema.obj "HarnessCalibrationStats"
     ~fields:
@@ -682,13 +558,6 @@ let harness_calibration_stats_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) -> c.hcs_reject_count)
-      ; Schema.field "gateDistribution"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null harness_gate_count_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_calibration_stats) ->
-            c.hcs_gate_distribution)
       ; Schema.field "labeledCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
@@ -709,11 +578,6 @@ let harness_calibration_stats_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_agreement_rate)
-      ; Schema.field "fallbackCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_calibration_stats) ->
-            c.hcs_fallback_count)
       ; Schema.field "verdictsWithGeneratorRuntime"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
@@ -734,11 +598,6 @@ let harness_calibration_stats_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_model_identity_observation)
-      ; Schema.field "recentFallbackReasons"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_calibration_stats) ->
-            c.hcs_recent_fallback_reasons)
       ; Schema.field "unreadableRecordCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
@@ -749,23 +608,10 @@ let harness_calibration_stats_typ =
 let harness_health_overview_typ =
   Schema.obj "HarnessHealthOverview"
     ~fields:
-      [ Schema.field "evaluatorStatus"
-          ~typ:(Schema.non_null harness_rail_status_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) ->
-            o.hho_evaluator_status)
-      ; Schema.field "lastSignalAt"
+      [ Schema.field "lastSignalAt"
           ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_last_signal_at)
-      ; Schema.field "staleAt"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) -> o.hho_stale_at)
-      ; Schema.field "fallbackRatio"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) -> o.hho_fallback_ratio)
       ]
 
 let harness_verdict_row_typ =
@@ -787,10 +633,6 @@ let harness_verdict_row_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_agent_name)
-      ; Schema.field "gate"
-          ~typ:(Schema.non_null harness_evaluation_gate_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_gate)
       ; Schema.field "decision"
           ~typ:(Schema.non_null harness_verdict_decision_typ)
           ~args:Arg.[]
@@ -803,10 +645,6 @@ let harness_verdict_row_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_evaluator_runtime)
-      ; Schema.field "fallbackReason"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_fallback_reason)
       ; Schema.field "notesHash"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

@@ -231,8 +231,7 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
     mkdir and write probe below both succeed against a writable rootfs
     directory, so without this check a guest whose volume mount is absent at
     boot serves an ephemeral tree silently -- keeper writes evaporate on the
-    next boot and a delivered paste's log line is a lie (2026-09-04, analyst
-    guest on a stale rootfs tree). *)
+    next boot (2026-09-04, analyst guest on a stale rootfs tree). *)
 let ensure_microvm_work_volume_mounted ?timeout_sec (t : t) ~backend ~container_name =
   match Keeper_sandbox_microvm.work_volume_name ~keeper_name:t.meta.name with
   | Error detail -> Error ("microvm_work_volume_unnamed: " ^ detail)

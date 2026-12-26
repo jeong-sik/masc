@@ -124,6 +124,10 @@ type retry =
 type invalid_request =
   | Negative_body_limit of int
   | No_resolved_addresses
+  | Not_an_http_address
+      (** The address is not [http://] or [https://] with a host, or the
+          server read from it is not the one it names
+          ({!Url_text.read_as_written}). *)
 
 (** Why a request produced no response. A connect failure stays a case all
     the way to the caller, with the origin and the retry fact the pool
@@ -376,7 +380,7 @@ module For_testing : sig
       host   : string;
       port   : int;
     }
-    val of_uri : Uri.t -> t
+    val of_uri : Uri.t -> t option
     val to_string : t -> string
     val compare : t -> t -> int
   end

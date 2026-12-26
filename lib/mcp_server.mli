@@ -123,27 +123,14 @@ val resource_templates : mcp_resource_template list
 
 (** {1 Resource URI parsing} *)
 
-val parse_masc_resource_uri : string -> string * Uri.t
+val parse_masc_resource_uri : string -> (string * Uri.t) option
 (** [parse_masc_resource_uri uri_str] parses a
     [masc://...] URI into [(resource_id, uri)] where
     [resource_id] joins the host + path segments with [/]
     and [uri] is the parsed [Uri.t] for downstream query
     extraction.  Falls through with [(uri_str, uri)] when
-    the scheme is not [masc] (caller decides). *)
-
-val int_query_param :
-  Uri.t -> string -> default:int -> int
-(** Reads an integer query parameter from [uri] with
-    [default] fallback when missing or unparseable. *)
-
-(** {1 Event log reader} *)
-
-val read_event_lines :
-  Workspace.config -> limit:int -> string list
-(** Reads up to [limit] most-recent event lines from the
-    activity-events JSONL log under [config].  Lines are
-    raw strings — caller decides whether to parse via
-    {!Yojson.Safe.from_string} or treat as opaque. *)
+    the scheme is not [masc] (caller decides).  [None] when
+    the text cannot be read ({!Url_text.read}). *)
 
 (** {1 Server state} *)
 
@@ -237,11 +224,6 @@ type workspace_switch_error =
       }
 
 val workspace_switch_error_to_string : workspace_switch_error -> string
-
-val validate_workspace_config :
-  server_state -> Workspace.config -> (unit, workspace_switch_error) result
-(** Pure process-root validation shared by workspace preparation and
-    {!set_workspace_config}. *)
 
 val set_workspace_config :
   server_state -> Workspace.config -> (unit, workspace_switch_error) result

@@ -36,8 +36,6 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
-      evaluator_status = "healthy";
-      fallback_ratio = Some 0.0;
       last_signal_at = Some 1795253900.0;
       calibration =
         {
@@ -48,11 +46,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           false_positive_count = 0;
           false_negative_count = 0;
           agreement_rate = Some 1.0;
-          fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 2;
           distinct_runtime_rate = Some 1.0;
-          recent_fallback_reasons = [];
           unreadable_record_count = 0;
         };
       recent_verdicts =
@@ -62,11 +58,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             task_id = "task-valid";
             task_title = "Valid hash verdict";
             agent_name = "alpha";
-            gate = "completion";
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
-            fallback_reason = None;
             notes_hash = valid_hash;
           };
           {
@@ -74,11 +68,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
             task_id = "task-bad";
             task_title = "Bad hash verdict";
             agent_name = "beta";
-            gate = "completion";
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
-            fallback_reason = None;
             notes_hash = "not-a-valid-64-hex";
           };
         ];
@@ -478,7 +470,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let m_add_cat, _ = step m_add (char_key "p") in
   Alcotest.(check bool) "Addons [p] toggles Package Catalog mode" true
-    m_add_cat.runtime.addon_catalog_mode;
+    (m_add_cat.runtime.addon_view = Catalog);
 
   let name_page connector_id kind mappings : Wire_connectors.connector_names_page =
     { connector_id; kind; mappings; total = List.length mappings; has_more = false }
@@ -759,7 +751,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check string) "activity backfill sorts newest-first" "turn.new"
     (List.hd inf_act.activity_events).summary;
 
-  (* 6c. Addons Package Preview scrolls when addon_catalog_mode=true & pane_index=1 *)
+  (* 6c. Addons Package Preview scrolls in the catalog detail pane *)
   let rt_cat_scroll =
     Runtime_store.move_selection ~pane_index:1 ~max_detail_scroll:(lazy 20) ~delta:5
       m_add_cat.runtime
@@ -870,16 +862,14 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
 
   let pkg_prev : Wire_lane_addon_packages.addon_package_preview =
     {
+      impact = { complete = true; items = [] };
       manifest_path = "addons/browser/lane.toml";
       id = "browser";
       revision = "1.0.0";
       title = "Browser";
       ui_category = Some "browser";
-      execution_kind = "host_process";
-      image_name = None;
-      image_state = None;
-      exported_tools = [];
-      contributions = [];
+      execution = Host_process;
+      execution_revision = String.make 64 'a';
       command = [];
       directory = None;
     }
@@ -963,6 +953,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                    Wire_lane_addon_packages.Catalog_package
                      {
                        manifest_path = "addons/browser/lane.toml";
+                       carried = None;
                        id = "browser";
                        title = "Browser";
                        revision = "1.0.0";

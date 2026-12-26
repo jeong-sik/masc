@@ -186,6 +186,8 @@ let test_registry_url_shape () =
     ; {|"ftp://app.graphql-hive.com/graphql"|}
     ; {|"https://"|}
     ; {|"http://app.graphql-hive.com/graphql"|}
+    ; {|"https://192.0.2.7.sslip.example/graphql"|}
+    ; {|"https://99999999999999999999/graphql"|}
     ]
 ;;
 

@@ -8,16 +8,18 @@
  *           plus the rack's open asks, package catalog, preview and attach form.
  */
 
-import { html, lazy } from '../../lib/html'
+import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ShellPart } from '../../shell/shell-part'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
-  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useId,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type SyntheticEvent,
@@ -43,9 +45,9 @@ import {
 import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
-import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
-import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
+import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
+import { RegistrationPreview } from './addon-registration-preview'
 import { DECLARATION_PATH, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
@@ -68,14 +70,20 @@ import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
   buildInitialDeclarationToml,
-  CARRIED_PACKAGES,
+  DEFAULT_RUN_ID,
+  decodePackageCatalogPayload,
   declarationFileNameOf,
+  declarationInput,
   groupCatalogPackages,
   isValidDeclarationFileName,
+  matchesPackagePreview,
   scopeAsksForModule,
   suggestedInstallationId,
   visibleMachineStreamSources,
+  type DeclarationChoices,
   type DeclarationPackageRef,
+  type CatalogPackage,
+  type PackageCatalogPayload,
 } from './addon-catalog'
 import { inputCandidatesOf } from './addon-inputs'
 import { configurationOf, isRunning, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
@@ -101,7 +109,8 @@ import {
   type LaneSubscription,
   type SubscriptionConfig,
 } from './addon-subscriptions'
-import { actionSchemaOf, actionTitle, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
 import { AddonWorkshop } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
@@ -111,6 +120,8 @@ import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
 import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
+import { impactTarget } from './addon-impact'
+import { ImpactChanges, InstalledChanges } from './addon-impact-view'
 import { isActiveMusicLane, missingForMusic, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import { PlayInvitesPanel } from './play-invites-panel'
@@ -128,61 +139,10 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
-const AddonPatchTargets = lazy(async () => ({ default: (await import('./addon-patch-targets')).AddonPatchTargets }))
+const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
 
-function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
-  const ctx = 'GET /api/v1/lane-addons/package-catalog'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as PackageCatalogPayload),
-    entries: expectOptionalRecordArrayField<PackageCatalogPayload['entries'][number]>(rec, 'entries', ctx),
-  }
-}
-
-type PackageCatalogEntry = PackageCatalogPayload['entries'][number]
-type CatalogPackage = Extract<PackageCatalogEntry, { kind: 'package' }>
-function catalogPackages(payload: PackageCatalogPayload): CatalogPackage[] {
-  return payload.entries.filter((entry): entry is CatalogPackage => entry.kind === 'package')
-}
-function catalogIssues(payload: PackageCatalogPayload): Extract<PackageCatalogEntry, { kind: 'issue' }>[] {
-  return payload.entries.filter((entry): entry is Extract<PackageCatalogEntry, { kind: 'issue' }> => entry.kind === 'issue')
-}
-/** Why the engine could not confirm the pinned image when the catalog was
- * listed, or null when it did, when the package runs no image, or when the
- * listing did not ask. The same answer keeps the package out of the installed
- * list and keeps Attach off (#57273). */
-function catalogImageIssue(entry: CatalogPackage): string | null {
-  const image = entry.image
-  if (image === null || image === undefined || image.state !== 'unverified') return null
-  return typeof image.detail === 'string' && image.detail.trim() !== '' ? image.detail : '이미지를 확인할 수 없습니다.'
-}
 function catalogReadyPackages(payload: PackageCatalogPayload): CatalogPackage[] {
-  return catalogPackages(payload).filter((entry) => catalogImageIssue(entry) === null)
-}
-function catalogUnverifiedPackages(payload: PackageCatalogPayload): CatalogPackage[] {
-  return catalogPackages(payload).filter((entry) => catalogImageIssue(entry) !== null)
-}
-
-/** Installed packages only: the route takes no directory, so a member with a
- * read token never enumerates workspace folder names (#56655). A package row
- * carries the engine's answer about its pinned image when the listing asked. */
-interface PackageCatalogPayload {
-  readonly root: string
-  readonly entries: readonly (
-    | { readonly kind: 'issue'; readonly path: string; readonly message: string }
-    | {
-        readonly kind: 'package'
-        readonly manifest_path: string
-        readonly id: string
-        readonly title: string
-        readonly revision: string
-        readonly description: string | null
-        readonly image?: { readonly state: 'available' | 'unverified'; readonly detail?: string } | null
-        /** The package of this server that the folder stands for. A declaration names it instead of the folder,
-         * which stays at the build that wrote it. */
-        readonly carried?: string
-      }
-  )[]
+  return payload.packages.filter(entry => entry.imageIssue === null)
 }
 
 /**
@@ -193,16 +153,12 @@ const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
-interface CreateDeclarationDraft {
+interface CreateDeclarationDraft extends DeclarationChoices {
   readonly edited: boolean
-  readonly id: string
   readonly fileName: string
-  readonly runId: string
-  readonly source: DeclarationPackageRef
   readonly lastManifestPath: string
   readonly lastManifestBaseId: string | null
-  readonly lastPackageName: string
-  readonly packageNames: readonly string[]
+  readonly lastPackageName: string | null
   readonly sourceText: string
   readonly idEditedByHand: boolean
   readonly fileNameEditedByHand: boolean
@@ -282,6 +238,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [diagram, setDiagram] = useState(false)
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
+  const [impactRead, refreshImpact] = useReducer((request: number) => request + 1, 0)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
   // The run each declaration file names, as its card last read it, by session and path: a card that is gone may still
@@ -307,6 +264,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const restartSendingRef = useRef<string | null>(null)
   const [restartSending, setRestartSending] = useState<string | null>(null)
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
+  const [catalogPending, setCatalogPending] = useState(false)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
   const formHeading = useRef<HTMLHeadingElement>(null)
   const catalogHeading = useRef<HTMLHeadingElement>(null)
@@ -315,7 +273,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   useEffect(() => { if (creating) showPackagePanel(formHeading.current) }, [creating])
   useEffect(() => { if (preview) showPackagePanel(previewHeading.current) }, [preview])
   useEffect(() => { if (catalog) showPackagePanel(catalogHeading.current) }, [catalog])
-  const [attachRunId, setAttachRunId] = useState('default')
+  const [previewRunChoice, setPreviewRunChoice] = useState<string | null>(null)
   const attachingRef = useRef<symbol | null>(null)
   const [attaching, setAttaching] = useState<PackagePreview | null>(null)
   const launchContext = useRef(0)
@@ -399,9 +357,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
   }
 
-  const loadCatalog = async () => {
+  const loadCatalog = async (purpose: 'browse' | 'register' = 'browse') => {
     if (!hasAddonMemberAccess()) return
+    if (purpose === 'register' && (catalog || createDraft)) {
+      openCreateDeclaration(catalog ? readyPackages : createDraft?.packages ?? [])
+      return
+    }
     closeCatalog()
+    const context = registrationContext.current
+    setCatalogPending(true)
     const ctrl = new AbortController()
     catalogAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
@@ -412,9 +376,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
       decode: decodePackageCatalogPayload,
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
-    if (res.ok) setCatalog(res.value)
-    else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
+    setCatalogPending(false)
+    if (purpose === 'register' && context !== registrationContext.current) {
+      pushShellToast('선택이 바뀌어 등록을 취소했습니다.', 'info')
+      return
+    }
+    if (res.ok) {
+      if (purpose === 'register') registerAfterRead.current(catalogReadyPackages(res.value))
+      else setCatalog(res.value)
+    } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
       setBanner({ kind: 'err', text: `패키지 카탈로그 조회 실패: ${res.error.message}` })
+      if (purpose === 'register') registerAfterRead.current([])
     }
   }
 
@@ -433,6 +405,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setSpectator(null)
     spectatorOpener.current = null
     setCatalog(null)
+    setCatalogPending(false)
     setPreview(null)
     verifiedPreview.current = null
     setPreviewPending(false)
@@ -586,6 +559,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       // tab is still open when the answer comes.
       resourceCache.invalidateKey(KEEPER_ADDON_SUBSCRIPTIONS_KEY)
       if (!mountedRef.current) return
+      refreshImpact()
       if (res.ok) {
         setBanner(null)
         pushShellToast(done, 'success')
@@ -794,7 +768,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // package it could not confirm is not an installed package the Admin can
   // attach, so it is listed apart with its reason, read before Attach (#57273).
   const readyPackages = catalog ? catalogReadyPackages(catalog) : []
-  const unverifiedPackages = catalog ? catalogUnverifiedPackages(catalog) : []
+  const unverifiedPackages = catalog?.packages.filter((entry) => entry.imageIssue !== null) ?? []
+  const previewCatalogEntry = preview !== null && catalog !== null
+    ? catalog.packages.find((entry) => matchesPackagePreview(entry, preview)) ?? null
+    : null
+  const attachRunId = previewRunChoice ?? previewCatalogEntry?.registration?.run_id ?? DEFAULT_RUN_ID
 
   // A late receipt can refresh the rack, but it must not change a later choice.
   useLayoutEffect(() => {
@@ -806,6 +784,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (!hasAddonMemberAccess()) return
     launchContext.current++
     const manifestPath = entry.manifest_path
+    if (preview?.manifest_path !== manifestPath) setPreviewRunChoice(null)
     previewAbortRef.current?.abort()
     verifiedPreview.current = null
     setPreview(null)
@@ -815,15 +794,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
     previewAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
     const res = await apiGet<PackagePreview>(
-      `/api/v1/lane-addons/package-preview?manifest_path=${encodeURIComponent(manifestPath)}`,
+      previewUrl(manifestPath),
       { signal: ctrl.signal, decode: decodePackagePreview },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
     setPreviewPending(false)
-    if (res.ok && (res.value.manifest_path !== manifestPath || res.value.package.id !== entry.id
-      || res.value.package.revision !== entry.revision)) {
+    if (res.ok && !matchesPackagePreview(entry, res.value)) {
       setBanner({ kind: 'err', text: '선택한 패키지와 미리보기가 다릅니다. 목록을 다시 확인하세요.' })
     } else if (res.ok) {
+      // The engine inspected this exact file again. Keep its answer when the
+      // operator previews another version or opens a new registration.
+      const { imageIssue } = res.value.execution
+      if (entry.imageIssue !== imageIssue) {
+        setCatalog(current => current && ({
+          ...current,
+          packages: current.packages.map(item => item === entry ? { ...item, imageIssue } : item),
+        }))
+      }
       verifiedPreview.current = res.value
       setPreview(res.value)
       setBindingText(EMPTY_BINDING_TEXT)
@@ -857,7 +844,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
         manifest_path: manifestPath,
         expected_execution_revision: target.execution_revision,
-        run_id: attachRunId.trim() || 'default',
+        run_id: attachRunId.trim() || DEFAULT_RUN_ID,
         binding: parsed.binding,
       })
       if (!mountedRef.current || !isEpochCurrent(epoch) || attachingRef.current !== token || !hasAdminAddonAccess()) return
@@ -1041,6 +1028,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const closeCatalog = () => {
     launchContext.current++
     catalogAbortRef.current?.abort()
+    setCatalogPending(false)
     previewAbortRef.current?.abort()
     verifiedPreview.current = null
     setPreviewPending(false)
@@ -1057,46 +1045,44 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ]),
   ]
 
-  const openCreateDeclaration = (
-    options:
-      | { readonly kind: 'carried'; readonly packageName?: string; readonly runId?: string }
-      | { readonly kind: 'manifest_path'; readonly baseId: string; readonly manifestPath: string; readonly runId?: string },
-  ) => {
+  const openCreateDeclaration = (packages: readonly CatalogPackage[], entry?: CatalogPackage, group = '') => {
     if (!hasAdminAddonAccess() || createBusy || createInFlightRef.current) return
     if (createDraft?.edited && !window.confirm('작성 중인 등록 설정을 버리고 다른 설정을 열까요?')) {
       showPackagePanel(formHeading.current)
       return
     }
-    const runId = options.runId?.trim() || selectedModule?.runId || 'default'
-    const carriedPackage = options.kind === 'carried' ? (options.packageName ?? CARRIED_PACKAGES[0]) : CARRIED_PACKAGES[0]
-    const source: DeclarationPackageRef = options.kind === 'manifest_path'
-      ? { kind: 'manifest_path', manifestPath: options.manifestPath, runsOnHost: false }
-      : { kind: 'package', packageName: carriedPackage }
-    const baseId = options.kind === 'manifest_path' ? options.baseId : carriedPackage
-    const id = suggestedInstallationId(baseId, takenDeclarationIds)
+    const choice = entry ?? packages.find(item => item.carried !== undefined)
+    const source: DeclarationPackageRef = choice?.carried === undefined
+      ? { kind: 'manifest_path', manifestPath: choice?.manifest_path ?? '', runsOnHost: false }
+      : { kind: 'package', packageName: choice.carried }
+    const id = suggestedInstallationId(choice?.carried ?? choice?.id ?? '', takenDeclarationIds)
+    const choices: DeclarationChoices = {
+      id, source, packages, runId: group.trim() || null,
+      inheritedRunId: selectedModule?.runId || DEFAULT_RUN_ID,
+    }
     setCreateError(null)
     setCreateDraft({
+      ...choices,
       edited: false,
-      id,
       fileName: declarationFileNameOf(id),
-      runId,
-      source,
-      lastManifestPath: options.kind === 'manifest_path' ? options.manifestPath : '',
-      lastManifestBaseId: options.kind === 'manifest_path' ? options.baseId : null,
-      lastPackageName: carriedPackage,
-      packageNames: [...new Set([...CARRIED_PACKAGES, carriedPackage])],
-      sourceText: buildInitialDeclarationToml({ id, runId, source }),
+      lastManifestPath: source.kind === 'manifest_path' ? source.manifestPath : '',
+      lastManifestBaseId: source.kind === 'manifest_path' ? choice?.id ?? null : null,
+      lastPackageName: choice?.carried ?? packages.find(item => item.carried !== undefined)?.carried ?? null,
+      sourceText: buildInitialDeclarationToml(declarationInput(choices)),
       idEditedByHand: false,
       fileNameEditedByHand: false,
       tomlEditedByHand: false,
     })
   }
 
-  const openCreateFromPackage = (
-    entry: Pick<CatalogPackage, 'id' | 'manifest_path' | 'carried'>, runId = '',
-  ) => openCreateDeclaration(entry.carried === undefined
-    ? { kind: 'manifest_path', baseId: entry.id, manifestPath: entry.manifest_path, runId }
-    : { kind: 'carried', packageName: entry.carried, runId })
+  // A rack refresh can pick a default module while the catalogue is loading.
+  // Only an explicit choice cancels the request. Use the latest taken ids.
+  const registrationContext = useRef(0)
+  const registerAfterRead = useRef(openCreateDeclaration)
+  useLayoutEffect(() => { registerAfterRead.current = openCreateDeclaration })
+  useLayoutEffect(() => {
+    registrationContext.current++
+  }, [props.entityId, linkRequest, selectedModuleId, selectedId, pastOverride])
 
   const updateCreateDraft = (updater: (prev: CreateDeclarationDraft) => CreateDeclarationDraft) => {
     setCreateError(null)
@@ -1106,7 +1092,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (next.tomlEditedByHand) return next
       return {
         ...next,
-        sourceText: buildInitialDeclarationToml({ id: next.id, runId: next.runId, source: next.source }),
+        sourceText: buildInitialDeclarationToml(declarationInput(next)),
       }
     })
   }
@@ -1222,23 +1208,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const owner = declaration.package?.id ?? instances.find(item => item.instance_id === declaration.instance_id)?.addon_id
     return owner === packageId
   })
-  const sourcePackage = createDraft?.source.kind === 'package' ? createDraft.source.packageName
-    : createDraft?.lastManifestBaseId
-  const samePackage = sourcePackage && !createDraft?.tomlEditedByHand ? registered(sourcePackage) : []
-  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule?.installationId ?? null)
+  const draftSource = createDraft?.tomlEditedByHand ? null : createDraft?.source
+  const draftPackage = createDraft?.packages.find(entry => draftSource?.kind === 'package'
+    ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
+  const samePackage = draftPackage ? registered(draftPackage.id) : []
+  const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
+  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
+    ? { kind: 'rack' } : { kind: 'module', installationId: selectedModule?.installationId ?? null })
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
       <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <strong>${entry.title}</strong>
+        ${entry.description && html`<span>${entry.description}</span>`}
+        ${entry.carried && html`<small>서버 내장 · ${entry.carried}</small>`}
         <span className="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
         ${registered(entry.id).length > 0 && html`<small>같은 패키지 ID로 ${registered(entry.id).length}개 등록됨</small>`}
         <span className="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
-        ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
-          <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
-            이미지 확인 실패 · ${preview.execution.imageIssue}
-          </span>
-        `}
       </span>
       <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexShrink: 0 }}>
         ${canAdminAddons && html`
@@ -1248,7 +1234,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             data-testid="addon-catalog-create-declaration"
             disabled=${createBusy}
             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
-            onClick=${() => openCreateFromPackage(entry)}
+            onClick=${() => openCreateDeclaration(readyPackages, entry)}
           >
             등록 설정
           </button>
@@ -1288,13 +1274,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
               data-testid="addon-new-declaration-btn"
               title="설치된 패키지를 이 작업 공간에 등록합니다"
               disabled=${createBusy}
-              onClick=${() => openCreateDeclaration({ kind: 'carried' })}
+              onClick=${() => void loadCatalog('register')}
             >
               + 등록
             </button>
           `}
           <button type="button" className="btn-ghost" title="사용할 수 있는 기능과 설치 위치를 확인합니다" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
-          <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
+          <${RefreshButton} onRefresh=${() => { refreshImpact(); return loadAddons('manual') }} />
         </div>
       </div>
 
@@ -1477,9 +1463,32 @@ export function AddonsTab(props: WorkspaceViewProps) {
     </div>
   `
 
-  const previewCatalogEntry = preview !== null && catalog !== null
-    ? catalogPackages(catalog).find((entry) => entry.manifest_path === preview.manifest_path) ?? null
-    : null
+  const inspected = !rackError && selectionMatches && selectedModule?.declared
+    ? configuration?.declarations.find(declaration => declaration.id === selectedModule.installationId)
+    : undefined
+  const target = inspected ? impactTarget(inspected) : null
+  // Only explicit null identifies a manual attach. A missing owner may mean we cannot read it.
+  const manual = selectedAttached && selectedModule?.installationId === null && selectedInstance?.configuration === null
+  const owner = selectedInstance ? configurationOf(selectedInstance) : null
+  const serving = target !== null && !!inspected && inspected.enabled && selectedInstance !== null
+    && inspected.application.kind === 'applied' && inspected.application.instance_id === selectedInstance.instance_id
+    && inspected.instance_id === selectedInstance.instance_id && inspected.applied_revision === target.desired_revision
+    && owner?.id === inspected.id && owner.revision === target.desired_revision && isServingWorker(selectedInstance)
+  const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
+    ? currentPages(selectedInstance, rows) : []
+  // A peer can start or stop reading this installation, including across browser runs.
+  // An observation matters only when it changes the advertised page.
+  const impactKey = target && configuration && JSON.stringify([
+    epoch, target, impactRead, configuration.complete,
+    inspected?.instance_id, inspected?.applied_revision, selectedInstance?.incarnation, pages,
+    configuration.declarations.map(item => [item.id, item.source_revision, item.desired_revision]),
+  ])
+  const historyMatches = showPast && selectedInstance?.runtime_presence === 'retained'
+    && (selectedId !== null ? selectedId === selectedInstance.instance_id
+      : props.entityId === undefined || props.entityId === selectedInstance.instance_id
+        || (addressedDeclared && owner?.id === props.entityId && addressedInstanceId === selectedInstance.instance_id))
+  const manualLogs = manual || (historyMatches && selectedInstance.configuration === null)
+  const logId = manualLogs ? selectedInstance?.instance_id : historyMatches ? owner?.id : selectedModule?.installationId
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
@@ -1490,6 +1499,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
       installationId=${selectedModule.installationId ?? undefined}
+      impactTarget=${target}
+      impactKey=${impactKey}
       isWebhookPackage=${selectedModule.isWebhookPackage}
       guided=${true}
       settingsLink=${settingsLink}
@@ -1559,6 +1570,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
   const detailPane = html`
     <div className="la-detail">
+      ${catalogPending && html`<p role="status" className="la-instructions">등록할 패키지를 확인하고 있습니다.</p>`}
       ${canAdminAddons && createDraft !== null && html`
         <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
@@ -1566,6 +1578,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
             <button type="button" className="btn-ghost" disabled=${createBusy} onClick=${closeCreateDeclaration}>취소</button>
           </div>
           <p className="la-instructions">패키지를 선택하면 설치 ID와 파일 이름을 채웁니다. 다른 플러그인과 결과를 주고받으려면 같은 실행 그룹을 선택하세요.</p>
+          ${otherAddress && html`
+            <p className="la-notice la-existing" role="status">
+              기본 연결을 쓰려면 설치 ID는 ${draftPackage?.carried}, 실행 그룹은 ${otherAddress.run_id}로 지정하세요.
+              ${otherAddress.arguments.length > 0 && '다른 주소를 쓰면 실행 인자를 직접 입력해야 합니다.'}
+            </p>
+          `}
           ${samePackage.length > 0 && html`
             <p className="la-notice la-existing" role="status">이미 등록된 설치 ID는 ${samePackage.map(d => d.id).join(', ')}입니다. 새로 등록하면 같은 이름의 도구가 겹칠 수 있습니다.</p>
           `}
@@ -1581,6 +1599,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   const kind = (e.currentTarget as HTMLSelectElement).value === 'package' ? 'package' : 'manifest_path'
                   updateCreateDraft((prev) => {
                     if (kind === 'package') {
+                      if (prev.lastPackageName === null) return prev
                       const nextId = prev.idEditedByHand ? prev.id : suggestedInstallationId(prev.lastPackageName, takenDeclarationIds)
                       return {
                         ...prev,
@@ -1602,7 +1621,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 }}
               >
                 <option value="manifest_path">파일 경로로 찾기</option>
-                <option value="package">서버 내장 패키지</option>
+                <option value="package" disabled=${createDraft.lastPackageName === null}>서버 내장 패키지</option>
               </select>
             </label>
             ${createDraft.source.kind === 'package'
@@ -1616,6 +1635,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       disabled=${createBusy}
                       onChange=${(e: SyntheticEvent) => {
                         const selected = (e.currentTarget as HTMLSelectElement).value
+                        if (!createDraft.packages.some(entry => entry.carried === selected)) return
                         updateCreateDraft((prev) => {
                           const nextId = prev.idEditedByHand ? prev.id : suggestedInstallationId(selected, takenDeclarationIds)
                           return {
@@ -1628,7 +1648,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         })
                       }}
                     >
-                      ${createDraft.packageNames.map((pkg) => html`<option key=${pkg} value=${pkg}>${pkg}</option>`)}
+                      ${createDraft.packages.map(({ carried }) => carried && html`<option key=${carried} value=${carried}>${carried}</option>`)}
                     </select>
                   </label>
                 `
@@ -1648,7 +1668,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         updateCreateDraft((prev) => ({
                           ...prev,
                           lastManifestPath: manifestPath,
-                          lastManifestBaseId: readyPackages.find(entry => entry.manifest_path === manifestPath)?.id ?? null,
+                          lastManifestBaseId: prev.packages.find(entry => entry.manifest_path === manifestPath)?.id ?? null,
                           // The operator allowed the file named before, not this one.
                           source: { kind: 'manifest_path', manifestPath, runsOnHost: false },
                         }))
@@ -1656,7 +1676,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                     />
                     <datalist id=${createManifestListId}>
-                      ${readyPackages.filter((entry) => entry.carried === undefined).map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
+                      ${createDraft.packages.filter((entry) => entry.carried === undefined).map((entry) => html`<option key=${entry.manifest_path} value=${entry.manifest_path}></option>`)}
                     </datalist>
                   </label>
                   <div style=${{ gridColumn: '1 / -1' }}>
@@ -1724,8 +1744,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 className="mono"
                 list=${createRunListId}
                 aria-label="묶음 run_id"
-                placeholder="default"
-                value=${createDraft.runId}
+                placeholder=${DEFAULT_RUN_ID}
+                value=${declarationInput(createDraft).runId}
                 disabled=${createBusy}
                 onInput=${(e: SyntheticEvent) => {
                   const runId = (e.currentTarget as HTMLInputElement).value
@@ -1738,6 +1758,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               </datalist>
             </label>
           </div>
+          ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
           <details className="la-source">
           <summary>고급 설정 · 자동으로 만든 설정 파일 확인 및 수정</summary>
           <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
@@ -1760,7 +1781,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </details>
           ${createDraft.tomlEditedByHand && html`
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              <span>TOML을 직접 수정했습니다. 위 항목을 변경해도 원문을 덮어쓰지 않습니다.</span>
+              <span>직접 수정한 TOML을 저장합니다. 위 항목에 따른 자동 입력과 미리보기는 중지했습니다.</span>
               <button
                 type="button"
                 className="btn-ghost"
@@ -1771,7 +1792,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   setCreateDraft((prev) => (prev === null ? null : {
                     ...prev,
                     tomlEditedByHand: false,
-                    sourceText: buildInitialDeclarationToml({ id: prev.id, runId: prev.runId, source: prev.source }),
+                    sourceText: buildInitialDeclarationToml(declarationInput(prev)),
                   }))
                 }}
               >
@@ -1833,8 +1854,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${unverifiedPackages.map((entry) => html`
                 <div key=${entry.manifest_path} role="status" data-testid="addon-catalog-image-unverified" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                   <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', minWidth: 0 }}>
-                    <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision} · ${entry.title}</span>
-                    <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${catalogImageIssue(entry)}</span>
+                    <strong>${entry.title}</strong>
+                    <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision}</span>
+                    <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${entry.imageIssue}</span>
                     <span className="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
                   </span>
                   <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry)}>
@@ -1844,19 +1866,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `)}
             </div>
           `}
-          ${catalogIssues(catalog).length > 0 && html`
+          ${catalog.issues.length > 0 && html`
             <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalogIssues(catalog).length})</div>
-              ${catalogIssues(catalog).map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalog.issues.length})</div>
+              ${catalog.issues.map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
             </div>
           `}
           ${previewPending && html`<p role="status" className="la-instructions">선택한 패키지의 실행 조건을 확인하고 있습니다.</p>`}
           ${preview && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <h3 tabIndex=${-1} ref=${previewHeading}>미리보기 · ${preview.package.title} (${preview.execution.kind})</h3>
+              <${ImpactChanges} mode="preview" impact=${preview.impact} />
               ${canAdminAddons
                 ? html`
-                    <p className="la-instructions">‘등록 설정’은 서버가 다시 사용할 파일을 만듭니다. ‘등록 없이 실행’은 현재 설정으로 새 워커를 바로 시작합니다.</p>
+                    <p className="la-instructions">등록하면 설정 파일과 메뉴가 생깁니다. 등록 없이 실행하면 워커만 시작합니다.</p>
                     <details className="la-source" key=${preview.manifest_path}>
                     <summary>실행에 사용할 입력 · ${bindingText === EMPTY_BINDING_TEXT ? '기본 설정' : '직접 수정한 값 사용'}</summary>
                     <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
@@ -1884,8 +1907,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         type="text"
                         value=${attachRunId}
                         disabled=${attaching === preview}
-                        onInput=${(e: SyntheticEvent) => setAttachRunId((e.target as HTMLInputElement).value)}
-                        aria-label="바로 실행할 그룹" placeholder="default"
+                        onInput=${(e: SyntheticEvent) => setPreviewRunChoice((e.target as HTMLInputElement).value)}
+                        aria-label="바로 실행할 그룹" placeholder=${DEFAULT_RUN_ID}
                         style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       ${preview.execution.imageIssue !== null && html`
@@ -1897,10 +1920,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         type="button"
                         className="btn-ghost"
                         data-testid="addon-preview-create-declaration"
-                        disabled=${preview.execution.imageIssue !== null || createBusy}
+                        disabled=${!previewCatalogEntry || preview.execution.imageIssue !== null || createBusy}
                         title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 선언을 만들 수 없습니다'}
-                        onClick=${() => verifiedPreview.current === preview && openCreateFromPackage(
-                          previewCatalogEntry ?? { id: 'addon', manifest_path: preview.manifest_path }, attachRunId)}
+                        onClick=${() => verifiedPreview.current === preview && previewCatalogEntry && readyPackages.includes(previewCatalogEntry)
+                          && openCreateDeclaration(readyPackages, previewCatalogEntry,
+                            previewRunChoice === null && previewCatalogEntry.registration ? '' : attachRunId.trim() || DEFAULT_RUN_ID)}
                       >
                         등록 설정
                       </button>
@@ -1956,6 +1980,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
       `}
+      ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
+        <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
+          installationId=${logId} manual=${manualLogs} />
+      `}
+      ${detailVisible && target && html`
+        <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
+      `}
+      ${inspected && !target && html`<p className="la-notice">설치 버전을 확인할 수 없어 기능과 연결을 표시할 수 없습니다.</p>`}
+      ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
+        <p className="la-instructions">${manual
+          ? '등록 없이 실행한 워커입니다. 등록 메뉴에 추가되지 않으며 실행 ID로 로그를 읽습니다.'
+          : '이 워커의 설치 정보를 확인할 수 없습니다.'}</p>
+        ${manual && pages.map(({ label, address }, index) => html`
+          <p key=${index} className="la-instructions">${label} · <${AddonPage} label=${label} address=${address} current /></p>
+        `)}
+        ${moduleFacts}
+      `}
       ${!rackError && selectedInstance && html`
           ${restartRequest !== null && html`
             <p role="status" data-testid="addon-restart-waiting" style=${{ margin: 0, fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
@@ -1984,8 +2025,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 isAdmin=${isAdmin}
                 canAnswer=${canAdminAddons}
                 sending=${sendingAsks.has(key)}
-                onAnswer=${(questionId: string, answer: AskAnswerDraft | null) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, answer) }))}
+                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
+                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
                 onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
               />
             `
@@ -1998,7 +2039,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
+      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
           다른 모듈에 열린 Add-on 질문 ${scopedAsks.otherCount}건이 있습니다.
         </div>
@@ -2013,8 +2054,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
         && selectedModule.wiring?.ok
         && (selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
-        <${Suspense} fallback=${null}>
-          <${AddonPatchTargets} module=${selectedModule} />
+        <${ShellPart} name="담당자 연결" resetKey=${selectedModule.installationId}>
+          <${addonPatchTargets.Component} module=${selectedModule} />
         <//>
       `}
       ${settingsFirst && preferences}
@@ -2082,7 +2123,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${!rackError && selectionMatches && selectedModule?.installationId && html`
         <div className="la-schedule">
           <${AddonSchedulesCard} key=${`schedules:${epoch}:${selectedModule.installationId}`}
-            installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} />
+            installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />
         </div>
       `}
       ${(selectedModule || selectedInstance) && html`
@@ -2097,11 +2138,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
               || selectedInstance.package?.presentation?.readings?.length) && html`
             <${AddonSection} key=${`readings:${selectedInstance.instance_id}`} title="상태 자세히 보기"
               hint="플러그인이 마지막으로 보고한 수치와 시각을 확인합니다." opened=${showPast}>
-              <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
+              <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} pages=${pages} />
             <//>
-          `}
-          ${canAdminAddons && selectionMatches && selectedModule?.installationId && html`
-            <${AddonInstallationLogs} key=${`logs:${epoch}:${selectedModule.installationId}`} installationId=${selectedModule.installationId} />
           `}
           ${canAdminAddons && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`
             <${AddonSection} key=${`permissions:${selectedModule.id}`} title="파일 접근 권한" hint="이 플러그인이 사용할 공유 폴더를 선택합니다.">
@@ -2111,7 +2149,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
             <//>
           `}
-          ${moduleFacts && selectedModule && html`
+          ${moduleFacts && selectedModule?.installationId && html`
             <${AddonSection} key=${`technical:${selectedModule.id}`} title="연결 상세와 구독"
               hint="입력과 출력, Keeper에게 전달되는 정보, 설치 정보를 봅니다.">
               ${moduleFacts}

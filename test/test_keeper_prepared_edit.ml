@@ -39,16 +39,21 @@ let args path before after =
          ; "old_string", `String before; "new_string", `String after]
 ;;
 
+let preparation_error = function
+  | FS.File_path_refused refusal -> refusal.Keeper_alerting_path.message
+  | FS.File_unavailable detail -> detail
+;;
+
 let prepare sw config meta input =
-  match FS.prepare_edit ~sw ~config ~meta ~args:input with
+  match FS.prepare_file ~sw ~config ~meta ~args:input with
   | Ok (Some prepared) -> prepared
-  | Ok None -> fail "existing regular Edit resource was not prepared"
-  | Error error -> fail (FS.edit_preparation_error_to_execution error).raw_output
+  | Ok None -> fail "the file of the call was not prepared"
+  | Error error -> fail (preparation_error error)
 ;;
 
 let consume config meta recovery prepared input =
   FS.handle_file_write_with_outcome ~turn_sandbox_factory:None ~config ~meta
-    ~publication_recovery:recovery ?prepared_edit:prepared ~args:input ()
+    ~publication_recovery:recovery ?prepared_file:prepared ~args:input ()
 ;;
 
 let completed result =
@@ -93,11 +98,13 @@ let batch env config meta recovery inputs =
             ; error_class = Some Agent_core.Types.Unknown} in
   let descriptor = Agent_core.Tool.ordinary_descriptor_scoped
       ~call_effect:Agent_core.Tool.(Always Effect_possible) ~prepare:(fun ~sw input ->
-    match FS.prepare_edit ~sw ~config ~meta ~args:input with
-    | Error error -> FS.edit_preparation_error_to_execution error |> to_sdk |> Result.map (fun _ -> None)
+    match FS.prepare_file ~sw ~config ~meta ~args:input with
+    | Error error ->
+      Error {Agent_core.Types.message = preparation_error error; recoverable = false
+            ; error_class = Some Agent_core.Types.Unknown}
     | Ok None -> Ok None
     | Ok (Some prepared) ->
-      (match FS.prepared_edit_scopes prepared with
+      (match FS.prepared_file_scopes prepared with
        | [] -> fail "prepared Edit has no occupied resource"
        | scope :: additional_scopes ->
          Ok (Some (Agent_core.Tool.scoped_call ~scope ~additional_scopes
@@ -166,17 +173,12 @@ let test_prepared_write_retains_owner_and_creation_conflicts () =
   let first = Filename.concat root "first" and second = Filename.concat root "second" in
   let input path content mode = `Assoc ["path",`String path;"content",`String content;"mode",`String mode] in
   let first_input = input first "first bytes" "overwrite" in
-  let prepare input = match FS.prepare_write ~sw ~config ~meta ~args:input with
-    | Ok (Some prepared) -> prepared
-    | Ok None -> fail "Write with existing parent was not prepared"
-    | Error detail -> fail detail in
-  let consume meta prepared input = FS.handle_file_write_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~publication_recovery:recovery
-      ~prepared_write:prepared ~args:input () in
+  let prepare = prepare sw config meta in
+  let consume meta prepared input = consume config meta recovery (Some prepared) input in
   let first_prepared = prepare first_input and second_prepared = prepare (input second "second bytes" "overwrite") in
   let conflicts left right = List.exists (fun scope ->
     List.exists (Agent_core.Tool_contract.Resource_scope.conflicts scope)
-      (FS.prepared_write_scopes right)) (FS.prepared_write_scopes left) in
+      (FS.prepared_file_scopes right)) (FS.prepared_file_scopes left) in
   check bool "missing entries share the real parent creation claim" true
     (conflicts first_prepared second_prepared);
   check bool "preparing creation performs no file effect" false (Sys.file_exists first);
@@ -213,16 +215,11 @@ let test_prepared_missing_parent_writes_recompute_after_predecessor () =
   let target = Filename.concat left "new/deep/result" in
   let input path content mode = `Assoc ["path", `String path;
       "content", `String content; "mode", `String mode] in
-  let prepare input = match FS.prepare_write ~sw ~config ~meta ~args:input with
-    | Ok (Some prepared) -> prepared
-    | Ok None -> fail "missing parent Write lost its prepared resources"
-    | Error detail -> fail detail in
-  let consume meta prepared input = FS.handle_file_write_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~publication_recovery:recovery
-      ~prepared_write:prepared ~args:input () in
+  let prepare = prepare sw config meta in
+  let consume meta prepared input = consume config meta recovery (Some prepared) input in
   let conflicts a b = List.exists (fun scope ->
     List.exists (Agent_core.Tool_contract.Resource_scope.conflicts scope)
-      (FS.prepared_write_scopes b)) (FS.prepared_write_scopes a) in
+      (FS.prepared_file_scopes b)) (FS.prepared_file_scopes a) in
   let first_input = input target "  first\n" "overwrite" in
   let append_input = input target "두 번째\n" "append" in
   let first = prepare first_input and append = prepare append_input in
@@ -256,13 +253,8 @@ let test_prepared_missing_parent_write_retains_physical_ancestor () =
   fixture @@ fun _env sw config meta recovery root ->
   let input path = `Assoc ["path", `String path; "content", `String "original bytes";
                            "mode", `String "overwrite"] in
-  let prepare input = match FS.prepare_write ~sw ~config ~meta ~args:input with
-    | Ok (Some prepared) -> prepared
-    | Ok None -> fail "missing parent Write was not prepared"
-    | Error detail -> fail detail in
-  let consume prepared input = FS.handle_file_write_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~publication_recovery:recovery
-      ~prepared_write:prepared ~args:input () in
+  let prepare = prepare sw config meta in
+  let consume prepared input = consume config meta recovery (Some prepared) input in
   let retained = Filename.concat root "retained" in
   Fs_compat.mkdir_p retained;
   let target = Filename.concat retained "new/deep/result" in
@@ -561,9 +553,9 @@ let test_preparation_preserves_containment_under_manual_gate () =
   let path = Filename.concat config.base_path "project-file" in
   write path "before";
   let input = args path "before" "after" in
-  (match FS.prepare_edit ~sw ~config ~meta ~args:input with
-   | Error (FS.Edit_path_refused _) -> ()
-   | Error (FS.Edit_resource_unavailable detail) -> fail detail
+  (match FS.prepare_file ~sw ~config ~meta ~args:input with
+   | Error (FS.File_path_refused _) -> ()
+   | Error (FS.File_unavailable detail) -> fail detail
    | Ok None | Ok (Some _) -> fail "Manual Gate does not widen the Keeper's allowed root");
   check string "outside source remains untouched" "before" (read path);
   (* The current Shared_mount root is exactly the Keeper playground. Its
@@ -610,10 +602,10 @@ let test_unprepared_edit_holds_no_directory () =
   let path = Filename.concat root "pinned/file" in
   write path "before";
   let absent = args (Filename.concat root "pinned/missing") "before" "after" in
-  let unprepared () = match FS.prepare_edit ~sw ~config ~meta ~args:absent with
+  let unprepared () = match FS.prepare_file ~sw ~config ~meta ~args:absent with
     | Ok None -> ()
     | Ok (Some _) -> fail "a missing source was prepared"
-    | Error error -> fail (FS.edit_preparation_error_to_execution error).raw_output in
+    | Error error -> fail (preparation_error error) in
   (* The first call settles anything created lazily, so the counts below
      compare like with like. *)
   unprepared ();

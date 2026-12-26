@@ -51,65 +51,59 @@ let watch listener =
   next None
 
 let run ~base_path ~port =
-  match Unix.realpath base_path with
-  | exception Unix.Unix_error (error, _, _) ->
-    Printf.eprintf "Workspace %s could not be resolved (%s). Nothing was stopped.\n"
-      base_path (Unix.error_message error);
-    1
-  | base_path ->
-    let lease_root = (Host_config.host ()).base_path_lease_root in
-    let read () = Upgrade.owner_without_making lease_root ~base_path ~port in
-    let sentence =
-      Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory lease_root ~base_path)
-        ~base_path ~port
-    in
-    (* Where no server was asked to stop: what holds the workspace now. *)
-    let left = function
-      | Ok owner ->
-        finish owner
-          (sentence owner ^ if held owner then " Nothing was stopped." else " Nothing to stop.")
-      | Error unread ->
-        Printf.eprintf "The owner of %s could not be checked (%s). Nothing was stopped.\n"
-          base_path (Server_startup_takeover.owner_capture_error_to_string unread);
+  let lease_root = (Host_config.host ()).base_path_lease_root in
+  let read () = Upgrade.owner_without_making lease_root ~base_path ~port in
+  let sentence =
+    Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory lease_root ~base_path)
+      ~base_path ~port
+  in
+  (* Where no server was asked to stop: what holds the workspace now. *)
+  let left = function
+    | Ok owner ->
+      finish owner
+        (sentence owner ^ if held owner then " Nothing was stopped." else " Nothing to stop.")
+    | Error unread ->
+      Printf.eprintf "The owner of %s could not be checked (%s). Nothing was stopped.\n"
+        base_path (Server_startup_takeover.owner_capture_error_to_string unread);
+      1
+  in
+  (match read () with
+   | ( Ok (Upgrade.Unowned | Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _)
+     | Error (_ : Server_startup_takeover.owner_capture_error) ) as seen -> left seen
+   | Ok (Upgrade.Server_here listener) ->
+     let pid = Upgrade.listener_pid listener in
+     (match Server_startup_takeover.lease_run_dir lease_root ~base_path with
+      | Error rejection ->
+        Printf.eprintf "The owner lease root of workspace %s could not be prepared (%s). \
+                        Nothing was stopped.\n"
+          base_path (Server_startup_takeover.base_path_lock_rejection_to_string rejection);
         1
-    in
-    (match read () with
-     | ( Ok (Upgrade.Unowned | Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _)
-       | Error (_ : Server_startup_takeover.owner_capture_error) ) as seen -> left seen
-     | Ok (Upgrade.Server_here listener) ->
-       let pid = Upgrade.listener_pid listener in
-       (match Server_startup_takeover.lease_run_dir lease_root ~base_path with
-        | Error rejection ->
-          Printf.eprintf "The owner lease root of workspace %s could not be prepared (%s). \
-                          Nothing was stopped.\n"
-            base_path (Server_startup_takeover.base_path_lock_rejection_to_string rejection);
-          1
-        | Ok run_dir ->
-          (match Upgrade.stop_account_server ~expected_pid:pid ~run_dir ~base_path ~port () with
-           | Error refusal ->
-             Printf.eprintf "The stop request was not sent: %s.\n%!"
-               (Upgrade.account_stop_refusal_to_string refusal);
-             left (read ())
-           | Ok () ->
-             Printf.printf "Asked the server of %s (pid %d) on port %d to stop.\n\
-                            Waiting for it to let go of the workspace; Ctrl-C stops watching, \
-                            not the shutdown.\n%!"
-               base_path pid port;
-             let asked_at = Mtime_clock.elapsed_ns () in
-             match watch listener with
-             | Error unread ->
-               Printf.eprintf "After asking pid %d to stop, could not verify release of %s (%s).\n%!"
-                 pid base_path (Server_startup_takeover.owner_capture_error_to_string unread);
-               1
-             | Ok now ->
-               let elapsed_ns = Int64.sub (Mtime_clock.elapsed_ns ()) asked_at in
-               finish now
-                 (Printf.sprintf "%s after %.1f s. %s"
-                    (if held now
-                     then Printf.sprintf "pid %d left port %d" pid port
-                     else Printf.sprintf "pid %d let go of the workspace" pid)
-                    (Int64.to_float elapsed_ns /. 1_000_000_000.)
-                    (sentence now)))))
+      | Ok run_dir ->
+        (match Upgrade.stop_account_server ~expected_pid:pid ~run_dir ~base_path ~port () with
+         | Error refusal ->
+           Printf.eprintf "The stop request was not sent: %s.\n%!"
+             (Upgrade.account_stop_refusal_to_string refusal);
+           left (read ())
+         | Ok () ->
+           Printf.printf "Asked the server of %s (pid %d) on port %d to stop.\n\
+                          Waiting for it to let go of the workspace; Ctrl-C stops watching, \
+                          not the shutdown.\n%!"
+             base_path pid port;
+           let asked_at = Mtime_clock.elapsed_ns () in
+           match watch listener with
+           | Error unread ->
+             Printf.eprintf "After asking pid %d to stop, could not verify release of %s (%s).\n%!"
+               pid base_path (Server_startup_takeover.owner_capture_error_to_string unread);
+             1
+           | Ok now ->
+             let elapsed_ns = Int64.sub (Mtime_clock.elapsed_ns ()) asked_at in
+             finish now
+               (Printf.sprintf "%s after %.1f s. %s"
+                  (if held now
+                   then Printf.sprintf "pid %d left port %d" pid port
+                   else Printf.sprintf "pid %d let go of the workspace" pid)
+                  (Int64.to_float elapsed_ns /. 1_000_000_000.)
+                  (sentence now)))))
 
 open Cmdliner
 

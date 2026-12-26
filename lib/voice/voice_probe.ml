@@ -113,15 +113,22 @@ let transcription_error_to_string = function
 
 let stt_configuration_identity endpoints =
   let optional_string = function None -> `Null | Some value -> `String value in
+  (* Added only when the endpoint names a limit, so that a transcript stored
+     for one that names none stays its own. *)
+  let own_time_limit = function
+    | None -> []
+    | Some seconds -> [ "timeout_seconds", `Float seconds ]
+  in
   let endpoint_json { endpoint; model } =
     `Assoc
-      [ "id", `String endpoint.Voice_config.id
-      ; "kind", `String (Voice_config.string_of_endpoint_kind endpoint.kind)
-      ; "address", optional_string (Voice_runtime_overlay.endpoint_address endpoint)
-      ; "credential_reference", optional_string (Voice_runtime_overlay.endpoint_auth_env_name endpoint)
-      ; "command", optional_string (Option.map String.trim endpoint.command)
-      ; "model", optional_string model
-      ]
+      ([ "id", `String endpoint.Voice_config.id
+       ; "kind", `String (Voice_config.string_of_endpoint_kind endpoint.kind)
+       ; "address", optional_string (Voice_runtime_overlay.endpoint_address endpoint)
+       ; "credential_reference", optional_string (Voice_runtime_overlay.endpoint_auth_env_name endpoint)
+       ; "command", optional_string (Option.map String.trim endpoint.command)
+       ; "model", optional_string model
+       ]
+       @ own_time_limit endpoint.timeout_seconds)
   in
   let json =
     `Assoc

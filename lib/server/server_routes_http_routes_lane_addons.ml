@@ -57,15 +57,17 @@ let dispatch ?caller ?access ~keeper_caller state operation args =
     ~config:(Mcp_server.workspace_config state) ~operation args
 
 (* Route errors share [Server_auth.request_error] with the schedule routes. *)
-let source_access caller =
-  match request_credential_standing () with
-  | Operator_credential -> Lane_addon_sources.Operator_configuration
-  | Agent_credential -> Lane_addon_sources.Keeper caller
-  | Player_credential | No_credential -> Lane_addon_sources.Unauthenticated
+(* The Lane authority of the caller the gate admitted. A request without a
+   credential holds none. *)
+let source_access () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } ->
+    (Lane_addon_visibility.reader_of_request caller).Lane_addon_visibility.access
+  | None -> Lane_addon_sources.Unauthenticated
 
 let read_context request =
   match dashboard_actor_resolution_for_request request with
-  | Authenticated_actor caller -> (Some caller, source_access caller)
+  | Authenticated_actor caller -> (Some caller, source_access ())
   | Anonymous_actor_hint _ -> (None, Lane_addon_sources.Unauthenticated)
 
 let query_fields request =
@@ -74,21 +76,36 @@ let query_fields request =
        match values with [] -> [name, ""] | values -> List.map (fun value -> name, value) values)
 
 let decode_inspect_query = function
-  | [] -> Ok (`Assoc [])
-  | ["instance_id", id] when String.trim id <> "" -> Ok (`Assoc ["instance_id", `String id])
-  | _ -> Error "inspect accepts one non-blank instance_id or no parameters"
+  | [] | ["include_retained", "true"] -> Ok (Lane_addon_operation.Inspect, `Assoc [])
+  | ["include_retained", "false"] -> Ok (Lane_addon_operation.Inspect_live, `Assoc [])
+  | ["instance_id", id] when String.trim id <> "" ->
+      Ok (Lane_addon_operation.Inspect, `Assoc ["instance_id", `String id])
+  | _ -> Error "inspect accepts one instance_id or include_retained=true|false"
 
 let get_inspect = (fun state request reqd ->
     let caller, access = read_context request in
       let result =
-        let* args =
+        let* operation, args =
           Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
             (decode_inspect_query (query_fields request))
         in
         dispatch ?caller ~access
           ~keeper_caller:(Server_auth_context.keeper_caller ())
-          state Lane_addon_operation.Inspect args in
+          state operation args in
       respond request reqd result)
+
+let get_impact state request reqd =
+  let fail status detail =
+    respond_json_value_with_cors ~status request reqd (error_json detail) in
+  match Server_auth_context.current () with
+  | None -> fail `Forbidden "Add-on inspection requires an authenticated caller"
+  | Some context ->
+      let config = Mcp_server.workspace_config state in
+      match Server_addon_impact.read ~config ~context (query_fields request) with
+      | Ok json -> respond_json_value_with_cors request reqd json
+      | Error Invalid_query -> fail `Bad_request "Expected one non-blank installation_id"
+      | Error Unavailable -> fail `Not_found "Installation unavailable"
+      | Error Unreadable -> fail `Service_unavailable "Cannot read the installation directory"
 
 (* An engine that does not answer is one wait. After the first control
    timeout the remaining container packages are reported as not asked, so a
@@ -126,6 +143,8 @@ let decode_catalog_query = function
 let package_catalog_payload state fields =
   let* images = decode_catalog_query fields in
   let config = Mcp_server.workspace_config state in
+  let render = Lane_addon_catalog.to_json
+    ~studio_arguments:(lazy (Server_routes_http_routes_music.declaration_arguments config)) in
   let base_path = config.Workspace.base_path in
   let load ~path = Lane_addon_manifest.load ~path |> Result.map_error Lane_addon_manifest.error_to_string in
   let discover () =
@@ -135,7 +154,7 @@ let package_catalog_payload state fields =
   match images with
   | Images_not_asked ->
       let* catalog = Systhread_host.run ~label:__FUNCTION__ discover in
-      Ok (Lane_addon_catalog.to_json catalog)
+      Ok (render catalog)
   | Images_checked ->
       let* catalog, manifests =
         Systhread_host.run ~label:__FUNCTION__ (fun () ->
@@ -171,7 +190,7 @@ let package_catalog_payload state fields =
                                 if engine_silent error then silent := Some (package.id, detail);
                                 Some (Lane_addon_catalog.Image_unverified detail))))) in
       let answers = List.map (fun (manifest_path, loaded) -> ask manifest_path loaded) manifests in
-      Ok (catalog |> Lane_addon_catalog.record_images answers |> Lane_addon_catalog.to_json)
+      Ok (catalog |> Lane_addon_catalog.record_images answers |> render)
 
 let package_preview_payload state fields =
   let* path = match fields with
@@ -210,6 +229,7 @@ let package_preview_payload state fields =
           | Error detail -> `Assoc ["state",`String "unverified";"detail",`String detail] in
         `Assoc ["kind",`String "container";"image_name",`String container.image;"image",image] in
   Ok (`Assoc ["manifest_path",`String path;"package",Lane_addon_types.package_to_json package;
+              "impact",Lane_addon_impact.preview package;
               "execution_revision",`String (Lane_addon_types.execution_package_revision package);
               "execution",execution])
 
@@ -703,7 +723,7 @@ let get_live_sound = (fun state request reqd ->
          | Error detail -> unavailable detail))
 
 let post ~operation state caller request reqd =
-    let access = source_access caller in
+    let access = source_access () in
     let keeper_caller = Server_auth_context.keeper_caller () in
     Http.Request.read_body_async reqd (fun body ->
         let result =
@@ -723,14 +743,14 @@ let respond_declaration request reqd = function
         | Not_found -> `Not_found | Revision_conflict -> `Conflict | Io_error -> `Internal_server_error in
       respond_json_value_with_cors ~status request reqd (Lane_addon_declaration.error_to_json error)
 
-let read_declaration state caller request reqd =
+let read_declaration state _caller request reqd =
     let args = `Assoc (List.map (fun (key,value) -> key,`String value) (query_fields request)) in
-    let access = source_access caller in
+    let access = source_access () in
     respond_declaration request reqd (Lane_addon_declaration_files.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
 
-let save_declaration state caller request reqd =
+let save_declaration state _caller request reqd =
     Http.Request.read_body_async reqd (fun body ->
-      let access = source_access caller in
+      let access = source_access () in
         let result = match decode_body body with
           | Error message -> Error {Lane_addon_declaration.code=Invalid_request;message;current=None}
           | Ok args -> Lane_addon_declaration_files.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
@@ -1082,7 +1102,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"
        (fun state caller request reqd ->
-         let access = source_access caller in
+         let access = source_access () in
          let keeper_caller = Server_auth_context.keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
              let result =
@@ -1109,6 +1129,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/operator" operator_control
   |> Server_route.get (Server_route.Self_authenticated Route_access.External_oauth_callback) "/addons/oauth/callback" operator_callback
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons" get_inspect
+  |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/impact" get_impact
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/slice" get_slice
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/actions" get_action
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) "/api/v1/lane-addons/live" get_live

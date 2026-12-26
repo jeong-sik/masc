@@ -3,7 +3,7 @@
 // down on this machine, so what a sheet says is told to nobody.
 import { families, type Family } from './faces.ts'
 import { type FontFolder, same, type Style, styleFor, type Unfetched } from './fonts.ts'
-import { glyphOf, openFont } from './sfnt.ts'
+import { type Font, glyphOf, openFont } from './sfnt.ts'
 import type { Wanted } from './wanted.ts'
 
 const LISTED = 'https://fonts.google.com/download/list?family='
@@ -69,33 +69,32 @@ function* stylesOf(family: Family, { weights, italic }: Wanted): Generator<Style
 
 export function openFetcher(folder: FontFolder): Fetcher {
   /** The files that these words need, each fetched where the folder does not have it and `may` allows it. */
-  const complete = async (family: Family, wanted: Wanted, may: boolean): Promise<Buffer[]> => {
-    const there: { style: Style; data: Buffer | undefined }[] = []
+  const complete = async (family: Family, wanted: Wanted, may: boolean): Promise<Font[]> => {
+    const there: { style: Style; font: Font | undefined }[] = []
     for (const style of stylesOf(family, wanted)) {
-      const data = await folder.find(family, style)
-      if (!data && !may) throw new Error(`a draft brings in ${FAMILIES} families at most, and the one that asked for it names more`)
-      there.push({ style, data })
+      const font = await folder.find(family, style)
+      if (!font && !may) throw new Error(`a draft brings in ${FAMILIES} families at most, and the one that asked for it names more`)
+      there.push({ style, font })
     }
-    if (there.every(t => t.data)) return there.map(t => t.data!)
+    const cached = there.flatMap(({ font }) => font ? [font] : [])
+    if (cached.length === there.length) return cached
     const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family))).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
     const licence = manifest.files.find(f => /^(OFL|LICENSE|UFL)\.txt$/i.test(f.filename))?.contents
-    return Promise.all(there.map(async ({ style, data }) => {
-      if (data) return data
+    return Promise.all(there.map(async ({ style, font }) => {
+      if (font) return font
       const styled = manifest.fileRefs.flatMap(ref => { const s = styleOf(ref.filename, family); return s && same(s, style) ? [ref] : [] })
       // Of the files that draw one style, the variable one has all of its axes.
       const ref = styled.find(r => r.filename.includes('-VariableFont_')) ?? styled[0]
       if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
       if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
-      const fresh = await get(ref.url)
-      // What came instead of a font would be found in the folder from then on.
-      openFont(fresh)
+      const fresh = openFont(await get(ref.url))
       await folder.add(family, style, fresh, licence)
       return fresh
     }))
   }
   // One question at a time fetches a family. The next one finds it in the folder.
   const last = new Map<string, Promise<unknown>>()
-  const inTurn = (family: Family, wanted: Wanted, may: boolean): Promise<Buffer[]> => {
+  const inTurn = (family: Family, wanted: Wanted, may: boolean): Promise<Font[]> => {
     const turn = (last.get(family.family) ?? Promise.resolve()).then(() => complete(family, wanted, may))
     last.set(family.family, turn.catch(() => undefined))
     return turn
@@ -108,8 +107,8 @@ export function openFetcher(folder: FontFolder): Fetcher {
       const leaves = (family: Family): Promise<ReadonlySet<string>> => {
         const before = asked.get(family)
         if (before) return before
-        const left = inTurn(family, wanted, may.has(family)).then(([file]) => {
-          const font = openFont(file!)
+        const left = inTurn(family, wanted, may.has(family)).then(([font]) => {
+          if (!font) throw new Error(`no style was requested for ${family.family}`)
           return new Set([...letters].filter(letter => !glyphOf(font, letter)))
         }).catch((problem: unknown) => {
           const why = reason(problem)

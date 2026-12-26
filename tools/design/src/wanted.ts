@@ -4,7 +4,7 @@
 // whose fonts were all fetched is drawn whole.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { families } from './faces.ts'
-import { type Sources, treesOf } from './letters.ts'
+import { counterLetters, type Sources, treesOf } from './letters.ts'
 import type { Values } from './values.ts'
 
 export interface Wanted {
@@ -67,10 +67,12 @@ const unescaped = (text: string) => text.replace(ESCAPED, (_, digits: string | u
   return code <= LAST_CODE ? String.fromCodePoint(code) : ''
 })
 
-function lettersIn({ styles, said }: Words): Set<string> {
+function lettersIn({ styles, said, tags }: Words): Set<string> {
   const written = [...styles.matchAll(ASIDE)].map(m => unescaped(m[1] ?? m[2] ?? '')).join('')
   // A letter that is written in pieces is drawn whole. Styles can set any word in capitals.
-  return new Set([...new Set(`${said}${written}`.normalize('NFC'))].flatMap(l => [l, ...l.toUpperCase(), ...l.toLowerCase()]).filter(l => l > ' '))
+  const numbered = tags.has('ol') || /\bcounters?\(/i.test(styles)
+  const letters = (said + written + counterLetters(styles, numbered)).normalize('NFC')
+  return new Set([...new Set(letters)].flatMap(l => [l, ...l.toUpperCase(), ...l.toLowerCase()]).filter(l => l > ' '))
 }
 
 const MOST_WORDS = [...families.keys()].reduce((most, name) => Math.max(most, name.split(' ').length), 0)

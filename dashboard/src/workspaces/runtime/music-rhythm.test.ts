@@ -29,11 +29,11 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 type Song = Omit<typeof source, 'parts'> & { parts: { id: string; name: string; channel: number; notes: typeof source.tracks[number]['notes'] }[] }
 
 async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>, arrangements?: object,
-  reply?: (req: { op: string }) => unknown) {
+  reply?: (req: { op: string }) => unknown, keeperAccess?: { list(): Promise<{ items: string[]; next_offset: null }> }) {
   const host = document.createElement('main')
   document.body.append(host)
   const command = vi.fn(async (req: { op: string }) => reply?.(req) ?? (req.op === 'list' ? { projects: [song] } : song))
-  close = mountStudio(host, { command, recordDiagnostic, arrangements, signal: new AbortController().signal, project: song.id,
+  close = mountStudio(host, { command, recordDiagnostic, arrangements, keeperAccess, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {}, createPlayer: () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} }) })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
@@ -575,8 +575,7 @@ it('preserves the CPR error and save conflict when Lane diagnostics cannot be wr
   ])
 })
 
-it('lays out a Cubase arrangement with its tracks, tempo and signature', async () => {
-  const { command, field } = await editor()
+async function inspectCubaseFile(field: (name: string) => HTMLInputElement) {
   type Writer = { a: { put(b: unknown): void }; track(type: string, name: string, events: (() => void)[]): void;
     marker(type: string, name: string, id: number, start: number, length: number): void
     audio(start: number, length: number, offset: number, clip: () => void): void; clip(name: string, file: string): void }
@@ -589,6 +588,11 @@ it('lays out a Cubase arrangement with its tracks, tempo and signature', async (
   Object.defineProperty(input, 'files', { configurable: true, value: [new File([bytes], 'song.cpr')] })
   input.dispatchEvent(new Event('change'))
   await vi.waitFor(() => expect(field('inspect').hidden).toBe(false))
+}
+
+it('lays out a Cubase arrangement with its tracks, tempo and signature', async () => {
+  const { command, field } = await editor()
+  await inspectCubaseFile(field)
   const view = field('cprArrange')
   await vi.waitFor(() => expect(view.querySelector('[data-a=facts]')!.textContent).toBe('템포120.000 BPM박자4/4 → 3/4길이1마디이벤트2'))
   expect([...view.querySelectorAll('.ms-cpr-heads li')].map(li => li.textContent)).toEqual(['MarkersMarker', 'VocalAudio'])
@@ -646,6 +650,147 @@ it('uses the writer’s pre-publication refusal when logging a rejected save', a
   expect(field('save').disabled).toBe(false)
 })
 
+
+it('keeps an unfinished question when a prompt is declined and separates drafts by bar and Keeper', async () => {
+  const access = { list: async () => ({ items: ['keys', 'bass'], next_offset: null }) }
+  const question = vi.fn()
+  const { field } = await editor({ ...source, ticks: 3840 }, undefined, { question }, undefined, access)
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  chat.open = true
+  const picker = chat.querySelector('select')!
+  const input = chat.querySelector('textarea')!
+  const choose = (keeper: string) => {
+    picker.value = keeper
+    picker.dispatchEvent(new Event('change'))
+  }
+  await vi.waitFor(() => expect(picker.options).toHaveLength(3))
+  choose('keys')
+  input.value = '첫 마디 반주를 어떻게 할까요?'
+  const decline = vi.fn(() => false)
+  vi.stubGlobal('confirm', decline)
+  chat.querySelector<HTMLButtonElement>('[data-coach=prompts] button')!.click()
+  expect(decline).toHaveBeenCalledTimes(1)
+  expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
+  const tools = field('scoreTools')
+  tools.querySelector<HTMLButtonElement>('[data-tool=next]')!.click()
+  expect(input.value).toBe('')
+  choose('bass')
+  tools.querySelector<HTMLButtonElement>('[data-tool=prev]')!.click()
+  expect(input.value).toBe('')
+  choose('keys')
+  expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
+  await inspectCubaseFile(field)
+  field('cprReturn').click()
+  await vi.waitFor(() => expect(field('document').hidden).toBe(false))
+  expect(picker.value).toBe('keys')
+  expect(input.value).toBe('첫 마디 반주를 어떻게 할까요?')
+  expect(question).not.toHaveBeenCalled()
+})
+
+it('reconnects the earlier interrupted question without overwriting the latest answer or the unsent draft', async () => {
+  const access = { list: async () => ({ items: ['music-sensei'], next_offset: null }) }
+  const question = vi.fn(async (request: { text: string }) => request.text + ' 답변')
+  question.mockRejectedValueOnce(new Error('disconnected'))
+  const { field } = await editor(source, undefined, { question }, undefined, access)
+  field('scoreView').click()
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  chat.open = true
+  await vi.waitFor(() => expect(chat.querySelector('select')!.value).toBe('music-sensei'))
+  const input = chat.querySelector('textarea')!
+  const send = (text: string) => {
+    input.value = text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  }
+  const retry = () => chat.querySelector<HTMLButtonElement>('li:first-child [data-coach=retry]')
+  send('첫 질문')
+  await vi.waitFor(() => expect(retry()?.disabled).toBe(false))
+  send('둘째 질문')
+  await vi.waitFor(() => expect(chat.querySelector('li:last-child p + p')?.textContent).toBe('둘째 질문 답변'))
+  chat.querySelector<HTMLButtonElement>('[data-follow]')!.click()
+  input.value = '작성 중인 질문'
+  retry()!.click()
+  const replies = () => [...chat.querySelectorAll('li p + p')].map(row => row.textContent)
+  await vi.waitFor(() => expect(replies()).toEqual(['첫 질문 답변', '둘째 질문 답변']))
+  expect(question.mock.calls[2]![0]).toBe(question.mock.calls[0]![0])
+  expect(input.value).toBe('작성 중인 질문')
+  expect(chat.querySelector('[data-coach=excerpt]')?.textContent).toContain('둘째 질문 답변')
+  expect(retry()).toBeNull()
+})
+
+it('asks about the selected measures and transfers the answer to a separate, unsent arrangement request', async () => {
+  const song = { ...source, ticks: 7680 }
+  const answer = '마지막 박의 반주를 비워 후렴으로 연결해 보세요.'
+  const access = { list: vi.fn(async () => ({ items: ['music-sensei'], next_offset: null })) }
+  const question = vi.fn(async () => answer)
+  const action = vi.fn(async (kind: string) => {
+    if (kind !== 'list_arrangements') throw new Error('Unexpected arrangement action')
+    return { items: [], next_offset: null }
+  })
+  const { field, command } = await editor(song, undefined, { action, question }, undefined, access)
+  field('scoreView').click()
+  const tools = field('scoreTools')
+  const jump = tools.querySelector<HTMLDetailsElement>('[data-tool=jump]')!
+  jump.open = true
+  tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = '2'
+  tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = '3'
+  tools.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  chat.open = true
+  const recipient = chat.querySelector('select')!
+  const status = () => chat.querySelector('[data-coach=status]')!.textContent ?? ''
+  await vi.waitFor(() => {
+    expect(access.list).toHaveBeenCalledWith(song.id, 0, expect.anything())
+    expect(recipient.value, status()).toBe('music-sensei')
+    expect(recipient.disabled).toBe(false)
+  })
+  const input = chat.querySelector('textarea')!
+  const send = chat.querySelector<HTMLButtonElement>('[data-coach=send]')!
+  input.value = '이 두 마디를 어떻게 마무리할까요?'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(send.disabled, status()).toBe(false)
+  const submit = () => chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  submit()
+  await vi.waitFor(() => expect(question).toHaveBeenCalledWith(expect.objectContaining({
+    keeper: 'music-sensei', text: '이 두 마디를 어떻게 마무리할까요?',
+    target: { project_id: song.id, revision: song.revision, part_id: 'track', start_tick: 1920, end_tick: 5760 },
+  }), expect.anything()))
+  const handoff = () => chat.querySelector<HTMLButtonElement>('[data-coach=log] button')
+  await vi.waitFor(() => expect(handoff()).toBeTruthy())
+  handoff()!.click()
+  const proposal = field('arrangePanel')
+  expect(proposal.querySelector<HTMLInputElement>('[name=keeper]')!.value).toBe('music-sensei')
+  expect(proposal.querySelector<HTMLTextAreaElement>('[name=instruction]')!.value).toBe(answer)
+  expect(action.mock.calls.every(([kind]) => kind === 'list_arrangements')).toBe(true)
+  expect(command.mock.calls.some(([req]) => req.op === 'save')).toBe(false)
+
+  const quote = chat.querySelector<HTMLElement>('[data-coach=quote]')!
+  const follow = chat.querySelector<HTMLButtonElement>('[data-follow]')!
+  follow.click()
+  expect(quote.hidden).toBe(false)
+  chat.querySelector<HTMLButtonElement>('[data-coach=detach]')!.click()
+  expect(quote.hidden).toBe(true)
+  expect(question).toHaveBeenCalledTimes(1)
+  follow.click()
+  input.value = '반주만 얼마나 비울까요?'
+  input.dispatchEvent(new Event('input'))
+  submit()
+  await vi.waitFor(() => expect(question).toHaveBeenLastCalledWith(expect.objectContaining({
+    keeper: 'music-sensei', text: '반주만 얼마나 비울까요?',
+    previous: { question: '이 두 마디를 어떻게 마무리할까요?', answer },
+  }), expect.anything()))
+  await vi.waitFor(() => expect(chat.querySelectorAll('[data-follow]')).toHaveLength(2))
+  expect(quote.hidden).toBe(true)
+
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  input.value = '저장 전'
+  input.dispatchEvent(new Event('input'))
+  expect(send.disabled).toBe(true)
+  submit()
+  expect(question).toHaveBeenCalledTimes(2)
+})
 
 it('sends the selected bars and reopens the approved take while protecting pending local edits', async () => {
   const song = { ...source, ticks: 7680 }
@@ -779,6 +924,51 @@ it('sends bars by number from a Cubase song with only audio tracks, and keeps th
   form.querySelector<HTMLInputElement>('[name=instruction]')!.value = '클릭에 맞춘 드럼'
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ track_index: 1, start_tick: 1920, end_tick: 5760, expected_revision: 'r2' })))
+})
+
+it.each(['audio', 'score', 'removed'])('keeps a newer source choice across a delayed Cubase revision read (%s)', async choice => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const song = { ...source, kind: 'cubase' }
+  const answers: Array<(tracks: Array<{ index: number, name: string }>) => void> = []
+  const audioTracks = () => new Promise<Array<{ index: number, name: string }>>(resolve => { answers.push(resolve) })
+  const action = vi.fn(async (kind: string, args: Record<string, unknown>) =>
+    kind === 'list_arrangements' ? { items: [], next_offset: null } : { ...args, state: 'requested' })
+  const notify = vi.fn(async () => {})
+  const range = { startTick: 0, endTick: 1920, firstBar: 1, lastBar: 1 }
+  const view = arrangementPanel(panel, { action, notify }, { active: () => true, stopAudition() {},
+    rangeLabel: () => '', audioTracks, barsRange: () => range })
+  close = () => view.close()
+  const picker = panel.querySelector<HTMLSelectElement>('[data-k=source]')!
+  const form = panel.querySelector('form')!
+  const submit = () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  const choose = (value: string) => { picker.value = value; picker.dispatchEvent(new Event('change')) }
+  view.update(song, song.tracks[0], range, false, false)
+  panel.open = true
+  answers[0]!([{ index: 0, name: 'Vox' }, { index: 1, name: 'Click' }])
+  await vi.waitFor(() => expect(picker.options.length).toBe(3))
+  choose('1')
+  view.update({ ...song, revision: 'r2' }, song.tracks[0], range, false, false)
+  if (choice === 'score') view.open('이 답으로 편곡', 'music-sensei')
+  else {
+    form.querySelector<HTMLInputElement>('[name=keeper]')!.value = 'music-sensei'
+    form.querySelector<HTMLTextAreaElement>('[name=instruction]')!.value = '목소리에 맞춰 줘'
+    choose('0')
+    submit()
+    expect(action.mock.calls.some(([kind]) => kind === 'request_arrangement')).toBe(false)
+  }
+  const click = { index: 1, name: 'New click' }
+  answers[1]!(choice === 'removed' ? [click] : [{ index: 0, name: 'New vox' }, click])
+  await vi.waitFor(() => expect([...picker.options].some(o => o.textContent?.includes('New click'))).toBe(true))
+  submit()
+  if (choice === 'removed') {
+    expect(form.querySelector('button')!.disabled).toBe(true)
+    expect(action.mock.calls.some(([kind]) => kind === 'request_arrangement')).toBe(false)
+    choose('1')
+    submit()
+  }
+  const target = choice === 'score' ? { part_id: song.tracks[0]!.id } : { track_index: choice === 'removed' ? 1 : 0 }
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ ...target, expected_revision: 'r2' })))
 })
 
 it('shows one list of audio tracks when an earlier read of it answers last', async () => {

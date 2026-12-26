@@ -1530,7 +1530,7 @@ let add_delete_action_routes router =
                           (Keeper_shutdown_runtime.submit_error_to_string error))
                  | _ -> respond_error ~request:req reqd "keeper_name and operation_id are required"
              with Yojson.Json_error _ -> respond_error ~request:req reqd "invalid deletion retry JSON"))
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/dashboard/keepers/deletions" (fun state _agent_name req reqd ->
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/keepers/deletions" (fun state _agent_name req reqd ->
            let config = Mcp_server.workspace_config state in
            match Keeper_shutdown_store.scan_inventory ~config with
            | Error error -> respond_error ~status:`Internal_server_error ~request:req reqd

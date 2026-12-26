@@ -108,6 +108,16 @@ let test_invalid_actions () =
      fields "click" @ ["selector", `String "#query"; "script", `String "arbitrary()"];
      fields "click" @ ["selector", `String "#query"; "tabId", `Int 9];
      fields "evaluate"]
+(* The caller is a model: it can only mend a call whose refusal says what is
+   wrong with it. *)
+let test_a_refusal_names_the_argument () =
+  List.iter (fun (name,input) -> match Interaction.parse (`Assoc input) with
+    | Ok _ -> fail (name ^ " was accepted")
+    | Error refusal -> check bool (name ^ " is named") true (String_util.contains_substring refusal name))
+    ["durationMs",fields "click" @ ["selector",`String "#query";"durationMs",`Int 1];
+     "text",fields "fill" @ ["selector",`String "#query"];
+     "expectedUrl",fields "hover" @ ["selector",`String "#query"];
+     "clientId",fields "activate_tab" @ ["expectedUrl",`String "https://example.org"]]
 let test_scroll_axis_left_out () =
   let scroll args = (parsed (fields "scroll" @ args)).action in
   check bool "y alone leaves x at 0" true
@@ -196,18 +206,6 @@ let test_click_button () =
     (Result.is_error (Interaction.parse (`Assoc (fields "hover_at"
       @ ["expectedUrl",`String "https://example.org";"viewport",viewport;"point",point;
          "button",`String "middle"]))))
-let test_click_button_capability () =
-  let click button = Browser_lane.Page_interact {tab_id=1; expected_url=Some "https://example.org";
-    action=Browser_lane.Click_at {point={x=0.5;y=0.5};
-      viewport={document_id="d";width=100.;height=100.;scroll_x=0.;scroll_y=0.}; button}} in
-  check bool "primary click keeps the plain pointer capability" true
-    (Browser_lane.live_capability (click Browser_lane.Pointer.Primary) = Browser_lane.Point_click);
-  List.iter (fun button ->
-    check bool "middle and secondary ask for the button capability" true
-      (Browser_lane.live_capability (click button) = Browser_lane.Trusted_button_click))
-    [Browser_lane.Pointer.Middle;Browser_lane.Pointer.Secondary];
-  check bool "a live ego connection serves it" true
-    (Browser_lane.live_transport_serves Browser_lane.Ego_task_space Browser_lane.Trusted_button_click)
 let test_set_viewport () =
   let url = ["expectedUrl",`String "https://example.org"] in
   let size_of extra = match (parsed (fields "set_viewport" @ url @ extra)).action with
@@ -234,10 +232,7 @@ let test_set_viewport () =
   let request = parsed (fields "set_viewport" @ url @ ["width",`Int 800;"height",`Int 600]) in
   let wire = Browser_lane.interaction_args ~tab_id:request.tab_id ~expected_url:request.expected_url request.action in
   check bool "the size survives the wire round trip" true
-    ((parsed Yojson.Safe.Util.(to_assoc wire)).action = request.action);
-  check bool "the lane asks for the viewport capability" true
-    (Browser_lane.live_capability (Browser_lane.Page_interact {tab_id=request.tab_id;expected_url=request.expected_url;
-      action=request.action}) = Browser_lane.Viewport_resize)
+    ((parsed Yojson.Safe.Util.(to_assoc wire)).action = request.action)
 let test_select_option () =
   let base = fields "select_option" @ ["selector",`String "#country"] in
   let request = parsed (base @ ["value",`String "kr"]) in
@@ -247,9 +242,6 @@ let test_select_option () =
   let wire = Browser_lane.interaction_args ~tab_id:request.tab_id ~expected_url:request.expected_url request.action in
   check bool "select_option survives the wire round trip" true
     ((parsed Yojson.Safe.Util.(to_assoc wire)).action = request.action);
-  check bool "select_option is the DOM interaction capability" true
-    (Browser_lane.live_capability (Browser_lane.Page_interact {tab_id=request.tab_id;
-      expected_url=request.expected_url;action=request.action}) = Browser_lane.Dom_interaction);
   (match (parsed (base @ ["value",`String ""])).action with
    | Browser_lane.Select_option {selection=Browser_lane.Single_option "";_} -> ()
    | _ -> fail "an empty option value is a value");
@@ -290,10 +282,7 @@ let test_snapshot_targets () =
       check bool label true (request.action = expected);
       let wire = Browser_lane.interaction_args ~tab_id:request.tab_id ~expected_url:request.expected_url request.action in
       check bool (label ^ " survives the wire round trip") true
-        ((parsed Yojson.Safe.Util.(to_assoc wire)).action = request.action);
-      check bool (label ^ " asks for the snapshot target capability") true
-        (Browser_lane.live_capability (Browser_lane.Page_interact {tab_id=request.tab_id;
-          expected_url=request.expected_url;action=request.action}) = Browser_lane.Snapshot_target_input)
+        ((parsed Yojson.Safe.Util.(to_assoc wire)).action = request.action)
     | Error error -> failf "%s: %s" label error in
   expect "a ref" (Browser_lane.Click_target (Browser_lane.Target_ref 12)) (target "click" (`Assoc ["ref",`Int 12]));
   expect "a hover ref" (Browser_lane.Hover_target (Browser_lane.Target_ref 12)) (target "hover" (`Assoc ["ref",`Int 12]));
@@ -351,9 +340,6 @@ let test_touch_actions () =
     let wire = Browser_lane.interaction_args ~tab_id:request.tab_id ~expected_url:request.expected_url request.action in
     check bool "touch action survives the wire round trip" true
       ((parsed Yojson.Safe.Util.(to_assoc wire)).action = request.action);
-    check bool "touch action is the touch capability" true
-      (Browser_lane.live_capability (Browser_lane.Page_interact {tab_id=request.tab_id;
-        expected_url=request.expected_url;action=request.action}) = Browser_lane.Touch_input);
     check bool "touch action requires its observed URL" true
       (Result.is_error (Interaction.parse (`Assoc (List.remove_assoc "expectedUrl" input)))))
     [tap; swipe];
@@ -373,13 +359,13 @@ let () = run "browser interaction" ["typed boundary", [
   test_case "observed semantic pointer targets" `Quick test_semantic_pointer_actions;
   test_case "swipe path and timing contract" `Quick test_swipe_options;
   test_case "explicit live tab activation" `Quick test_activate_tab;
+  test_case "a refusal names the argument" `Quick test_a_refusal_names_the_argument;
   test_case "screenshot pointer actions" `Quick test_pointer_actions;
   test_case "set_viewport takes both sides in bounds or neither" `Quick test_set_viewport;
   test_case "click button parses and round trips" `Quick test_click_button;
   test_case "select_option parses, round trips and refuses mixed fields" `Quick test_select_option;
   test_case "an ego snapshot target parses alone and round trips" `Quick test_snapshot_targets;
   test_case "tap_at and swipe parse as touch" `Quick test_touch_actions;
-  test_case "click button picks the live capability" `Quick test_click_button_capability;
   test_case "source hints preserve scope and reject malformed paths" `Quick test_source_context;
   test_case "observed node reference contract" `Quick test_scene_reference;
   test_case "closed live write actions" `Quick test_typed_actions;

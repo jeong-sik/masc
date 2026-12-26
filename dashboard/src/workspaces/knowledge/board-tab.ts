@@ -1005,6 +1005,8 @@ export function BoardTab(props: WorkspaceViewProps) {
   const [newBody, setNewBody] = useState('')
   const [newHearth, setNewHearth] = useState('')
   const [postAttachments, setPostAttachments] = useState<readonly ComposerAttachmentItem[]>([])
+  const [createError, setCreateError] = useState<string | null>(null)
+  const createForm = useRef<HTMLFormElement>(null)
   const [replyText, setReplyText] = useState('')
   const [replyParentId, setReplyParentId] = useState<string | null>(null)
   const [replyAttachments, setReplyAttachments] = useState<readonly ComposerAttachmentItem[]>([])
@@ -1672,21 +1674,21 @@ export function BoardTab(props: WorkspaceViewProps) {
     const cur = authSession.peek()
     if (!canWriteWorkspaceContent(cur)) return
     if (hasUploadingAttachments(postAttachmentsRef.current)) {
-      setFeedback({ kind: 'err', message: '첨부 파일 업로드가 완료된 뒤 게시하세요.' })
+      setCreateError('첨부 파일 업로드가 완료된 뒤 게시하세요.')
       return
     }
     if (hasFailedAttachments(postAttachmentsRef.current)) {
-      setFeedback({ kind: 'err', message: '업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 게시하세요.' })
+      setCreateError('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 게시하세요.')
       return
     }
     const readyAtts = readyAttachmentsOf(postAttachmentsRef.current)
     if (!newTitle.trim() || !newBody.trim()) {
-      setFeedback({ kind: 'err', message: '제목과 본문을 입력하세요.' })
+      setCreateError('제목과 본문을 입력하세요.')
       return
     }
     const startEpoch = currentSessionEpoch()
     setBusy(true)
-    setFeedback(null)
+    setCreateError(null)
     const body: Record<string, unknown> = {
       title: newTitle.trim(),
       content: newBody.trim(),
@@ -1697,18 +1699,21 @@ export function BoardTab(props: WorkspaceViewProps) {
       body.attachment_ids = readyAtts.map((a) => a.attachment_id || a.id)
     }
     const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_board_post', body)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    if (!isEpochCurrent(startEpoch)) return
     setBusy(false)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `게시글 작성 실패: ${res.error.message}` })
+      const message = `게시글 작성 실패: ${res.error.message}`
+      // The form can be closed, or its screen left, before the server answers.
+      if (createForm.current) setCreateError(message)
+      else pushShellToast(message, 'error')
       return
     }
+    if (!mountedRef.current) return
     setNewTitle('')
     setNewBody('')
     revokeComposerPreviews(postAttachmentsRef.current)
     setPostAttachments([])
     setShowCreate(false)
-    setFeedback(null)
     pushShellToast('게시글을 작성했습니다.', 'success')
     resourceCache.invalidateTopic('board')
     await loadBoard('manual')
@@ -2064,7 +2069,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       </div>
 
       ${showCreate && canWriteBoard && html`
-        <form className="kn-section kn-inset" onSubmit=${handleCreatePost}>
+        <form ref=${createForm} className="kn-section kn-inset" onSubmit=${handleCreatePost}>
           <h2 className="kn-section-title">새 게시글 작성</h2>
           <input
             type="text"
@@ -2086,7 +2091,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             onChange=${setPostAttachments}
             disabled=${busy}
             triggerLabel="이미지 · 파일 첨부"
-            onError=${(message: string) => setFeedback({ kind: 'err', message })}
+            onError=${setCreateError}
           >
             <textarea
               className="kn-textarea"
@@ -2103,6 +2108,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               }}
             />
           <//>
+          ${createError && html`<div className="kn-notice kn-notice--err" role="alert">${createError}</div>`}
           <div className="kn-actions">
             <button
               type="submit"
@@ -2173,6 +2179,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     newHearth,
     newBody,
     postAttachments,
+    createError,
     busy,
     boardObs,
     boardLate,

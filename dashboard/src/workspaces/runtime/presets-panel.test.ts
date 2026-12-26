@@ -259,9 +259,28 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(text()).toContain('지금 설정과 다름')
     expect(Array.from(container.querySelectorAll('[data-testid="preset-job"] li'), step => step.textContent)).toEqual([
       'claude-opus-5-6 high · claude-code · 계정 second',
-      'glm-5.3-flash 생각 끔 · zai · temperature 0.2',
+      'glm-5.3-flash 사고 끔 · zai · temperature 0.2',
     ])
     expect(text()).toContain('기본 순서를 따릅니다')
+  })
+
+  it('keeps the row of a Keeper the reader may not read, without its instructions', async () => {
+    const detail = gqlPresetDetail(show('default'))
+    const instructions = [
+      { keeperFile: 'code-reviewer', bytes: 12, text: 'review code.' },
+      { keeperFile: 'muse', bytes: 11, text: null },
+    ]
+    serve({
+      answer: () => jsonResponse({}),
+      showOf: () => jsonResponse({ data: { preset: { ...detail, preset: { ...detail.preset, instructions } } } }),
+    })
+    await open('default')
+    const wordsOf = (keeper: string) => Array.from(container.querySelectorAll('details'))
+      .find(row => row.querySelector('summary')?.textContent?.includes(keeper))
+      ?.querySelector('pre')
+    expect(wordsOf('code-reviewer')?.textContent).toBe('review code.')
+    // Undefined would mean that the row is missing.
+    expect(wordsOf('muse')).toBeNull()
   })
 
   it('says why when the preset on the list is absent or cannot be read', async () => {
@@ -506,7 +525,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(jobs).toEqual([
       'hitl_auto_judge: 기본 순서를 따릅니다.',
       'candle_appraiser: 지금 꺼져 있고, 복원하면 다시 켜집니다.',
-      'librarian_memory: 답 길이 한도가 없어 돌지 않습니다.',
+      'librarian_memory: 출력 길이 한도가 없어 돌지 않습니다.',
       'verifier_exact: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
     ])
     expect(server.posts).toEqual([])

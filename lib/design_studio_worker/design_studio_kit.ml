@@ -7,7 +7,6 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Names = Design_studio_names
-module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -23,26 +22,22 @@ type t = {
   engine : Engine.t;
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
-  places : Pins.there option Jobs.t;
   folder : string option;
   now : unit -> float;
-  chance : int -> int;
   until : unit Eio.Promise.t Lazy.t;
 }
 
 (* The host lets in one call at a time, so everybody else waits as long. *)
 let seconds_for_a_call = 10.
 
-let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
+let create ~sw ~state ~folder ~browser ~start ~now ~sleep =
   let inside = Filename.concat state in
   let store = Store.create ~state and kept = Bytes.create (inside "kept") and drawn = Bytes.create (inside "drawn") in
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:(inside "fonts") ~browser in
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
-  let looks = Jobs.create ~sw ~is_final:Engine.is_final and places = Jobs.create ~sw ~is_final:(Fun.const false) in
-  fun () ->
-    { store; names; kept; engine; drawings; looks; places; folder; now; chance;
-      until = Engine.after engine seconds_for_a_call }
+  let looks = Jobs.create ~sw ~is_final:Engine.is_final in
+  fun () -> { store; names; kept; engine; drawings; looks; folder; now; until = Engine.after engine seconds_for_a_call }
 
 let down result = Result.map_error (fun why -> Reply.Down ("Design Studio cannot use its records: " ^ why)) result
 let records kit act = down (Store.read kit.store act)
@@ -53,21 +48,17 @@ let not_let_in (design : Designs.t) =
   Reply.Wrong (Printf.sprintf "%s is a design of %s, and you were not let in. A design of your own needs another name."
                  design.name design.owner)
 
-let known kit ~keeper name =
+let entered kit ~keeper name =
   let* door = records kit (fun db -> Designs.door db ~keeper name) in
   match door with
-  | Designs.Open design -> Ok (design, true)
-  | Closed design -> Ok (design, false)
+  | Designs.Open design -> Ok design
+  | Closed design -> Error (not_let_in design)
   | Nothing_there ->
     let* open_ = records kit (Designs.open_to ~keeper) in
     Error (Reply.Wrong (Printf.sprintf "There is no design %s. %s." name
         (match open_ with
          | [] -> "You have none yet; design_draw begins one"
          | _ :: _ -> "You may enter " ^ Reply.some (List.map (fun (design : Designs.t) -> design.name) open_))))
-
-let entered kit ~keeper name =
-  let* design, may_enter = known kit ~keeper name in
-  if may_enter then Ok design else Error (not_let_in design)
 
 (* -- What an address stands for. -- *)
 

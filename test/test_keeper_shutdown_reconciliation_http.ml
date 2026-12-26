@@ -512,6 +512,16 @@ let test_a_persons_keeper_is_not_purged () =
     refused "a Keeper that ran is refused" person)
 ;;
 
+(* A record says who deleted the Keeper, where its files lay and what failed. *)
+let test_deletion_records_are_for_the_operator () =
+  with_fixture (fun ~config:_ ~router ~operation:_ ~fx:_ ~admin_get ~admin_post:_ ~worker ->
+    let read headers =
+      fst (http ~router ~headers ~meth:"GET" ~path:"/api/v1/dashboard/keepers/deletions" ())
+    in
+    check int "a member is refused" 403 (read worker);
+    check int "the operator reads them" 200 (read admin_get))
+;;
+
 let () = run "keeper shutdown acknowledgement HTTP"
   [ "actual router", [ test_case "admin authorization and observational preview" `Quick
         test_real_router_requires_admin_for_preview_and_commit
@@ -523,6 +533,8 @@ let () = run "keeper shutdown acknowledgement HTTP"
         test_a_plain_agent_purge_keeps_a_keepers_record
     ; test_case "a person's Keeper is not purged" `Quick
         test_a_persons_keeper_is_not_purged
+    ; test_case "deletion records are for the operator" `Quick
+        test_deletion_records_are_for_the_operator
     ; test_case "explicit task retry authorization CAS and observation" `Quick
         test_explicit_task_retry_authorization_cas_and_readback
     ; test_case "audit I/O preserves the applied receipt" `Quick

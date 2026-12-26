@@ -423,43 +423,31 @@ let test_capability_table_names_advertised_values () =
     | Cap.Tabs -> "BrowserTabs" | Cap.Read -> "BrowserRead" | Cap.Interact -> "BrowserInteract"
     | Cap.Act -> "BrowserAct" | Cap.Session -> "BrowserSession" | Cap.Goto -> "BrowserGoto"
   in
-  let backends =
-    [ Cap.Connected Browser_lane.Ego_task_space
-    ; Cap.Safari_unavailable
-    ]
-  in
   let invocation = function
     | Cap.Available invocation | Cap.Conditional { invocation; _ } -> Some invocation
     | Cap.Unsupported _ -> None
   in
   List.iter
-    (fun backend ->
-       List.iter
-         (fun (entry : Cap.entry) ->
-            match invocation entry.support with
-            | None -> ()
-            | Some (inv : Cap.invocation) ->
-              let advertised property =
-                advertised_values_for_schemas [ schema_of inv.tool ] ~property
-              in
-              let check_field property = function
-                | None -> ()
-                | Some value ->
-                  check
-                    bool
-                    (Printf.sprintf "%s on %s: %s %S is advertised by %s"
-                       (Cap.operation_name entry.operation)
-                       (match backend with
-                        | Cap.Connected Browser_lane.Ego_task_space -> "ego"
-                        | Cap.Safari_unavailable -> "Safari")
-                       property value (tool_label inv.tool))
-                    true
-                    (List.mem value (advertised property))
-              in
-              check_field "action" inv.action;
-              check_field "mode" inv.mode)
-         (Cap.catalog backend))
-    backends
+    (fun (entry : Cap.entry) ->
+       match invocation entry.support with
+       | None -> ()
+       | Some (inv : Cap.invocation) ->
+         let advertised property =
+           advertised_values_for_schemas [ schema_of inv.tool ] ~property
+         in
+         let check_field property = function
+           | None -> ()
+           | Some value ->
+             check
+               bool
+               (Printf.sprintf "%s: %s %S is advertised by %s"
+                  (Cap.operation_name entry.operation) property value (tool_label inv.tool))
+               true
+               (List.mem value (advertised property))
+         in
+         check_field "action" inv.action;
+         check_field "mode" inv.mode)
+    (Cap.catalog Browser_lane.Ego_task_space)
 ;;
 
 (* [Browser_interaction.parse] and the Add-on wire parser read one list of argument
@@ -483,6 +471,18 @@ let test_interact_arguments_match_the_schema () =
         @ Masc.Browser_interaction.wire_fields
         @ [ "steps"; "snapshotScope"; "maxChars" ]))
     (List.sort_uniq String.compare properties)
+;;
+
+(* The schema writes the actions by hand, too. [workflow] is read by its own
+   parser. *)
+let test_interact_actions_match_the_schema () =
+  check
+    (list string)
+    "masc_browser_interact offers the actions that the parser reads"
+    (List.sort String.compare ("workflow" :: Masc.Browser_interaction_arguments.actions))
+    (advertised_values_for_schemas
+       [ Tool_schemas_misc.browser_interact_schema ]
+       ~property:"action")
 ;;
 
 (* Two operations may name the same tool call only when one call really does
@@ -511,34 +511,29 @@ let test_capability_table_sharing_is_listed () =
     | Cap.Available invocation | Cap.Conditional { invocation; _ } -> Some invocation
     | Cap.Unsupported _ -> None
   in
+  let by_call = Hashtbl.create 64 in
   List.iter
-    (fun backend ->
-       let by_call = Hashtbl.create 64 in
-       List.iter
-         (fun (entry : Cap.entry) ->
-            match invocation entry.support with
-            | None -> ()
-            | Some inv ->
-              let key = inv.Cap.tool, inv.Cap.action, inv.Cap.mode in
-              let known = Option.value (Hashtbl.find_opt by_call key) ~default:[] in
-              Hashtbl.replace by_call key (Cap.operation_name entry.operation :: known))
-         (Cap.catalog backend);
-       Hashtbl.iter
-         (fun _ operations ->
-            match operations with
-            | [] | [ _ ] -> ()
-            | _ :: _ :: _ ->
-              let sorted = List.sort String.compare operations in
-              check
-                bool
-                (Printf.sprintf "operations sharing one tool call are a listed pair: %s"
-                   (String.concat ", " sorted))
-                true
-                (List.mem sorted allowed))
-         by_call)
-    [ Cap.Connected Browser_lane.Ego_task_space
-    ; Cap.Safari_unavailable
-    ]
+    (fun (entry : Cap.entry) ->
+       match invocation entry.support with
+       | None -> ()
+       | Some inv ->
+         let key = inv.Cap.tool, inv.Cap.action, inv.Cap.mode in
+         let known = Option.value (Hashtbl.find_opt by_call key) ~default:[] in
+         Hashtbl.replace by_call key (Cap.operation_name entry.operation :: known))
+    (Cap.catalog Browser_lane.Ego_task_space);
+  Hashtbl.iter
+    (fun _ operations ->
+       match operations with
+       | [] | [ _ ] -> ()
+       | _ :: _ :: _ ->
+         let sorted = List.sort String.compare operations in
+         check
+           bool
+           (Printf.sprintf "operations sharing one tool call are a listed pair: %s"
+              (String.concat ", " sorted))
+           true
+           (List.mem sorted allowed))
+    by_call
 ;;
 
 (* Board sub-board access. [Masc.Board] owns the vocabulary through
@@ -766,6 +761,7 @@ let () =
         ; test_case "capability table names advertised values" `Quick test_capability_table_names_advertised_values
         ; test_case "capability table sharing is listed" `Quick test_capability_table_sharing_is_listed
         ; test_case "interact arguments match the schema" `Quick test_interact_arguments_match_the_schema
+        ; test_case "interact actions match the schema" `Quick test_interact_actions_match_the_schema
         ; test_case "sub_board access values decode" `Quick
             test_sub_board_access_advertised_values_decode
         ; test_case "board visibility values decode" `Quick

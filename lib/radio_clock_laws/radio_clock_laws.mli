@@ -5,6 +5,7 @@ val negb : bool -> bool
 
 module Nat :
  sig
+  val divmod : int -> int -> int -> int -> int * int
  end
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
@@ -152,3 +153,79 @@ val describes :
 
 val explanations :
   int -> world -> observation -> action -> action -> reason list
+
+type boundary =
+| Day_end
+| Slot_end
+| Timed_minute
+| Answer_window
+
+type limit = { lim_at : int; lim_reason : boundary }
+
+val earlier : limit -> boundary -> int option -> limit
+
+val deadline : int -> int option -> int option -> int option -> limit
+
+val rounded_up : int -> int -> int
+
+val length_in : int -> int -> int option -> int option
+
+type line = { ln_private : bool; ln_panel : bool; ln_linked : bool;
+              ln_own_voice : bool }
+
+type following =
+| Nobody
+| From_queue
+| Announced_song
+| Reply_chime
+
+type pickup =
+| No_pickup
+| Reply_on_air
+| Signed_off of int
+
+type floor = { fl_line : line option; fl_announced : bool; fl_chime : 
+               bool; fl_question : bool; fl_pickup : pickup; fl_turn : 
+               bool }
+
+val follows : floor -> following
+
+val front : floor -> head
+
+val answer_ready : floor -> bool
+
+val waiting_for_host : int -> int -> pickup -> bool
+
+val conversation : int -> int -> floor -> panel
+
+type programme = { pr_live : bool; pr_stopped_until : int option;
+                   pr_stage : bool; pr_unfilled : bool; pr_booked : bool;
+                   pr_reading : bool; pr_host : bool }
+
+val before_end : int -> int option -> bool
+
+val running : int -> programme -> regime
+
+val format_of : programme -> slot
+
+type requests = { rq_pending : bool; rq_recording : bool; rq_holds : 
+                  bool; rq_reserved : bool }
+
+val listener_turn : programme -> requests -> bool
+
+val request_start : int -> int -> int -> int
+
+val reserves : int -> int -> bool -> bool -> bool
+
+val before_line : floor -> bool
+
+val welcomes : programme -> floor -> bool -> bool
+
+type offers = { of_timed : occurrence option; of_opening : int option;
+                of_song : int option; of_news : int option;
+                of_report : int option; of_part : int option;
+                of_ambience : bool }
+
+val world_of :
+  int -> int -> int -> limit -> programme -> floor -> requests -> offers ->
+  playing -> int option -> world

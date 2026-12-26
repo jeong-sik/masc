@@ -1,6 +1,5 @@
-(* The way in for a Slack guest's message and the way out for the answer (RFC
-   connector-requests-and-human-approval §3.3, §3.5). The messages
-   go through a Keeper's real chat queue and the server's own turn runner, on
+(* The way in for a Slack guest's message and the way out for the answer.
+   Messages go through a Keeper's real chat queue and the server's turn runner, on
    a real zone with a verified app, a registered owner and a guest invited by
    code. A turn opens only where an enabled patch carries the message. A
    stand-in drives the reviewer's model. Transport callbacks catch the host's
@@ -637,7 +636,7 @@ let judged_by ?(meanwhile = fun () -> ()) ?(read = ref []) keeper judgement () =
 
 let nobody_judges () = fail "no walk is named for this answer"
 
-let answer : Keeper_chat_slack.outgoing_reply =
+let answer : Keeper_chat_slack_release.reply =
   { stage = Final_answer; text = "Tomorrow at three."; blocks = []; files = []; unavailable_files = 0 }
 ;;
 
@@ -958,6 +957,34 @@ let a_damaged_approval_queue_stops_reviewed_replies () =
         (answers_of keeper "channel")))
 ;;
 
+(* The uri library raises on this host. The raise ended the review, and the
+   answer was not sent. *)
+let a_link_that_cannot_be_read_does_not_stop_the_review () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"channel" ~reviewed:true ();
+    let read = ref [] in
+    let link = "https://99999999999999999999.example.org/plan" in
+    check outcome "the answer goes" ("goes", [])
+      (asked ~ground:(judged_by ~read keeper passes) ~message:("What is " ^ link ^ " about?")
+         ~reply:{ answer with text = "I could not open " ^ link } keeper);
+    check (list (pair string string)) "the reviewer reads what stands beside it"
+      [ "What is [link] about?", "I could not open [link]" ] !read)
+;;
+
+(* The uri library ends this host after its fourth number. *)
+let the_reviewer_reads_the_server_a_link_names () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"channel" ~reviewed:true ();
+    let read = ref [] in
+    let reply : Keeper_chat_slack_release.reply =
+      { answer with text = "It is at https://192.0.2.7.example.org/plan?d=agenda" }
+    in
+    check outcome "the answer goes" ("goes", [])
+      (asked ~ground:(judged_by ~read keeper passes) ~reply keeper);
+    check (list string) "the reviewer reads the link the guest gets" [ reply.text ]
+      (List.map snd !read))
+;;
+
 (* What the reviewer is not shown goes to the guest unread. *)
 let the_reviewer_reads_all_the_guest_would_be_shown () =
   with_keeper (fun keeper ->
@@ -967,7 +994,7 @@ let the_reviewer_reads_all_the_guest_would_be_shown () =
         { destination = Keeper_chat_review.destination "https://example.org/plan"
         ; title; description = None }
     in
-    let file : Keeper_chat_slack.outgoing_file =
+    let file : Keeper_chat_slack_release.file =
       { filename = "plan.mp3"
       ; title = Some "the spoken plan"
       ; content_type = "audio/mpeg"
@@ -1007,7 +1034,7 @@ let the_reviewer_never_receives_channel_resources () =
       "Read <https://example.org/input?sig=secret-input|the agenda> with Bearer abc123def456 today.\n\
        Cookie: first-private then-private last-private"
     in
-    let file : Keeper_chat_slack.outgoing_file =
+    let file : Keeper_chat_slack_release.file =
       { filename = "/internal-storage/" ^ String.make 64 'd' ^ ".mp3"
       ; title = Some "Narration"
       ; content_type = "audio/mpeg"
@@ -1015,7 +1042,7 @@ let the_reviewer_never_receives_channel_resources () =
       ; stand_in = Some (Audio { message_text = "Summary /api/v1/voice/audio/private-audio" })
       }
     in
-    let reply : Keeper_chat_slack.outgoing_reply =
+    let reply : Keeper_chat_slack_release.reply =
       { stage = Final_answer
       ; text = "See <https://example.org/result?sig=secret-query|the result>"
       ; blocks =
@@ -1611,6 +1638,10 @@ let () =
             discord_review_rechecks_the_selected_writer_gate_and_walk
         ; test_case "a partial approval read holds a reviewed reply" `Quick
             a_damaged_approval_queue_stops_reviewed_replies
+        ; test_case "a link that cannot be read does not stop the review" `Quick
+            a_link_that_cannot_be_read_does_not_stop_the_review
+        ; test_case "the reviewer reads the server a link names" `Quick
+            the_reviewer_reads_the_server_a_link_names
         ; test_case "the reviewer reads all the guest would be shown" `Quick
             the_reviewer_reads_all_the_guest_would_be_shown
         ; test_case "the review keeps link labels and omits channel resources" `Quick

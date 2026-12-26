@@ -544,3 +544,44 @@ Proof.
   destruct H as [H | H]; rewrite H; destruct (cl_kind (sg_call s));
     reflexivity.
 Qed.
+
+(** New leads and listener requests both go to the presenter's own line
+    first. Only requests may use the requests line before the shared cue. *)
+Inductive notice := From_wire | From_listener.
+
+Definition using_line {line : Type} (there : line -> bool) (candidate : line)
+  (other : line) : line :=
+  if there candidate then candidate else other.
+
+Definition presenter_line {line : Type} (there : line -> bool) (what : notice)
+  (mic : option line) (requests cue : line) : line :=
+  let shared :=
+    match what with
+    | From_wire => cue
+    | From_listener => using_line there requests cue
+    end in
+  match mic with
+  | Some own => using_line there own shared
+  | None => shared
+  end.
+
+Theorem the_microphone_comes_first :
+  forall (line : Type) (there : line -> bool) what own requests cue,
+  there own = true ->
+  presenter_line there what (Some own) requests cue = own.
+Proof.
+  intros line there what own requests cue H.
+  unfold presenter_line, using_line. rewrite H. reflexivity.
+Qed.
+
+Theorem news_never_uses_the_requests_fallback :
+  forall (line : Type) (there : line -> bool) (mic : option line) requests cue,
+  presenter_line there From_wire mic requests cue =
+  match mic with Some own => if there own then own else cue | None => cue end.
+Proof. intros line there [own |] requests cue; reflexivity. Qed.
+
+Theorem a_request_without_a_microphone :
+  forall (line : Type) (there : line -> bool) requests cue,
+  presenter_line there From_listener None requests cue =
+  if there requests then requests else cue.
+Proof. reflexivity. Qed.

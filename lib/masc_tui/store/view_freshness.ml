@@ -450,11 +450,15 @@ let active_view_ssot_mode m =
                 {
                   observer = m.Model.freshness.Model.observer;
                   observed_at =
-                    latest_observed_at
-                      [
-                        observed_at_opt m.Model.runtime.lane_addons;
-                        observed_at_opt m.Model.runtime.browser_lane;
-                      ];
+                    (match m.runtime.addon_view with
+                     | Installations -> observed_at_opt m.runtime.lane_addons
+                     | History -> observed_at_opt m.runtime.addon_history
+                     | Catalog -> observed_at_opt m.runtime.addon_package_catalog
+                     | Browser -> observed_at_opt m.runtime.browser_lane
+                     | Logs _ ->
+                         match m.runtime.addon_detail with
+                         | Some (Journal (_, slot)) -> observed_at_opt slot
+                         | Some (Impact _) | None -> None);
                 })
       | Nav.Infra -> (
           match m.Model.infra.active_tab with

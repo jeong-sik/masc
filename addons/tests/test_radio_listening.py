@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_web import TestClient, TestServer, _load_script, radio_web, unused_port
-from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity

@@ -20,7 +20,7 @@ export async function importBacking(name, original) {
   if (!['.gp', '.gp3', '.gp4', '.gp5', '.gpx'].includes(extension)) throw new Error('Choose a Guitar Pro, Standard MIDI or DAWproject file')
   // Every Studio request loads this module, and only this one needs the score engine.
   const { playScore } = await import('./score-midi.mjs')
-  const { score, midi, bars } = playScore(original)
+  const { score, midi, bars } = playScore(original, { preserveSilentTracks: true })
   return { kind: 'gp', title: score.title || basename(name, extension), bytes: exportMidiSource(midi),
     trackNames: score.tracks.map(track => track.name), bars }
 }

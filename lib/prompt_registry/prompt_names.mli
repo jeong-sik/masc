@@ -12,18 +12,23 @@ val judge_board : string
 (** Relevance of one Board signal to one Keeper. *)
 
 val judge_effect : string
-(** Approve, deny, or escalate one exact Keeper external effect. Variable:
-    [input_speaker], the text of {!judge_input_speaker}. *)
+(** Approve, deny, or escalate one exact Keeper external effect. Variables:
+    [input_speaker], the text of {!judge_input_speaker}, and [destination], the
+    text of {!judge_destination} where a place is told. *)
 
 val judge_input_speaker : string
 (** What the host's mark on a user message says about who sent it. The judges
     of {!judge_effect} and {!judge_tool_call} read the same marks, so both are
     told by this one text. *)
 
+val judge_destination : string
+(** What the host tells the same two judges of the place where a call leaves its
+    words. A judge that is told no place does not get this text either. *)
+
 val judge_tool_call : string
 (** What a patch's judge is told before it judges one tool call. Variables:
-    [instructions], the judge's own, and [input_speaker], the text of
-    {!judge_input_speaker}. *)
+    [instructions], the judge's own, [input_speaker] and [destination], as for
+    {!judge_effect}. *)
 
 val judge_tool_call_message : string
 (** The call that a patch's judge is asked about. Variables: [turn], [call]. *)
@@ -201,8 +206,6 @@ val patchbay_lane_cover_motif_pipeline : string
 val patchbay_lane_cover_motif_watch : string
 val patchbay_lane_cover_motif_solo : string
 val patchbay_lane_cover_motif_other : string
-val keeper_paste_delivery_correction_inlined : string
-val keeper_paste_delivery_correction_unreadable : string
 val runtime_verification_challenge : string
 val keeper_context_direct_input_source : string
 val keeper_context_input_entry_tag : string

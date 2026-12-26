@@ -1,7 +1,7 @@
 module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
-module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 module Progress = Masc.Keeper_checkpoint_progress
@@ -115,18 +115,18 @@ let attempt_without_effect result checkpoint =
 ;;
 
 let collecting_deferral continuation deferred =
-  { Keeper_lane_walk.continuation; on_deferred = (fun hint -> deferred := hint :: !deferred) }
+  { Keeper_walk_deferral.continuation; on_deferred = (fun hint -> deferred := hint :: !deferred) }
 ;;
 
 (* The chat lane's continuation names the operation that would resume; only a
    lane running one can build it. *)
 let resume_chat_operation =
-  Keeper_lane_walk.Resume_operation_checkpoint
+  Keeper_walk_deferral.Resume_operation_checkpoint
     { operation_id =
         (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
          | Ok operation_id -> operation_id
          | Error detail -> failwith detail)
-    ; start = Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> false) }
+    ; start = Keeper_walk_deferral.From_admitted_input { on_input_restart = (fun () -> false) }
     }
 ;;
 
@@ -469,7 +469,7 @@ let describe_dispatch ~now = function
 let walk_once ?provider_answered ?read_usage_after_account_refusal ?on_attempt_error
     ?(emit_runtime_manifest = fun ?status:_ ?decision:_ _ -> ()) outcomes
     ids =
-  Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+  Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
     ?provider_answered
     ?read_usage_after_account_refusal
     ?on_attempt_error
@@ -681,7 +681,7 @@ let same_path_walk ~continuation candidates attempt =
     | Wrote_nothing | Write_failed -> ()
   in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ ->
         Progress.same_run_retry_allowed progress)
       ~retry_deferral:(collecting_deferral continuation deferred)

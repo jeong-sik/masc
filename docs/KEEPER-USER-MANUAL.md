@@ -882,7 +882,8 @@ masc keeper-github login --keeper builder --base-path /srv/masc-workspace
 ```
 
 For a guest that needs only selected destinations, replace `network_mode` with
-`"policy"` and declare its allowlist in the effective runtime TOML:
+`"policy"` and declare its allowlist, under **접속을 허용한 주소** in the Keeper's
+settings on the dashboard or in the effective runtime TOML:
 
 ```toml
 [egress.keepers.builder]
@@ -1442,6 +1443,14 @@ proof that no relevant policy exists. An optional positive `limit` applies after
 assessment and reports truncated selections separately. Calling the tool retrieves
 memory for that request; it does not turn on automatic prompt injection.
 
+### Correct a memory
+
+In **Keepers → Memory**, open a fact and choose **고치기**, or choose it in the table under **자세히 보기**. Change the text and select **저장**. The Keeper reads the corrected text from its next turn. The journal keeps the old text, and **바뀐 기억** shows the two side by side. An Admin can correct the memories of an operator’s Keeper. Only the owner can correct those of a personal Keeper.
+
+Memories that the Keeper derived from the old text leave together with it. The form names them before you save. A corrected memory that the Keeper derived from a Board post that is not public stays as private as it was, and leaves when the memory it was derived from leaves. A memory that follows a source file is corrected in the file. The Librarian may later reword or retire a corrected memory, as it may any other.
+
+Shared memory drops the old wording unless another Keeper still remembers it. The corrected wording joins when the Workspace Memory Curator sorts it, which needs `[runtime.exact_output_lanes.workspace_memory_curator]` to be on.
+
 ### Illustrate a memory
 
 In **Keepers → Memory**, choose a current fact or open a Discord personal memory, then open its postcard. **Draw** sends the selected sentence to the model that draws images. The illustration uses the Keeper’s Candle portrait and current outfit. A model that reads images can also receive the rendered portrait. A personal Keeper calls an HTTP model with its owner’s account, and that model has to draw images.
@@ -1653,7 +1662,9 @@ approval continuations, and due schedules remain requested work in every mode;
 operator pause and shutdown still prevent execution. The global
 `autonomous.enabled` setting controls automatic startup and spontaneous work.
 The periodic interval is `heartbeat.interval_sec` in `runtime.toml`, and a
-saved value holds at once. Wake hints do
+saved value holds at once. While nothing comes, the next waits are twice and
+then four times as long. The shipped 1800 seconds make that 30 minutes, 1 hour,
+then every 2 hours. Wake hints do
 not reset its pending deadline or create work by themselves. A completed
 turn serves a schedule once every entry in its final dispatched batch has
 a confirmed acknowledgement. The next self-wake is one base interval after

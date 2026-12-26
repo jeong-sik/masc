@@ -87,6 +87,24 @@ a workspace whose lease was never taken. It says who holds the lease when it
 last asked the kernel, and does not keep a later `masc start` from taking
 the workspace.
 
+## After a server was killed
+
+A server that is killed in the middle of a write leaves the record of its
+workspace lock behind. The record names the process that wrote it and the
+BasePath lease that process held. The kernel gives that lease to one process
+at a time, so the server that holds it now knows that the writer has ended. It
+takes the lock at its first attempt and logs which lock it took.
+
+Where nothing says that the writer has ended, the record holds until it
+expires, two minutes after the last write under the lock:
+
+- the server ran with another lease root, on another computer that shares the
+  folder, or before this computer was started again;
+- a command and not a server wrote the record, such as `masc-cost goal`.
+
+A start that meets such a record gives up within half a minute with `Failed to
+acquire distributed lock`. Start the server again once the record has expired.
+
 ## A server that waits for its settings
 
 A server that refuses the accounts or the orders of `runtime.toml` still takes the

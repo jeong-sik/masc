@@ -94,6 +94,12 @@ let validate_args ?internal_name ~schema ~name ~args () =
   | Error rejection -> Error (rejection_result ~start_time rejection)
 ;;
 
+let check_registered ~name args =
+  match Tool_dispatch.lookup_schema name with
+  | None -> Error (Printf.sprintf "%s is not a registered tool" name)
+  | Some schema -> validate_args ~schema ~name ~args () |> Result.map_error Tool_result.message
+;;
+
 let check_args ~internal_name ~schema ~name ~args =
   let start_time = Tool_timing.start () in
   match checked ~contract:Host_tool ~schema ~name ~args with

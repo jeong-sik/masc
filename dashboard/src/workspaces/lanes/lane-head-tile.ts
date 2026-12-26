@@ -32,9 +32,9 @@ import {
   hashLaneSeed,
   isBuiltInCoverSlug,
   isPosterCoverSlug,
+  isValidLaneCover,
   LANE_ARCHETYPES,
   nextPosterCoverSlug,
-  normalizeLaneCover,
   type BuiltInCoverSlug,
   type LaneArchetype,
 } from './lane-identity'
@@ -69,13 +69,10 @@ export interface BuiltInCoverOption extends BuiltInCover {
 export const BUILT_IN_LANE_COVERS: readonly BuiltInCoverOption[] =
   BUILT_IN_COVER_SLUGS.map((slug) => ({ slug, ...BUILT_IN_COVERS[slug] }))
 
-export function resolveLaneCoverSrc(cover: string | null | undefined): string | null {
-  const normalized = normalizeLaneCover(cover)
-  if (normalized === null) return null
-  if (isPosterCoverSlug(normalized)) return null
-  if (isBuiltInCoverSlug(normalized)) return BUILT_IN_COVERS[normalized].src
-  if (normalized.startsWith('/')) return normalized
-  return null
+export function resolveLaneCoverSrc(cover: string | null): string | null {
+  if (cover === null) return null
+  if (isBuiltInCoverSlug(cover)) return BUILT_IN_COVERS[cover].src
+  return cover.startsWith('/') && isValidLaneCover(cover) ? cover : null
 }
 
 export type LaneHeadSize =

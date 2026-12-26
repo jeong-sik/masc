@@ -8,141 +8,158 @@
   <link rel="stylesheet" href="/dial.css">
 </head>
 <body>
-  <div class="shell">
-    <header class="masthead">
-      <div class="brand">
-        <img src="/mark.svg" alt="" class="brand-mark" width="36" height="36">
-        <div>
-          <h1 id="station-name">Live Radio</h1>
-          <p id="station-motto" class="muted"></p>
-        </div>
-      </div>
-      <div class="masthead-status">
-        <div class="sse-pill" id="sse-pill" title="Real-time broadcast sync" hidden>
-          <span class="sse-dot"></span>
-          <span id="sse-state">LIVE PUSH</span>
-        </div>
-        <div class="status-pill" id="live-pill">
-          <span class="dot" id="live-dot"></span>
-          <span id="live-state">CONNECTING</span>
-        </div>
-      </div>
-    </header>
-
-    <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
-
-    <main class="grid">
-      <div class="main-col">
-      <section class="card deck" aria-label="On air deck">
-        <div class="show-head">
-          <div>
-            <div class="freq-tag" id="channel-freq">CH 1</div>
-            <h2 id="show-title">Tuning...</h2>
-            <p id="show-meta" class="muted"></p>
-          </div>
-          <div class="reactions" aria-label="Listener reactions">
-            <button type="button" class="chip" data-react="enjoy">Nice <span id="rc-enjoy">0</span></button>
-            <button type="button" class="chip" data-react="music">Track <span id="rc-music">0</span></button>
-            <button type="button" class="chip" data-react="talk">Talk <span id="rc-talk">0</span></button>
-          </div>
-        </div>
-
-        <div id="listen-controls" class="listen-controls">
-          <div class="listen-bar">
-            <button type="button" id="tune" class="btn-primary">Tune In</button>
-            <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
-              <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
-            </button>
-            <button type="button" id="mini-player-btn" class="btn-secondary">Mini player</button>
-            <button type="button" id="listen-help" class="btn-secondary" aria-expanded="false" aria-controls="listen-guide">How to listen</button>
-          </div>
-          <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
-          <div id="player-panel" class="listen-panel" hidden>
-            <p id="player-hint"></p>
-            <div id="player-options" role="group" aria-labelledby="player-hint"></div>
-          </div>
-          <div id="listen-guide" class="listen-panel" hidden>
-            <button type="button" id="read-guide" class="btn-secondary" hidden>Read aloud</button>
-            <ul id="listen-steps"></ul>
-          </div>
-        </div>
-
-        <div id="video-booth-slot">
-          <div id="video-booth">
-            <template shadowrootmode="open">
-              <div id="dock-bar" part="dock" hidden><slot name="dock"></slot></div>
-              <div id="yt-stage" part="stage" hidden><slot></slot></div>
-              <dialog id="report-dialog" part="dialog" aria-label="보도 영상">
-                <slot name="report"></slot>
-              </dialog>
-            </template>
-            <div slot="dock" class="dock-header">
-              <span id="dock-title" class="dock-title"></span>
-              <div class="dock-actions">
-                <button type="button" id="dock-mini-btn" class="dock-btn">Pop out</button>
-                <button type="button" id="dock-close-btn" class="dock-btn">Undock</button>
+  <main class="shell">
+    <div class="hero" id="hero">
+      <canvas id="nacre-scene" class="nacre-scene" aria-hidden="true"></canvas>
+      <div class="hero-in">
+        <section class="hero-now deck" aria-label="On air deck">
+          <header class="masthead">
+            <div class="brand">
+              <h1 id="station-name">Live Radio</h1>
+              <p id="station-motto" class="muted"></p>
+            </div>
+            <div class="masthead-status">
+              <div class="status-pill" id="live-pill">
+                <span class="dot" id="live-dot"></span>
+                <span id="live-state">CONNECTING</span>
+              </div>
+              <div class="sse-pill" id="sse-pill" title="Real-time broadcast sync" hidden>
+                <span class="sse-dot"></span>
+                <span id="sse-state">LIVE PUSH</span>
               </div>
             </div>
-            <div id="yt-mount"><div id="yt-player"></div></div>
-            <h3 slot="report" id="report-heading"></h3>
-            <div slot="report" id="report-frame"></div>
-            <button slot="report" type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
-            <button slot="report" type="button" id="report-back" class="btn-secondary">영상 닫기</button>
-          </div>
-        </div>
+          </header>
 
-        <div class="now-playing">
-          <div class="np-meta">
-            <span class="kind-badge" id="np-kind">STANDBY</span>
-            <span class="muted" id="np-speaker"></span>
-          </div>
-          <div class="np-title" id="np-title">Waiting for next broadcast segment</div>
-          <p class="np-text" id="np-text" hidden></p>
-          <p id="mix-caption" class="mix-caption" hidden></p>
-          <div class="progress-wrap">
-            <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
-            <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
-          </div>
-          <p id="listening-status" class="listening-status" role="status" hidden></p>
-          <p id="report-message" class="muted" role="status"></p>
-          <div class="np-links">
-            <button type="button" id="open-report" class="btn-secondary" hidden></button>
-            <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
-            <button type="button" id="spotify-sync-btn" class="btn-secondary" hidden>Sync Spotify</button>
-          </div>
-        </div>
+          <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
 
-        <div id="broadcast-stage" class="broadcast-stage" hidden>
-          <video id="vault-video" class="stage-video" playsinline preload="metadata" hidden></video>
-          <img id="stage-image" class="stage-image" alt="Broadcast visual" hidden>
-          <div id="chyron" class="chyron" hidden>
-            <span id="chyron-badge" class="chyron-badge"></span>
-            <strong id="chyron-headline" class="chyron-headline"></strong>
-            <span id="chyron-ticker" class="chyron-ticker"></span>
-          </div>
-          <div id="speaker-strip" class="speaker-strip" hidden></div>
-        </div>
-
-        <div class="console">
-          <div class="console-controls">
-            <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
-          </div>
-
-          <div class="meter-block" aria-label="Audio level meter">
-            <div class="meter-head">
-              <span id="vu-mode" class="vu-mode">VU</span>
-              <span id="vu-db" class="vu-db">—</span>
+          <div class="now-playing">
+            <div class="np-meta">
+              <span class="kind-badge" id="np-kind">STANDBY</span>
+              <span class="muted" id="np-speaker"></span>
             </div>
-            <canvas id="vu-meter" width="240" height="20"></canvas>
+            <div class="np-title" id="np-title">Waiting for next broadcast segment</div>
+            <p class="np-text" id="np-text" hidden></p>
+            <p id="mix-caption" class="mix-caption" hidden></p>
+            <p id="listening-status" class="listening-status" role="status" hidden></p>
+            <p id="report-message" class="muted" role="status"></p>
+            <div class="np-links">
+              <button type="button" id="open-report" class="btn-secondary" hidden></button>
+              <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
+              <button type="button" id="spotify-sync-btn" class="btn-secondary" hidden>Sync Spotify</button>
+            </div>
           </div>
 
-          <div class="volume-block">
-            <button type="button" id="mute" class="btn-icon" aria-label="Toggle mute">VOL</button>
-            <input type="range" id="volume" min="0" max="100" value="85" aria-label="Volume">
-            <span id="volume-pct" class="vol-pct">85%</span>
+          <div id="listen-controls" class="listen-controls">
+            <div class="listen-bar">
+              <button type="button" id="tune" class="btn-primary">Tune In</button>
+              <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
+                <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
+              </button>
+              <button type="button" id="mini-player-btn" class="btn-secondary">Mini player</button>
+              <button type="button" id="listen-help" class="btn-secondary" aria-expanded="false" aria-controls="listen-guide">How to listen</button>
+            </div>
+            <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
+            <div id="player-panel" class="listen-panel" hidden>
+              <p id="player-hint"></p>
+              <div id="player-options" role="group" aria-labelledby="player-hint"></div>
+            </div>
+            <div id="listen-guide" class="listen-panel" hidden>
+              <button type="button" id="read-guide" class="btn-secondary" hidden>Read aloud</button>
+              <ul id="listen-steps"></ul>
+            </div>
           </div>
+
+          <div class="console">
+            <div class="console-controls">
+              <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
+            </div>
+
+            <div class="meter-block" aria-label="Audio level meter">
+              <div class="meter-head">
+                <span id="vu-mode" class="vu-mode">VU</span>
+                <span id="vu-db" class="vu-db">—</span>
+              </div>
+              <canvas id="vu-meter" width="240" height="20"></canvas>
+            </div>
+
+            <div class="volume-block">
+              <button type="button" id="mute" class="btn-icon" aria-label="Toggle mute">VOL</button>
+              <input type="range" id="volume" min="0" max="100" value="85" aria-label="Volume">
+              <span id="volume-pct" class="vol-pct">85%</span>
+            </div>
+          </div>
+
+          <div id="video-booth-slot">
+            <div id="video-booth">
+              <template shadowrootmode="open">
+                <div id="dock-bar" part="dock" hidden><slot name="dock"></slot></div>
+                <div id="yt-stage" part="stage" hidden><slot></slot></div>
+                <dialog id="report-dialog" part="dialog" aria-label="보도 영상">
+                  <slot name="report"></slot>
+                </dialog>
+              </template>
+              <div slot="dock" class="dock-header">
+                <span id="dock-title" class="dock-title"></span>
+                <div class="dock-actions">
+                  <button type="button" id="dock-mini-btn" class="dock-btn">Pop out</button>
+                  <button type="button" id="dock-close-btn" class="dock-btn">Undock</button>
+                </div>
+              </div>
+              <div id="yt-mount"><div id="yt-player"></div></div>
+              <h3 slot="report" id="report-heading"></h3>
+              <div slot="report" id="report-frame"></div>
+              <button slot="report" type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
+              <button slot="report" type="button" id="report-back" class="btn-secondary">영상 닫기</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="hero-cabinet">
+          <div id="cabinet" class="cabinet" hidden></div>
         </div>
+      </div>
+    </div>
 
+    <div class="tide">
+      <canvas id="nacre-tide" class="nacre-tide" aria-hidden="true"></canvas>
+      <div class="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
+      </div>
+    </div>
+
+    <section id="replay" class="replay" aria-labelledby="replay-title" hidden>
+      <div class="replay-head">
+        <span class="kind-badge" id="replay-badge">PAST BROADCAST</span>
+        <strong id="replay-title"></strong>
+      </div>
+      <div class="replay-controls">
+        <button type="button" id="replay-back" class="btn-secondary">Previous line</button>
+        <button type="button" id="replay-pause" class="btn-primary">Pause</button>
+        <button type="button" id="replay-next" class="btn-secondary">Next line</button>
+        <button type="button" id="replay-close" class="btn-secondary">Back to live</button>
+      </div>
+      <p id="replay-status" role="status"></p>
+      <ol id="replay-lines" class="rows replay-lines"></ol>
+      <audio id="replay-audio" preload="none" hidden></audio>
+    </section>
+
+    <div class="band">
+      <section class="show-head">
+        <div class="freq-tag" id="channel-freq">CH 1</div>
+        <h2 id="show-title">Tuning...</h2>
+        <p id="show-meta" class="muted"></p>
+        <div class="reactions" aria-label="Listener reactions">
+          <button type="button" class="chip" data-react="enjoy"><span id="react-enjoy">Nice</span> <span id="rc-enjoy">0</span></button>
+          <button type="button" class="chip" data-react="music"><span id="react-music">Track</span> <span id="rc-music">0</span></button>
+          <button type="button" class="chip" data-react="talk"><span id="react-talk">Talk</span> <span id="rc-talk">0</span></button>
+        </div>
+      </section>
+      <div class="band-drawer">
+        <p id="cabinet-note" class="cabinet-note" aria-live="polite" hidden></p>
+        <div id="replay-picks" class="replay-picks" hidden></div>
+      </div>
+      <div class="band-tools">
         <details class="listener-mix" id="listener-mix">
           <summary><span id="mix-label">My mixer</span><span id="mix-count"></span></summary>
           <div class="mix-grid">
@@ -194,38 +211,57 @@
             <a href="https://www.weather.go.kr/w/weather/land/city-obs.do" rel="noreferrer" target="_blank">기상청 관측표 ↗</a>
           </small>
         </details>
+      </div>
+    </div>
 
-        <audio id="direct-audio" preload="auto" hidden></audio>
-
-        <div id="spotify-stage" class="embed-stage" hidden>
-          <div id="spotify-player"></div>
+    <div class="stages">
+      <div id="broadcast-stage" class="broadcast-stage" hidden>
+        <video id="vault-video" class="stage-video" playsinline preload="metadata" hidden></video>
+        <img id="stage-image" class="stage-image" alt="Broadcast visual" hidden>
+        <div id="chyron" class="chyron" hidden>
+          <span id="chyron-badge" class="chyron-badge"></span>
+          <strong id="chyron-headline" class="chyron-headline"></strong>
+          <span id="chyron-ticker" class="chyron-ticker"></span>
         </div>
-
-        <div id="embed-stage" class="embed-stage" hidden></div>
-
-        <div id="up-next-wrap" class="up-next" hidden>
-          <h3>Up Next</h3>
-          <ul id="up-next"></ul>
-        </div>
-      </section>
-
-      <section class="card script-card" aria-label="Broadcast script history">
-        <div class="script-head">
-          <h3>Script History</h3>
-          <div class="script-filters" role="group" aria-label="Filter script history">
-            <button type="button" class="chip is-selected" data-script-filter="all" aria-pressed="true">All</button>
-            <button type="button" class="chip" data-script-filter="voice" aria-pressed="false">DJ &amp; Panel</button>
-            <button type="button" class="chip" data-script-filter="spot" aria-pressed="false">CM &amp; Spots</button>
-          </div>
-        </div>
-        <button type="button" id="scripts-latest" class="btn-secondary full" hidden>Back to Latest Scripts</button>
-        <ol id="script-log" class="script-log"></ol>
-        <button type="button" id="scripts-more" class="btn-secondary full" hidden>Load Older Scripts</button>
-      </section>
+        <div id="speaker-strip" class="speaker-strip" hidden></div>
       </div>
 
-      <aside class="sidebar">
-        <section class="card">
+      <audio id="direct-audio" preload="auto" hidden></audio>
+
+      <div id="spotify-stage" class="embed-stage" hidden>
+        <div id="spotify-player"></div>
+      </div>
+
+      <div id="embed-stage" class="embed-stage" hidden></div>
+    </div>
+
+    <div class="pearl">
+      <div class="grid">
+        <section class="card script-card" aria-labelledby="scripts-heading">
+          <div class="script-head">
+            <h3 id="scripts-heading">Script History</h3>
+            <div class="script-filters" role="group" aria-label="Filter script history">
+              <button type="button" class="chip is-selected" data-script-filter="all" aria-pressed="true" id="filter-all">All</button>
+              <button type="button" class="chip" data-script-filter="voice" aria-pressed="false" id="filter-voice">DJ &amp; Panel</button>
+              <button type="button" class="chip" data-script-filter="spot" aria-pressed="false" id="filter-spot">CM &amp; Spots</button>
+            </div>
+          </div>
+          <button type="button" id="scripts-latest" class="btn-secondary full" hidden>Back to Latest Scripts</button>
+          <ol id="script-log" class="rows script-log"></ol>
+          <button type="button" id="scripts-more" class="btn-secondary full" hidden>Load Older Scripts</button>
+        </section>
+
+        <section class="card songs-card" aria-labelledby="played-heading">
+          <div id="up-next-wrap" class="up-next" hidden>
+            <h3 id="up-next-heading">Up Next</h3>
+            <ul id="up-next" class="rows"></ul>
+          </div>
+          <h3 id="played-heading">Recently Played</h3>
+          <ul id="playlist" class="rows"></ul>
+          <button type="button" id="more" class="btn-secondary full" hidden>Load Older Tracks</button>
+        </section>
+
+        <section class="card request-card">
           <h3 id="req-heading">Request a song</h3>
           <form id="request-form" class="req-form">
             <label>
@@ -253,26 +289,39 @@
             </div>
           </form>
         </section>
+      </div>
 
-        <section class="card">
-          <h3>Recently Played</h3>
-          <ul id="playlist" class="playlist"></ul>
-          <button type="button" id="more" class="btn-secondary full" hidden>Load Older Tracks</button>
-        </section>
+      <details class="card replay-card" id="replay-card">
+        <summary id="replay-heading">Past broadcasts</summary>
+        <p id="replay-about" class="muted">Talk from the last seven days. Songs show their titles only.</p>
+        <div id="replay-list"></div>
+      </details>
 
-        <section class="card">
-          <h3 id="schedule-heading">Channel Schedule</h3>
-          <div id="shows" class="shows"></div>
-        </section>
-      </aside>
-    </main>
-  </div>
+      <details class="card schedule-card">
+        <summary id="schedule-heading">Channel Schedule</summary>
+        <div id="shows" class="shows"></div>
+      </details>
+    </div>
+  </main>
 
   <script src="/listening.js" defer></script>
   <script src="/mixer.js" defer></script>
   <script src="/weather.js" defer></script>
+  <script src="/provider_apis.js" defer></script>
+  <script src="/voice_files.js" defer></script>
+  <script src="/station_audio.js" defer></script>
+  <script src="/level_meter.js" defer></script>
+  <script src="/embeds.js" defer></script>
+  <script src="/spotify.js" defer></script>
+  <script src="/apple_music.js" defer></script>
+  <script src="/apple_player.js" defer></script>
+  <script src="/youtube_frame.js" defer></script>
+  <script src="/youtube_player.js" defer></script>
+  <script src="/mini.js" defer></script>
   <script src="/player.js" defer></script>
   <script src="/report.js" defer></script>
+  <script src="/nacre.js" defer></script>
+  <script src="/replay.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

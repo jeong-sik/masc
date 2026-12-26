@@ -136,22 +136,19 @@ let handle_keeper_get_subroutes state req request reqd =
     Server_dashboard_http_keeper_paused_work.handle_get state req reqd
   | Some Route.(Keeper (Runtime_trace, name)) -> (
     let trace_id = Server_utils.query_param req "trace_id" in
-    let turn_id = match Server_utils.query_param req "turn_id" with
-      | None -> Ok None
-      | Some raw ->
-        (match int_of_string_opt (String.trim raw) with
-         | Some id -> Ok (Some id)
-         | None -> Error "turn_id must be an integer") in
-    let cursor = Server_utils.query_param req "cursor" in
-    let limit =
-      Server_utils.int_query_param req "limit" ~default:200
-      |> max 1 |> min Limits.trajectory_max_limit
+    let turn_id =
+      Server_utils.int_param ~name:"turn_id" (Server_utils.query_param req "turn_id")
     in
-    match turn_id with
-    | Error detail ->
+    let cursor = Server_utils.query_param req "cursor" in
+    let refuse error_kind detail =
       Http.Response.json_value ~status:`Bad_request ~request:req
-        (`Assoc ["error_kind", `String "invalid_turn_id"; "error", `String detail]) reqd
-    | Ok turn_id ->
+        (`Assoc ["error_kind", `String error_kind; "error", `String detail]) reqd
+    in
+    match turn_id, Server_utils.int_query_param req "limit" ~default:200 with
+    | Error detail, _ -> refuse "invalid_turn_id" detail
+    | _, Error detail -> refuse "invalid_limit" detail
+    | Ok turn_id, Ok limit ->
+      let limit = limit |> max 1 |> min Limits.trajectory_max_limit in
       let config = Mcp_server.workspace_config state in
       Http.Response.json_value_of_work ~request:req
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
@@ -180,12 +177,13 @@ let handle_keeper_get_subroutes state req request reqd =
            [ ("error", `String (Printf.sprintf "invalid keeper name: %s" name)) ])
         reqd
     else
+      let caller = Server_auth_context.keeper_caller () in
       let expected_instances = Httpun.Headers.get_multi req.headers Sse_wire.instance_header in
       let result = Server_observer_scope.read_if_current ~state ~expected_instances
         ~read:(fun config ->
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             Server_keeper_waiting_inventory.dashboard_json_for_keeper
-              config ~keeper_name:name)) in
+              ~caller config ~keeper_name:name)) in
       (match result with
        | Ok (instance, json) ->
          Http.Response.json_value ~compress:true ~request:req

@@ -250,16 +250,14 @@ let keeper_migration_refusal_to_string = function
 
 let keeper_definition_paths ~base_path =
   let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let not_read detail = Error (Keeper_definitions_not_read { folder; detail }) in
-  match Unix.stat folder with
-  | exception Unix.Unix_error (Unix.ENOENT, (_ : string), (_ : string)) -> Ok []
-  | exception Unix.Unix_error (error, (_ : string), (_ : string)) ->
-    not_read (Unix.error_message error)
-  | (_ : Unix.stats) ->
-    (match Keeper_types_profile_toml.keeper_toml_files folder with
-     | exception Sys_error detail -> not_read detail
-     | Some files -> Ok files
-     | None -> not_read "expected a directory")
+  match Keeper_types_profile_toml.keeper_toml_files folder with
+  | Ok files -> Ok files
+  | Error Directory_missing -> Ok []
+  | Error ((Not_a_directory | Directory_unread _) as error) ->
+    let detail =
+      Keeper_types_profile_toml.keeper_directory_error_to_string ~dir:folder error
+    in
+    Error (Keeper_definitions_not_read { folder; detail })
 ;;
 
 (* The journal of a change of a Keeper configuration that did not finish.
@@ -547,9 +545,6 @@ let run
          zone)
   in
   let initial_table = build_table ~transport_sw:sw in
-  (* Read before [make_http_config], which writes the address the listener
-     binds into this variable when the operator left it unset: after it, a
-     base URL of the operator and that address read the same. *)
   let operator_base_url = Env_config_core.masc_http_base_url_opt () in
   let config = Server_bootstrap_http.make_http_config ~address ~port in
   let* https =
@@ -588,7 +583,7 @@ let run
            ~bind_host:config.host
            ~bind_port:config.port
            ~https_port
-           ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ()))
+           ~explicit_base_url:operator_base_url)
     in
     let* () =
       match

@@ -25,14 +25,14 @@ jobs:
     outputs:
       behavior_profile: ${{ steps.behavior.outputs.profile }}
     steps:
-      - name: Require a release branch or tag
-        run: |
-          case "$GITHUB_REF" in
-            refs/heads/release/v*|refs/tags/v*) ;;
-            *) echo "Full verification belongs to release/vX.Y.Z or a version tag" >&2; exit 1 ;;
-          esac
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the candidate ref and version before starting the builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$(python3 scripts/ci/release_ref.py "$GITHUB_REF")"
+          bash scripts/check-version-truth.sh --tag "$tag"
+
       - name: Read reviewed release behavior selection
         id: behavior
         run: |

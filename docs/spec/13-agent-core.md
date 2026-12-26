@@ -60,11 +60,12 @@ conflicting predecessor settles (`#43498`).
 ## Event boundary
 
 `Keeper_event_bridge` subscribes to `Agent_core.Event_bus`, converts its closed
-payload variants to MASC SSE events, and appends replayable JSONL under
-`.masc/agent-core-events/`. Agent Core mints one producer-owned `event_id` per
-occurrence; the bridge preserves the same canonical envelope in JSONL and SSE
-so replay/live overlap is deduplicated by identity rather than content or
-timestamps. MASC-owned domain events use the process-wide bus in
+payload variants to MASC SSE events, and appends them as JSONL under
+`.masc/agent-core-events/` for a person to read; no code reads the rows back.
+Agent Core mints one producer-owned `event_id` per occurrence; the bridge
+preserves the same canonical envelope in JSONL and SSE, so the two copies of
+one occurrence can be matched by identity rather than content or timestamps.
+MASC-owned domain events use the process-wide bus in
 `Event_bus_slots`; they are not inferred from assistant text.
 
 ## State ownership

@@ -50,7 +50,7 @@ import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives'
+import { ConfirmButton, RefreshButton } from '../../components/primitives'
 import { SettingsLink } from '../settings/settings-link'
 import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
@@ -439,9 +439,14 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
             <div key=${h.key} style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${h.key} (${h.bytes} bytes): ${h.reason}</span>
               ${canEdit && html`
-                <button type="button" className="btn-ghost btn-compact" data-testid="prompts-held-back-clear" disabled=${writes.get(h.key)?.kind === 'sending'} onClick=${() => void send({ action: 'clear', key: h.key })}>
-                  지우기
-                </button>
+                <${ConfirmButton}
+                  label=${`${h.key} 지우기`}
+                  question="지운 글은 되찾을 수 없습니다."
+                  className="btn-ghost btn-compact"
+                  testId="prompts-held-back-clear"
+                  isWaiting=${writes.get(h.key)?.kind === 'sending'}
+                  onConfirm=${() => void send({ action: 'clear', key: h.key })}
+                >지우기<//>
               `}
             </div>
           `)}

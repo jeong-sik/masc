@@ -38,8 +38,6 @@ module Response = struct
     try match Eio.Fiber.get scoped_headers_key with Some headers -> headers | None -> []
     with Effect.Unhandled _ -> []
 
-  let html_cache_control = "no-store, max-age=0, must-revalidate"
-
   let text_plain_content_type = "text/plain; charset=utf-8"
   let html_content_type = "text/html; charset=utf-8"
   let json_content_type = "application/json; charset=utf-8"
@@ -302,41 +300,6 @@ module Response = struct
           (Yojson.Safe.to_string value)))
     in
     Http_reqd.respond_with_string reqd response body
-
-  (** HTML response with ETag and conditional 304 support.
-      For static HTML that only changes on rebuild (e.g. dashboard).
-      Uses zstd compression when client accepts it.
-      @param etag ETag value (typically version hash)
-      @param request Request to check If-None-Match and Accept-Encoding *)
-  let html_cached ?(status = `OK) ~etag ~request body reqd =
-    let etag_value = "\"" ^ etag ^ "\"" in
-    (* Check If-None-Match for 304 *)
-    let if_none_match = Httpun.Headers.get request.Httpun.Request.headers "if-none-match" in
-    match if_none_match with
-    | Some inm when String.equal inm etag_value ->
-        let headers =
-          Httpun.Headers.of_rev_list [
-            ("cache-control", html_cache_control);
-            ("etag", etag_value);
-          ]
-        in
-        let response = Httpun.Response.create ~headers `Not_modified in
-        Http_reqd.respond_with_string reqd response ""
-    | _ ->
-        (* Serve full response, with compression if possible *)
-        let final_body, compression_headers =
-          Http_response_payload.compress_body_on_cpu
-            ~accept_encoding:(Httpun.Headers.get request.Httpun.Request.headers "accept-encoding")
-            body
-        in
-        let extra_headers = [
-          ("etag", etag_value);
-          ("cache-control", html_cache_control);
-        ] in
-        Http_reqd.respond_with_string reqd
-          (response ~after_headers:extra_headers ~tail_headers:compression_headers
-             ~content_type:html_content_type status final_body)
-          final_body
 
   let strong_tag_value etag = "\"" ^ etag ^ "\""
 

@@ -4,7 +4,8 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
-import { callAt, haltOf, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import { countUndone } from './job-gap'
+import { callAt, haltOf, inShownOrder, isAwaited, isInUse, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
 import { allCanAnswer, troublesOf } from './troubles'
@@ -25,8 +26,8 @@ function showMisfit() {
   step?.focus({ preventScroll: true })
 }
 
-function showUndone() {
-  const row = document.querySelector<HTMLElement>('.mdl-job[data-undone]')
+function showFirst(selector: string) {
+  const row = document.querySelector<HTMLElement>(selector)
   row?.scrollIntoView({ block: 'center' })
   row?.querySelector('button')?.focus({ preventScroll: true })
 }
@@ -37,16 +38,22 @@ interface WaitingAccount {
   readonly wait: Wait
 }
 
-/** What it waits for. A program that goes by a key can have none, or have one, or a token, that was refused. */
-type Wait = Exclude<Renewal, 'elsewhere'> | 'keyless' | 'refused'
+/** What it waits for: a key where it has none, or `another` where the one it has was refused. A program that goes by a key is given that outside MASC. */
+type Wait = Exclude<Renewal, 'elsewhere'> | 'another' | 'keyless' | 'refused'
 
-const WAITS: readonly Wait[] = ['login', 'key', 'keyless', 'refused']
+const WAITS: readonly Wait[] = ['login', 'key', 'another', 'keyless', 'refused']
 
 function waitOf(kind: ModelService['kind'], account: ModelAccount): Wait | null {
   if (askedOf(kind, account) === null) return null
-  const renewal = renewalOf(kind, account.billing)
-  if (renewal !== 'elsewhere') return renewal
-  return account.standing?.cause === 'KEY_MISSING' ? 'keyless' : 'refused'
+  const hasNone = account.standing?.cause === 'KEY_MISSING'
+  switch (renewalOf(kind, account.billing)) {
+    case 'login':
+      return 'login'
+    case 'key':
+      return hasNone ? 'key' : 'another'
+    case 'elsewhere':
+      return hasNone ? 'keyless' : 'refused'
+  }
 }
 
 /** The accounts that do not answer before a person has done something for them. */
@@ -66,7 +73,9 @@ function waitingWords(settings: ModelSettings, wait: Wait, those: readonly Waiti
     case 'login':
       return say(`${ko}에 로그인이 필요합니다.`, `You need to sign in to ${en}.`)
     case 'key':
-      return say(`${ko}에 맞는 키를 넣으세요.`, `Give ${en} a key that works.`)
+      return say(`${ko}에 API 키를 넣으세요.`, `Add an API key for ${en}.`)
+    case 'another':
+      return say(`${ko}의 키를 교체하세요.`, `Replace the key of ${en}.`)
     case 'keyless':
       return say(`${ko}에는 맞는 키가 없습니다.`, `There is no key that works for ${en}.`)
     case 'refused':
@@ -80,10 +89,12 @@ export function Headline() {
   const count = stored.keepers.filter(walksAnOrder).length
   const troubles = troublesOf(stored)
   const undone = troubles.find(({ about }) => about === 'jobs')
-  const passedOn = stored.orders.filter(({ name, steps, answersNow }) => {
+  const unassigned = troubles.find(({ about }) => about === 'unassigned')
+  const passedOn = inShownOrder(stored).filter(({ name, steps, answersNow }) => {
     const call = callAt(steps, answersNow)
     return answersNow && answersNow.step > 0 && call && outlookOf(call) === 'answers' && isAwaited(stored, name)
-  }).length
+  })
+  const [firstPassedOn, ...alsoPassedOn] = passedOn
   const waiting = waitingAccounts(stored)
   const misfits = countMisfits(stored)
   const absent = stored.services.flatMap(({ name: service, label, accounts }) => {
@@ -91,34 +102,40 @@ export function Headline() {
     return first ? [{ service, label, account: first.name }] : []
   })
   const [firstAbsent] = absent
+  // With the number a person knows that the links are all there is, and need not look for more further down.
+  const asks = (unassigned ? 1 : 0) + (undone ? countUndone(stored) : 0) + absent.length + waiting.length + misfits
   return html`
     <p className="mdl-headline">
       ${troubles.filter(({ about }) => about === 'halt').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
       ${halt?.kind === 'refused' && html`
         <span className="mdl-refusal">${halt.why}</span>
-        <button type="button" className="mdl-link" onClick=${() => readAgain(mayChange)}>${say('설정 파일을 고쳤으면 다시 읽기', 'Read the settings file again once you have corrected it')}</button>
+        <button type="button" className="mdl-link" onClick=${() => readAgain(mayChange)}>${say('설정 파일을 수정했으면 다시 불러오기', 'Reload the settings file after editing')}</button>
       `}
       ${allCanAnswer(stored) && html`<span>${count === 1
-        ? say('Keeper가 답할 수 있습니다.', 'Your Keeper can answer.')
-        : say(`Keeper ${count}명 모두 답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
+        ? say('Keeper가 응답할 수 있습니다.', 'Your Keeper can answer.')
+        : say(`Keeper ${count}명 모두 응답할 수 있습니다.`, `All ${count} Keepers can answer.`)}</span>`}
       ${troubles.filter(({ about }) => about === 'keepers').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
-      ${passedOn > 0 && html`<span>${say(
-        `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
-        `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
+      ${firstPassedOn && html`<span>${say(
+        `「${firstPassedOn.name}」 ${alsoPassedOn.length === 0 ? '순서는' : `순서 외 ${alsoPassedOn.length}개는`} 앞 모델이 응답하지 못해 다음 모델이 응답합니다.`,
+        `In “${firstPassedOn.name}”${alsoPassedOn.length === 0 ? '' : ` and ${counted(alsoPassedOn.length, 'other order')}`} the first model cannot answer, so a later one does.`,
       )}</span>`}
-      ${undone && html`<button type="button" className="mdl-link" onClick=${showUndone}>${undone.says}</button>`}
-      ${firstAbsent && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(firstAbsent.service, firstAbsent.account)}>${absent.length === 1
-        ? resolveCopy(notHereWords(firstAbsent.label))
-        : say(`모델 프로그램 ${absent.length}개가 이 컴퓨터에 없습니다`, `${absent.length} model programs are not on this computer`)}.</button>`}
-      ${WAITS.map((wait) => {
-        const those = waiting.filter((entry) => entry.wait === wait)
-        const [first] = those
-        return first && html`<button key=${wait} type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(first.service, first.account)}>${waitingWords(stored, wait, those)}</button>`
-      })}
-      ${misfits > 0 && html`<button type="button" className="mdl-link" onClick=${showMisfit}>${say(
-        `모델 ${misfits}개는 설정이 맞지 않습니다.${mayChange ? ' 바꾸세요.' : ''}`,
-        `The settings of ${counted(misfits, 'model')} do not fit.${mayChange ? ` Change ${misfits === 1 ? 'it' : 'them'}.` : ''}`,
-      )}</button>`}
+      ${asks > 0 && html`<span className="mdl-asks">
+        <b>${say(`조치할 곳 ${asks}`, `What needs you: ${asks}`)}</b>
+        ${unassigned && html`<button type="button" className="mdl-link" onClick=${() => showFirst('.mdl-card[data-unassigned]')}>${unassigned.says}</button>`}
+        ${undone && html`<button type="button" className="mdl-link" onClick=${() => showFirst('.mdl-job[data-undone]')}>${undone.says}</button>`}
+        ${firstAbsent && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(firstAbsent.service, firstAbsent.account)}>${absent.length === 1
+          ? resolveCopy(notHereWords(firstAbsent.label))
+          : say(`모델 프로그램 ${absent.length}개가 이 컴퓨터에 없습니다`, `${absent.length} model programs are not on this computer`)}.</button>`}
+        ${WAITS.map((wait) => {
+          const those = waiting.filter((entry) => entry.wait === wait)
+          const [first] = those
+          return first && html`<button key=${wait} type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(first.service, first.account)}>${waitingWords(stored, wait, those)}</button>`
+        })}
+        ${misfits > 0 && html`<button type="button" className="mdl-link" onClick=${showMisfit}>${say(
+          `모델 ${misfits}개는 설정이 맞지 않습니다.${mayChange ? ' 바꾸세요.' : ''}`,
+          `The settings of ${counted(misfits, 'model')} do not fit.${mayChange ? ` Change ${misfits === 1 ? 'it' : 'them'}.` : ''}`,
+        )}</button>`}
+      </span>`}
     </p>
   `
 }

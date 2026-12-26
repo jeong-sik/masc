@@ -33,6 +33,14 @@ val unanswered :
 
 val hold_airtime : Radio_store_database.t -> channel:string -> ?since:float -> unit -> (bool, string) result
 
+type priority = { pending : string list; recording : bool; holds : bool }
+
+val priority :
+  Radio_store_database.t -> channel:string -> since:int -> recording:string option -> (priority, string) result
+(** One read for the channel clock. [since] is the inclusive lower bound
+    in {!Radio_store_instant.parts}. A reply in the queue can still keep an
+    older request. [recording] names the request being recorded right now. *)
+
 val songs : Radio_store_database.t -> channel:string -> (string list, string) result
 (** The songs that listeners still wait for, which nobody else should play. *)
 
@@ -48,10 +56,16 @@ val inbox :
 
 (** {1 Changes} *)
 
+type added =
+  | Added of kept
+  | Full  (** The channel has two hundred open ones. *)
+
+val full_message : string
+(** The reply to the person who asked, when {!add} returns [Full]. *)
+
 val add :
   Radio_store_database.writing -> channel:string -> listener:string -> query:string -> note:string ->
-  ?song:string -> at:float -> unit -> (kept, string) result
-(** Refused while the channel has two hundred open ones. *)
+  ?song:string -> at:float -> unit -> (added, string) result
 
 val check :
   Radio_store_database.t -> string -> channel:string -> ?song:string -> unit -> (kept, string) result
@@ -67,3 +81,19 @@ val settle :
 
 val aired : Radio_store_database.writing -> Radio_store_piece.kept -> at:float -> (unit, string) result
 (** Ends the requests that this piece answers. It starts to play. *)
+
+(** {1 The radio_request_reply tool} *)
+
+type reply
+
+val reply : Yojson.Safe.t -> (reply, Radio_store_command.trouble) result
+(** [request_id] and a terminal [status]. Only a play that was already
+    recorded by the station can be acknowledged as [played]. *)
+
+val answer :
+  Radio_store_database.t -> Radio_station.Config.t -> by:string option -> now:(unit -> float) ->
+  mark_effect:(unit -> unit) -> reply -> (Yojson.Safe.t, Radio_store_command.trouble) result
+(** Supply the station from its settings file and the authenticated presenter
+    ([None] for the operator). Read live timetables, shifts, other commitments
+    and the request under one write lock. [mark_effect] is called immediately
+    before a change, never on refusal or a repeat of an earlier answer. *)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { normalizeDashboardGate, resolveGateApproval } from '../../api/dashboard-gate'
+import { decodeGateTimeline, resolveGateApproval } from '../../api/dashboard-gate'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -68,7 +68,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         decode: text => {
           const raw = readGatePayload(text)
           if (!isRecord(raw)) throw new Error('승인 응답을 확인할 수 없습니다.')
-          return gatePage(normalizeDashboardGate(raw), readers, raw)
+          return gatePage(decodeGateTimeline(raw), readers, raw.identity_operations)
         },
       })
       if (!res.ok) throw new Error(res.error.message)

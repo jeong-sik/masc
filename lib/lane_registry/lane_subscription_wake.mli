@@ -1,7 +1,8 @@
 (** Enqueues coalesced one-shot [masc.keeper_wake] schedules for Add-on Lane
-    subscriptions opted into [wake = true] when unread observations exist, and
-    cancels pending wakes when [wake] is turned off, a subscription is removed,
-    or its Keeper loses read authority.
+    subscriptions opted into [wake = true] whose rows changed since their Keeper
+    last acknowledged them ({!Lane_addon_subscription.unread_wake_candidates}),
+    and cancels pending wakes when [wake] is turned off, a subscription is
+    removed, or its Keeper loses read authority.
 
     At most one non-terminal ([Scheduled], [Due], or [Running]) wake exists per
     subscription key at a time: rapid observation bursts (e.g. sequences

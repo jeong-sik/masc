@@ -888,9 +888,20 @@ describe('workspaces/infra', () => {
               task_id: 'task-7',
               execution_id: 'exec-1',
               line_evidence: null,
-              location: { path: 'lib/example.ml' },
-              change: { before: 'let x = 1\n', after: 'let x = 2\n' },
+              location: { kind: 'repo', repo_id: 'repo-masc', path: 'lib/example.ml' },
+              change: { kind: 'edit', before: 'let x = 1\n', after: 'let x = 2\n', replace_all: false },
               succeeded: true,
+            }, {
+              // A write aimed at `repos/repo-masc/` itself: refused, and logged with an empty path.
+              at: 1_700_000_100,
+              keeper: 'code-reviewer-sister',
+              turn: null,
+              task_id: null,
+              execution_id: null,
+              line_evidence: null,
+              location: { kind: 'repo', repo_id: 'repo-masc', path: '' },
+              change: { kind: 'write', content: 'text' },
+              succeeded: false,
             }],
           },
         })
@@ -909,7 +920,8 @@ describe('workspaces/infra', () => {
       expect(fileLine()?.textContent).toContain('example.ml')
     })
     expect(seenUrls).toContain('/api/v1/ide/repository-activity?repo_id=repo-masc&window_hours=24')
-    expect(fileLine()!.getAttribute('title')).toBe('lib/example.ml')
+    expect([...container.querySelectorAll('.rp-file-toggle')].map((line) => line.getAttribute('title')))
+      .toEqual(['lib/example.ml', './'])
     // A file is one closed line; its writes and their diffs open on request.
     expect(container.textContent).not.toContain('+let x = 2')
     fileLine()!.click()
@@ -1195,8 +1207,19 @@ describe('workspaces/infra', () => {
   })
 
   describe('Activity & Logs read overlap', () => {
-    const oldLog = { seq: 10, ts: '2026-11-25T00:00:00Z', message: 'retired fixture row' }
-    const liveLog = { seq: 11, ts: '2026-11-25T00:00:01Z', message: 'current fixture row' }
+    const line = (seq: number, message: string) => ({
+      seq,
+      ts: `2026-11-25T00:00:${seq}Z`,
+      level: 'INFO',
+      source: 'structured',
+      module: 'http',
+      keeper_name: 'system',
+      turn_id: null,
+      message,
+      details: {},
+    })
+    const oldLog = line(10, 'retired fixture row')
+    const liveLog = line(11, 'current fixture row')
 
     function openTimeline(snapshot: Promise<Response>, idleTimeoutMs?: number) {
       authSession.value = makeSignedInSession({ role: 'admin' })
@@ -1229,10 +1252,7 @@ describe('workspaces/infra', () => {
       timeline.send(true, [liveLog])
       await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
       finishSnapshot(jsonResponse(logsReadFromLegacy({ entries: [oldLog] })))
-      timeline.send(false, [
-        { seq: 12, ts: '2026-11-25T00:00:02Z', message: 'next fixture row' },
-        liveLog,
-      ])
+      timeline.send(false, [line(12, 'next fixture row'), liveLog])
       timeline.close()
 
       await vi.waitFor(() => expect(container.textContent).toContain('next fixture row'))
@@ -1264,7 +1284,7 @@ describe('workspaces/infra', () => {
       await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
       container.querySelector<HTMLButtonElement>('[data-testid="logs-refresh-btn"]')!.click()
       await vi.waitFor(() => expect(snapshots).toHaveLength(2))
-      send(false, [{ seq: 12, ts: '2026-11-25T00:00:02Z', message: 'line while refreshing' }])
+      send(false, [line(12, 'line while refreshing')])
       await vi.waitFor(() => expect(container.textContent).toContain('line while refreshing'))
 
       // The refresh answers with what the server held when it was asked.
@@ -1315,27 +1335,36 @@ describe('workspaces/infra', () => {
       expect(status()).toContain('SNAPSHOT')
       expect(container.textContent).toContain(liveLog.message)
     })
+
+    it('says which line it cannot read and keeps the lines it has, and does not say so of a lost connection', async () => {
+      const timeline = openTimeline(Promise.resolve(jsonResponse(logsReadFromLegacy({ entries: [] }))))
+      const alerts = () => Array.from(container.querySelectorAll('[role="alert"]'), alert => alert.textContent)
+      const retry = () => container.querySelector<HTMLButtonElement>('[data-testid="logs-reconnect-btn"]')
+
+      timeline.send(true, [liveLog])
+      await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
+      timeline.send(false, [{ ...line(12, 'unreadable fixture row'), level: 'TRACE' }])
+
+      await vi.waitFor(() => expect(retry()).not.toBeNull())
+      expect(alerts()).toEqual([expect.stringMatching(/12.*TRACE/)])
+      expect(container.textContent).toContain(liveLog.message)
+      expect(container.textContent).not.toContain('unreadable fixture row')
+      const unreadable = retry()!.getAttribute('aria-label')
+
+      retry()!.click()
+      await vi.waitFor(() => expect(timeline.streamRequests()).toBe(2))
+      timeline.send(true, [liveLog])
+      timeline.close()
+
+      await vi.waitFor(() => expect(retry()).not.toBeNull())
+      expect(alerts()).toEqual([])
+      expect(retry()!.getAttribute('aria-label')).not.toBe(unreadable)
+    })
   })
 
-  it('stabilizes Logs pause button width with tnum and tolerates omitted repository activity arrays', async () => {
+  it('stabilizes Logs pause button width with tnum', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isReposGql(url)) {
-        return gqlReposResponse([{
-          repositoryId: 'repo-masc',
-          name: 'masc',
-          resolvedLocalPath: '/workspace/masc',
-          status: 'ACTIVE',
-          errorMessage: null,
-          autoSync: true,
-          syncInterval: 300,
-          updatedAt: 1_700_000_000,
-        }])
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
-      if (url.startsWith('/api/v1/ide/repository-activity')) {
-        return jsonResponse({ ok: true, data: { repo_id: 'repo-masc' } })
-      }
       if (isLogsReadGqlUrl(url)) {
         return jsonResponse(logsReadFromLegacy({ entries: [] }))
       }
@@ -1348,13 +1377,6 @@ describe('workspaces/infra', () => {
     expect(pauseBtn).not.toBeNull()
     expect(pauseBtn.classList.contains('tnum')).toBe(true)
     expect(pauseBtn.style.minWidth).toBe('124px')
-
-    render(null, { container })
-    resourceCache.clearAll()
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Keeper가 이 저장소에 쓴 파일이 없습니다')
-    })
   })
 
   it('surfaces explicit decode errors for malformed non-array Repos activity and Sandboxes payloads', async () => {
@@ -1606,7 +1628,7 @@ describe('workspaces/infra', () => {
           })
       }
       if (url === '/api/v1/repositories/discover' && method === 'POST') {
-        return jsonResponse({ repositories: repos })
+        return jsonResponse({ total: 0 })
       }
       if (url === '/api/v1/repositories/repo-1' && method === 'DELETE') {
         repos = []

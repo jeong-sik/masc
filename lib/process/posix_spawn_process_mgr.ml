@@ -1,5 +1,18 @@
 open Eio.Std
 
+(* [posix_spawn executable argv env (cwd, own_group) descriptors] is the pid
+   of a child whose descriptor [n] is the one paired with it. [own_group]
+   makes the child the leader of a process group of its own. Raises
+   [Unix.Unix_error]. *)
+external posix_spawn
+  :  string
+  -> string array
+  -> string array
+  -> (string option * bool)
+  -> (int * Unix.file_descr) list
+  -> int
+  = "masc_posix_spawn"
+
 external exited_without_reaping : int -> bool = "masc_process_exited_without_reaping"
 
 type group_phase = Running | Terminating of Monotonic_deadline.t | Killed | Reaping
@@ -129,15 +142,21 @@ let rec reap_group t owner set_exit_status =
         let delay = match owner.phase with
           | Terminating deadline -> Monotonic_deadline.remaining_seconds deadline
           | Running | Killed | Reaping -> 0. in
-        if delay > 0. && not (group_has_let_go t) then
+        let let_go = delay > 0. && group_has_let_go t in
+        if delay > 0. && not let_go then
           Some (`Sleep (Float.min delay group_exit_poll_seconds))
         else (
           (match owner.phase with
-           | Terminating _ -> kill_group t Sys.sigkill; owner.phase <- Killed
+           | Terminating _ ->
+             (* A group that has let go has nobody to kill. Asking would only
+                make Darwin answer EPERM and this read the members again. *)
+             if not let_go then kill_group t Sys.sigkill;
+             owner.phase <- Killed
            | Running | Killed | Reaping -> ());
           if not (exited_without_reaping t.pid) then None
           else (
-            (* [Killed] records an already successful whole-group SIGKILL.
+            (* [Killed] records an already successful whole-group SIGKILL, or
+               a group that had no member left to kill.
                Repeating it after exit can fail on Darwin's zombie-only group.
                Normal completion still kills descendants before PID release. *)
             match owner.phase with
@@ -349,7 +368,7 @@ module Impl = struct
         let descriptors = List.combine child_fds unix_fds in
         Eio.Private.Trace.with_span "spawn" (fun () ->
           Systhread_host.run ~label:"posix-spawn" (fun () ->
-            let pid = Posix_spawn_detached.posix_spawn executable argv env (cwd, own_group) descriptors in
+            let pid = posix_spawn executable argv env (cwd, own_group) descriptors in
             pid, Posix_spawn_detached.process_start pid))
       in
       let t = { pid; started; exit_status; reaper_failure; lock = Stdlib.Mutex.create (); group } in

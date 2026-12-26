@@ -62,3 +62,19 @@ val fresh : int option -> request -> bool
 val older : request -> request -> bool
 
 val before : int option -> request -> request -> bool
+
+type claim =
+| Check_play
+| Say of settlement
+
+type resolution =
+| Unchanged
+| Not_played
+| Already_handled
+| Save of settlement
+
+val claimed : claim -> state
+
+val same_state : state -> state -> bool
+
+val respond : claim -> request -> resolution

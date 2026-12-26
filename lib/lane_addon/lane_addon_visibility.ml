@@ -49,36 +49,15 @@ let judge_operator_only_visibility ~access ~caller ~scope =
   | Keeper_access.Operator_keeper_turn when can_read access Operator_only -> Ok ()
   | Keeper_access.Operator_keeper_turn
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
-  | Keeper_access.Unresolved_turn
-  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
+  | Keeper_access.Unresolved_turn ->
     Error (refused (Keeper_access.refusal_without_judgment ()))
-  | Keeper_access.Caller authenticated ->
-    let operates =
-      Keeper_access.is_admin_session authenticated
-      ||
-      (match authenticated.Auth_gate.role, authenticated.Auth_gate.pat_binding with
-       | ( Masc_domain.Admin
-         , Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope = pat_scope; expires_at = _ } ) ->
-         Authz_types.Effect_scope.names
-           Authz_types.Effect.Manage_operator_keeper
-           pat_scope.Authz_types.Authorization_scope.allowed_effects
-       | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat
-       | ( (Masc_domain.Worker | Masc_domain.Player)
-         , (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)) ) ->
-         false)
-    in
-    if not operates
-    then Error (denied Keeper_access.Denied_access)
-    else (
-      match scope with
-      | Keeper_access_scope.Private_read -> Ok ()
-      | Keeper_access_scope.Private_mutate
-      | Keeper_access_scope.Sandbox_or_stop
-      | Keeper_access_scope.Operator_admin ->
-        if Keeper_access.pat_allows_keeper_mutation authenticated
-        then Ok ()
-        else
-          Error (denied Keeper_access.Denied_pat_lacks_own_keeper))
+  | Keeper_access.Caller (_ : Auth_gate.authenticated)
+  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
+    if not (Keeper_access.operates_in_process ~caller)
+    then Error (refused (Keeper_access.refusal_without_judgment ()))
+    else if Keeper_access.caller_lacks_own_keeper_pat ~caller ~scope
+    then Error (denied Keeper_access.Denied_pat_lacks_own_keeper)
+    else Ok ()
 let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access ->
@@ -90,6 +69,31 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
      | Shared -> Ok ()
      | Operator_only -> judge_operator_only_visibility ~access ~caller:keeper_caller ~scope
      | Keeper_only keeper -> judge_keeper_visibility ~caller:keeper_caller ~scope ~keeper)
+type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_access.caller }
+let reader_of_request (caller : Auth_gate.authenticated) =
+  let access =
+    if Keeper_access.is_admin_session caller then Lane_addon_sources.Operator_configuration
+    else match caller.role with
+      | Masc_domain.Admin | Masc_domain.Worker ->
+        Lane_addon_sources.Keeper (Auth_gate.actor_of_principal caller.principal)
+      | Masc_domain.Player -> Lane_addon_sources.Unauthenticated in
+  { access; keeper_caller = Keeper_access.Caller caller }
+let reads { access; keeper_caller } visibility =
+  match access with
+  | Lane_addon_sources.Operator_configuration -> true
+  | Keeper _ | Unauthenticated ->
+    (match keeper_caller with
+     (* No Keeper bears a person's name, so comparing names would leave out
+        the installations of the Keepers they own. *)
+     | Keeper_access.Caller { Auth_gate.principal = Authz_types.Principal.Human _; _ }
+     | Keeper_access.Slack_linked_person _ ->
+       Result.is_ok
+         (require_visibility_for_caller ~access ~keeper_caller
+            ~scope:Keeper_access_scope.Private_read visibility)
+     | Keeper_access.Caller { Auth_gate.principal = Authz_types.Principal.Service _; _ }
+     | Keeper_access.Person_keeper_turn _
+     | Keeper_access.Operator_keeper_turn
+     | Keeper_access.Unresolved_turn -> can_read access visibility)
 let visibility_covers consumer producer = match consumer, producer with
   | Operator_only, _ | _, Shared -> true
   | Keeper_only a, Keeper_only b -> String.equal a b

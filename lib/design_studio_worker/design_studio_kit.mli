@@ -9,7 +9,6 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Names = Design_studio_names
-module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -24,10 +23,8 @@ type t = private {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
-  places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;
-  chance : int -> int;  (** A number from 0 and below this one, by lot. *)
   until : unit Eio.Promise.t Lazy.t;
       (** When this call has waited for long enough, counted from when it first
           waits: for the start of the engine, its answers and its drawings
@@ -36,16 +33,12 @@ type t = private {
 
 val create :
   sw:Eio.Switch.t -> state:string -> folder:string option -> browser:string option ->
-  start:(unit -> (Line_program.t, string) result) -> now:(unit -> float) -> chance:(int -> int) ->
-  sleep:(float -> unit) -> unit -> t
+  start:(unit -> (Line_program.t, string) result) -> now:(unit -> float) -> sleep:(float -> unit) -> unit -> t
 (** One for each call, all of them of the same studio. *)
 
 val records : t -> (Store.db -> ('a, string) result) -> ('a, Reply.refusal) result
 val down : ('a, string) result -> ('a, Reply.refusal) result
 (** Of the records, or of the disk. *)
-
-val known : t -> keeper:string -> string -> (Designs.t * bool, Reply.refusal) result
-(** A design, and whether this Keeper comes into it. *)
 
 val entered : t -> keeper:string -> string -> (Designs.t, Reply.refusal) result
 val not_let_in : Designs.t -> Reply.refusal

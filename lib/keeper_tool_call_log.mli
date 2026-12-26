@@ -501,16 +501,15 @@ type index_error = Index_unavailable of string
     rather than an empty list, so a caller can tell a ledger with no rows from
     a ledger it could not read. *)
 
-val current_frontier :
-  keeper_name:string -> (Keeper_tool_call_index.frontier, index_error) result
-(** Capture committed append positions. This does not flush queued rows. *)
-
 val read_addressed :
-  base_path:string -> codebase:string -> ?keeper_name:string ->
-  limit:int -> offset:int -> unit -> (Yojson.Safe.t list, index_error) result
-(** Read canonical addressed tool facts for the explicit workspace. Facts with
-    producer observations committed synchronously; no IDE sink is consulted.
-    Source/index corruption is an error, not an empty activity page. *)
+  base_path:string -> codebase:string -> keeper_names:string list ->
+  limit:int -> offset:int -> (Yojson.Safe.t list, index_error) result
+(** Read the named Keepers' canonical addressed tool facts for the explicit
+    workspace, paged as {!Keeper_tool_call_index.addressed_rows} says. A row
+    holds the call's input and output, so a caller that answers a person names
+    only the Keepers that person may read. Facts with producer observations
+    committed synchronously; no IDE sink is consulted. Source/index corruption
+    is an error, not an empty activity page. *)
 
 val read_recent :
   ?keeper_name:string ->

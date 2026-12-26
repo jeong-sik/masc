@@ -504,7 +504,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(view.queryByTestId('slack-guest-withdraw-confirm')).toBeNull()
     expect(button(view.container, 'revoke')).toBeNull()
-    expect(sent.filter(s => s.method === 'GET')).toHaveLength(1)
+    expect(sent.filter(s => s.url === LIST && s.method === 'GET')).toHaveLength(1)
   })
 
   it('reads the resulting grant when redemption won the race', async () => {

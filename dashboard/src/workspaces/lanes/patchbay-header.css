@@ -6,6 +6,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   background: var(--pb-surface);
+  background-image: var(--look-panel, none);
   border: 1px solid var(--pb-hairline);
   border-radius: 6px;
 }

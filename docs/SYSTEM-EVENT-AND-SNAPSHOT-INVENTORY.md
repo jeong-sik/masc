@@ -20,7 +20,7 @@ This document is the operator-facing SSOT for:
 - SSE is freshness transport, not the authoritative read model.
 - `keeper_composite_changed` is signal-only. Consumers re-fetch `/api/v1/keepers/:name/composite`.
 - `GET /api/v1/operator/digest` and `GET /api/v1/dashboard/transport-health` are computed when asked. Nothing pushes them.
-- Agent Core events are replayable because `Keeper_event_bridge` persists them under `.masc/agent-core-events/`.
+- `Keeper_event_bridge` appends the Agent Core events it observes to `.masc/agent-core-events/` for a person to read. No code reads the rows back. An observer that reconnects gets the events it missed from a buffer in the server's memory (`lib/sse.ml`), which keeps the newest 1000 events, Agent Core and others together, for about five minutes. Past either limit, or after a server restart, the observer reads the snapshot again ([Resumability](spec/09-server-transport.md#54-resumability)).
 - Keeper context occupancy and last-turn provider usage are separate observations.
   There is currently no owner-boundary context measurement, so
   operator/execution snapshots expose typed `not_observed`. They neither
@@ -113,14 +113,14 @@ goes through `Keeper_registry.dispatch_event` into
 
 ### Base timing
 
-- Keepalive loop base interval: `300s`
-- Keepalive sleep: exact resolved `heartbeat.interval_sec`
+- Keepalive loop base interval: `1800s`
+- Keepalive sleep: the resolved `heartbeat.interval_sec`, then twice and four times that while nothing comes
 - Snapshot write interval: `heartbeat.snapshot_sec`
 - Current default `heartbeat.snapshot_sec`: `300s`
 
 ### Actual behavior
 
-- After each cycle the keepalive loop sleeps for the exact resolved interval;
+- After each cycle the keepalive loop sleeps for that long;
   a directed Keeper wake or explicit stop can interrupt that sleep.
 - Snapshot write is gated by `now_ts - last_snapshot_ts >= snapshot_interval_sec`.
 - Busy/idle/activity/observer state never skips a cycle. Snapshot distance can
@@ -134,7 +134,7 @@ goes through `Keeper_registry.dispatch_event` into
 If you are watching dashboard freshness:
 
 - `keeper_heartbeat` is a snapshot cadence signal, not a raw “loop tick” signal.
-- absence of `keeper_heartbeat` for under `300s` is not automatically suspicious
+- an idle Keeper writes no snapshot while it sleeps, so with the shipped values its `keeper_heartbeat` can be absent for up to 2 hours
 - absence beyond the expected snapshot interval should be interpreted together with cycle duration and explicit lifecycle events
 
 ## Termination Semantics
@@ -279,4 +279,4 @@ Meaning:
 - Composite producer: `lib/keeper/keeper_registry.ml`
 - Heartbeat snapshot writer: `lib/keeper/keeper_keepalive.ml`
 - MASC domain event publisher: `lib/keeper/keeper_event_publisher.ml`
-- Agent Core bridge + durable replay: `lib/keeper/keeper_event_bridge.ml`
+- Agent Core bridge and its event store: `lib/keeper/keeper_event_bridge.ml`

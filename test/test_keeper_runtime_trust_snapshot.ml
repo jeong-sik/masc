@@ -280,6 +280,27 @@ let test_composite_refuses_malformed () =
     ; ("operator_disposition_reason", `String "config_invalid") :: config_action ]
 ;;
 
+(* Whoever follows the advice sends its action and payload as they stand, so the
+   operator action has to take them and show the preview that came with them. *)
+let advised_action item =
+  let open Yojson.Safe.Util in
+  let request =
+    `Assoc
+      [ "action_type", member "action_type" item
+      ; "target_type", member "target_type" item
+      ; "target_id", member "target_id" item
+      ; "payload", member "suggested_payload" item
+      ]
+  in
+  match Operator_control_action.action_request_of_args ~actor:"fleet_fsm" request with
+  | Error error -> Alcotest.failf "the operator action refuses the advice: %s" error
+  | Ok staged ->
+    Alcotest.(check string) "the preview is the one the action shows"
+      (Yojson.Safe.to_string (Operator_control_action.preview_of_action staged))
+      (Yojson.Safe.to_string (member "preview" item));
+    member "action_type" item |> to_string
+;;
+
 (* Use the same observer and action builder as the composite endpoint.
    Keep the sample clock deterministic, including the idle-age field. *)
 let with_advice ?(prepare = fun _ _ _ -> ()) name test =
@@ -314,9 +335,9 @@ let with_advice ?(prepare = fun _ _ _ -> ()) name test =
     let snapshot = Observer.snapshot_to_json snapshot in
     let actions =
       Server_dashboard_http_composite_recommendations.composite_recommended_actions_json
-        ~keeper_name:name ~snapshot ~execution:(Claims.execution_json execution) ~attention
+        ~keeper_name:name ~attention
       |> Yojson.Safe.Util.to_list
-      |> List.map (fun item -> Yojson.Safe.Util.(member "action_type" item |> to_string))
+      |> List.map advised_action
     in
     snapshot, Claims.composite_runtime_attention_json attention ~snapshot, actions
   in

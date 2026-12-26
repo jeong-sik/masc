@@ -183,6 +183,9 @@ val of_toml : string -> (t, string) result
     the error, with the table and the key it is in. A key the station does
     not know is refused. *)
 
+val credit : t -> string -> string
+(** The public name of a participant, or their handle without a credit. *)
+
 val load : string -> (t, string) result
 (** {!of_toml} of a file. Refused: a file or a folder on its path that
     belongs to another user or that others can write, a symbolic link, and

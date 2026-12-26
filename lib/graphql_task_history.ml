@@ -1,179 +1,69 @@
+open Result.Syntax
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
-module History = Task.History_page
+module Relay = Graphql_relay_connection
 
-type problem =
-  | Source_changed
-  | Invalid_event of { file : string; offset : int }
-  | Invalid_layout of { entry : string }
-  | Source_unavailable
+type change =
+  { older : int
+  ; row : Yojson.Safe.t
+  }
 
 type connection =
-  { edges : History.event Graphql_relay_connection.edge list
-  ; page_info : Graphql_relay_connection.page_info
-  ; problem : problem option
+  { page : change Relay.connection
+  ; unreadable_rows : int
   }
 
-type refusal =
-  | Negative_first
-  | Not_a_history_cursor
-  | Not_a_history_task
-
-let refusal_message = function
-  | Negative_first -> "Task.history first must be a non-negative integer"
-  | Not_a_history_cursor -> "Task.history after is not a cursor of a Task history"
-  | Not_a_history_task -> "Task.history cannot read a task id that is blank or padded"
+(* A change's cursor is how many changes of the Task are older, so a change
+   recorded between two pages moves no cursor. *)
+let cursor_codec : int Relay.key_codec =
+  { prefix = "TaskHistory"
+  ; encode_key = string_of_int
+  ; decode_key =
+      (fun raw ->
+        match int_of_string_opt raw with
+        | Some older when older >= 0 && String.equal (string_of_int older) raw -> Ok older
+        | Some _ | None -> Error "not a place in a Task's history")
+  ; equal_key = Int.equal
+  ; compare_key = (fun a b -> Int.compare b a)
+  }
 ;;
 
-(* A store failure stops this page and the client shows it next to the edges
-   it already holds. The other two errors mean the request named no history
-   this field can read. *)
-let problem_of_error : History.error -> (problem, refusal) result = function
-  | History.Source_changed -> Ok Source_changed
-  | History.Invalid_event { file; offset } -> Ok (Invalid_event { file; offset })
-  | History.Invalid_layout { entry } -> Ok (Invalid_layout { entry })
-  | History.Source_unavailable -> Ok Source_unavailable
-  | History.Invalid_cursor -> Error Not_a_history_cursor
-  | History.Invalid_request -> Error Not_a_history_task
-;;
-
-(* The read goes forward only, so there is never a previous page to report. *)
-let connection_of_events ~has_next_page (events : History.event list) : connection =
-  let edges =
-    List.map
-      (fun (event : History.event) ->
-        { Graphql_relay_connection.node = event
-        ; cursor = History.cursor_to_string event.after
-        })
-      events
+let read ~config ~task_id ~first ~after =
+  let* asked = Relay.prepare_keyset ~codec:cursor_codec ~first ?after () in
+  let+ { Task.History.changes; unreadable_rows } =
+    Task.History.read config ~task_id
+    |> Result.map_error (fun error ->
+      Log.Server.error "Task.history: %s" (Dated_jsonl.read_error_to_string error);
+      "the Task ledger could not be read")
   in
-  { edges
-  ; page_info =
-      Graphql_relay_connection.page_info ~has_next_page ~has_previous_page:false
-        edges
-  ; problem = None
+  let count = List.length changes in
+  { page =
+      List.mapi (fun newer row -> { older = count - 1 - newer; row }) changes
+      |> Relay.apply_keyset asked ~key_of:(fun change -> change.older)
+  ; unreadable_rows
   }
-;;
-
-let stopped problem =
-  { (connection_of_events ~has_next_page:false []) with problem = Some problem }
-;;
-
-let read ~(config : Workspace.config) ~task_id ~first ~after =
-  if first < 0
-  then Error Negative_first
-  else (
-    let cursor =
-      match after with
-      | None -> Ok None
-      | Some text -> Result.map Option.some (History.cursor_of_string text)
-    in
-    let events max_events =
-      Result.bind cursor (fun cursor ->
-        History.read ~config ~task_id ~max_events ?cursor ())
-    in
-    let failed error = Result.map stopped (problem_of_error error) in
-    (* The event past [first] only shows that another page exists; its edge
-       comes with that page. A GraphQL Int is 32-bit, so [first + 1] does not
-       overflow. *)
-    match events (first + 1) with
-    | Ok found ->
-      let has_next_page = List.compare_length_with found first > 0 in
-      Ok (connection_of_events ~has_next_page (List.take first found))
-    | Error error when first = 0 ->
-      (* A page of no events only looks ahead; there is no smaller read. *)
-      failed error
-    | Error _ ->
-      (* What cannot be read may lie past this page, which then does not need
-         it: a full page says there is more, and the next page reads on from
-         its last event. A page this read cannot fill holds only the
-         problem. *)
-      (match events first with
-       | Ok found ->
-         let full = List.compare_length_with found first = 0 in
-         Ok (connection_of_events ~has_next_page:full found)
-       | Error error -> failed error))
-;;
-
-let source_name = function
-  | History.Activity -> "ACTIVITY"
-  | History.Audit -> "AUDIT"
 ;;
 
 let connection_typ ~page_info_typ =
-  let source_typ =
-    Schema.enum "TaskHistorySource"
-      ~values:
-        (List.map
-           (fun source -> Schema.enum_value (source_name source) ~value:source)
-           History.sources)
-  in
-  let event_typ =
+  let change_typ =
     Schema.obj "TaskHistoryEvent"
       ~fields:
-        [ Schema.field "source" ~typ:(Schema.non_null source_typ) ~args:Arg.[]
-            ~resolve:(fun _ (e : History.event) -> e.source)
-        ; Schema.field "file" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : History.event) -> e.file)
-        ; Schema.field "offset" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (e : History.event) -> e.offset)
-        ; Schema.field "eventJson" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : History.event) -> Yojson.Safe.to_string e.row)
+        [ Schema.field "eventJson" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ change -> Yojson.Safe.to_string change.row)
         ]
-  in
-  let edge_typ = Graphql_relay_fields.edge ~prefix:"TaskHistory" event_typ in
-  (* A union member needs one field. [detail] is a fixed code for people
-     and logs; a client tells the members apart by __typename. *)
-  let detail_only name detail =
-    Schema.obj name
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ () -> detail)
-        ]
-  in
-  let invalid_event_typ =
-    Schema.obj "TaskHistoryInvalidEvent"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : string * int) -> "task_history_invalid_event")
-        ; Schema.field "file" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ ((file, _) : string * int) -> file)
-        ; Schema.field "offset" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ ((_, offset) : string * int) -> offset)
-        ]
-  in
-  let invalid_layout_typ =
-    Schema.obj "TaskHistoryInvalidLayout"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : string) -> "task_history_invalid_layout")
-        ; Schema.field "entry" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (entry : string) -> entry)
-        ]
-  in
-  let problem_typ = Schema.union "TaskHistoryProblem" in
-  let as_source_changed =
-    Schema.add_type problem_typ
-      (detail_only "TaskHistorySourceChanged" "task_history_source_changed")
-  in
-  let as_invalid_event = Schema.add_type problem_typ invalid_event_typ in
-  let as_invalid_layout = Schema.add_type problem_typ invalid_layout_typ in
-  let as_unavailable =
-    Schema.add_type problem_typ
-      (detail_only "TaskHistoryUnavailable" "task_history_unavailable")
-  in
-  let wrap_problem = function
-    | Source_changed -> as_source_changed ()
-    | Invalid_event { file; offset } -> as_invalid_event (file, offset)
-    | Invalid_layout { entry } -> as_invalid_layout entry
-    | Source_unavailable -> as_unavailable ()
   in
   Schema.obj "TaskHistoryConnection"
     ~fields:
-      (Graphql_relay_fields.page_fields ~edge_typ ~page_info_typ
-         ~edges:(fun (c : connection) -> c.edges)
-         ~page_info:(fun c -> c.page_info)
-       @ [ Schema.field "problem" ~typ:problem_typ ~args:Arg.[]
-             ~resolve:(fun _ (c : connection) -> Option.map wrap_problem c.problem)
+      (Graphql_relay_fields.page_fields
+         ~edge_typ:(Graphql_relay_fields.edge ~prefix:"TaskHistory" change_typ)
+         ~page_info_typ
+         ~edges:(fun connection -> connection.page.edges)
+         ~page_info:(fun connection -> connection.page.page_info)
+       @ [ Schema.field "unreadableRows"
+             ~doc:
+               "Rows of the Task ledger that are not JSON. Such a row may be a \
+                change of this Task."
+             ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+             ~resolve:(fun _ connection -> connection.unreadable_rows)
          ])
 ;;

@@ -273,9 +273,8 @@ type out_port =
   (* A post in a channel that calls the Keeper's registered owner (RFC
      a-cable-brings-the-posts-that-call-the-owner D1). *)
   | Out_owner_mention
-  (* The answer a Keeper's turn gives a originating conversation. The review walk
-     its cable names lives here, so no other cable has a place to name one
-     (RFC connector-requests-and-human-approval §3.6, §3.10). *)
+  (* A turn's answer to the originating conversation. Only this source
+     carries the review walk its cable names. *)
   | Out_connector_answer of { review : slug option }
   (* A tool call of the Keeper at the Gate, before it runs. Its cable names the
      judge that reads it (RFC
@@ -463,15 +462,13 @@ let produced_ref_kinds = function
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted ->
       [ Board_post_ref ]
   | Out_addon_output _ -> [ Addon_output_ref ]
-  (* A walk's answer points at the answer it stored; a block or a failure
-     carries a closed code and no pointer (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.5, §3.7). *)
+  (* An answered walk points to its stored answer. A block or a failure
+     carries a closed code and no pointer. *)
   | Out_walk_answered -> [ Walk_result_ref ]
   | Out_walk_blocked | Out_walk_failed -> []
   (* A connector message and a turn's answer to a channel are no stored revision
      a pointer could name, and neither is a tool call that has not run. The host
-     follows their cables itself, once for each, and no cable delivers them (RFC
-     connector-requests-and-human-approval §3.1). *)
+     follows their cables itself, once for each, and no cable delivers them. *)
   | Out_connector_message | Out_owner_mention | Out_connector_answer _
   | Out_tool_input _ -> []
   (* Every end points at its run in the record of check runs. A deliberation
@@ -530,16 +527,14 @@ type port_authority =
 
 let port_authority = function
   (* A walk runs a Keeper's persona and runtime on the event, as an add-on
-     action or a deliberation acts on it (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.10). A cable into a call's run
+     action or a deliberation acts on it. A cable into a call's run
      lets a judge answer where the operator's Gate would (RFC
      a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
   | In_addon_act _ | In_fusion_deliberate | In_walk_run | In_tool_run ->
       Operator_patch
   (* A connector turn lets a person outside masc open the Keeper's turn, and a
      connector reply speaks for the Keeper to that person. Whose Keeper it is
-     decides both (RFC connector-requests-and-human-approval
-     §3.2). *)
+     decides both. *)
   | In_connector_turn | In_connector_reply -> Vouching_patch
   | In_keeper_inbox
   | In_group_dispatch_one
@@ -928,6 +923,29 @@ let validate_plain_ident_err ~context raw =
     ]
   else
     []
+
+(* A package has no module address yet. The port names in its preview and
+   those in an installed jack have the same grammar. *)
+let addon_output output_id =
+  match validate_plain_ident_err ~context:"addon output_id" output_id with
+  | _ :: _ as errors -> Error (`Invalid errors)
+  | [] when String.equal output_id "all" ->
+      Error (`Reserved "addon output_id 'all' is reserved; use Out_all")
+  | [] when String.starts_with ~prefix:"action_completed:" output_id ->
+      Error (`Reserved
+        (Printf.sprintf
+           "addon output_id '%s' is reserved; use Out_addon_action_completed"
+           output_id))
+  | [] -> Ok (Out_addon_output output_id)
+
+let addon_output_port name = Result.to_option (addon_output name)
+
+let addon_action_errors = validate_plain_ident_err ~context:"addon action_id"
+
+let addon_action_ports name =
+  match addon_action_errors name with
+  | [] -> Some (In_addon_act name, Out_addon_action_completed name)
+  | _ :: _ -> None
 
 let id_errors ~context id =
   if String_util.is_blank id then [ Empty_identifier { context } ]
@@ -1392,25 +1410,11 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         match j.port with
         | Out_all -> []
         | Out_addon_output output_id -> (
-            match
-              validate_plain_ident_err ~context:"addon output_id" output_id
-            with
-            | _ :: _ as errs -> errs
-            | [] ->
-                if String.equal output_id "all" then
-                  incompat j.owner
-                    "addon output_id 'all' is reserved; use Out_all"
-                else if
-                  String.starts_with ~prefix:"action_completed:" output_id
-                then
-                  incompat j.owner
-                    (Printf.sprintf
-                       "addon output_id '%s' is reserved; use Out_addon_action_completed"
-                       output_id)
-                else
-                  [])
-        | Out_addon_action_completed action_id ->
-            validate_plain_ident_err ~context:"addon action_id" action_id
+            match addon_output output_id with
+            | Error (`Invalid errors) -> errors
+            | Error (`Reserved detail) -> incompat j.owner detail
+            | Ok _ -> [])
+        | Out_addon_action_completed action_id -> addon_action_errors action_id
         | Out_turn_closed
         | Out_approval_requested
         | Out_approval_approved
@@ -1794,8 +1798,7 @@ let validate_in_jack ?utilities ?(walks = []) (j : in_jack) =
     | Mod_addon _ -> (
         match j.port with
         | In_addon_refresh -> []
-        | In_addon_act act_id ->
-            validate_plain_ident_err ~context:"addon action_id" act_id
+        | In_addon_act act_id -> addon_action_errors act_id
         | In_keeper_inbox
         | In_group_dispatch_one
         | In_group_route_owner
@@ -1987,11 +1990,15 @@ let is_connector_target = function
   | In_tool_run ->
       false
 
+let requires_channel_filter port = equal_out_port port Out_owner_mention
+
+let followed_by_host port = Option.is_some (path_source_of_port port) || requires_channel_filter port
+
 (* A colleague's post wakes the Keeper, and an observed post wakes an
    operator's Keeper only (RFC a-cable-brings-the-posts-that-call-the-owner
    D3). A tool call is read by a judge, and judges are an operator's. *)
 let requires_operator_authority_out_port port =
-  equal_out_port port Out_owner_mention || is_tool_source port
+  requires_channel_filter port || is_tool_source port
 
 let with_connector_review (source : out_jack) (review : slug) =
   match path_source_of_port source.port with
@@ -2024,7 +2031,7 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
     Error (Incompatible_module_port
       { module_addr = module_addr_to_string from_jack.owner;
         detail = "connect a schedule output directly to its Keeper's inbox" })
-  else if equal_out_port from_jack.port Out_owner_mention then
+  else if requires_channel_filter from_jack.port then
     (* The answer leaves through the app that received the post. *)
     if is_keeper_inbox to_jack && equal_module_addr from_jack.owner to_jack.target
     then Ok ()
@@ -2035,8 +2042,7 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
   else if
     (* No event of the engine runs down the cable of a connector path or of a
        tool call, so no payload reaches its end. The host follows the cable
-       itself, and the wiring laws judge where it may go (RFC
-       connector-requests-and-human-approval §3.1, §3.2). *)
+       itself, and the wiring laws judge where it may go. *)
     Option.is_some (path_source_of_port from_jack.port)
   then Ok ()
   else

@@ -1,6 +1,7 @@
 (** Lane Add-on wire codecs: instances, declarations, actions, evidence, and asks. *)
 
 val lane_addons_path : string
+val lane_addon_history_path : string
 
 val lane_addon_declaration_read_path : source_path:string -> string
 
@@ -42,16 +43,20 @@ type addon_phase =
   | Addon_failed
   | Addon_phase_other of string
 
+type application = Starting | Cleaning | Applied | Inactive | Failed | Unknown
+
 type addon_declaration = {
   id : string;
+  title : string;
   source_path : string;
   enabled : bool;
   source_revision : string;
   desired_revision : string;
   applied_revision : string option;
   instance_id : string option;
-  application_kind : string;
+  application_kind : application;
   application_messages : string list;
+  advertises_page : bool;
   ui_category : string option;
 }
 
@@ -116,7 +121,8 @@ val decode_lane_addon_asks :
   Yojson.Safe.t -> (lane_addon_ask_row list, string) result
 
 val encode_lane_addon_attach :
-  manifest_path:string -> run_id:string -> binding:Yojson.Safe.t -> Yojson.Safe.t
+  manifest_path:string -> expected_execution_revision:string option ->
+  run_id:string -> binding:Yojson.Safe.t -> Yojson.Safe.t
 
 val encode_lane_addon_detach : instance_id:string -> Yojson.Safe.t
 
@@ -134,6 +140,18 @@ val encode_lane_addon_ask_answer :
   answers:(string * Wire_approvals.ask_response) list ->
   unit ->
   Yojson.Safe.t
+
+type untold_keeper = {
+  keeper_name : string;
+  detail : string;
+}
+(** The Keeper that a recorded answer was also meant for and did not reach, and
+    why. *)
+
+val decode_lane_addon_ask_answer :
+  Yojson.Safe.t -> (untold_keeper option, string) result
+(** What the server says once it has recorded the answer. [None] when nobody
+    missed it, also from a server that does not say. *)
 
 type addon_declaration_document = {
   file_name : string;

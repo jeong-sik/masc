@@ -15,6 +15,8 @@ type codex_app_server =
   { cli_path : string
   ; account_home : Runtime_official_account.codex Runtime_account_access.sealed
   ; model : string option
+  ; speed : Runtime_speed.t option
+      (** The speed the step asks for. *)
   ; timeout_s : float
       (** The admission bound of a turn on this runtime: the adapter's
           [admission_timeout_s]. A turn has no window after admission. *)
@@ -41,6 +43,9 @@ type acp_client =
   ; mode : string option
   ; contributor_mode : Runtime_acp_driver.contributor_mode
   ; oauth_source : string option
+      (** The login file that an Antigravity account names. The other clients
+          run on their own login, and an account of theirs that declares
+          credentials gives no execution. *)
   }
 
 type t =

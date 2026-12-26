@@ -15,8 +15,6 @@ import {
   parseNonNegativeInt,
   parseRecordPaths,
   RECORD_KINDS,
-  recordSpecFromEntry,
-  sourceSpecFromEntry,
   suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
@@ -73,8 +71,7 @@ const EMPTY_DRAFT: SourceDraft = {
 }
 
 function reads(row: InputRow): string {
-  const { input } = row
-  const spec = sourceSpecFromEntry(row.entry)
+  const { input, spec } = row
   switch (input.kind) {
     case 'lane_output':
       return `← ${input.installationId}${input.outputId === null ? ' · 출력 전체' : ` / ${input.outputId}`}`
@@ -199,11 +196,11 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
 
   const startEditRow = (row: InputRow) => {
     if (row.input.kind === 'lane_output') return
-    const spec = sourceSpecFromEntry(row.entry)
+    const { spec } = row
     setSourceKind(row.input.kind)
     setTypedSourceId(row.input.sourceId)
     setSourceEditorOpen(true)
-    if (spec === null || spec.kind === 'lane_output') {
+    if (spec === null) {
       setDraft(EMPTY_DRAFT)
       setEditHint('이 항목의 필드를 읽지 못했습니다. 「열기」로 원문을 고쳐 주세요.')
       return
@@ -282,9 +279,10 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
             <button type="button" className="btn-ghost" data-testid="addon-input-join" disabled=${locked !== null || !ready} title=${blocked}
               onClick=${() => {
                 if (candidate === null) return
+                const source: SourceSpec = { kind: 'lane_output', to: candidate }
                 change(held === null
-                  ? { kind: 'add_source', sourceId, to: candidate }
-                  : { kind: 'replace_source', sourceId, to: candidate, shown: held.entry })
+                  ? { kind: 'add_source', sourceId, source }
+                  : { kind: 'replace_source', sourceId, source, shown: held.entry })
               }}>${held === null ? '잇기' : '선 옮기기'}</button>
           </span>
           ${narrowingNotice !== null && html`
@@ -386,7 +384,7 @@ const EMPTY_RECORD_DRAFT: RecordDraft = {
 const UNREADABLE_RECORD_HINT = '이 항목의 필드를 읽지 못했습니다. 「열기」로 원문을 고쳐 주세요.'
 
 function readsRecord(row: RecordRow): string {
-  const spec = recordSpecFromEntry(row.entry)
+  const { spec } = row
   if (spec === null) return row.record.kind
   switch (spec.kind) {
     case 'board':
@@ -442,7 +440,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   const sourceId = shownId.trim()
   const held = inFile.find((row) => row.record.sourceId === sourceId) ?? null
   const heldByAnotherKind = held !== null && held.record.kind !== recordKind
-  const heldUnreadable = held !== null && recordSpecFromEntry(held.entry) === null
+  const heldUnreadable = held !== null && held.spec === null
   const built = buildRecordSpec(recordKind, draft)
   const ready = sourceId !== '' && !heldByAnotherKind && !heldUnreadable && 'spec' in built
   const blocked = locked
@@ -461,7 +459,7 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   }
 
   const startEditRow = (row: RecordRow) => {
-    const spec = recordSpecFromEntry(row.entry)
+    const { spec } = row
     setRecordKind(row.record.kind)
     setTypedId(row.record.sourceId)
     setEditorOpen(true)

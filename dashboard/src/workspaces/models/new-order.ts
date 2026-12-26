@@ -124,11 +124,11 @@ export function NewOrder({ keeper, onClose, onMade, onSaved }: {
     if (!everybody) {
       return isShared
         ? say('저장한 뒤 Keeper를 끌어서 넣습니다.', 'Drag Keepers onto it once it is saved.')
-        : say('저장한 뒤 Keeper를 끌어서 넣습니다. 지금 답하는 모델은 그대로입니다.', 'Drag Keepers onto it once it is saved. What answers now stays the same.')
+        : say('저장한 뒤 Keeper를 끌어서 넣습니다. 지금 응답하는 모델은 그대로입니다.', 'Drag Keepers onto it once it is saved. What answers now stays the same.')
     }
     return at === 0
-      ? say(`Keeper ${count}명이 이 모델을 먼저 부릅니다.`, `Called first for ${counted(count, 'Keeper')}.`)
-      : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
+      ? say(`Keeper ${count}명이 이 모델을 먼저 호출합니다.`, `Called first for ${counted(count, 'Keeper')}.`)
+      : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 호출합니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
   }
   return html`
     <article ref=${card} className="mdl-card" data-testid="models-new-order">
@@ -145,7 +145,7 @@ export function NewOrder({ keeper, onClose, onMade, onSaved }: {
             <${NameField} typed=${typed} isTaken=${isTaken} onType=${setTyped} />
             <${WindowField} text=${size} isWrong=${isSizeWrong} onType=${setSize} />
             ${isTaken && html`<span className="ap-field-error" role="alert">${say('이미 있는 이름입니다.', 'There is already an order with this name.')}</span>`}
-            ${isSizeWrong && html`<span className="ap-field-error" role="alert">${say('200k, 1M, 262144 처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')}</span>`}
+            ${isSizeWrong && html`<span className="ap-field-error" role="alert">${say('200k, 1M, 262144처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')}</span>`}
           </div>
         `}
         foot=${keeper !== null

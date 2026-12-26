@@ -163,12 +163,6 @@ export function preloadWorkspaceSubroute(id: WorkspaceId, subroute: string): voi
   subroutePreloaders.get(id)?.(subroute)
 }
 
-export class WorkspaceLoadError extends Error {
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause })
-  }
-}
-
 // One loader per workspace for its whole life. A view whose code has arrived
 // renders at once. A `React.lazy` view suspends on its first render even then,
 // and React holds a revealed boundary until 300ms after its fallback appeared,
@@ -178,13 +172,7 @@ export class WorkspaceLoadError extends Error {
 function workspaceView(id: WorkspaceId): PreloadableLazy<WorkspaceViewProps> {
   let view = workspaceViews.get(id)
   if (!view) {
-    view = createPreloadableLazy(async () => {
-      try {
-        return (await WORKSPACE_LOADERS[id].load()).default
-      } catch (error) {
-        throw new WorkspaceLoadError(error)
-      }
-    })
+    view = createPreloadableLazy(async () => (await WORKSPACE_LOADERS[id].load()).default)
     workspaceViews.set(id, view)
   }
   return view

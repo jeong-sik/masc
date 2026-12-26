@@ -20,7 +20,7 @@ let start ~sw ?(browser = "Chromium/1") folder reply =
   let inside = Filename.concat folder in
   let kept = Bytes.create (inside "kept") and drawn = Bytes.create (inside "drawn") in
   let clock = clock () and played = create (reply drawn) in
-  played.browser <- Some browser;
+  played.browser <- Version browser;
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:"/fonts" ~browser:None in
   let engine = Engine.create ~sw ~sleep:(sleep clock) ~start:(Design_studio_played.start played) ~hello in
   let drawings = Drawings.create ~sw (Store.create ~state:folder) ~kept ~drawn engine ~now:(fun () -> clock.time) in

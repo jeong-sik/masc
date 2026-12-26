@@ -72,7 +72,7 @@ let read_optional config file =
             with Yojson.Json_error detail ->
               Error ("goal_measurement: invalid JSON: " ^ detail)))
 
-let measurements_cache : t list File_version_cache.Strict.t =
+let kept_measurements : t list File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:16 ()
 
 let decode_measurements_json json =
@@ -93,74 +93,52 @@ let decode_measurements_json json =
       loop [] items
   | _ -> Error "goal_measurement: measurements must be a list"
 
+type unloaded =
+  | Primary_missing
+  | Unread of string
+
 let load config =
   let primary = path config in
-  let use_stat_cache =
-    match config.Workspace_utils.backend, Workspace_utils.key_of_path config primary with
-    | Workspace_utils.FileSystem _, Some _ -> true
-    | Workspace_utils.Memory _, (Some _ | None)
-    | Workspace_utils.FileSystem _, None -> false
+  let decode () =
+    match read_optional config primary with
+    | Error detail -> Error (Unread detail)
+    | Ok None -> Error Primary_missing
+    | Ok (Some json) ->
+        decode_measurements_json json
+        |> Result.map_error (fun detail ->
+          Unread (Printf.sprintf "goal_measurement: %s did not decode: %s" primary detail))
   in
   match
-    if use_stat_cache then
-      File_version_cache.Strict.find_regular measurements_cache primary
-    else None
+    match config.Workspace_utils.backend with
+    | Workspace_utils.FileSystem _ ->
+        File_version_cache.Strict.load_regular kept_measurements primary ~decode
+    | Workspace_utils.Memory _ -> decode ()
   with
-  | Some rows -> Ok rows
-  | None ->
-      let stamp =
-        if use_stat_cache then
-          File_version_cache.Strict.stamp_regular measurements_cache primary
-        else None
-      in
-      let* primary_json =
-        match read_optional config primary with
-        | Error _ as err ->
-            File_version_cache.Strict.forget measurements_cache primary;
-            err
-        | Ok _ as ok -> ok
-      in
-      match primary_json with
-      | None ->
-          File_version_cache.Strict.forget measurements_cache primary;
-          let* mirror_json = read_optional config (mirror_path config) in
-          (match mirror_json with
-           | None -> Ok []
-           | Some _ -> Error "goal_measurement: primary missing after initialization")
-      | Some json ->
-          (match decode_measurements_json json with
-           | Error detail ->
-               File_version_cache.Strict.forget measurements_cache primary;
-               Error (Printf.sprintf "goal_measurement: %s did not decode: %s" primary detail)
-           | Ok rows ->
-               Option.iter
-                 (fun stamp ->
-                   File_version_cache.Strict.remember_regular measurements_cache primary stamp rows)
-                 stamp;
-               Ok rows)
+  | Ok rows -> Ok rows
+  | Error (Unread detail) -> Error detail
+  | Error Primary_missing ->
+      let* mirror_json = read_optional config (mirror_path config) in
+      (match mirror_json with
+       | None -> Ok []
+       | Some _ -> Error "goal_measurement: primary missing after initialization")
 
 let write config items =
-  let primary = path config in
-  File_version_cache.Strict.forget measurements_cache primary;
   let json =
     `Assoc
       [ "version", `Int 1
       ; "measurements", `List (List.map to_yojson items)
       ]
   in
-  Fun.protect
-    ~finally:(fun () -> File_version_cache.Strict.forget measurements_cache primary)
-    (fun () ->
-      let* committed = Workspace_utils.write_json_commit_result config primary json in
-      (match committed.mirror_error with
-       | None -> ()
-       | Some detail ->
-           Log.Misc.warn "goal_measurement: local mirror write failed after commit: %s" detail);
-      (match Workspace_utils.write_json_result config (mirror_path config) json with
-       | Ok () -> ()
-       | Error detail ->
-           Log.Misc.warn "goal_measurement: recovery mirror write failed: %s" detail);
-      Ok ())
+  let* committed = Workspace_utils.write_json_commit_result config (path config) json in
+  (match committed.mirror_error with
+   | None -> ()
+   | Some detail ->
+       Log.Misc.warn "goal_measurement: local mirror write failed after commit: %s" detail);
+  (match Workspace_utils.write_json_result config (mirror_path config) json with
+   | Ok () -> ()
+   | Error detail ->
+       Log.Misc.warn "goal_measurement: recovery mirror write failed: %s" detail);
+  Ok ()
 
 let remove_goal config ~goal_id =
   Workspace_utils.with_file_lock config (path config) (fun () ->

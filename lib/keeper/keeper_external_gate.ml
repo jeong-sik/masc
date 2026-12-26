@@ -44,6 +44,7 @@ let gate_decision
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       ()
@@ -52,6 +53,7 @@ let gate_decision
     Keeper_gate.decide
       ~intent
       ?cycle_grant:gate_grant
+      ~destination
       ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
       { keeper_name = meta.name
       ; operation
@@ -116,6 +118,7 @@ let with_external_gate_tool_result_option
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       continue
@@ -129,6 +132,7 @@ let with_external_gate_tool_result_option
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       ()
@@ -163,6 +167,7 @@ let with_gate_execution
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       continue
@@ -177,6 +182,7 @@ let with_gate_execution
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       ()
@@ -214,6 +220,7 @@ let with_prepared_gate_execution
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       prepare
@@ -227,6 +234,7 @@ let with_prepared_gate_execution
       ?gate_grant
       ~operation
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
   in

@@ -4,6 +4,8 @@
 
 ## 올리는 순서
 
+**Keeper에서 Muse를 쓰면 첫 시작 전에 보관할 옛 세션을 확인합니다.** 새 Muse를 띄울 때 MASC의 연결 기록이 가리키지 않는 옛 세션을 정리합니다. 지운 세션은 복구할 수 없고, 옛 백업을 되돌려도 해당 세션이 없을 수 있습니다. 계속 보관할 Muse 세션은 올리기 전에 별도로 백업합니다. (#63091)
+
 **이 안내는 0.91.0에서 올릴 때만 씁니다.** 0.90.0을 쓴다면
 [0.90.0에서 0.91.0으로 올리기](upgrade-0.90-to-0.91.ko.md)대로 0.91.0을 먼저 설치하고, 켜지는 것을 본 뒤에 여기로
 돌아옵니다. 0.89.0이나 그보다 옛 버전은 0.90.0까지 먼저 올립니다. 바로 올리면 아래의 백업 이름과 되돌릴 버전이
@@ -14,7 +16,8 @@
 
 1. **0.91.0이 도는 동안** [더 받지 않는 Keeper 이름](#더-받지-않는-keeper-이름)의 준비와 이름 검사를 실행하고,
    해당하는 1~4번을 마칩니다. 서비스 연결을 떼고 일을 옮기려면 옛 Keeper가 필요합니다.
-   [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구)도 확인합니다.
+   [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구)와
+   [계정으로 부르는 프로그램](#계정으로-부르는-프로그램)도 확인합니다.
 2. **멈추고 백업합니다.** 준비를 마친 터미널에서 0.90 안내의
    [2단계](upgrade-0.89-to-0.90.ko.md#2-멈추고-백업하기)를 실행합니다.
    **[백업-1]의 `masc-0.89.0-backup.tar`를 `masc-0.91.0-backup.tar`로 바꿉니다.** 전에 만든 백업을 덮어쓰지 않게 합니다.
@@ -86,6 +89,33 @@ masc가 만든 인증서로 켜져서, 접속하던 프로그램이 인증서 �
 | `MASC_TCP_LISTEN_BACKLOG` | `[transport]` `tcp_listen_backlog` |
 | `MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH` | `[transport]` `channel_gate_max_content_bytes` |
 | `MASC_BOARD_FLUSHER_INBOX_CAPACITY` | `[board]` `flusher_inbox_capacity` |
+
+## 예약한 Add-on 동작과 Add-on 기록
+
+**예약한 Add-on 동작은, 예약한 사람이 그때 할 수 있는 일만 합니다.** 모두가 쓰는 Add-on의 예약은 전처럼 돕니다.
+운영자만 쓰는 Add-on이나 Keeper 하나만 쓰는 Add-on이면, 아래 예약은 `scheduler_not_allowed`로 거절됩니다. 반복
+예약은 회차마다 거절됩니다.
+
+- 예약한 사람의 계정이 꺼졌습니다.
+- 운영자만 쓰는 Add-on인데, 예약한 사람이 이제 관리자가 아닙니다.
+- 그 Add-on을 다른 사람의 Keeper가 씁니다.
+- 계정이 없는 이름으로 예약했습니다.
+
+올리기 전에 `masc_schedule_list`로 예약을 봅니다. `scheduled_by`가 예약한 사람입니다. 거절될 예약은 그 Add-on을 쓸 수
+있는 사람이 `masc_schedule_lane_act_create`로 새로 만들고, 옛 예약은 취소합니다. 예약을 고쳐도 예약한 사람은 바뀌지
+않습니다.
+
+**공유 풀에 있는 Keeper의 Add-on은 0.91.0 때 쌓인 기록까지 워크스페이스 상태를 읽을 수 있는 회원에게 보입니다.**
+**0.92.0을 처음 켜기 전에** 운영자는 이 변경을 각 소유자에게 알리고 공유 범위를 확인받습니다.
+개인 Keeper의 공유는 소유자만 끝낼 수 있습니다.
+
+- **개인 Keeper**는 소유자가 [계정 서버의 MCP](account-server-mcp.md)에서 `masc_my_keepers`를 호출합니다.
+  `readers`가 `shared_pool`인 Keeper 중 공유를 끝낼 대상의 `keeper_id`를 확인합니다. 예를 들어 ID가 `editor`이면
+  `masc_my_keeper_readers`에 `{"keeper_id":"editor","readers":"owner_only"}`를 보냅니다. 두 도구에
+  `manage_own_keeper` 권한이 필요합니다. `masc_my_keepers`로 다시 읽어 그 ID의 `readers`가 `owner_only`인지
+  확인합니다. 이 변경은 그 Keeper의 대화와 도구 결과에도 적용됩니다.
+- **운영자 Keeper**는 `runtime.toml`의 `[keeper_readers]`에서 `operator_keepers = "everyone"`이면 같은 범위에
+  공개됩니다. 관리자 세션만 읽게 하려면 `operator_keepers = "admins"`로 바꿉니다. 운영자 Keeper 전체에 적용됩니다.
 
 ## 더 받지 않는 Keeper 이름
 
@@ -204,6 +234,21 @@ grep -rnE \
 **서버 로그에서 거절된 모델 요청의 줄에 `balanced=`와 `parse_ok=`가 없어집니다** (#62911). 이 글자를 찾는
 스크립트가 있으면 고칩니다.
 
+## 계정으로 부르는 프로그램
+
+개인 액세스 토큰으로 masc를 부르는 프로그램이 없으면 이 절은 건너뜁니다.
+
+**`POST /api/v1/gate/message`가 없어집니다** (#63276). 이 주소로 Keeper에게 말을 보내던 프로그램은 404를 받습니다.
+말하는 사람의 개인 액세스 토큰으로 MCP의 `masc_keeper_msg`나 `POST /api/v1/keepers/chat/stream`을 부르게 바꿉니다.
+Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
+
+**관리자의 토큰으로 운영 Keeper의 파일, 예약, 대기 목록을 읽으려면 범위에 `manage_operator_keeper`가 있어야 합니다**
+(#63277, #63282). 범위가 `all`인 토큰도 이 이름이 없으면 파일은 404를 받고, 예약과 대기 목록에는 그 Keeper가 나오지
+않습니다. `masc mcp-config`가 만드는 토큰에는 들어 있습니다.
+
+계정 기록에 없는 Keeper의 파일은 아무도 열지 못합니다. 서버를 멈추고
+`masc auth register-operator-keepers --keeper <이름>`으로 기록에 올립니다.
+
 ## 라디오 방송국
 
 라디오 Add-on을 쓰지 않으면 이 절은 건너뜁니다. 지금 도는 방송은 라디오를 새로 게시할 때 바뀝니다. **게시하기
@@ -252,13 +297,25 @@ python3 scripts/radio-ctl.py --base-path "$BASE" --masc-port "$PORT" agent-reque
 - `radio_search`로 YouTube와 SoundCloud 링크를 등록하려면 `yt-dlp`가 있어야 합니다. YouTube 링크는 `radio_media`에
   `duration`을 적어도 등록됩니다.
 
+## Docker에서 폴더를 바꾸는 명령
+
+**앞에서 한 일이 남을 수 있습니다.** 전에는 명령줄에 아직 없는 폴더로 가는 `cd`가 있으면, 앞에서 `mkdir`로 만드는
+경우 등을 빼고 줄 전체를 실행 전에 거절했습니다. 이제 허용한 경로 안에서 폴더가 실제로 있는지는 셸이 `cd`를 실행할
+때 확인합니다 (#62886). `git clone URL r && cd r && ls`처럼 앞 명령이 만든 폴더로 들어갈 수 있습니다.
+
+폴더를 옮긴 뒤에만 해야 하는 일은 `cd r && ls`처럼 잇습니다. `cd r; ls`로 이으면 이동에 실패해도 원래 폴더에서
+`ls`가 실행될 수 있습니다. 호출의 `cwd` 검사와 허용 경로 제한은 그대로입니다.
+
+`exec_policy.cwd_existing_siblings_hint`에 저장해 둔 글은 더 쓰지 않습니다. 남아 있으면 서버가 켜질 때마다 로그에
+알립니다. 관리자가 대시보드의 **공유 프롬프트** 위쪽에서 이 이름을 확인하고 지울 수 있습니다.
+
 ## Docker와 microVM에서 바로 실행되지 않게 된 명령
 
 승인 방식이 Auto Judge이고 Docker나 microVM에서 도는 Keeper에게만 해당합니다. SSH에서 도는 Keeper와, Manual이나
 Always Allow인 Keeper는 그대로입니다.
 
 아래 명령은 전에는 묻지 않고 바로 실행됐습니다. 이제 `git status`, `git diff`와 같은 기준으로 판단합니다
-(#62968, #62978, #62989, #63009).
+(#62968, #62978, #62989, #63009, #62886).
 
 - `git ls-files`, `ls-tree`, `describe`, `merge-base`, `cherry`, `name-rev`
 - `git branch`와 `git tag`의 목록 보기
@@ -267,9 +324,12 @@ Always Allow인 Keeper는 그대로입니다.
 - `hostname`에서 이름이나 주소를 찍는 꼴이 아닌 것
 - `printf`의 형식에 보통 글자, `%s`, `%%`, `\n`, `\t`, `\r`, `\\` 말고 다른 것이 있을 때. `printf '%d'`,
   `printf '\033[1m'`, `printf -- '---\n'`이 그렇습니다
-- 따옴표 밖에 `\`나 `[`가 있거나 `#`으로 시작하는 낱말이 있는 줄. `cat app/[id]/page.tsx`, `ls a\ b`, 줄 끝에
-  `\`를 써서 이은 명령이 그렇습니다
-- 리다이렉트를 `>&1x`, `02>&1`, `12>/dev/null`처럼 쓴 줄
+- 홈 폴더의 시작 파일을 먼저 실행할 수 있는 셸 호출. `bash -lc`, `sh -ic`, `zsh -c`가 그렇습니다. Execute에서
+  `shell`을 `zsh`로 고르면 `command`에 `ls`만 적어도 `zsh -c`로 실행하므로 여기에 해당합니다
+- 다른 서버를 지정할 수 있는 `gh` 조회. `gh api --hostname ghe.example user`가 그렇습니다.
+  `gh pr view user/topic/sub`처럼 브랜치 이름을 넘겨도 `호스트/소유자/저장소`와 모양이 같으면 여기에 해당합니다
+- 셸이 파일 이름을 펼쳐야 하는 `ls [a]b`나 리다이렉트를 `>&1x`, `02>&1`, `12>/dev/null`처럼 쓴 줄.
+  이 항목은 셸을 거치지 않고 인자 목록으로 보낸 명령에는 해당하지 않습니다
 
 **microVM**에서는 관측 상자에서 바로 실행되고 심판을 기다리지 않습니다. Keeper 설정에
 `observation_run = "guest_local"`이 있으면 상자를 쓰지 않아 심판의 답을 기다립니다. 그 줄을 지우거나 `"observe"`로
@@ -279,8 +339,10 @@ Always Allow인 Keeper는 그대로입니다.
 호출도 늘어납니다. 얼마나 늘어나는지는 재지 않았습니다.
 
 `git rev-parse HEAD`, `git rev-parse --show-toplevel`, `git branch --show-current`, `git remote -v`는 전처럼 바로
-실행됩니다. `date +%F`, `date -u`, `hostname -f`, `printf '%s\n'`도 그렇습니다. `grep '[a-z]' f`처럼 그 글자를
-따옴표로 감싼 줄과 `ls 2>&1`도 그렇습니다. argv로 보낸 명령은 위 목록의 마지막 두 줄에 해당하지 않습니다.
+실행됩니다. `date +%F`, `date -u`, `hostname -f`, `printf '%s\n'`, `grep '[a-z]' f`, `ls 2>&1`도 그렇습니다.
+
+공백 앞의 `\`, 줄 이음, 주석만으로 심판을 부르지는 않습니다. `ls a\ b`, `ls -la # list`, `jq .[].name pr.json`은
+바로 실행됩니다. 셸마다 다르게 읽힐 수 있는 줄은 위와 같이 관측 상자나 심판을 거칩니다.
 
 ## 승인과 심판
 
@@ -346,6 +408,11 @@ Keeper가 켜지지 않고 아래 오류가 나오면 이렇게 합니다.
   끝납니다. 다시 보냅니다.
 - **`[voice.stt]`의 `send_on_stop`이 `true`이면 TUI에서 녹음을 마치자마자 메시지가 갑니다.** 전에는 이 설정을 적어도
   아무 일이 없었습니다. 보내기 전에 고치고 싶으면 `false`로 바꿉니다. 적지 않으면 `false`입니다.
+- **Keeper가 스스로 깨는 첫 간격은 `runtime.toml`에 적힌 값 그대로입니다.** 새로 설치하면 이제 300초가 아니라
+  1800초로 시작합니다. 할 일이 없을 때 30분, 1시간, 그다음부터 2시간마다 깹니다. 쓰던 `[heartbeat]`의
+  `interval_sec`가 `300`이면 5분, 10분, 20분마다 깨어 모델을 부릅니다. 줄이려면 `1800`으로 바꿉니다. 이 줄이
+  파일에 없으면 새 값을 따라 5분이 아니라 30분부터 셉니다. 전처럼 두려면 `interval_sec = 300`을 적습니다.
+  메시지, 멘션, 예약은 이 간격을 기다리지 않습니다.
 - `masc-tui --host`와 `MASC_HOST`에 포트나 `http://`를 함께 적었다면 주소만 남깁니다. 이제 시작할 때 거절하고
   고칠 방법을 알려 줍니다 (#62887).
 - 로그에 `keeper_warmup_sec`나 `keeper_stagger_sec` 줄을 지워도 된다고 나오면 `runtime.toml`의 `[bootstrap]`에서

@@ -1,10 +1,8 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
-import { GIVEN, MARK, OF } from '../expand.ts'
-import { lengthOf } from '../frames.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
-import type { Measured } from './checks.ts'
+import type { Measured, Unmeasured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
 import { figured } from './figures.ts'
 import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
@@ -12,12 +10,8 @@ import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
-import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { readPng } from './png.ts'
-import { type Prints, prints } from './prints.ts'
-import { largestRoom, type Room } from './room.ts'
 import { readStyles, type Written } from './styles.ts'
-import { readWorn, type Worn } from './worn.ts'
 
 export interface Frame {
   readonly width: number
@@ -39,24 +33,19 @@ export interface Seen {
   /** The lines of its words, each with what it stands on. */
   readonly lines: readonly Lettered[]
   readonly nodes: readonly Placed[]
-  /** Why each of them looks as it does. */
-  readonly worn: Worn
-  /** Tells whether two drawings are the same to the pixel, and where not. */
-  readonly prints: Prints
-  /** The colours that the page paints itself, without those of its photographs. */
   readonly tally: Tally
-  /** All that are on the picture. */
   readonly palette: readonly Patch[]
   readonly counts: Counts
   /** Held against what every drawing promises. */
   readonly measured: readonly Measured[]
-  /** The largest place with nothing on it. */
-  readonly room: Room | undefined
+  /** Lines that a check could not measure, with count and reason. */
+  readonly unmeasured: readonly Unmeasured[]
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
 export interface Drawing {
+  run: Page['run']
   /** Lays the page out for this frame, and tells which fonts its words ask for. */
   wants(frame: Frame): Promise<Used[]>
   /** Gives the page these fonts, as the rules of a style sheet. */
@@ -74,9 +63,9 @@ export interface Drawing {
   close(): Promise<void>
 }
 
-export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium.
+const TALLEST = 16_000   // Beyond this Chromium draws nothing.
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
-export const QUALITY = 86
+const QUALITY = 86
 
 // Entrances are drawn as they end, and what never ends as it starts.
 function settle(): void {
@@ -158,6 +147,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
 
   return {
     refused,
+    run: page.run,
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {
       await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
@@ -166,18 +156,18 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     },
     async see(frame) {
       await lay(frame)
-      const facts = await page.run(readPage, MARK), nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, GIVEN)
-      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }
-      const pixels = async (scale = HALF) => readPng(await shoot(whole, scale, { format: 'png', optimizeForSpeed: true }))
+      const facts = await page.run(readPage), nodes = await page.run(readNodes)
+      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, frame.fixed ? frame.height : Math.max(frame.height, facts.height)) }
+      const pixels = async () => readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true }))
       const shot = await pixels(), counted = tally(shot), palette = patches(counted)
-      const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
       await page.run(hideLetters)
       const bare = await pixels()
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
-      const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame }) }
+      const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
+      const { measured, unmeasured } = measure({ facts, lines, meetings, figures: figured(facts.figures, bare, HALF), frame })
+      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, facts.height / frame.height), measured, unmeasured }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

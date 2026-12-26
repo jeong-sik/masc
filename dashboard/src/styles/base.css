@@ -192,6 +192,8 @@
   margin: 0;
   overflow: visible;
   clip: auto;
+  /* The utility of the same name hides by this one. */
+  clip-path: none;
   white-space: nowrap;
   padding: var(--sp-2) var(--sp-3);
   background: var(--bg-2);

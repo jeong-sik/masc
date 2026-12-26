@@ -1834,3 +1834,132 @@ Proof.
   assert ((til <=? now) = true) as El by (apply Nat.leb_le; exact Hl).
   unfold listed. cbn [mc_shift]. rewrite Hs, El. reflexivity.
 Qed.
+
+(** ---- Speaking for a channel ----
+
+    A microphone already accounts for the timetable and bookings at the
+    instant of the action. A commitment elsewhere can be a full programme
+    or a single relief item, including the song paired with its introduction.
+    A full programme has priority over an old relief commitment. *)
+Record position := {
+  at_name : string;
+  at_mic : microphone;
+  at_enabled : bool;
+  at_scheduled : bool;
+  at_open : bool;
+  at_regular : bool;
+  at_standby : bool;
+  at_guest : bool;
+  at_elsewhere : bool;
+  at_cover : bool
+}.
+
+Inductive permission :=
+| Can_present
+| Disabled
+| Already_presenting
+| Not_registered
+| Unassigned
+| Other_presenter (who : string).
+
+Definition owns_mic (p : position) : bool :=
+  match mc_host (at_mic p) with
+  | Some who => String.eqb who (at_name p)
+  | None => false
+  end.
+
+Definition may_relieve (host standby guest : bool) : bool :=
+  host || standby || guest.
+
+Definition participant (host standby guest news : bool) : bool :=
+  may_relieve host standby guest || news.
+
+Definition busy (p : position) : bool :=
+  at_elsewhere p ||
+  (at_cover p && negb (owns_mic p) &&
+   may_relieve (at_regular p) (at_standby p) (at_guest p)).
+
+Definition eligible (p : position) : bool :=
+  at_regular p ||
+  (at_standby p && owns_mic p &&
+   match mc_shift (at_mic p) with
+   | Some s => holds (sh_status s)
+   | None => false
+   end).
+
+Definition assigned (p : position) : permission :=
+  match mc_host (at_mic p) with
+  | None =>
+      match mc_shift (at_mic p) with
+      | Some _ => Unassigned
+      | None => if at_scheduled p then Unassigned else Can_present
+      end
+  | Some who =>
+      if String.eqb who (at_name p) then Can_present
+      else match mc_shift (at_mic p) with
+           | Some _ => Other_presenter who
+           | None => if at_open p then Can_present else Other_presenter who
+           end
+  end.
+
+(** None is the station operator. A presenter always has a position. *)
+Definition authority (by_whom : option position) : permission :=
+  match by_whom with
+  | None => Can_present
+  | Some p =>
+      if negb (at_enabled p) then Disabled
+      else if busy p then Already_presenting
+      else if eligible p then assigned p else Not_registered
+  end.
+
+Theorem a_presenter_has_one_microphone :
+  forall p, authority (Some p) = Can_present ->
+    at_enabled p = true /\ busy p = false /\ eligible p = true /\ assigned p = Can_present.
+Proof.
+  intros p E. cbn [authority] in E.
+  destruct (at_enabled p); [|discriminate E].
+  destruct (busy p); [discriminate E|].
+  destruct (eligible p); [|discriminate E].
+  repeat split; assumption.
+Qed.
+
+Theorem a_shift_reserves_its_microphone :
+  forall p s, authority (Some p) = Can_present -> mc_shift (at_mic p) = Some s ->
+    mc_host (at_mic p) = Some (at_name p).
+Proof.
+  intros p s H E. destruct (a_presenter_has_one_microphone p H) as [_ [_ [_ A]]].
+  unfold assigned in A. rewrite E in A.
+  destruct (mc_host (at_mic p)) as [who|]; [|discriminate A].
+  destruct (String.eqb who (at_name p)) eqn:Same; [|discriminate A].
+  apply String.eqb_eq in Same. now rewrite Same.
+Qed.
+
+Theorem a_substitute_needs_an_accepted_shift :
+  forall p, authority (Some p) = Can_present -> at_regular p = false ->
+    at_standby p = true /\ owns_mic p = true /\
+    exists s, mc_shift (at_mic p) = Some s /\ holds (sh_status s) = true.
+Proof.
+  intros p H R. destruct (a_presenter_has_one_microphone p H) as [_ [_ [E _]]].
+  unfold eligible in E. rewrite R in E. cbn in E.
+  apply andb_true_iff in E as [both held].
+  apply andb_true_iff in both as [sub own].
+  split; [exact sub|]. split; [exact own|].
+  destruct (mc_shift (at_mic p)) as [s|]; [|discriminate held].
+  exists s. split; [reflexivity|exact held].
+Qed.
+
+Theorem relief_cannot_displace_the_presenter :
+  forall p, owns_mic p = true -> busy p = at_elsewhere p.
+Proof.
+  intros p H. unfold busy. rewrite H.
+  destruct (at_elsewhere p), (at_cover p); reflexivity.
+Qed.
+
+Theorem a_newsroom_badge_alone_gives_no_microphone :
+  forall p, at_regular p = false -> at_standby p = false ->
+    authority (Some p) <> Can_present.
+Proof.
+  intros p R S H.
+  destruct (a_presenter_has_one_microphone p H) as [_ [_ [E _]]].
+  unfold eligible in E. rewrite R, S in E. discriminate E.
+Qed.

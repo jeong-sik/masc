@@ -259,7 +259,7 @@ let mutate ?still store ~decide =
 let normalize_target target =
   let id = String.trim (target_id target) in
   if String.equal id ""
-  then Error (Store.Mutation_rejected (target_kind target ^ "_id is required"))
+  then Error (Store.Mutation_refused (Invalid_binding (target_kind target ^ "_id is required")))
   else
     Ok
       (match target with
@@ -269,7 +269,7 @@ let normalize_target target =
 
 let bind ?still store ~target ~keeper_name ~stance ~actor_name =
   let* target = normalize_target target in
-  let reject detail = Store.Mutation_rejected detail in
+  let reject detail = Store.Mutation_refused (Invalid_binding detail) in
   let* () = validate_bind_target target |> Result.map_error reject in
   let* () =
     match stance.trigger with
@@ -279,7 +279,7 @@ let bind ?still store ~target ~keeper_name ~stance ~actor_name =
   in
   let keeper_name = String.trim keeper_name in
   if String.equal keeper_name ""
-  then Error (Store.Mutation_rejected "keeper_name is required")
+  then Error (reject "keeper_name is required")
   else (
     let still =
       Option.map
@@ -307,7 +307,7 @@ let unbind store ?expected_keeper_name ~target ~actor_name () =
   let* target = normalize_target target in
   mutate store ~decide:(fun rows ->
     match List.partition (fun row -> equal_target row.target target) rows with
-    | [], _ -> Error "binding not found"
+    | [], _ -> Error Store.Binding_missing
     | removed :: _, others ->
       let owner_changed =
         match expected_keeper_name with
@@ -315,7 +315,7 @@ let unbind store ?expected_keeper_name ~target ~actor_name () =
         | None -> false
       in
       if owner_changed
-      then Error "binding changed"
+      then Error Store.Binding_owner_changed
       else
         Ok
           ( others

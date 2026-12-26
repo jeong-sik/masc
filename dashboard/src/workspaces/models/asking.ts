@@ -51,8 +51,8 @@ export function costWords(count: number, billings: readonly ModelAccount['billin
     : { ko: `모델 ${count}개를 한 번씩`, en: `Calls each of the ${count} models once` }
   const uses = usedUpWords(billings)
   return uses === null
-    ? say(`${calls.ko} 부릅니다`, calls.en)
-    : say(`${calls.ko} 부르므로 ${uses.ko}`, `${calls.en}, which ${uses.en}`)
+    ? say(`${calls.ko} 호출합니다`, calls.en)
+    : say(`${calls.ko} 호출하므로 ${uses.ko}`, `${calls.en}, which ${uses.en}`)
 }
 
 /** How the accounts are paid for that can answer when an order is asked. */

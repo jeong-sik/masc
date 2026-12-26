@@ -1138,8 +1138,10 @@ let test_a_worker_answers_what_it_can_read_itself () =
     ~started_at:(Unix.gettimeofday ())
     ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [ ("q", `String "first") ]));
   Log.emit Log.Warn ~module_name:"WorkerAnswer" "one line for the worker";
-  Masc.Keeper_slack_channel_names.remember ~keeper_name:"alpha" ~channel_id:"C0WORKER"
-    ~name:"worker-answers";
+  let module Channels = Masc.Keeper_slack_channel_names in
+  let book = Channels.open_app ~keeper_name:"alpha" ~team_id:"TWORKER" in
+  Fun.protect ~finally:(fun () -> Channels.close book) @@ fun () ->
+  Channels.remember book ~channel_id:"C0WORKER" ~name:"worker-answers";
   let documents =
     [ {|{ wikiIndex { pagesTotal pages(first: 2, sort: TITLE) {
             edges { node { slug title detail { bodyMarkdown } } } } } }|}
@@ -1208,6 +1210,27 @@ let test_the_requests_fiber_asks_first () =
   Alcotest.(check (list (pair string bool))) "each is asked once, on the main domain"
     [ ("add-ons", true); ("series", true) ]
     (List.sort compare !readers)
+
+(* The process keeps a summary it could make, not a refusal. The request keeps
+   both, so its job on the worker says what its own fiber was told. *)
+let test_a_refused_tool_quality_is_read_once () =
+  with_workspace_env @@ fun ~env ~base_path:_ ~config ->
+  Masc.Keeper_tool_call_log.reset_for_testing ();
+  let answer () =
+    exec_ok ~config
+      "{ first: toolQuality(windowHours: 3.0) { total } \
+         second: toolQuality(windowHours: 3.0) { total } }"
+  in
+  let expected = answer () in
+  Alcotest.(check bool) "there is no ledger to read" true
+    Yojson.Safe.Util.(expected |> member "errors" |> to_list <> []);
+  with_worker env @@ fun () ->
+  let reads = pool_jobs_named "Graphql_tool_quality_cache.read" in
+  Alcotest.(check string) "a worker gives the same answer"
+    (Yojson.Safe.to_string expected)
+    (Yojson.Safe.to_string (answer ()));
+  Alcotest.(check int) "the ledger is asked once" 1
+    (pool_jobs_named "Graphql_tool_quality_cache.read" - reads)
 
 let test_wiki_page_connection_evicted_cursor_anchor () =
   with_workspace @@ fun ~base_path ~config ->
@@ -1434,6 +1457,8 @@ let suites =
             test_a_worker_answers_what_it_can_read_itself
       ; test_case "answers from what the request's fiber asked first" `Quick
             test_the_requests_fiber_asks_first
+      ; test_case "asks once for a tool quality it is refused" `Quick
+            test_a_refused_tool_quality_is_read_once
       ] )
   ; ( "worldMemory"
     , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"

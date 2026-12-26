@@ -66,11 +66,9 @@ let everybody (settings : Wire_models.t) =
   let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
   let stuck = comes_to Stuck and unsure = comes_to Retried in
   let passed_on =
-    List.length
-      (List.filter
-         (fun (o : order) ->
-           is_answered_later o && Models_rows.is_awaited settings o.name)
-         settings.orders)
+    List.filter
+      (fun (o : order) -> is_answered_later o && Models_rows.is_awaited settings o.name)
+      (Models_rows.in_shown_order settings)
   in
   let wanting ~is_it (help : Models_standing.help) =
     let wants (s : service) (a : account) =
@@ -134,17 +132,27 @@ let everybody (settings : Wire_models.t) =
       ]
   in
   let later =
-    if passed_on = 0 then []
-    else
-      [
-        calm
-          ~ko:
-            (Printf.sprintf "순서 %d개는 첫 모델이 응답하지 못해 다음 모델이 대신 응답합니다." passed_on)
-          ~en:
-            (Printf.sprintf "In %d %s, the first model cannot respond, so a fallback model is used."
-               passed_on
-               (plural passed_on "order" "orders"));
-      ]
+    match passed_on with
+    | [] -> []
+    | first :: rest ->
+        let order = Models_words.owner (In_order first.name) in
+        let those =
+          match List.length rest with
+          | 0 -> order
+          | also ->
+              Say.make
+                ~ko:(Printf.sprintf "%s 외 %d개" order.ko also)
+                ~en:
+                  (Printf.sprintf "%s and %d other %s" order.en also
+                     (plural also "order" "orders"))
+        in
+        [
+          calm
+            ~ko:(those.ko ^ "는 첫 모델이 응답하지 못해 다음 모델이 대신 응답합니다.")
+            ~en:
+              (Printf.sprintf
+                 "In %s, the first model cannot respond, so a fallback model is used." those.en);
+        ]
   in
   let idle_jobs =
     match List.length (undone settings) with
@@ -245,10 +253,12 @@ let everybody (settings : Wire_models.t) =
     ]
 
 let places (settings : Wire_models.t) =
-  let asks (s : service) (a : account) =
-    if Option.is_some (Models_standing.wants s a) || Models_standing.has_no_program a then
-      Some (Models_rows.Line (Account { service = s.name; account = a.name }))
-    else None
+  let of_service (s : service) =
+    let line (a : account) = Models_rows.Line (Account { service = s.name; account = a.name }) in
+    let waits a = Option.is_some (Models_standing.wants s a) in
+    (* Installing the program once does for all of them. *)
+    let without_program = List.find_opt Models_standing.has_no_program s.accounts in
+    List.map line (Option.to_list without_program @ List.filter waits s.accounts)
   in
   let of_work : Models_rows.work -> Models_rows.spot = function
     | Internal job -> Line (Job job.name)
@@ -259,9 +269,7 @@ let places (settings : Wire_models.t) =
     [
       misfits settings;
       (if without_model settings = [] then [] else [ Models_rows.Line Without_order ]);
-      List.concat_map
-        (fun (s : service) -> List.filter_map (asks s) s.accounts)
-        settings.services;
+      List.concat_map of_service settings.services;
       (if runs then List.map of_work (undone settings) else []);
     ]
 

@@ -10,7 +10,6 @@ import { type ReactElement, useCallback, useEffect, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { useUnnamedReads } from '../../core/followed-reads'
 import type { ApiError } from '../../core/transport'
-import type { Result } from '../../lib/result'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { pushShellToast } from '../../shell/shell-state'
 import { SessionRow, tellEnd } from './credential-rows'
@@ -21,6 +20,7 @@ import {
   sessionsEndedBefore,
   type SessionsList,
 } from './credentials-wire'
+import { unreadWords } from './words'
 
 type End = 'others' | `session:${string}`
 
@@ -32,8 +32,9 @@ function othersFailedWords(error: ApiError): string {
 }
 
 export function SessionsPanel(): ReactElement {
-  // Null until the first answer.
-  const [list, setList] = useState<Result<SessionsList, ApiError> | null>(null)
+  // The newest list that could be read, and why the read after it could not be. Null until there is one.
+  const [shown, setShown] = useState<SessionsList | null>(null)
+  const [unread, setUnread] = useState<ApiError | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const { loading, run: read } = useLatestRead()
@@ -41,7 +42,9 @@ export function SessionsPanel(): ReactElement {
 
   const reload = useCallback(() => read(async (signal, wanted) => {
     const res = await listSessions(signal)
-    if (wanted()) setList(res)
+    if (!wanted()) return
+    if (res.ok) setShown(res.value)
+    setUnread(res.ok ? null : res.error)
   }), [read])
 
   useEffect(() => { void reload() }, [reload])
@@ -66,7 +69,6 @@ export function SessionsPanel(): ReactElement {
     await reload()
   })
 
-  const shown = list?.ok ? list.value : null
   const elsewhere = shown?.sessions.some((session) => !session.current) ?? false
 
   return html`
@@ -114,10 +116,10 @@ export function SessionsPanel(): ReactElement {
       `}
 
       ${problem !== null && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${problem}</div>`}
-      ${list === null && html`<p className="ap-muted">로그인한 곳을 불러오는 중…</p>`}
-      ${list !== null && !list.ok && html`
+      ${shown === null && unread === null && html`<p className="ap-muted">로그인한 곳을 불러오는 중…</p>`}
+      ${unread !== null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert">
-          로그인한 곳을 읽지 못했습니다: ${list.error.message}
+          ${unreadWords('로그인한 곳', unread, shown !== null)}
         </div>
       `}
       ${shown && html`

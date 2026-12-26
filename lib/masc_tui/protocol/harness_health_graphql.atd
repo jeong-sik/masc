@@ -2,25 +2,11 @@
    (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
 
    Source of truth for the fields TUI selects from [schema.graphql].
-   Omits fields the TUI harness screen does not render ([gateDistribution],
-   [modelIdentityObservation], [staleAt]) to keep the GET /graphql query
-   compact.
+   Omits a field the TUI harness screen does not render
+   ([modelIdentityObservation]) to keep the GET /graphql query compact.
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
    regenerate [harness_health_graphql_query.ml] and
    [harness_health_graphql_query.mli]. *)
-
-type harness_rail_status = [
-  | HEALTHY <json name="HEALTHY">
-  | WARNING <json name="WARNING">
-  | STALE <json name="STALE">
-  | IDLE <json name="IDLE">
-] <ocaml repr="classic">
-
-type harness_evaluation_gate = [
-  | STRUCTURED_TOOL <json name="STRUCTURED_TOOL">
-  | INVALID_VERDICT <json name="INVALID_VERDICT">
-  | EVALUATOR_UNAVAILABLE <json name="EVALUATOR_UNAVAILABLE">
-] <ocaml repr="classic">
 
 type harness_verdict_decision = [
   | APPROVE <json name="APPROVE">
@@ -28,8 +14,6 @@ type harness_verdict_decision = [
 ] <ocaml repr="classic">
 
 type harness_health_overview = {
-  evaluator_status <json name="evaluatorStatus"> : harness_rail_status;
-  fallback_ratio <json name="fallbackRatio"> : float nullable;
   last_signal_at <json name="lastSignalAt"> : float nullable;
 }
 
@@ -41,11 +25,9 @@ type harness_calibration_stats = {
   false_positive_count <json name="falsePositiveCount"> : int;
   false_negative_count <json name="falseNegativeCount"> : int;
   agreement_rate <json name="agreementRate"> : float nullable;
-  fallback_count <json name="fallbackCount"> : int;
   distinct_runtime_count <json name="distinctRuntimeCount"> : int;
   verdicts_with_generator_runtime <json name="verdictsWithGeneratorRuntime"> : int;
   distinct_runtime_rate <json name="distinctRuntimeRate"> : float nullable;
-  recent_fallback_reasons <json name="recentFallbackReasons"> : string list;
   unreadable_record_count <json name="unreadableRecordCount"> : int;
 }
 
@@ -54,11 +36,9 @@ type harness_verdict_row = {
   task_id <json name="taskId"> : string;
   task_title <json name="taskTitle"> : string;
   agent_name <json name="agentName"> : string;
-  gate : harness_evaluation_gate;
   decision : harness_verdict_decision;
   reason : string;
   evaluator_runtime <json name="evaluatorRuntime"> : string;
-  fallback_reason <json name="fallbackReason"> : string nullable;
   notes_hash <json name="notesHash"> : string;
 }
 

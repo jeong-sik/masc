@@ -42,6 +42,13 @@ let test_it_does_not_lead_inside () =
   stops_after_the_first "file:///etc/hosts";
   stops_after_the_first "https://name:word@cdn.example.org/a.mp3"
 
+(* The uri library ends the first host after its fourth number, and raises on
+   the others. *)
+let test_a_server_is_read_as_it_is_written () =
+  stops_after_the_first "https://192.0.2.7.sslip.example/a.mp3";
+  stops_after_the_first "https://99999999999999999999/a.mp3";
+  stops_after_the_first "//99999999999999999999/a.mp3"
+
 let test_a_circle_ends () =
   let result, asked = fetch leads_to "https://count.example.org/a.mp3" in
   Alcotest.(check bool) "refused" true (Result.is_error result);
@@ -53,4 +60,5 @@ let () =
     [ ( "an address from outside",
         [ case "every address is admitted" test_every_address_is_admitted;
           case "it does not lead inside" test_it_does_not_lead_inside;
+          case "a server is read as it is written" test_a_server_is_read_as_it_is_written;
           case "a circle ends" test_a_circle_ends ] ) ]

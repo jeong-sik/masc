@@ -172,15 +172,15 @@ let test_load_overrides_files () =
   with_themes_dir (fun dir ->
       (* An absent directory is quiet: no warnings, built-in kept. *)
       let missing_warnings =
-        Theme_file.load_overrides ~base_path:"/tmp/masc-theme-file-missing" ~themes_dir:None
+        Theme_file.load_overrides ~base_path:(Some "/tmp/masc-theme-file-missing")
+          ~themes_dir:None
       in
       Alcotest.(check (list string)) "absent dir is quiet" [] missing_warnings;
       (* One valid file overrides midnight only; a broken nord file warns. *)
       write_file dir "midnight.toml" "surface_0 = \"#010203\"\n";
       write_file dir "nord.toml" "foo = \"#000000\"\n";
       let warnings =
-        Theme_file.load_overrides ~base_path:"/tmp/ignored"
-          ~themes_dir:(Some dir)
+        Theme_file.load_overrides ~base_path:None ~themes_dir:(Some dir)
       in
       Alcotest.(check bool) "broken nord warns" true (List.length warnings = 1);
       Alcotest.(check int) "midnight overridden" 0x010203
@@ -198,7 +198,7 @@ let test_load_overrides_duplicate_key () =
       write_file dir "midnight.toml"
         "surface_0 = \"#010203\"\nsurface_0 = \"#040506\"\n";
       let warnings =
-        Theme_file.load_overrides ~base_path:"/tmp/ignored" ~themes_dir:(Some dir)
+        Theme_file.load_overrides ~base_path:None ~themes_dir:(Some dir)
       in
       Alcotest.(check int) "duplicate key warns once" 1 (List.length warnings);
       match Theme.palette_override Theme.Midnight with
@@ -212,7 +212,7 @@ let test_load_overrides_obsolete_base16 () =
       write_file dir "nord.toml" base16;
       write_file dir "midnight.toml" "surface_0 = \"#010203\"\n";
       let warnings =
-        Theme_file.load_overrides ~base_path:"/tmp/ignored" ~themes_dir:(Some dir)
+        Theme_file.load_overrides ~base_path:None ~themes_dir:(Some dir)
       in
       Alcotest.(check int) "obsolete base16 dracula and nord each warn" 2
         (List.length warnings);

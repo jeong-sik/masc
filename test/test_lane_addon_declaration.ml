@@ -91,7 +91,8 @@ let inspect config = Runtime.dispatch ~config ~operation:Lane_addon_operation.In
 let reconcile config directory =
   Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> runtime_result;
   Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-    ~access:Lane_addon_sources.Operator_configuration
+    ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+      keeper_caller = Keeper_access.Unresolved_turn }
 let live config = inspect config |> list "instances" |> List.filter (fun item -> text "kind" (member "phase" item) <> "detached")
 let one_live config = match live config with [entry] -> entry | _ -> fail "expected one active installation"
 let await clock predicate =
@@ -542,6 +543,55 @@ let test_request_paths_and_create_are_exact () = with_fixture (fun _clock config
       (Result.is_error (Runtime.read_declaration ~access:Lane_addon_sources.Operator_configuration ~config (`Assoc ["source_path",`String source_path]))))
     [outside;Filename.concat directory "link.toml"])
 
+let declaration_events since_seq =
+  Log.Ring.recent ~since_seq ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+  |> List.filter (fun (entry : Log.Ring.entry) ->
+    entry.module_name = "LaneAddon" && member "event" entry.details = `String "declaration")
+
+let test_declaration_log_follows_the_published_identity () =
+  with_fixture (fun _clock config directory root _started ->
+    let cursor = (Log.Ring.bounds ()).total - 1 in
+    let file_name = "not-an-installation.toml" in
+    let create file_name id =
+      save config (request ~mode:"create" ~file_name (declaration ~id ()))
+      |> member "document" |> text "source_revision"
+    in
+    let first = create file_name "one" in
+    ignore (create "other.toml" "two");
+    let private_value = "private-binding-value" in
+    let edit revision id = request ~revision ~mode:"save" ~file_name
+        (declaration ~id ~value:private_value ()) in
+    let apply revision id = save config (edit revision id)
+        |> member "document" |> text "source_revision" in
+    let changed = apply first "one" in
+    check bool "stale edit refused" true
+      (Result.is_error (Runtime.save_declaration ~config (edit first "stale")));
+    check string "identical bytes keep the revision" changed (apply changed "one");
+    let renamed = apply changed "new-name" in
+    ignore (save config (removal ~revision:renamed file_name));
+    (* Even a filename that matches a real installation cannot name an
+       unreadable document. *)
+    write (Filename.concat directory "two.toml") "id = [";
+    let revision = text "source_revision" (read config directory "two.toml") in
+    ignore (save config (removal ~revision "two.toml"));
+    let entries = declaration_events cursor in
+    let changes id = List.filter_map (fun (entry : Log.Ring.entry) ->
+      if member "installation_id" entry.details = id then Some (text "outcome" entry.details)
+      else None) entries in
+    let check_changes = check (Alcotest.list string) in
+    check_changes "the outgoing installation sees its own removal"
+      ["created"; "saved"; "removed"] (changes (`String "one"));
+    check_changes "the second installation sees only its own file" ["created"] (changes (`String "two"));
+    check_changes "the incoming installation is saved and removed"
+      ["saved"; "removed"] (changes (`String "new-name"));
+    check_changes "a refused edit cannot become an installation" [] (changes (`String "stale"));
+    check_changes "broken bytes have no owner" ["removed"] (changes `Null);
+    List.iter (fun entry ->
+      let line = Yojson.Safe.to_string (Log.Ring.entry_to_json entry) in
+      List.iter (fun private_text ->
+        check bool "private data omitted" false (String_util.contains_substring line private_text))
+        [root; file_name; private_value]) entries)
+
 let test_remove_deletes_a_declaration_in_any_state () =
   with_fixture (fun clock config directory _root started ->
     let path id = Filename.concat directory (id ^ ".toml") in
@@ -638,10 +688,18 @@ let test_two_writers_and_post_rename_failure () = with_fixture (fun _clock confi
   let replace_file path source = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
     ~sync_parent:(fun _ -> raise (Unix.Unix_error (Unix.EIO,"fsync",directory)))
     path source in
+  let cursor = (Log.Ring.bounds ()).total - 1 in
   let receipt = Eio_unix.run_in_systhread (fun () -> Editor.For_testing.write ~replace_file ~packages:(packages config) ~workspace:config.Workspace.base_path ~directory request) |> unwrap in
   let json = Editor.receipt_to_json receipt in
   check string "post-rename result records visible save" "saved" (member "write" json |> text "state");
   check string "failed parent fsync is not claimed durable" "unconfirmed" (member "write" json |> text "durability");
+  (match declaration_events cursor with
+   | [event] ->
+       check bool "the visible write leaves a warning" true (event.level = Log.Warn);
+       check string "unconfirmed publication" "unconfirmed" (text "durability" event.details);
+       check bool "private fsync path omitted" false
+         (String_util.contains_substring (Yojson.Safe.to_string (Log.Ring.entry_to_json event)) directory)
+   | [] | _ :: _ :: _ -> fail "expected one visible change");
   check string "published bytes were not silently rolled back" next (read config directory "a.toml" |> text "source_text"))
 
 let test_create_publication_collision_preserves_competing_bytes () = with_fixture (fun _clock config directory _root _started ->
@@ -1016,13 +1074,21 @@ let test_only_the_operator_removes_a_marked_declaration () =
       | Error message -> String.equal message
           "only the operator can change or remove a declaration that carries operator_authority = true"
       | Ok _ -> false in
+    let cursor = (Log.Ring.bounds ()).total - 1 in
     check bool "a Keeper cannot detach the operator's declaration" true (refused (detach ~caller:"keeper-a" ()));
     check bool "nor can an unauthenticated caller" true
       (refused (detach ~access:Lane_addon_sources.Unauthenticated ()));
     check bool "the declaration stays" true (Sys.file_exists path);
+    check bool "no removal recorded on refusal" true (declaration_events cursor = []);
     check int "its worker keeps running" 1 (List.length (live config));
     (match detach () with Ok _ -> () | Error message -> fail message);
-    check bool "the operator's Detach removes it" false (Sys.file_exists path))
+    check bool "the operator's Detach removes it" false (Sys.file_exists path);
+    match declaration_events cursor with
+    | [event] ->
+        check string "detach removed the applied installation" "marked" (text "installation_id" event.details);
+        check string "detach names the worker" instance_id (text "instance_id" event.details);
+        check string "a removal was committed" "removed" (text "outcome" event.details)
+    | [] | _ :: _ :: _ -> fail "expected one declaration removal")
 
 let test_unmarked_manifest_outside_the_workspace_is_not_opened () =
   with_fixture (fun _clock config directory root started ->
@@ -1281,6 +1347,7 @@ let () = run "Lane declaration editing" ["webhook ingress",[
     test_case "MASC signed route retains, replays and refuses a conflicting delivery" `Quick (webhook Lane_webhook_config.Masc_v1);
     test_case "CloudEvents occurrence owns the exact authenticated body across retries" `Quick (webhook Lane_webhook_config.Cloudevents_v1);
     test_case "Slack form delivery acknowledges retained commands and button actions" `Quick (webhook Lane_webhook_config.Slack_v1);
+    test_case "Declared payload fields tell a repeat from a new event when the sender gives no ID" `Quick (webhook Lane_webhook_config.Hmac_sha256_v1);
     test_case "Standard Webhooks signed route on a distinct installed port retains, replays and refuses a conflicting delivery" `Quick (webhook Lane_webhook_config.Standard_v1)
   ]; "shared TOML owner",[
   test_case "declaration list exposes wiring and enforces read scope" `Quick
@@ -1326,4 +1393,6 @@ let () = run "Lane declaration editing" ["webhook ingress",[
   test_case "a Keeper removes only what it could save" `Quick test_a_keeper_removes_only_what_it_could_save;
   test_case "create publication collision preserves the competing file" `Quick test_create_publication_collision_preserves_competing_bytes;
   test_case "concurrent editors and visible post-rename failure" `Quick test_two_writers_and_post_rename_failure;
+  test_case "declaration changes follow the published installation id" `Quick
+    test_declaration_log_follows_the_published_identity;
   test_case "webhook settings come from the loaded declaration" `Quick test_webhook_editor_ports]]

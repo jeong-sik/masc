@@ -70,6 +70,8 @@ let plan_title = function
   | Plan_awaiting_dashboard_approval -> "Waiting for approval in the dashboard"
   | Plan_completed -> "Completed"
 
+let plan_chunk phase = Slack_chat_stream.Plan_update { title = plan_title phase }
+
 type stream_text_state =
   | No_text
   | Streaming_text of
@@ -128,6 +130,8 @@ let stream_response = function
 
 let stream_has_markdown stream = Option.is_some (stream_response stream)
 
+let stopped_by_person { ts; card_ids = _; has_plan; plan_phase; text_state } =
+  Stopped_by_user { ts; has_plan; plan_phase; text_state }
 
 let same_preview_wire ~target_wire wire =
   String.equal wire (Keeper_chat_slack_text.without_trailing_space target_wire)
@@ -199,3 +203,11 @@ let task_display_mode_of_chunks chunks =
       chunks
   then Some Slack_chat_stream.Task_display_plan
   else None
+
+let log_failed_call method_name error =
+  Log.Keeper.warn "keeper_chat_slack: %s failed: %s" method_name
+    (Format.asprintf "%a" Slack_chat_stream.pp_error error)
+
+let log_failed_delete ~what ts error =
+  Log.Keeper.warn "keeper_chat_slack: chat.delete of %s %s failed: %s" what ts
+    (Format.asprintf "%a" Keeper_chat_slack_post.pp_error error)

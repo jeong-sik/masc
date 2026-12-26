@@ -5,21 +5,23 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 
-export function KeeperSchemaRefresh({ hasEdits, reading, onRefresh }: {
+export function KeeperSchemaRefresh({ hasEdits, reading, onRead, onDiscard }: {
   readonly hasEdits: boolean
   readonly reading: boolean
-  readonly onRefresh: () => Promise<void>
+  readonly onRead: () => Promise<void>
+  /** Reads the settings again, and drops the edits once they are read. */
+  readonly onDiscard: () => Promise<void>
 }) {
   const [confirming, setConfirming] = useState(false)
   const close = () => setConfirming(false)
-  // The editor is locked during a read. Restarting that same read cannot
-  // discard any new edits. A failed read leaves the draft for another try.
+  // The editor is locked during a read, and starting that read again keeps
+  // every edit. A failed read leaves the draft for another try.
   const ask = hasEdits && !reading
   return html`
-    <${RefreshButton} targetLabel="설정" reading=${reading} onRefresh=${onRefresh}
+    <${RefreshButton} targetLabel="설정" reading=${reading} onRefresh=${onRead}
       openConfirmation=${ask ? () => setConfirming(true) : undefined} />
     ${ask && confirming && html`<${DiscardKeeperEdits} action="reload" onCancel=${close}
-      onDiscard=${() => { close(); void onRefresh() }} />`}
+      onDiscard=${() => { close(); void onDiscard() }} />`}
   `
 }
 

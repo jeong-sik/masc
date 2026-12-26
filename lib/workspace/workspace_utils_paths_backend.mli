@@ -56,6 +56,10 @@ val dated_store_root : config -> Dated_jsonl.Store.root
 (** The workspace's state root, for locating a date-split JSONL store
     through [Dated_jsonl.Store]. *)
 
+val task_ledger : config -> Dated_jsonl.Store.location
+(** [.masc/events], where [Workspace_utils_ops.log_event] records what
+    happened to each Task. *)
+
 (** Project-scoped key prefix for backend keys (e.g.
     ["proj:default"]). Used by broadcast/pubsub channel naming. *)
 val project_prefix : config -> string
@@ -146,12 +150,6 @@ val list_dir : config -> string -> string list
 (** Presence of [state.json] on the selected backend at this check.
     A separate read determines whether the document is usable. *)
 val is_initialized : config -> bool
-
-(** Monotonic counter bumped on every in-process write to [state.json]
-    (bootstrap reconcile, init seed, and [Workspace_state.write_state])
-    so stat-verified read caches drop any pre-write entry immediately. *)
-val workspace_state_write_generation : unit -> int
-val note_workspace_state_written : unit -> unit
 
 val agents_dirname : string
 (** The directory {!agents_dir} names below [<base>/.masc]. *)

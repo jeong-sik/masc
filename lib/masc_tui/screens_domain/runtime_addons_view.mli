@@ -1,4 +1,4 @@
-(** Addons & Browser tab: the add-on instances or the package catalog, and the screen of a running machine. *)
+(** The installation inspector, package preview, history and optional browser or machine views. *)
 
 val render :
   model:Masc_tui_store.Model.t ->

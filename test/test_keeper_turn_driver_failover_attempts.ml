@@ -5,6 +5,8 @@ module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
 module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
+module Keeper_composed_request = Masc.Keeper_composed_request
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 module Keeper_attempt_admission = Masc.Keeper_attempt_admission
 
@@ -223,7 +225,7 @@ let test_attempt_loop_moves_past_payment_required () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -267,7 +269,7 @@ let test_attempt_loop_moves_past_missing_candidate () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -303,7 +305,7 @@ let continuation_walk ~continuation_runtime_id ~original_attempt candidates =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
@@ -404,7 +406,7 @@ let test_attempt_loop_stops_on_nonretryable_failure () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -455,7 +457,7 @@ let test_attempt_loop_stops_on_nonretryable_failure () =
 let test_failed_lane_receipt_counts_missing_tail () =
   let run = Run_facts.create () in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -495,7 +497,7 @@ let test_attempt_loop_retries_transport_failure_before_checkpoint () =
   let events = ref [] in
   let checkpoint_progress = Progress.create () in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -556,7 +558,7 @@ let test_cross_owner_fallback_returns_winning_runtime_authority () =
     let primary = runtime "codex.codex" in
     let fallback = runtime "primary.test_model" in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+      Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"checkpoint_lane"
         ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -612,7 +614,7 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
       | None -> Alcotest.fail "missing runtime codex.codex"
     in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+      Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"checkpoint_lane"
         ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -676,11 +678,11 @@ let test_preparation_marker_requires_no_prior_dispatch () =
   let module Internal = Keeper_internal_error in
   let error = Internal.guidance_preparation_unavailable ~field:"managed.guidance" "missing asset" in
   let run ?(probe = false) first =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"preparation" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~composed_request_of:(fun ~attempt ->
-        if probe && attempt = 0 then Keeper_lane_walk.Scope_probe_only else Keeper_lane_walk.Not_composed)
+        if probe && attempt = 0 then Keeper_composed_request.Scope_probe_only else Keeper_composed_request.Not_composed)
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
         if String.equal runtime_id "entered" then
           let cause =
@@ -751,12 +753,12 @@ let test_attempt_loop_retries_provider_wire_failure_same_turn () =
          })
   in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
       ~retry_deferral:
-        { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle
+        { Keeper_walk_deferral.continuation = Keeper_walk_deferral.Restart_cycle
         ; on_deferred = (fun _ -> incr deferred)
         }
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
@@ -793,9 +795,9 @@ let check_effect_disposition_blocks_same_turn_retry label effect_disposition =
   let attempts = ref [] in
   let deferred = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
-      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
       ~runtime_id:"primary.test_model"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -874,7 +876,7 @@ let test_no_effect_observed_and_account_busy_rotate_to_backup () =
      candidate #2 without fencing. *)
   let attempts = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
@@ -911,7 +913,7 @@ let test_no_effect_observed_and_account_busy_rotate_to_backup () =
 
 let test_effect_fence_outranks_an_earlier_overflow () =
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -950,69 +952,6 @@ let test_effect_fence_outranks_an_earlier_overflow () =
      | None -> Alcotest.fail "later effect fence was replaced by the first overflow")
   | Ok _ -> Alcotest.fail "effect-fenced lane unexpectedly succeeded"
 
-let test_attempt_loop_blocks_no_progress_when_gate_denies () =
-  let attempts = ref [] in
-  let gate_calls = ref [] in
-  let events = ref [] in
-  let checkpoint_after_primary = checkpoint_with_session_id "after-primary" in
-  let primary_error = accept_empty_no_progress_error "primary.test_model" in
-  let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector events)
-      ~allow_accept_no_progress_retry:(fun ~runtime_id ~attempt error ->
-        gate_calls
-        := ( runtime_id,
-             attempt,
-             Keeper_turn_driver.For_testing.accept_no_progress_should_try_next error )
-           :: !gate_calls;
-        false)
-      ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
-        attempts := !attempts @ [ runtime_id ];
-        match candidate with
-        | "primary.test_model" ->
-          attempt_without_effect
-            (Error primary_error)
-            (Some checkpoint_after_primary)
-        | "fallback.test_model" ->
-          Alcotest.fail "no-progress retry gate should block fallback candidate"
-        | other -> Alcotest.failf "unexpected candidate %s" other)
-      [ "primary.test_model"; "fallback.test_model" ]
-  in
-  (match result with
-   | Error err ->
-     Alcotest.(check string)
-       "primary no-progress error preserved"
-       (Agent_core.Error.to_string primary_error)
-       (Agent_core.Error.to_string err)
-   | Ok runtime_id ->
-     Alcotest.failf "unexpected fallback success: %s" runtime_id);
-  Alcotest.(check (list string))
-    "attempted candidates"
-    [ "primary.test_model" ]
-    !attempts;
-  (match List.rev !gate_calls with
-   | [ (runtime_id, attempt, should_try_next) ] ->
-     Alcotest.(check string) "gate runtime" "primary.test_model" runtime_id;
-     Alcotest.(check int) "gate attempt" 0 attempt;
-     Alcotest.(check bool)
-       "gate sees no-progress error"
-       true
-       should_try_next
-   | calls ->
-     Alcotest.failf "expected one no-progress gate call, got %d"
-       (List.length calls));
-  let events = List.rev !events in
-  Alcotest.(check (list string))
-    "manifest events"
-    (List.map event_name
-       [
-         Runtime_manifest.Runtime_routed;
-         Runtime_manifest.Runtime_failed;
-       ])
-    (List.map (fun (event, _, _) -> event_name event) events)
-
 let accept_no_progress_error ~response_shape ~stop_reason scope =
   Keeper_internal_error.core_error_of_masc_internal_error
     (Keeper_internal_error.Accept_rejected
@@ -1047,9 +986,9 @@ let no_progress_heads =
    If the walk ever stops at the head, the deletion becomes a regression, and
    this test is what breaks.
 
-   With the walk's default gates, a head that made no progress moves the same
-   turn to the lane's next candidate. The defaults are what the one production
-   caller passes while no checkpoint stage has been reached: [allow_retry] is
+   A head that made no progress moves the same turn to the lane's next
+   candidate. The fixture allows a retry, as the one production caller does
+   while no checkpoint stage has been reached: [allow_retry] is
    [same_run_retry_allowed], which is true before a checkpoint and false after
    it, and then the head defers to the next keeper cycle instead. *)
 let test_attempt_loop_moves_past_no_progress_by_default () =
@@ -1063,7 +1002,7 @@ let test_attempt_loop_moves_past_no_progress_by_default () =
        let attempts = ref [] in
        let events = ref [] in
        let result =
-         Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+         Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
            ~runtime_id:"resilient"
            ~runtime_id_of:(fun runtime_id -> runtime_id)
            ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -1093,55 +1032,12 @@ let test_attempt_loop_moves_past_no_progress_by_default () =
          !attempts)
     no_progress_heads
 
-let test_attempt_loop_does_not_gate_network_retry () =
-  let attempts = ref [] in
-  let gate_called = ref false in
-  let events = ref [] in
-  let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector events)
-      ~allow_accept_no_progress_retry:(fun ~runtime_id:_ ~attempt:_ _ ->
-        gate_called := true;
-        false)
-      ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
-        attempts := !attempts @ [ runtime_id ];
-        match candidate with
-        | "primary.test_model" ->
-          attempt_without_effect
-            (Error (retryable_network_error "primary network failed"))
-            None
-        | "fallback.test_model" -> attempt_without_effect (Ok runtime_id) None
-        | other -> Alcotest.failf "unexpected candidate %s" other)
-      [ "primary.test_model"; "fallback.test_model" ]
-  in
-  (match result with
-   | Ok runtime_id ->
-     Alcotest.(check string) "fallback selected" "fallback.test_model" runtime_id
-   | Error e ->
-     Alcotest.failf
-       "expected fallback success, got %s"
-       (Agent_core.Error.to_string e));
-  Alcotest.(check bool)
-    "network retry does not call no-progress gate"
-    false
-    !gate_called;
-  Alcotest.(check (list string))
-    "attempted candidates"
-    [ "primary.test_model"; "fallback.test_model" ]
-    !attempts;
-  Alcotest.(check int)
-    "network retry still emits all manifest events"
-    4
-    (List.length !events)
-
 let test_http_429_preserves_unknown_scope_and_fallback () =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     Runtime_quota_window.reset_for_testing ();
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
       let attempts = ref [] in
-      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+      let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -1185,7 +1081,7 @@ let test_attempt_context_tracks_remaining_untried_candidates () =
       (Keeper_provider_refusal.Account_busy { provider = "p1"; account_id = "acct-1" })
   in
   let _ =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"seat_lane"
       ~runtime_id_of:Fun.id
@@ -1203,7 +1099,7 @@ let test_attempt_context_tracks_remaining_untried_candidates () =
     (List.rev !observed);
   let observed_resumed = ref [] in
   let _ =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"seat_lane"
       ~runtime_id_of:Fun.id
@@ -1281,7 +1177,7 @@ let test_attempt_loop_reorders_shared_quota_sibling_same_turn () =
       (fun () ->
          let attempts = ref [] in
          let result =
-           Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+           Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
              ~runtime_id:"quota_lane"
              ~runtime_id_of:Fun.id
              ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1326,7 +1222,7 @@ let test_typed_checkpoint_is_the_same_run_retry_authority () =
   let primary_error = retryable_network_error "response-stage failure" in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -1350,7 +1246,7 @@ let test_attempt_loop_preserves_last_core_error () =
   let events = ref [] in
   let observed_errors = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -1426,7 +1322,7 @@ let input_capacity_error reason =
 let test_attempt_loop_input_capacity_advances_to_measurable_candidate () =
   let attempts = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1467,7 +1363,7 @@ let test_attempt_loop_overflow_tries_next_candidate () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -1505,7 +1401,7 @@ let test_attempt_loop_overflow_on_last_candidate_is_terminal () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -1538,7 +1434,7 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
   let attempt_errors = ref [] in
   let lane_terminal = ref None in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1548,8 +1444,8 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
       ~composed_request_of:(fun ~attempt ->
         (* The overflowed request was large; the fallback's was small. *)
         match attempt with
-        | 0 -> Keeper_lane_walk.Composed { transmitted_bytes = 300_000 }
-        | _ -> Keeper_lane_walk.Composed { transmitted_bytes = 1_200 })
+        | 0 -> Keeper_composed_request.Composed { transmitted_bytes = 300_000 }
+        | _ -> Keeper_composed_request.Composed { transmitted_bytes = 1_200 })
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
         attempts := !attempts @ [ runtime_id ];
         match candidate with
@@ -1603,7 +1499,7 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
     Alcotest.(check string)
       "the composed request belongs to the overflow's attempt"
       "300000"
-      (Keeper_lane_walk.composed_request_to_string terminal.last_composed_request);
+      (Keeper_composed_request.to_string terminal.last_composed_request);
     Alcotest.(check bool)
       "the reported lane error is the overflow itself"
       true
@@ -1616,7 +1512,7 @@ let test_attempt_loop_midwalk_terminal_outranks_observed_overflow () =
   let attempts = ref [] in
   let lane_terminal = ref None in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1666,7 +1562,7 @@ let test_attempt_loop_reports_pre_dispatch_refusal_disposition () =
   let attempt_errors = ref [] in
   let lane_terminal = ref None in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1753,7 +1649,7 @@ let candidate_access_errors =
 let test_candidate_access_denial_reaches_the_next_declared_runtime () =
   List.iter (fun (label, denied) ->
     let attempts = ref [] in
-    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -1772,7 +1668,7 @@ let test_access_failover_preserves_effect_and_caller_authority () =
   List.iter (fun (_label, denied) ->
     List.iter (fun disposition ->
       let attempts = ref 0 in
-      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+      let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -1796,9 +1692,9 @@ let test_access_failover_preserves_effect_and_caller_authority () =
        Masc.Keeper_provider_attempt_effect.Observation_unavailable];
     let attempts = ref 0 in
     let deferred = ref [] in
-    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
       ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
@@ -1838,7 +1734,7 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
   in
   List.iter (fun (denied, expected) ->
     let attempts = ref [] in
-    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -1984,17 +1880,9 @@ let suites =
             `Quick
             test_effect_fence_outranks_an_earlier_overflow
       ; Alcotest.test_case
-            "attempt loop blocks no-progress when gate denies"
-            `Quick
-            test_attempt_loop_blocks_no_progress_when_gate_denies
-      ; Alcotest.test_case
             "attempt loop moves past no-progress by default"
             `Quick
             test_attempt_loop_moves_past_no_progress_by_default
-      ; Alcotest.test_case
-            "attempt loop does not gate network retry"
-            `Quick
-            test_attempt_loop_does_not_gate_network_retry
       ; Alcotest.test_case
             "hard quota reorders shared sibling in same turn"
             `Quick

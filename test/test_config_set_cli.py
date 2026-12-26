@@ -112,10 +112,10 @@ class StandIn:
     """A server that answers readiness and serves RUNTIME_TOML as its
     runtime.toml, recording every request and what the command sends."""
 
-    def __init__(self, ready=True, save_status=200, speaking=None, before_source=None,
-                 source_text=RUNTIME_TOML, searxng_response=None):
+    def __init__(self, ready=True, save_status=200, speaking=None, listening=None,
+                 before_source=None, source_text=RUNTIME_TOML, searxng_response=None):
         self.ready, self.save_status = ready, save_status
-        self.speaking = speaking
+        self.speaking, self.listening = speaking, listening
         # Runs once the command asked for runtime.toml, before it is answered.
         self.before_source = before_source
         # The same for readiness and for the voice setup read, once each.
@@ -153,9 +153,11 @@ class StandIn:
                     hook, stand_in.before_voice = stand_in.before_voice, None
                     if hook is not None:
                         hook()
-                    tts = None if stand_in.speaking is None else {"endpoints": stand_in.speaking}
+                    def section(endpoints):
+                        return None if endpoints is None else {"endpoints": endpoints}
                     self.answer(200, {"revision": VOICE_REVISION, "source": None,
-                                      "tts": tts, "stt": None})
+                                      "tts": section(stand_in.speaking),
+                                      "stt": section(stand_in.listening)})
                 elif self.path.startswith("/searxng/search?") and searxng_response is not None:
                     self.answer(*searxng_response)
                 else:
@@ -591,16 +593,21 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(server.save_paths, ["/api/v1/voice/setup"])
         self.assertFalse(runtime_toml(base).exists())
 
-    def test_voice_local_setup_reads_the_servers_speaking_endpoints(self):
-        root = self.scratch()
-        base = workspace(root)
-        sign_in(base)
-        server = self.stand_in(root, base, speaking=[{"id": "macos-say", "kind": "espeak_ng"}])
-        result = masc_command(root, "voice-local-setup", "--base-path", str(base),
-                              "--port", str(server.port), "--voice", "Yuna")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("already names another provider", result.stderr)
-        self.assertEqual(server.saves, [])
+    def test_voice_local_setup_reads_the_servers_endpoints(self):
+        for section, endpoint, arguments in (
+                ("speaking", {"id": "macos-say", "kind": "espeak_ng"}, ("--voice", "Yuna")),
+                ("listening", {"id": "whisper-local", "kind": "openai_compat"},
+                 ("--model", "/fixture/ggml-base.bin"))):
+            with self.subTest(arguments=arguments):
+                root = self.scratch()
+                base = workspace(root)
+                sign_in(base)
+                server = self.stand_in(root, base, **{section: [endpoint]})
+                result = masc_command(root, "voice-local-setup", "--base-path", str(base),
+                                      "--port", str(server.port), *arguments)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(endpoint["id"], result.stderr)
+                self.assertEqual(server.saves, [])
 
     def test_voice_local_setup_refused_by_the_server_writes_nothing(self):
         root = self.scratch()

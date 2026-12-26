@@ -1256,9 +1256,9 @@ let members_turn_query =
 let node_turn_query =
   "query Q($id: ID!) { node(id: $id) { ... on Keeper { activeTurn { " ^ turn_selection ^ " } } } }"
 
-let counting_census calls config =
+let counting_census calls ~caller config =
   incr calls;
-  Server_keeper_waiting_inventory.keeper_turns_by_name config
+  Server_keeper_waiting_inventory.keeper_turns_by_name ~caller config
 
 (* The server connects the pending-confirm reader when the operator tools
    load; this suite does not load them, so the waiting census would report the
@@ -1420,7 +1420,9 @@ let test_active_turn_refusal_and_failures () =
       (List.map (fun _ -> expected) turns) (error_messages page)
   in
   calls := 0;
-  let failing_census (_ : Workspace.config) = incr calls; Error "census offline" in
+  let failing_census ~caller:(_ : Keeper_access.caller) (_ : Workspace.config) =
+    incr calls; Error "census offline"
+  in
   check_field_errors "unreadable census" ~expected:"keeper name census failed: census offline"
     (graphql_json ~config ~fx ~instance ~caller ~keeper_turn_census:failing_census
        members_turn_query);

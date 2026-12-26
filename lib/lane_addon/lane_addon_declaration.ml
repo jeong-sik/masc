@@ -37,14 +37,55 @@ let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
     "messages",`List (List.map (fun text -> `String text) d.messages)]]
 let error_to_json error = `Assoc ["error",`String error.message;"code",`String (code error.code);
   "current",(match error.current with None -> `Null | Some d -> document_to_json d)]
+let state_name = function
+  | Created -> "created" | Saved -> "saved" | Unchanged -> "unchanged" | Removed -> "removed"
+let durability_name = function Durable -> "durable" | Unconfirmed _ -> "unconfirmed"
+
 let receipt_to_json receipt =
-  let state = match receipt.state with Created -> "created" | Saved -> "saved"
-    | Unchanged -> "unchanged" | Removed -> "removed" in
-  let durability, detail = match receipt.durability with
-    | Durable -> "durable",None | Unconfirmed detail -> "unconfirmed",Some detail in
+  let detail = match receipt.durability with Durable -> None | Unconfirmed detail -> Some detail in
   `Assoc ["document",document_to_json receipt.document;
-    "write",`Assoc ["state",`String state;"durability",`String durability;"detail",Json_encode.string_opt detail];
+    "write",`Assoc ["state",`String (state_name receipt.state);
+                    "durability",`String (durability_name receipt.durability);
+                    "detail",Json_encode.string_opt detail];
     "application",`String "pending_reconciliation"]
+
+(* Report the file change independently of any later worker transition.
+   A broken file may have no installation. Neither its name nor an earlier
+   occupant can establish one. The fsync error may contain a private path. *)
+type change_source = Document_write of durability | Instance_detach of string
+
+let log_change ~installation_id state source =
+  let context, note = match source with
+    | Document_write durability ->
+        ["durability", `String (durability_name durability)],
+        (match durability with Durable -> "" | Unconfirmed _ -> ", durability unconfirmed")
+    | Instance_detach id -> ["instance_id", `String id], " on detach"
+  in
+  let level = match state, source with
+    | Removed, _ | _, Document_write (Unconfirmed _) -> Log.Warn
+    | (Created | Saved | Unchanged), (Document_write Durable | Instance_detach _) -> Log.Info
+  in
+  let outcome = state_name state in
+  Log.LaneAddon.emit level
+    ~details:(`Assoc (["event", `String "declaration"; "outcome", `String outcome;
+                      "installation_id", Json_encode.string_opt installation_id] @ context))
+    ("declaration " ^ outcome ^ note)
+
+let log_detach_removal ~installation_id ~instance_id =
+  log_change ~installation_id:(Some installation_id) Removed (Instance_detach instance_id)
+
+let log_write ~previous receipt =
+  match receipt.state with
+  | Unchanged -> ()
+  | Created | Saved | Removed ->
+      let source = Document_write receipt.durability in
+      let installation_id = receipt.document.installation_id in
+      (* Changing the id retires the old declaration. Each installation's
+         history names only itself. *)
+      if Option.is_some previous && previous <> installation_id then
+        log_change ~installation_id:previous Removed source;
+      log_change ~installation_id receipt.state source
+
 let fields allowed = function
   | `Assoc fields ->
       let names = List.map fst fields in
@@ -195,17 +236,19 @@ let create_or_save ~replace_file ~packages ~workspace ~directory ~path ~source_t
       if latest <> bytes then
         let current = Option.map (describe ~packages ~workspace ~snapshot ~path) latest in
         reject ?current Revision_conflict "declaration changed while its candidate was validated"
-      else match current with
-      | None -> create ~replace_file ~directory ~document
-      | Some observed when observed.source_text=source_text ->
-          let sync = try
-            let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
-            Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd);
-            Directory_fsync.run directory;
-            Durable
-          with Unix.Unix_error (error,call,path) -> Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error) in
-          Ok {document;state=Unchanged;durability=sync}
-      | Some _ -> replacement_result ~document ~state:Saved (replace_file path source_text)
+      else
+        let* receipt = match current with
+          | None -> create ~replace_file ~directory ~document
+          | Some observed when observed.source_text=source_text ->
+              let sync = try
+                let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
+                Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd);
+                Directory_fsync.run directory;
+                Durable
+              with Unix.Unix_error (error,call,path) -> Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error) in
+              Ok {document;state=Unchanged;durability=sync}
+          | Some _ -> replacement_result ~document ~state:Saved (replace_file path source_text) in
+        Ok (Option.bind current (fun d -> d.installation_id), receipt)
 
 (* The text need not load and the inventory need not be complete: a broken
    declaration must be removable too. The inventory is read before the bytes
@@ -227,14 +270,19 @@ let remove ~packages ~workspace ~directory ~path ~expected_source_revision =
         Ok {document;state=Removed;durability}
       end
 
-let write_with ~replace_file ~packages ~workspace ~directory request = protect (fun () ->
-  let path = Filename.concat directory request.file_name in
-  let create_or_save = create_or_save ~replace_file ~packages ~workspace ~directory ~path in
-  match request.change with
-  | Create {source_text} -> create_or_save ~source_text ~expected_source_revision:None
-  | Save {source_text;expected_source_revision} ->
-      create_or_save ~source_text ~expected_source_revision:(Some expected_source_revision)
-  | Remove {expected_source_revision} -> remove ~packages ~workspace ~directory ~path ~expected_source_revision)
+let write_with ~replace_file ~packages ~workspace ~directory request =
+  let* previous, receipt = protect (fun () ->
+    let path = Filename.concat directory request.file_name in
+    let create_or_save = create_or_save ~replace_file ~packages ~workspace ~directory ~path in
+    match request.change with
+    | Create {source_text} -> create_or_save ~source_text ~expected_source_revision:None
+    | Save {source_text;expected_source_revision} ->
+        create_or_save ~source_text ~expected_source_revision:(Some expected_source_revision)
+    | Remove {expected_source_revision} ->
+        let* receipt = remove ~packages ~workspace ~directory ~path ~expected_source_revision in
+        Ok (None, receipt)) in
+  log_write ~previous receipt;
+  Ok receipt
 
 let write ~packages ~workspace ~directory request =
   write_with ~replace_file:Fs_compat.save_file_atomic_strict_staged ~packages ~workspace ~directory request

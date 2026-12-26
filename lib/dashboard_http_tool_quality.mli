@@ -1,13 +1,6 @@
 (** What [Query.toolQuality] answers from: the Keeper tool-call log as rates
-    per tool, Keeper, runtime, thinking mode and hour, with failure outputs
-    classified into canonical reason codes. *)
-
-val classify_failure_output : string -> string
-(** Map a raw tool-call failure output (which may carry an
-    [error: ] / [tool_error: ] prefix and a JSON envelope) to a
-    canonical reason code. Falls back to a normalised free-text
-    classification or to ["parse_error"] /
-    ["unknown_error"] / ["empty_output"] when nothing matches. *)
+    per tool, Keeper, runtime, thinking mode and hour, and the failed calls per
+    kind. *)
 
 val unknown_runtime_profile_bucket : string
 (** Bucket emitted by {!aggregate_summary} when a tool-call record carries no
@@ -47,6 +40,9 @@ module Summary : sig
 
   type failure_row =
     { category : string
+        (** How the call's process ended (["exit_2"], ["timeout"]), else the
+            call's {!Tool_result.tool_failure_class}, else ["unclassified"].
+            Never text of the call. *)
     ; count : int
     }
 

@@ -165,11 +165,13 @@ let prepare_github_identity_secret_files ?timeout_sec t =
           | Ok () -> ensure_bound ())))
   else
     (* The persistent Docker container mounts the stable config directory
-       read-only, so the token that must stay redacted is the stable
-       hosts.yml and binding is [ensure_started] itself -- a central login
-       reaches the running container through the mount, with the derived
-       gitconfig refreshed at adoption. An unconfigured keeper exposes no
-       credential file. *)
+       read-only, so what must stay redacted is the stable hosts.yml and
+       binding is [ensure_started] itself -- a central login reaches the
+       running container through the mount, with the derived gitconfig
+       refreshed at adoption. The file is named for a Keeper that is not
+       logged in, too: it may hold the token of an account that is no longer
+       in use, and a container started before still shows it. A file that is
+       not there redacts nothing. *)
     match ensure_started_with_cause ?timeout_sec t with
     | Error _ as error -> error
     | Ok _container_name ->
@@ -179,6 +181,9 @@ let prepare_github_identity_secret_files ?timeout_sec t =
            ~keeper_name:t.meta.name
        with
        | Error detail -> Error (Identity_unavailable detail)
-       | Ok None -> Ok []
-       | Ok (Some dir) -> Ok [ Filename.concat dir "hosts.yml" ])
+       | Ok (None | Some _) ->
+         Ok
+           (Keeper_github_identity.secret_files_of_base_path
+              ~base_path:t.config.base_path
+              ~keeper_name:t.meta.name))
 ;;

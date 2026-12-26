@@ -11,26 +11,25 @@ import {
   gqlTaskHistoryFirstRead,
   gqlTaskHistoryNextRead,
   gqlTaskHistoryPage,
-  gqlTaskHistoryProblem,
   shownTaskHistory,
   taskHistoryDisclosure,
   toggleTaskHistory,
 } from '../../test-support/task-history'
 import { TaskHistorySection } from './task-history-section'
 
-// The way through the tab (open, next page, changed ledger, another Task) is
-// in work.test.ts. Here are the answers that stop a read, and reads that fail.
+// The way through the tab (open, next page, another Task) is in work.test.ts.
+// Here are the answers without a history, and reads that fail.
 
 const TASK = 'task-7'
 const REREAD = '처음부터 다시 읽기'
 const MORE = '이전 이력 더 불러오기'
 const NO_HISTORY = '기록된 이력이 없습니다.'
 
-const step = (n: number) => ({ offset: n * 100, event: { kind: `step-${n}` } })
+const step = (n: number) => ({ older: n, event: { type: `step-${n}` } })
 const firstPage = (history: object) => Response.json(gqlTaskHistoryFirstRead(TASK, history))
 const nextPage = (history: object) => Response.json(gqlTaskHistoryNextRead(TASK, history))
 const unavailable = () => Response.json({ error: 'ledger store offline' }, { status: 503 })
-const invalidEvent = () => gqlTaskHistoryProblem({ __typename: 'TaskHistoryInvalidEvent', file: 'events/2026-12/15.jsonl', offset: 4096 })
+const damagedPage = () => nextPage(gqlTaskHistoryPage([step(1)], { unreadableRows: 1 }))
 /** An answer held back until the test gives it. */
 function heldAnswer() {
   let give!: (response: Response) => void
@@ -86,19 +85,12 @@ describe('Task history section', () => {
     resetAuthStateForTests()
   })
 
-  it.each([
-    [{ __typename: 'TaskHistoryInvalidEvent', file: 'events/2026-12/15.jsonl', offset: 4096 }, ['events/2026-12/15.jsonl', '4096']],
-    [{ __typename: 'TaskHistoryInvalidLayout', entry: 'activity-events/notes' }, ['activity-events/notes']],
-    [{ __typename: 'TaskHistoryUnavailable' }, []],
-    // A problem a newer server names is shown under that name.
-    [{ __typename: 'TaskHistoryFromANewerServer' }, ['TaskHistoryFromANewerServer']],
-  ])('tells ledgers it cannot read apart from an empty history: %o', async (problem, named) => {
-    const section = drawSection([firstPage(gqlTaskHistoryProblem(problem))])
+  it('says how many rows of the ledger could not be read', async () => {
+    const section = drawSection([firstPage(gqlTaskHistoryPage([step(1)], { unreadableRows: 3 }))])
     toggleTaskHistory(section.container)
     await waitFor(() => expect(section.alerts()).toHaveLength(1))
-    for (const part of named) expect(section.alerts()[0]).toContain(part)
-    expect(section.says(NO_HISTORY)).toBe(false)
-    expect(section.summary()).not.toMatch(/\d/)
+    expect(section.alerts()[0]).toContain('3')
+    expect(shownTaskHistory(section.container)).toEqual(['step-1'])
   })
 
   it('counts an empty history as none', async () => {
@@ -159,9 +151,7 @@ describe('Task history section', () => {
   })
 
   // One read is out at a time: "더 불러오기" waits while a read is out, and a
-  // reread cancels the read it replaces. A further page that answered after
-  // a reread would put its problem on the new list, though Relay leaves its
-  // events out: they do not follow the new list's last cursor.
+  // reread cancels the read it replaces.
   it('starts over while a further page is out, and the page it cancelled does not land', async () => {
     const more = heldAnswer()
     const reread = heldAnswer()
@@ -182,7 +172,7 @@ describe('Task history section', () => {
 
     await act(async () => { reread.give(firstPage(gqlTaskHistoryPage([step(4)], { hasNextPage: true }))) })
     await waitFor(() => expect(shownTaskHistory(section.container)).toEqual(['step-4']))
-    await giveLate(more, nextPage(invalidEvent()))
+    await giveLate(more, damagedPage())
     expect(shownTaskHistory(section.container)).toEqual(['step-4'])
     expect(section.alerts()).toEqual([])
     expect(section.button(MORE).disabled).toBe(false)
@@ -228,7 +218,7 @@ describe('Task history section', () => {
     section.redraw()
     toggleTaskHistory(section.container)
     await waitFor(() => expect(shownTaskHistory(section.container)).toEqual(['step-10', 'step-9']))
-    await giveLate(left, nextPage(invalidEvent()))
+    await giveLate(left, damagedPage())
     expect(shownTaskHistory(section.container)).toEqual(['step-10', 'step-9'])
     expect(section.alerts()).toEqual([])
   })

@@ -57,23 +57,24 @@ let of_request
       ~sent
   : Keeper_carried_range.sent_request
   =
-  let carried_atoms, turn_context, tail_bytes =
+  let atom_count = view.composed.history_atom_count in
+  let first_atom, ends, turn_context, tail_bytes =
     Keeper_message_measurement.offload_model_input_cpu (fun () ->
       let from_history = List.filter is_from_history view.carried in
       let _, carried_atoms = Tail.annotate from_history in
-      ( carried_atoms
+      let first_atom =
+        if carried_atoms = 0 then atom_count else view.composed.projection.dropped_atoms
+      in
+      ( first_atom
+      , ends ~digest_at:(Tail.opening_digest range.openings) ~first_atom ~atom_count
       , List.exists Tail.is_extra_context from_history
       , tail_bytes ~measure_message_bytes sent ))
-  in
-  let atom_count = view.composed.history_atom_count in
-  let first_atom =
-    if carried_atoms = 0 then atom_count else view.composed.projection.dropped_atoms
   in
   { request =
       { prefix_digest
       ; first_atom
       ; atom_count
-      ; ends = ends ~digest_at:(Tail.opening_digest range.openings) ~first_atom ~atom_count
+      ; ends
       ; tail_bytes
       ; turn_context
       ; turn_boundary = Keeper_carried_range.turn_boundary_for_ledger ctx.turn_boundary

@@ -157,6 +157,19 @@ let same_account (left : t) (right : t) =
 
 let string_array values = Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s) values)
 
+let toml_keys_of_tenant (tenant : tenant) =
+  [ "tenant_id", Otoml.string tenant.tenant_id
+  ; "tenant_remote_home", Otoml.string tenant.remote_home
+  ]
+  @ Option.fold ~none:[]
+      ~some:(fun id -> [ "tenant_corporation", Otoml.string id ])
+      tenant.corporation_id
+;;
+
+let toml_lines_of_tenant tenant =
+  Otoml.Printer.to_string (Otoml.TomlTable (toml_keys_of_tenant tenant))
+;;
+
 (** R00 serialization contract: derive the fixture/roundtrip TOML form from
     [t] itself instead of hand-writing it per test. [Runtime_toml]'s decoder
     is the consumer SSOT; this encoder is its type-derived mirror, so a field
@@ -165,17 +178,6 @@ let string_array values = Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s
     accepts — the endpoint name is the table header key, not a field, and a
     stray [name] entry would fail the whole load. *)
 let toml_of_endpoint (endpoint : t) : Otoml.t =
-  let tenant_fields =
-    match endpoint.tenant with
-    | None -> []
-    | Some tenant ->
-      [ "tenant_id", Otoml.string tenant.tenant_id
-      ; "tenant_remote_home", Otoml.string tenant.remote_home
-      ]
-      @ Option.fold ~none:[]
-          ~some:(fun id -> [ "tenant_corporation", Otoml.string id ])
-          tenant.corporation_id
-  in
   Otoml.TomlTable
     ([ ("host", Otoml.string endpoint.host)
     ; ("user", Otoml.string endpoint.user)
@@ -188,7 +190,7 @@ let toml_of_endpoint (endpoint : t) : Otoml.t =
     ; ("env_allowlist", string_array endpoint.env_allowlist)
     ; ("private_home", Otoml.boolean endpoint.private_home)
     ; ("allowed_paths", string_array endpoint.allowed_paths)
-    ] @ tenant_fields)
+    ] @ Option.fold ~none:[] ~some:toml_keys_of_tenant endpoint.tenant)
 
 (** Serialize one endpoint as the standard TOML text of its
     [exec.ssh.endpoints.<name>] table, ready to be a section of runtime.toml.

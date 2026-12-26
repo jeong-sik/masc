@@ -6,12 +6,21 @@ type origin = {
   output_id : string; identity : Lane_webhook_config.identity; protocol : Lane_webhook_config.protocol;
   principal_fingerprint : string; authority_revision : string; configuration_revision : string;
 }
-(** Who named the arrival. Only a sender's own delivery ID is stored as a
-    delivery and compared for retries; masc names nothing on its behalf. *)
+(** What named the arrival. A name is stored as its delivery and compared for
+    repeats. An arrival without one stays without: masc makes none up. *)
 type source =
   | Sender of Lane_webhook_wire.delivery
-      (** An authenticated HTTP arrival, with the delivery ID it carried if any. *)
+      (** An authenticated HTTP arrival. It is [Named] by the connection's
+          [event_key] ({!Lane_webhook_event_key.name}), or else by the
+          delivery ID it carried. *)
   | Test_signal  (** The operator's test signal from the Dashboard. *)
+
+(** What makes a second arrival under a stored name a repeat of the first. A
+    sender's own ID stands for one body, so it takes the [Same_bytes]. A name
+    from [event_key] stands for the fields it was made from, so the
+    [Same_name] is enough: a sender that tries again often writes a new time
+    into the body. *)
+type repeat = Same_bytes | Same_name
 type row = private {
   context : Lane_webhook_wire.context;
   origin : origin; source : source; event_id : string; body_digest : string;
@@ -29,12 +38,14 @@ type error =
   | Storage_error of string
 val error_to_string : error -> string
 val admit : config:Workspace.config -> origin:origin -> observed_at:float -> source:source ->
-  context:Lane_webhook_wire.context -> handoff:handoff -> body:string ->
+  repeat:repeat -> context:Lane_webhook_wire.context -> handoff:handoff -> body:string ->
   ((row * acceptance), error) result
 (** A repeated [Sender (Named _)] in the same binding names the first row and
-    records an attempt without publishing work; different bytes, context or
-    authority conflict. An unnamed arrival and a test signal are always a new
-    row with an event ID chosen once at admission. [handoff] is stored with a
+    records an attempt without publishing work. Another context or authority
+    conflicts. Other bytes conflict too, unless [repeat] is [Same_name]: then
+    the row keeps the first body, and the log names its event. An unnamed
+    arrival and a test signal are always a new row with an event ID chosen
+    once at admission. [handoff] is stored with a
     new row only: a repeat leaves the first decision as it was. Arrivals that
     come together are written one after another, and the wait for a turn has
     no time limit; outside an Eio fiber it ends with an error after five

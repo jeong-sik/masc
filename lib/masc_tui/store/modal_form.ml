@@ -560,19 +560,23 @@ let inline_modal_for kind =
           {
             Model.key = "addon_binding_json";
             label = Say.make ~ko:"바인딩 JSON 객체" ~en:"Binding JSON object";
-            value = "{}";
+            value = {|{"sources":[]}|};
             required = true;
             secret = false;
           };
         ]
-    | Nav.Addon_detach_confirm { instance_id; _ } ->
+    | Nav.Addon_detach_confirm { target; _ } ->
+        let id = Nav.addon_removal_id target in
+        let label = match target with
+          | Nav.Detach_worker _ ->
+              Say.make ~ko:("분리할 실행 ID 입력 · " ^ id) ~en:("Type the worker ID · " ^ id)
+          | Nav.Remove_inactive _ ->
+              Say.make ~ko:("해제할 설치 ID 입력 · " ^ id) ~en:("Type the installation ID · " ^ id)
+        in
         [
           {
             Model.key = "confirm_addon_detach";
-            label =
-              Say.make
-                ~ko:(Printf.sprintf "분리 확인: %s 입력" instance_id)
-                ~en:(Printf.sprintf "Confirm detach: type %s" instance_id);
+            label;
             value = "";
             required = true;
             secret = false;
@@ -941,6 +945,7 @@ let inline_modal_for kind =
     Model.submitting = false;
     Model.submission_id = 0;
     Model.board_attachments = Drafts.empty_board_attachments;
+    Model.addon_preview_at_open = None;
     Model.skill_target_at_open = None;
     Model.skill_preview_id = None;
     Model.note_prefill_id = None;
@@ -1040,7 +1045,12 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"패키지 매니페스트 경로 (카탈로그 모드에서 [n] 누르면 자동 입력)"
            ~en:"Manifest path (auto-seeded when pressing [n] in Catalog mode)")
-  | "addon_binding_json" | "addon_action_payload" ->
+  | "addon_binding_json" ->
+      Some
+        (Say.make
+           ~ko:"입력이 없어도 sources 배열을 남겨 두세요."
+           ~en:"Keep the sources array even when the package has no inputs.")
+  | "addon_action_payload" ->
       Some
         (Say.make
            ~ko:"유효한 JSON 객체 입력 (예: {})"
@@ -1053,8 +1063,8 @@ let modal_field_help ~key =
   | "confirm_addon_detach" ->
       Some
         (Say.make
-           ~ko:"인스턴스 ID 입력 후 Enter"
-           ~en:"Type the instance ID, then press Enter to detach")
+           ~ko:"대상과 설정 파일을 확인한 뒤 ID 입력 후 Enter"
+           ~en:"Review the target and its declaration. Type the ID and press Enter.")
   | "setup_login_input" ->
       Some
         (Say.make

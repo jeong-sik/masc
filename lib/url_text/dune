@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+;; Reading the text of a URL. It sits below every library that reads one, so
+;; it holds nothing but the uri library.
+
+(library
+ (name url_text)
+ (public_name masc.url_text)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries uri))

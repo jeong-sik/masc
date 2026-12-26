@@ -1,38 +1,11 @@
 (** Server_dashboard_http — Dashboard HTTP handlers (facade). *)
 
 include Server_dashboard_http_runtime_info
-open Server_utils
 
-(** Read the resolved-history page bounds. [?limit=<rows>] caps the returned
-    decisions and [?window=<minutes>] caps how far back they may be dated.
-    Both are clamped by the approval queue, which owns the bounds; the clamp
-    here only keeps a hostile query from allocating before that. [offset] and
-    [status_filter] used to be parsed and cache-keyed here while the projection
-    discarded them, which fragmented the cache across keys that computed
-    identical payloads — they are gone rather than silently ignored. *)
-let gate_page_bounds request =
-  let limit =
-    int_query_param
-      request
-      "limit"
-      ~default:Keeper_approval.Audit.recent_resolved_history_limit
-    |> clamp ~min_v:1 ~max_v:Keeper_approval.Audit.recent_resolved_max_limit
-  in
-  let window_minutes =
-    int_query_param
-      request
-      "window"
-      ~default:Keeper_approval.Audit.recent_resolved_default_window_minutes
-    |> clamp
-         ~min_v:Keeper_approval.Audit.recent_resolved_min_window_minutes
-         ~max_v:Keeper_approval.Audit.recent_resolved_max_window_minutes
-  in
-  limit, window_minutes
-;;
-
-let scoped_gate_http_json request ~base_path ~keepers ~decides ~principal =
-  let limit, window_minutes = gate_page_bounds request in
-  Dashboard_gate.scoped_json ~base_path ~keepers ~decides ~principal ~limit ~window_minutes
+let scoped_gate_http_json ~base_path ~keepers ~decides ~principal =
+  Dashboard_gate.scoped_json ~base_path ~keepers ~decides ~principal
+    ~limit:Keeper_approval.Audit.recent_resolved_history_limit
+    ~window_minutes:Keeper_approval.Audit.recent_resolved_default_window_minutes
 ;;
 
 type approval_resolve_http_error =

@@ -22,7 +22,7 @@ lanes = ["music/diagnostics"]
 max_reply_bytes = 262144
 
 [interface]
-presentation = '''{"description":"Music Studio projects and recent editor diagnostics","readings":[
+presentation = '''{"description":"음악 프로젝트와 최근 편집 기록을 확인합니다.","readings":[
   {"lane_id":"music/library","path":["total"],"label":"Projects","format":"number"},
   {"lane_id":"music/diagnostics","path":["surface"],"label":"Surface","format":"text"},
   {"lane_id":"music/diagnostics","path":["event"],"label":"Action","format":"text"},

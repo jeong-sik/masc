@@ -143,7 +143,7 @@ let refresh ~now (m : Model.t) =
               (Keeper_identity_rows.Identity_oauth
                  {
                    provider;
-                   attached = true;
+                   attachment = Keeper_identity_rows.Attached;
                    accounts = Keeper_identity_rows.Default_only | Keeper_identity_rows.Accounts_unlisted _;
                    _;
                  }) ->
@@ -172,7 +172,14 @@ let refresh ~now (m : Model.t) =
                     };
                 ],
                 None )
-          | Some (Keeper_identity_rows.Identity_oauth { attached = false; _ } | Keeper_identity_rows.Identity_github)
+          | Some
+              ( Keeper_identity_rows.Identity_oauth
+                  {
+                    attachment =
+                      Keeper_identity_rows.Unattached | Keeper_identity_rows.Attachment_unread;
+                    _;
+                  }
+              | Keeper_identity_rows.Identity_github )
           | None ->
               ([], None))
     in
@@ -377,8 +384,7 @@ let context_primary_action ~now (m : Model.t) =
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_addons_browser ->
-                if m.runtime.addon_catalog_mode then (m, [])
-                else if m.nav.pane_index = 1 then
+                if m.runtime.addon_view = Browser && m.nav.pane_index = 1 then
                   match
                     ( Runtime_browser_store.selected_browser_client m.runtime
                     , Runtime_browser_store.selected_browser_tab m.runtime )
@@ -405,7 +411,8 @@ let context_primary_action ~now (m : Model.t) =
                              ~en:"Select a browser client first")
                           m
                       , [] )
-                else if Runtime_addons_store.open_lane_addon_asks m.runtime <> [] then
+                else if m.runtime.addon_view <> Installations then (m, [])
+                else if Runtime_addons_store.selected_open_asks m.runtime <> [] then
                   open_addon_ask_modal ~now m
                 else (
                   match Runtime_addons_store.selected_addon_instance m.runtime with
@@ -606,35 +613,36 @@ let entity_approve_or_assign ~now (m : Model.t) =
     | Some keeper -> (
         match Keeper_identity_rows.selected_identity_entry m ~name:keeper with
         | Some
-            ( Keeper_identity_rows.Identity_oauth { provider; enabled; _ }
-            | Keeper_identity_rows.Identity_oauth_account { provider; enabled; _ } ) -> (
+            ( Keeper_identity_rows.Identity_oauth { provider; switch; _ }
+            | Keeper_identity_rows.Identity_oauth_account { provider; switch; _ } ) -> (
             match
               Rbac.decide m.auth_session Rbac.Admin_only
             with
             | Rbac.Denied reason -> rbac_denied_toast ~now reason m
-            | Rbac.Allowed ->
-                let next_enabled =
-                  not (Option.value ~default:false enabled)
-                in
-                ( Model.with_toast ~now ~level:Model.Toast_info
-                    (Say.make
-                       ~ko:
-                         (Printf.sprintf "OAuth 도구 전환: %s -> %s" provider
-                            (if next_enabled then "활성" else "비활성"))
-                       ~en:
-                         (Printf.sprintf "Toggling OAuth tools %s -> %s"
-                            provider
-                            (if next_enabled then "enabled" else "disabled")))
-                    m
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_oauth_identity_switch
-                            { keeper; provider; enabled = next_enabled };
-                      };
-                  ] ))
+            | Rbac.Allowed -> (
+                match Keeper_identity_rows.turned_switch ~provider switch with
+                | Error why ->
+                    (Model.with_toast ~now ~level:Model.Toast_warning why m, [])
+                | Ok next_enabled ->
+                    ( Model.with_toast ~now ~level:Model.Toast_info
+                        (Say.make
+                           ~ko:
+                             (Printf.sprintf "OAuth 도구 전환: %s -> %s" provider
+                                (if next_enabled then "활성" else "비활성"))
+                           ~en:
+                             (Printf.sprintf "Toggling OAuth tools %s -> %s"
+                                provider
+                                (if next_enabled then "enabled" else "disabled")))
+                        m
+                    , [
+                        Cmd.Http_post
+                          {
+                            epoch = m.epoch;
+                            req =
+                              Cmd.Post_oauth_identity_switch
+                                { keeper; provider; enabled = next_enabled };
+                          };
+                      ] )))
         | Some Keeper_identity_rows.Identity_github | None -> (m, []))
     | None ->
     match Model.active_inspector m with
@@ -1105,26 +1113,7 @@ let probe_sandbox ~now (m : Model.t) =
     && Nav.equal_workspace m.nav.workspace Nav.Runtime
     && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
   then
-    let runtime = Runtime_addons_store.toggle_addon_catalog_mode m.runtime in
-    let nav =
-      {
-        m.nav with
-        pane_index = 0;
-        zoomed = false;
-        pre_zoom_pane_index = None;
-      }
-    in
-    let next =
-      { m with nav; runtime }
-      |> Model.with_toast ~now ~level:Model.Toast_info
-           (if runtime.addon_catalog_mode then
-              Say.make ~ko:"Add-on 패키지 카탈로그 보기"
-                ~en:"Add-ons: Package Catalog browser"
-            else
-              Say.make ~ko:"Add-on 인스턴스 & 브라우저 보기"
-                ~en:"Add-ons: Instances & Browser view")
-    in
-    (next, View_fetches.fetches_for_current_view next)
+    Addon_navigation.toggle Catalog m
   else
   let target_opt =
     if Option.is_some m.nav.overlay then None
@@ -1178,6 +1167,8 @@ let refresh_browser_tabs ~now (m : Model.t) =
              Nav.Runtime_addons_browser -> (
         match Rbac.decide m.auth_session Rbac.Workspace_read with
         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+        | Rbac.Allowed when m.runtime.addon_view <> Browser ->
+            Addon_navigation.show Browser m
         | Rbac.Allowed ->
         match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl ->
@@ -1261,14 +1252,9 @@ let delete_selected ~now (m : Model.t) =
           && Nav.equal_workspace m.nav.workspace Nav.Runtime
           && Nav.equal_runtime_tab m.runtime.active_tab
                Nav.Runtime_addons_browser
-          && not m.runtime.addon_catalog_mode
+          && m.runtime.addon_view = Installations
         then
-          match Runtime_addons_store.selected_addon_instance m.runtime with
-          | Some inst ->
-              Nav_forms.open_inline_modal m
-                (Nav.Addon_detach_confirm
-                   { instance_id = inst.instance_id; title = inst.title })
-          | None -> (m, [])
+          open_selected_addon_removal ~now m
         else if Pane_focus.is_memory_explorer_surface m then
           let knowledge =
             Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff

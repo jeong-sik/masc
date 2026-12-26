@@ -63,6 +63,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
       submitting = false;
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
+      addon_preview_at_open = None;
       skill_target_at_open = None;
       skill_preview_id = None;
       note_prefill_id = None;

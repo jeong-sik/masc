@@ -201,7 +201,7 @@ val revoke :
   post:Keeper_oauth_post.t ->
   ?client_secret:string ->
   ?auth_method:Keeper_oauth_provider.token_endpoint_auth_method ->
-  url:string ->
+  url:Https_address.t ->
       (** the server's revocation endpoint, from
           {!Keeper_oauth_discovery.revocation_endpoint}. Taken as an argument
           rather than read from the discovery record so a caller that has no

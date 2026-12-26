@@ -492,6 +492,53 @@ let test_outcome_tags () =
   | _ -> fail "unknown outcome must not be interpreted from the terminal reason"
 ;;
 
+(* A failed turn that a person has to act on is told to everybody who is signed
+   in, and what a provider answers can quote what one person wrote. The log
+   still holds a broadcast that was written with that answer in it. *)
+let test_a_broadcast_leaves_out_the_errors_words () =
+  with_workspace @@ fun config ->
+  let words = "meant for one person" in
+  let sandbox_root = "/srv/sandboxes/receipt-kept" in
+  ignore
+    (Activity_graph.emit config ~kind:"keeper.operator_broadcast_required"
+       ~payload:
+         (`Assoc
+           [ "sandbox", `Assoc [ "sandbox_root", `String sandbox_root ]
+           ; "error_message", `String words
+           ])
+       ()
+     : Activity_graph.event);
+  let error = Agent_core.Error.Api (Agent_core.Retry.AuthError { message = words }) in
+  let terminal_reason = Keeper_terminal_reason.Failed error in
+  Receipt.append config
+    { (receipt ~ended_at:first) with
+      outcome = `Error
+    ; terminal_reason
+    ; runtime_outcome = Receipt.Runtime_failed
+    ; error_message = Some (Agent_core.Error.to_string error)
+    ; sandbox_root = Some sandbox_root
+    };
+  let events =
+    match Public_activity_window.read config with
+    | Ok window -> window.events
+    | Error error -> fail (Dated_jsonl.read_error_to_string error)
+  in
+  check (list (option string)) "the new row says why the turn ended"
+    [ Some (Keeper_terminal_reason.to_wire terminal_reason) ]
+    (List.map
+       (fun (event : Activity_graph.event) ->
+          Yojson.Safe.Util.(event.payload |> member "terminal_reason_code" |> to_string_option))
+       events);
+  let shown =
+    String.concat "\n"
+      (List.map (fun event -> Yojson.Safe.to_string (Activity_graph.event_to_yojson event)) events)
+  in
+  check bool "but not in the error's words" false
+    (Astring.String.is_infix ~affix:words shown);
+  check bool "nor where the sandbox is" false
+    (Astring.String.is_infix ~affix:sandbox_root shown)
+;;
+
 let () =
   Fact_cell.keep_in_this_process ();
   run
@@ -505,6 +552,8 @@ let () =
         ; test_case "manifest failure preserves publication" `Quick test_manifest_failure
         ; test_case "commit survives interruption before notification" `Quick test_interrupt_committed
         ; test_case "an interrupted backfill links its own day" `Quick test_interrupted_backfill
+        ; test_case "a broadcast leaves out the error's words" `Quick
+            test_a_broadcast_leaves_out_the_errors_words
         ]
     ; ( "the newest receipt is the store's kept fact"
       , [ test_case "outcome tags survive storage and unknown tags fail" `Quick test_outcome_tags

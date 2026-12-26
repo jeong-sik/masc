@@ -132,6 +132,9 @@ type get_request =
   | Get_connectors
   | Get_browser_lane
   | Get_lane_addons
+  | Get_addon_history
+  | Get_addon_impact of Wire_addon_impact.target
+  | Get_addon_logs of Wire_addon_impact.log_target
   | Get_mcp_clients
   | Get_sandboxes
   | Get_keeper_sandbox of { keeper : string }
@@ -457,11 +460,12 @@ type post_request =
     }
   | Post_lane_addon_attach of {
       manifest_path : string;
+      expected_execution_revision : string option;
       run_id : string;
       binding : Yojson.Safe.t;
       from_modal : bool;
     }
-  | Post_lane_addon_detach of { instance_id : string }
+  | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {
       instance_id : string;
       expected_incarnation : string;

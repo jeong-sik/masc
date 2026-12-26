@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceInspectPayload } from '../types'
+import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -44,9 +45,9 @@ import { useAutonomousTurns } from './keeper-chat-autonomous'
 import { KeeperChatBtwBox, useBtwQuery } from './keeper-chat-btw'
 import { KeeperChatComposer } from './keeper-chat-composer'
 import { useDiscordReply } from './keeper-chat-discord-reply'
-import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
+import { keeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
 import { useTranscriptExpansion } from './keeper-chat-expansion'
-import { useChatHistory } from './keeper-chat-history'
+import { useChatHistory, type ChatReadProblem } from './keeper-chat-history'
 import { useChatLive, useChatRefresh } from './keeper-chat-live'
 import { LiveTurnCard, useLiveTurn } from './keeper-chat-live-turn'
 import { KeeperChatMessage } from './keeper-chat-message'
@@ -61,20 +62,27 @@ import { isToolGroupOpen, ToolActivityGroup, type ChatToolCards } from './keeper
 import { useOpenToolResults, useToolResults } from './keeper-chat-tool-results'
 import { KeeperChatToolbar } from './keeper-chat-toolbar'
 import { useTurnCacheHits } from './keeper-chat-turn-cache'
+import { keeperStatusSentence } from './keeper-status-sentence'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
-import {
-  cancelQueuedChatOperation,
-  moveQueuedChatOperationToEndApi,
-  runQueuedChatOperationNext,
-} from './chat-queue-api'
+import { moveQueuedChatOperationToEndApi, runQueuedChatOperationNext } from './chat-queue-api'
 import { isWaitingUnavailable } from './turn-context'
-import type { ChatToolBlock, ChatTranscriptEntry, KeeperRosterItem, KeeperWaitingInventoryData } from './types'
+import type {
+  ChatToolBlock,
+  ChatTranscriptEntry,
+  KeeperRosterItem,
+  KeeperWaitingInventoryData,
+  QueuedChatOperation,
+} from './types'
 
 const NO_CARDS: ReadonlyMap<ChatToolBlock, ConnectorPresentation> = new Map()
 
+const UNREAD: Readonly<Record<ChatReadProblem['read'], { readonly name: string; readonly says: string }>> = {
+  latest: { name: '대화 기록', says: '대화 기록을 읽지 못했습니다' },
+  earlier: { name: '이전 대화', says: '이전 대화를 읽지 못했습니다' },
+}
+
 export interface KeeperChatTabProps {
   readonly keeper: KeeperRosterItem
-  readonly composerDraft?: KeeperChatDraft
   readonly turnSnapshot?: TurnSnapshot
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onSelectKeeper?: (name: string) => void
@@ -98,6 +106,20 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                 : '워크스페이스 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
           </p>
         </div>
+      </div>
+    `
+  }
+  // Nobody owns the conversation of a Keeper that never started: the server
+  // refuses its queue reads and every message to it. Say what starts it instead.
+  if (props.keeper.declaration) {
+    const status = keeperStatusSentence({
+      keeper: props.keeper,
+      turnStatus: undefined,
+      restartButton: canAdminOperatorKeeper(props.keeper.ownership, session) ? 'boot' : 'none',
+    })
+    return html`
+      <div className="kp-scroll-pane" data-keeper-tab="chat">
+        <div className="kp-empty" role="status">${status.says}${status.next !== null && ` ${status.next}`}</div>
       </div>
     `
   }
@@ -180,7 +202,7 @@ function QueuedMessages({ queue, keeperName, canAdmin, onRetry }: {
       }}
       onRunNext=${(id: string) => void queue.change(id, runQueuedChatOperationNext)}
       onMoveToEnd=${(id: string) => void queue.change(id, moveQueuedChatOperationToEndApi)}
-      onCancel=${(id: string) => void queue.change(id, cancelQueuedChatOperation)}
+      onCancel=${(operation: QueuedChatOperation) => void queue.cancel(operation)}
     />
   `
 }
@@ -201,7 +223,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const shellRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const approvalsRef = useRef<KeeperChatApprovalsHandle>(null)
-  const [problem, setProblem] = useState<string | null>(null)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [operations] = useState(createChatOperations)
 
@@ -209,9 +230,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const messages = useChatMessages(keeperName)
   const { entries } = messages
   const draftScope = keeperChatDraftScope(keeper, session, epoch)
-  const draft = useKeeperChatDraft(draftScope, props.composerDraft)
+  const draft = useMemo(() => keeperChatDraft(draftScope), [draftScope])
+  const isSideOpen = draft.isSideOpen.value
   const reads = useChatRefresh()
-  const queue = useChatQueue(keeperName, epoch, scope, reads.refresh)
+  const btw = useBtwQuery(keeper, { scope, operations, draft })
+  const queue = useChatQueue(keeperName, epoch, { scope, messages, draft, btw, composerRef, refresh: reads.refresh })
   const cacheHits = useTurnCacheHits(keeperName, epoch, canReadChat, entries)
   const discord = useDiscordReply(epoch, canAdminKeeper && 'accountId' in session, entries)
   const panel = useChatSidePanel({ keeperName, epoch, canReadPrivate, entries, composerRef })
@@ -222,9 +245,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const liveTurn = useLiveTurn(keeper, props.turnSnapshot)
   const { turn } = liveTurn
   const scroll = useTranscriptScroll()
-  const history = useChatHistory(keeperName, {
-    scope, messages, operations, scroll, currentPrefs: expansion.currentPrefs, report: setProblem,
-  })
   const toolResults = useToolResults(keeper, scope, canReadPrivate)
   const streamHost = useMemo<AssistantStreamHost>(() => ({
     ownership: keeper.ownership,
@@ -233,10 +253,12 @@ function KeeperChatView(props: KeeperChatTabProps) {
     expansion,
     toolResults,
   }), [messages.updateEntry, expansion.setCard, toolResults.request])
-  const btw = useBtwQuery(keeper, scope, operations)
+  const history = useChatHistory(keeperName, {
+    scope, messages, operations, scroll, streamHost, currentPrefs: expansion.currentPrefs,
+  })
   const send = useChatSend(keeper, {
     scope, messages, operations, streamHost, draft, draftScope, controlToken, btw, approvalsRef, composerRef,
-    forceBottom: scroll.forceBottom, report: setProblem, refresh: reads.refresh, onMutated,
+    forceBottom: scroll.forceBottom, refresh: reads.refresh, onMutated,
   })
 
   useEffect(() => {
@@ -280,7 +302,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   const waiting = useChatLive(keeperName, keeper.ownership, {
     scope, messages, history, queue, liveTurn, operations, streamHost, send, btw,
-    follow: reads.follow, report: setProblem, rereadAutonomous: autonomous.reread,
+    follow: reads.follow, rereadAutonomous: autonomous.reread,
   })
 
   const isStripShown = needsWaitingStrip(waiting.inventory, keeper.waiting_summary, mobile)
@@ -307,7 +329,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   // The render window counts direct rows only. Autonomous turns join inside
   // its span, so up to 200 retained turns never push the conversation off screen.
-  const { renderWindow, hasMore } = history
+  const { renderWindow, hasMore, problem } = history
   const autonomousEntries = autonomous.turns?.entries
   const transcript = useMemo(() => {
     const direct = entries.slice(-renderWindow)
@@ -376,8 +398,11 @@ function KeeperChatView(props: KeeperChatTabProps) {
       isLoading=${history.isLoading}
       onLoadEarlier=${() => void history.loadEarlier()}
       mobile=${mobile}
-      isBtwOpen=${btw.isOpen}
-      onToggleBtw=${() => btw.setOpen(!btw.isOpen)}
+      isBtwOpen=${isSideOpen}
+      onToggleBtw=${() => {
+        if (isSideOpen) draft.isSideOpen.value = false
+        else btw.open()
+      }}
       isCompanionOpen=${panel.isCompanionOpen}
       onToggleCompanion=${toggleCompanion}
     />
@@ -385,7 +410,14 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const rows = () => {
     if (isLoading && entries.length === 0) return html`<div className="kp-empty">대화 기록 불러오는 중…</div>`
     if (shown.items.length === 0 && !isTurnCardShown) {
-      return html`<div className="kp-empty">${entries.length > 0 ? '현재 블록 필터에 표시할 메시지가 없습니다.' : `${keeperName}과(와) 대화를 시작하세요.`}</div>`
+      if (entries.length === 0 && problem !== null) return null
+      return html`
+        <div className="kp-empty">
+          ${entries.length > 0 ? '현재 블록 필터에 표시할 메시지가 없습니다.'
+            : hasMore ? '최근 메시지는 모두 숨긴 방송입니다.'
+            : `${keeperName}과(와) 대화를 시작하세요.`}
+        </div>
+      `
     }
     return shown.items.map((item) => {
       if (item.kind === 'tool_group') return html`<${ToolActivityGroup} key=${item.id} item=${item} cards=${cards} />`
@@ -421,7 +453,21 @@ function KeeperChatView(props: KeeperChatTabProps) {
       <div className="kp-chat-main">
         ${!mobile && toolbar}
 
-        ${problem && html`<div className="ap-error" role="alert">${problem}</div>`}
+        ${problem && html`
+          <div className="read-state read-state--err" role="alert">
+            <div className="read-state-words"><p>${UNREAD[problem.read].says}: ${problem.message}</p></div>
+            <${RefreshButton}
+              label="다시 읽기"
+              targetLabel=${UNREAD[problem.read].name}
+              reading=${history.isLoading}
+              onRefresh=${async () => {
+                if (problem.read === 'earlier') return history.loadEarlier()
+                history.markLoading()
+                reads.restart('history')
+              }}
+            />
+          </div>
+        `}
         ${autonomous.turns?.error && html`<div className="ap-error" role="alert">자율 턴 기록을 읽지 못했습니다: ${autonomous.turns.error}</div>`}
 
         <div className="kp-chat-stage">
@@ -465,7 +511,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
           canAdmin=${canAdminKeeper}
           onRetry=${() => reads.restart('queue')}
         />
-        ${btw.isOpen && html`<${KeeperChatBtwBox} btw=${btw} />`}
 
         <!-- Hermes-style Composer Footer -->
         <${KeeperChatComposer}
@@ -477,8 +522,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
           inputRef=${composerRef}
           approvalsRef=${approvalsRef}
           onSubmit=${send.submit}
-          onProblem=${setProblem}
-        />
+        >
+          ${isSideOpen && html`<${KeeperChatBtwBox} btw=${btw} draft=${draft} />`}
+        <//>
       </div>
 
       <${KeeperChatSidePanel}

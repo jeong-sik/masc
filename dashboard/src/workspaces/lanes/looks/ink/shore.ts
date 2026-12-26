@@ -4,7 +4,7 @@
  */
 
 import { byWork, hold, whoStays } from '../kit/places'
-import { MUCH_BACKLOG, type SceneFlow, type SceneKeeper } from '../scene'
+import { directKeeper, MUCH_BACKLOG, type SceneFlow, type SceneKeeper } from '../scene'
 import { clamp } from './brush'
 import type { Peak, Room } from './ridge'
 
@@ -137,17 +137,30 @@ function shapeFor(room: Room, needs: { readonly front: readonly SceneKeeper[]; r
 const heavyW = (u: number) => candleW(u) * 1.98 + heavyNumber(u) * 1.45 + 20
 const rowH = (u: number, labels: number) => (FACE_H + FLAME_H) * u + SMOKE + labels
 
-/** What a Keeper was brought in the day by the flow that brought it most, and where that flow stands. */
-export function springsOf(flows: readonly SceneFlow[], peaks: readonly Peak[]): ReadonlyMap<string, { readonly n: number; readonly x: number }> {
-  const at = new Map(peaks.map((p) => [p.flow.id, p.x])), best = new Map<string, { n: number; x: number }>()
-  for (const flow of flows) for (const { end, delivered } of flow.receivers) for (const name of end.keepers) {
-    const n = (delivered ?? 0.5) / end.keepers.length, x = at.get(flow.id)
-    if (x !== undefined && n > 0 && n >= (best.get(name)?.n ?? -1)) best.set(name, { n, x })
+interface Spring {
+  /** Deliveries to this person. Null for a group or unobserved traffic. */
+  readonly n: number | null
+  readonly x: number
+}
+
+/** The busiest personal stream sets the place. A group can stand near its
+ * mountain when there is no known personal count to position the Keeper by. */
+export function springsOf(flows: readonly SceneFlow[], peaks: readonly Peak[]): ReadonlyMap<string, Spring> {
+  const at = new Map(peaks.map((p) => [p.flow.id, p.x])), best = new Map<string, Spring>()
+  for (const flow of flows) for (const { end, delivered } of flow.receivers) {
+    const x = at.get(flow.id)
+    if (x === undefined || delivered === 0) continue
+    const direct = directKeeper(end)
+    for (const name of end.keepers) {
+      const n = name === direct ? delivered : null
+      const prior = best.get(name)
+      if (!prior || (n !== null && (prior.n === null || n >= prior.n))) best.set(name, { n, x })
+    }
   }
   return best
 }
 
-export function shoreOf(keepers: readonly SceneKeeper[], springs: ReadonlyMap<string, { readonly n: number; readonly x: number }>, room: Room, unix: number, before: HeldShore | null): HeldShore {
+export function shoreOf(keepers: readonly SceneKeeper[], springs: ReadonlyMap<string, Spring>, room: Room, unix: number, before: HeldShore | null): HeldShore {
   const { here, ended } = whoStays(keepers, before?.at.filter((n) => n !== null) ?? [], before?.ended ?? new Map(), unix)
   const present = new Set(here.map((p) => p.name)), known = new Map(keepers.map((one) => [one.name, one])), backlog = (name: string) => known.get(name)?.backlog ?? 0
   const heavyNow = new Set(before?.at.filter((name, i) => name !== null && before.shape.lots[i]?.heavy === true))

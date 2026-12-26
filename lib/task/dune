@@ -8,13 +8,7 @@
   anti_rationalization
   planning_eio
   task_goal_assignment
-  task_history_inventory
-  task_history_page
-  task_history_reader
-  task_history_row
-  task_history_scan
-  task_history_segment
-  task_history_types
+  task_history
   tool_task
   tool_task_args
   tool_task_completion_review
@@ -24,13 +18,6 @@
   tool_task_schemas_toml
   tool_task_transition_rejection
   workflow_rejection_payload)
- (private_modules
-  task_history_inventory
-  task_history_reader
-  task_history_row
-  task_history_scan
-  task_history_segment
-  task_history_types)
  (flags
   (:standard -w +37))
  (libraries
@@ -42,7 +29,6 @@
   fs_compat
   masc.dated_jsonl
    masc.agent_core.digest
-  base64
   masc_types
   masc_core
   masc_log

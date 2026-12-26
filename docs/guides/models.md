@@ -159,7 +159,8 @@ start = "by_keeper"
 - An account that is not in the list is called only by a step that names it:
   `{ service = "claude-code", model = "claude-opus-5-6", accounts = ["claude-second"] }`.
   Use this to keep an account for one order.
-  On the Models screen this is **Keep it aside** in the menu of the account.
+  On the Models screen this is **Exclude from Claude Code account order** in the menu
+  of the account, with the name of its own service.
 - `accounts = []` keeps all of them for the steps that name them.
 - `start = "first"`, which is what holds without the key, begins with the first
   account every time, so the second one is used when the first rests.
@@ -382,7 +383,7 @@ The Models screen and the commands leave the rest of the file as you wrote it. A
 comment inside a part they rewrite can be lost, and the answer says so.
 
 You can edit the same file by hand. A running server reads your edit when it
-restarts, or when you choose **Read again**, which the Models screen offers when
+restarts, or when you choose **Reload**, which the Models screen offers when
 the file has changed. A key that none of these tables has, and a table that nothing
 reads, are errors and not warnings. A running server then goes on with the settings it
 has, and says where the key or the table is.
@@ -391,9 +392,9 @@ A server that refuses the accounts or the orders of its file comes up without Ke
 Its log and the dashboard say why. Correct the settings and save them, and the server
 starts the Keepers at once. The dashboard has the whole file under
 **Settings → Settings file**. When you corrected it in an editor of your own, choose
-**Read the settings file again once you have corrected it**, which stands beside the
-reason on the Models screen. The button is called **Read it now** when the screen has
-seen the corrected file already, and it is `r` in the terminal. You can also run
+**Reload the settings file after editing**, which stands beside the reason on the
+Models screen. The button is called **Load now** when the screen has seen the
+corrected file already, and it is `r` in the terminal. You can also run
 `masc setup` once or restart the server. Any save does it too, on the Models screen or
 with `masc models connect`.
 

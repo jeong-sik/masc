@@ -264,9 +264,9 @@ let has_malformed_https_origin redirect_uri =
   match read_redirect redirect_uri with
   | Ok _ -> false
   | Error `Malformed ->
-    (match Uri.of_string redirect_uri with
-     | exception Failure _ -> false
-     | uri ->
+    (match Url_text.read redirect_uri with
+     | None -> false
+     | Some uri ->
        (match Uri.scheme uri with
         | Some "https" -> true
         | Some _ | None -> false))
@@ -429,10 +429,9 @@ let redirects_on_the_server ~base_url { google; github; slack } =
 let redirects_on_the_operator_base_url ~operator_base_url ~trust_policy clients =
   redirects_on_the_server
     ~base_url:
-      (* [Server_bootstrap_http.make_http_config] keeps a base URL that is
-         set, so the identity the policy projects is the operator's. *)
       (Option.map
-         (fun (_ : string) -> Server_request_authority.projection_context trust_policy)
+         (fun (_ : Public_base_url.t) ->
+            Server_request_authority.projection_context trust_policy)
          operator_base_url)
     clients
 ;;

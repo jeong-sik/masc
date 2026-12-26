@@ -145,7 +145,7 @@ Model routing is built from three concepts:
 | **Order** | The sequence of models a Keeper tries from first to last. New Keepers follow the default order. |
 
 <p align="center">
-  <img src="docs/assets/models-screen.png" width="960" alt="The Models screen of the dashboard in a made-up workspace. On the left are four orders: main, review, quick and last-resort. In main, claude-opus-5-5 and glm-5.4 are resting and say when they are back, and gpt-6.2-sol is marked as called now. On the right are the accounts of Claude Code, Codex, GLM Coding Plan, OpenRouter and Studio box. One Codex account needs a login, and the OpenRouter account needs another key.">
+  <img src="docs/assets/models-screen.png" width="960" alt="The Models screen of the dashboard in a made-up workspace. On the left are four orders: main, review, quick and last-resort. In main, claude-opus-5-5 and glm-5.4 are resting and say when they are back, and gpt-6.2-sol is marked as called now. The line on top says that two places need you. On the right are the accounts of Claude Code, Codex, GLM Coding Plan, OpenRouter and Studio box. One Codex account needs a login, and the OpenRouter account needs another key.">
 </p>
 
 An order listing Claude Opus, then GPT, then GLM tries every connected Claude
@@ -159,14 +159,15 @@ each model once regardless of how many accounts back it.
   Build, Mistral Vibe), API-key providers, Ollama, and custom OpenAI-compatible
   servers.
 - **Live routing visibility.** The summary line shows how many Keepers currently
-  have an available model. Each order highlights its active step, resting
-  accounts show when their quota resets, and accounts needing re-login, a key,
-  or billing action state why.
+  have an available model, and how many places need you. The links beside that
+  number, or `f` in the terminal, take you to where you fix them. Each order
+  highlights its active step, resting accounts show when their quota resets, and
+  accounts needing re-login, a key, or billing action state why.
 - **Validation before save.** Steps with no backing account, unknown context
   size, or unsupported reasoning effort are flagged inline before saving.
-- **One-step undo.** Saves apply immediately; **Undo** restores the prior
-  configuration. Disconnecting an account cannot be undone and prompts before
-  proceeding.
+- **Undo, step by step.** Saves apply immediately. **Undo** takes back one save
+  after the other, and **Redo** applies them again. Disconnecting an account
+  cannot be undone and prompts before proceeding.
 - **One source of truth.** The Dashboard **Models** screen, TUI (`Ctrl+L`), and
   `masc setup` all read and write `runtime.toml`. For automation, the low-level
   `masc models` plumbing CLI reads and writes JSON on stdin/stdout (and

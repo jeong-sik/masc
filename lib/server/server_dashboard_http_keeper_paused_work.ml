@@ -12,10 +12,10 @@ let keeper_name req =
 let error_json message = `Assoc [ "ok", `Bool false; "error", `String message ]
 
 let handle_get state req reqd =
-  let name = keeper_name req in
-  if String.equal name ""
-  then Http.Response.json_value ~status:`Bad_request (error_json "keeper name is required") reqd
-  else
+  match keeper_name req with
+  | Error reason -> Http.Response.json_value ~status:`Bad_request (error_json reason) reqd
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let config = Mcp_server.workspace_config state in
     match Operator.inventory_json config ~keeper_name:name with
     | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
@@ -41,10 +41,10 @@ let http_status = function
 ;;
 
 let handle_post ~sw ~clock state req reqd body =
-  let name = keeper_name req in
-  if String.equal name ""
-  then Http.Response.json_value ~status:`Bad_request (error_json "keeper name is required") reqd
-  else
+  match keeper_name req with
+  | Error reason -> Http.Response.json_value ~status:`Bad_request (error_json reason) reqd
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let parsed =
       try
         Yojson.Safe.from_string body

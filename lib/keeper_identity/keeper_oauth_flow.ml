@@ -297,7 +297,7 @@ let begin_authorization
     filtered_base @ overrides
   in
   let merge_authorize_url base_url generated_params =
-    let base_uri = Uri.of_string base_url in
+    let base_uri = Https_address.uri base_url in
     let existing_params =
       List.concat_map
         (fun (k, vs) ->
@@ -442,7 +442,7 @@ let refusal body =
 
 let exchange ~post ~discovered ~now ~headers parameters =
   match
-    post ~url:discovered.Keeper_oauth_discovery.token_url ~headers
+    post ~url:(discovered.Keeper_oauth_discovery.token_url :> string) ~headers
       ~body:(query parameters)
   with
   | Error detail -> Error (Transport detail)
@@ -546,13 +546,13 @@ let revoke_error_to_string = function
     Printf.sprintf "the revoke request was refused with %d: %s" status
       (token_error_summary detail)
 
-let revoke ~post ?client_secret ?(auth_method = Provider.Client_secret_post) ~url ~client_id ~token
-      ~token_type_hint () =
+let revoke ~post ?client_secret ?(auth_method = Provider.Client_secret_post)
+      ~(url : Https_address.t) ~client_id ~token ~token_type_hint () =
   let headers, parameters =
     client_auth_headers_and_params ~auth_method ~client_id ~client_secret
       [ "token", token; "token_type_hint", token_type_hint ]
   in
-  match post ~url ~headers ~body:(query parameters) with
+  match post ~url:(url :> string) ~headers ~body:(query parameters) with
   | Error detail -> Error (Revoke_transport detail)
   | Ok (status, _) when status >= 200 && status < 300 -> Ok ()
   | Ok (status, body) -> Error (Revoke_rejected { status; body })

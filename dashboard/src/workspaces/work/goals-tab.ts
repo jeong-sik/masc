@@ -32,7 +32,13 @@ import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalE
 import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
+import { GoalEditor } from './goal-editor'
+import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
+import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
+import { GoalProofSources, type ProofDraft } from './goal-proof-sources'
+import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
+import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
@@ -62,7 +68,6 @@ import { ReadState } from '../../components/common/read-state'
 import {
   GOAL_PHASES,
   availableGoalActions,
-  callMcpToolViaCore,
   decodeGoalConfirmation,
   goalActivitySourceLabel,
   goalPhaseIsOpen,
@@ -70,7 +75,6 @@ import {
   goalPhaseTone,
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
-  validateNewGoalInput,
   type GoalAction,
   type GoalActivity,
   type GoalConfirmationEvidence,
@@ -376,9 +380,10 @@ function renderSyncPill(pill: SyncPillState | null) {
   `
 }
 
-function actionLabel(action: GoalAction): string {
+type PhaseAction = Exclude<GoalAction, 'request_complete'>
+
+function actionLabel(action: PhaseAction): string {
   switch (action) {
-    case 'request_complete': return '완료 검증 요청'
     case 'pause': return '일시정지'
     case 'resume': return '재개'
     case 'block': return '차단'
@@ -481,24 +486,27 @@ export function GoalsTab(props: GoalsTabProps) {
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(props.entityId ?? null)
   const selectedGoalRef = useRef<string | null>(null)
 
-  // Create Goal form state
-  const [showCreate, setShowCreate] = useState(false)
-  const [title, setTitle] = useState('')
-  const [measureKind, setMeasureKind] = useState<'done_when' | 'count' | 'quantity'>('done_when')
-  const [condition, setCondition] = useState('')
-  const [noun, setNoun] = useState('')
-  const [total, setTotal] = useState('1')
-  const [unit, setUnit] = useState('')
-  const [direction, setDirection] = useState<'at_least' | 'at_most'>('at_least')
-  const [target, setTarget] = useState('1')
-  const [procedure, setProcedure] = useState('')
-  const [priority, setPriority] = useState(2)
-  const [createError, setCreateError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [editor, setEditor] = useState<GoalEditorTarget | null>(null)
+  const editingGoal = editor?.kind === 'edit' && goalsCurrent
+    ? goals.find(goal => goal.id === editor.goal.id) : null
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
-  const [actionBusy, setActionBusy] = useState<string | null>(null)
+  // A response can arrive while another Goal is open. Keep unconfirmed
+  // input on its own Goal, scoped to this session and tab.
+  const [proofDrafts, setProofDrafts] = useState<ReadonlyMap<string, ProofDraft>>(() => new Map())
+  const proofDraftKey = (goalId: string) => JSON.stringify([epoch, goalId])
+  const changeProofDraft = (goalId: string, draft: ProofDraft | null) => {
+    setProofDrafts(previous => {
+      const next = new Map(previous)
+      if (draft) next.set(proofDraftKey(goalId), draft)
+      else next.delete(proofDraftKey(goalId))
+      return next
+    })
+  }
+  const transition = useOneWrite<GoalAction>()
+  const [otherAction, setOtherAction] = useState<string | null>(null)
+  const actionBusy = transition.running ?? otherAction
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
 
   const [confirmationRead, setConfirmationRead] = useState<ConfirmationRead | null>(null)
@@ -672,94 +680,52 @@ export function GoalsTab(props: GoalsTabProps) {
     return () => confirmAbortRef.current?.abort()
   }, [selectedGoal?.id, selectedGoal?.phase, goalObservation, loadConfirmation, canAdminGoal])
 
-  const handleCreateGoal = async (e: SyntheticEvent) => {
-    e.preventDefault()
-    if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || creating) return
-    setCreateError(null)
-    const validated = validateNewGoalInput({
-      title,
-      measureKind,
-      condition,
-      noun,
-      total,
-      unit,
-      direction,
-      target,
-      procedure,
-      priority,
-    })
-    if (!validated.ok) {
-      setCreateError(validated.error)
-      return
-    }
-    setCreating(true)
-    const wsRes = await readWorkspacePrecondition()
-    if (!isEpochCurrent(epoch)) return
-    if (!wsRes.ok) {
-      setCreating(false)
-      setCreateError(wsRes.error.message)
-      return
-    }
-    const goalId = `goal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const callRes = await callMcpToolViaCore('masc_goal_upsert', {
-      id: goalId,
-      if_absent: true,
-      expected_workspace: toExpectedWorkspaceBody(wsRes.value),
-      title: validated.value.title,
-      measure: validated.value.measure,
-      procedure: validated.value.procedure,
-      priority: validated.value.priority,
-    })
-    if (!isEpochCurrent(epoch)) return
-    setCreating(false)
-    if (!callRes.ok) {
-      setCreateError(callRes.error.message)
-      return
-    }
-    pushShellToast(`목표 "${validated.value.title}" 생성 완료`, 'success')
-    setTitle('')
-    setCondition('')
-    setNoun('')
-    setProcedure('')
-    setShowCreate(false)
+  const refreshEditedGoals = () => {
     resourceCache.invalidateTopic('goals')
     void loadData('manual')
   }
 
-  const handleTransition = async (goal: GoalItem, action: GoalAction) => {
+  const handleTransition = (goal: GoalItem, input: ProofRequest | { readonly action: PhaseAction }) => {
     if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
-    setActionBusy(action)
-    setActionFeedback(null)
-    const wsRes = await readWorkspacePrecondition()
-    if (!isEpochCurrent(epoch)) return
-    if (resourceCache.peek(goalListKey) !== goalsRecorded || selectedGoalRef.current !== goal.id) {
-      setActionBusy(null)
-      setActionFeedback({ kind: 'err', message: '목표 정보가 변경되었습니다. 최신 상태를 확인한 뒤 다시 실행하세요.' })
-      return
-    }
-    if (!wsRes.ok) {
-      setActionBusy(null)
-      setActionFeedback({ kind: 'err', message: wsRes.error.message })
-      return
-    }
-    const body: Record<string, unknown> = {
-      goal_id: goal.id,
-      action,
-      expected_workspace: toExpectedWorkspaceBody(wsRes.value),
-    }
-    if (transitionNote.trim()) body.note = transitionNote.trim()
-    const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', body)
-    if (!isEpochCurrent(epoch)) return
-    setActionBusy(null)
-    if (!res.ok) {
-      setActionFeedback({ kind: 'err', message: `전이 실패 (${action}): ${res.error.message}` })
-      return
-    }
-    setTransitionNote('')
-    setActionFeedback(null)
-    pushShellToast(`${goal.id} → ${action} 전이 적용됨`, 'success')
-    resourceCache.invalidateTopic('goals')
-    void loadData('manual')
+    void transition.run(input.action, async wanted => {
+      setActionFeedback(null)
+      const wsRes = await readWorkspacePrecondition()
+      if (!wanted() || !canWriteWorkspaceContent(authSession.peek())) return
+      const isHere = () => wanted() && selectedGoalRef.current === goal.id
+      const reportFailure = (message: string) => {
+        if (isHere()) setActionFeedback({ kind: 'err', message })
+        pushShellToast(`${goal.title} · ${message}`, 'error')
+      }
+      if (selectedGoalRef.current !== goal.id) return reportFailure('선택한 목표가 바뀌어 요청을 보내지 않았습니다.')
+      if (resourceCache.peek(goalListKey) !== goalsRecorded) {
+        return reportFailure('목표 정보가 변경되었습니다. 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
+      }
+      if (!wsRes.ok) return reportFailure(wsRes.error.message)
+      const note = transitionNote.trim()
+      const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
+        goal_id: goal.id,
+        ...input,
+        ...(input.action !== 'request_complete' && note ? { note } : {}),
+        expected_workspace: toExpectedWorkspaceBody(wsRes.value),
+      })
+      if (!isEpochCurrent(epoch)) return
+      if (!res.ok) {
+        reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message, input.evidence_refs) : res.error.message)
+      } else if (input.action === 'request_complete') {
+        const id = proofReceipt(res.value, goal.id, input)
+        if (id) {
+          if (wanted()) changeProofDraft(goal.id, null)
+          pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
+        } else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
+      } else {
+        if (isHere()) setTransitionNote('')
+        pushShellToast(`${goal.title} · ${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
+      }
+      if (res.ok || input.action === 'request_complete') {
+        resourceCache.invalidateTopic('goals')
+        if (wanted()) void loadData('manual')
+      }
+    })
   }
 
   const handleConfirmCompletion = async () => {
@@ -769,7 +735,7 @@ export function GoalsTab(props: GoalsTabProps) {
         || resourceCache.peek(goalListKey) !== goalsRecorded
         || selectedGoalRef.current !== confirmation.goalId
         || liveConfirmRev !== confirmation.criterionRevision) return
-    setActionBusy('confirm')
+    setOtherAction('confirm')
     setActionFeedback(null)
     const res = await apiMutate<unknown>('POST', '/api/v1/goals/confirmation', {
       goal_id: confirmation.goalId,
@@ -781,7 +747,7 @@ export function GoalsTab(props: GoalsTabProps) {
       expected_runtime_instance_id: confirmation.runtimeInstanceId,
     })
     if (!isEpochCurrent(epoch)) return
-    setActionBusy(null)
+    setOtherAction(null)
     if (!res.ok) {
       setActionFeedback({ kind: 'err', message: `완료 확정 실패: ${res.error.message}` })
       return
@@ -817,7 +783,7 @@ export function GoalsTab(props: GoalsTabProps) {
       setActionFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
       return
     }
-    setActionBusy(`verif:${req.requestId}`)
+    setOtherAction(`verif:${req.requestId}`)
     setActionFeedback(null)
     const body: Record<string, unknown> = {
       task_id: req.taskId,
@@ -827,7 +793,7 @@ export function GoalsTab(props: GoalsTabProps) {
     if (verdict === 'reject') body.reason = reason
     const res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
     if (!isEpochCurrent(epoch)) return
-    setActionBusy(null)
+    setOtherAction(null)
     if (!res.ok) {
       setActionFeedback({ kind: 'err', message: `검증 판정 실패: ${res.error.message}` })
       return
@@ -858,7 +824,7 @@ export function GoalsTab(props: GoalsTabProps) {
         : null
     : null
 
-  const createFace = createButtonFace(isMobileViewport.value, showCreate, '새 목표')
+  const createFace = createButtonFace(isMobileViewport.value, false, '새 목표')
   const readState = html`
     <${ReadState}
       reads=${[{
@@ -919,7 +885,8 @@ export function GoalsTab(props: GoalsTabProps) {
             aria-label="목표 검색"
           />
           ${canWriteGoals && html`
-            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${() => setShowCreate((v) => !v)}>
+            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel}
+              aria-haspopup="dialog" onClick=${() => setEditor({ kind: 'create', id: `goal-${randomUuid()}` })}>
               ${createFace.content}
             </button>
           `}
@@ -930,119 +897,6 @@ export function GoalsTab(props: GoalsTabProps) {
           </div>
         `}
       </div>
-
-      ${canWriteGoals && showCreate && html`
-        <form className="wk-form wk-inset" onSubmit=${handleCreateGoal}>
-          <div className="wk-section-title">새 목표 생성</div>
-          <div className="wk-field">
-            <label htmlFor="goal-title">제목</label>
-            <input
-              id="goal-title"
-              className="wk-input"
-              required
-              value=${title}
-              onInput=${(e: SyntheticEvent) => setTitle((e.target as HTMLInputElement).value)}
-              placeholder="예: 대시보드 DOM 1,200 이하 달성"
-            />
-          </div>
-          <div className="wk-form-grid">
-            <div className="wk-field">
-              <label htmlFor="goal-measure-kind">성공 조건 유형</label>
-              <select
-                id="goal-measure-kind"
-                className="wk-select"
-                value=${measureKind}
-                onChange=${(e: SyntheticEvent) => setMeasureKind((e.target as HTMLSelectElement).value as 'done_when' | 'count' | 'quantity')}
-              >
-                <option value="done_when">완료 조건</option>
-                <option value="count">개수 달성</option>
-                <option value="quantity">수량 기준</option>
-              </select>
-            </div>
-            <div className="wk-field">
-              <label htmlFor="goal-priority">우선순위 (1=최고)</label>
-              <input
-                id="goal-priority"
-                type="number"
-                min="1"
-                max="5"
-                className="wk-input tnum"
-                value=${priority}
-                onInput=${(e: SyntheticEvent) => setPriority(Number((e.target as HTMLInputElement).value))}
-              />
-            </div>
-          </div>
-
-          ${measureKind === 'done_when' && html`
-            <div className="wk-field">
-              <label htmlFor="goal-measure-cond">완료 조건</label>
-              <input
-                id="goal-measure-cond"
-                className="wk-input"
-                value=${condition}
-                onInput=${(e: SyntheticEvent) => setCondition((e.target as HTMLInputElement).value)}
-                placeholder="참/거짓으로 판정 가능한 한 줄 조건"
-              />
-            </div>
-          `}
-          ${measureKind === 'count' && html`
-            <div className="wk-form-grid">
-              <div className="wk-field">
-                <label htmlFor="goal-measure-noun">단위 명사</label>
-                <input id="goal-measure-noun" className="wk-input" value=${noun} onInput=${(e: SyntheticEvent) => setNoun((e.target as HTMLInputElement).value)} placeholder="예: PR" />
-              </div>
-              <div className="wk-field">
-                <label htmlFor="goal-measure-total">목표 개수</label>
-                <input id="goal-measure-total" type="number" min="1" className="wk-input tnum" value=${total} onInput=${(e: SyntheticEvent) => setTotal((e.target as HTMLInputElement).value)} />
-              </div>
-            </div>
-          `}
-          ${measureKind === 'quantity' && html`
-            <div className="wk-form-grid">
-              <div className="wk-field">
-                <label htmlFor="goal-measure-dir">방향</label>
-                <select id="goal-measure-dir" className="wk-select" value=${direction} onChange=${(e: SyntheticEvent) => setDirection((e.target as HTMLSelectElement).value as 'at_least' | 'at_most')}>
-                  <option value="at_least">이상 (≥)</option>
-                  <option value="at_most">이하 (≤)</option>
-                </select>
-              </div>
-              <div className="wk-field">
-                <label htmlFor="goal-measure-target">목표 수치</label>
-                <input id="goal-measure-target" type="number" step="any" className="wk-input tnum" value=${target} onInput=${(e: SyntheticEvent) => setTarget((e.target as HTMLInputElement).value)} />
-              </div>
-              <div className="wk-field">
-                <label htmlFor="goal-measure-unit">단위</label>
-                <input id="goal-measure-unit" className="wk-input" value=${unit} onInput=${(e: SyntheticEvent) => setUnit((e.target as HTMLInputElement).value)} placeholder="예: ms, KB" />
-              </div>
-            </div>
-          `}
-
-          <div className="wk-field">
-            <label htmlFor="goal-procedure">측정 절차 (필수)</label>
-            <textarea
-              id="goal-procedure"
-              className="wk-textarea"
-              value=${procedure}
-              onInput=${(e: SyntheticEvent) => setProcedure((e.target as HTMLTextAreaElement).value)}
-              onKeyDown=${(e: ReactKeyboardEvent) => {
-                if (isImeComposing(e)) return
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !creating) {
-                  e.preventDefault()
-                  void handleCreateGoal(e)
-                }
-              }}
-              placeholder="Verifier가 실재성·도달 가능성을 검증할 수 있는 구체적 측정 절차"
-            />
-          </div>
-          ${createError && html`<div className="wk-notice wk-notice--err" role="alert">${createError}</div>`}
-          <div className="wk-actions">
-            <button type="submit" className="btn-primary" disabled=${creating}>
-              ${creating ? '생성 중…' : '목표 저장'}
-            </button>
-            <button type="button" className="btn-ghost" onClick=${() => setShowCreate(false)}>취소</button>
-          </div>
-        </form>
-      `}
 
       ${goalRead !== null && html`
             <${VirtualList}
@@ -1153,6 +1007,11 @@ export function GoalsTab(props: GoalsTabProps) {
                 ${goalPhaseLabel(selectedGoal.phase)}
                 ${selectedGoal.resumePhase ? ` (보존: ${selectedGoal.resumePhase})` : ''}
               </span>
+              ${canWriteGoals && canEditGoal(selectedGoal) && html`
+                <button type="button" className="btn-ghost" aria-haspopup="dialog"
+                  disabled=${!goalsCurrent || actionBusy !== null}
+                  onClick=${() => setEditor({ kind: 'edit', goal: selectedGoal })}>목표 수정</button>
+              `}
               <${PopoverMenu}
                 align="right"
                 triggerLabel="⋯"
@@ -1277,22 +1136,30 @@ export function GoalsTab(props: GoalsTabProps) {
 
           ${canWriteGoals && html`<section className="wk-section" aria-label="목표 단계 전환">
             <h3 className="wk-section-title">단계 전환</h3>
+            ${availableGoalActions(selectedGoal.phase).includes('request_complete') && html`
+              <${GoalProofSources} key=${proofDraftKey(selectedGoal.id)} goal=${selectedGoal}
+                draft=${proofDrafts.get(proofDraftKey(selectedGoal.id)) ?? null}
+                setDraft=${(draft: ProofDraft | null) => changeProofDraft(selectedGoal.id, draft)}
+                busy=${actionBusy !== null} current=${goalsCurrent}
+                request=${(body: ProofRequest) => handleTransition(selectedGoal, body)} />
+            `}
             <input
               type="text"
               className="wk-input"
-              placeholder="전환 사유/메모 (선택)"
+              disabled=${actionBusy !== null}
+              placeholder="단계 전환 사유 (중단할 때 필수)"
               value=${transitionNote}
               onInput=${(e: SyntheticEvent) => setTransitionNote((e.target as HTMLInputElement).value)}
               aria-label="단계 전환 메모"
             />
             <div className="wk-actions">
-              ${availableGoalActions(selectedGoal.phase).map((act) => html`
+              ${availableGoalActions(selectedGoal.phase).filter(act => act !== 'request_complete').map((act) => html`
                 <button
                   key=${act}
                   type="button"
-                  className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : act === 'request_complete' ? 'btn-primary' : 'btn-ghost'}
+                  className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : 'btn-ghost'}
                   disabled=${actionBusy !== null || !goalsCurrent}
-                  onClick=${() => void handleTransition(selectedGoal, act)}
+                  onClick=${() => handleTransition(selectedGoal, { action: act })}
                 >
                   ${actionBusy === act ? '처리 중…' : actionLabel(act)}
                 </button>
@@ -1549,6 +1416,17 @@ export function GoalsTab(props: GoalsTabProps) {
         detailLabel="목표 상세"
         emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 Task를 확인할 수 있습니다.</span></div>`}
       />
+      ${canWriteGoals && editor && html`
+        <${GoalEditor} target=${editor} epoch=${epoch} onClose=${() => setEditor(null)}
+          latest=${editingGoal && canEditGoal(editingGoal) ? editingGoal : null}
+          onRefresh=${refreshEditedGoals}
+          onSaved=${(id: string, title: string) => {
+            setEditor(null)
+            setSelectedGoalId(id)
+            pushShellToast(`목표 “${title}”을 저장했습니다.`, 'success')
+            refreshEditedGoals()
+          }} />
+      `}
     </div>
   `
 }

@@ -118,18 +118,22 @@ val observed_refusal :
     mode, but never bypasses permission or grants permission itself.
     [Observed_result] is returned through source {!Observed_in_box}.
     [Observed_refused] always defers to the judge under every network mode
-    (review 5192723206): the box's ack channel can only report the box
-    failing to apply, never the payload being blocked after "A", so no
-    refusal kind stands in for the route the keeper's own boundary
-    forecloses — until a path can observe attempts, a shortcut here would
-    key on the box not applying. [Observation_unavailable] always defers —
-    no box could be built at all, which says nothing about what the request
-    would have reached, network isolation included. *)
+    (review 5192723206): the program never started, so a refusal says
+    nothing about what it would have reached, and no refusal kind stands in
+    for the route the keeper's own boundary forecloses.
+    [Observation_unavailable] always defers — no box could be built at all,
+    which says nothing about what the request would have reached, network
+    isolation included.
+
+    [destination] is where the call leaves its words. The judge of a cable and
+    the Auto Judge are told it. {!Keeper_external_gate}, which every call to a
+    connector goes through, does not compile without one. *)
 val decide :
   ?intent:Keeper_tool_execute_typed_input.intent ->
   ?cycle_grant:cycle_grant ->
   ?shell_ir:Masc_exec.Shell_ir.t ->
   ?observe:(unit -> observation) ->
+  ?destination:destination_look ->
   keeper_always_allow:bool ->
   request ->
   decision
@@ -144,6 +148,7 @@ type review_refusal =
 
 val decide_review :
   ?cycle_grant:cycle_grant ->
+  ?destination:destination_look ->
   authorize:
     (answer:Keeper_approval_queue_grant.review_answer ->
      approved:Keeper_approval_queue_rules_types.pending_approval ->
@@ -153,7 +158,7 @@ val decide_review :
 (** Only for a {!Keeper_gate_types.scoped_review}. With no grant, park a
     request for one decision, under every Gate mode. {!Judge_first} asks the
     Auto Judge and leaves the row to a person when the judge cannot decide;
-    {!Person_only} waits for a person.
+    {!Person_only} waits for a person. The Auto Judge is told [destination].
     Resubmission checks a matching unspent decision outside the queue lock.
     [Unverified] leaves an unspent decision available and returns
     [Authority_unverified] without asking again. Only [Ineligible] makes
@@ -344,8 +349,7 @@ val authorization_metadata
 (** Log an already committed authorization whose tool then failed. A failed
     result's metadata is rendered into the model-visible failure text, so the
     Gate decision and its audit receipts are kept in the log instead of being
-    attached to that result. Failed audit appends are additionally published
-    at decision time ([allow]). *)
+    attached to that result. *)
 val observe_authorization_of_failed_result : authorization -> unit
 
 module For_testing : sig

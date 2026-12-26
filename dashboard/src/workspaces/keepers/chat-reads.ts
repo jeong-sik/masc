@@ -29,7 +29,7 @@ export function createChatReads(options: {
   readonly isShown: () => boolean
   /** Runs at once for every ask, before the round starts. */
   readonly onAsked: (reads: readonly ChatRead[]) => void
-  readonly read: (read: ChatRead, run: ChatReadRun) => Promise<void>
+  readonly read: (read: ChatRead, run: ChatReadRun) => Promise<unknown>
 }): ChatReads {
   let stopped = false
   let drainScheduled = false

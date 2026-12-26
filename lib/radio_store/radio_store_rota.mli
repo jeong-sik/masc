@@ -3,7 +3,7 @@
     [Radio_shifts_laws] decides what may be done. The reports of past shifts are
     not here. *)
 
-type trouble =
+type trouble = Radio_store_command.trouble =
   | Refused of { code : string; reason : string }  (** Nothing was changed. *)
   | Failed of string  (** The records could not be read or written. *)
 

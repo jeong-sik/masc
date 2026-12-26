@@ -1,6 +1,36 @@
 import { h } from './html'
 import type { ComponentType, ReactElement } from 'react'
 
+/** The code of a component did not arrive: a newer dashboard has replaced its file, or the server gave no answer. */
+export class CodeLoadError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
+/** A stylesheet of the build. Any other belongs to the code that put it on the page, and takes it off again. */
+const isOfBuild = ({ rel, href }: HTMLLinkElement): boolean =>
+  rel === 'stylesheet' && href.startsWith(new URL(import.meta.env.BASE_URL, location.origin).href)
+
+/**
+ * The loads under way, each with the stylesheets that did not arrive meanwhile. Vite puts each `<link>` once in the life
+ * of a page and passes it by after that, so a component that is loaded again would come without its looks.
+ */
+const loadsUnderWay = new Set<Set<HTMLLinkElement>>()
+document.addEventListener('error', ({ target }) => {
+  if (!(target instanceof HTMLLinkElement) || !isOfBuild(target)) return
+  for (const missing of loadsUnderWay) missing.add(target)
+}, true)
+
+/** Asks for a stylesheet again: a link that is put on the page once more is loaded once more. */
+const askAgain = (link: HTMLLinkElement): Promise<void> => new Promise((settled) => {
+  link.addEventListener('load', () => settled(), { once: true })
+  link.addEventListener('error', () => settled(), { once: true })
+  const place = document.createComment('')
+  link.replaceWith(place)
+  place.replaceWith(link)
+})
+
 export interface PreloadableLazy<P extends object> {
   readonly Component: ComponentType<P>
   readonly preload: () => Promise<void>
@@ -47,6 +77,22 @@ export function createPreloadableLazy<P extends object>(
   let pending: Promise<void> | null = null
   let wantRenderError = false
   let renderFailure: { readonly error: unknown; readonly stopWaiting: () => void } | null = null
+  /** The stylesheets that did not arrive when this component was last loaded. */
+  const missing = new Set<HTMLLinkElement>()
+
+  const load = async (): Promise<ComponentType<P>> => {
+    const asked = [...missing]
+    missing.clear()
+    loadsUnderWay.add(missing)
+    try {
+      if (asked.length > 0) await Promise.all(asked.map(askAgain))
+      const still = asked.find((link) => missing.has(link))
+      if (still) throw new Error(`${still.href} did not load`)
+      return await loader()
+    } finally {
+      loadsUnderWay.delete(missing)
+    }
+  }
 
   const forgetRenderFailure = () => {
     renderFailure?.stopWaiting()
@@ -58,7 +104,7 @@ export function createPreloadableLazy<P extends object>(
     if (forRender) wantRenderError = true
     if (pending === null) {
       forgetRenderFailure()
-      const run = loader().then(
+      const run = load().then(
         (comp) => {
           resolved = comp
           if (pending === run) {
@@ -66,16 +112,17 @@ export function createPreloadableLazy<P extends object>(
             wantRenderError = false
           }
         },
-        (err: unknown) => {
+        (cause: unknown) => {
+          const error = new CodeLoadError(cause)
           if (pending === run) {
             const shouldRecord = wantRenderError
             pending = null
             wantRenderError = false
             if (shouldRecord) {
-              renderFailure = { error: err, stopWaiting: whenLoadFailureShown(err, forgetRenderFailure) }
+              renderFailure = { error, stopWaiting: whenLoadFailureShown(error, forgetRenderFailure) }
             }
           }
-          throw err
+          throw error
         },
       )
       pending = run

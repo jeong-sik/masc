@@ -1,8 +1,9 @@
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
   createContext, useContext, useEffect, useEffectEvent, useRef, useState,
-  type ReactNode, type RefObject, type SyntheticEvent,
+  type PointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
@@ -129,6 +130,7 @@ export function DialogOverlay({
       : null,
   })
 
+  const backdrop = useBackdropPress(onClose)
   const overlayCls = `${OVERLAY_BASE}${overlayClass ? ` ${overlayClass}` : ''}`
   const panelCls = `${PANEL_BASE}${panelClass ? ` ${panelClass}` : ''}`
 
@@ -137,16 +139,13 @@ export function DialogOverlay({
       className=${overlayCls}
       data-dialog-overlay=""
       data-state=${state}
-      onPointerDown=${(event: SyntheticEvent) => {
+      onPointerDown=${(event: PointerEvent) => {
+        backdrop.onPointerDown(event)
         // Outside clicks may be declined while saving. Keep focus in the
         // dialog from the initial press, even if no click follows.
         if (event.target === event.currentTarget) event.preventDefault()
       }}
-      onClick=${(event: SyntheticEvent) => {
-        if (event.target === event.currentTarget) {
-          onClose()
-        }
-      }}
+      onClick=${backdrop.onClick}
     >
       <div
         ref=${panelRef}

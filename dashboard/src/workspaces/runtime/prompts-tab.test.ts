@@ -9,6 +9,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } 
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { sayYes } from '../../test-support/confirm'
 import { PromptsTab } from './prompts-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -219,6 +220,9 @@ describe('Runtime → Prompts', () => {
     await pick('judge.board')
     await type('my unsaved draft')
     click('[data-testid="prompt-clear"]')
+    await flushUi()
+    expect(server.posts).toEqual([])
+    await sayYes(container, '기본 글로 되돌리기')
     await vi.waitFor(() => expect(server.posts).toEqual([{ url: '/api/v1/prompts', body: { action: 'clear', key: 'judge.board' } }]))
     await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('my unsaved draft')
@@ -312,9 +316,9 @@ describe('Runtime → Prompts', () => {
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(server.posts).toHaveLength(1))
     const clear = container.querySelector<HTMLButtonElement>('[data-testid="prompts-held-back-clear"]')!
-    expect(clear.disabled).toBe(true)
     clear.click()
     await flushUi()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
     expect(server.posts).toHaveLength(1)
     release(applied('keeper.worldview', 'override'))
     await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
@@ -378,6 +382,7 @@ describe('Runtime → Prompts', () => {
     mount()
     await pick('keeper.worldview')
     click('[data-testid="prompts-held-back-clear"]')
+    await sayYes(container, '지우기')
     await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
     expect(lastToast()?.tone).toBe('error')
     expect(lastToast()?.message).toContain('저장한 글을 지우지 못했습니다')
@@ -474,7 +479,7 @@ describe('Runtime → Prompts', () => {
     expect(shellToasts.value.some(t => t.message.includes('이 세계의 가치관'))).toBe(false)
   })
 
-  it('keeps a draft when another prompt is picked and back again', async () => {
+  it('keeps a draft when another prompt is picked and back again, and asks before a reload loses it', async () => {
     serve([prompt('keeper.worldview'), prompt('keeper.identity')], () => jsonResponse({}))
     mount()
     await pick('keeper.worldview')
@@ -483,6 +488,11 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).not.toContain('draft')
     await pick('keeper.worldview')
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>draft</world>')
+
+    const asksBeforeReload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(asksBeforeReload()).toBe(true)
+    click('[data-testid="prompt-discard"]')
+    await vi.waitFor(() => expect(asksBeforeReload()).toBe(false))
   })
 
   it('clears an override the server holds back from the banner', async () => {
@@ -494,6 +504,9 @@ describe('Runtime → Prompts', () => {
     mount()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="prompts-held-back-clear"]')).not.toBeNull())
     click('[data-testid="prompts-held-back-clear"]')
+    await flushUi()
+    expect(server.posts).toEqual([])
+    await sayYes(container, '지우기')
     await vi.waitFor(() => expect(server.posts).toEqual([{ url: '/api/v1/prompts', body: { action: 'clear', key: 'judge.board' } }]))
   })
 

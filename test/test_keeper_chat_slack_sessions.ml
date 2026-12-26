@@ -1,8 +1,6 @@
 open Alcotest
 open Test_keeper_chat_slack_fixture
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 let test_awaiting_gate_approval_suspends_agent_session () =
   let statuses = ref [] in
   let calls =
@@ -154,14 +152,14 @@ let test_stream_plan_mode_and_session_title_builders () =
   check bool "task_display_mode omitted when not supplied" false
     (contains plain_start_body "\"task_display_mode\"");
   let status_with_title =
-    S.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
+    Masc.Keeper_chat_slack_post.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
       ~title:"오늘 배포 체크" ~status:Masc.Keeper_chat_slack_post.Session_processing ()
   in
   check bool "setStatus body includes optional title on session creation" true
     (contains status_with_title "\"status\":\"processing\""
      && contains status_with_title "\"title\":\"오늘 배포 체크\"");
   let status_without_title =
-    S.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
+    Masc.Keeper_chat_slack_post.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
       ~status:Masc.Keeper_chat_slack_post.Session_active ()
   in
   check bool "setStatus body omits title when absent" false
@@ -345,7 +343,7 @@ let test_cancel_discard_queued_behind_close () =
       Ok "draft"
     in
     let stream_transport =
-      { S.start_stream
+      { Masc.Keeper_chat_slack_stream.start_stream
       ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "unexpected append")
       ; stop_stream = (fun ~wait ~ts ~chunks ~blocks ~session_status ->
           Eio.Fiber.check ();
@@ -356,7 +354,7 @@ let test_cancel_discard_queued_behind_close () =
     in
     (match Eio.Switch.run (fun turn_sw ->
        Eio.Fiber.fork ~sw:turn_sw (fun () ->
-         S.adapter_loop ~keeper_name:feedback_keeper ~session_turn ~events ~stream_transport
+         run_turn ~keeper_name:feedback_keeper ~session_turn ~events ~stream_transport
            ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
            ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected blocks post") ());
        Eio.Promise.await opened;
@@ -491,7 +489,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
     let outcomes =
       run_adapter
         ~stream_transport:
-          { S.start_stream =
+          { Masc.Keeper_chat_slack_stream.start_stream =
               (fun ~chunks ->
                 calls := ("start: " ^ chunks_line chunks) :: !calls;
                 incr started;
@@ -584,20 +582,20 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
       { id = "t1"; title = "Read"; status = Slack_chat_stream.Task_in_progress }
   in
   check bool "task card chunk selects Task_display_plan" true
-    (S.task_display_mode_of_chunks [ sample_task ]
+    (Masc.Keeper_chat_slack_stream.task_display_mode_of_chunks [ sample_task ]
      = Some Slack_chat_stream.Task_display_plan);
   check bool "mixed markdown and task card selects Task_display_plan" true
-    (S.task_display_mode_of_chunks
+    (Masc.Keeper_chat_slack_stream.task_display_mode_of_chunks
        [ Slack_chat_stream.Markdown_text "hi"; sample_task ]
      = Some Slack_chat_stream.Task_display_plan);
   check bool "markdown-only stream omits task_display_mode" true
-    (S.task_display_mode_of_chunks [ Slack_chat_stream.Markdown_text "hi" ]
+    (Masc.Keeper_chat_slack_stream.task_display_mode_of_chunks [ Slack_chat_stream.Markdown_text "hi" ]
      = None);
   check bool "empty chunk list omits task_display_mode" true
-    (S.task_display_mode_of_chunks [] = None);
+    (Masc.Keeper_chat_slack_stream.task_display_mode_of_chunks [] = None);
   let sent_status_calls = ref [] in
   let set_activity_status =
-    S.make_initial_title_status_sender ~initial_session_title:"배포 현황 정리"
+    Masc.Keeper_chat_slack_post.make_initial_title_status_sender ~initial_session_title:"배포 현황 정리"
       ~send:(fun ?title ~status () ->
         sent_status_calls := (session_status_name status, title) :: !sent_status_calls;
         Ok ())
@@ -636,7 +634,7 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
     (List.rev !sent_status_calls);
   let direct_calls = ref [] in
   let direct_sender =
-    S.make_initial_title_status_sender ~initial_session_title:"첫 질문"
+    Masc.Keeper_chat_slack_post.make_initial_title_status_sender ~initial_session_title:"첫 질문"
       ~send:(fun ?title ~status () ->
         direct_calls := (session_status_name status, title) :: !direct_calls;
         Ok ())
@@ -842,9 +840,9 @@ let test_approval_buttons_only_for_a_live_question () =
       | _ -> ()) chunks
   in
   let posts = ref 0 and edits = ref 0 in
-  S.adapter_loop ~keeper_name ~events ~base_path ~approval_registry:registry
+  run_turn ~keeper_name ~events ~base_path ~approval_registry:registry
     ~stream_transport:{
-      S.start_stream = (fun ~chunks -> record chunks; Ok "s1");
+      Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks -> record chunks; Ok "s1");
       append_stream = (fun ~ts:_ ~chunks -> record chunks; Ok ());
       stop_stream = (fun ~wait:_ ~ts:_ ~chunks ~blocks:_ ~session_status:_ -> record chunks; Ok ());
       delete_stream = (fun ~ts:_ -> Ok ()) }
@@ -955,7 +953,7 @@ let test_approval_card_waits_for_its_registration () =
     verifying token;
     let pending = ref true and allowed = ref true in
     let posted = Eio.Fiber.fork_promise ~sw (fun () ->
-      S.approval_poster ~keeper_name ~clock ~token
+      Masc.Keeper_chat_slack_approval.approval_poster ~keeper_name ~clock ~token
         ~pending:(fun () -> !pending) ~permitted:(fun () -> !allowed)) in
     Eio.Fiber.yield ();
     check bool "an unsettled hello keeps the live offer pending" false (Eio.Promise.is_resolved posted);
@@ -1031,7 +1029,7 @@ let test_an_approval_shows_what_runs_behind_a_header () =
       ~send_plain:(fun ~content:_ -> Ok ())
       ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
       ~post_approval:(fun ~wait:_ ~content ~blocks ->
-        posted := S.build_message_body ~channel:"C1" ~content ~blocks () :: !posted;
+        posted := Masc.Keeper_chat_slack_post.build_message_body ~channel:"C1" ~content ~blocks () :: !posted;
         Ok "1700000100.000004")
   in
   check bool "the answer settled" true (outcomes = [ Ok () ]);
@@ -1080,7 +1078,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
     ; Masc.Keeper_chat_events.Run_finished { run_id = "run-ap" }
     ];
   Masc.Keeper_chat_events.close stream;
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+  run_turn ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ())
     ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
     ~post_approval:(fun ~wait:_ ~content ~blocks ->
@@ -1150,7 +1148,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id:claimed_id)
     (fun () ->
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:claimed_stream
+       run_turn ~keeper_name:feedback_keeper ~events:claimed_stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
@@ -1200,7 +1198,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   Fun.protect
     ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id:timeout_id)
     (fun () ->
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:timeout_stream
+       run_turn ~keeper_name:feedback_keeper ~events:timeout_stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
@@ -1266,7 +1264,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
         ; args = "{}"; question = "Allow?"; because = "policy" }
     ; E.Run_finished { run_id = "approval-rate-limit" } ];
   E.close stream;
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+  run_turn ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
     ~approval_channel_id:"D123" ~now:(fun () -> 1000.) ~post_approval
     ~set_activity_status:(fun ~status ->
@@ -1300,7 +1298,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
       ];
     E.close events;
     Eio_main.run @@ fun _ ->
-    S.adapter_loop ~keeper_name:feedback_keeper ~events ~approval_channel_id:session_channel
+    run_turn ~keeper_name:feedback_keeper ~events ~approval_channel_id:session_channel
       ~now:(fun () -> 1000.)
       ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
         let prompt = Slack_tool_approval.find_prompt ~now:1000. ~approval_id |> Option.get in
@@ -1320,7 +1318,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
     let stream = Masc.Keeper_chat_events.create () in
     List.iter (Masc.Keeper_chat_events.publish stream) events;
     Masc.Keeper_chat_events.close stream;
-    S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+    run_turn ~keeper_name:feedback_keeper ~events:stream
       ~send_plain:(fun ~content:_ -> Ok ())
       ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
       ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
@@ -1346,7 +1344,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
     E.close stream;
     Eio_main.run @@ fun _ ->
     check_raises "terminal approval cleanup was interrupted" (Eio.Cancel.Cancelled Exit) (fun () ->
-      S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+      run_turn ~keeper_name:feedback_keeper ~events:stream
         ~approval_channel_id:"D123" ~now:(fun () -> 1000.)
         ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
           incr posts;
@@ -1410,7 +1408,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
   (match
      Eio.Switch.run @@ fun turn_sw ->
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+       run_turn ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->

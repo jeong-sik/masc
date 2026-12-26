@@ -142,13 +142,14 @@ let shut_guest_path_of ~patches keeper_name =
            view reason (Some patch_id))
 
 let load_snapshot ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~reader ~guest_keepers : snapshot_view =
+    ~(reader : Lane_addon_visibility.reader) ~guest_keepers : snapshot_view =
+  let access = reader.access in
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   (* The add-ons, Keepers, groups, goals, sub-boards, schedules and Fusion
      policy the offered jacks are named from, read once for the whole
      snapshot. *)
-  let offer = Offered_jacks.load ~config ~access ~reader in
+  let offer = Offered_jacks.load ~config ~reader in
   let installed = offer.installed in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
   let passages = Graphql_cable_passages.load_passages ~config in

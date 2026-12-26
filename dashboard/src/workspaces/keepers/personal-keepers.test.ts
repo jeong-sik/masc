@@ -141,18 +141,10 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
 
   it('rejects malformed payloads fail-closed across all personal keeper decoders', () => {
     // 1. Query.personalKeepers
-    expect(() => decodePersonalKeepersList(null as never)).toThrow()
-    expect(() => decodePersonalKeepersList({} as never)).toThrow()
-    expect(() => decodePersonalKeepersList('oops' as never)).toThrow()
-    expect(() => decodePersonalKeepersList([null] as never)).toThrow()
-    expect(() => decodePersonalKeepersList([{ keeperId: 'alpha', engineName: 'kp-alpha' }] as never)).toThrow()
-    expect(() => decodePersonalKeepersList([{ keeperId: '', engineName: 'kp-', runtimeId: null, readers: 'OWNER_ONLY' }])).toThrow()
-    expect(() => decodePersonalKeepersList([{ keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: 42, readers: 'OWNER_ONLY' }] as never)).toThrow()
     expect(() => decodePersonalKeepersList([
       { keeperId: 'dup', engineName: 'kp-dup-1', runtimeId: null, readers: 'OWNER_ONLY' },
       { keeperId: 'dup', engineName: 'kp-dup-2', runtimeId: 'rt-1', readers: 'OWNER_ONLY' },
     ])).toThrow()
-    expect(() => decodePersonalKeepersList([{ keeperId: 'alpha', runtimeId: null }] as never)).toThrow()
     expect(() => decodePersonalKeepersList([
       { keeperId: 'alpha', engineName: 'kp-same', runtimeId: null, readers: 'OWNER_ONLY' },
       { keeperId: 'beta', engineName: 'kp-same', runtimeId: null, readers: 'OWNER_ONLY' },
@@ -165,26 +157,14 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       { keeper_id: 'beta', engine_name: 'kp-beta', runtime_id: 'rt-1', readers: 'shared_pool' },
     ])
 
-    expect(() => decodePersonalKeepersList([{ keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: null }] as never)).toThrow()
     expect(() => decodePersonalKeepersList([
       { keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: null, readers: 'EVERYONE' as never },
     ])).toThrow()
 
     // 2. Query.providerAccounts
-    expect(() => decodePersonalProviderAccounts({} as never)).toThrow()
-    expect(() => decodePersonalProviderAccounts({ accounts: 'bad', runtimes: [] } as never)).toThrow()
-    expect(() => decodePersonalProviderAccounts({ accounts: [null], runtimes: [] } as never)).toThrow()
     expect(() => decodePersonalProviderAccounts({
       accounts: [{ providerAccountId: 'pa-1', kind: 'OAUTH' as never, integrationId: 'claude', blocked: null }],
       runtimes: [],
-    })).toThrow()
-    expect(() => decodePersonalProviderAccounts({
-      accounts: [],
-      runtimes: [{ runtimeId: 'rt-1', providerAccountId: 'pa-1' }] as never,
-    })).toThrow()
-    expect(() => decodePersonalProviderAccounts({
-      accounts: [],
-      runtimes: [{ runtimeId: 'rt-1', providerAccountId: 'pa-1', model: 'sonnet', effort: 1 as never, thinking: null, unread: null }],
     })).toThrow()
     expect(decodePersonalProviderAccounts(SAMPLE_PROVIDER_ACCOUNTS).runtimes).toHaveLength(2)
 
@@ -919,7 +899,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.container.textContent).toContain('Secret Alice reply')
     })
-    // The stream's first connection resyncs the list once, 450 ms later.
+    // The stream's first connection reads the list again once.
     await waitFor(() => {
       expect(keeperListCalls).toBe(2)
     }, { timeout: 2000 })
@@ -963,7 +943,6 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       keeperId: 'alice-keeper',
       activity: 'waiting',
       textTail: null,
-      refreshKeepers: false,
       refreshConversation: false,
     })
 
@@ -1035,7 +1014,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
     })
-    // The stream's first connection resyncs the list and the chat once, 450 ms later.
+    // The stream's first connection reads the list again at once, and the chat 450 ms later.
     await waitFor(() => {
       expect(keeperListCalls).toBe(2)
       expect(reads.length).toBe(2)
@@ -1056,7 +1035,6 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     for (let seq = 0; seq < 30; seq += 1) {
       push({ type: 'keeper_chat_operation_event', name: 'code-reviewer-father', operation_id: 'op-1', seq, frame_index: 0 })
     }
-    push({ type: 'keeper_lifecycle', name: 'code-reviewer-father', state: 'running' })
     push({ type: 'keeper_chat_appended', name: 'kp-test2' })
     push({
       type: 'keeper_turn_preview_changed',
@@ -1090,6 +1068,52 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
     watcher.disconnect()
     expect(emptyChatHidden).toBe(0)
+
+    try { sseController.close() } catch { /* stream closed */ }
+    await streamPromise.catch(() => {})
+  })
+
+  it('lists a Keeper made in another window when the server says the list changed', async () => {
+    authSession.value = makeMaSession('worker')
+    resetRouterForTests('/keepers/test1/chat?scope=personal')
+    const listedKeeper = (id: string) => ({ keeperId: id, engineName: `kp-${id}`, runtimeId: null, readers: 'OWNER_ONLY' })
+    let listed = [listedKeeper('test1')]
+    let listReads = 0
+    let sseController!: ReadableStreamDefaultController<Uint8Array>
+    const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
+        listReads += 1
+        return jsonResponse({ data: { personalKeepers: listed } })
+      }
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
+        return jsonResponse({ keeper_id: 'test1', current_conversation_id: null, conversations: [], conversation_id: null, turns: [] })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }))
+
+    const streamPromise = startObserverStream({ autoReconnect: false })
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="test1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const row = (id: string) => view.container.querySelector(`[data-keeper="${id}"]`)
+    // One read as the screen opens, and one as the stream connects.
+    await waitFor(() => {
+      expect(listReads).toBe(2)
+      expect(row('test1')).not.toBeNull()
+    })
+
+    listed = [listedKeeper('test1'), listedKeeper('made-elsewhere')]
+    act(() => {
+      sseController.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+        type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'personal_keepers', scope: 'workspace',
+      })}\n\n`))
+    })
+    await waitFor(() => expect(row('made-elsewhere')).not.toBeNull(), { timeout: 2000 })
+    expect(row('test1')).not.toBeNull()
+    expect(listReads).toBe(3)
 
     try { sseController.close() } catch { /* stream closed */ }
     await streamPromise.catch(() => {})

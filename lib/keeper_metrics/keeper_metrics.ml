@@ -168,16 +168,6 @@ type t =
   | WorkingStateNotCarried      (* counter: an official client left the Librarian working state out, because carried in front of the range it would have displaced atoms it does not cover *)
   | WorkspaceMemoryBriefingBytes (* gauge: briefing summary bytes observed at the keeper turn boundary *)
   | WorkspaceMemoryLedgerClaims  (* gauge: classified ledger claim count observed at the keeper turn boundary *)
-  | MemoryRecallRequests        (* counter: recall judgment requests, by question kind and result *)
-  | MemoryRecallInputBytes      (* counter: bytes of the request records the recall judgment saved before sending *)
-  | MemoryRecallRequestSeconds  (* histogram: seconds a recall judgment request took, from sending to its result *)
-  | MemoryRecallTotal           (* counter: recall judgments, by outcome *)
-  | MemoryRecallSelected        (* counter: candidates a recall judgment carried *)
-  | MemoryRecallJudgmentSeconds (* histogram: seconds a recall judgment took, from its first request to its saved outcome *)
-  | MemoryRecallPreparationFailures (* counter: recall preparation failures, by bounded reason; no judgment is implied *)
-  | MemoryChanges               (* counter: memory IDs a store commit added, absorbed, superseded or dropped, by keeper, pass and change *)
-  | MemoryFacts                 (* gauge: facts in a keeper's Memory after its last rewriting commit *)
-  | MemorySnapshotBytes         (* gauge: rendered fact bytes of a keeper's Memory after its last rewriting commit *)
   | LibrarianLateAnswers        (* counter: Librarian answers that arrived after their ask had stopped being the writer's current one, by keeper; none is committed *)
   | LibrarianRoomOutcomes       (* counter: how each Librarian question that makes room ended, by keeper and outcome; only an answer that changes Memory or the working state writes a line *)
 [@@deriving enumerate]
@@ -358,16 +348,6 @@ let to_string = function
   | WorkingStateNotCarried -> "masc_keeper_librarian_working_state_not_carried_total"
   | WorkspaceMemoryBriefingBytes -> "masc_keeper_workspace_memory_briefing_bytes"
   | WorkspaceMemoryLedgerClaims -> "masc_keeper_workspace_memory_ledger_claims"
-  | MemoryRecallRequests -> "masc_keeper_memory_recall_requests_total"
-  | MemoryRecallInputBytes -> "masc_keeper_memory_recall_input_bytes_total"
-  | MemoryRecallRequestSeconds -> "masc_keeper_memory_recall_request_seconds"
-  | MemoryRecallTotal -> "masc_keeper_memory_recall_total"
-  | MemoryRecallSelected -> "masc_keeper_memory_recall_selected_total"
-  | MemoryRecallJudgmentSeconds -> "masc_keeper_memory_recall_judgment_seconds"
-  | MemoryRecallPreparationFailures -> "masc_keeper_memory_recall_preparation_failures_total"
-  | MemoryChanges -> "masc_keeper_memory_changes_total"
-  | MemoryFacts -> "masc_keeper_memory_facts"
-  | MemorySnapshotBytes -> "masc_keeper_memory_snapshot_bytes"
   | LibrarianLateAnswers -> "masc_keeper_librarian_late_answers_total"
   | LibrarianRoomOutcomes -> "masc_keeper_librarian_room_outcomes_total"
 ;;
@@ -423,10 +403,7 @@ let collection = function
   | WireCaptureWriteFailures | WireCaptureRecordSkipped | TurnBoundaryFailures
   | TurnLogAppendFailures | TurnLogOpenCloseFailures
   | HistoryFragmentFailures | WorkingStateNotCarried | WorkspaceMemoryBriefingBytes
-  | WorkspaceMemoryLedgerClaims | MemoryRecallRequests | MemoryRecallInputBytes
-  | MemoryRecallRequestSeconds | MemoryRecallTotal | MemoryRecallSelected
-  | MemoryRecallJudgmentSeconds | MemoryRecallPreparationFailures | MemoryChanges | MemoryFacts
-  | MemorySnapshotBytes
+  | WorkspaceMemoryLedgerClaims
   | LibrarianLateAnswers | LibrarianRoomOutcomes -> Metric_store
 ;;
 

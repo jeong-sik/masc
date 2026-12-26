@@ -56,7 +56,7 @@ let direct_call_block_message name =
 
 (* Who a credential acts for when a Goal row names the caller. A Worker
    credential is a Keeper's when a Keeper meta file names its owner, the rule
-   [lane_access_for_caller] keeps. Unlike [resolve_owner_keeper_identity], a
+   [lane_access] keeps. Unlike [resolve_owner_keeper_identity], a
    registry that cannot be read is an error here, and a meta file this binary
    does not decode still names its Keeper: either way the row would otherwise
    name a Keeper's action as a person's. *)
@@ -84,6 +84,22 @@ let resolve_owner_keeper_identity config owner_name =
       | Ok (Some (resolved_name, meta)) ->
           Some (resolved_name, Option.map Keeper_id.Uid.to_string meta.keeper_id)
       | Ok None | Error _ -> None)
+
+let lane_access ~owner_keeper (bearer : Request_principal.t) =
+  match bearer.role with
+  | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
+  | Masc_domain.Worker ->
+    (match owner_keeper () with
+     | Some ((keeper_name, _) : owner_keeper_identity) ->
+       Lane_addon_sources.Keeper keeper_name
+     | None -> Lane_addon_sources.Unauthenticated)
+  | Masc_domain.Player -> Lane_addon_sources.Unauthenticated
+
+let lane_principal ~access (bearer : Request_principal.t) =
+  match access with
+  | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
+  | Lane_addon_sources.Operator_configuration | Lane_addon_sources.Unauthenticated ->
+    Lane_addon_call_context.Authenticated_agent bearer.agent_name
 
 (** A resolved caller name tagged with the origin decided at mint time.
 

@@ -644,7 +644,7 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
       ~f:(fun live sha256 -> String_set.add sha256 live)
   in
   let* blobs =
-    Result.map_error (fun error -> Listing_failed error) (Tool_blob_store.list_all_result store)
+    Result.map_error (fun error -> Listing_failed error) (Tool_blob_store.list_all store)
   in
   let blob_count, candidates =
     List.fold_left

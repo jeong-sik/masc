@@ -117,6 +117,14 @@ let filtered_posts t =
           words)
       signal_filtered
 
+let posts_by ~author t =
+  match Observed.to_option t.Knowledge_state.board with
+  | Some feed ->
+      List.filter
+        (fun (p : Wire_board.board_post) -> String.equal p.author author)
+        feed.posts
+  | None -> []
+
 let is_group_expanded t (grp : succession_group) =
   match grp.chain_root_id with
   | Some root_id when not (String.equal (String.trim root_id) "") ->

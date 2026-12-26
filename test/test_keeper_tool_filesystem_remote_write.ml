@@ -229,9 +229,17 @@ remote_endpoint = "build-box"
   { config; meta; endpoint; frame_path }
 ;;
 
+(* For the calls that name no declared path. The Gate is asked about none of
+   them. *)
+let no_declared_path =
+  Keeper_tool_filesystem_remote_write.Authorize_declared_roots
+    (fun ~endpoint:_ ~requested_target ~mode:_ ~content_source:_ ~content:_ ~patch:_ ->
+      failf "the Gate was asked about %s" requested_target)
+;;
+
 let handle ?named f args =
   Keeper_tool_filesystem_remote_write.handle_with_endpoint
-    ~declared_root_writes:Keeper_tool_filesystem_remote_write.Refuse_declared_roots
+    ~declared_root_writes:no_declared_path
     ~named ~endpoint:f.endpoint ~config:f.config ~meta:f.meta ~args:(`Assoc args)
 ;;
 
@@ -340,6 +348,33 @@ let test_patch_reads_then_replaces () =
        ~remote_path:remote_target)
     request.argv;
   check string "patched body" "let x = 2\nlet y = 1\n" stdin
+;;
+
+(* The memo tool makes the same patch call on every lane. A Keeper whose tree
+   is on another machine leaves its memo there. *)
+let test_a_memo_goes_above_its_line_on_the_endpoint () =
+  with_eio @@ fun () ->
+  let f = fixture ~mode:"ok" in
+  let source = "let x = 1\n  let y = 1\n" in
+  save (f.frame_path ^ ".source") source;
+  let memo = "(* masc(keeper-a): why one *)" in
+  let result =
+    handle f
+      [ "path", `String "src/a.ml"; "mode", `String "patch"
+      ; "insert_before_line", `Int 2; "insert_text", `String memo ]
+  in
+  check bool ("completed: " ^ result.raw_output) true (completed result);
+  check bool "the answer names the line and the memo" true
+    (member "insert_before_line" result = `Int 2 && member "inserted" result = `String memo);
+  check bool "edit evidence" true (Option.is_some result.file_change_evidence);
+  let request, stdin = write_frame f in
+  check (list string) "it replaces the source that was read"
+    (Keeper_tool_filesystem_remote_write.write_argv
+       ~mode:(Replace_source { source_bytes = String.length source })
+       ~remote_path:remote_target)
+    request.argv;
+  check string "the memo is above line 2, indented like it"
+    "let x = 1\n  (* masc(keeper-a): why one *)\n  let y = 1\n" stdin
 ;;
 
 (* A text capture keeps the first 8 MiB and the last 256 KiB of an output, and
@@ -749,16 +784,6 @@ let test_undeclared_path_is_refused_without_asking () =
   in
   check bool "the caller's path is refused" true (failed_as Tool_result.Policy_rejection result);
   check int "the Gate is not asked" 0 (List.length asked);
-  check bool "nothing written" true (nothing_written f)
-;;
-
-let test_refused_declared_roots_keep_the_playground_jail () =
-  with_eio @@ fun () ->
-  let f = declared_fixture ~mode:"ok" in
-  let result =
-    handle f [ "path", `String "/app/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]
-  in
-  check bool "refused" true (failed_as Tool_result.Policy_rejection result);
   check bool "nothing written" true (nothing_written f)
 ;;
 
@@ -1391,11 +1416,11 @@ let test_another_host_behind_the_name_is_another_gate_input () =
 let test_replay_binds_patch_source_before_read () =
   let endpoint = endpoint_config ~host:"host-a.invalid" in
   let requested_target = "/app/out.txt" in
-  let patch : Keeper_tool_filesystem_remote_write.patch_request =
-    { old_string = "before"; new_string = "after"; replace_all = false }
+  let replace ?(old_string = "before") ?(new_string = "after") ?(replace_all = false) () =
+    Keeper_tool_patch.Replace { old_string; new_string; replace_all }
   in
   let input ?(endpoint = endpoint) ?(requested_target = requested_target)
-      ?(mode = Keeper_tool_write_mode.Patch) ?(patch = patch) content =
+      ?(mode = Keeper_tool_write_mode.Patch) ?(patch = replace ()) content =
     Keeper_tool_filesystem_runtime.declared_root_write_gate_input
       ~endpoint ~requested_target ~mode ~content_source:Keeper_write_content.Patch_input
       ~content ~patch:(Some patch)
@@ -1412,9 +1437,12 @@ let test_replay_binds_patch_source_before_read () =
     (Keeper_tool_filesystem_runtime.replay_endpoint_matches ~approved:(`Assoc []) endpoint);
   check bool "different target" false (matches (input ~requested_target:"/app/other.txt" ""));
   check bool "different mode" false (matches (input ~mode:Keeper_tool_write_mode.Overwrite ""));
-  check bool "different search text" false (matches (input ~patch:{ patch with old_string = "other" } ""));
-  check bool "different replacement" false (matches (input ~patch:{ patch with new_string = "other" } ""));
-  check bool "different repeat policy" false (matches (input ~patch:{ patch with replace_all = true } ""));
+  check bool "different search text" false (matches (input ~patch:(replace ~old_string:"other" ()) ""));
+  check bool "different replacement" false (matches (input ~patch:(replace ~new_string:"other" ()) ""));
+  check bool "different repeat policy" false (matches (input ~patch:(replace ~replace_all:true ()) ""));
+  check bool "a line put in instead" false
+    (matches
+       (input ~patch:(Keeper_tool_patch.Insert_before_line { line = 1; text = "after" }) ""));
   check bool "final comparison still binds the resulting file" false
     (Keeper_tool_filesystem_runtime.replay_input_matches ~approved (input "different result\n"))
 ;;
@@ -1504,9 +1532,7 @@ let infix affix text = Astring.String.is_infix ~affix text
    nothing writes on the Keeper's own endpoint. *)
 let test_edit_and_write_reach_the_endpoint_the_call_names () =
   with_registered_endpoints @@ fun fx ->
-  let call ?(meta = fx.meta) ?(declared = Keeper_tool_filesystem_remote_write.Refuse_declared_roots)
-        fields
-    =
+  let call ?(meta = fx.meta) ?(declared = no_declared_path) fields =
     Keeper_tool_filesystem_remote_write.handle ~declared_root_writes:declared
       ~turn_sandbox_factory:None ~config:fx.config ~meta ~args:(`Assoc fields)
   in
@@ -1689,6 +1715,8 @@ let () =
           ; test_case "patch arguments recover and I/O stays runtime" `Quick test_remote_patch_arguments_recover_but_write_failure_stays_runtime
           ; test_case "identical remote patch does not write" `Quick test_identical_remote_patch_does_not_write
           ; test_case "patch reads then replaces" `Quick test_patch_reads_then_replaces
+          ; test_case "a memo goes above its line on the endpoint" `Quick
+              test_a_memo_goes_above_its_line_on_the_endpoint
           ; test_case "patch keeps every byte of a source past the text capture" `Quick
               test_patch_keeps_every_byte_of_a_source_past_the_text_capture
           ; test_case "a patch source that changed is a rejection before any effect" `Quick
@@ -1706,8 +1734,6 @@ let () =
               test_a_tool_cable_decides_a_declared_root_write
           ; test_case "undeclared path is refused without asking" `Quick
               test_undeclared_path_is_refused_without_asking
-          ; test_case "refused declared roots keep the playground jail" `Quick
-              test_refused_declared_roots_keep_the_playground_jail
           ; test_case "declared root patch asks with the patched body" `Quick
               test_declared_root_patch_asks_with_the_patched_body
           ; test_case "a declared root patch is not written over a later change" `Quick

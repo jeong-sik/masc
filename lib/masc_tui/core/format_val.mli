@@ -47,6 +47,10 @@ val format_observed : unit_kind -> float Observed.t -> lang:Say.lang -> string
 (** Format an observed float without ever collapsing [Unreported], [Absent],
     [Loading], or [Failed] into ["0"]. *)
 
+val title_with_count : string -> int Observed.t -> string
+(** [title (n)] for a list that was read, and [title] alone for one that was
+    not: ["(0)"] would say the list is empty. *)
+
 val format_cost : cost_state -> lang:Say.lang -> string
 (** Format cost/credit state with explicit ["$0 Sub"] / ["$0 Exhausted"] /
     ["? Unreported"] spelling. *)
@@ -61,6 +65,10 @@ val format_duration_s : float -> string
 val format_age_short : now_unix:float -> float -> string
 (** Compact relative age from [ts_unix] to [now_unix]: ["now"] under 5s,
     otherwise {!format_duration_s}, or {!Glyph.Missing_absent} when invalid. *)
+
+val format_relative_age : now_unix:float -> at_unix:float -> string option
+(** {!format_duration_s} from [at_unix] to [now_unix], or no time when it is
+    later; [None] when either is not a time. *)
 
 val format_hhmm_opt : ?tz_offset_sec:int -> float -> string option
 (** Format Unix seconds as ["HH:MM"] in the given UTC offset (default [0]),

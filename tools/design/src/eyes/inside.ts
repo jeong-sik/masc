@@ -1,6 +1,5 @@
 // What the functions that read a page share. It runs inside the page: `run`
 // sends it there as text together with the functions that name it in `uses`.
-import type { Hex } from '../colour.ts'
 
 export type Paint = readonly [red: number, green: number, blue: number, alpha: number]
 /** In page coordinates, in CSS pixels. */
@@ -11,7 +10,7 @@ export interface Meant { readonly kinds: readonly string[]; readonly why: string
 
 export type Inside = ReturnType<typeof inside>
 
-export function inside(mark: string) {
+export function inside() {
   const root = document.documentElement, width = innerWidth
   const tenth = (n: number) => Math.round(n * 10) / 10
 
@@ -32,7 +31,7 @@ export function inside(mark: string) {
     const a = top[3], one = (i: 0 | 1 | 2) => top[i] * a + under[i] * (1 - a)
     return [one(0), one(1), one(2), 1]
   }
-  const hex = (c: Paint): Hex => `#${[c[0], c[1], c[2]].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`
+  const hex = (c: Paint) => `#${[c[0], c[1], c[2]].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`
 
   const styles = new Map<Element, CSSStyleDeclaration>()
   const style = (e: Element) => { let s = styles.get(e); if (!s) { s = getComputedStyle(e); styles.set(e, s) } return s }
@@ -101,22 +100,19 @@ export function inside(mark: string) {
     return viewIn(position === 'fixed' ? null : position === 'absolute' && e instanceof HTMLElement ? e.offsetParent : e.parentElement)
   }
 
-  /** A field of a form can be named "children", and hides those of the form from whoever asks the form. */
-  const kids = (e: Element): HTMLCollection => Reflect.get(Element.prototype, 'children', e)
-
   const meant: Record<string, Meant> = {}
   const nameOf = (e: Element): string => {
     // A marked element is named by its mark, which reading and editing take.
-    const marked = e.closest(`[${mark}]`)
-    if (marked) return `${marked.getAttribute(mark)!}${marked === e ? '' : ` > ${e.localName}`}`
+    const marked = e.closest('[data-n]')
+    if (marked) return `${marked.getAttribute('data-n')!}${marked === e ? '' : ` > ${e.localName}`}`
     const one = (x: Element) => {
-      const own = x.getAttribute('id'), id = own ? `#${own}` : '', cls = !id && x.classList[0] ? `.${x.classList[0]}` : ''
-      const same = x.parentElement ? [...kids(x.parentElement)].filter(o => o.tagName === x.tagName && (cls ? o.classList[0] === x.classList[0] : true)) : []
+      const id = x.id ? `#${x.id}` : '', cls = !id && x.classList[0] ? `.${x.classList[0]}` : ''
+      const same = x.parentElement ? [...x.parentElement.children].filter(o => o.tagName === x.tagName && (cls ? o.classList[0] === x.classList[0] : true)) : []
       return `${x.tagName.toLowerCase()}${id || cls}${!id && same.length > 1 ? `:${same.indexOf(x) + 1}` : ''}`
     }
     const parts: string[] = []
     const DEEP = 3
-    for (let x: Element | null = e; x && x !== document.body && parts.length < DEEP; x = x.parentElement) { parts.unshift(one(x)); if (x.getAttribute('id')) break }
+    for (let x: Element | null = e; x && x !== document.body && parts.length < DEEP; x = x.parentElement) { parts.unshift(one(x)); if (x.id) break }
     return parts.join(' > ') || 'body'
   }
   const placeOf = (e: Element): string => {
@@ -125,5 +121,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, opacity, ground, under, viewIn, kids, meant, placeOf }
+  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, opacity, ground, under, viewIn, meant, placeOf }
 }

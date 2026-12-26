@@ -1,38 +1,35 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
-import { html } from '../../lib/html'
+import { fireEvent, render } from '@testing-library/react'
 import { axe } from 'jest-axe'
-import { EmptyState, LoadingState, ErrorState } from './feedback-state'
+import { expect, it, vi } from 'vitest'
+import { h } from '../../lib/html'
+import { EmptyState, ErrorState, LoadingState } from './feedback-state'
 
-describe('FeedbackState a11y', () => {
-  let container: HTMLElement
-  beforeEach(() => {
-    container = document.createElement('div')
-    document.body.appendChild(container)
-  })
-  afterEach(() => {
-    render(null, { container })
-    document.body.removeChild(container)
-  })
+it('exposes an empty inbox action, a read in progress and a failed read', async () => {
+  const read = vi.fn()
+  const retry = 'Read again'
+  const empty = 'Empty inbox'
+  const loading = 'Reading inbox'
+  const failure = 'Inbox unavailable'
+  const view = render(h(EmptyState, {
+    message: empty,
+    compact: true,
+    icon: '📭',
+    action: h('button', { type: 'button', onClick: read }, retry),
+  }))
+  expect(view.getByRole('status').textContent).toContain(empty)
+  expect(await axe(view.container)).toHaveNoViolations()
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: retry }))
+  expect(read).toHaveBeenCalled()
 
-  it('EmptyState passes axe', async () => {
-    render(html`<${EmptyState} message="No items yet" />`, { container })
-    expect(await axe(container)).toHaveNoViolations()
-  })
+  view.rerender(h(LoadingState, {}, loading))
+  expect(view.queryByRole('button')).toBeNull()
+  expect(view.getByRole('status').textContent).toContain(loading)
+  expect(await axe(view.container)).toHaveNoViolations()
 
-  it('EmptyState compact + icon passes axe', async () => {
-    render(html`<${EmptyState} icon="📭" message="Inbox is empty" compact=${true} />`, { container })
-    expect(await axe(container)).toHaveNoViolations()
-  })
-
-  it('LoadingState passes axe', async () => {
-    render(html`<${LoadingState}>로딩 중<//>`, { container })
-    expect(await axe(container)).toHaveNoViolations()
-  })
-
-  it('ErrorState passes axe', async () => {
-    render(html`<${ErrorState} message="Network unavailable" />`, { container })
-    expect(await axe(container)).toHaveNoViolations()
-  })
+  view.rerender(h(ErrorState, { message: failure }))
+  expect(view.queryByRole('status')).toBeNull()
+  expect(view.getByRole('alert').textContent).toContain(failure)
+  expect(await axe(view.container)).toHaveNoViolations()
 })

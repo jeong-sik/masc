@@ -15,57 +15,61 @@ module Host_key = Masc_http_client.Pool.For_testing.Host_key
 
 (* ── Host_key.of_uri normalization ───────────────────────────── *)
 
+let key_of url : Host_key.t =
+  match Host_key.of_uri (Uri.of_string url) with
+  | Some key -> key
+  | None -> Alcotest.failf "no server read in %s" url
+
 let test_default_port_http () =
-  let key = Host_key.of_uri (Uri.of_string "http://example.com/path") in
+  let key = key_of "http://example.com/path" in
   Alcotest.(check int) "default port 80 for http" 80 key.port;
   Alcotest.(check string) "scheme" "http" key.scheme;
   Alcotest.(check string) "host" "example.com" key.host
 
 let test_default_port_https () =
-  let key = Host_key.of_uri (Uri.of_string "https://api.example.com/v1") in
+  let key = key_of "https://api.example.com/v1" in
   Alcotest.(check int) "default port 443 for https" 443 key.port;
   Alcotest.(check string) "scheme" "https" key.scheme
 
 let test_explicit_port_preserved () =
-  let key = Host_key.of_uri (Uri.of_string "http://example.com:8080/x") in
+  let key = key_of "http://example.com:8080/x" in
   Alcotest.(check int) "explicit port preserved" 8080 key.port
 
-let test_missing_scheme_falls_back_to_http () =
-  let key = Host_key.of_uri (Uri.of_string "//example.com/x") in
-  Alcotest.(check string) "missing scheme -> http" "http" key.scheme
-
-let test_missing_host_falls_back_to_localhost () =
-  let key = Host_key.of_uri (Uri.of_string "http:///path") in
-  Alcotest.(check string) "missing host -> localhost" "localhost" key.host
+let test_address_without_a_server_has_no_key () =
+  List.iter
+    (fun url ->
+       Alcotest.(check (option string)) url None
+         (Option.map Host_key.to_string (Host_key.of_uri (Uri.of_string url))))
+    [ "//example.com/x"; "http:///path"; "/oauth/token"; "example.com:8080/x"; "ftp://example.com/x" ]
 
 (* ── Host_key.compare — pool key identity ──────────────────────── *)
 
 let test_compare_equal_same_uri () =
-  let a = Host_key.of_uri (Uri.of_string "https://api.com/v1") in
-  let b = Host_key.of_uri (Uri.of_string "https://api.com/v2") in
+  let a = key_of "https://api.com/v1" in
+  let b = key_of "https://api.com/v2" in
   Alcotest.(check int) "same scheme+host+port equal regardless of path"
     0 (Host_key.compare a b)
 
 let test_compare_differs_on_scheme () =
-  let a = Host_key.of_uri (Uri.of_string "http://api.com:443/") in
-  let b = Host_key.of_uri (Uri.of_string "https://api.com:443/") in
+  let a = key_of "http://api.com:443/" in
+  let b = key_of "https://api.com:443/" in
   Alcotest.(check bool) "scheme differs -> keys differ"
     true (Host_key.compare a b <> 0)
 
 let test_compare_differs_on_port () =
-  let a = Host_key.of_uri (Uri.of_string "http://api.com:8080/") in
-  let b = Host_key.of_uri (Uri.of_string "http://api.com:9090/") in
+  let a = key_of "http://api.com:8080/" in
+  let b = key_of "http://api.com:9090/" in
   Alcotest.(check bool) "port differs -> keys differ"
     true (Host_key.compare a b <> 0)
 
 let test_compare_differs_on_host () =
-  let a = Host_key.of_uri (Uri.of_string "http://a.com/") in
-  let b = Host_key.of_uri (Uri.of_string "http://b.com/") in
+  let a = key_of "http://a.com/" in
+  let b = key_of "http://b.com/" in
   Alcotest.(check bool) "host differs -> keys differ"
     true (Host_key.compare a b <> 0)
 
 let test_to_string_format () =
-  let key = Host_key.of_uri (Uri.of_string "https://api.example.com:8443/x") in
+  let key = key_of "https://api.example.com:8443/x" in
   Alcotest.(check string) "to_string format"
     "https://api.example.com:8443" (Host_key.to_string key)
 
@@ -569,10 +573,8 @@ let () =
             test_default_port_https;
           Alcotest.test_case "explicit port preserved" `Quick
             test_explicit_port_preserved;
-          Alcotest.test_case "missing scheme -> http" `Quick
-            test_missing_scheme_falls_back_to_http;
-          Alcotest.test_case "missing host -> localhost" `Quick
-            test_missing_host_falls_back_to_localhost;
+          Alcotest.test_case "an address without a server has no key" `Quick
+            test_address_without_a_server_has_no_key;
         ] );
       ( "Host_key.compare",
         [

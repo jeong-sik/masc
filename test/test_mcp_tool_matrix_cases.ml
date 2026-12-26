@@ -307,12 +307,7 @@ let ensure_initialized fixture =
 
 let ensure_bound fixture =
   let result =
-    execute_tool fixture ~name:"masc_start"
-      ~arguments:
-        (`Assoc
-          [
-            ("path", `String fixture.base_path);
-          ])
+    execute_tool fixture ~name:"masc_start" ~arguments:(`Assoc [])
   in
   if (Tool_result.is_success result) then ()
   else begin
@@ -619,8 +614,6 @@ let field_value fixture ~tool_name field_name schema =
   match field_name with
   | "agent_name" | "author" | "owner" | "worker" | "agent" | "leader_id" ->
       `String fixture.agent_name
-  | "path" when tool_name = "masc_set_workspace" || tool_name = "masc_start" ->
-      `String fixture.base_path
   | "path"
     when List.mem tool_name
            [
@@ -786,7 +779,7 @@ let tool_arguments fixture (schema : Masc_domain.tool_schema) =
     let required = required_fields schema in
     let optional =
       match name with
-      | "masc_start" -> [ "path"; "task_title" ]
+      | "masc_start" -> [ "task_title" ]
       | "masc_board_post" ->
           (* The schema declares [content] as the field the handler layer
              validates; the strict field gate (#33565) rejects anything else,
@@ -816,7 +809,7 @@ let tool_arguments fixture (schema : Masc_domain.tool_schema) =
 let case_for_name name =
   let init_mode =
     match name with
-    | "masc_init" | "masc_start" | "masc_set_workspace" -> Fresh
+    | "masc_start" -> Init_only
     | _ -> Init_joined
   in
   let prepare fixture = prepare_for_name fixture name in

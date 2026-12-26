@@ -255,10 +255,6 @@ let split_table_key full_key =
   | leaf :: rev_prefix -> String.concat "." (List.rev rev_prefix), leaf
 ;;
 
-let normalize_key_separators (s : string) : string =
-  String.map (function '-' -> '_' | c -> c) s
-;;
-
 let is_secret_key raw_key =
   let segments = split_dotted_key_segments raw_key in
   let leaf =
@@ -287,13 +283,13 @@ let parse_target ~target ~keeper =
   | Some "keeper", Some k ->
     if Keeper_config.validate_name k
     then Ok (Target_keeper k)
-    else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
+    else Error ("keeper", Keeper_config.invalid_name_error k)
   | Some "keeper", None -> Error ("keeper", "keeper parameter is required when target=keeper")
   | Some raw, None when String.starts_with ~prefix:"keeper:" raw ->
     let name = String.sub raw 7 (String.length raw - 7) |> String.trim in
     if Keeper_config.validate_name name
     then Ok (Target_keeper name)
-    else Error ("target", Printf.sprintf "invalid keeper name %S" name)
+    else Error ("target", Keeper_config.invalid_name_error name)
   | Some raw, None when String.starts_with ~prefix:"group:" raw ->
     let id = String.sub raw 6 (String.length raw - 6) |> String.trim in
     (match Patchbay_first_class.validate_slug id with
@@ -565,38 +561,6 @@ let category_of_runtime_key (full_key : string) : config_category =
   | [] -> Cat_runtime_providers
 ;;
 
-let is_restart_only_section_segment seg_norm =
-  match seg_norm with
-  | "server" | "http" | "listener" | "listeners" | "storage"
-  | "pool" | "pools" | "domain_pool" | "executor_pool" | "worker_pool"
-  | "tls" | "ssl" | "socket" | "sockets" | "bind" -> true
-  | _ -> false
-;;
-
-let is_restart_only_runtime_key ~segs_norm ~leaf_norm =
-  let any_seg_is_restart = List.exists is_restart_only_section_segment segs_norm in
-  let leaf_is_restart =
-    match leaf_norm with
-    | "bind" | "bind_host" | "bind_addr" | "bind_address"
-    | "listen" | "listen_addr" | "listen_address" | "listen_host" | "listen_port"
-    | "port" | "http_port"
-    | "storage_root" | "storage_dir" | "storage_path" | "storage_backend"
-    | "data_root" | "data_dir" | "base_path" | "masc_root"
-    | "socket" | "socket_path" | "unix_socket"
-    | "pool_size" | "domain_pool_size" | "executor_pool_size"
-    | "worker_pool_size" | "max_domains" -> true
-    | _ ->
-      String.ends_with ~suffix:"_port" leaf_norm
-      || String.ends_with ~suffix:"_bind" leaf_norm
-      || String.ends_with ~suffix:"_socket" leaf_norm
-      || String.ends_with ~suffix:"_socket_path" leaf_norm
-      || String.ends_with ~suffix:"_pool_size" leaf_norm
-      || String.starts_with ~prefix:"tls_" leaf_norm
-      || String.starts_with ~prefix:"ssl_" leaf_norm
-  in
-  any_seg_is_restart || leaf_is_restart
-;;
-
 let registry_reload_scope (row : Registry.setting) : reload_scope =
   match row.applies with
   | Registry.On_save -> Hot_reload
@@ -609,42 +573,28 @@ let saved_value_holds_at_once full_key =
   | Some { Registry.applies = Registry.After_restart; _ } | None -> false
 ;;
 
+(* By the table, never by a name inside it: a service, an order, a preset, an
+   SSH server and a Keeper carry the operator's own word, and one called
+   [server] names no listener. A table that is not here waits for a restart. *)
 let classify_runtime_key_reload_scope (full_key : string) : reload_scope =
-  let segs = split_dotted_key_segments full_key |> List.map strip_toml_quotes in
-  let segs_norm =
-    List.map (fun s -> normalize_key_separators (String.lowercase_ascii (String.trim s))) segs
-  in
-  let leaf_norm =
-    match List.rev segs_norm with
-    | leaf :: _ -> leaf
-    | [] -> ""
-  in
-  match segs_norm with
-  (* Read at each use. A Fusion preset carries the operator's own name, so a
-     preset called [server] is not one of the restart-only names below. *)
-  | ("keeper_readers" | "fusion") :: _ -> Hot_reload
-  | _ when saved_value_holds_at_once full_key -> Hot_reload
-  | _ when is_restart_only_runtime_key ~segs_norm ~leaf_norm -> Restart_required
-  | _ ->
-    let is_hot_reload_section =
-      match segs_norm with
-      | ("providers" | "runtime" | "media_readers"
-        | "browser" | "machines" | "typesafeai") :: _ -> true
-      | "lsp" :: "servers" :: _ -> true
-      (* The TUI applies its own settings as they are saved. *)
-      | "tui" :: _ -> true
-      | _ ->
-        (match segs with
-         | [ "slack"; ("enabled" | "trigger_policy") ] -> true
-         | [ "discord"; ("enabled" | "trigger_policy") ] -> true
-         | [ "telegram"; "enabled" ] -> true
-         | [ "imessage"
-           ; ( "enabled" | "reply_mode" | "poll_interval_sec"
-             | "chat_db_path" | "self_chat_guid" | "cursor_path" )
-           ] -> true
-         | _ -> false)
-    in
-    if is_hot_reload_section then Hot_reload else Restart_required
+  match split_dotted_key_segments full_key |> List.map strip_toml_quotes with
+  (* A save publishes these. *)
+  | ("providers" | "runtime" | "media_readers" | "keeper_readers" | "browser"
+    | "machines" | "typesafeai" | "skills") :: _
+  | "lsp" :: "servers" :: _
+  (* The file is read again at each use. *)
+  | ("fusion" | "voice" | "egress") :: _
+  | "exec" :: "ssh" :: "endpoints" :: _
+  (* The TUI applies its own settings as they are saved. *)
+  | "tui" :: _
+  (* The connectors follow the save. *)
+  | [ ("slack" | "discord"); ("enabled" | "trigger_policy") ]
+  | [ "telegram"; "enabled" ]
+  | [ "imessage"
+    ; ( "enabled" | "reply_mode" | "poll_interval_sec" | "chat_db_path"
+      | "self_chat_guid" | "cursor_path" )
+    ] -> Hot_reload
+  | _ -> if saved_value_holds_at_once full_key then Hot_reload else Restart_required
 ;;
 
 let title_case_leaf (raw : string) : string =
@@ -1318,7 +1268,9 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                    ~table ~key ~full_key ~kind
                    ~current_value:(toml_value_to_field_value ~secret:sec toml_v)
                    ~default_value:Val_null ~provenance:Prov_project ~reload_scope ~secret:sec
-                   ~writable:(kind_is_writable kind)
+                   (* A change names the table it goes into, so a value above
+                      every table is changed in the file. *)
+                   ~writable:(kind_is_writable kind && not (String.equal table ""))
                    ~description:("Declared runtime.toml key " ^ full_key) ())))
          doc;
        (* 4. Optional descriptors for declared providers *)
@@ -1415,48 +1367,48 @@ let keeper_group_kind ~base_path =
   |> choices_or_line
 ;;
 
-let read_keeper_runtime_context ~base_path ~keeper_name_opt =
+(* What runtime.toml says to the settings of a Keeper: nothing without the file,
+   and the reason when nobody can read it. The text of the TOML parser stays out
+   of the reason: it can quote a line that holds a key. *)
+let read_keeper_runtime_config ~base_path =
   let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   if not (Sys.file_exists runtime_path)
-  then None, None
+  then Ok None
   else (
     match Fs_compat.load_file runtime_path with
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception Sys_error _ -> None, None
+    | exception Sys_error detail -> Error detail
     | raw ->
-      let assigned_runtime_opt =
-        match keeper_name_opt, Keeper_toml_loader.parse_toml raw with
-        | Some name, Ok doc ->
-          (match List.assoc_opt ("runtime.assignments." ^ name) doc with
-           | Some (Keeper_toml_loader.Toml_string s) ->
-             let trimmed = String.trim s in
-             if String.equal trimmed "" then None else Some trimmed
-           | Some
-               ( Keeper_toml_loader.Toml_int _
-               | Keeper_toml_loader.Toml_float _
-               | Keeper_toml_loader.Toml_bool _
-               | Keeper_toml_loader.Toml_string_array _
-               | Keeper_toml_loader.Toml_array _
-               | Keeper_toml_loader.Toml_table _
-               | Keeper_toml_loader.Toml_inline_table _
-               | Keeper_toml_loader.Toml_table_array _
-               | Keeper_toml_loader.Toml_offset_datetime _
-               | Keeper_toml_loader.Toml_local_datetime _
-               | Keeper_toml_loader.Toml_local_date _
-               | Keeper_toml_loader.Toml_local_time _ )
-           | None -> None)
-        | None, _ | Some _, Error _ -> None
-      in
-      assigned_runtime_opt, Result.to_option (Runtime_toml.parse_string raw))
+      (match Runtime_toml.read_text raw with
+       | Ok (config : Runtime_schema.config) -> Ok (Some config)
+       | Error (Runtime_toml.Not_toml (_ : Runtime_toml.parse_error)) ->
+         Error "it is not TOML"
+       | Error (Runtime_toml.Refused errors) ->
+         errors
+         |> List.map (fun ({ path; message } : Runtime_toml.parse_error) ->
+           path ^ ": " ^ message)
+         |> String.concat "; "
+         |> Result.error))
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime ~group_kind ~sandbox_image_kind =
-  let orders, endpoint_kind =
+let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~sandbox_image_kind =
+  (* A file that cannot be read is not a Keeper without an order, so the order
+     says why nobody knows it. The SSH connection is in the Keeper's own file and
+     stays open: only its choices are missing. *)
+  let assigned_runtime_opt, orders, order_problem, endpoint_kind =
     match runtime with
-    | None -> [], Config_field_kind.Line
-    | Some (cfg : Runtime_schema.config) ->
+    | Ok None -> None, [], None, Config_field_kind.Line
+    | Ok (Some (cfg : Runtime_schema.config)) ->
+      let assigned =
+        Option.bind keeper_name_opt (fun name -> List.assoc_opt name cfg.keeper_assignments)
+      in
       let names = List.map (fun (ep : Exec_ssh_endpoint.t) -> ep.name) cfg.exec_ssh_endpoints in
-      Runtime_schema.order_names cfg.orders, choices_or_line names
+      assigned, Runtime_schema.order_names cfg.orders, None, choices_or_line names
+    | Error reason ->
+      ( None
+      , []
+      , Some ("runtime.toml cannot be read, so the order is not known: " ^ reason)
+      , Config_field_kind.Line )
   in
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
@@ -1518,10 +1470,10 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime ~group_k
       ; shipped_value = None
       ; reload_scope = Next_turn
       ; secret = false
-      ; writable = true
+      ; writable = Option.is_none order_problem
       ; description =
           "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
-      ; problem = None
+      ; problem = order_problem
       ; meta = None
       } )
   in
@@ -1694,9 +1646,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let file_sha256 = Agent_core_sha256.hex raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
-    let assigned_runtime_opt, runtime =
-      read_keeper_runtime_context ~base_path ~keeper_name_opt
-    in
+    let runtime = read_keeper_runtime_config ~base_path in
     (* A new Keeper picks its image from the names this binary ships, the
        names boot resolves against the host's builds. An existing Keeper keeps
        a free line: its file may name an image this binary no longer ships,
@@ -1719,7 +1669,7 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime
+      (keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime
          ~group_kind:(keeper_group_kind ~base_path) ~sandbox_image_kind);
     let categories =
       List.map

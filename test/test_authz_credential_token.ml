@@ -137,6 +137,22 @@ let two_draws_have_two_secrets () =
   Alcotest.(check bool) "secrets differ" false (String.equal (secret_of first) (secret_of second))
 ;;
 
+(* A token of any kind that gets into a log or onto a screen is not shown. *)
+let a_drawn_token_is_masked () =
+  List.iter
+    (fun (label, text) ->
+       Alcotest.(check string)
+         label
+         "the client sent [REDACTED] once"
+         (Secret_patterns.redact_text ("the client sent " ^ text ^ " once")))
+    [ "a PAT", T.Pat.to_string (T.Pat.draw (pat_of "pat-1"))
+    ; ( "a Service credential"
+      , T.Service_credential.to_string (T.Service_credential.draw (credential_of "cred-1")) )
+    ; ( "a Player credential"
+      , T.Player_credential.to_string (T.Player_credential.draw (player_credential_of "player-1")) )
+    ]
+;;
+
 (* The secret is the last 64 characters, so a [.] in the id reads back. *)
 let an_id_with_a_dot_reads_back () =
   let token = pat_token ("mpat_team.ci.1." ^ secret) in
@@ -276,6 +292,7 @@ let () =
             `Quick
             a_drawn_player_credential_reads_back
         ; Alcotest.test_case "two draws have two secrets" `Quick two_draws_have_two_secrets
+        ; Alcotest.test_case "a drawn token is masked" `Quick a_drawn_token_is_masked
         ; Alcotest.test_case "an id with a dot reads back" `Quick an_id_with_a_dot_reads_back
         ; Alcotest.test_case "the longest id" `Quick the_longest_id
         ] )

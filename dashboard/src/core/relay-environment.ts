@@ -33,8 +33,8 @@ import {
   authSession,
   currentSessionEpoch,
   isEpochCurrent,
+  recheckSession,
   resolveWorkspaceUrl,
-  scheduleForbiddenRoleRecheck,
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
 import { BUNDLE_HASH, documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'
@@ -359,7 +359,7 @@ function executeGraphqlOperation(
             && authSession.peek().kind === 'signed_in'
             && isEpochCurrent(startEpoch)
           ) {
-            scheduleForbiddenRoleRecheck(fetchImpl)
+            recheckSession(fetchImpl)
           }
           sink.error(new RelayTransportError(envelopeError))
           return

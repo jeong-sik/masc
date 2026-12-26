@@ -27,7 +27,6 @@
   masc.design_lines_laws
   masc.design_records_laws
   masc.fs_compat
-  masc.json_field
   masc.lane_addon_call_context
   masc.lane_addon_tool_result
   masc.lane_worker_manifest

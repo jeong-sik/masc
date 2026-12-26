@@ -254,7 +254,8 @@ let stops state = List.filter_map (function Stopped id -> Some id | _ -> None) !
 let reconcile config directory =
   unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory);
   Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-    ~access:Lane_addon_sources.Operator_configuration
+    ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+      keeper_caller = Keeper_access.Unresolved_turn }
 let application config id =
   let declaration = inspect config |> member "configuration" |> values "declarations"
     |> List.find (fun item -> text "id" item = id) in
@@ -1791,20 +1792,20 @@ let test_a_pass_sees_what_ended_beside_its_reading () =
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
     let m = Lane_addon_instance.manager config in
-    let cleaned, untouched = match fixture_records () with
-      | cleaned :: untouched :: _ -> Yojson.Safe.Util.(to_assoc cleaned, to_assoc untouched)
+    let cleaned, untouched_id = match fixture_records () with
+      | cleaned :: untouched :: _ -> Yojson.Safe.Util.to_assoc cleaned, text "instance_id" untouched
       | [] | [_] -> fail "the fixture holds at least two records" in
     let cleaned_id = text "instance_id" (`Assoc cleaned) in
     Hashtbl.replace m.Lane_addon_instance.recovering cleaned_id (Lane_addon_instance.Cleaning cleaned);
     let _superseded, records = unwrap (Lane_addon_pass_records.read m ~folders:[]) in
     let ended = Lane_addon_pass_records.ended_beside m records in
     let of_observer () = Lane_addon_pass_records.of_declaration m records "observer"
-      |> List.map (fun (_, fields) -> text "instance_id" (`Assoc fields)) in
-    check bool "a cleanup that still runs has not ended" false (ended cleaned);
+      |> List.map (fun ((_, binding) : Lane_addon_pass_records.record) -> binding.instance_id) in
+    check bool "a cleanup that still runs has not ended" false (ended cleaned_id);
     check (list string) "a running worker is no past record" [] (of_observer ());
     Hashtbl.remove m.Lane_addon_instance.recovering cleaned_id;
-    check bool "a cleanup that ended after the reading has" true (ended cleaned);
-    check bool "a record nobody cleaned keeps its state" false (ended untouched);
+    check bool "a cleanup that ended after the reading has" true (ended cleaned_id);
+    check bool "a record nobody cleaned keeps its state" false (ended untouched_id);
     (* The read suspends, and the other fiber lets both go before it returns.
        The worker is held under a second name, so the real one runs on. *)
     let ending = "ending-worker" in
@@ -1818,10 +1819,10 @@ let test_a_pass_sees_what_ended_beside_its_reading () =
         Hashtbl.remove m.Lane_addon_instance.recovering cleaned_id);
     let _superseded, during = Option.get !reading in
     check bool "a worker that ended during the reading has" true
-      (Lane_addon_pass_records.ended_beside m during ["instance_id", `String ending]);
-    check bool "and so has a cleanup" true (Lane_addon_pass_records.ended_beside m during cleaned);
+      (Lane_addon_pass_records.ended_beside m during ending);
+    check bool "and so has a cleanup" true (Lane_addon_pass_records.ended_beside m during cleaned_id);
     check bool "a worker that still runs has not" false
-      (Lane_addon_pass_records.ended_beside m during ["instance_id", `String id]);
+      (Lane_addon_pass_records.ended_beside m during id);
     let attached = instance config id in
     detach clock config id;
     await clock (fun () -> Lane_addon_inventory.live_instances ~config = []);

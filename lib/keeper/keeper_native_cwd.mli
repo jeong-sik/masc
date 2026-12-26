@@ -53,7 +53,9 @@ val muse_home
     made as {!resolve} makes a private cwd and refused for the same reasons,
     whatever the Keeper's sandbox. With the server's HOME the host loaded the
     operator's muse settings, plugins, skills and rules (#54680). It is kept
-    across starts, so the host's sessions stay where a resumed session looks.
+    across starts, so a session the Keeper resumes is where the next host looks
+    for it; the saved sessions no binding names go before a new pooled host
+    starts ({!Runtime_muse_home.remove_unnamed_sessions}).
     The host's start places the links to the operator's sign-in in it
     ({!Runtime_muse_home.prepare}). *)
 

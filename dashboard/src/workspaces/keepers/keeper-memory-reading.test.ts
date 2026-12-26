@@ -58,7 +58,7 @@ it('uses the first usable capture without reordering or dropping turn identities
   const captures = decodePromptCaptureIndex({
     schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 3, skipped_rows: 0, entries,
   })
-  const rows = orderMemoryRows(memoryReadingRows([], captures.entries, []), 'recent', '')
+  const { linked: rows } = orderMemoryRows(memoryReadingRows([], captures.entries, []), 'recent', '')
   expect(rows.map(row => row.id)).toEqual([a, b])
   expect(rows[0]?.appearances.map(t => t.turn.turn_ref)).toEqual(['trace#3', 'trace#2'])
 })
@@ -75,6 +75,45 @@ it('finds an unlinked fact with last_seen 0 by its text', async () => {
   expect(view.getByText(/시각 미상/)).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: 'Unlinked archive' }))
   expect(dive).toHaveBeenCalledWith(a)
+})
+
+it('opens all matching stored facts beside the linked result without assigning them its turn', async () => {
+  const older = Array.from({ length: 7 }, (_, i) => ({
+    memory_id: 'sha256:' + String(i).repeat(64), claim: `환불 기록 ${i}`, last_seen: i,
+  }))
+  const facts = await factsOf({ ordinary: { present: true, facts: [
+    { memory_id: a, claim: '최근 환불', last_seen: 100 }, ...older,
+    { memory_id: b, claim: '교환 기준', last_seen: 101 },
+  ] } })
+  const captures = decodePromptCaptureIndex({
+    schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 1, skipped_rows: 0,
+    entries: [{ turn_ref: 'run#1', trace_id: 'run', absolute_turn: 1, captured_at: 100,
+      ordinary_memory_ids: [a], block_count: 0, total_block_bytes: 0, assembled_bytes: 0,
+      has_assembled: false, has_system_prompt: false, system_prompt_bytes: 0, blocks: [] }],
+  })
+  const dive = vi.fn()
+  const reader = (query: string) => html`<${KeeperMemoryReading} keeper="test" facts=${facts}
+    journal=${null} captures=${captures} query=${query} canReadChat=${false} dive=${dive} />`
+  const view = render(reader(''))
+  const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  expect(view.queryByText('환불 기록 6')).toBeNull()
+  view.rerender(reader('환불'))
+  expect(view.queryByText('교환 기준')).toBeNull()
+  click('이 기억의 관계 · Dive')
+  expect(dive).toHaveBeenLastCalledWith(a)
+  click('환불 기록 6')
+  expect(dive).toHaveBeenLastCalledWith('sha256:' + '6'.repeat(64))
+  click('다음')
+  click('환불 기록 0')
+  expect(dive).toHaveBeenLastCalledWith('sha256:' + '0'.repeat(64))
+  expect(view.getAllByRole('button', { name: '최근 환불' })).toHaveLength(1)
+  expect(view.getByRole('combobox', { name: '기억이 등장한 턴' })).toHaveProperty('value', 'run#1')
+  view.rerender(reader('기록'))
+  click('환불 기록 6')
+  expect(dive).toHaveBeenLastCalledWith('sha256:' + '6'.repeat(64))
+  expect(view.queryByRole('combobox', { name: '기억이 등장한 턴' })).toBeNull()
+  click('바뀐 기억')
+  expect(view.queryByText('환불 기록 6')).toBeNull()
 })
 
 it('updates the stored fact date when the reader language changes', async () => {
@@ -217,9 +256,14 @@ it('reads one exact conversation, ranks searches within the selected capture ran
   expect(view.queryByTestId('keeper-mg-shell')).toBeNull()
   fireEvent.click(reader.getByRole('button', { name: '자주 찾은 기억' }))
   await reader.findByText('답변 run#99')
+  fireEvent.input(view.getByRole('searchbox', { name: '기억 찾기' }), { target: { value: 'lesson' } })
+  expect(reader.getByRole('button', { name: '초안을 입력창에 남긴다.' }).hasAttribute('aria-pressed')).toBe(false)
+  expect(reader.getByText('누적 조회 4회')).toBeTruthy()
+  expect(transcripts).not.toContain('run#20')
   fireEvent.click(reader.getByRole('button', { name: '최근 100턴' }))
   await reader.findByText(/100개 턴 캡처/)
   await reader.findByText('답변 run#20')
+  expect(reader.queryByText('누적 조회 4회')).toBeNull()
   expect(reader.getByRole('button', { name: '초안을 입력창에 남긴다.' }).getAttribute('aria-pressed')).toBe('true')
   expect(reader.getByText(/일부 검색 기록만 포함/)).toBeTruthy()
   fireEvent.click(reader.getByRole('button', { name: '이 기억의 관계 · Dive' }))

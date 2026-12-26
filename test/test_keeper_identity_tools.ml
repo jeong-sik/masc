@@ -34,6 +34,11 @@ let provider () =
   | Error err ->
       Alcotest.failf "declaration rejected: %s" (Provider.error_to_string err)
 
+let https url =
+  match Https_address.of_string url with
+  | Some address -> address
+  | None -> Alcotest.failf "%s is not an https address" url
+
 let temp_base () =
   let path =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -578,7 +583,7 @@ let rec mkdir_p path =
     mkdir_p (Filename.dirname path);
     Unix.mkdir path 0o700)
 
-let write_gh_identity ~base_path ~keeper_name token =
+let write_gh_hosts ~base_path ~keeper_name contents =
   let config = Masc.Workspace.default_config base_path in
   mkdir_p (Masc.Workspace.keepers_runtime_dir config);
   let config_dir =
@@ -590,8 +595,12 @@ let write_gh_identity ~base_path ~keeper_name token =
   let channel = open_out_bin hosts in
   Fun.protect
     ~finally:(fun () -> close_out_noerr channel)
-    (fun () -> output_string channel (Printf.sprintf "github.com:\n  oauth_token: %s\n" token));
+    (fun () -> output_string channel contents);
   Unix.chmod hosts 0o600
+
+let write_gh_identity ~base_path ~keeper_name token =
+  write_gh_hosts ~base_path ~keeper_name
+    (Printf.sprintf "github.com:\n  oauth_token: %s\n" token)
 
 (* GitHub publishes no registration endpoint, so nothing ever writes
    GITHUB_ACCESS_TOKEN into the projection. The declaration says the bearer is
@@ -636,6 +645,33 @@ let test_github_cli_credential_follows_a_relogin () =
   | Error _ -> Alcotest.fail "the second credential did not authorize the call"
   | Ok _ ->
       check (Alcotest.option str) "the newer login is spent"
+        (Some "Bearer gho_second") (bearer sent)
+
+(* Logging a Keeper in as a second account leaves the first one in the file,
+   as gh writes it here. The call goes out as the account in use, which is the
+   one gh in the sandbox acts as and [masc keeper-github status] shows. *)
+let test_github_cli_credential_is_that_of_the_account_in_use () =
+  let base_path = temp_base () in
+  let keeper_name = "acme-daycare" in
+  write_gh_hosts ~base_path ~keeper_name
+    "github.com:\n\
+    \    users:\n\
+    \        first-account:\n\
+    \            oauth_token: gho_first\n\
+    \        second-account:\n\
+    \            oauth_token: gho_second\n\
+    \    git_protocol: https\n\
+    \    user: second-account\n\
+    \    oauth_token: gho_second\n";
+  let post, sent = recording_transport () in
+  match
+    Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
+      ~provider:(github_provider ()) ~remote_name:"list_issues"
+      ~arguments:(`Assoc []) ()
+  with
+  | Error _ -> Alcotest.fail "the account in use did not authorize the call"
+  | Ok _ ->
+      check (Alcotest.option str) "the second account is the one that acts"
         (Some "Bearer gho_second") (bearer sent)
 
 (* The field has to gate, not decorate. A provider that did not declare the gh
@@ -1452,10 +1488,10 @@ let test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1497,10 +1533,10 @@ let test_renewal_refuses_when_discovered_issuer_changes () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://different-auth.example.com"
-      ; authorize_url = "https://different-auth.example.com/authorize"
-      ; token_url = "https://different-auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://different-auth.example.com/authorize"
+      ; token_url = https "https://different-auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1592,10 +1628,10 @@ let test_an_expiring_token_is_exchanged_and_stored () =
       {
         Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp";
         issuer = "https://auth.example.com";
-        authorize_url = "https://auth.example.com/authorize";
-        token_url = "https://auth.example.com/oauth/token";
-        registration_url = None;
-        revocation_endpoint = None;
+        authorize_url = https "https://auth.example.com/authorize";
+        token_url = https "https://auth.example.com/oauth/token";
+        registration_url = Not_offered;
+        revocation_endpoint = Not_offered;
         scopes_supported = [];
         token_endpoint_auth_methods_supported = [];
         iss_parameter_supported = false;
@@ -1661,10 +1697,10 @@ let test_concurrent_eio_renewals_coalesce_to_single_flight () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1769,10 +1805,10 @@ let test_an_ended_login_is_marked_until_it_is_replaced () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1909,10 +1945,10 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
       {
         Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp";
         issuer = "https://auth.example.com";
-        authorize_url = "https://auth.example.com/authorize";
-        token_url = "https://auth.example.com/oauth/token";
-        registration_url = None;
-        revocation_endpoint = None;
+        authorize_url = https "https://auth.example.com/authorize";
+        token_url = https "https://auth.example.com/oauth/token";
+        registration_url = Not_offered;
+        revocation_endpoint = Not_offered;
         scopes_supported = [];
         token_endpoint_auth_methods_supported = [];
         iss_parameter_supported = false;
@@ -2138,8 +2174,8 @@ let test_renewal_cannot_restore_detached_credentials () =
   bind_registered_client ~base_path ~provider ~client_id:"fixture-client" ();
   let discover ~mcp_url:_ = Ok {
     Keeper_oauth_discovery.resource="https://mcp.example.com";
-    issuer="https://auth.example.com";authorize_url="https://auth.example.com/authorize";
-    token_url="https://auth.example.com/token";registration_url=None;revocation_endpoint=None;
+    issuer="https://auth.example.com";authorize_url=https "https://auth.example.com/authorize";
+    token_url=https "https://auth.example.com/token";registration_url=Not_offered;revocation_endpoint=Not_offered;
     scopes_supported=[];token_endpoint_auth_methods_supported=[];iss_parameter_supported=false;
     supports_public_cimd=false;supports_pkce_s256=true} in
   let token_post ~url:_ ~headers:_ ~body:_ =
@@ -2655,6 +2691,8 @@ let () =
             test_github_cli_credential_is_what_gets_sent;
           Alcotest.test_case "the gh CLI credential follows a relogin" `Quick
             test_github_cli_credential_follows_a_relogin;
+          Alcotest.test_case "the gh CLI credential is that of the account in use" `Quick
+            test_github_cli_credential_is_that_of_the_account_in_use;
           Alcotest.test_case "an OAuth provider ignores the gh credential" `Quick
             test_an_oauth_provider_ignores_the_gh_credential;
           Alcotest.test_case "the projected token is the one sent" `Quick

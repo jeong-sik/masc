@@ -40,15 +40,7 @@ let host_issue_to_json issue =
    sent, so the line names only the kind; Inspect shows the detail. *)
 let log_host_issue_change (e : Lane_addon_instance.entry) ~previous ~current =
   let emit level ~outcome text =
-    Log.LaneAddon.emit level
-      ~details:(`Assoc [
-        "event", `String "host_requests";
-        "outcome", `String outcome;
-        "installation_id", Lane_addon_instance.installation_field e.Lane_addon_instance.configuration;
-        "instance_id", `String e.Lane_addon_instance.instance_id;
-        "package_id", `String e.Lane_addon_instance.package.id;
-        "run_id", `String e.Lane_addon_instance.run_id ])
-      (Printf.sprintf "%s instance %s: %s" e.Lane_addon_instance.package.id e.Lane_addon_instance.instance_id text) in
+    Lane_addon_instance.log_event e level ~event:"host_requests" ~outcome text in
   match Option.map host_issue_kind previous, Option.map host_issue_kind current with
   | None, None -> ()
   | Some before, Some kind when String.equal before kind -> ()

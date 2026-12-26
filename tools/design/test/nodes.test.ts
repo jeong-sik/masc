@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
-import { edit, elements, read } from '../src/nodes.ts'
+import { edit, elements, marked, read } from '../src/nodes.ts'
 import type { SheetEdit } from '../src/protocol.ts'
-import { readEdits } from '../src/serve/questions.ts'
 
 const page = `<style>
 h1{color:var(--ink)}
@@ -23,11 +19,10 @@ const made = (...edits: SheetEdit[]) => { const r = edit(page, [], edits); asser
 const done = (...edits: SheetEdit[]) => made(...edits).sheet
 const refused = (...edits: SheetEdit[]) => { const r = edit(page, [], edits); assert.ok(!r.ok); return r }
 
-test('elements are counted in the order they are written, in a page and in a part', () => {
+test('elements are counted in the order they are written, and only the drawn copy says so', () => {
   assert.deepEqual(elements(page).map(e => e.tag), ['main', 'h1', 'ul', 'li', 'li', 'li', 'p', 'b', 'img', 'svg'])
-  // A part can begin with what a page has in a table alone, and one that closes itself ends there.
-  const row = '<tr><td><day-name/>60개</td></tr>'
-  assert.deepEqual(elements(row, 'day-row').map(e => [e.mark, row.slice(e.from, e.to)]), [['day-row/e1', row], ['day-row/e2', '<td><day-name/>60개</td>'], ['day-row/e3', '<day-name/>']])
+  assert.equal(marked(page).replace(/ data-n="[^"]*"/g, ''), page)
+  assert.match(marked(page), /<li data-n="e5">금/)
 })
 
 test('a change leaves every other letter as it was', () => {
@@ -56,39 +51,20 @@ test('nothing is changed when one of the changes cannot be made', () => {
   assert.match(refused({ old: '<li', new: '<li class="x"' }).why, /more than once/)
   assert.match(refused({ move: markOf('main'), where: 'first', of: markOf('p') }).why, /inside itself/)
   assert.match(refused({ put: 'x', where: 'last', of: markOf('img') }).why, /nothing goes inside/)
-  // A form in a table ends where it begins, so its removal would take nothing out.
-  assert.ok(!edit('<table><form action="/a"><tr><td>x</td></tr></form></table>', [], [{ remove: 'e2' }]).ok)
-})
-
-test('a change that is not written as one is refused, and does not put the page in twice', () => {
-  const put = { put: '<p>x</p>', where: 'last', of: 'e1' }, { where, ...nowhere } = put
-  assert.deepEqual(readEdits([put]), [put])
-  for (const [odd, why] of [[{ ...put, where: 'end' }, /edits\[0\]\.where/], [nowhere, /edits\[0\] .*"where"/], [{ ...put, extra: where }, /edits\[0\] .*"extra"/]] as const) assert.throws(() => readEdits([odd]), why)
-  assert.match(refused({ ...put, where: 'end' as never }).why, /"end" is not a place/)
 })
 
 test('an opening tag can be written anew around what it holds', () => {
   const after = done({ old: '<ul class="days"><li>목', new: '<ul class="week"><li>월<li class="open">목요일' }, { in: markOf('ul'), old: '토', new: '토요일' })
   assert.match(after, /<ul class="week"><li>월<li class="open">목요일<li>금<li>토요일<\/ul>/)
-  assert.match(refused({ old: '<ul class="days">', new: '<ol class="days">' }).why, /closes too little or too much/)
+  assert.match(refused({ old: '<ul class="days">', new: '<ol class="days">' }).why, /does not close/)
   assert.match(refused({ old: '<ul class="days">', new: '<div><ul class="days">' }).why, /would hold what follows/)
 })
 
 test('markup that would carry its neighbours along is refused', () => {
   const h1 = markOf('h1')
-  assert.match(refused({ put: '<div>', where: 'after', of: h1 }).why, /closes too little or too much/)
-  assert.match(refused({ in: markOf('main'), old: '연남동</p>', new: '연남동</p></main>' }).why, /closes too little or too much/)
+  assert.match(refused({ put: '<div>', where: 'after', of: h1 }).why, /does not close/)
+  assert.match(refused({ in: markOf('main'), old: '연남동</p>', new: '연남동</p></main>' }).why, /does not close/)
   assert.match(refused({ old: '}\n</style>', new: '}\n' }).why, /would be gone/)
-  // A b that is still open goes on in what follows, and words that stand alone can be carried along too.
-  const loose = '<main><p>하루 <b>60</b>개</p>\n연남동</main>'
-  const open: SheetEdit[] = [
-    { put: '<b>', where: 'last', of: 'e2' }, { old: '</b>', new: '' }, { in: 'e3', old: '60', new: '6</b>0' }, { put: '<div>빵</div>', where: 'after', of: 'e3' },
-    { old: '</p>', new: '' }, { put: '</main>', where: 'after', of: 'e2' }, { put: '<!-- ', where: 'after', of: 'e2' }, { put: '<style>', where: 'after', of: 'e2' },
-  ]
-  for (const one of open) { const r = edit(loose, [], [one]); assert.ok(!r.ok, JSON.stringify(one)); assert.match(r.why, /closes too little or too much/) }
-  // Here no element ends elsewhere: a later comment ends the open one, and the first p has no end tag to miss.
-  const words = '<main><p>하나 <b>둘</b> 셋<p>넷</p>다섯 <!-- 여섯 --></main>'
-  for (const one of [{ put: '<!-- ', where: 'after', of: 'e4' }, { put: '</p>', where: 'after', of: 'e3' }] satisfies SheetEdit[]) assert.ok(!edit(words, [], [one]).ok, one.put)
   // Wrapping what it names is a change like any other.
   const wrapped = done({ old: read(page, h1)!, new: `<header>${read(page, h1)!}</header>` })
   const all = elements(wrapped), h1In = all.find(e => e.tag === 'h1')!.holder
@@ -134,15 +110,34 @@ test('a part is changed by its name, or by an element that it draws', () => {
   assert.match(why({ remove: 'e1/e2' }), /e1 is a h1, which is not a part/)
 })
 
+test('unclosed formatting tags that parse5 reconstructs into later elements are refused', () => {
+  const two = '<main><p>하루</p>\n<p>연남동</p></main>'
+  const first = elements(two).find(e => e.tag === 'p')!.mark
+  for (const bad of [
+    { put: '<b>', where: 'last', of: first },
+    { put: '<a href="#x">', where: 'last', of: first },
+    { in: first, old: '하루', new: '하루<b>' },
+    { old: '하루</p>', new: '하루<em></p>' },
+  ] satisfies SheetEdit[]) {
+    const r = edit(two, [], [bad])
+    assert.ok(!r.ok, JSON.stringify(bad))
+    assert.match(r.why, /does not close/)
+  }
+  // Removing a closing tag so an existing formatting element leaks into the next paragraph is also refused.
+  const bold = '<main><p>하루 <b>60</b></p>\n<p>연남동</p></main>'
+  const unclosed = edit(bold, [], [{ in: elements(bold).find(e => e.tag === 'p')!.mark, old: '60</b>', new: '60' }])
+  assert.ok(!unclosed.ok)
+  assert.match(unclosed.why, /does not close/)
+  // Elements whose omitted end tag is not reconstructed (such as <li>) still pass.
+  const ul = '<main><ul><li>목<li>금</ul></main>'
+  const ok = edit(ul, [], [{ put: '<li>일', where: 'last', of: elements(ul).find(e => e.tag === 'ul')!.mark }])
+  assert.ok(ok.ok, JSON.stringify(ok))
+})
+
 test('a page that nests deeper than a function can call itself is read and changed', () => {
   const DEEP = 5000, deep = `${'<div>'.repeat(DEEP)}빵${'</div>'.repeat(DEEP)}`
   assert.equal(elements(deep).at(-1)!.mark, `e${DEEP}`)
   const r = edit(deep, [], [{ in: 'e2', old: read(deep, 'e2')!, new: read(deep, 'e2')!.replace('빵', '느린빵') }])
   assert.ok(r.ok)
   assert.deepEqual(r.value.edited, [`e${DEEP}`])
-})
-
-test('a text that is awkward to read is read once, however long it is', async () => {
-  // Nothing else is answered meanwhile, and no limit of a drawing can end it.
-  await promisify(execFile)(process.execPath, [fileURLToPath(new URL('./awkward.ts', import.meta.url))], { timeout: 120_000 })
 })

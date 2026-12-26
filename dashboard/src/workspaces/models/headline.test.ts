@@ -1,7 +1,7 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeJob, makeKeeper, makeOrder, makeService, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
 import { Headline } from './headline'
 import type { ModelSettings } from './model-types'
 import { ModelsContext } from './models-view'
@@ -17,7 +17,7 @@ function headlineOf(over: Partial<ModelSettings>): string {
   return render(html`<${ModelsContext.Provider} value=${makeView(stored)}><${Headline} /><//>`).container.textContent ?? ''
 }
 
-const CANNOT = '지금 답할 수 없습니다'
+const CANNOT = '지금 응답할 수 없습니다'
 
 it('says why nobody is answered while the server refuses the settings, whatever orders they hold', () => {
   const refused = { running: false, refusal: why }
@@ -59,13 +59,49 @@ it('names the one account that waits for a person, as another service can have o
   expect(said('KEY_MISSING', 'Muse')).toContain('키')
 })
 
+it('tells an account without a key from one whose key was refused', () => {
+  const said = (cause: 'CREDENTIAL' | 'KEY_MISSING') => headlineOf({ services: [
+    makeService('glm', [makeAccount('glm', 0, { billing: 'API_KEY', standing: { state: 'BLOCKED_ACCOUNT', cause, until: null } })], { kind: 'API' }),
+  ] })
+  expect(said('KEY_MISSING')).not.toBe(said('CREDENTIAL'))
+})
+
+it('names the order whose first model is passed over, and none that no Keeper waits for', () => {
+  const [away, ready] = [makeCall('a', { state: 'DEFERRED', cause: 'RATE', until: null }), makeCall('b', { state: 'VERIFIED', cause: null, until: null })]
+  const passing = (name: string) => makeOrder(name, [
+    makeStep('codex', 'sol', { calls: [away] }), makeStep('codex', 'luna', { calls: [ready] }),
+  ], { answersNow: { step: 1, account: 'b' } })
+  const said = headlineOf({ orders: [passing('unused'), passing('main')] })
+  expect(said).toContain('「main」')
+  expect(said).not.toContain('unused')
+  // Nobody is on this one, and the turn of a Keeper comes to it all the same.
+  const comes = [makeKeeper('planner', 'main', { next: { order: 'review', step: 1, account: 'b' } })]
+  expect(headlineOf({ orders: [makeOrder('main', [], { answersNow: null }), passing('review')], keepers: comes })).toContain('「review」')
+  const orders = [passing('review'), passing('main')]
+  const both = { orders, keepers: comes, defaultOrder: null }
+  expect(headlineOf(both)).toContain('「review」 순서 외 1개')
+  expect(headlineOf({ ...both, orders: [...orders].reverse() })).toContain('「main」 순서 외 1개')
+  expect(headlineOf({ ...both, defaultOrder: 'main' })).toContain('「main」 순서 외 1개')
+  expect(headlineOf({ ...both, spareOrder: 'review' })).toContain('「main」 순서 외 1개')
+})
+
+it('says how many places need a person, and nothing of it when none does', () => {
+  const login = makeAccount('a', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'CREDENTIAL', until: null } })
+  const luna = makeStep('codex', 'luna')
+  const keepers = [makeKeeper('planner', 'main'), makeKeeper('writer', null), makeKeeper('triage', null)]
+  const orders = [makeOrder('main', [luna, makeStep('codex', 'sol', { refusal: why })])]
+  // The login, the card of the Keepers without a model, the job and the model that does not fit.
+  expect(headlineOf({ services: [makeService('codex', [login])], keepers, orders, jobs: [makeJob('stuck', [luna])] })).toContain('조치할 곳 4')
+  expect(headlineOf({ orders: [makeOrder('main', [luna])] })).not.toContain('조치할 곳')
+})
+
 it('names a program that is not on the computer, and neither promises an answer nor asks for a login', () => {
   const service = makeService('claude-code', [
     makeAccount('home', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'PROGRAM_MISSING', until: null } }),
   ], { label: 'Claude Code' })
   const said = headlineOf({ services: [service] })
-  expect(said).toContain('Claude Code가 이 컴퓨터에 없습니다.')
+  expect(said).toContain('이 컴퓨터에 Claude Code 프로그램이 없습니다.')
   expect(said).toContain(CANNOT)
-  expect(said).not.toContain('답할 수 있습니다')
+  expect(said).not.toContain('응답할 수 있습니다')
   expect(said).not.toContain('로그인')
 })

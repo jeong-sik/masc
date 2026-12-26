@@ -8,6 +8,7 @@ let with_connector_post_gate_execution
       ?gate_context
       ?gate_grant
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       prepare
@@ -20,14 +21,10 @@ let with_connector_post_gate_execution
     ?gate_grant
     ~operation:Keeper_gate.connector_post_gate_operation
     ~effect_kind
+    ~destination
     ~input
     ~call_summary
     prepare
-;;
-
-let post_channel_name ~base_dir ~connector ~channel_id =
-  Keeper_connector_names.recall ~base_dir ~connector
-    ~scope:Keeper_connector_names.Channel ~id:channel_id
 ;;
 
 let replay_connector_post_with_senders
@@ -145,9 +142,15 @@ let replay_connector_post_with_senders
          (Printf.sprintf "%s send partly applied: %s" connector detail))
   in
   fun replay ->
+  let target = connector_post_replay_target replay in
   let effect_kind =
-    Keeper_tool_effect.post_effect ~continuation:continuation_channel
-      (connector_post_replay_target replay)
+    Keeper_tool_effect.post_effect ~continuation:continuation_channel target
+  in
+  let place =
+    Keeper_call_destination.post
+      ~base_path:config.Workspace.base_path
+      ~keeper_name:meta.name
+      (Keeper_surface_post.delivery_target_of_post_target target)
   in
   let discord_post ~still_wanted ~input ~channel_id ~content
       ~mention_user_ids ~files ~reply_to_message_id =
@@ -158,6 +161,7 @@ let replay_connector_post_with_senders
       ?gate_context
       ?gate_grant
       ~effect_kind
+      ~destination:place
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
@@ -234,8 +238,9 @@ let replay_connector_post_with_senders
        files when the whole message went out. *)
     let record_posted_text ?blocks content =
       let channel_name =
-        post_channel_name ~base_dir:config.Workspace.base_path
-          ~connector:Channel_gate_discord_state.channel ~channel_id
+        Keeper_connector_names.recall ~base_dir:config.Workspace.base_path
+          ~connector:Channel_gate_discord_state.channel
+          ~scope:Keeper_connector_names.Channel ~id:channel_id
       in
       let surface = Surface_ref.Discord
           { guild_id = destination.guild_id; channel_id; channel_name
@@ -379,7 +384,7 @@ let replay_connector_post_with_senders
   | Replay_native_post {input;route;content} ->
     Keeper_external_gate.with_external_gate_execution ~config ~meta ?continuation_channel
       ?gate_context ?gate_grant ~operation:Keeper_gate.connector_post_gate_operation
-      ~effect_kind ~input
+      ~effect_kind ~destination:place ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun _ ->
     let observe =
@@ -449,6 +454,7 @@ let replay_connector_post_with_senders
       ?gate_context
       ?gate_grant
       ~effect_kind
+      ~destination:place
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
@@ -681,8 +687,8 @@ let replay_connector_post_with_senders
                 (match
                    record_post ~on_missing_receipt ~ask_id ~message_id ~observe (fun () ->
                      let channel_name =
-                       post_channel_name ~base_dir:config.Workspace.base_path
-                         ~connector:Channel_gate_slack_state.channel ~channel_id
+                       Keeper_connector_names.recall_slack_channel
+                         ~base_dir:config.Workspace.base_path ~team_id ~channel_id
                      in
                      let surface = Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts } in
                      let conversation_id = Some ("slack:channel:" ^ channel_id) in

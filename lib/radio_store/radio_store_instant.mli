@@ -12,3 +12,13 @@ val second : float -> int
 (** The whole second that an instant is in. A shift starts and ends on one, so
     it has started, or is over, at the instant exactly when it is at this
     second. *)
+
+val scale : int
+(** Parts in a second. *)
+
+val exact : string -> float -> (int, string) result
+(** Convert a clock instant, refusing overflow and unrepresentable instants. *)
+
+val duration : string -> float -> (int, string) result
+(** Convert a positive duration to the smallest number of parts that covers
+    it. Against a deadline counted in parts this preserves the comparison. *)

@@ -33,6 +33,7 @@ import {
   type WebhookSpec,
 } from './addon-inputs'
 
+import { decodeEventKey, draftEventKey } from './webhook-event-key'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
@@ -132,6 +133,8 @@ export interface WebhookBindingInventory {
   readonly timestampToleranceSeconds: number | null
   /** Empty when the connection declares no condition. */
   readonly deliverWhen: WebhookCondition
+  /** JSON Pointers. Empty when each delivery without an ID is a new event. */
+  readonly eventKey: readonly string[]
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -293,11 +296,12 @@ export interface RemoteWebhookRepoOption {
   readonly id: string
 }
 
-export interface RemoteWebhookCredentialOption {
-  readonly kind: 'repositories_token' | 'keeper'
-  readonly keeper: string | null
-  readonly label: string
-}
+/** Who registers: the server with its own repository token, or a Keeper with its login. */
+export type RemoteWebhookCredential =
+  | { readonly kind: 'repositories_token' }
+  | { readonly kind: 'keeper'; readonly keeper: string }
+
+export type RemoteWebhookCredentialOption = RemoteWebhookCredential & { readonly label: string }
 
 export interface RemoteLinearTeamOption {
   readonly id: string
@@ -327,8 +331,7 @@ export type RemoteWebhookRegistrationRequest =
       readonly bindingId: string
       readonly expectedSourceRevision: string
       readonly repoSlug: string
-      readonly credentialKind: 'repositories_token' | 'keeper'
-      readonly credentialKeeper?: string | null
+      readonly credential: RemoteWebhookCredential
       readonly events: readonly string[]
     }
   | ({
@@ -1024,6 +1027,7 @@ function decodeBindingInventory(raw: unknown, context: string): WebhookBindingIn
     secretName: expectRequiredStringField(rec, 'secret_name', context),
     timestampToleranceSeconds: expectNullableIntField(rec, 'timestamp_tolerance_seconds', context),
     deliverWhen: decodeCondition(expectRequiredRecordField(rec, 'deliver_when', context), context),
+    eventKey: decodeEventKey(rec, context),
     credentialStatus: decodeCredentialStatus(expectRequiredStringField(rec, 'credential_status', context), context),
     canProvision: expectBooleanField(rec, 'can_provision', context),
   }
@@ -1033,7 +1037,7 @@ export function decodeWebhookInventoryPayload(raw: unknown, context = `GET ${LAN
   const rec = expectWireRecord(raw, context)
   return {
     complete: expectBooleanField(rec, 'complete', context),
-    declarations: expectRequiredArrayField<unknown>(rec, 'declarations', context).map((item, idx) => {
+    declarations: expectRequiredArrayField(rec, 'declarations', context).map((item, idx) => {
       const path = `${context} declarations[${idx}]`
       const d = expectWireRecord(item, path)
       const packageId = expectRequiredStringField(d, 'package_id', path)
@@ -1051,16 +1055,16 @@ export function decodeWebhookInventoryPayload(raw: unknown, context = `GET ${LAN
         forbidsBindingRecords: expectBooleanField(d, 'forbids_binding_records', path),
         allowDynamicPorts: expectOptionalBooleanField(d, 'allow_dynamic_ports', isDynamicWebhookPackage(packageId), path),
         availableOutputs: expectStringElements(
-          expectRequiredArrayField<unknown>(d, 'available_outputs', path),
+          expectRequiredArrayField(d, 'available_outputs', path),
           'available_outputs',
           path,
         ),
         availableActions: expectStringElements(
-          expectRequiredArrayField<unknown>(d, 'available_actions', path),
+          expectRequiredArrayField(d, 'available_actions', path),
           'available_actions',
           path,
         ),
-        bindings: expectRequiredArrayField<unknown>(d, 'bindings', path).map((b, bIdx) =>
+        bindings: expectRequiredArrayField(d, 'bindings', path).map((b, bIdx) =>
           decodeBindingInventory(b, `${path} bindings[${bIdx}]`),
         ),
       }
@@ -1073,7 +1077,7 @@ export function decodeKeeperWebhooksPayload(raw: unknown, context = 'GET /api/v1
   return {
     keeper: expectRequiredStringField(rec, 'keeper', context),
     complete: expectBooleanField(rec, 'complete', context),
-    connections: expectRequiredArrayField<unknown>(rec, 'connections', context).map((item, idx) => {
+    connections: expectRequiredArrayField(rec, 'connections', context).map((item, idx) => {
       const path = `${context} connections[${idx}]`
       const c = expectWireRecord(item, path)
       return {
@@ -1214,7 +1218,7 @@ export function decodeWebhookTunnelStatus(
   if (effectiveSourceRaw !== 'tunnel' && effectiveSourceRaw !== 'configured' && effectiveSourceRaw !== 'none') {
     throw new Error(`${context}: 예상치 못한 공개 주소 출처 "${effectiveSourceRaw}" 입니다.`)
   }
-  const providersRaw = expectRequiredArrayField<unknown>(rec, 'available_providers', context)
+  const providersRaw = expectRequiredArrayField(rec, 'available_providers', context)
   const availableProviders: WebhookTunnelProviderAvailability[] = providersRaw.map((entry, idx) => {
     const itemCtx = `${context}.available_providers[${idx}]`
     const item = expectWireRecord(entry, itemCtx)
@@ -1286,7 +1290,7 @@ export function decodeRemoteWebhookTargets(
   }
   const providerRaw = expectNullableString(rec, 'provider', context)
   const provider = providerRaw !== null ? expectRemoteProvider(providerRaw, context) : null
-  const reposRaw = expectRequiredArrayField<unknown>(rec, 'repositories', context)
+  const reposRaw = expectRequiredArrayField(rec, 'repositories', context)
   const repositories: RemoteWebhookRepoOption[] = reposRaw.map((entry, idx) => {
     const itemCtx = `${context}.repositories[${idx}]`
     const item = expectWireRecord(entry, itemCtx)
@@ -1296,7 +1300,7 @@ export function decodeRemoteWebhookTargets(
       id: expectRequiredStringField(item, 'id', itemCtx),
     }
   })
-  const credsRaw = expectRequiredArrayField<unknown>(rec, 'credentials', context)
+  const credsRaw = expectRequiredArrayField(rec, 'credentials', context)
   const credentials: RemoteWebhookCredentialOption[] = credsRaw.map((entry, idx) => {
     const itemCtx = `${context}.credentials[${idx}]`
     const item = expectWireRecord(entry, itemCtx)
@@ -1304,13 +1308,10 @@ export function decodeRemoteWebhookTargets(
     if (kind !== 'repositories_token' && kind !== 'keeper') {
       throw new Error(`${itemCtx}: 예상치 못한 인증 종류 "${kind}" 입니다.`)
     }
-    return {
-      kind,
-      keeper: expectNullableString(item, 'keeper', itemCtx),
-      label: expectRequiredStringField(item, 'label', itemCtx),
-    }
+    const label = expectRequiredStringField(item, 'label', itemCtx)
+    return kind === 'keeper' ? { kind, keeper: expectRequiredStringField(item, 'keeper', itemCtx), label } : { kind, label }
   })
-  const teamsRaw = expectRequiredArrayField<unknown>(rec, 'teams', context)
+  const teamsRaw = expectRequiredArrayField(rec, 'teams', context)
   const teams: RemoteLinearTeamOption[] = teamsRaw.map((entry, idx) => {
     const itemCtx = `${context}.teams[${idx}]`
     const item = expectWireRecord(entry, itemCtx)
@@ -1329,12 +1330,12 @@ export function decodeRemoteWebhookTargets(
     credentials,
     credentialsError: expectNullableString(rec, 'credentials_error', context),
     defaultEvents: expectStringElements(
-      expectRequiredArrayField<unknown>(rec, 'default_events', context),
+      expectRequiredArrayField(rec, 'default_events', context),
       'default_events',
       context,
     ),
     availableEvents: expectStringElements(
-      expectRequiredArrayField<unknown>(rec, 'available_events', context),
+      expectRequiredArrayField(rec, 'available_events', context),
       'available_events',
       context,
     ),
@@ -1358,7 +1359,7 @@ export function decodeRemoteWebhookRegistrationReceipt(
     targetLabel: expectRequiredStringField(rec, 'target_label', context),
     endpointUrl: expectRequiredStringField(rec, 'endpoint_url', context),
     events: expectStringElements(
-      expectRequiredArrayField<unknown>(rec, 'events', context),
+      expectRequiredArrayField(rec, 'events', context),
       'events',
       context,
     ),
@@ -1393,10 +1394,8 @@ export function registerRemoteWebhook(
           binding_id: req.bindingId,
           expected_source_revision: req.expectedSourceRevision,
           repo_slug: req.repoSlug,
-          credential_kind: req.credentialKind,
-          ...(req.credentialKind === 'keeper' && req.credentialKeeper
-            ? { credential_keeper: req.credentialKeeper }
-            : {}),
+          credential_kind: req.credential.kind,
+          ...(req.credential.kind === 'keeper' ? { credential_keeper: req.credential.keeper } : {}),
           events: [...req.events],
         }
       : {
@@ -1452,7 +1451,8 @@ export function isSafePatchbayPortName(value: string): boolean {
   return value !== '' && /^[a-zA-Z0-9_-]+$/.test(value)
 }
 
-/** Outbound destination check matching `Lane_webhook_config.destination`. */
+/** What the form asks of an outbound destination. `Lane_webhook_config.destination`
+ * judges the saved one, and asks more of its host and port. */
 export function isValidWebhookDestination(raw: string): boolean {
   try {
     const url = new URL(raw)
@@ -1540,6 +1540,8 @@ export interface WebhookDraft {
   readonly protocol: WebhookProtocol
   readonly secretName: string
   readonly timestampToleranceSeconds: string
+  /** One JSON Pointer on each line. Read only for an inbound protocol that takes a key. */
+  readonly eventKey: string
 }
 
 /**
@@ -1554,9 +1556,19 @@ export function validateWebhookDraft(
   editingId: string | null,
 ): Result<{ readonly webhookId: string; readonly spec: WebhookSpec }, string> {
   const checked = checkWebhookDraft(draft, existingBindings, editingId)
-  const held = existingBindings.find((b) => b.id === editingId)?.deliverWhen ?? {}
-  if (!checked.ok || checked.value.spec.direction !== 'inbound' || Object.keys(held).length === 0) return checked
-  return ok({ webhookId: checked.value.webhookId, spec: { ...checked.value.spec, deliverWhen: held } })
+  if (!checked.ok || checked.value.spec.direction !== 'inbound') return checked
+  const held = existingBindings.find((b) => b.id === editingId)
+  const deliverWhen = held?.deliverWhen ?? {}
+  const eventKey = draftEventKey(draft, held)
+  if (!eventKey.ok) return eventKey
+  return ok({
+    webhookId: checked.value.webhookId,
+    spec: {
+      ...checked.value.spec,
+      ...(Object.keys(deliverWhen).length > 0 ? { deliverWhen } : {}),
+      ...(eventKey.value.length > 0 ? { eventKey: eventKey.value } : {}),
+    },
+  })
 }
 
 function checkWebhookDraft(

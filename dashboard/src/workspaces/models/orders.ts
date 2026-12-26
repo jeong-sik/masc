@@ -20,9 +20,9 @@ function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) =
   const without = shown.keepers.filter((keeper) => !walksAnOrder(keeper))
   if (without.length === 0) return null
   return html`
-    <article className="mdl-card" data-testid="models-no-model">
+    <article className="mdl-card" data-unassigned="true" data-testid="models-no-model">
       <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
-      <p className="mdl-hint">${say('순서로 옮기면 답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
+      <p className="mdl-hint">${say('순서로 옮기면 응답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
       <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />
     </article>
   `
@@ -79,7 +79,7 @@ export function Orders() {
     <section className="mdl-orders" aria-labelledby="mdl-orders-title">
       <header className="mdl-section-head">
         <h2 id="mdl-orders-title">${say('모델 순서', 'Model order')}</h2>
-        <p className="mdl-hint">${say('1번부터 부릅니다. 한도를 다 쓰거나 답하지 못하면 다음으로 넘어갑니다.', 'Number 1 is called first. When it cannot answer, the next one is.')}</p>
+        <p className="mdl-hint">${say('1번부터 호출합니다. 한도를 다 쓰거나 응답하지 못하면 다음으로 넘어갑니다.', 'Number 1 is called first. When it cannot answer, the next one is.')}</p>
         <span className="mdl-gap" />
         <${ContextCap} />
         ${mayChange && html`

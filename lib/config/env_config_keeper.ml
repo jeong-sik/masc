@@ -476,18 +476,17 @@ module KeeperVision = struct
     |> clamp_float ~min_value:0.0 ~max_value:candidate_backoff_base_sec_ceiling
   ;;
 
-  (** Upper bound for the per-candidate vision failover delay. Range: [base, 30]
-      seconds, so a typo cannot exceed the tool's cumulative deadline policy.
+  (** Upper bound for the per-candidate vision failover delay, the first one
+      included. Range: [0, 30] seconds, so a typo cannot exceed the tool's
+      cumulative deadline policy.
       The default is in the runtime.toml this build carries, under [[vision]].
 
       @category Timeouts @ops_class operator *)
   let candidate_backoff_max_sec () =
-    let base = candidate_backoff_base_sec () in
     get_float_nonneg
       ~default:(Shipped_runtime_toml.float candidate_backoff_max_sec_toml_key)
       candidate_backoff_max_sec_env
     |> clamp_float ~min_value:0.0 ~max_value:candidate_backoff_max_sec_ceiling
-    |> Float.max base
   ;;
 
   let max_dimension_env = "MASC_KEEPER_VISION_MAX_DIMENSION"
@@ -579,15 +578,14 @@ module KeeperPatchWalks = struct
     get_int_nonneg ~default:(Shipped_runtime_toml.int toml_key) env_key |> max value_floor
   ;;
 
-  (** How many patch walks run at once in this server (RFC
-      a-patch-cable-runs-a-named-keeper-walk §3.4). At least 1. One more
+  (** How many patch walks run at once in this server. At least 1. One more
       waits for a running walk to finish instead of failing. The default is
       in the runtime.toml this build carries, under [[patch_walks]].
 
       @category Limits @ops_class operator *)
   let max_concurrent () = at_least_floor ~toml_key:max_concurrent_toml_key max_concurrent_env_key
 
-  (** How many days a walk's stored answer is kept (RFC §3.5). At least 1.
+  (** How many days a walk's stored answer is kept. At least 1.
       The default is in the runtime.toml this build carries, under
       [[patch_walks]].
 

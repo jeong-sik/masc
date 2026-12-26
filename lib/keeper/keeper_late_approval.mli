@@ -34,11 +34,6 @@
     - The memory is bounded in time: a remembered answer counts for
       {!ttl_sec}, and an entry older than that is reaped on the next
       operation and treated as no memory — the call is asked about again.
-      A 180-second-window human decision must not become a permanent
-      credential: days later, the identical call arrives in a context the
-      operator never saw. This is a safety bound on how long one decision
-      can authorize, the class of bound the constitution's budget_gate
-      prohibition explicitly exempts.
     - The age bound is also what makes the yolo stance safe to flip. While a
       keeper stands in [Yolo] the gate never asks and never consumes, so
       entries would pile up unconsumed; without the age check a memory
@@ -99,10 +94,12 @@ val journal_skipped : t -> int
     JSON, or JSON that is not an object. They replay as nothing and are
     counted here so the skip stays observable; the journal file itself is
     never cleaned, so the skipped rows keep their durable evidence, and
-    each skipped row is also logged. The count is per restore: it resets to
-    0 on every [bind_to_journal]. Rows that carry this schema's tag but
+    each skip is logged without the row contents. The count is per restore
+    and resets to 0 on every [bind_to_journal]. Rows that carry this schema's tag but
     violate its contract do not count here — they fail the restore
-    ({!journal_error}) instead. *)
+    ({!journal_error}) instead. A late answer must close the exact open
+    timeout for the same retry identity. Slack answers also carry the
+    reviewer's identity for the live authority check at the retry. *)
 type uncertain_attempt =
   { consume_id : string; base_path : string; keeper_name : string
   ; tool_name : string; args_fingerprint : string; consumed_at : float }
@@ -155,16 +152,14 @@ val shared : unit -> t
     [create] stays for tests, which want an empty one per case. *)
 
 val ttl_sec : float
-(** How long a remembered answer still counts as the decision the operator
-    just made: 900s.
-
-    The live wait gives an operator 180s to answer (the server's
-    [approval.wait_sec]); a remembered answer extends that
-    same moment to the retry the operator already knows is coming. Fifteen
-    minutes is that order — minutes past the live window, nowhere near
-    days. Inside it, the identical call arriving is recognizably the retry
-    that prompted the answer; past it, the conversation has moved on and
-    the answer was about a moment that no longer holds. *)
+(** Maximum age in seconds, inclusive. The question's lifetime starts at
+    timeout. The decision's starts at the answer. A call dated before
+    either record cannot use or retire it. Restore checks the answer's
+    timestamp against its question before remembering the decision.
+    An answer outside that interval closes its question and supersedes
+    any older decision for that retry key without granting a retry.
+    Other questions and unresolved attempts remain available.
+    The original wait is configured by [approval.wait_sec]. *)
 
 val note_timed_out :
   t ->

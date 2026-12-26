@@ -59,17 +59,24 @@ let nullable_field_names =
   ]
 ;;
 
-let test_current_writer_roundtrip_and_keyset () =
+let test_current_writer_roundtrip () =
+  let input =
+    current_json ()
+    |> replace_field "instructions" (`String "Review the pending task")
+    |> replace_field "current_task_id" (`String "task-77")
+    |> replace_field "keeper_id" (`String "keeper-3f2b8c1e-5d47-4a9b-8e6f-0123456789ab")
+  in
   let meta =
-    match Keeper_meta_json_parse.meta_of_json (current_json ()) with
+    match Keeper_meta_json_parse.meta_of_json input with
     | Ok meta -> meta
     | Error detail -> Alcotest.fail detail
   in
-  let writer_fields = Keeper_meta_json.meta_to_json meta |> fields_exn in
-  let expected = List.sort String.compare Keeper_meta_json.current_field_names in
-  let actual = List.map fst writer_fields |> List.sort String.compare in
-  check (list string) "writer emits exactly the current key set" expected actual;
-  expect_current "writer roundtrip" (Keeper_meta_json.meta_to_json meta)
+  let stored = Keeper_meta_json.meta_to_json meta in
+  expect_current "writer roundtrip" stored;
+  let field key json = Yojson.Safe.Util.(json |> member key |> to_string) in
+  List.iter
+    (fun key -> check string key (field key input) (field key stored))
+    [ "schema"; "instructions"; "current_task_id"; "keeper_id" ]
 ;;
 
 let test_every_current_field_is_required () =
@@ -115,12 +122,14 @@ let test_nullability_is_exact () =
     Keeper_meta_json.current_field_names
 ;;
 
-let test_every_outside_field_has_one_classification () =
-  [ "outside_current_a"; "outside_current_b" ]
-  |> List.iter (fun key ->
-    expect_rejected
-      ("outside current " ^ key)
-      (current_json () |> replace_field key (`String "ignored-value")))
+let test_unknown_fields_and_schemas_are_rejected () =
+  let current = current_json () in
+  expect_rejected "unknown field"
+    (current |> replace_field "outside_current" (`String "unexpected"));
+  List.iter
+    (fun schema ->
+      expect_rejected schema (current |> replace_field "schema" (`String schema)))
+    [ "masc.keeper_meta.v1"; "unsupported" ]
 ;;
 
 let test_key_validation_order () =
@@ -154,24 +163,7 @@ let test_key_validation_order () =
       true (observed = reordered)
 ;;
 
-let test_retired_active_goal_ids_requires_reset () =
-  expect_rejected
-    "retired active_goal_ids"
-    (current_json ()
-     |> replace_field "active_goal_ids" (`List [ `String "goal-a" ]))
-;;
-
-let test_retired_compaction_failure_authority_requires_reset () =
-  expect_rejected
-    "retired compaction failure authority"
-    (current_json ()
-     |> replace_field "compaction_consecutive_failures" (`Int 3))
-;;
-
-let test_v1_requires_reset_and_v2_usage_state_roundtrips () =
-  expect_rejected
-    "v1 schema"
-    (current_json () |> replace_field "schema" (`String "masc.keeper_meta.v1"));
+let test_usage_state_roundtrips () =
   (* The cache write is unreported: the cursor and the resolution keep it
      null through the meta. *)
   let sample : Keeper_usage_resolution.sample =
@@ -288,8 +280,8 @@ let () =
   run
     "keeper_meta_current_schema"
     [ ( "current-schema"
-      , [ test_case "writer roundtrip and keyset" `Quick
-            test_current_writer_roundtrip_and_keyset
+      , [ test_case "stored identity, task and instructions survive a reload" `Quick
+            test_current_writer_roundtrip
         ; test_case "every field is required" `Quick
             test_every_current_field_is_required
         ; test_case "every duplicate is rejected" `Quick
@@ -300,18 +292,11 @@ let () =
             test_negative_last_turn_id_is_rejected
         ; test_case "nullability is exact" `Quick
             test_nullability_is_exact
-        ; test_case "outside fields share one classification" `Quick
-            test_every_outside_field_has_one_classification
+        ; test_case "unknown fields and schemas are rejected" `Quick
+            test_unknown_fields_and_schemas_are_rejected
         ; test_case "key validation preserves diagnostic and field order" `Quick
             test_key_validation_order
-        ; test_case "retired active_goal_ids requires reset" `Quick
-            test_retired_active_goal_ids_requires_reset
-        ; test_case
-            "retired compaction failure authority requires reset"
-            `Quick
-            test_retired_compaction_failure_authority_requires_reset
-        ; test_case "v1 cut and v2 usage state roundtrip" `Quick
-            test_v1_requires_reset_and_v2_usage_state_roundtrips
+        ; test_case "usage state roundtrip" `Quick test_usage_state_roundtrips
         ; test_case "client-turn totals preserve the conversation cursor" `Quick
             test_client_turn_totals_do_not_use_the_conversation_cursor
         ] )

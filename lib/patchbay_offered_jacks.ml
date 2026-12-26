@@ -1,6 +1,6 @@
 (* The jacks a reader may wire outside any patch, and what was read to name
    them. GraphQL [patchbay] and the person's MCP tool [masc_my_patch_jacks]
-   call [load], so both name the same jacks for the same access. *)
+   call [load], so both name the same jacks for the same reader. *)
 
 module StringSet = Set.Make (String)
 module Patch_store = Patchbay_patch_store
@@ -308,41 +308,71 @@ let jack_names names =
   |> List.filter (fun name -> not (String.equal (String.trim name) ""))
   |> List.sort_uniq String.compare
 
-let is_dynamic_webhook_package (decl : Lane_addon_config.declaration) =
-  Lane_webhook_config.is_dynamic_port_package decl.package.id
-
 (* The outputs whose commits the runtime announces: the package's outputs,
    not its exact outputs ([Lane_addon_runtime] [notify_observation_committed]).
-   For the dedicated [webhook] package, declared inbound webhook ports become
-   first-class Patchbay output jacks. *)
-let announced_outputs (decl : Lane_addon_config.declaration) =
-  let webhook_outputs = Lane_webhook_config.inbound_output_ids decl.webhooks in
-  if is_dynamic_webhook_package decl then jack_names webhook_outputs
-  else jack_names (List.map fst decl.package.outputs @ webhook_outputs)
+   Packages with dynamic ports use their inbound webhook bindings. *)
+let announced_outputs (package : Lane_addon_types.package) webhooks =
+  let webhook_outputs = Lane_webhook_config.inbound_output_ids webhooks in
+  if Lane_webhook_config.is_dynamic_port_package package.id then jack_names webhook_outputs
+  else jack_names (List.map fst package.outputs @ webhook_outputs)
 
-let declared_outputs (decl : Lane_addon_config.declaration) =
-  jack_names
-    (announced_outputs decl
-    @ List.map
-        (fun (eo : Lane_addon_types.exact_output) -> eo.name)
-        decl.package.exact_outputs)
+type addon_ports = {
+  output_names : string list;
+  action_names : string list;
+  input_action_names : string list;
+  in_ports : Patchbay_first_class.in_port list;
+  out_ports : Patchbay_first_class.out_port list;
+}
 
-let declared_actions (decl : Lane_addon_config.declaration) =
-  let webhook_actions = Lane_webhook_config.outbound_action_ids decl.webhooks in
-  if is_dynamic_webhook_package decl then jack_names webhook_actions
-  else
-    jack_names (Option.to_list decl.package.action_tool @ decl.package.exported_tools @ webhook_actions)
+(* The catalog asks with no installation bindings. A declared name may
+   describe a tool or output that the cable grammar cannot address. *)
+let addon_ports (package : Lane_addon_types.package) webhooks =
+  let module F = Patchbay_first_class in
+  let dynamic = Lane_webhook_config.is_dynamic_port_package package.id in
+  let output_names =
+    jack_names (announced_outputs package webhooks
+      @ List.map (fun (eo : Lane_addon_types.exact_output) -> eo.name) package.exact_outputs)
+  in
+  let webhook_actions = Lane_webhook_config.outbound_action_ids webhooks in
+  let action_names =
+    if dynamic then jack_names webhook_actions
+    else jack_names (Option.to_list package.action_tool @ package.exported_tools @ webhook_actions)
+  in
+  let input_action_names =
+    if dynamic || Option.is_some package.action_tool then action_names
+    else jack_names webhook_actions
+  in
+  let in_ports =
+    (if dynamic then [] else [F.In_addon_refresh])
+    @ List.filter_map (fun id -> Option.map fst (F.addon_action_ports id)) input_action_names
+  in
+  let out_ports =
+    List.filter_map F.addon_output_port output_names
+    @ List.filter_map (fun id -> Option.map snd (F.addon_action_ports id)) action_names
+    @ [F.Out_all]
+  in
+  { output_names; action_names; input_action_names; in_ports; out_ports }
 
-(* The declarations the reader's access lets it read, narrowed once for a
+let package_ports package =
+  let ports = addon_ports package [] in
+  ports.in_ports, ports.out_ports
+
+(* The declarations the reader may read, narrowed once for a
    request. The add-ons the reader is told about and the ones that ring for
    it come from the same value. *)
-type visible_declarations =
-  | Visible of Lane_addon_config.declaration list
+type visible_declarations = {
+  visible_rows : Lane_addon_config.declaration list;
+  operator : bool;
+}
 
-let visible_declarations ~(access : Lane_addon_sources.access) declarations =
-  Visible (Lane_addon_binding_visibility.filter_visible_declarations ~access declarations)
+let visible_declarations ~(reader : Lane_addon_visibility.reader) declarations =
+  let operator = match reader.access with
+    | Lane_addon_sources.Operator_configuration -> true
+    | Keeper _ | Unauthenticated -> false in
+  { visible_rows = Lane_addon_binding_visibility.filter_visible_declarations ~reader declarations;
+    operator }
 
-let visible_addon_tools (Visible declarations) =
+let visible_addon_tools { visible_rows = declarations; _ } =
   List.concat_map
     (fun (decl : Lane_addon_config.declaration) ->
       if decl.enabled then decl.package.exported_tools else [])
@@ -355,7 +385,7 @@ let visible_addon_tools (Visible declarations) =
    [announced_outputs]. A package action tool accepts actions directly. A
    plugin without that tool (or the dedicated [webhook] package) hands its
    declared webhook ports to the host. *)
-let installed_addons (Visible declarations) :
+let installed_addons { visible_rows = declarations; _ } :
     Patchbay_jack_rings.installed_addon list =
   declarations
   |> List.filter_map (fun (decl : Lane_addon_config.declaration) ->
@@ -364,9 +394,9 @@ let installed_addons (Visible declarations) :
              {
                Patchbay_jack_rings.run_id = decl.run_id;
                installation_id = decl.id;
-               outputs = announced_outputs decl;
+               outputs = announced_outputs decl.package decl.webhooks;
                actions =
-                 if is_dynamic_webhook_package decl then
+                 if Lane_webhook_config.is_dynamic_port_package decl.package.id then
                    Patchbay_jack_rings.Webhook_actions
                      (Lane_webhook_config.outbound_action_ids decl.webhooks)
                  else
@@ -378,44 +408,19 @@ let installed_addons (Visible declarations) :
              }
          else None)
 
-let addon_port_views ~rings (Visible declarations) : addon_port_view list =
+let addon_port_views ~rings { visible_rows = declarations; _ } : addon_port_view list =
   declarations
   |> List.map (fun (decl : Lane_addon_config.declaration) ->
-         let outputs = declared_outputs decl in
-         let actions = declared_actions decl in
+         let ports = addon_ports decl.package decl.webhooks in
          let owner =
            Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
          in
-         let input_actions =
-           if is_dynamic_webhook_package decl then actions
-           else
-             match decl.package.action_tool with
-             | Some _ -> actions
-             | None -> jack_names (Lane_webhook_config.outbound_action_ids decl.webhooks)
-         in
-         let refresh_port =
-           if is_dynamic_webhook_package decl then []
-           else [ Patchbay_first_class.In_addon_refresh ]
-         in
          let addon_in_jacks =
-           List.filter_map (offered_in_jack owner)
-             (refresh_port
-             @ List.map
-                 (fun action_id -> Patchbay_first_class.In_addon_act action_id)
-                 input_actions)
+           List.filter_map (offered_in_jack owner) ports.in_ports
          in
          let addon_out_jacks =
-           List.filter_map
-             (offered_out_jack_view ~rings owner)
-             (List.map
-                (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
-                outputs
-             @ List.map
-                 (fun action_id ->
-                   Patchbay_first_class.Out_addon_action_completed action_id)
-                 actions
-             @ [ Patchbay_first_class.Out_all ])
+           List.filter_map (offered_out_jack_view ~rings owner) ports.out_ports
          in
          let addon_out_ports =
            List.map
@@ -429,9 +434,9 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            addon_enabled = decl.enabled;
            addon_title = decl.package.title;
            addon_description = decl.package.presentation.description;
-           outputs;
-           actions;
-           input_actions;
+           outputs = ports.output_names;
+           actions = ports.action_names;
+           input_actions = ports.input_action_names;
            addon_in_jacks;
            addon_in_ports =
              List.map Patchbay_first_class.in_jack_to_string addon_in_jacks;
@@ -540,11 +545,11 @@ type t = {
   out_jacks : out_jack_view list;
 }
 
-let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access) ~reader : t =
+let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.reader) : t =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   let addon_config = load_addon_config ~base_path ~config_root in
-  let visible = visible_declarations ~access addon_config.declarations in
+  let visible = visible_declarations ~reader addon_config.declarations in
   let installed = installed_addons visible in
   let rings = rings_outside_patch ~installed in
   let keeper_profiles = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
@@ -560,9 +565,9 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
   let goals, unread_goals = read_or_name Goals (Goal_store.list_goals_result config ()) in
   let sub_boards, unread_sub_boards = read_or_name Sub_boards (sub_board_slugs ~base_path) in
   let schedules, unread_schedules =
-    read_or_name Schedules (patchbay_schedules config ~reader)
+    read_or_name Schedules (patchbay_schedules config ~reader:reader.keeper_caller)
   in
-  let fusion_policy = operator_fusion_policy ~base_path access in
+  let fusion_policy = operator_fusion_policy ~base_path reader.access in
   let port_view ~finished module_addr =
     {
       module_addr;

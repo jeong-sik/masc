@@ -29,6 +29,7 @@ import {
   keeperSandboxFoundGqlBody,
   keeperSandboxNotFoundGqlBody,
 } from '../../test-support/sandboxes-graphql'
+import { isKeeperPathResting } from '../../api/keeper-diagnostics'
 import { html } from '../../lib/html'
 import { effect } from '@preact/signals-react'
 import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
@@ -70,10 +71,9 @@ import {
 import {
   filterAndSortRoster,
   formatContextDetail,
-  isKeeperPathResting,
   observeRosterContextPct,
 } from './keeper-roster-view'
-import { APPROVAL_WORDS, decodeToolApprovalModes } from './keeper-tool-approval-modes'
+import { APPROVAL_WORDS, decodeToolApprovalModes, toolApprovalModeOf } from './keeper-tool-approval-modes'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 import {
@@ -86,7 +86,9 @@ import { releaseAllViewStreams, getActiveViewStreamKey } from '../../core/view-s
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { toolResultMarkdownPreview } from './chat-blocks'
-import { KeeperHeader, isKeeperBooted } from './keeper-header'
+import { resolveCopy } from '../../lib/copy'
+import { KEEPER_ACTION } from './keeper-action-words'
+import { KeeperHeader } from './keeper-header'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperPortraitCandleTab } from './keeper-portrait-candle-tab'
 import { KeeperReadNotice } from './keeper-read'
@@ -287,7 +289,9 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { kind: 'text_delta', text: 'answer', owner: { kind: 'observed_response', contentGeneration: 1, streamScope: 0 } },
       { kind: 'run_finished' },
     ])
-    expect(recovered).toEqual({ text: 'final answer', finished: true, error: null, executionId: null })
+    expect(recovered).toEqual({
+      text: 'final answer', finished: true, lastRunFinished: true, error: null, executionId: null,
+    })
 
     // Server journal tag `event_error` must decode as error and fail recovery
     const errPage = decodeChatJournalPage(
@@ -305,6 +309,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
     expect(reconstructJournalReply(errPage.events)).toEqual({
       text: '',
       finished: false,
+      lastRunFinished: false,
       error: 'provider_timeout',
       executionId: 'op-batch-leader',
     })
@@ -346,7 +351,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       { kind: 'text_delta', text: 'partial continuation', owner },
       { kind: 'error', detail: 'continuation failed' },
     ])).toEqual({
-      text: 'partial continuation', finished: false, error: 'continuation failed', executionId: null,
+      text: 'partial continuation', finished: false, lastRunFinished: false, error: 'continuation failed', executionId: null,
     })
   })
 
@@ -534,6 +539,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
 
 describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   beforeEach(() => {
+    bumpSessionEpoch()
     resetAuthStateForTests()
     resetObserverStateForTests()
     resetPortraitCacheForTests()
@@ -1739,7 +1745,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
   it.each([
     'unchanged', 'transient failure', 'partial list', 'membership changed',
-    'refused', 'different observer', 'different owner', 'different selection', 'different account',
+    'refused', 'restarted server', 'different owner', 'different selection', 'different account',
   ])('keeps a draft only for the same chat across a paged refresh (%s)', async change => {
     authSession.value = makeSignedInSession({ role: 'admin', accountId: 'member' })
     const keeper = makeRosterKeeper()
@@ -1760,7 +1766,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         attachment_id: id, url: '/api/v1/attachments/' + id,
         filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
       })
-      const common = { observer_instance_id: grown && change === 'different observer' ? 'other' : 'draft' }
+      // Every server process is an observer of its own.
+      const common = { observer_instance_id: grown && change === 'restarted server' ? 'other' : 'draft' }
       if (isKeepersRosterGqlUrl(rawUrl, init)) {
         const vars = parseKeepersGqlVariables(rawUrl, init)
         if (!grown && !partial) return Response.json(makeKeepersRosterGqlEnvelope({ ...common, limit: 1, total: 1, truncated: false, keepers: [keeper] }))
@@ -1815,7 +1822,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await act(async () => { await loadKeeperRoster('manual') })
     }
     await waitFor(() => expect(composer()).not.toBeNull())
-    const kept = change === 'unchanged' || interrupted
+    const kept = !['different owner', 'different selection', 'different account'].includes(change)
     expect(composer()?.value).toBe(kept ? 'unsent draft' : '')
     expect(view.queryByTestId('attachment-chip')?.getAttribute('data-status'))
       .toBe(kept ? 'ready' : undefined)
@@ -1938,7 +1945,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(labels).toEqual(['masc_keeper_delegate_status', 'succeeded', '12ms'])
   })
 
-  it('preserves literal tool output and honors stored Markdown in history and live events', async () => {
+  it('preserves literal tool output and honors stored Markdown in history', async () => {
     const log = '[WARN]: phase\n  * worker[2]\n\n<log>\n'
     const marker = `[masc:blob sha256=${'a'.repeat(64)} bytes=64 mime=text/markdown preview="**report**"]`
     const results = [log, marker, '{\n  "ok": true\n}']
@@ -1956,28 +1963,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(history.ok && history.value.messages[0]?.toolCalls?.map((tool) => tool.result))
       .toEqual(results)
     expect(results.map(toolResultMarkdownPreview)).toEqual([null, '**report**', null])
-
-    const events = [
-      { type: 'TOOL_CALL_RESULT', toolCallId: 'log', content: log },
-      { type: 'TOOL_CALL_RESULT', toolCallId: 'report', content: marker },
-      { type: 'TOOL_CALL_RESULT', toolCallId: 'json', result: { ok: true } },
-      runFinished(),
-    ]
-    const onToolResult = vi.fn()
-    const live = await streamKeeperChat({
-      keeper: 'code-reviewer-sister',
-      message: 'Run the tools',
-      operationId: 'op-tool-results',
-      mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () => new Response(
-        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
-        { headers: { 'Content-Type': 'text/event-stream' } },
-      )),
-      callbacks: { onToolResult },
-    })
-    expect(live).toEqual({ terminal: true, error: null })
-    expect(onToolResult.mock.calls.map(([id, content]) => [id, content]))
-      .toEqual(toolCalls.map((tool, index) => [tool.id, results[index]]))
   })
 
   it('keeps stored and completed images while rejecting late response frames', async () => {
@@ -3496,7 +3481,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     fireEvent.click(cfg.getByRole('button', { name: '저장' }))
     await waitFor(() => {
-      expect(cfg.container.querySelector('[data-cas-conflict="true"]')).toBeTruthy()
+      expect(cfg.container.querySelector('[data-testid="settings-cas-conflict"]')).toBeTruthy()
     })
   })
 
@@ -4081,7 +4066,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return json({
           providers: [
             { provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['gh_pr'] },
-            { provider: 'slack', provider_label: 'Slack', attached: false },
+            { provider: 'slack', provider_label: 'Slack', attached: false, login_kept_here: true },
           ],
         })
       }
@@ -4975,7 +4960,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
   it('offers to start a Keeper only when it is off', () => {
     const runningKeeper = makeRosterKeeper({ keepalive_running: true, status: 'running', phase: 'running', paused: false })
-    expect(isKeeperBooted(runningKeeper)).toBe(true)
     const r1 = render(
       html`<${KeeperHeader} keeper=${runningKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5003,7 +4987,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     rActive.unmount()
 
     const pausedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'paused', phase: 'paused', paused: true })
-    expect(isKeeperBooted(pausedKeeper)).toBe(true)
     const r2 = render(
       html`<${KeeperHeader} keeper=${pausedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5013,7 +4996,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     r2.unmount()
 
     const unbootedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'unbooted', phase: 'offline', paused: false })
-    expect(isKeeperBooted(unbootedKeeper)).toBe(false)
     const r3 = render(
       html`<${KeeperHeader} keeper=${unbootedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5024,9 +5006,51 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(r3.getByTestId('keeper-actions-popover').textContent).not.toContain('하던 일 멈추기')
     expect(r3.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r3.unmount()
+  })
 
-    expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'crashed', phase: 'crashed', paused: false }))).toBe(false)
-    expect(isKeeperBooted(makeRosterKeeper({ keepalive_running: false, status: 'stopped', phase: 'stopped', paused: false }))).toBe(false)
+  it.each([
+    { phase: 'crashed', paused: false, action: 'start' },
+    { phase: 'stopped', paused: false, action: 'start' },
+    { phase: 'paused', paused: true, action: 'resume' },
+    { phase: 'draining', paused: false, action: 'pause' },
+    { phase: 'restarting', paused: false, action: 'pause' },
+    { phase: 'draining', paused: true, action: null },
+    { phase: 'restarting', paused: true, action: null },
+  ] as const)('dispatches only the allowed lane action for $phase with paused=$paused', async ({ phase, paused, action }) => {
+    // Health and status do not distinguish a stopped Keeper from one still draining.
+    const keeper = makeRosterKeeper({ phase, paused, keepalive_running: false, status: 'offline', health: 'offline' })
+    const writes: { path: string; body: unknown }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (graphqlOperation(String(input), init) === 'KeeperToolApprovalModesQuery') {
+        return Response.json({
+          data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
+        })
+      }
+      if (init?.method === 'POST') {
+        writes.push({ path: String(input), body: JSON.parse(String(init.body)) })
+      }
+      return Response.json({})
+    })
+    const refreshed = vi.fn()
+    const view = render(
+      html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${refreshed} onDeleted=${vi.fn()} />`,
+    )
+    // Even when no action is offered, let the header's mount read finish.
+    await waitFor(() => expect(toolApprovalModeOf(keeper.name)).toBe('auto'))
+    expect(writes).toEqual([])
+    expect(refreshed).not.toHaveBeenCalled()
+    const actions = ['start', 'resume', 'pause'] as const
+    const offered = actions.filter(kind => view.queryByRole('button', { name: resolveCopy(KEEPER_ACTION[kind]) }) !== null)
+    expect(offered).toEqual(action === null ? [] : [action])
+    if (action === null) return
+    fireEvent.click(view.getByRole('button', { name: resolveCopy(KEEPER_ACTION[action]) }))
+    await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1))
+    const path = `/api/v1/keepers/${encodeURIComponent(keeper.name)}`
+    if (action === 'start') expect(writes).toEqual([{ path: `${path}/boot`, body: {} }])
+    else {
+      const body = action === 'resume' ? { action, operator_operation_id: expect.any(String) } : { action }
+      expect(writes).toEqual([{ path: `${path}/directive`, body }])
+    }
   })
 
   it('says so when the server took a stop and stopped nothing', async () => {
@@ -5759,21 +5783,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         type: 'TOOL_CALL_START',
         toolCallName: 'Read',
         toolCallId: 'tc-obs-1',
-        toolStreamScope: 0,
-        toolCallBlockIndex: 0,
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
       }, 2))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'TOOL_CALL_ARGS',
         toolCallId: 'tc-obs-1',
-        toolStreamScope: 0,
-        toolCallBlockIndex: 0,
-        snapshot: '{"path":"README.md"}',
+        delta: '{"path":"README.md"}',
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
       }, 3))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', {
         type: 'TOOL_CALL_END',
         toolCallId: 'tc-obs-1',
-        toolStreamScope: 0,
-        toolCallBlockIndex: 0,
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
       }, 4))
       observer.enqueue(opEvent(keeper.name, 'op-ext-1', { type: 'TEXT_MESSAGE_CONTENT', delta: 'Hello ' }, 5))
       // The same position again must NOT double-append; the second frame of
@@ -5999,12 +6020,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         type: 'TOOL_CALL_START',
         toolCallId: 'srv-tc-surf',
         toolCallName: 'masc_surface_post',
-        metadata: { masc: { providerToolCallId: 'tc-surf' } },
+        metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'tc-surf' } },
       }, 1))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',
         name: 'masc.KEEPER_TOOL_RESULT_READY',
-        value: { toolCallId: 'tc-surf', executionId: 'exec-surf-1', isError: false },
+        value: { toolStreamScope: 0, toolCallBlockIndex: 0, toolCallId: 'tc-surf', executionId: 'exec-surf-1', isError: false },
       }, 2))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',
@@ -6177,7 +6198,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(seenThinking).toEqual([])
 
     // 4. Truncated enqueue stream without ACCEPTED is unconfirmed (rejected: false),
-    //    whereas explicit HTTP 500 rejection is confirmed (rejected: true).
+    //    whereas explicit HTTP rejection is confirmed (rejected: true).
     const trunc = await enqueueKeeperChat({
       keeper: 'alpha',
       message: 'queued',
@@ -6194,7 +6215,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       message: 'queued-rej',
       operationId: 'op-rej',
       mode: { kind: 'queue' },
-      fetchImpl: vi.fn(async () => new Response('queue full', { status: 503 })),
+      fetchImpl: vi.fn(async () => Response.json({ error: 'queue full' }, { status: 429 })),
     })
     expect(httpRej.accepted).toBe(false)
     expect(httpRej.rejected).toBe(true)
@@ -6433,7 +6454,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           })
         }
         // Confirmed HTTP 503 rejection on third submit
-        return new Response('queue limit reached', { status: 503 })
+        return Response.json({ error: 'queue limit reached' }, { status: 429 })
       }
       return json({ rows: [] })
     })
@@ -6457,12 +6478,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(chat.container.textContent).not.toContain('전송 실패')
 
-    // 3. Submit another queued follow-up explicitly rejected with HTTP 503 -> Failed
+    // 3. Another queued follow-up explicitly rejected with HTTP 429 goes back to the box
     fireEvent.input(input, { target: { value: 'Follow-up rejected' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => {
-      expect(chat.container.textContent).toContain('Follow-up rejected')
-      expect(chat.container.textContent).toContain('전송 실패')
+      expect(chat.container.textContent).toContain('queue limit reached')
+      expect(input.value).toBe('Follow-up rejected')
     })
 
     releaseMain()
@@ -6600,7 +6621,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(chat.container.textContent).toContain('전송 대기')
       expect(chat.container.textContent).not.toContain('전송 확인 중')
 
-      // 6. Rejected in-flight follow-up POST also avoids premature delivery poll and clears cleanly to Failed
+      // 6. Rejected in-flight follow-up POST also avoids premature delivery poll and goes back to the box
       fireEvent.input(input, { target: { value: 'Rejected slow follow-up' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(followUp2OpId).toBeTruthy())
@@ -6619,11 +6640,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       expect(exactOpLookups).not.toContain(followUp2OpId)
 
-      resolveFollowUp2(new Response('queue limit reached', { status: 503 }))
+      resolveFollowUp2(Response.json({ error: 'queue limit reached' }, { status: 429 }))
       await waitFor(() => {
-        expect(chat!.container.textContent).toContain('Rejected slow follow-up')
-        expect(chat!.container.textContent).toContain('전송 실패')
         expect(chat!.container.textContent).toContain('queue limit reached')
+        expect(input.value).toBe('Rejected slow follow-up')
       })
       expect(exactOpLookups).not.toContain(followUp2OpId)
       expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)

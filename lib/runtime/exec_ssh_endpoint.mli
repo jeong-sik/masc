@@ -110,6 +110,9 @@ val same_account : t -> t -> bool
     compared without case, the same port and the same Unix user. The registry
     may hold two names for one account. *)
 
+val toml_lines_of_tenant : tenant -> string
+(** The lines of an endpoint's table that declare its tenant. *)
+
 val to_toml : t -> string
 (** Serialize one endpoint as the standard TOML text of its
     [exec.ssh.endpoints.<name>] table, ready to be a section of runtime.toml.

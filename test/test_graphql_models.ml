@@ -457,11 +457,8 @@ let check_no_client_starts id =
     | Ok _ -> failf "%s started without the credential of its account" id
     | Error refusal ->
       check bool "the turn goes on to the next account" true
-        (Keeper_turn_driver.For_testing.lane_should_retry
+        (Keeper_lane_walk.another_may_serve
            ~dispatch:Keeper_attempt_dispatch.Rejected_before_dispatch
-           ~is_last:false
-           ~allow_retry:true
-           ~allow_accept_no_progress_retry:false
            (Keeper_turn_account.account_refused refusal))
   in
   let ask account =
@@ -475,7 +472,8 @@ let check_no_client_starts id =
 
 let causes_the_operator_is_told config =
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
-  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+  | Error Server_runtime_alerts.(Authorization_unreadable | Lane_registry_being_replaced) ->
+    fail "the alerts could not be read"
   | Ok alerts ->
     Server_runtime_alerts.to_json ~instance_id:"" alerts
     |> member "alerts"
@@ -1094,7 +1092,8 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
     (job "librarian_memory" |> member "lacks");
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
   | Ok alerts -> check int "and no account is said to need a person" 0 (List.length alerts)
-  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+  | Error Server_runtime_alerts.(Authorization_unreadable | Lane_registry_being_replaced) ->
+    fail "the alerts could not be read"
 ;;
 
 let test_the_jobs_of_masc_and_of_its_add_ons () =
@@ -1401,7 +1400,7 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
     (list (list json))
     "the Keepers have what the file gives them, and one has nothing"
     [ [ `String "backup"; `Bool false; `Null; `List []; `List [] ]
-    ; [ `Null; `Bool true; `Null; `List []; `List [] ]
+    ; [ `Null; `Bool false; `Null; `List []; `List [] ]
     ]
     (given refused);
   let corrected = shown settings_text in

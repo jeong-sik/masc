@@ -10,8 +10,7 @@
     [capability_append_open_error_payload] and [append_write_outcome_payload]
     build the error payload of a failed open and of a failed append, and
     [observe_capability_append_open_error] and [observe_append_write_outcome]
-    write their audit log lines.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    write their audit log lines. *)
 open Keeper_tool_filesystem_runtime_write_types
 
 val append_capability :

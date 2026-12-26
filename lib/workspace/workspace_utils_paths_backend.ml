@@ -97,6 +97,8 @@ let keepers_runtime_dir config =
    a caller with a config does not spell the directory itself. *)
 let dated_store_root config = Dated_jsonl.Store.root_of_base_path ~base_path:config.base_path
 
+let task_ledger config = Dated_jsonl.Store.at (dated_store_root config) Events
+
 (** Shared in-memory pubsub for FileSystem and Memory backends.
     All supported backends now share the same in-memory pubsub. *)
 let shared_pubsub = Backend_types.Pubsub_mem.create ()
@@ -265,11 +267,6 @@ let is_initialized config =
       in
       backend_exists config ~key:state_key
   | FileSystem _ -> Fs_compat.file_exists (state_path config)
-
-let workspace_state_write_gen = Atomic.make 0
-let workspace_state_write_generation () = Atomic.get workspace_state_write_gen
-let note_workspace_state_written () =
-  ignore (Atomic.fetch_and_add workspace_state_write_gen 1)
 
 (* ============================================ *)
 (* Validation helpers                           *)

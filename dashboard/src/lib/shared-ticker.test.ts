@@ -4,19 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals-react'
 import { html } from './html'
 import { cleanup, render, render as renderWithoutAct } from '@testing-library/react'
+import { setDocumentHidden } from '../test-support/document-hidden'
 import { createSharedTicker, type SharedTicker } from './shared-ticker'
 
 const TICK_MS = 5_000
 const HOUR_MS = 3_600_000
-
-function setDocumentHidden(hidden: boolean): void {
-  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
-  Object.defineProperty(document, 'visibilityState', {
-    configurable: true,
-    value: hidden ? 'hidden' : 'visible',
-  })
-  document.dispatchEvent(new Event('visibilitychange'))
-}
 
 function Clock({ ticker }: { readonly ticker: SharedTicker }) {
   ticker.use()

@@ -1,7 +1,5 @@
 open Alcotest
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 let json_string json = Yojson.Safe.to_string json
 
 let contains haystack needle =
@@ -27,6 +25,63 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
+(* One turn against a mock Slack. [begin_post] plays the authorization and
+   rate-limit stages of a message, a stream start or a stop. *)
+let run_turn ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
+    ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight)
+    ~send_plain ~send_blocks ?post_approval ?update_approval ?approval_registry
+    ?approval_channel_id ?approval_registration ?set_activity_status ?session_turn ?now
+    ?base_path ?upload_files ?file_snapshot ?base_url ?release_reply ?on_upload
+    ?on_visible_reply ?on_send_result () =
+  let approval_context =
+    Option.map
+      (fun channel_id ->
+        { Masc.Keeper_chat_slack_approval.channel_id
+        ; thread_ts = None
+        ; registration = approval_registration
+        })
+      approval_channel_id
+  in
+  let stream_transport =
+    Option.map
+      (fun (transport : Masc.Keeper_chat_slack_stream.stream_transport) ~on_post
+           ~on_stop_post ->
+        { transport with
+          start_stream =
+            (fun ~chunks ->
+              begin_post on_post;
+              transport.start_stream ~chunks)
+        ; stop_stream =
+            (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+              begin_post on_stop_post;
+              transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status)
+        })
+      stream_transport
+  in
+  let approval_pending =
+    match approval_registry with
+    | None -> fun ~tool_call_id:_ ~approval_id:_ -> true
+    | Some registry ->
+      Masc.Keeper_chat_slack_approval.approval_pending registry ~base_path ~keeper_name
+  in
+  let prepare_media =
+    Option.map
+      (fun snapshot ~base_path:_ ~keeper_name:_ ->
+        Masc.Keeper_chat_reply_media.For_testing.prepare_with_snapshot ~snapshot)
+      file_snapshot
+  in
+  Masc.Keeper_chat_slack_turn.run ?prepare_media ~keeper_name ~mentionable
+    ?extra_mentionable ~events ?stream_transport ~approval_pending
+    ~send_plain:(fun ~on_post ~content ->
+      begin_post on_post;
+      send_plain ~content)
+    ~send_blocks:(fun ~on_post ~content ~blocks ->
+      begin_post on_post;
+      send_blocks ~content ~blocks)
+    ~post_approval:(fun ~pending -> if pending () then post_approval else None)
+    ?update_approval ?approval_context ?set_activity_status ?session_turn ?now ?base_path
+    ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
+
 let run_adapter ?release_reply ?post_approval ?on_visible_reply ?stream_transport ?set_activity_status
     ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
@@ -35,7 +90,7 @@ let run_adapter ?release_reply ?post_approval ?on_visible_reply ?stream_transpor
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
+  run_turn ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_turn ?now
     ?release_reply ?post_approval ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
@@ -140,7 +195,7 @@ let stream_calls_of_run
   let outcomes =
     run_adapter ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
       ~stream_transport:
-        { S.start_stream =
+        { Masc.Keeper_chat_slack_stream.start_stream =
             (fun ~chunks ->
               note ("start: " ^ chunks_line chunks);
               match start ~chunks with

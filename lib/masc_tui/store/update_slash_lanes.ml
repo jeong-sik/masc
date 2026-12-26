@@ -7,7 +7,7 @@ open Update_action_modals
 let addon ~now (m : Model.t) (act : Slash.addon_action) =
   match act with
   | Slash.Addon_attach { manifest_path; run_id; binding_json = None } ->
-      open_addon_attach_modal ~manifest_path ~run_id m
+      open_addon_attach_modal (`Path (manifest_path, run_id)) m
   | Slash.Addon_attach
       { manifest_path; run_id; binding_json = Some raw_binding } -> (
       match Yojson.Safe.from_string raw_binding with
@@ -22,7 +22,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
                   epoch = m.epoch;
                   req =
                     Cmd.Post_lane_addon_attach
-                      { manifest_path; run_id; binding; from_modal = false };
+                      { manifest_path; expected_execution_revision = None; run_id; binding; from_modal = false };
                 };
             ] )
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
@@ -40,8 +40,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
               m
           , [] ))
   | Slash.Addon_detach instance_id ->
-      Nav_forms.open_inline_modal m
-        (Nav.Addon_detach_confirm { instance_id; title = instance_id })
+      open_addon_detach_modal m ~instance_id
   | Slash.Addon_observe instance_id ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("Add-on 관측 중: " ^ instance_id)
@@ -301,8 +300,8 @@ let browser ~now (m : Model.t) (act : Slash.browser_action) =
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_warning
             (Say.make
-               ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on · 브라우저)"
-               ~en:"Select a browser client and tab first (Runtime > Add-ons & Browser)")
+               ~ko:"브라우저 클라이언트와 탭을 먼저 선택하세요 (런타임 > Add-on > [t])"
+               ~en:"Select a browser client and tab first (Runtime > Add-ons > [t])")
             m
         , [] )
   in

@@ -13,18 +13,20 @@ let register_delivery_handler handler = delivery_handler := Some handler
 let find m args = let* id = Lane_addon_json.text args "instance_id" in
   match Hashtbl.find_opt m.Lane_addon_instance.entries id with Some e -> Ok e | None -> Error "unknown active instance"
 
-let log_manual_attach_refused ~manifest_path ~run_id error =
+(* No worker was installed. The request and failure text can include private
+   paths or binding values, which stay in the caller's error. *)
+let log_manual_attach_refused ~run_id error =
   let level, outcome, reason = match error with
-    | Lane_addon_operation.Request_rejected reason | Lane_addon_operation.Policy_rejected reason -> Log.Warn, "rejected", reason
-    | Lane_addon_operation.Runtime_failed reason | Lane_addon_operation.Authorization_unread reason -> Log.Error, "failed", reason in
-  let optional = function Some text -> `String text | None -> `Null in
+    | Lane_addon_operation.Request_rejected _ -> Log.Warn, "rejected", "invalid request"
+    | Lane_addon_operation.Policy_rejected _ -> Log.Warn, "rejected", "access denied"
+    | Lane_addon_operation.Runtime_failed _ -> Log.Error, "failed", "runtime failure"
+    | Lane_addon_operation.Authorization_unread _ -> Log.Error, "failed", "access could not be checked" in
   Log.LaneAddon.emit level
     ~details:(`Assoc [
       "event", `String "attach";
       "outcome", `String outcome;
       "installation_id", `Null;
-      "manifest_path", optional manifest_path;
-      "run_id", optional run_id;
+      "run_id", Json_encode.string_opt run_id;
       "reason", `String reason ])
     (Printf.sprintf "manual Attach %s: %s" outcome reason)
 
@@ -32,15 +34,8 @@ let log_manual_attach_refused ~manifest_path ~run_id error =
    later on the worker fiber, so the line says it was asked for, not that it
    finished. Scheduled and source-driven observations do not come this way. *)
 let log_observe_requested (e : Lane_addon_instance.entry) =
-  Log.LaneAddon.emit Log.Info
-    ~details:(`Assoc [
-      "event", `String "observe";
-      "outcome", `String "requested";
-      "installation_id", Lane_addon_instance.installation_field e.Lane_addon_instance.configuration;
-      "instance_id", `String e.Lane_addon_instance.instance_id;
-      "package_id", `String e.Lane_addon_instance.package.id;
-      "run_id", `String e.Lane_addon_instance.run_id ])
-    (Printf.sprintf "observe requested for %s instance %s" e.Lane_addon_instance.package.id e.Lane_addon_instance.instance_id)
+  Lane_addon_instance.log_event e Log.Info ~event:"observe" ~outcome:"requested"
+    "observation requested"
 
 let attach_visibility_multi_account m ~access ~keeper_caller binding =
   let* sources =
@@ -81,6 +76,7 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
     Ok (merge current restriction)) (Ok Lane_addon_visibility.Shared) sources
 
 let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~keeper_caller ?judged_keeper ~config ~operation json = Eio_context.run_on_owner_domain (fun () ->
+  let reader = { Lane_addon_visibility.access; keeper_caller } in
   let* args = Lane_addon_operation.request_result (Lane_addon_json.object_ json) in
   let allowed = match operation with
     | Lane_addon_operation.Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
@@ -120,10 +116,9 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
         let* visibility, installation = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
           | Some e -> Ok (e.Lane_addon_instance.visibility, Lane_addon_instance.installation_name e)
           | None ->
-              let* fields = Lane_addon_inventory.persisted_binding m id in
-              let* visibility = Lane_addon_operation.runtime_result (Lane_addon_visibility.visibility_of_fields fields) in
-              let* configuration = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.configuration_of_fields fields) in
-              Ok (visibility, Lane_addon_instance.name_installation ~instance_id:id configuration) in
+              let* binding = Lane_addon_inventory.persisted_binding m id in
+              Ok (binding.Lane_addon_retained_binding.read_visibility,
+                Lane_addon_instance.name_installation ~instance_id:id binding.Lane_addon_retained_binding.binding_owner) in
         let* () = Lane_addon_visibility.require_visibility_for_caller
           ~access ~keeper_caller ~scope visibility in
         Ok [installation] in
@@ -131,16 +126,16 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
   match operation with
   | Lane_addon_operation.Act -> unattributed (Lane_addon_action_dispatch.enqueue_action ?caller m args)
   | Lane_addon_operation.Action_status -> Result.map (fun receipt -> receipt, named) (Lane_addon_action_dispatch.action_status m args)
-  | Lane_addon_operation.List_live -> Ok (Lane_addon_snapshot.live_listing m ~access)
+  | Lane_addon_operation.List_live -> Ok (Lane_addon_snapshot.live_listing m ~reader)
   | Lane_addon_operation.Inspect ->
       let* shown = match List.assoc_opt "instance_id" args with
         | None -> Ok Lane_addon_snapshot.Every_instance
         | Some _ ->
             Lane_addon_operation.request_result (Lane_addon_json.text args "instance_id")
             |> Result.map (fun instance_id -> Lane_addon_snapshot.One_instance instance_id) in
-      Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access shown)
-  | Lane_addon_operation.Inspect_live -> Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~access Lane_addon_snapshot.Live_only)
-  | Lane_addon_operation.Slice -> Lane_addon_snapshot.slice m ~access args
+      Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~reader shown)
+  | Lane_addon_operation.Inspect_live -> Lane_addon_operation.runtime_result (Lane_addon_snapshot.snapshot m ~reader Lane_addon_snapshot.Live_only)
+  | Lane_addon_operation.Slice -> Lane_addon_snapshot.slice m ~reader args
   (* The answer names retained records by digest and holds none of their text. *)
   | Lane_addon_operation.Evidence -> unattributed (
       let* broadcast = match List.assoc_opt "broadcast" args with
@@ -184,11 +179,11 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
         | Preserve_only | To_broadcast -> Ok ()
       in
       let freeze_with_visibility () =
-        let* binding = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
-          | Some e -> Ok (Lane_addon_instance.entry_json e)
-          | None -> Result.map (fun fields -> `Assoc fields) (Lane_addon_inventory.persisted_binding m id) in
-        let* fields = Lane_addon_operation.runtime_result (Lane_addon_json.object_ binding) in
-        let* visibility = Lane_addon_operation.runtime_result (Lane_addon_visibility.visibility_of_fields fields) in
+        let* binding, visibility = match Hashtbl.find_opt m.Lane_addon_instance.entries id with
+          | Some e -> Ok (Lane_addon_instance.entry_json e, e.Lane_addon_instance.visibility)
+          | None ->
+              let* binding = Lane_addon_inventory.persisted_binding m id in
+              Ok (`Assoc binding.Lane_addon_retained_binding.binding_fields, binding.Lane_addon_retained_binding.read_visibility) in
         let* () =
           Lane_addon_visibility.require_visibility_for_caller
             ~access
@@ -333,8 +328,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
       (match attached with
        | Ok _ -> ()
        | Error error ->
-           let given name = match List.assoc_opt name args with Some (`String text) -> Some text | Some _ | None -> None in
-           log_manual_attach_refused ~manifest_path:(given "manifest_path") ~run_id:(given "run_id") error);
+           let run_id = Result.to_option (Lane_addon_json.text args "run_id") in
+           log_manual_attach_refused ~run_id error);
       attached)
   | Lane_addon_operation.Observe -> unattributed (
       let* e = Lane_addon_operation.request_result (find m args) in
@@ -373,21 +368,23 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
            confirmed. A cleanup that fails leaves the declaration in place and
            returns the failure. *)
         let check owner = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () -> Lane_addon_declaration_files.check_configuration_removable ~packages:(Lane_addon_instance.carried_packages m) ~access ~workspace:m.Lane_addon_instance.base_path ~directory owner)) in
-        let remove owner = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () -> Lane_addon_declaration_files.remove_configuration_file ~packages:(Lane_addon_instance.carried_packages m) ~access ~workspace:m.Lane_addon_instance.base_path ~directory owner)) in
-        (* The reply carries what happened to the declaration; the server log
-           repeats a deletion for whoever looks for the file later. *)
-        let answer ~instance_id fields outcome =
+        let remove owner =
+          let* outcome = Lane_addon_operation.runtime_result (Lane_addon_instance.offload (fun () ->
+            Lane_addon_declaration_files.remove_configuration_file ~packages:(Lane_addon_instance.carried_packages m)
+              ~access ~workspace:m.Lane_addon_instance.base_path ~directory owner)) in
           (match outcome with
-           | Lane_addon_declaration_files.Declaration_removed path ->
-               Log.Misc.warn "Lane Add-on Detach of instance %s removed its declaration file %s" instance_id path
+           | Lane_addon_declaration_files.Declaration_removed _ ->
+               Lane_addon_declaration.log_detach_removal
+                 ~installation_id:owner.Lane_addon_retained_binding.id ~instance_id:id
            | Lane_addon_declaration_files.Not_declared | Lane_addon_declaration_files.Declaration_absent | Lane_addon_declaration_files.Declaration_kept _ -> ());
+          Ok outcome in
+        let answer fields outcome =
           `Assoc (fields @ ["declaration", Lane_addon_declaration_files.declaration_outcome_json outcome]) in
         match Hashtbl.find_opt m.Lane_addon_instance.entries id with
         | None ->
-            let* fields = Lane_addon_inventory.persisted_binding m id in
-            let* state = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.lifecycle_of_fields fields) in
-            let* owner = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.configuration_of_fields fields) in
-            let removing = match state, owner with
+            let* binding = Lane_addon_inventory.persisted_binding m id in
+            let* state = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.lifecycle_of_fields binding.Lane_addon_retained_binding.binding_fields) in
+            let removing = match state, binding.Lane_addon_retained_binding.binding_owner with
               | (Lifecycle.Detached _, None) | (Lifecycle.Attached, None) | (Lifecycle.Observing, None)
               | (Lifecycle.Failed _, None) | (Lifecycle.Detaching _, None) -> Lane_addon_declaration_files.Leave_declaration Lane_addon_declaration_files.Not_declared
               | (Lifecycle.Detached _, Some _) -> Lane_addon_declaration_files.Leave_declaration (Lane_addon_declaration_files.Declaration_kept Lane_addon_declaration_files.Instance_already_detached)
@@ -398,14 +395,14 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
                   if another_owner then Lane_addon_declaration_files.Leave_declaration (Lane_addon_declaration_files.Declaration_kept Lane_addon_declaration_files.Applied_by_another_instance)
                   else Lane_addon_declaration_files.Remove_declaration owner in
             let* () = match removing with Lane_addon_declaration_files.Leave_declaration _ -> Ok () | Lane_addon_declaration_files.Remove_declaration owner -> check owner in
-            let* detaching, outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m fields) in
+            let* detaching, outcome = Lane_addon_operation.runtime_result (Lane_addon_retained_cleanup.historical_detach ~sw ~wait:true m binding) in
             let remove_declaration () = match removing with
               | Lane_addon_declaration_files.Leave_declaration untouched -> Ok untouched | Lane_addon_declaration_files.Remove_declaration owner -> remove owner in
             (match outcome with
              | Lane_addon_retained_cleanup.Already_detached | Lane_addon_retained_cleanup.Finished (Lifecycle.Detached _) ->
                  let* outcome = remove_declaration () in
                  let* detaching = Lane_addon_operation.runtime_result (Lane_addon_json.object_ detaching) in
-                 Ok (answer ~instance_id:id detaching outcome)
+                 Ok (answer detaching outcome)
              | Lane_addon_retained_cleanup.Finished (Lifecycle.Failed failed) ->
                  Error (Lane_addon_operation.Runtime_failed (Lifecycle.failed_to_string failed))
              | Lane_addon_retained_cleanup.Finished (Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _) | Lane_addon_retained_cleanup.Started ->
@@ -417,7 +414,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
             let* _ = Lane_addon_operation.runtime_result (Lane_addon_attach.detach_entry ~sw m e) in
             let* () = Lane_addon_operation.runtime_result (Lane_addon_instance_record.await_settled e) in
             let* outcome = match e.Lane_addon_instance.configuration with None -> Ok Lane_addon_declaration_files.Not_declared | Some owner -> remove owner in
-            Ok (answer ~instance_id:e.Lane_addon_instance.instance_id (Lane_addon_instance.entry_fields e) outcome))))
+            Ok (answer (Lane_addon_instance.entry_fields e) outcome))))
 let dispatch ?caller ?access ~keeper_caller ?judged_keeper ~config ~operation json =
   Result.map fst (dispatch_attributed ?caller ?access ~keeper_caller ?judged_keeper ~config ~operation json)
 

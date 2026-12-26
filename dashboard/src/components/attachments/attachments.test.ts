@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -275,7 +275,50 @@ describe('<AttachmentComposer>', () => {
     `
   }
 
-  it('handles file picker accept attribute, clipboard paste, drag-and-drop, retry, and remove', async () => {
+  it('lets the attachment button open the native picker without exposing a second control', async () => {
+    const upload = vi.fn<typeof uploadAttachment>().mockResolvedValue(ok(makeAttachmentRef()))
+    const view = render(html`<${Harness} uploadImpl=${upload} />`)
+    const input = view.getByTestId('attachment-file-input')
+    if (!(input instanceof HTMLInputElement)) throw new Error('Missing native attachment input')
+    const trigger = () => within(view.getByTestId('attachment-composer')).getByRole('button', { name: /첨부$/ })
+    const opened = vi.fn()
+    input.addEventListener('click', opened)
+    expect(isInaccessible(input)).toBe(true)
+    expect(input.accept).toBe(ATTACHMENT_INPUT_ACCEPT)
+    fireEvent.click(trigger())
+    expect(opened).toHaveBeenCalledTimes(1)
+    const screenshot = new File([PNG_BYTES], 'screenshot.png', { type: 'image/png' })
+    fireEvent.change(input, { target: { files: [screenshot] } })
+    await waitFor(() => expect(view.getByTestId('ready-count').textContent).toBe('1'))
+    expect(upload.mock.calls[0]?.[0]).toBe(screenshot)
+    view.rerender(html`<${Harness} uploadImpl=${upload} disabled />`)
+    expect(input.disabled).toBe(true)
+    fireEvent.click(trigger())
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(upload).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a custom picker usable only while its composer is enabled and mounted', () => {
+    const picker: { current: (() => void) | null } = { current: null }
+    const composer = (disabled: boolean) => html`
+      <${AttachmentComposer} items=${[]} onChange=${vi.fn()} showTrigger=${false}
+        pickerRef=${picker} disabled=${disabled} />
+    `
+    const view = render(composer(false))
+    const input = view.getByTestId('attachment-file-input')
+    const opened = vi.fn()
+    input.addEventListener('click', opened)
+    expect(isInaccessible(input)).toBe(true)
+    picker.current?.()
+    expect(opened).toHaveBeenCalledTimes(1)
+    view.rerender(composer(true))
+    picker.current?.()
+    expect(opened).toHaveBeenCalledTimes(1)
+    view.unmount()
+    expect(picker.current).toBeNull()
+  })
+
+  it('handles clipboard paste, drag-and-drop, retry, and remove', async () => {
     const refA = makeAttachmentRef({ id: ATT_ID_A, attachment_id: ATT_ID_A, url: ATT_URL_A, filename: 'pasted.png' })
     const refB = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, url: ATT_URL_B, filename: 'dropped.pdf', kind: 'document', mime_type: 'application/pdf' })
     const uploadMock = vi.fn<typeof uploadAttachment>()
@@ -285,9 +328,6 @@ describe('<AttachmentComposer>', () => {
 
     const onError = vi.fn()
     const view = render(html`<${Harness} uploadImpl=${uploadMock} onError=${onError} />`)
-
-    const fileInput = view.getByTestId('attachment-file-input') as HTMLInputElement
-    expect(fileInput.getAttribute('accept')).toBe(ATTACHMENT_INPUT_ACCEPT)
 
     // 1. Clipboard paste of an image uploads immediately and shows thumbnail chip
     const pastedFile = new File([PNG_BYTES], 'pasted.png', { type: 'image/png' })
@@ -926,6 +966,33 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(iframe?.getAttribute('src')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=42')
     expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation')
     expect(iframe?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin')
+  })
+
+  it('does not keep a previous audio source behind an updated title when the next read fails', async () => {
+    authSession.value = makeSignedInSession()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const release = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:original-source' }
+      static revokeObjectURL(url: string) { release(url) }
+    })
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input =>
+      String(input).endsWith(ATT_URL_A)
+        ? new Response(new Uint8Array([1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } })
+        : new Response(null, { status: 403 })))
+    const player = (id: string, url: string, filename: string) => html`
+      <${AudioAttachmentCard} attachment=${makeAttachmentRef({
+        id, attachment_id: id, sha256: id.slice(4), url, filename, kind: 'audio', mime_type: 'audio/mpeg',
+      })} />
+    `
+    const view = render(player(ATT_ID_A, ATT_URL_A, 'first.mp3'))
+    await waitFor(() => expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('blob:original-source'))
+    view.rerender(player(ATT_ID_B, ATT_URL_B, 'second.mp3'))
+    expect(view.getByText('second.mp3')).toBeTruthy()
+    expect(view.container.querySelector('audio')).toBeNull()
+    expect(await view.findByRole('alert')).toBeTruthy()
+    expect(view.container.querySelector('audio')).toBeNull()
+    expect(release.mock.calls).toEqual([['blob:original-source']])
   })
 
   it('cycles VideoAttachmentCard playback rate and renders AudioAttachmentCard waveform when OfflineAudioContext decodes PCM', async () => {

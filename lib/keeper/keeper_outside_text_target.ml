@@ -50,3 +50,66 @@ let resolve ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation ~de
   in
   Effect.with_destination ~fixed:(fun kind -> Ok (fixed kind)) ~resolve descriptor args
 ;;
+
+(* The place of a call whose effect needed none. Its tool or its input names it,
+   and both are part of the question already, so an approval holds for this
+   place only. A thread that names no channel is held by its message, which is in
+   one channel. *)
+let place_in_input ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~continuation descriptor args
+  : Keeper_call_destination.look
+  =
+  let document = Keeper_call_destination.document ~base_path ~keeper_name:meta.name in
+  match Effect.place descriptor args with
+  | None -> Keeper_call_destination.nowhere
+  | Some Effect.Document ->
+    (* The text may be a stored file, which only the publication reads. *)
+    (match args with
+     | `Assoc fields ->
+       (match Published_artifact.update_of_fields fields with
+        | Ok Create -> document None
+        | Ok (Revise { id; expected_revision = (_ : int) }) -> document (Some id)
+        | Error (_ : string) -> Keeper_call_destination.nowhere)
+     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+       Keeper_call_destination.nowhere)
+  | Some Effect.Draft ->
+    (match Keeper_artifact_draft.published_document args with
+     | Some _ as id -> document id
+     | None -> Keeper_call_destination.nowhere)
+  | Some Effect.Discord_thread ->
+    let channel =
+      let open Result.Syntax in
+      let* { Keeper_surface_thread.channel_id; _ } =
+        Keeper_surface_thread.request_of_args args |> Result.map_error ignore
+      in
+      Keeper_surface_thread_tool.discord_thread_start_channel
+        ~meta
+        ?continuation_channel:continuation
+        channel_id
+      |> Result.map_error ignore
+    in
+    (match channel with
+     | Ok channel_id -> Keeper_call_destination.discord ~base_path ~channel_id
+     | Error () -> Keeper_call_destination.nowhere)
+  | Some Effect.Speech -> Keeper_call_destination.speech ~keeper_name:meta.name
+;;
+
+let place ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation ~tool_name ~input target
+  : Keeper_call_destination.look
+  =
+  let base_path = config.Workspace.base_path and keeper_name = meta.name in
+  match target.destination with
+  | Delivery at -> Keeper_call_destination.post ~base_path ~keeper_name at
+  | Slack_message { channel_id; message_ts = (_ : string) } ->
+    Keeper_call_destination.slack ~keeper_name ~channel_id
+  | Question asked -> Keeper_call_destination.question ~base_path ~keeper_name asked
+  | Fixed ->
+    fun () ->
+      (match
+         Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
+           ~tool_name
+           ~input
+       with
+       | None | Some (Error _) -> None
+       | Some (Ok (descriptor, args)) ->
+         place_in_input ~base_path ~meta ~continuation descriptor args ())
+;;

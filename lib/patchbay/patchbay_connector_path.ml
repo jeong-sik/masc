@@ -107,7 +107,7 @@ type owner_mention = {
 
 let from_owner_mention ~keeper_name (jack : Patchbay_first_class.out_jack) =
   let open Patchbay_first_class in
-  equal_out_port jack.port Out_owner_mention
+  requires_channel_filter jack.port
   && equal_module_addr jack.owner (Mod_keeper keeper_name)
 
 let takes_channel ~channel_id = function

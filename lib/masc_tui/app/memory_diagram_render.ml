@@ -257,7 +257,9 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
                                       else
                                         let () = report_phase Knowledge_state.Starting_renderer in
                                         let cache_dir =
-                                          Pele.cache_dir ~base_path:t.Executor_state.cli.base_path
+                                          Pele.cache_dir
+                                            ~base_path:
+                                              (Result.to_option t.Executor_state.cli.base_path)
                                         in
                                         Pele.render ~cache_dir
                                           ~timeout_s:pele_timeout_s

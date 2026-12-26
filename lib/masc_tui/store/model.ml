@@ -128,6 +128,7 @@ type server_identity = {
   mismatch_state : mismatch_state;
   last_mismatch_epoch : Epoch.t option;
   autostart_attempted : bool;
+  start_failure : string option;
 }
 
 type discord_source = {
@@ -166,6 +167,7 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
+  addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
   note_prefill_id : int option;
@@ -484,6 +486,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
         mismatch_state = Mismatch_none;
         last_mismatch_epoch = None;
         autostart_attempted = false;
+        start_failure = None;
       };
     auth_session;
     last_auth_recheck_mono = None;
@@ -547,7 +550,7 @@ let active_machine_view m =
     && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
     && Option.is_none m.nav.overlay
     && Option.is_none (active_inspector m)
-    && not m.runtime.addon_catalog_mode
+    && m.runtime.addon_view = Installations
     && not (equal_breakpoint m.breakpoint Micro)
     && not m.freshness.server_offline
     && m.server_identity.mismatch_state = Mismatch_none
@@ -599,6 +602,9 @@ let target_keeper m =
   match m.drafts.active_keeper with
   | Some k when not (String.equal (String.trim k) "") -> Some (String.trim k)
   | Some _ | None -> selected_keeper_name m
+
+let target_keeper_key m =
+  Option.value (target_keeper m) ~default:(Drafts.target_keeper_key m.drafts)
 
 let is_personal_keepers_mode m =
   Nav.equal_keepers_fleet_mode m.fleet.fleet_mode Nav.Fleet_personal
@@ -652,7 +658,7 @@ let can_zoom_current_view m =
                 | Runtime_state.Tools_usage_calls
                 | Runtime_state.Tools_catalog_tree ->
                     false)
-            | Nav.Runtime_addons_browser -> m.runtime.addon_catalog_mode
+            | Nav.Runtime_addons_browser -> m.runtime.addon_view <> Browser
             | Nav.Runtime_models
             | Nav.Runtime_job_runs
             | Nav.Runtime_efficiency_spend

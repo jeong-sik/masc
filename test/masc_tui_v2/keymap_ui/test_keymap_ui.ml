@@ -22,6 +22,7 @@ module Code_lexer = Masc_tui_ui.Code_lexer
 module Diff = Masc_tui_ui.Diff
 module Json_tree = Masc_tui_ui.Json_tree
 module Markdown = Masc_tui_ui.Markdown
+module Markdown_source = Masc_tui_ui.Markdown_source
 module Form = Masc_tui_ui.Form
 module Composer = Masc_tui_ui.Composer
 
@@ -240,62 +241,32 @@ let test_keymap_scopes_and_3_tiers () =
   Alcotest.(check bool) "D types in Composer (never triggers lifecycle)" true
     (Option.is_none (Keymap.dispatch ~scope_chain:comp_strip_chain (char_ev 'D')))
 
-let test_help_context_first_and_filter () =
-  Alcotest.(check int) "zero keymap collisions" 0
-    (List.length (Keymap.collisions ()));
-  let groups_ko =
-    Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_ko
+let test_help_filter () =
+  let check_language lang =
+    let groups = Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang in
+    let results query = Keymap.filter_help_groups ~query groups in
+    let entries query =
+      results query |> List.concat_map (fun (g : Keymap.help_group) -> g.entries)
+    in
+    let finds query action =
+      Alcotest.(check bool) ("find " ^ query) true
+        (List.exists (fun (e : Keymap.help_entry) -> Keymap.equal_action action e.action)
+           (entries query))
+    in
+    Alcotest.(check bool) "blank search keeps the shortcuts" true (results "   " = groups);
+    finds "alt+m" Keymap.Open_settings;
+    finds "/ACCOUNT" Keymap.Open_account;
+    (match List.find_opt (fun (e : Keymap.help_entry) -> e.desc <> "") (entries "") with
+     | Some e -> finds e.desc e.action
+     | None -> Alcotest.fail "no shortcut with a description");
+    Alcotest.(check bool) "unmatched search clears results" true
+      (results "__no_such_shortcut_xyz__" = [])
   in
-  let groups_en =
-    Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_en
-  in
-  (match groups_ko with
-  | first :: _ ->
-      Alcotest.(check bool) "first help group is Cat_actions" true
-        (Keymap.equal_help_category first.category Keymap.Cat_actions);
-      Alcotest.(check string) "Korean title is 현재 화면 단축키"
-        "현재 화면 단축키" first.title
-  | [] -> Alcotest.fail "expected non-empty help groups");
-  (match groups_en with
-  | first :: _ ->
-      Alcotest.(check bool) "EN first help group is Cat_actions" true
-        (Keymap.equal_help_category first.category Keymap.Cat_actions)
-  | [] -> Alcotest.fail "expected non-empty EN help groups");
-  let total = Keymap.help_entry_count groups_en in
-  Alcotest.(check bool) "blank query preserves all groups" true
-    (Keymap.help_entry_count
-       (Keymap.filter_help_groups ~query:"   " groups_en)
-    = total);
-  (* Filter by keys case-insensitively *)
-  let by_key = Keymap.filter_help_groups ~query:"alt+m" groups_en in
-  Alcotest.(check bool) "Alt+M found via key filter" true
-    (Keymap.help_entry_count by_key >= 1
-    && List.for_all
-         (fun (g : Keymap.help_group) -> g.entries <> [])
-         by_key);
-  (* Filter by slash_twin case-insensitively *)
-  let by_slash = Keymap.filter_help_groups ~query:"/ACCOUNT" groups_en in
-  Alcotest.(check bool) "/account found via slash_twin filter" true
-    (Keymap.help_entry_count by_slash >= 1
-    && Keymap.help_entry_count by_slash < total);
-  (* Filter by desc case-insensitively *)
-  let by_desc = Keymap.filter_help_groups ~query:"palette" groups_en in
-  Alcotest.(check bool) "palette found via desc filter" true
-    (Keymap.help_entry_count by_desc >= 1
-    && Keymap.help_entry_count by_desc < total);
-  (* Non-matching query drops all empty groups *)
-  let empty_res =
-    Keymap.filter_help_groups ~query:"__no_such_shortcut_xyz__" groups_en
-  in
-  Alcotest.(check int) "no-match filter drops all empty groups" 0
-    (List.length empty_res);
-  Alcotest.(check int) "no-match entry count = 0" 0
-    (Keymap.help_entry_count empty_res)
+  List.iter check_language [ Say.Lang_ko; Say.Lang_en ]
 
-(* --- 2. Slash Commands Tests --- *)
+(* --- Slash commands --- *)
 
-let test_slash_37_commands () =
-  Alcotest.(check int) "exactly 44 slash commands" 44 (List.length Slash.all);
+let test_slash_commands () =
   let cases =
     [
       ("/account", Slash.Account);
@@ -1376,8 +1347,6 @@ let test_memory_age_ladder_math_and_keymap_bindings () =
   Alcotest.(check int) "tick_header exact width 12" 12
     (String.length (Memory_charts.tick_header ~width:12));
 
-  (* 5. Keymap zero collisions + new t/s bindings + PR 2 reserved keys untouched *)
-  Alcotest.(check int) "zero keymap collisions" 0 (List.length (Keymap.collisions ()));
   let nav_chain = Keymap.scope_chain_of_focus (Nav.Workspace_focused Nav.Knowledge) in
   let ev_char c =
     { Keymap.Input.key = Keymap.Input.Char c; mods = Keymap.Input.no_mods }
@@ -1890,8 +1859,24 @@ let test_markdown_headings () =
     "headings outside code, setext included, inline marks dropped"
     [ (1, "Title"); (2, "Setext two"); (4, "Deep em code"); (3, "Quoted") ]
     (List.map
-       (fun ({ level; text } : Markdown.heading) -> (level, text))
-       (Markdown.headings source))
+       (fun ({ level; text } : Markdown_source.heading) -> (level, text))
+       (Markdown_source.headings source))
+
+(* The parser's time grows exponentially with the depth, so a reader that does
+   not refuse this text never answers. *)
+let test_markdown_too_deep_to_read () =
+  let depth = 60 in
+  let score = "```alphatex\n:4 0.6\n```" in
+  let source =
+    String.concat "\n\n"
+      [ "# Title"; score; String.make depth '[' ^ "x" ^ String.make depth ']' ]
+  in
+  Alcotest.(check int) "no outline" 0 (List.length (Markdown_source.headings source));
+  Alcotest.(check (list string)) "no score" [] (Markdown_source.alphatex_code_blocks source);
+  match Markdown.render_lines ~theme:Theme.default ~width:80 source with
+  | { Markdown.spans = [ { Markdown.text; _ } ]; _ } :: _ ->
+      Alcotest.(check string) "shown as it was written" "# Title" text
+  | _ -> Alcotest.fail "the first line is missing"
 
 let test_markdown_link_first_lines_and_selected_link () =
   let theme = Theme.default in
@@ -1999,27 +1984,18 @@ let test_density_and_say_common_invariants () =
     (String.length (Form.masked_display_localized ~lang:Say.Lang_ko "") > 0
      && String.length (Form.masked_display_localized ~lang:Say.Lang_en "") > 0)
 
-let test_rich_media_callouts_code_blocks_and_json_copy () =
+let test_rich_media_callouts_and_json_copy () =
   let check_callout label expected raw =
     Alcotest.(check bool) label true
-      (Option.equal Markdown.equal_callout_kind expected
-         (Markdown.parse_callout_marker raw))
+      (Markdown_source.callout_marker raw = expected)
   in
-  check_callout "NOTE marker" (Some Markdown.Callout_note) "[!NOTE]";
-  check_callout "tip lowercase" (Some Markdown.Callout_tip) "  [!tip]  ";
-  check_callout "IMPORTANT marker" (Some Markdown.Callout_important) "[!IMPORTANT]";
-  check_callout "WARNING marker" (Some Markdown.Callout_warning) "[!WARNING]";
-  check_callout "CAUTION marker" (Some Markdown.Callout_caution) "[!CAUTION]";
+  check_callout "NOTE marker" (Some Markdown_source.Callout_note) "[!NOTE]";
+  check_callout "tip lowercase" (Some Markdown_source.Callout_tip) "  [!tip]  ";
+  check_callout "IMPORTANT marker" (Some Markdown_source.Callout_important) "[!IMPORTANT]";
+  check_callout "WARNING marker" (Some Markdown_source.Callout_warning) "[!WARNING]";
+  check_callout "CAUTION marker" (Some Markdown_source.Callout_caution) "[!CAUTION]";
   check_callout "reject unknown marker" None "[!UNKNOWN]";
   check_callout "reject plain text" None "normal quote";
-  let md =
-    "Intro\n\n```ocaml\nlet x = 1\n```\n\n```json\n{\"ok\":true}\n```\n\n    indented\n"
-  in
-  let blocks = Markdown.code_blocks md in
-  Alcotest.(check (list (pair string string)))
-    "code_blocks extracts closed fenced blocks in reading order"
-    [ ("ocaml", "let x = 1"); ("json", "{\"ok\":true}") ]
-    blocks;
   (* Verify YouTube embed emits watch hyperlink *)
   let yt_embed : Markdown.embed =
     {
@@ -2077,8 +2053,8 @@ let () =
         [
           Alcotest.test_case "zero collisions per scope" `Quick
             test_keymap_no_collisions;
-          Alcotest.test_case "help context-first order & live filter" `Quick
-            test_help_context_first_and_filter;
+          Alcotest.test_case "filter shortcuts by key, command or description" `Quick
+            test_help_filter;
           Alcotest.test_case "Ctrl+K never triggers approve" `Quick
             test_keymap_ctrl_k_never_approves;
           Alcotest.test_case "bare p/v retired and VT100 safe" `Quick
@@ -2088,8 +2064,8 @@ let () =
         ] );
       ( "slash",
         [
-          Alcotest.test_case "all 37 slash commands (+ /boot alias) parse, reject invalid, filter & complete"
-            `Quick test_slash_37_commands;
+          Alcotest.test_case "parse slash commands and aliases, reject invalid input, filter and complete"
+            `Quick test_slash_commands;
           Alcotest.test_case "trailing-space argument completion (/theme /lang /tools)"
             `Quick test_slash_trailing_space_completion;
           Alcotest.test_case "/addon status parsing, arity rejection & completion"
@@ -2131,8 +2107,10 @@ let () =
             `Quick test_markdown_link_first_lines_and_selected_link;
           Alcotest.test_case "Markdown headings are the heading blocks" `Quick
             test_markdown_headings;
-          Alcotest.test_case "Markdown callouts, code_blocks, YouTube embeds & Json_tree copy payload"
-            `Quick test_rich_media_callouts_code_blocks_and_json_copy;
+          Alcotest.test_case "Markdown: a text too deep to read is shown as written" `Quick
+            test_markdown_too_deep_to_read;
+          Alcotest.test_case "Markdown callouts, YouTube embeds & Json_tree copy payload"
+            `Quick test_rich_media_callouts_and_json_copy;
           Alcotest.test_case "Wave 2: Html_doc strips script/style/hidden & finds search matches"
             `Quick test_wave2_html_doc_renderer;
           Alcotest.test_case

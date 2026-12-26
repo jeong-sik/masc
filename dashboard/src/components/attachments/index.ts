@@ -4,6 +4,7 @@ export {
   hasUploadingAttachments,
   readyAttachmentsOf,
   revokeComposerPreviews,
+  uploadedItem,
   type AttachmentComposerProps,
   type ComposerAttachmentItem,
 } from './attachment-composer'

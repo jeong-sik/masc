@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ import { openFetcher, styleOf } from '../src/fetch.ts'
 import { openFonts, styleFor, weightFor } from '../src/fonts.ts'
 import { lettersOf } from '../src/letters.ts'
 import { levelled } from '../src/level.ts'
+import { openFont } from '../src/sfnt.ts'
 import { wantedBy } from '../src/wanted.ts'
 
 test('a weight that a family lacks becomes the one that a browser takes', () => {
@@ -36,17 +38,17 @@ test('concurrent weights of the same family are both stored with their licence',
   try {
     const fonts = openFonts(folder), family = families.get('dongle')!
     const regular = { weight: '400', italic: false }, bold = { weight: '700', italic: false }
-    const regularBytes = Buffer.from('regular fixture'), boldBytes = Buffer.from('bold fixture')
+    const regularFont = openFont(letterless()), boldFont = openFont(Buffer.concat([letterless(), Buffer.from([1])]))
     const licence = 'fixture licence'
     const results = await Promise.allSettled([
-      fonts.add(family, regular, regularBytes, licence),
-      fonts.add(family, bold, boldBytes, licence),
+      fonts.add(family, regular, regularFont, licence),
+      fonts.add(family, bold, boldFont, licence),
     ])
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason
     }
-    assert.deepEqual(await fonts.find(family, regular), regularBytes)
-    assert.deepEqual(await fonts.find(family, bold), boldBytes)
+    assert.deepEqual(await fonts.find(family, regular), regularFont)
+    assert.deepEqual(await fonts.find(family, bold), boldFont)
     assert.equal(await readFile(join(folder, 'Dongle.licence.txt'), 'utf8'), licence)
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -56,7 +58,7 @@ test('concurrent weights of the same family are both stored with their licence',
 test('a folder whose index was damaged is filled again', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
-  const fonts = openFonts(folder), family = families.get('dongle')!, style = { weight: '400', italic: false }, data = Buffer.from('fixture')
+  const fonts = openFonts(folder), family = families.get('dongle')!, style = { weight: '400', italic: false }, data = openFont(letterless())
   // What a machine leaves that went down while it wrote, and what no version of this program wrote.
   for (const index of ['', '{"Dongle":[{"weig', '{"Dongle":7}', '{"Dongle":[null]}', '[]']) {
     await writeFile(join(folder, 'fonts.json'), index)
@@ -73,6 +75,26 @@ function letterless(): Buffer {
   font.writeUInt32BE(HEAD + ROW, HEAD + 8); font.writeUInt32BE(EMPTY, HEAD + 12)
   return font
 }
+
+test('an error page stored under its own digest is replaced once and the next read stays local', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const bad = Buffer.from('<title>Busy</title>'), file = `${createHash('sha256').update(bad).digest('hex')}.ttf`
+  const style = { weight: '400', italic: false }, family = families.get('dongle')!
+  await writeFile(join(folder, file), bad)
+  await writeFile(join(folder, 'fonts.json'), JSON.stringify({ Dongle: [{ ...style, file }] }))
+  const fonts = openFonts(folder), wanted = { stacks: [['Dongle']], weights: [400], italic: false, letters: new Set('빵') }
+  assert.equal(await fonts.find(family, style), undefined)
+  const url = 'https://fonts.gstatic.com/dongle.ttf', replacement = letterless()
+  const requests = t.mock.method(globalThis, 'fetch', async (address: string) => address === url
+    ? new Response(new Uint8Array(replacement))
+    : Response.json({ manifest: { files: [], fileRefs: [{ filename: 'Dongle-Regular.ttf', url }] } }))
+  assert.deepEqual(await openFetcher(fonts).bring(wanted), [])
+  const again = openFonts(folder)
+  assert.deepEqual(await again.find(family, style), openFont(replacement))
+  assert.deepEqual(await openFetcher(again).bring(wanted), [])
+  assert.equal(requests.mock.callCount(), 2)
+})
 
 test('what comes instead of a font is not kept, so that the font itself comes the next time', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
@@ -108,6 +130,29 @@ test('a family is asked for however a draft writes it, and a word that is no fon
     [['<title-card name="Lemon">', card('font-family: {typeface=Gowun Dodum}, serif')], [['Gowun Dodum']]],
     [['<title-card name="Lemon" typeface="Dongle">', card('font: 700 20px {typeface}, serif')], [['Dongle']]],
   ] as const) assert.deepEqual(wantedBy(sources, new Map()).stacks, stacks, sources.join('\n'))
+})
+
+test('an empty list item fetches the font of its Hangul number', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const fonts = openFonts(folder), fetcher = openFetcher(fonts)
+  const family = families.get('gowun dodum')!, style = { weight: '400', italic: false }
+  const url = 'https://fonts.gstatic.com/gowun.ttf', file = letterless()
+  const requests = t.mock.method(globalThis, 'fetch', async (address: string) => address === url
+    ? new Response(new Uint8Array(file))
+    : Response.json({ manifest: { files: [], fileRefs: [{ filename: 'GowunDodum-Regular.ttf', url }] } }))
+
+  const wanted = (html: string) => wantedBy([html], new Map())
+  await fetcher.bring(wanted('<p style="font-family: Gowun Dodum"></p>'))
+  await fetcher.bring(wanted('<style>.hangul-title { font-family: Gowun Dodum }</style><p></p>'))
+  assert.equal(requests.mock.callCount(), 0)
+  const numbered = wanted('<ol style="font-family: Gowun Dodum"><li></li></ol>')
+  assert.ok(numbered.letters.has('1'))
+  assert.ok(!numbered.letters.has('가'))
+  const list = wanted('<ol style="font-family: Gowun Dodum; list-style: hangul"><li></li></ol>')
+  assert.ok(list.letters.has('가'))
+  assert.deepEqual(await fetcher.bring(list), [])
+  assert.deepEqual(await fonts.find(family, style), openFont(file))
 })
 
 test('the letters of a sheet are all it can show, not only what it shows at rest', () => {

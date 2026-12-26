@@ -7,8 +7,13 @@ open Cmdliner
 
 val base_path : string Term.t
 (** The root of the workspace ({!Workspace_root.resolve_current}), absolute and
-    normalized. The command refuses to run without one. The process works in
-    it from then on ({!Workspace_root.adopt}), so in-process readers find it. *)
+    normalized: a folder that is there. The command refuses to run without one.
+    The process works in it from then on ({!Workspace_root.adopt}), so
+    in-process readers find it. *)
+
+val base_path_or_new : string Term.t
+(** {!base_path}, but a named folder that is not there yet is taken too. For a
+    command that makes the folder, or that setup asks before it is made. *)
 
 val requested_base_path : string option Term.t
 (** [--base-path] as it was typed. *)
@@ -18,7 +23,7 @@ val requested_workspace_published : unit Term.t
     process works in it. *)
 
 val selected_base_path : string option -> string option
-(** The root {!base_path} would answer for this [--base-path]. *)
+(** The root {!base_path_or_new} would answer for this [--base-path]. *)
 
 val port_argument : int option Term.t
 (** [--port] as it was typed. *)

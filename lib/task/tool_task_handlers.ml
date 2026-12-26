@@ -119,9 +119,9 @@ include Tool_task_args
 
 (* Handlers *)
 
-let creation_priority args =
+let creation_priority ?(default = 3) args =
   match Json_util.assoc_member_opt "priority" args with
-  | None -> Ok 3
+  | None -> Ok default
   | Some json ->
     (match Shared_types.Json_safe_integer.of_json json with
      | Ok priority when priority >= 1 && priority <= 5 -> Ok priority

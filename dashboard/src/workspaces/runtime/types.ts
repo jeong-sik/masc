@@ -10,7 +10,9 @@ import type { Result } from '../../lib/result'
 import type { AskQuestionItem } from '../work/types'
 import type { OwnLimit } from './own-limit-words'
 import {
-  expectOptionalRecordArrayField,
+  expectRecordElements,
+  expectRequiredArrayField,
+  expectRequiredNumberField,
   expectWireRecord,
 } from '../../lib/wire-decode'
 import {
@@ -419,31 +421,15 @@ export interface ModelMetricsBucket {
   readonly entry_count: number
   readonly success_count: number
   readonly error_count: number
-  readonly p50_latency_ms: number | null
-  readonly p95_latency_ms: number | null
-  readonly error_rate: number
   readonly total_cost_usd: number | null
-  readonly cache_hit_ratio: number | null
   readonly cached_input: ModelMetricsCachedInput | null
-  readonly input_tokens?: number | null
-  readonly output_tokens?: number | null
 }
 
 export interface ModelMetricsRow {
-  readonly model_id: string
   readonly entry_count: number
-  readonly avg_tok_per_sec: number | null
-  readonly p50_latency_ms: number | null
-  readonly p95_latency_ms: number | null
-  readonly total_input_tokens: number | null
-  readonly total_output_tokens: number | null
-  readonly total_cache_read_tokens: number | null
   readonly cached_input: ModelMetricsCachedInput | null
-  readonly total_cache_creation_tokens: number | null
   readonly success_count: number
   readonly error_count: number
-  readonly total_cost_usd: number | null
-  readonly total_tool_calls: number
   readonly buckets: readonly ModelMetricsBucket[]
 }
 
@@ -452,9 +438,6 @@ export interface ModelsMetricsPayload {
   readonly bucket_minutes: number
   readonly total_entries: number
   readonly total_error_entries: number
-  readonly cost_ledger_read?:
-    | { readonly state: 'available'; readonly malformed_rows: number }
-    | { readonly state: 'unavailable'; readonly detail: string }
   readonly models: readonly ModelMetricsRow[]
 }
 
@@ -514,13 +497,15 @@ export interface LaneAddonReadingSpec {
   readonly path: readonly string[]
   readonly label: string
   readonly unit: string | null
-  readonly format: 'text' | 'number' | 'boolean' | 'json'
+  readonly format: 'text' | 'number' | 'boolean' | 'json' | 'url'
 }
 
 export interface LaneAddonInstanceRow {
   readonly package?: {
     readonly id?: string
     readonly action_tool?: string | null
+    /** The tools the package offers to Keepers. Null when the record holds no list of names (`lane-addons-relay.ts`). */
+    readonly exported_tools?: readonly string[] | null
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
@@ -529,7 +514,6 @@ export interface LaneAddonInstanceRow {
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown
-    readonly exported_tools?: unknown
     readonly contributions?: unknown
     readonly exact_outputs?: unknown
     readonly refresh_policy?: unknown
@@ -604,6 +588,8 @@ export interface LaneAddonDeclaration {
   readonly source_revision: string | null
   /** Revision of the worker inputs this declaration asks for (id, run, package, binding); null when the server sends none. */
   readonly desired_revision: string | null
+  /** The declaration revision this worker is actually running. */
+  readonly applied_revision?: string | null
   readonly application: LaneAddonApplication
   readonly title: string | null
   /** The package's `ui_category`, which the Add-on menu groups by; null when the package declares none and the server omits it. */
@@ -661,16 +647,7 @@ export interface BrowserClientRow {
   readonly clientId: string
   readonly browser: string
   readonly version: string
-  readonly engineVersion?: string
-  readonly transport: string
-  readonly space?: { readonly id: number; readonly name: string } | null
-  readonly interactions?: readonly {
-    readonly requestId: string
-    readonly actor: string | null
-    readonly action: string
-    readonly tabId: number | null
-    readonly phase: string
-  }[]
+  readonly space: { readonly id: number; readonly name: string } | null
 }
 
 export interface BrowserClientsPayload {
@@ -683,7 +660,6 @@ export interface BrowserClientsPayload {
     readonly message?: string
     readonly space?: string
   }[]
-  readonly automatic?: { readonly browse: { readonly ok: boolean; readonly data?: unknown; readonly error?: unknown } }
 }
 
 export interface BrowserTabRow {
@@ -691,8 +667,6 @@ export interface BrowserTabRow {
   readonly title: string
   readonly url: string
   readonly active: boolean
-  readonly windowId?: number | null
-  readonly openedBy?: string | null
 }
 
 // ── Quota Billing Honesty Classifier & Currency Formatters ──
@@ -1097,23 +1071,34 @@ export function localUtcOffsetMin(): number {
 export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
   const ctx = 'GET /api/v1/models/metrics/stream'
   const rec = expectWireRecord(raw, ctx)
-  if (!Array.isArray(rec.models)) throw new Error('모델 목록이 없습니다.')
-  const rawModels: unknown[] = rec.models
-  const models = rawModels.map((m, idx) => {
-    const mRec = expectWireRecord(m, `${ctx} models[${idx}]`)
-    const modelCtx = `${ctx} models[${idx}]`
-    const buckets = expectOptionalRecordArrayField<Record<string, unknown>>(mRec, 'buckets', modelCtx)
-      .map(bucket => ({
-        ...(bucket as unknown as ModelMetricsBucket),
-        cached_input: decodeCachedInput(bucket.cached_input),
-      }))
-    return {
-      ...(mRec as unknown as ModelMetricsRow),
-      cached_input: decodeCachedInput(mRec.cached_input),
-      buckets,
-    }
+  const rowsOf = (record: Record<string, unknown>, field: string, at: string) =>
+    expectRecordElements(expectRequiredArrayField(record, field, at), field, at)
+  const outcomesOf = (row: Record<string, unknown>, at: string) => ({
+    entry_count: expectRequiredNumberField(row, 'entry_count', at),
+    success_count: expectRequiredNumberField(row, 'success_count', at),
+    error_count: expectRequiredNumberField(row, 'error_count', at),
+    cached_input: decodeCachedInput(row.cached_input),
   })
-  return { ...(rec as unknown as ModelsMetricsPayload), models }
+  return {
+    window_minutes: expectRequiredNumberField(rec, 'window_minutes', ctx),
+    bucket_minutes: expectRequiredNumberField(rec, 'bucket_minutes', ctx),
+    total_entries: expectRequiredNumberField(rec, 'total_entries', ctx),
+    total_error_entries: expectRequiredNumberField(rec, 'total_error_entries', ctx),
+    models: rowsOf(rec, 'models', ctx).map((model, idx) => {
+      const modelCtx = `${ctx} models[${idx}]`
+      return {
+        ...outcomesOf(model, modelCtx),
+        buckets: rowsOf(model, 'buckets', modelCtx).map((bucket, i) => {
+          const bucketCtx = `${modelCtx} buckets[${i}]`
+          return {
+            ...outcomesOf(bucket, bucketCtx),
+            ts_start: expectRequiredNumberField(bucket, 'ts_start', bucketCtx),
+            total_cost_usd: bucket.total_cost_usd === null ? null : expectRequiredNumberField(bucket, 'total_cost_usd', bucketCtx),
+          }
+        }),
+      }
+    }),
+  }
 }
 
 // ── View SSE ──

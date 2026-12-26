@@ -1,0 +1,232 @@
+import { noteTarget, projectKeepers } from './score-chat.mjs'
+import { questionDrafts, sectionConversation } from './score-conversation.mjs'
+
+const prompts = [
+  ['다음 음', '지금 프레이즈에서 다음 마디로 이어질 음을 고르고, 어떤 느낌으로 연결되는지 설명해 줘.'],
+  ['긴장과 해결', '길게 끌면 부딪힐 음과 그 이유를 짚어 줘. 그 음을 살릴 해결 방법도 있을까?'],
+  ['다른 장르', '이 구간에 어울리는 장르와 의외의 장르를 하나씩 골라 리듬과 악기 배치를 비교해 줘.'],
+  ['뜻밖의 전개', '이 모티프의 특징 하나는 남기고, 다음 섹션을 낯설게 여는 방법을 제안해 줘.'],
+  ['같이 쓰기', '한 번에 한 가지씩 내게 물어보며 이 구간을 함께 다듬어 줘. 먼저 듣고 싶은 느낌부터 물어봐 줘.'],
+]
+
+export function scoreCoach(host, bridge) {
+  host.innerHTML = `<summary>Keeper에게 묻기 <span data-coach="scope"></span></summary>
+    <div class="ms-coach-body">
+      <div class="ms-coach-tools">
+        <label>초대한 Keeper <select data-coach="keeper"></select></label>
+        <button type="button" data-coach="refresh">명단 새로고침</button>
+        <span>악보 읽기만 요청합니다. 초대할 때 준 편집 권한은 그대로입니다.</span>
+      </div>
+      <ol aria-label="이 구간의 대화" data-coach="log" aria-live="polite"></ol>
+      <div class="ms-coach-tools" data-coach="prompts"></div>
+      <div data-coach="quote" hidden>
+        <div class="ms-coach-tools">함께 보낼 문답<button type="button" data-coach="detach">인용 취소</button></div>
+        <blockquote data-coach="excerpt"></blockquote>
+      </div>
+      <form>
+        <textarea data-coach="input" rows="2" aria-label="선택 구간에 관해 질문하기" required
+          placeholder="여기서 후렴으로 넘어갈 때, 어느 음을 길게 잡으면 좋을까?"></textarea>
+        <button type="submit" data-coach="send" class="ms-primary" title="Ctrl 또는 ⌘ + Enter">질문 보내기</button>
+      </form>
+      <div class="ms-coach-tools"><span data-coach="status" role="status"></span>
+        <button type="button" data-coach="stop" hidden>수신 중지</button>
+      </div>
+    </div>`
+  const ui = Object.fromEntries([...host.querySelectorAll('[data-coach]')].map(el => [el.dataset.coach, el]))
+  const form = host.querySelector('form')
+  const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
+  const conversation = sectionConversation(bridge, draw)
+  const draftFor = questionDrafts()
+  let target, project, dirty, busy, read, rosterError, parent, destroyed = false
+  const enabled = () => !!(available && target && ui.keeper.value && !dirty && !busy && !read &&
+    !conversation.listening() && !destroyed && bridge.active())
+
+  function hint(pending) {
+    if (!available) return '이 작업실에는 Keeper 연결이 없습니다.'
+    if (!target) return '악보에서 질문할 마디를 선택하세요.'
+    if (dirty) return '선택 구간을 저장한 뒤 질문을 보낼 수 있습니다.'
+    if (read) return '초대한 Keeper를 확인하고 있습니다.'
+    if (rosterError) return rosterError
+    if (!ui.keeper.options.length) return '‘Keeper와 작업’에서 이 곡에 초대한 뒤 명단을 새로고침하세요.'
+    if (!ui.keeper.value) return '질문을 받을 Keeper를 선택하세요.'
+    if (pending?.state === 'checking') return '권한과 저장본을 확인하고 있습니다.'
+    if (pending?.state === 'waiting') return '질문이 접수됐습니다. 답변을 기다립니다.'
+    return ''
+  }
+
+  function controls() {
+    const pending = conversation.listening()
+    ui.keeper.disabled = !!read || !ui.keeper.options.length
+    ui.refresh.disabled = !available || !!read || !!pending
+    ui.send.disabled = !enabled() || !ui.input.value.trim()
+    ui.stop.hidden = !pending
+    ui.status.textContent = hint(pending)
+    ui.status.parentElement.hidden = !ui.status.textContent && ui.stop.hidden
+  }
+
+  function cite(row) {
+    parent = row
+    ui.quote.hidden = !row
+    ui.excerpt.textContent = row ? [row.request.text, row.reply].join('\n') : ''
+    ui.excerpt.scrollTop = 0
+  }
+
+  function draw(focus) {
+    if (parent && !conversation.rows().includes(parent)) cite()
+    ui.log.replaceChildren(...conversation.rows().map(row => {
+      const item = document.createElement('li'), question = document.createElement('p')
+      question.textContent = row.request.text
+      item.append(question)
+      if (row.state === 'answered') {
+        const answer = document.createElement('p')
+        answer.textContent = row.reply
+        item.append(answer)
+        if (bridge.arrange) {
+          const arrange = document.createElement('button')
+          arrange.type = 'button'
+          arrange.textContent = '이 답으로 편곡 요청 작성'
+          arrange.disabled = !enabled()
+          arrange.onclick = () => {
+            if (enabled()) bridge.arrange(row.reply, row.request.keeper)
+          }
+          item.append(arrange)
+        }
+        const more = document.createElement('button')
+        more.type = 'button'
+        more.dataset.follow = row.request.requestId
+        more.textContent = '이 답에 이어 묻기'
+        more.disabled = !enabled()
+        more.onclick = () => {
+          if (!enabled() || !conversation.rows().includes(row)) return
+          cite(row)
+          ui.input.focus()
+        }
+        item.append(more)
+      } else if (row.state === 'failed' || row.state === 'interrupted') {
+        const error = document.createElement('span')
+        error.textContent = row.message
+        item.append(error)
+        if (row.state === 'interrupted') {
+          const retry = document.createElement('button')
+          retry.type = 'button'
+          retry.dataset.coach = 'retry'
+          retry.textContent = '같은 질문 다시 연결'
+          retry.disabled = !enabled()
+          retry.onclick = () => { if (enabled()) void conversation.retry(row) }
+          item.append(retry)
+        }
+      }
+      return item
+    }))
+    const item = focus && ui.log.children[conversation.rows().indexOf(focus)]
+    if (item && item !== ui.log.lastElementChild)
+      ui.log.scrollTop += item.getBoundingClientRect().top - ui.log.getBoundingClientRect().top
+    else ui.log.scrollTop = ui.log.scrollHeight
+    controls()
+  }
+
+  function choose() {
+    const draft = draftFor(target, ui.keeper.value, ui.input.value)
+    if (ui.input.value !== draft) ui.input.value = draft
+    conversation.select(target, ui.keeper.value)
+    draw()
+  }
+
+  async function refresh() {
+    if (!available || !project || destroyed || conversation.listening()) return
+    read?.abort()
+    const controller = new AbortController()
+    read = controller
+    const keeper = ui.keeper.value
+    rosterError = ''
+    draw()
+    const live = () => !destroyed && bridge.active() && read === controller
+    try {
+      const names = await projectKeepers(bridge.access, project, controller.signal)
+      if (!live()) return
+      const options = Array.from(names, name => new Option(name, name))
+      const recipient = names.has(keeper) ? keeper : !keeper && options.length === 1 ? options[0].value : ''
+      if (options.length && !recipient) options.unshift(new Option('선택하세요', ''))
+      ui.keeper.replaceChildren(...options)
+      ui.keeper.value = recipient
+    } catch (error) {
+      if (!live()) return
+      rosterError = error.message
+      ui.keeper.replaceChildren()
+    } finally {
+      if (live()) { read = null; choose() }
+    }
+  }
+
+  function ask(text) {
+    if (destroyed || host.hidden) return
+    if (ui.input.value.trim() && ui.input.value !== text && !window.confirm('작성 중인 질문을 이 초안으로 바꿀까요?')) return
+    host.open = true
+    ui.input.value = text
+    ui.input.focus()
+    controls()
+  }
+
+  for (const [label, text] of prompts) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    button.onclick = () => ask(text)
+    ui.prompts.append(button)
+  }
+  form.onsubmit = event => {
+    event.preventDefault()
+    if (!enabled() || !ui.input.value.trim()) return
+    const text = ui.input.value, quoted = parent
+    ui.input.value = ''
+    cite()
+    void conversation.send(text, quoted)
+  }
+  ui.detach.onclick = () => { cite(); ui.input.focus() }
+  ui.input.oninput = () => controls()
+  ui.input.onkeydown = event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+      event.preventDefault()
+      if (!ui.send.disabled) form.requestSubmit()
+    }
+  }
+  ui.stop.onclick = () => { conversation.disconnect(); draw() }
+  ui.keeper.onchange = choose
+  ui.refresh.onclick = () => void refresh()
+  host.ontoggle = () => { if (host.open) void refresh() }
+
+  return {
+    update({ song, track, range, dirty: edited, busy: working }) {
+      const next = noteTarget(song, track, range)
+      const switched = project !== song?.id
+      const moved = switched || next?.part_id !== target?.part_id ||
+        next?.start_tick !== target?.start_tick || next?.end_tick !== target?.end_tick
+      const newVersion = switched || next?.revision !== target?.revision
+      const changed = moved || newVersion || dirty !== edited || busy !== working
+      host.hidden = !song || !track
+      if (switched) {
+        read?.abort()
+        read = null
+        ui.keeper.replaceChildren()
+        rosterError = ''
+        host.open = false
+      }
+      project = song?.id
+      target = next
+      dirty = edited
+      busy = working
+      if (dirty) conversation.disconnect()
+      const label = target ? track.name + ' · ' + (range.firstBar === range.lastBar ? range.firstBar
+        : range.firstBar + '–' + range.lastBar) + '마디' : ''
+      if (ui.scope.textContent !== label) ui.scope.textContent = label
+      if (changed) choose()
+    },
+    ask,
+    destroy() {
+      destroyed = true
+      read?.abort()
+      conversation.disconnect()
+      host.ontoggle = null
+    },
+  }
+}

@@ -15,7 +15,9 @@ val startup_root :
 
 val exit_on_no_workspace :
   (Workspace_root.t, Workspace_root.error) result -> Workspace_root.t
-(** Print {!Workspace_root.error_message} and exit 1 on [No_workspace]. *)
+(** The workspace to start in. A named folder that is not there yet is made by
+    the start. Without a workspace, print {!Workspace_root.error_message} and
+    exit 1. *)
 
 val canonicalize_existing :
   string -> (string, canonicalization_error) result

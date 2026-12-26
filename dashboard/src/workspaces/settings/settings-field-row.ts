@@ -292,7 +292,7 @@ export function SettingsFieldRow({
   `
 
   const isNumber = kind.type === 'integer' || kind.type === 'float'
-  const canReset = draft === undefined && isOwnValue(field) && field.writable && field.table !== ''
+  const canReset = draft === undefined && isOwnValue(field) && field.writable
 
   return html`
     <article

@@ -12,6 +12,13 @@ type error =
   | Storage_failed of string
 
 val error_to_string : error -> string
+
+type capture_error = { source_reference : string option; cause : error }
+(** A submitted reference names the individual read that failed. A failed
+    shared observation, such as the primary Task backlog, has no such id. *)
+
+val capture_error_to_string : capture_error -> string
+
 (** The arguments that select one page of a submitted Board thread. The cursor
     of such a page carries them as [select]; the review's Board schema names
     the same members. *)
@@ -25,7 +32,7 @@ val comment_argument_names : string list
     be repeated, and a different selection beside the cursor is an invalid
     request rather than a changed source. *)
 val capture : config:Workspace.config -> authority:authority -> references:string list ->
-  (Workspace_verification_store.submitted_evidence_item list, error) result
+  (Workspace_verification_store.submitted_evidence_item list, capture_error) result
 (** Capture explicit collaboration references before the submission commits.
     All Task references in one capture use the same strict primary backlog
     observation. Captured items carry the whole source and its ownership, with

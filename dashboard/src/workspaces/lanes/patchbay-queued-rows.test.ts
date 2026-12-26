@@ -16,6 +16,7 @@ import type {
   PatchbaySnapshot,
 } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedBeyondLogText, unreadQueuesText } from './patchbay-queued-rows'
+import { savedPassageRoute } from './patchbay-rack-cables'
 
 /** A moment the fixtures read time against, in epoch seconds. */
 const NOW_SEC = 1_800_000_000
@@ -280,6 +281,20 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     expect(notes).toEqual([unreadQueuesText(['k-1']), QUEUED_ROWS_TEXT.untilTurnEnds])
   })
 
+  it('never labels another app’s history on a reused Slack cable ID', () => {
+    const calls = (name: string) => cableOf('owner', {
+      fromJack: `keeper:${name}.out.owner_mention`, toJack: `keeper:${name}.in.inbox`,
+      whenFilter: 'channel:C01',
+    })
+    const desk = calls('desk')
+    const wiring = { savedPatchId: 'calls', savedCables: [desk] }
+    const first = savedPassageRoute(wiring, desk, 1)!
+    expect(savedPassageRoute(wiring, calls('other'), 1)).toBeNull()
+    expect(savedPassageRoute(wiring, { ...desk, whenFilter: 'channel:C02' }, 1)?.logKey).toBe(first.logKey)
+    expect(savedPassageRoute(wiring, desk, 2)?.logKey).not.toBe(first.logKey)
+    expect(savedPassageRoute({ ...wiring, savedPatchId: null }, desk, 1)).toBeNull()
+  })
+
   it('passes both cable endpoints to read and resets when the same cable id is rewired', async () => {
     const asked: Array<readonly [string, string, string, string]> = []
     const read = async (patchId: string, cableId: string, fromJack: string, toJack: string) => {
@@ -292,7 +307,10 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
         unreadQueues: [],
       })
     }
-    const keyOf = (fromJack: string, toJack: string) => JSON.stringify(['handoff', 'cable-1', fromJack, toJack])
+    const keyOf = (fromJack: string, toJack: string) => {
+      const saved = cableOf('cable-1', { fromJack, toJack })
+      return savedPassageRoute({ savedPatchId: 'handoff', savedCables: [saved] }, saved, 1)!.logKey
+    }
     const view = render(h(CablePassageLog, {
       key: keyOf('domain:tasks.out.task_submitted', 'keeper:k-1.in.inbox'),
       patchId: 'handoff',

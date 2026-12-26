@@ -151,10 +151,10 @@ let with_rig ?(on_lookup = fun () -> ()) f =
   install_apps ~workspace:team;
   with_temp_base @@ fun () ->
   List.iter
-    (fun id ->
-      Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
-        ~connector:State.channel ~scope:Keeper_connector_names.Channel ~id ~name:id ())
-    [ channel; other_channel ];
+    (fun team_id ->
+      Keeper_connector_names.remember_slack_channels ~base_dir:(Env_config_core.base_path ()) ~team_id
+        [ channel, channel; other_channel, other_channel ])
+    [ team; host_team ];
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   F.with_fixture ~operator_keepers:[ keeper ] @@ fun fixture ->

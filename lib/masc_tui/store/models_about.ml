@@ -183,7 +183,7 @@ let account ~clock settings ~service ~account:name =
           List.map (Say.map (fun words -> words ^ ".")) (Models_usage.heard ~clock account);
           (if is_aside then
              [
-               Say.make ~ko:"기본 호출 대상에서 제외됩니다." ~en:"Excluded from default rotation.";
+               Say.make ~ko:"계정 순서에서 제외된 계정입니다." ~en:"Out of the account order.";
                Models_words.only_where_chosen;
              ]
            else []);

@@ -166,6 +166,19 @@ let files_there label ~base_path (who : someone) expected =
   | Error detail -> Alcotest.failf "%s: not looked at: %s" label detail
 ;;
 
+(* The home alone, looked at on the disk and not through what a removal
+   reads. *)
+let home_there label ~base_path (who : someone) expected =
+  match
+    Layout.home
+      ~runtime_root:(runtime_root_of ~base_path who)
+      Layout.Claude_home
+      ~account_id:(Provider_account_id.to_string who.account)
+  with
+  | Ok home -> Alcotest.(check bool) label expected (Sys.file_exists home)
+  | Error detail -> Alcotest.failf "the layout spelled no home: %s" detail
+;;
+
 let account_of (who : someone) : Event.account =
   { owner = who.person.user_id; provider_account_id = who.account }
 ;;
@@ -387,27 +400,6 @@ let test_resume =
    remove their keys without requiring or creating any CLI account home. *)
 let test_http_key_removed_and_resumed =
   with_env_zone (fun ~env ~zone ~base_path ->
-    let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
-    private_dirs (Filename.dirname config_path);
-    Out_channel.with_open_bin config_path (fun out ->
-      output_string
-        out
-        {|[runtime]
-default = "main"
-
-[providers.openrouter]
-display-name = "OpenRouter"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
-[runtime.orders.main]
-steps = [{ service = "openrouter", model = "sonnet" }]
-
-[runtime.services.openrouter.models.sonnet]
-max-context = 200000
-tools-support = true
-streaming = true
-|});
     let openrouter = get (Integration_id.of_string "openrouter") in
     let with_http_key ~name ~hex =
       let person = admit zone ~name ~hex in
@@ -431,28 +423,87 @@ streaming = true
     in
     let alice = with_http_key ~name:"alice" ~hex:'a' in
     let bob = with_http_key ~name:"bob" ~hex:'b' in
-    let no_home_there label who expected =
-      match Files.present_for ~home:Files.No_home ~runtime_root:(runtime_root_of ~base_path who) ~account_id:who.account with
-      | Ok there -> Alcotest.(check bool) label expected there
-      | Error detail -> Alcotest.failf "%s: %s" label detail
-    in
-    let claude_home_of who =
-      Layout.home
-        ~runtime_root:(runtime_root_of ~base_path who)
-        Layout.Claude_home
-        ~account_id:(Provider_account_id.to_string who.account)
-      |> Result.map Sys.file_exists
-    in
-    Alcotest.(check (result bool string)) "alice HTTP key has no CLI home" (Ok false) (claude_home_of alice);
-    no_home_there "alice HTTP key present before purge" alice true;
+    home_there "alice HTTP key has no CLI home" ~base_path alice false;
+    files_there "alice HTTP key present before purge" ~base_path alice true;
     removes "alice removes her own HTTP key account" ~base_path ~by:alice ~of_:alice "removed";
-    no_home_there "alice HTTP key gone after purge" alice false;
+    files_there "alice HTTP key gone after purge" ~base_path alice false;
     stands "alice purge recorded" alice "purged";
     started bob;
     Eio.Switch.run (fun sw -> Server_stopped_work.start ~sw ~env ~zone ~base_path);
     stands "bob pending HTTP purge resumed at start" bob "purged";
-    no_home_there "bob HTTP key gone after resume" bob false;
-    Alcotest.(check (result bool string)) "bob never gained a CLI home" (Ok false) (claude_home_of bob))
+    files_there "bob HTTP key gone after resume" ~base_path bob false;
+    home_there "bob never gained a CLI home" ~base_path bob false)
+;;
+
+(* The operator changed the service after the keys were registered: the file
+   declares an HTTP API where Claude Code was, and the accounts of an HTTP
+   API are made with no home. The homes made before are on the disk all the
+   same. A home goes with its key in the removal its owner asks for and in
+   the one the start of the server ends. One that is there without its key
+   after a removal, as a restore can bring it back, goes at the start. *)
+let test_home_after_the_service_changed =
+  with_env_zone (fun ~env ~zone ~base_path ->
+    let alice = with_key zone ~base_path ~name:"alice" ~hex:'a' in
+    let bob = with_key zone ~base_path ~name:"bob" ~hex:'b' in
+    let carol = with_key zone ~base_path ~name:"carol" ~hex:'c' in
+    removes "her account, by her, before the change" ~base_path ~by:carol ~of_:carol "removed";
+    (match
+       Files.make_home_for
+         ~home:Files.Claude_home
+         ~runtime_root:(runtime_root_of ~base_path carol)
+         ~account_id:carol.account
+     with
+     | Ok () -> ()
+     | Error detail -> Alcotest.failf "the home was not made: %s" detail);
+    let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
+    private_dirs (Filename.dirname config_path);
+    Out_channel.with_open_bin config_path (fun out ->
+      output_string
+        out
+        {|[runtime]
+default = "main"
+
+[providers.claude_code]
+display-name = "Claude API"
+protocol = "messages-http"
+endpoint = "http://127.0.0.1:1"
+
+[runtime.orders.main]
+steps = [{ service = "claude_code", model = "sonnet" }]
+
+[runtime.services.claude_code.models.sonnet]
+max-context = 200000
+tools-support = true
+streaming = true
+|});
+    (* Were the file not read, the case would say nothing of a change. *)
+    Alcotest.(check bool)
+      "the file says that the accounts of the service have no home"
+      true
+      (match Login.key_account_home_kind_at ~base_path ~integration_id:claude_code with
+       | Files.No_home -> true
+       | Files.Claude_home -> false);
+    home_there "her home, before her removal" ~base_path alice true;
+    let answer =
+      Server_key_account.remove
+        ~person:alice.person
+        ~base_path
+        ~provider_account_id:(Provider_account_id.to_string alice.account)
+    in
+    Alcotest.(check int)
+      "her removal is answered as gone through"
+      200
+      (Login_routes.status_code answer.Login_routes.status);
+    home_there "her home, after her removal" ~base_path alice false;
+    files_there "her key and her home, after it" ~base_path alice false;
+    started bob;
+    home_there "the home that is back, before a start" ~base_path carol true;
+    Eio.Switch.run (fun sw -> Server_stopped_work.start ~sw ~env ~zone ~base_path);
+    stands "the removal that was started, after a start" bob "purged";
+    home_there "his home" ~base_path bob false;
+    files_there "his key and his home" ~base_path bob false;
+    home_there "the home that was back, after the start" ~base_path carol false;
+    stands "the purge of its account" carol "purged")
 ;;
 
 let () =
@@ -461,6 +512,7 @@ let () =
     [ ( "remove"
       , [ Alcotest.test_case "the key and the home of one's own account" `Quick test_removed
         ; Alcotest.test_case "HTTP key account removed and resumed without CLI home" `Quick test_http_key_removed_and_resumed
+        ; Alcotest.test_case "the home after the service changed" `Quick test_home_after_the_service_changed
         ; Alcotest.test_case "not the account of another person" `Quick test_not_ones_own
         ; Alcotest.test_case "a removal that was started and not ended" `Quick test_started
         ; Alcotest.test_case "not an account that holds a login" `Quick test_login_account

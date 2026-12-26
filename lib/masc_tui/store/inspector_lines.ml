@@ -199,10 +199,10 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
         | Some (_ :: _ as xs) -> String.concat ", " xs
         | Some [] | None -> "—"
       in
-      let tools_n =
+      let tools_s =
         match Observed.to_option rt.skill_editor_tools with
-        | Some xs -> List.length xs
-        | None -> 0
+        | Some xs -> Int.to_string (List.length xs)
+        | None -> "—"
       in
       let access_s = Wire_skills.skill_access_to_string loaded.access in
       if folded then
@@ -212,14 +212,14 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
                 (Say.make
                    ~ko:
                      (Printf.sprintf
-                        "▸ %s · %s · rev=%s · 소스=%s · 도구 %d개 ([Space] 상세)"
+                        "▸ %s · %s · rev=%s · 소스=%s · 도구 %s개 ([Space] 상세)"
                         loaded.reference access_s loaded.snapshot_revision
-                        sources_s tools_n)
+                        sources_s tools_s)
                    ~en:
                      (Printf.sprintf
-                        "▸ %s · %s · rev=%s · sources=%s · %d tools ([Space] details)"
+                        "▸ %s · %s · rev=%s · sources=%s · %s tools ([Space] details)"
                         loaded.reference access_s loaded.snapshot_revision
-                        sources_s tools_n))))
+                        sources_s tools_s))))
       else (
         push_all
           (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"Reference: "
@@ -227,7 +227,7 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
                 access_s loaded.snapshot_revision));
         push_all
           (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"Writable Sources: "
-             (Printf.sprintf "%s · Authoring Tools: %d" sources_s tools_n)));
+             (Printf.sprintf "%s · Authoring Tools: %s" sources_s tools_s)));
       (match Observed.to_option rt.skill_editor_preview with
       | None -> ()
       | Some pv ->

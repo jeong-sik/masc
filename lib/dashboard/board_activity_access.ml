@@ -49,34 +49,20 @@ let targets (event : Activity_graph.event) =
   in
   List.filter_map Fun.id (direct @ indirect) |> List.sort_uniq Stdlib.compare
 
-let safe_board_tool_metadata fields =
-  List.assoc_opt "tool_io_redacted" fields = Some (`Bool true)
-  && List.for_all (function
-    | ("tool_name" | "source" | "provider" | "keeper_name"), `String _ -> true
-    | ("success" | "tool_io_redacted"), `Bool _ -> true
-    | ("duration_ms" | "agent_core_turn" | "keeper_turn_id"), (`Int _ | `Null) -> true
-    | "task_id", (`String _ | `Null) -> true
-    | ("error" | "tool_args_preview" | "typed_outcome"), `Null -> true
-    | _ -> false) fields
-
 let keep reader (event : Activity_graph.event) =
   match Event_kind.Board.of_string event.kind with
   | None ->
-    (* Old generic tool rows can contain Board arguments/results in previews.
-       They have no authoritative parent reference, so they cannot authorize
-       their content on this public projection. Keep other tool telemetry. *)
+    (* The log still holds rows that carry a call's arguments or its error, and
+       broadcasts that carry the message of the error that ended a turn. Nothing
+       in such a row says who may read those words, so it is shown to nobody
+       here. *)
     (match Activity_event_kind.of_string event.kind with
-     | Keeper_turn _ | Other _ -> true
+     | Keeper_turn _ | Other _ ->
+       Option.is_none (Json_util.assoc_member_opt "error_message" event.payload)
      | Tool_execution _ ->
-       match event.payload with
-       | `Assoc fields ->
-         (match List.assoc_opt "tool_name" fields with
-          | Some (`String name) ->
-            (match Tool_name.Board_name.of_string name with
-             | None -> true
-             | Some _ -> safe_board_tool_metadata fields)
-          | _ -> true)
-       | _ -> true)
+       (match event.payload with
+        | `Assoc fields -> List.for_all Tool_execution_row.is_call_metadata fields
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false))
   | Some (Event_kind.Board.Posted | Commented | Voted | Deleted) ->
     match targets event with
     | [] -> false

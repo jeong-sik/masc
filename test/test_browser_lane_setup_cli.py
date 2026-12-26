@@ -97,9 +97,10 @@ class BrowserLaneSetupCommand(unittest.TestCase):
     def test_without_a_mode_nothing_is_written_and_the_state_is_printed(self):
         root = self.scratch()
         base = root / "workspace"
+        base.mkdir()
         result = masc(root, "--base-path", str(base))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(base.exists())
+        self.assertEqual(list(base.iterdir()), [])
 
     # --mode addon: for the browser source the workspace runs, the package
     # this masc carries for it and one declaration of it. --mode ego does the
@@ -289,10 +290,11 @@ class BrowserLaneSetupCommand(unittest.TestCase):
     def test_ego_without_a_runtime_toml_creates_nothing(self):
         root = self.scratch()
         base = root / "workspace"
+        base.mkdir()
         result = masc(root, "--mode", "ego", "--base-path", str(base), "--ego-command", str(fake_ego(root / "ego")))
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("masc init", result.stderr)
-        self.assertFalse(base.exists())
+        self.assertEqual(list(base.iterdir()), [])
 
     # --base-path names the workspace that holds .masc, as for every command.
     def test_a_trailing_dot_masc_in_the_workspace_path_is_dropped(self):

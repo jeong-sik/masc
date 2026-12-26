@@ -1,5 +1,4 @@
-(** What a patch walk with [memory = "digest"] is given of its host's memory
-    (RFC a-patch-cable-runs-a-named-keeper-walk §3.6, §3.8).
+(** What a patch walk with [memory = "digest"] is given of its host's memory.
 
     The host's current ordinary facts, read once when the walk is taken and
     never written back: no digest cache, no [memory_id], no pointer to a

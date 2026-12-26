@@ -261,10 +261,9 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
         {
           (Card.default_spec
              ~title:
-               ((match model.lang with
-                 | Say.Lang_ko -> "작업 목록 ("
-                 | Say.Lang_en -> "Tasks (")
-                ^ Int.to_string n_tasks ^ ")"))
+               (Format_val.title_with_count
+                  (Ops_common.say model ~ko:"작업 목록" ~en:"Tasks")
+                  (Observed.map (fun _ -> n_tasks) model.work.planning)))
           with
           hotkey =
             Some

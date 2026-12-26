@@ -210,7 +210,9 @@ let redacted_url ~cut text =
   else if String.exists (fun c -> c = '\n' || c = '\r') text then
     shape "an address that contains a line break"
   else
-    let uri = Uri.of_string text in
+    match Url_text.read text with
+    | None -> shape "an address that cannot be read"
+    | Some uri ->
     match Uri.scheme uri, Uri.host uri, Uri.userinfo uri, Uri.fragment uri with
     | Some _, Some host, None, None
       when host <> "" && List.for_all (fun (_, values) -> List.for_all (String.equal redacted_value) values) (Uri.query uri) ->

@@ -16,6 +16,9 @@ val open_ : state:string -> (t, string) result
 
 val close : t -> unit
 
+val snapshot : t -> (t -> ('a, string) result) -> ('a, string) result
+(** One consistent view across several queries. It acquires no writer lock. *)
+
 val transaction : t -> (writing -> ('a, string) result) -> ('a, string) result
 (** Takes the file's write lock at the start. What was written is kept only
     when the function ends in [Ok]. *)

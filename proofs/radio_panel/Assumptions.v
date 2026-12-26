@@ -13,3 +13,5 @@ Print Assumptions only_an_answer_has_the_floor.
 Print Assumptions an_early_decision_is_the_guests.
 Print Assumptions a_callout_ends_when_the_talk_goes_on.
 Print Assumptions a_song_comes_between_answer_and_question.
+Print Assumptions a_relief_presenter_keeps_the_credit.
+Print Assumptions only_unattached_words_stand_alone.

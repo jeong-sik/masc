@@ -4,11 +4,6 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-let target_keeper_of_model (m : Model.t) =
-  match Model.target_keeper m with
-  | Some k -> k
-  | None -> Drafts.target_keeper_key m.drafts
-
 let display_target_keeper_of_model (m : Model.t) =
   match Model.target_keeper m with
   | Some k -> k
@@ -143,9 +138,7 @@ let popup_of_draft (m : Model.t) (_draft : Drafts.keeper_draft) =
 
 let composer_state_of_model (m : Model.t) : Composer.state =
   let tk_opt = Model.target_keeper m in
-  let lookup_keeper =
-    match tk_opt with Some k -> k | None -> Drafts.target_keeper_key m.drafts
-  in
+  let lookup_keeper = Model.target_keeper_key m in
   let target_keeper =
     match tk_opt with
     | Some k -> k
@@ -314,17 +307,6 @@ let format_hhmm_with_offset ~tz_offset_sec ts =
   Format_val.format_hhmm_opt ~tz_offset_sec ts
 
 let format_hhmm_utc ts = format_hhmm_with_offset ~tz_offset_sec:0 ts
-
-let format_relative_age ~now_unix ~at_unix =
-  if
-    (not (Float.is_finite now_unix))
-    || (not (Float.is_finite at_unix))
-    || now_unix <= 0.0
-    || at_unix <= 0.0
-  then None
-  else
-    let diff = Float.max 0.0 (now_unix -. at_unix) in
-    Some (Format_val.format_duration_s diff)
 
 let format_milli_candles raw =
   let trimmed = String.trim raw in

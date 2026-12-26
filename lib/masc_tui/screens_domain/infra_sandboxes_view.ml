@@ -778,10 +778,13 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Say.resolve lang
               (Say.make ~ko:"[Enter/z] 확대 · [o] Keeper · [S] SSH 풀"
                  ~en:"[Enter/z] Zoom · [o] Keeper · [S] SSH Pools"))
-         (Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "Keeper 샌드박스 플릿 (%d)" (List.length entries))
-               ~en:(Printf.sprintf "Keeper Sandbox Fleet (%d)" (List.length entries)))))
+         (Format_val.title_with_count
+            (Say.resolve lang
+               (Say.make ~ko:"Keeper 샌드박스 플릿" ~en:"Keeper Sandbox Fleet"))
+            (* Rows come from the roster when the server keeps no sandbox
+               list. No rows is a count only when that list was read. *)
+            (if entries = [] then Observed.map (fun _ -> 0) inf.sandboxes
+             else Observed.known ~observed_at:Clock.Mono.zero (List.length entries))))
   in
   if not (Rect.is_empty tbl_inner) then begin
     if view.filtered_out then

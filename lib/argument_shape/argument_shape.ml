@@ -93,8 +93,6 @@ let many ?(least = 0) shape =
       | `List _ -> Error (Printf.sprintf "%s must hold at least %d" name least)
       | _ -> Error (name ^ " must be a list") }
 
-let anything = { says = []; read = fun (_ : string) value -> Ok value }
-
 let nothing = { names = []; take = fun _ -> Ok () }
 
 let need key shape =

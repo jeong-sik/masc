@@ -183,7 +183,7 @@ let test_tool_result_inline_ceiling_is_lane_specific () =
   in
   let codex =
     Codex_app_server
-      { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
+      { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 1.0 }
   in
   check int "Claude Code uses the declared ceiling" claude_code_inline_result_bytes
     (tool_result_inline_ceiling_bytes claude);
@@ -815,12 +815,20 @@ let test_shared_mcp_protocol_is_negotiated () =
        |> member "serverInfo"
        |> member "version"
        |> to_string);
-    (match
-       handle (initialize "2099-01-01")
-     with
-     | Error { stage = "MCP initialize"; _ } -> ()
-     | Error _ -> fail "unsupported protocol version had the wrong stage"
-     | Ok _ -> fail "unsupported protocol version was silently normalized");
+    List.iter
+      (fun requested ->
+        match handle (initialize requested) with
+        | Error error -> fail (error.stage ^ ": " ^ error.detail)
+        | Ok dispatch ->
+          check string
+            (requested ^ " is answered with a session revision this server has")
+            "2025-11-25"
+            (dispatch.response
+             |> Option.get
+             |> member "result"
+             |> member "protocolVersion"
+             |> to_string))
+      [ "2099-01-01"; "2024-11-05"; "2026-07-28" ];
     (match
        handle
          (`Assoc

@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { DAY, NIGHT, stamp } from './pictures.ts'
 import {
-  begin, call, carried, check, designCalled, drawn, end, engineLives, host, keeps, newest, note, operate, part, type Pin, refused, room, shared, stays,
+  begin, call, carried, check, designCalled, drawn, end, engineLives, host, keeps, newest, note, offers, operate, part, type Pin, refused, room, shared, stays,
   summed, type Told, whole, worker,
 } from './play.ts'
 import { running, staying, under, until } from './worker.ts'
@@ -63,6 +63,9 @@ const LONG_PAGE = '<style>h1{font:600 26px/1.3 sans-serif}ol{columns:11em;paddin
 
 let right = 2, night = 5, outline = ''
 await begin()
+const asks = offers('design_show'), board = offers('lane_operator')
+/** What only a worker says that has a board. */
+const SAID = board ? ['answers', 'pins'] : []
 
 await part('A Keeper who has never drawn here', async () => {
   await call('how-to-draw', HARU, 'design_read', {})
@@ -207,8 +210,7 @@ await part('Everything that can be read', async () => {
   await whole('read-parts', HARU, { of, what: 'parts' })
   outline = await whole('read-outline', HARU, { of, what: 'outline' })
   check('a brief reads as it was sent', await whole('read-brief', HARU, { of: ISLAND, what: 'brief' }) === BRIEF)
-  await call('read-answers-of-nobody', HARU, 'design_read', { of: ISLAND, what: 'answers' })
-  await call('read-pins-of-nobody', HARU, 'design_read', { of: ISLAND, what: 'pins' })
+  for (const what of SAID) await call(`read-${what}-of-nobody`, HARU, 'design_read', { of: ISLAND, what })
   await call('read-element', HARU, 'design_read', { of: `${of}#e4` })
   await call('read-element-that-is-a-part', HARU, 'design_read', { of: `${of}#e8` })
   await call('read-element-in-a-part', HARU, 'design_read', { of: `${of}#e8/e1` })
@@ -267,7 +269,7 @@ async function onlyAsked(name: string): Promise<Request> {
   return asked[0]!
 }
 
-await part('A person is asked', async () => {
+if (asks) await part('A person is asked', async () => {
   const ask = { design: ISLAND, drafts: [right, night, 6], question: '배를 기다리는 사람에게 어느 쪽이 먼저 읽히나요?' }
   await stays('show', HARU, 'design_show', ask)
   const one = await onlyAsked('asked')
@@ -317,7 +319,8 @@ await part('Another Keeper', async () => {
   await refused('outside-edit', MINARI, 'design_edit', edit)
   await refused('outside-draw', MINARI, 'design_draw', { design: ISLAND, brief: '섬 우체국', page: '<h1>섬 우체국</h1>' })
   await refused('outside-foundation', MINARI, 'design_draw', { design: 'island-shop', brief: '섬 가게', page: '<h1>섬 가게</h1>', foundation: at(right) })
-  await refused('outside-show', MINARI, 'design_show', ask)
+  if (asks) await refused('outside-show', MINARI, 'design_show', ask)
+  if (board) {
   const door = (enabled: boolean) => operate({ kind: 'reader', design: ISLAND, keeper: MINARI, enabled })
   note('let-in', 'lane_operator', await door(true))
   await call('inside-designs', MINARI, 'design_read', {})
@@ -330,6 +333,7 @@ await part('Another Keeper', async () => {
   check('an answer is taken that picks no draft', await deliver('answered-alike', theirs, answered(theirs, { which: chose('alike') })))
   note('let-out', 'lane_operator', await door(false))
   await refused('outside-again', MINARI, 'design_read', { of: at(right) })
+  }
 
   await keeps('bakery', MINARI, 'design_draw', {
     design: 'slow-bread', brief: '나흘 쉬고 사흘 여는 동네 빵집의 첫 화면. 목요일부터 토요일까지 열고, 손님은 여는 날을 먼저 봅니다.',
@@ -339,7 +343,7 @@ await part('Another Keeper', async () => {
   await call('bakery-draft', MINARI, 'design_read', { of: 'slow-bread/1' })
 })
 
-await part('What the operator sees, and says at places of a picture', async () => {
+if (board) await part('What the operator sees, and says at places of a picture', async () => {
   note('board', 'lane_operator', await operate({ kind: 'board' }))
   const design = await designCalled(ISLAND)
   note('design', 'lane_operator', design)
@@ -466,7 +470,7 @@ const LASTING: readonly { readonly name: string; readonly tool: string; readonly
   { name: 'draft', tool: 'design_read', args: { of: at(right) } },
   { name: 'element', tool: 'design_read', args: { of: `${at(right)}#e4` } },
   ...['page', 'foundation', 'parts', 'report', 'outline'].map(what => ({ name: what, tool: 'design_read', args: { of: at(right), what } })),
-  ...['brief', 'answers', 'pins'].map(what => ({ name: what, tool: 'design_read', args: { of: ISLAND, what } })),
+  ...['brief', ...SAID].map(what => ({ name: what, tool: 'design_read', args: { of: ISLAND, what } })),
 ]
 async function lasting(when: string): Promise<Map<string, Told>> {
   const all = new Map<string, Told>()
@@ -509,8 +513,8 @@ await part('No browser is here', async () => {
   await call('no-browser-look', HARU, 'design_look', { of: [at(1)] })
   await keeps('no-browser-edit', HARU, 'design_edit', { draft: at(1), page: [{ old: '한 시간 쉽니다', new: '한 시간 쉬어요' }] }, ISLAND)
   await call('no-browser-draft', HARU, 'design_read', { of: at(1) })
-  await refused('no-browser-show', HARU, 'design_show', { design: ISLAND, drafts: [1], question: '이대로 붙여도 될까요?' })
-  note('no-browser-design', 'lane_operator', await designCalled(ISLAND))
+  if (asks) await refused('no-browser-show', HARU, 'design_show', { design: ISLAND, drafts: [1], question: '이대로 붙여도 될까요?' })
+  if (board) note('no-browser-design', 'lane_operator', await designCalled(ISLAND))
   await end()
   await begin({ state })
   check('what no browser drew is drawn when one is there', (await call('browser-came-look', HARU, 'design_look', { of: [at(1)] })).pictures.length === 1)

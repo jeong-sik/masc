@@ -85,13 +85,14 @@ let test_refusals_match_outside_eio () =
   check (list (pair string string)) "the same refusals on the host thread" outside inside
 ;;
 
-let lowered input =
-  match Typed.to_shell_ir ~sandbox:(host ()) input with
-  | Ok ir -> Format.asprintf "%a" Masc_exec.Shell_ir.pp ir
-  | Error error -> Format.asprintf "error:%a" Typed.pp_validation_error error
+let lowered (cwd, input) =
+  Format.asprintf
+    "%a"
+    Masc_exec.Shell_ir.pp
+    (Typed.to_shell_ir ~sandbox:(host ()) ~cwd input)
 ;;
 
-let findings input =
+let findings (_cwd, input) =
   Typed.hidden_script_findings ~sandbox:(host ()) input
   |> List.map (fun (shell, finding) ->
     shell ^ ":" ^ Keeper_tooling.Shell_costume.finding_tag finding)
@@ -99,11 +100,11 @@ let findings input =
 
 let inputs () =
   List.map
-    (fun json -> Typed.of_json json |> Result.get_ok)
-    [ `Assoc [ "command", `String "echo hi > out.txt"; "cwd", `String "/tmp" ]
-    ; `Assoc [ "argv", `List [ `String "bash"; `String "-c"; `String "cat < in.txt" ]
-             ; "cwd", `String "/masc_46410_absent/dir" ]
-    ; `Assoc [ "argv", `List [ `String "ls"; `String "-la" ] ]
+    (fun (cwd, json) -> cwd, Typed.of_json json |> Result.get_ok)
+    [ "/tmp", `Assoc [ "command", `String "echo hi > out.txt" ]
+    ; ( "/masc_46410_absent/dir"
+      , `Assoc [ "argv", `List [ `String "bash"; `String "-c"; `String "cat < in.txt" ] ] )
+    ; "/tmp", `Assoc [ "argv", `List [ `String "ls"; `String "-la" ] ]
     ]
 ;;
 

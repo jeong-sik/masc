@@ -63,14 +63,9 @@ type read = private {
 }
 
 type t = private {
-  base_url : string;
-      (** An [https://] address with a host, written with letters, digits and
-          [- _ . / :] only. It carries no user info, query or fragment. The
-          HTTP client connects to the host the text names. [https://1.2.3.4.5/x]
-          is refused, since the client would read the host as [1.2.3.4] and
-          send the key there. A written port is one to five digits from 1 to
-          65535; the client reads any other as no port or as part of the
-          path. *)
+  base_url : Https_address.t;
+      (** Written with letters, digits and [- _ . / :] only, so it carries no
+          query or fragment. *)
   token_env : string;
       (** The name of an entry of the Keeper's secrets: an ASCII letter or [_],
           then ASCII letters, digits and [_]. The secret store writes an entry

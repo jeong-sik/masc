@@ -109,6 +109,7 @@ val prune_config_snapshots : snaps_dir:string -> keep:int -> int
 
 val config_patch_json :
   ?now:float ->
+  ?on_created:(name:string -> sha256:string -> unit) ->
   config:Workspace.config ->
   actor:string ->
   caller:Server_auth_context.caller_context option ->
@@ -121,7 +122,11 @@ val config_patch_json :
     [keeper_create] that passes every check registers the name as an operator
     Keeper with [caller] as its author
     ({!Server_operator_keeper_owner.ensure_registered}) before it writes the
-    definition, and writes nothing when that is refused. *)
+    definition, and writes nothing when that is refused. [on_created] runs
+    only after a successful create, outside the worker and manifest locks. *)
 
-val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
+val add_routes :
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Http_server_eio.Router.t -> Http_server_eio.Router.t
 (** Register [/api/v1/config/schema] and [/api/v1/config/patch]. *)

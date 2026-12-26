@@ -406,8 +406,7 @@ let make_tool_bundle_for_capability_surface
   (* A post ends the turn because it is the turn's answer. A conversation that
      takes no posts, such as a Slack guest's, is not answered that way: a post
      from there goes somewhere else, and the turn goes on after it to the final
-     text the guest gets (RFC connector-requests-and-human-approval
-     §3.5). *)
+     text the guest gets. *)
   let a_post_ends_the_turn =
     Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name:meta.name continuation_channel)
   in
@@ -647,15 +646,12 @@ let make_tool_bundle_for_capability_surface
              in
              let ordinary = bridge (make_h ()) in
              let agent_core_descriptor =
-               let scoped_file_kind =
-                 if descriptor.runtime_handler = Keeper_tool_descriptor.Tool_edit_file
-                 then Some `Edit
-                 else if descriptor.runtime_handler = Keeper_tool_descriptor.Tool_write_file
-                 then Some `Write
-                 else None
+               let changes_a_file =
+                 descriptor.runtime_handler = Keeper_tool_descriptor.Tool_edit_file
+                 || descriptor.runtime_handler = Keeper_tool_descriptor.Tool_write_file
                in
-               match scoped_file_kind with
-               | Some file_kind ->
+               if not changes_a_file then agent_core_descriptor
+               else
                  let prepare ~sw input =
                    let original_source = source_context () in
                    let source_matches = match original_source with
@@ -671,28 +667,11 @@ let make_tool_bundle_for_capability_surface
                          ~tool_name:model_name descriptor ~input with
                      | Error _ -> Ok None
                      | Ok args ->
-                       let prepared_with_scopes =
-                         match file_kind with
-                         | `Edit ->
-                           (match Keeper_tool_filesystem_runtime.prepare_edit ~sw ~config ~meta ~args with
-                            | Error _ | Ok None -> None
-                            | Ok (Some edit) ->
-                              Some
-                                ( Keeper_tools_agent_core_handler.Prepared_edit edit
-                                , Keeper_tool_filesystem_runtime.prepared_edit_scopes edit ))
-                         | `Write ->
-                           (match Keeper_tool_filesystem_runtime.prepare_write ~sw ~config ~meta ~args with
-                            | Error _ | Ok None -> None
-                            | Ok (Some write) ->
-                              Some
-                                ( Keeper_tools_agent_core_handler.Prepared_write write
-                                , Keeper_tool_filesystem_runtime.prepared_write_scopes write ))
-                       in
                        (* The ordinary Serial path retains real validation/path
                           failure telemetry and load receipt consumption. *)
-                       (match prepared_with_scopes with
-                        | None -> Ok None
-                        | Some (prepared_file, scopes) ->
+                       (match Keeper_tool_filesystem_runtime.prepare_file ~sw ~config ~meta ~args with
+                        | Error _ | Ok None -> Ok None
+                        | Ok (Some prepared_file) ->
                           let handler execution input =
                             let causal = Option.map Keeper_gate_causal_context.fork gate_context in
                             let call_gate_context = Option.map
@@ -706,14 +685,13 @@ let make_tool_bundle_for_capability_surface
                             let adapted = bridge h in
                             adapted.Agent_core.Tool.handler execution input
                           in
-                          match scopes with
+                          match Keeper_tool_filesystem_runtime.prepared_file_scopes prepared_file with
                           | scope :: additional_scopes ->
                             Ok (Some (Agent_core.Tool.scoped_call ~scope ~additional_scopes handler))
                           | [] -> invalid_arg "prepared file producer returned no file footprint")
                  in
                  Some (Agent_core.Tool.ordinary_descriptor_scoped
                    ~call_effect:(Agent_core.Tool.effect_contract ordinary) ~prepare)
-               | None -> agent_core_descriptor
              in
              ( Agent_core.Tool.of_schema ?descriptor:agent_core_descriptor
                  ordinary.schema ordinary.handler

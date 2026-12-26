@@ -427,11 +427,28 @@ activation_mode = "on_demand"
   Fun.protect
     ~finally:(fun () -> Masc.Keeper_keepalive.stop_keepalive keeper_name)
     (fun () ->
-       let result =
-         Turn_up.handle_keeper_up ctx (`Assoc [ "name", `String keeper_name ])
+       (* Both starts parsed the declaration and saw no metadata. Delay the
+          second Create until the first one has published its session. *)
+       let args = `Assoc [ "name", `String keeper_name ] in
+       let pending =
+         match Masc.Keeper_turn_up_args.parse ctx args with
+         | Ok parsed -> parsed
+         | Error result -> fail (Profile.tool_result_body result)
        in
+       let expected_config_revision =
+         match Masc.Keeper_turn_up_config_persistence.current_config_revision ~config ~keeper_name with
+         | Ok revision -> revision
+         | Error detail -> fail detail
+       in
+       let result = Turn_up.handle_keeper_up ctx args in
        check bool "config-only Keeper materializes" true
          (Profile.tool_result_success result);
+       let sessions = Masc.Keeper_fs.session_base_dir config in
+       let first = sorted_dir_entries sessions in
+       let late = Masc.Keeper_turn_up_create.create_keeper ~expected_config_revision ctx pending in
+       check bool "an already admitted create cannot replace a running Keeper"
+         false (Profile.tool_result_success late);
+       check (list string) "the losing start left no orphan session" first (sorted_dir_entries sessions);
        check string "materialization preserves exact declarative bytes"
          declarative_bytes
          (read_file toml_path);

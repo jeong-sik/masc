@@ -6,7 +6,8 @@
     - GET  /api/v1/ide/events
     - GET  /api/v1/ide/presence
 
-    [events] uses the canonical codebase scope. [file-activity] is not the
+    [events] uses the canonical codebase scope and holds only the tool calls
+    of Keepers the caller may read privately. [file-activity] is not the
     removed region observation store: it resolves a supplied registered
     repository id, or an exact project-base checkout match, then filters the
     durable Keeper tool-call log by that repository address. *)

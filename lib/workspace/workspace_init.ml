@@ -209,9 +209,7 @@ let seed_state_if_missing config =
              with Sys_error detail -> Error detail)
           with
           | Error detail -> raise (Initialization_failed (State_seed_failed detail))
-          | Ok { mirror_error } ->
-            note_workspace_state_written ();
-            `Seeded mirror_error)
+          | Ok { mirror_error } -> `Seeded mirror_error)
     with
     | Ok outcome -> outcome
     | Error refusal ->

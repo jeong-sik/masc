@@ -14,7 +14,7 @@
       sub-boards and the schedules via {!Patchbay_offered_jacks.load}, which
       names the jacks outside a patch. The person's MCP tool
       [masc_my_patch_jacks] offers the same out jacks and refused group and
-      add-on files for the same access and reader; an Admin's browser reads
+      add-on files for the same reader; an Admin's browser reads
       as the operator, a PAT never does.
 
     Patch authority answers [editable] and [deletable] independently with the
@@ -30,15 +30,12 @@
 val make_fields :
   authorize_read:
     ('ctx ->
-    ( Workspace_utils.config
-      * Lane_addon_sources.access
-      * Keeper_access.caller
-      * string list,
+    ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
       Gql_field_error.t )
     result) ->
   authorize_patch_write:
     ('ctx ->
-    ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
+    ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_visibility.reader,
       Gql_field_error.t )
     result) ->
   authorize_patch_delete:
@@ -54,19 +51,18 @@ val make_fields :
     ('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_dock:
     ('ctx ->
-    ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller
-      * Keeper_access.caller,
+    ( Workspace_utils.config * Lane_addon_visibility.reader * Patchbay_toml.caller,
       Gql_field_error.t )
     result) ->
   authorize_dock_targets:
     ('ctx ->
-    ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+    ( Workspace_utils.config * Lane_addon_visibility.reader * Patchbay_toml.caller,
       Gql_field_error.t )
     result) ->
   authorize_draft:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
+    ('ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result) ->
   authorize_reseat:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
+    ('ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result) ->
   authorize_cable_passages:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list

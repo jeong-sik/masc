@@ -5449,7 +5449,7 @@ async function run() {
   assert.strictEqual(firstDetails.className, "is-current");
   assert.strictEqual(firstDetails.open, true);
   const sumChildren = firstDetails.children[0].children;
-  assert.strictEqual(sumChildren[0].textContent, "NOW");
+  assert.strictEqual(sumChildren[2].children[0].textContent, "NOW");
   assert.ok(sumChildren[1].textContent.includes("Panel: Panel Charlie, Panel Delta"), "schedule must render panelist_credits");
 
   // Keep playback from the delayed snapshot but prefer newer pushed counters.

@@ -29,20 +29,11 @@ let with_admitted_caller reqd f =
 ;;
 
 let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
-       let path = Http.Request.path req in
-       let keeper =
-         match
-           execute_output_keeper
-             ~prefix:"/api/dashboard/execute-output/"
-             path
-         with
-         | Some value -> Some value
-         | None ->
-           execute_output_keeper
-             ~prefix:"/api/v1/dashboard/execute-output/"
-             path
-       in
-       match keeper with
+       match
+         execute_output_keeper
+           ~prefix:"/api/v1/dashboard/execute-output/"
+           (Http.Request.path req)
+       with
        | None ->
          Keeper_api_types.respond_error
            ~status:`Bad_request
@@ -121,9 +112,6 @@ let add_routes ~sw ~clock router =
          )
        )
   |> Server_route.prefix_get Server_route.Read_auth
-       "/api/dashboard/execute-output/"
-       (handle_execute_output_stream ~sw ~clock)
-  |> Server_route.prefix_get Server_route.Read_auth
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
   |> Server_routes_http_routes_setup.add_routes
@@ -145,11 +133,16 @@ let add_routes ~sw ~clock router =
            Http.Response.json_value ~compress:true ~request:req
              ~extra_headers:[ Sse_wire.instance_header, instance_id ]
              (Server_runtime_alerts.to_json ~instance_id alerts) reqd
-         | Ok ((_ : string), Error Server_runtime_alerts.Authorization_unreadable) ->
+         | Ok ((_ : string), Error unread) ->
+           let reason =
+             match unread with
+             | Server_runtime_alerts.Authorization_unreadable ->
+               "the authorization zone cannot say which Keepers are the operator's"
+             | Server_runtime_alerts.Lane_registry_being_replaced ->
+               "the model settings are being saved; read the list again"
+           in
            Http.Response.json_value ~status:`Service_unavailable ~request:req
-             (`Assoc
-                [ "error", `String "the authorization zone cannot say which Keepers are the operator's" ])
-             reqd
+             (`Assoc [ "error", `String reason ]) reqd
          | Error error ->
            let status, code =
              match error with
@@ -298,7 +291,11 @@ let add_routes ~sw ~clock router =
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             match operator_action_http_json ~state ~sw ~clock ~caller ~args with
+             match
+               Result.bind
+                 (Tool_input_validation.check_registered ~name:"masc_operator_action" args)
+                 (fun args -> operator_action_http_json ~state ~sw ~clock ~caller ~args)
+             with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error message ->
@@ -312,7 +309,13 @@ let add_routes ~sw ~clock router =
          Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             match operator_confirm_http_json ~state ~sw ~clock ~caller ~args with
+             (* No [decision] confirms, so a misspelled one must not read as none. *)
+             match
+               Result.bind
+                 (Tool_input_validation.check_registered ~name:"masc_operator_confirm" args
+                  |> Result.map_error (fun refusal -> Operator_control.Request_rejected refusal))
+                 (fun args -> operator_confirm_http_json ~state ~sw ~clock ~caller ~args)
+             with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error (Operator_control.Policy_rejected message) ->
@@ -391,9 +394,11 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Ready_read_signed_in
        "/api/v1/dashboard/scheduled-automation/failures" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
+         (* Asked here, because the pool job runs off the request's fiber. *)
+         let caller = Server_auth_context.keeper_caller () in
          let json =
            Domain_pool_ref.submit_io_or_inline ~name:"dashboard_schedule_failures" (fun () ->
-             Server_dashboard_schedule_failures.to_json config)
+             Server_dashboard_schedule_failures.to_json ~caller config)
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )

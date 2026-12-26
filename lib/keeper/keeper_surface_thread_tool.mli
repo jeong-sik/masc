@@ -1,5 +1,13 @@
 open Keeper_meta_contract
 
+val discord_thread_start_channel :
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  string option ->
+  (string, Keeper_surface_channel.channel_selection_error) result
+(** The channel that a thread starts in: the one asked for, else the channel of
+    the conversation in hand, else the only bound one. A thread is refused. *)
+
 val handle_surface_start_thread_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta

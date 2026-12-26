@@ -126,7 +126,7 @@ export const SETTINGS_PAGES = [
     id: 'access',
     group: 'keepers',
     title: { ko: '승인 · 시크릿 · 공개 범위', en: 'Approvals, secrets & who sees what' },
-    about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, Keeper 기록을 읽는 사람, 접근 변경을 몇 개까지 보일지 정합니다.', en: 'Set how approvals wait, where secrets are read from, who reads Keeper records, and how many access changes are shown.' },
+    about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, 서비스 로그인을 기다리는 시간, Keeper 기록을 읽는 사람, 접근 변경을 몇 개까지 보일지 정합니다.', en: 'Set how approvals wait, where secrets are read from, how long a sign-in to a service waits, who reads Keeper records, and how many access changes are shown.' },
     sections: [
       { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, note: {
         ko: '사람이 승인할지 모델이 판단할지는 [승인 · 질문](#/work/inbox)의 「승인 방식」에서 고릅니다.',
@@ -135,6 +135,10 @@ export const SETTINGS_PAGES = [
       { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
       { id: 'hidden', title: { ko: '채팅과 도구 결과에서 가리는 것', en: 'What chat and tool results hide' }, holds: ['turn.redact_account_names'] },
       { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'] },
+      { id: 'service-login', title: { ko: 'Keeper가 쓸 서비스에 로그인', en: 'Signing in to services a Keeper uses' }, note: {
+        ko: '로그인은 각 Keeper 설정의 「이 Keeper가 쓰는 서비스」에서 합니다.',
+        en: 'Sign in under the services listed in the settings of each Keeper.',
+      }, holds: ['keeper_oauth.login_window_sec', 'keeper_oauth.request_timeout_sec'], closed: true },
       { id: 'changes', title: { ko: '접근 권한이 바뀐 기록', en: 'Changes to who may do what' }, holds: ['dashboard.access_change_ring_entries'], closed: true },
     ],
   },
@@ -192,7 +196,10 @@ export const SETTINGS_PAGES = [
         ko: 'microVM은 Keeper마다 하나씩 띄우는 작은 가상 컴퓨터입니다. 크기는 모두 Keeper 하나의 몫입니다. microVM과 Docker 가운데 어디서 일할지는 그 Keeper의 설정에서 고릅니다.',
         en: 'A microVM is a small virtual computer, one for each Keeper, and every size here is for one Keeper. The settings of each Keeper choose between a microVM and Docker.',
       }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
-      { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
+      { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, note: {
+        ko: '크기와 한도는 모두 컨테이너 하나의 몫입니다.',
+        en: 'Every size and limit here is for one container.',
+      }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
       { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
       { id: 'ssh', title: { ko: 'SSH 서버', en: 'SSH servers' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
       { id: 'cleanup', title: { ko: 'Keeper가 남긴 폴더 정리', en: 'Cleaning up what Keepers leave' }, holds: ['workspace_cleanup'], closed: true },
@@ -271,6 +278,9 @@ export const EDITED_ON_CONNECTION_CARDS: ReadonlySet<string> = new Set([
   'imessage.enabled', 'imessage.reply_mode', 'imessage.poll_interval_sec', 'imessage.chat_db_path',
   'imessage.self_chat_guid', 'imessage.cursor_path',
 ])
+
+/** Holds one table for each Keeper with the hosts it may reach, which the settings of that Keeper edit. */
+export const KEEPER_HOSTS_TABLE = 'egress.keepers'
 
 /** The page a table goes to when no section names it, by the server's category. */
 export const PAGE_OF_SERVER_CATEGORY: Readonly<Record<string, SettingsPageId>> = {

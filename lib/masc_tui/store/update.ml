@@ -248,6 +248,7 @@ let apply_server_health ~now (m : Model.t)
           health = Some health;
           workspace;
           mismatch_state = Model.Mismatch_none;
+          start_failure = None;
         }
       in
       let freshness = { m.freshness with server_offline = false } in
@@ -619,8 +620,11 @@ let step_raw ~now (m : Model.t) = function
           ~summary:(Say.make ~ko:"로컬 서버 자동 시작 실패" ~en:"Local server start failed")
           ~detail:reason ~status:Health.Resolved m.incidents
       in
+      let server_identity =
+        { m.server_identity with start_failure = Some reason }
+      in
       let next =
-        { m with incidents }
+        { m with incidents; server_identity }
         |> Update_session.forget_local_start
         |> Model.with_toast ~now ~level:Model.Toast_error
              (Say.make ~ko:("서버 시작 실패: " ^ reason) ~en:("Server start failed: " ^ reason))
@@ -1493,6 +1497,10 @@ let step_unguarded ~now (m : Model.t) msg =
       |> reconcile_streams ~before:m ~after:next
       |> reconcile_memory_diagram ~before:m ~after:next
       |> reconcile_connector_picker ~before:m ~after:next
+  in
+  let next, raw_final_cmds =
+    if next == m && raw_final_cmds = [] then next, raw_final_cmds
+    else Addon_inspector_reads.follow ~now next raw_final_cmds
   in
   let final_cmds =
     match raw_final_cmds with

@@ -24,6 +24,7 @@ import type {
 } from '../../__generated__/PersonalKeepersWireProviderAccountsQuery.graphql'
 import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
+import type { ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { resolveCopy } from '../../lib/copy'
@@ -32,6 +33,7 @@ import { menuPath } from '../../routes/screen-name'
 import { err, ok, type Result } from '../../lib/result'
 import type { KeyState } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
+import { keeperEvent } from './keeper-observer-events'
 import {
   describeWireType,
   expectRecordElements,
@@ -74,7 +76,8 @@ const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
 /**
  * Who besides the owner reads a Personal Keeper (`Authz_keeper_event.readers`).
  * `shared_pool`: every credential that can read the workspace state reads its
- * chats, traces, tool results and memory in full while the owner is active.
+ * chats, traces, tool results, memory and the records of its own add-ons in
+ * full while the owner is active.
  */
 export type PersonalKeeperReaders = 'owner_only' | 'shared_pool'
 
@@ -229,10 +232,6 @@ export const MA_KEEPER_OBSERVER_EVENTS = [
   'person_keeper_turn_changed',
   'keeper_tool_call',
   'keeper_tool_approval_waits_changed',
-  'keeper_lifecycle',
-  'keeper_compaction',
-  'keeper_handoff',
-  'keeper_guardrail',
 ] as const
 
 export type MaKeeperObserverEventType = (typeof MA_KEEPER_OBSERVER_EVENTS)[number]
@@ -246,7 +245,6 @@ export interface PersonalKeeperObserverSignal {
   readonly summary: string
   readonly textTail: string | null
   readonly activity: string | null
-  readonly refreshKeepers: boolean
   readonly refreshConversation: boolean
   readonly receivedAtMs: number
 }
@@ -421,22 +419,12 @@ export function decodePersonalKeepersList(
   raw: PersonalKeepersWireListQuery$data['personalKeepers'],
 ): readonly PersonalKeeper[] {
   const ctx = 'Query.personalKeepers'
-  if (!Array.isArray(raw)) {
-    throw new Error(`${ctx}: personalKeepers 필드는 배열이어야 합니다 (${describeWireType(raw)} 수신).`)
-  }
   const seen = new Set<string>()
   const seenEngineNames = new Set<string>()
   const out: PersonalKeeper[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const row = raw[i]
-    const rowCtx = `${ctx}[${i}]`
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
-    }
-    const keeperId = expectNonEmptyStringField(row as unknown as Record<string, unknown>, 'keeperId', rowCtx)
-    const engineName = expectNonEmptyStringField(row as unknown as Record<string, unknown>, 'engineName', rowCtx)
-    const runtimeId = expectNullableNonEmptyStringField(row as unknown as Record<string, unknown>, 'runtimeId', rowCtx)
-    const readers = mapRelayPersonalKeeperReaders(row.readers, rowCtx)
+  for (const [i, row] of raw.entries()) {
+    const { keeperId, engineName, runtimeId } = row
+    const readers = mapRelayPersonalKeeperReaders(row.readers, `${ctx}[${i}]`)
     if (seen.has(keeperId)) {
       throw new Error(`${ctx}: 중복된 keeper_id "${keeperId}"가 응답에 포함되었습니다.`)
     }
@@ -446,7 +434,7 @@ export function decodePersonalKeepersList(
     }
     seen.add(keeperId)
     seenEngineNames.add(engineName)
-    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId, readers })
+    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId ?? null, readers })
   }
   return out
 }
@@ -514,27 +502,11 @@ export function decodePersonalProviderAccounts(
   raw: RelayProviderAccountsPayload,
 ): PersonalProviderAccountsData {
   const ctx = 'Query.providerAccounts'
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new Error(`${ctx}: 응답이 객체가 아닙니다 (${describeWireType(raw)} 수신).`)
-  }
-  if (!Array.isArray(raw.accounts)) {
-    throw new Error(`${ctx}: accounts 필드는 배열이어야 합니다 (${describeWireType(raw.accounts)} 수신).`)
-  }
-  if (!Array.isArray(raw.runtimes)) {
-    throw new Error(`${ctx}: runtimes 필드는 배열이어야 합니다 (${describeWireType(raw.runtimes)} 수신).`)
-  }
-
   const accountById = new Map<string, PersonalProviderAccount>()
   const providerAccounts: PersonalProviderAccount[] = []
-  for (let i = 0; i < raw.accounts.length; i += 1) {
-    const row = raw.accounts[i]
+  for (const [i, row] of raw.accounts.entries()) {
     const rowCtx = `${ctx}.accounts[${i}]`
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
-    }
-    const rec = row as unknown as Record<string, unknown>
-    const providerAccountId = expectNonEmptyStringField(rec, 'providerAccountId', rowCtx)
-    const integrationId = expectNonEmptyStringField(rec, 'integrationId', rowCtx)
+    const { providerAccountId, integrationId } = row
     const { kind, key } = mapRelayAccountKind(row.kind, rowCtx)
     const { removal, replacement } = mapRelayAccountBlocked(row.blocked, rowCtx)
     if (accountById.has(providerAccountId)) {
@@ -554,38 +526,19 @@ export function decodePersonalProviderAccounts(
 
   const seenRuntimes = new Set<string>()
   const runtimes: PersonalRuntimeOption[] = []
-  for (let i = 0; i < raw.runtimes.length; i += 1) {
-    const row = raw.runtimes[i]
-    const rowCtx = `${ctx}.runtimes[${i}]`
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
-    }
-    const rec = row as unknown as Record<string, unknown>
-    const runtimeId = expectNonEmptyStringField(rec, 'runtimeId', rowCtx)
-    const providerAccountId = expectNonEmptyStringField(rec, 'providerAccountId', rowCtx)
+  for (const { runtimeId, providerAccountId, model, effort, thinking, unread } of raw.runtimes) {
     if (seenRuntimes.has(runtimeId)) {
       throw new Error(`${ctx}: 중복된 runtime_id "${runtimeId}"가 응답에 포함되었습니다.`)
     }
     seenRuntimes.add(runtimeId)
-    const linked = accountById.get(providerAccountId)
-    const { effort, thinking, unread } = row
-    if (effort !== null && typeof effort !== 'string') {
-      throw new Error(`${rowCtx}: "effort" 필드는 문자열이거나 null이어야 합니다.`)
-    }
-    if (thinking !== null && typeof thinking !== 'boolean') {
-      throw new Error(`${rowCtx}: "thinking" 필드는 참·거짓이거나 null이어야 합니다.`)
-    }
-    if (unread === undefined) {
-      throw new Error(`${rowCtx}: "unread" 필드가 누락되었습니다.`)
-    }
     runtimes.push({
       runtime_id: runtimeId,
       provider_account_id: providerAccountId,
-      integration_id: linked?.integration_id ?? null,
-      model: expectNonEmptyStringField(rec, 'model', rowCtx),
-      effort,
-      thinking,
-      unread: unread === null ? null : mapRelayRuntimeUnread(unread),
+      integration_id: accountById.get(providerAccountId)?.integration_id ?? null,
+      model,
+      effort: effort ?? null,
+      thinking: thinking ?? null,
+      unread: unread ? mapRelayRuntimeUnread(unread) : null,
     })
   }
 
@@ -704,8 +657,8 @@ export function decodePersonalConversation(
     )
   }
 
-  const rawConversations = expectRequiredArrayField<unknown>(rec, 'conversations', ctx)
-  const convRows = expectRecordElements<Record<string, unknown>>(rawConversations, 'conversations', ctx)
+  const rawConversations = expectRequiredArrayField(rec, 'conversations', ctx)
+  const convRows = expectRecordElements(rawConversations, 'conversations', ctx)
   const seenIds = new Set<string>()
   const conversations: PersonalConversationSummary[] = []
   for (let i = 0; i < convRows.length; i += 1) {
@@ -742,8 +695,8 @@ export function decodePersonalConversation(
     throw new Error(`${ctx}: conversation_id("${shownConversationId}")가 conversations 목록에 없습니다.`)
   }
 
-  const rawTurns = expectRequiredArrayField<unknown>(rec, 'turns', ctx)
-  const turnRows = expectRecordElements<Record<string, unknown>>(rawTurns, 'turns', ctx)
+  const rawTurns = expectRequiredArrayField(rec, 'turns', ctx)
+  const turnRows = expectRecordElements(rawTurns, 'turns', ctx)
   if (shownConversationId === null && turnRows.length > 0) {
     throw new Error(`${ctx}: conversation_id가 null인데 turns가 ${turnRows.length}건 존재합니다.`)
   }
@@ -856,46 +809,26 @@ export function decodePersonalKeeperObserverFrame(
   frame: ObserverFrame,
   keeperIdOfEngine: ReadonlyMap<string, string>,
 ): PersonalKeeperObserverSignal | null {
-  if (!isRecord(frame.data)) return null
-  const data = frame.data
-  const payload = isRecord(data.payload)
-    ? data.payload
-    : isRecord(data.params)
-      ? data.params
-      : data
-
-  const rawType = asNonEmptyString(payload.type) ?? asNonEmptyString(data.type) ?? asNonEmptyString(frame.event)
-  if (!rawType || !MA_KEEPER_OBSERVER_EVENT_SET.has(rawType)) return null
-  const eventType = rawType as MaKeeperObserverEventType
-
-  const engineName =
-    asNonEmptyString(payload.name)
-    ?? asNonEmptyString(payload.keeper)
-    ?? asNonEmptyString(payload.keeper_name)
-    ?? asNonEmptyString(data.name)
-    ?? asNonEmptyString(data.keeper)
-    ?? asNonEmptyString(data.keeper_name)
-  const keeperId = engineName === null ? undefined : keeperIdOfEngine.get(engineName)
+  const event = keeperEvent(frame.data)
+  if (!event || !MA_KEEPER_OBSERVER_EVENT_SET.has(event.type)) return null
+  const eventType = event.type as MaKeeperObserverEventType
+  const keeperId = keeperIdOfEngine.get(event.keeper)
   if (keeperId === undefined) return null
 
-  const observation = isRecord(payload.observation) ? payload.observation : null
-  const preview = observation && isRecord(observation.preview)
-    ? observation.preview
-    : isRecord(payload.preview)
-      ? payload.preview
-      : null
-
-  const statusText = (preview && asNonEmptyString(preview.status_text)) ?? asNonEmptyString(payload.status_text)
-  const activity = (preview && asNonEmptyString(preview.activity)) ?? asNonEmptyString(payload.activity)
-  const textTail = (preview && asNonEmptyString(preview.text_tail)) ?? asNonEmptyString(payload.text_tail)
-  const toolName = asNonEmptyString(payload.tool) ?? asNonEmptyString(payload.tool_name)
-  const stateLabel = asNonEmptyString(payload.state) ?? asNonEmptyString(payload.phase)
+  const { payload } = event
+  // A turn preview comes inside its observation, the progress of a personal turn flat.
+  const shown = isRecord(payload.observation) && isRecord(payload.observation.preview)
+    ? payload.observation.preview
+    : payload
+  const statusText = asNonEmptyString(shown.status_text)
+  const activity = asNonEmptyString(shown.activity)
+  const textTail = asNonEmptyString(shown.text_tail)
+  const toolName = asNonEmptyString(payload.tool_name)
 
   const summaryParts = [
     statusText,
     activity && statusText !== activity ? activity : null,
     toolName ? `tool:${toolName}` : null,
-    stateLabel,
   ].filter((part): part is string => part !== null)
 
   const summary = summaryParts.length > 0 ? summaryParts.join(' · ') : eventType
@@ -906,10 +839,6 @@ export function decodePersonalKeeperObserverFrame(
     summary,
     textTail,
     activity,
-    refreshKeepers:
-      eventType === 'keeper_lifecycle'
-      || eventType === 'keeper_handoff'
-      || eventType === 'keeper_compaction',
     refreshConversation:
       eventType === 'keeper_chat_appended'
       || eventType === 'keeper_chat_operation_event',
@@ -931,6 +860,9 @@ function requireSignedInMemberSession(): Result<true, ApiError> {
   }
   return { ok: true, value: true }
 }
+
+/** What a screen that shows the person's Keepers follows to read them again. */
+export const PERSONAL_KEEPERS_READS: readonly ServerRead[] = ['personal_keepers']
 
 export async function fetchPersonalKeepersApi(
   signal?: AbortSignal,

@@ -16,12 +16,16 @@ let is_token text = match String.split_on_char '.' text with
     List.for_all (fun part -> String.length part >= shortest_part && String.for_all Text.key_character part) parts
   | _ -> false
 
-let apple ~file ~origin =
+let apple_token ~file =
   let* text = File.secret file ~most:most_bytes in
   match Option.map Json.stripped text with
   | None -> Ok None
-  | Some token when is_token token -> Ok (Some { token; origin })
+  | Some token when is_token token -> Ok (Some token)
   | Some _ -> Error (file ^ " has no Apple Music token")
+
+let apple ~file ~origin =
+  let+ found = apple_token ~file in
+  Option.map (fun token -> { token; origin }) found
 
 type spotify = { client : string; secret : string }
 

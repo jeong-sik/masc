@@ -1,8 +1,6 @@
 open Alcotest
 open Test_keeper_chat_slack_fixture
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 let test_adapter_terminal_success_once () =
   let sends = ref [] in
   let visible = ref [] in
@@ -189,7 +187,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     publisher_finished := true;
     `Stop_daemon);
   let outcomes = ref [] in
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+  run_turn ~keeper_name:feedback_keeper ~events:stream
     ~send_plain:(fun ~content:_ -> Ok ())
     ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
@@ -382,7 +380,7 @@ let test_an_interrupted_turn_leaves_the_session_active () =
   (match
      Eio.Switch.run @@ fun turn_sw ->
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+       run_turn ~keeper_name:feedback_keeper ~events:stream
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~set_activity_status:(fun ~status ->
@@ -402,14 +400,13 @@ let test_an_interrupted_turn_leaves_the_session_active () =
     [ "processing"; "active" ]
     (List.rev_map session_status_name !statuses)
 
-(* ---- a reply that has to be released (RFC
-   connector-requests-and-human-approval §3.5) ---- *)
+(* A reply waiting for its answer cable to release it. *)
 
 (* Exercise the same release and paging path that handles live guest
    turns. No draft or fallback can start a write before it passes. *)
 let run_guest_text ?(before = []) ~review ~send_plain ~send_blocks text =
   let released = ref false in
-  let release_reply (draft : Masc.Keeper_chat_slack.outgoing_reply) =
+  let release_reply (draft : Masc.Keeper_chat_slack_release.reply) =
     check bool "a single review for all pages" false !released;
     let result = review draft in
     released := Result.is_ok result;
@@ -434,7 +431,7 @@ let guest_document text =
         Ok ())
       ~send_plain:(fun ~content:_ -> fail "rich document used a fallback")
       ~send_blocks:(fun ~content ~blocks ->
-        let body = S.build_message_body ~channel:"C1" ~thread_ts:"11.22" ~content ~blocks () in
+        let body = Masc.Keeper_chat_slack_post.build_message_body ~channel:"C1" ~thread_ts:"11.22" ~content ~blocks () in
         documents := Yojson.Safe.from_string body :: !documents;
         Ok ())
   in
@@ -559,11 +556,11 @@ let run_to_release ?upload_failure ?(review = ignore) ~base_path ~release events
        { run_id = "run-answer"; thread_id = "thread-answer" }
      :: events);
   Masc.Keeper_chat_events.close bus;
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path
+  run_turn ~keeper_name:feedback_keeper ~events:bus ~base_path
     ~mentionable:[ "U060QL6SV1V" ]
     ~extra_mentionable:(fun () -> fail "guest reads no owner mention roster")
     ~stream_transport:
-      { S.start_stream =
+      { Masc.Keeper_chat_slack_stream.start_stream =
           (fun ~chunks ->
             note ("start: " ^ chunks_line chunks);
             Ok "s1")
@@ -586,13 +583,13 @@ let run_to_release ?upload_failure ?(review = ignore) ~base_path ~release events
     ~send_blocks:(fun ~content ~blocks ->
       sent := blocks @ !sent;
       noted ("sent: " ^ content))
-    ~release_reply:(fun ({ text; blocks; files; _ } as reply : Masc.Keeper_chat_slack.outgoing_reply) ->
+    ~release_reply:(fun ({ text; blocks; files; _ } as reply : Masc.Keeper_chat_slack_release.reply) ->
       review reply;
       note
         (Printf.sprintf "asked: %s + %d blocks + files [%s]" text (List.length blocks)
            (String.concat "; "
               (List.map
-                 (fun (file : Masc.Keeper_chat_slack.outgoing_file) -> file.filename)
+                 (fun (file : Masc.Keeper_chat_slack_release.file) -> file.filename)
                  files)));
       release)
     ~on_visible_reply:(fun ~answer:_ _ -> note "seen")
@@ -652,7 +649,7 @@ let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
   let link = "https://example.org/hidden?sig=private-link" in
   let image = "https://example.org/private-image" in
   let reviewed = ref false in
-  let review (reply : Masc.Keeper_chat_slack.outgoing_reply) =
+  let review (reply : Masc.Keeper_chat_slack_release.reply) =
     check bool "one review" false !reviewed;
     reviewed := true;
     check bool "no playback token in text" false (contains reply.text token);
@@ -716,8 +713,8 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
     | None -> fail "write before review"
     | Some snapshot -> snapshot
   in
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path
-    ~release_reply:(fun (draft : Masc.Keeper_chat_slack.outgoing_reply) ->
+  run_turn ~keeper_name:feedback_keeper ~events:bus ~base_path
+    ~release_reply:(fun (draft : Masc.Keeper_chat_slack_release.reply) ->
       check bool "only one review" true (Option.is_none !reviewed);
       check bool "the public text has already been masked" false
         (contains draft.text "xoxb-fake-guest-token");
@@ -745,13 +742,13 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
           check string "reviewed destination" "https://example.com" url;
           check string "reviewed title" "example" title;
           check (option string) "reviewed description" None description;
-          S.link_block_json ~url ~title ~description
+          Masc.Keeper_chat_slack_blocks.link_block_json ~url ~title ~description
         | _ -> fail "expected one described link"
       in
       reviewed := Some (draft.text, link, file);
       Ok ())
     ~upload_files:(accept_files (fun file ->
-      let _, _, (metadata : Masc.Keeper_chat_slack.outgoing_file) = review () in
+      let _, _, (metadata : Masc.Keeper_chat_slack_release.file) = review () in
       incr uploads;
       check string "approved upload name" metadata.filename file.filename;
       check (option string) "approved upload caption" metadata.title file.title;
@@ -777,7 +774,7 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
 let test_a_waiting_turn_shows_no_status_before_release () =
   with_made_picture @@ fun ~base_path picture ->
   let stages = ref [] in
-  let review (draft : Masc.Keeper_chat_slack.outgoing_reply) =
+  let review (draft : Masc.Keeper_chat_slack_release.reply) =
     stages := draft.stage :: !stages
   in
   let waits =
@@ -840,10 +837,10 @@ let test_file_masking_failure_never_uploads () =
     List.iter (E.publish events) [ picture; picture; answer; run_finished ];
     E.close events;
     let post ~content = posts := content :: !posts; Ok () in
-    S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+    run_turn ~keeper_name:feedback_keeper ~events ~base_path
       ~file_snapshot:(fun () -> incr snapshots; failwith "private label")
       ~upload_files:(fun ~on_sharing:_ _ -> incr uploads; fail "unexpected upload")
-      ~release_reply:(fun (draft : Masc.Keeper_chat_slack.outgoing_reply) ->
+      ~release_reply:(fun (draft : Masc.Keeper_chat_slack_release.reply) ->
         reviews := (draft.text, draft.files = [], draft.unavailable_files) :: !reviews;
         Ok ())
       ~send_plain:post ~send_blocks:(fun ~content ~blocks:_ -> post ~content)
@@ -929,10 +926,10 @@ let test_a_stopped_turn_ends_the_wait_for_release () =
   (match
      Eio.Switch.run @@ fun turn_sw ->
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:bus
+       run_turn ~keeper_name:feedback_keeper ~events:bus
          ~send_plain:(fun ~content:_ -> fail "a stopped turn sends nothing")
          ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "a stopped turn sends nothing")
-         ~release_reply:(fun (_ : Masc.Keeper_chat_slack.outgoing_reply) ->
+         ~release_reply:(fun (_ : Masc.Keeper_chat_slack_release.reply) ->
            Eio.Promise.resolve ask ();
            Fun.protect
              ~finally:(fun () -> asked_was_stopped := true)

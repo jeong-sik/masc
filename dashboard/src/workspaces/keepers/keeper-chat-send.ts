@@ -23,7 +23,7 @@ import { acceptedReplyState } from './chat-stream-notices'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import { parseApprovalCommand, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
 import type { BtwQuery } from './keeper-chat-btw'
-import { keeperChatDraftScope, type KeeperChatDraft } from './keeper-chat-draft'
+import { keeperChatDraftScope, returnedOperationId, returnMessage, type KeeperChatDraft } from './keeper-chat-draft'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
 import { recoverCutReplyFromJournal } from './chat-reply-journal'
@@ -33,6 +33,9 @@ import { fetchKeeperChatControl } from './keeper-roster-read'
 import type { ChatDeliveryState, ChatTranscriptEntry, KeeperRosterItem } from './types'
 
 const STEERED_STREAM = Symbol('steered chat stream')
+
+/** A hidden tab opens no stream, so a message that waits for the control read to end cannot go out. */
+const HIDDEN_BEFORE_SENT = '보내기 전에 채팅 화면이 비활성화되었습니다.'
 
 /** `queue` waits for the running turn to end. `steer` interrupts it. */
 export type SendIntent = 'queue' | 'steer'
@@ -45,6 +48,8 @@ interface OutgoingMessage {
   readonly attachments: readonly AttachmentRef[]
   readonly user: ChatTranscriptEntry
   readonly assistant: ChatTranscriptEntry
+  /** Takes the message back to where it was written. */
+  readonly giveBack: (reason: string) => void
 }
 
 /** What a steer may interrupt. Without a token it goes out as an ordinary message. */
@@ -66,15 +71,20 @@ export interface ChatSend {
   readonly abandon: () => void
 }
 
-function outgoingMessage(text: string, attachments: readonly AttachmentRef[]): OutgoingMessage {
+function outgoingMessage(
+  operationId: string,
+  text: string,
+  attachments: readonly AttachmentRef[],
+  giveBack: OutgoingMessage['giveBack'],
+): OutgoingMessage {
   const epoch = currentSessionEpoch()
-  const operationId = `op-${randomUuid()}`
   const ts = Date.now() / 1000
   return {
     operationId,
     epoch,
     text,
     attachments,
+    giveBack,
     user: {
       id: `user-${operationId}`,
       role: 'user',
@@ -109,11 +119,10 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
   readonly approvalsRef: RefObject<KeeperChatApprovalsHandle | null>
   readonly composerRef: RefObject<HTMLTextAreaElement | null>
   readonly forceBottom: () => void
-  readonly report: (problem: string | null) => void
   readonly refresh: (...reads: ChatRead[]) => void
   readonly onMutated: () => void
 }): ChatSend {
-  const { scope, messages, operations, streamHost, draft, draftScope, report, refresh } = chat
+  const { scope, messages, operations, streamHost, draft, draftScope, refresh } = chat
   const { updateEntry } = messages
   const { setControlToken } = streamHost
   const [isStreaming, setIsStreaming] = useState(false)
@@ -131,13 +140,21 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
   const isDraftOwned = () => draftScope !== null
     && draftScope === keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())
 
-  const track = ({ operationId, user, assistant }: OutgoingMessage) => {
+  const track = ({ operationId, user, assistant, giveBack }: OutgoingMessage) => {
     trackSubmission(operationId, {
       keeperName: keeper.name,
       user: { ...user, deliveryState: 'Confirming_delivery' },
       assistant: { ...assistant, deliveryState: 'Confirming_delivery', cutStream: true },
       inFlight: true,
+      giveBack,
     })
+  }
+
+  /** The message is not on the server: its rows leave the conversation, and it goes back to where it was written. */
+  const takeBack = ({ operationId, giveBack }: OutgoingMessage, reason: string) => {
+    dropSubmission(operationId)
+    messages.edit(keeper.name, (entries) => entries.filter((entry) => entry.operationId !== operationId))
+    giveBack(reason)
   }
 
   const focusComposer = () => queueMicrotask(() => chat.composerRef.current?.focus())
@@ -220,7 +237,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     })
     if (!stillShown() || !isDraftOwned()) return null
     if (!control.ok && (control.error === 'workspace_unconfirmed' || chat.controlToken === null)) {
-      report('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+      draft.problem.value = 'Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
       return null
     }
     const token = (control.ok ? control.value.controlToken : null) ?? chat.controlToken
@@ -228,7 +245,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     if (token) {
       setControlToken(token)
     } else if (operations.isStreaming() || autonomousTurn !== null) {
-      report('실행 중인 턴에 끼어들려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 보내세요.')
+      draft.problem.value = '실행 중인 턴에 끼어들려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 보내세요.'
       return null
     }
     return { token, autonomousTurn }
@@ -260,8 +277,12 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         attachments: message.attachments,
       })
       isAnswered = true
+      if (res.rejected) {
+        takeBack(message, `전송 실패: ${res.error}`)
+        return
+      }
       const gaveUp = res.error === 'session_epoch_changed' || res.error === 'aborted'
-      if (res.accepted || res.rejected || gaveUp) {
+      if (res.accepted || gaveUp) {
         dropSubmission(operationId)
         if (res.accepted && isEpochCurrent(message.epoch)) notifySubmission(keeper.name, ['queue', 'waiting'])
       } else {
@@ -270,14 +291,12 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       if (!stillShown()) return
       if (res.controlToken) setControlToken(res.controlToken)
       if (res.accepted) {
-        const accepted = acceptedReplyState(res.state ?? '')
+        const accepted = acceptedReplyState(res.state)
         settleRows(accepted.delivery, accepted.detail ?? undefined)
         refresh('queue', 'waiting')
         chat.onMutated()
       } else if (gaveUp) {
         return
-      } else if (res.rejected) {
-        settleRows('Failed', res.error ?? '대기열 등록 실패')
       } else {
         // A transport break cannot establish whether the server recorded
         // the request. Observe the same ID without interrupting the live turn.
@@ -346,6 +365,8 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         takeOverExecution(executionId)
         updateEntry(assistant.id, (entry) => ({ ...entry, replyOperationId: executionId }))
       },
+      // The history can have been read before this row knew its turn, and the row stands beside the stored one then.
+      onWaiting: () => refresh('history'),
     })
     try {
       outcome = await streamKeeperChat({
@@ -359,7 +380,10 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
           isStarted = true
           track(message)
         },
-        callbacks: reply.callbacks,
+        callbacks: {
+          ...reply.callbacks,
+          onRefused: (reason) => takeBack(message, `전송 실패: ${reason}`),
+        },
       })
     } finally {
       if (outcome.terminal) {
@@ -403,9 +427,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         updateEntry(assistant.id, (m) => ({ ...m, cutStream: true, deliveryState: 'Confirming_delivery' }))
         refresh('delivery')
       } else {
-        const errorDetail = '보내기 전에 채팅 화면이 비활성화되었습니다.'
-        updateEntry(user.id, (m) => ({ ...m, deliveryState: 'Failed', errorDetail }))
-        updateEntry(assistant.id, (m) => ({ ...m, deliveryState: 'Failed', cutStream: false, errorDetail }))
+        takeBack(message, HIDDEN_BEFORE_SENT)
       }
     }
     if (!stillShown()) return
@@ -420,7 +442,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       return async () => {
         draft.text.value = ''
         if (question) await chat.btw.ask(question)
-        else chat.btw.setOpen(true)
+        else chat.btw.open()
       }
     }
     const approval = parseApprovalCommand(text)
@@ -437,14 +459,13 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     const submittedItems = draft.attachments.peek()
     const held = steerReadDraft.current
     if (held !== null && held.text === submittedText && held.items === submittedItems) return
+    draft.problem.value = null
     if (hasUploadingAttachments(submittedItems)) {
-      report('첨부 파일 업로드가 완료된 뒤 전송하세요.')
+      draft.problem.value = '첨부 파일 업로드가 완료된 뒤 전송하세요.'
       return
     }
-    if (hasFailedAttachments(submittedItems)) {
-      report('업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 전송하세요.')
-      return
-    }
+    // The box itself says what to do with a file that failed.
+    if (hasFailedAttachments(submittedItems)) return
     const text = submittedText.trim()
     const attachments = readyAttachmentsOf(submittedItems)
     if (!text && attachments.length === 0) return
@@ -455,8 +476,11 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     }
 
     const stillShown = scope.hold(keeper.name)
-    const message = outgoingMessage(text, attachments)
+    const operationId = returnedOperationId(draft) ?? `op-${randomUuid()}`
+    const message = outgoingMessage(operationId, text, attachments, (reason) =>
+      returnMessage(draft, { operationId, text: submittedText, attachments: submittedItems, reason }))
     const clearDraft = () => {
+      draft.returned = null
       if (draft.text.peek() !== submittedText || draft.attachments.peek() !== submittedItems) return
       revokeComposerPreviews(submittedItems)
       draft.attachments.value = []
@@ -468,6 +492,11 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     if (intent === 'steer') {
       steer = await readSteerControl(submittedText, submittedItems, stillShown)
       if (steer === null || !stillShown()) return
+      if (document.hidden) {
+        // The running answer keeps its stream and goes on once the tab is shown.
+        draft.problem.value = HIDDEN_BEFORE_SENT
+        return
+      }
     }
     if (intent === 'queue' && operations.isStreaming()) {
       await queueBehindTurn(message, stillShown, clearDraft)

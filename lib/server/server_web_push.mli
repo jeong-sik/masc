@@ -12,8 +12,9 @@ type admin =
   | Admin
   | Not_admin
   | Unknown of string
-      (** The authorization zone could not be read. The subscription is kept
-          and nothing is sent to it. *)
+      (** The authorization zone could not be read, or it holds a change that
+          ends this administrator's access and has not reached the log. The
+          subscription is kept and nothing is sent to it. *)
 
 type response =
   | Status of int
@@ -70,5 +71,5 @@ val http_post : net:Eio_context.eio_net -> clock:float Eio.Time.clock_ty Eio.Res
     {!request_timeout_seconds} on [clock]. The response body is not kept. *)
 
 val zone_admin_of : string -> admin
-(** Reads the published authorization zone: [Admin] when the user holds
-    [CanAdmin] in it now. *)
+(** Reads the published authorization zone: [Admin] when the user acts as an
+    administrator in it now ({!Authz_state.acts_as_admin}). *)

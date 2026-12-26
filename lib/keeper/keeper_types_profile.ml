@@ -198,15 +198,17 @@ let keeper_declaration_of_profile ~toml_path ~file_name keeper_name defaults =
       ; profile_defaults = load_keeper_instructions ~toml_path defaults
       }
 
-let load_keeper_instructions_for_file ~toml_path ~file_name keeper_name defaults =
-  Result.bind
-    (keeper_declaration_of_profile ~toml_path ~file_name keeper_name defaults)
-    (fun declaration -> declaration.profile_defaults)
+let declared_profile_of_content ~path bytes =
+  Result.bind (inspect_keeper_toml_content ~path bytes) (fun (keeper_name, defaults) ->
+    let file_name = keeper_toml_stem path in
+    if String.equal keeper_name file_name
+    then Ok defaults
+    else name_mismatch_error ~path ~file_name ~keeper_name)
 
 let materialization_defaults_of_content ~path bytes =
-  let file_name = Filename.remove_extension (Filename.basename path) in
-  Result.bind (inspect_keeper_toml_content ~path bytes) (fun (name, defaults) ->
-    load_keeper_instructions_for_file ~toml_path:path ~file_name name defaults)
+  Result.bind
+    (declared_profile_of_content ~path bytes)
+    (load_keeper_instructions ~toml_path:path)
 
 let spelled_as_opened : bool File_version_cache.Strict.t = File_version_cache.Strict.create ()
 
@@ -247,15 +249,11 @@ let load_keeper_declaration_for_base_path
     match load_keeper_toml keeper_toml_path with
     | Error _ as error -> error
     | Ok (loaded_name, defaults) ->
-      let file_name = Filename.remove_extension (Filename.basename keeper_toml_path) in
-      if not (String.equal loaded_name file_name)
-      then name_mismatch_error ~path:keeper_toml_path ~file_name ~keeper_name:loaded_name
-      else
-        keeper_declaration_of_profile
-          ~toml_path:keeper_toml_path
-          ~file_name:name
-          loaded_name
-          defaults
+      keeper_declaration_of_profile
+        ~toml_path:keeper_toml_path
+        ~file_name:name
+        loaded_name
+        defaults
 
 let load_keeper_profile_defaults_result_for_base_path ~base_path name =
   Result.bind (load_keeper_declaration_for_base_path ~base_path name)
@@ -489,12 +487,6 @@ type keeper_config_probe_error =
   ; detail : string
   }
 
-type keeper_toml_unknown_keys = {
-  keeper_name : string;
-  path : string;
-  unknown_keys : string list;
-}
-
 let keeper_toml_config_error_to_json
     ({ keeper_name; keeper_path; failing_path; kind; detail } :
       keeper_toml_config_error)
@@ -536,41 +528,8 @@ let keeper_toml_config_error_of_load_error
   ; detail = error.detail
   }
 
-let keeper_toml_unknown_keys_to_json
-    ({ keeper_name; path; unknown_keys } : keeper_toml_unknown_keys)
-    : Yojson.Safe.t =
-  `Assoc
-    [
-      ("keeper", `String keeper_name);
-      ("path", `String path);
-      ("unknown_keys", `List (List.map (fun key -> `String key) unknown_keys));
-      ("terminal_reason", `String "config_unknown_keys");
-      ("severity", `String "error");
-      ("next_action", `String "remove_unknown_keeper_toml_keys");
-    ]
-
-let keeper_name_of_toml_path path =
-  Filename.basename path |> Filename.remove_extension
-
-let keeper_toml_unknown_keys_of_path path =
-  match Safe_ops.read_file_safe path with
-  | Error _ -> None
-  | Ok content -> (
-      match Keeper_toml_loader.parse_toml content with
-      | Error _ -> None
-      | Ok doc -> (
-          match detect_unknown_keeper_toml_keys doc with
-          | [] -> None
-          | unknown_keys ->
-              Some
-                {
-                  keeper_name = keeper_name_of_toml_path path;
-                  path;
-                  unknown_keys = List.sort_uniq String.compare unknown_keys;
-                }))
-
 let keeper_toml_config_error_of_path path =
-  let file_name = keeper_name_of_toml_path path in
+  let file_name = keeper_toml_stem path in
   match inspect_keeper_toml path with
   | Ok (loaded_name, _) when String.equal loaded_name file_name -> None
   | Ok (loaded_name, _) ->
@@ -585,64 +544,33 @@ let keeper_toml_config_error_of_path path =
          error)
 
 let keeper_toml_config_errors_in_dir_result dir =
-  try
-    if not (Fs_compat.file_exists dir)
-    then Ok []
-    else if not (Sys.is_directory dir)
-    then
-      Error
-        { directory_path = Some dir
-        ; kind = Not_a_directory
-        ; detail = "keeper config path exists but is not a directory"
-        }
-    else
-      match Safe_ops.list_dir_safe dir with
-      | Error detail ->
-        Error { directory_path = Some dir; kind = Directory_read_error; detail }
-      | Ok files ->
-        Ok
-          (files
-           |> List.filter (fun f -> Filename.check_suffix f ".toml")
-           |> List.sort String.compare
-           |> List.filter_map (fun f ->
-                keeper_toml_config_error_of_path (Filename.concat dir f)))
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
+  let unread kind error =
     Error
       { directory_path = Some dir
-      ; kind = Directory_read_error
-      ; detail = Printexc.to_string exn
+      ; kind
+      ; detail = keeper_directory_error_to_string ~dir error
       }
+  in
+  match keeper_toml_files dir with
+  | Ok paths -> Ok (List.filter_map keeper_toml_config_error_of_path paths)
+  | Error Directory_missing -> Ok []
+  | Error (Not_a_directory as error) -> unread Not_a_directory error
+  | Error (Directory_unread _ as error) -> unread Directory_read_error error
 
-let keeper_toml_unknown_keys_in_dir dir =
-  if not (Fs_compat.is_directory dir) then []
-  else
-    dir
-    |> Sys.readdir
-    |> Array.to_list
-    |> List.filter (fun f -> Filename.check_suffix f ".toml")
-    |> List.sort String.compare
-    |> List.filter_map (fun f ->
-         keeper_toml_unknown_keys_of_path (Filename.concat dir f))
-
-(* [/health?full=1] asks both questions of every Keeper file. Listing the
-   directory, which also holds the Keepers' running state, and reading and
-   parsing the files is one pool job for each. *)
+(* [/health?full=1] asks this of every Keeper file. Listing the directory,
+   which also holds the Keepers' running state, and reading and parsing the
+   files is one pool job. *)
 let keeper_toml_config_errors_result () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  try keeper_toml_config_errors_in_dir_result (Config_dir_resolver.keepers_dir ()) with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
+  match Config_dir_resolver.keepers_dir () with
+  | dir -> keeper_toml_config_errors_in_dir_result dir
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
     Error
       { directory_path = None
       ; kind = Directory_resolution_error
       ; detail = Printexc.to_string exn
       }
-
-let keeper_toml_unknown_keys () =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  keeper_toml_unknown_keys_in_dir (Config_dir_resolver.keepers_dir ())
 
 (* Read every source named as a Keeper on each capture; reuse only exact
    captured bytes, never filesystem metadata. Parsing consumes this same
@@ -731,8 +659,10 @@ let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with ~after_read
 let read_available_keeper_profile_snapshot ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  Option.map (read_profile_snapshot_from_paths ~after_read:ignore ~base_path ~keepers_dir)
-    (Keeper_types_profile_toml.keeper_toml_files keepers_dir)
+  match keeper_toml_files keepers_dir with
+  | Ok paths ->
+    Ok (read_profile_snapshot_from_paths ~after_read:ignore ~base_path ~keepers_dir paths)
+  | Error error -> Error (keeper_directory_error_to_string ~dir:keepers_dir error)
 
 module For_testing = struct
   let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with

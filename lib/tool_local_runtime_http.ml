@@ -168,14 +168,28 @@ let default_json_max_response_bytes = 16 * 1024 * 1024
 let has_control_or_space s =
   String.exists (fun ch -> let code = Char.code ch in code <= 0x20 || code = 0x7f) s
 
-let is_allowed_http_url url =
-  let trimmed = String.trim url in
-  if String.equal trimmed "" || has_control_or_space trimmed then false
-  else
-    let uri = Uri.of_string trimmed in
-    match Uri.scheme uri, Uri.host uri with
-    | Some ("http" | "https"), Some host when not (String.equal (String.trim host) "") -> true
-    | _ -> false
+(* curl reads [text] itself. It refuses a space and a control byte, where
+   [Uri] takes the space and reads a text to the end of its first line only. *)
+module Http_url = struct
+  type t =
+    { text : string
+    ; uri : Uri.t
+    ; host : string
+    }
+
+  let of_string raw =
+    let text = String.trim raw in
+    if has_control_or_space text then None
+    else
+      Option.bind (Url_text.read text) (fun uri ->
+        match Option.map String.lowercase_ascii (Uri.scheme uri), Uri.host uri with
+        | Some ("http" | "https"), Some host when not (String.equal (String.trim host) "") ->
+          Some { text; uri; host }
+        | (Some _ | None), (Some _ | None) -> None)
+end
+
+let refused_url url =
+  Printf.sprintf "unsupported URL scheme for %s: only http and https are allowed" url
 
 let curl_get_argv ?(timeout_sec = default_timeout_sec) ?(headers = [])
     ?(follow_redirects = false) ?(max_redirects = 3) ?(compressed = false)
@@ -325,13 +339,11 @@ let transport_failure_cause = function
 
 let http_get_text_response_with_headers ?(timeout_sec = default_timeout_sec)
     ?(headers = []) ?(follow_redirects = false) ?(max_redirects = 3)
-    ?(compressed = false) ?max_response_bytes ?pinned_resolution url =
-  if not (is_allowed_http_url url) then Error (Curl_exited 1)
-  else
+    ?(compressed = false) ?max_response_bytes ?pinned_resolution (url : Http_url.t) =
   let timeout_sec = max 1 timeout_sec in
   let argv =
     curl_get_argv ~timeout_sec ~headers ~follow_redirects ~max_redirects
-      ~compressed ?max_response_bytes ?pinned_resolution url
+      ~compressed ?max_response_bytes ?pinned_resolution url.text
   in
   let status, body =
     Fd_accountant.observe ~kind:Sandbox_exec (fun () ->
@@ -361,9 +373,12 @@ let http_get_text_response_with_headers ?(timeout_sec = default_timeout_sec)
 
 let http_get_text_with_status_with_headers ?timeout_sec ?headers ?follow_redirects
     ?max_redirects ?compressed ?max_response_bytes ?pinned_resolution url =
+  match Http_url.of_string url with
+  | None -> Error (refused_url url)
+  | Some http_url ->
   match
     http_get_text_response_with_headers ?timeout_sec ?headers ?follow_redirects
-      ?max_redirects ?compressed ?max_response_bytes ?pinned_resolution url
+      ?max_redirects ?compressed ?max_response_bytes ?pinned_resolution http_url
   with
   | Error failure -> Error (transport_failure_to_string ~url failure)
   | Ok response -> Ok (response.http_status, response.body)
@@ -374,9 +389,9 @@ let http_get_text_with_status ?timeout_sec ?max_response_bytes ?pinned_resolutio
 
 let http_post_json_text_with_status_with_headers ~timeout_sec ?(headers = [])
     ~url ~body_json () =
-  if not (is_allowed_http_url url) then
-    Error (Printf.sprintf "unsupported URL scheme for %s: only http and https are allowed" url)
-  else
+  match Http_url.of_string url with
+  | None -> Error (refused_url url)
+  | Some { Http_url.text = url; _ } ->
   let timeout_sec = max 1 timeout_sec in
   let argv = curl_post_json_argv ~timeout_sec ~url in
   let stdin_content = curl_post_json_config ~headers ~body_json in
@@ -477,9 +492,9 @@ let split_http_response_with_headers text =
   block_from 0
 
 let http_post_json_response_with_headers ~timeout_sec ?deadline ?(headers = []) ~url ~body_json () =
-  if not (is_allowed_http_url url) then
-    Error (Printf.sprintf "unsupported URL scheme for %s: only http and https are allowed" url)
-  else
+  match Http_url.of_string url with
+  | None -> Error (refused_url url)
+  | Some { Http_url.text = url; _ } ->
   let timeout_sec = max 1 timeout_sec in
   let remaining () =
     match deadline with

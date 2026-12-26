@@ -122,202 +122,71 @@ let exists ~base_path ~id =
     | Error Missing | Error (Invalid _) -> Ok false
     | Error (Unavailable _ | Conflict _ | Commit_uncertain _ as err) -> Error err
 
-type artifact_stat_stamp = {
-  pas_dev : int;
-  pas_ino : int;
-  pas_size : int;
-  pas_mtime : float;
-  pas_ctime : float;
-  pas_perm : int;
-  pas_uid : int;
-  pas_gid : int;
-}
-
-let equal_artifact_stat_stamp a b =
-  a.pas_dev = b.pas_dev
-  && a.pas_ino = b.pas_ino
-  && a.pas_size = b.pas_size
-  && Float.equal a.pas_mtime b.pas_mtime
-  && Float.equal a.pas_ctime b.pas_ctime
-  && a.pas_perm = b.pas_perm
-  && a.pas_uid = b.pas_uid
-  && a.pas_gid = b.pas_gid
-
-let artifact_stamp_of_stats (st : Unix.stats) =
-  {
-    pas_dev = st.Unix.st_dev;
-    pas_ino = st.Unix.st_ino;
-    pas_size = st.Unix.st_size;
-    pas_mtime = st.Unix.st_mtime;
-    pas_ctime = st.Unix.st_ctime;
-    pas_perm = st.Unix.st_perm;
-    pas_uid = st.Unix.st_uid;
-    pas_gid = st.Unix.st_gid;
+type catalog =
+  { entries : (string * revision * string list) list
+  ; unread : (string * string) list
   }
 
-let artifact_stamp_is_settled ~now stamp =
-  now -. stamp.pas_mtime > 0.05 && now -. stamp.pas_ctime > 0.05
+(* A file that did not read may read next time without having changed, so a
+   catalog that lacks one is not kept. *)
+type not_kept =
+  | Partial of catalog
+  | Failed of error
 
-let lstat_owned_kind ~now ~owner_uid expected path =
-  match Unix.lstat path with
-  | st when st.Unix.st_kind = expected && st.Unix.st_uid = owner_uid ->
-      let stamp = artifact_stamp_of_stats st in
-      if artifact_stamp_is_settled ~now stamp then Some stamp else None
-  | _st -> None
-  | exception Unix.Unix_error _ -> None
+let catalogs : (string, catalog) File_version_cache.Strict.Paths.t =
+  File_version_cache.Strict.Paths.create ~max_entries:16 ()
 
-type catalog_stamp = {
-  pcs_base_stamp : artifact_stat_stamp;
-  pcs_masc_path : string;
-  pcs_masc_stamp : artifact_stat_stamp;
-  pcs_dir_path : string;
-  pcs_dir_stamp : artifact_stat_stamp;
-  pcs_files : (string * artifact_stat_stamp) list;
-}
+let catalog_paths ~base_path () =
+  let dir = root ~base_path in
+  match Sys.readdir dir with
+  | names ->
+    let records = List.filter (String.ends_with ~suffix:".json") (Array.to_list names) in
+    Some (dir :: List.map (Filename.concat dir) records)
+  | exception Sys_error _ -> None
 
-type cached_catalog = {
-  cc_stamp : catalog_stamp;
-  cc_artifacts : (string * revision * string list) list;
-}
-
-let catalog_cache_max_entries = 16
-let catalog_cache_max_files = 256
-let catalog_cache_mu = Stdlib.Mutex.create ()
-let catalog_cache_forget_gen = Atomic.make 0
-
-let catalog_cache : (string, cached_catalog) Hashtbl.t =
-  Hashtbl.create 8
-
-let forget_catalog_cache ~base_path =
-  Stdlib.Mutex.protect catalog_cache_mu (fun () ->
-      Atomic.incr catalog_cache_forget_gen;
-      Hashtbl.remove catalog_cache base_path)
-
-let is_cacheable_base_path base_path =
-  String.length base_path > 0
-  && not (Filename.is_relative base_path)
-  && not (String.ends_with ~suffix:"/" base_path)
-
-let observe_dir_chain ~now ~owner_uid ~base_path =
-  if not (is_cacheable_base_path base_path) then None
-  else
-    let masc_path = Common.masc_dir_from_base_path ~base_path in
-    let dir_path = root ~base_path in
-    match
-      ( lstat_owned_kind ~now ~owner_uid Unix.S_DIR base_path,
-        lstat_owned_kind ~now ~owner_uid Unix.S_DIR masc_path,
-        lstat_owned_kind ~now ~owner_uid Unix.S_DIR dir_path )
-    with
-    | Some base_st, Some masc_st, Some dir_st ->
-        Some (base_st, masc_path, masc_st, dir_path, dir_st)
-    | (Some _ | None), (Some _ | None), (Some _ | None) -> None
-
-let catalog_stamp_matches ~now ~owner_uid ~base_path (stamp : catalog_stamp) =
-  match observe_dir_chain ~now ~owner_uid ~base_path with
-  | Some (base_st, masc_path, masc_st, dir_path, dir_st)
-    when String.equal masc_path stamp.pcs_masc_path
-         && String.equal dir_path stamp.pcs_dir_path
-         && equal_artifact_stat_stamp base_st stamp.pcs_base_stamp
-         && equal_artifact_stat_stamp masc_st stamp.pcs_masc_stamp
-         && equal_artifact_stat_stamp dir_st stamp.pcs_dir_stamp ->
-      List.for_all
-        (fun (file_path, expected) ->
-          match lstat_owned_kind ~now ~owner_uid Unix.S_REG file_path with
-          | Some actual -> equal_artifact_stat_stamp expected actual
-          | None -> false)
-        stamp.pcs_files
-  | Some _ | None -> false
+let read_catalog ~base_path =
+  let* files = directory_entries ~base_path |> Result.map_error (fun error -> Failed error) in
+  let entries, unread =
+    List.fold_left
+      (fun (entries, unread) filename ->
+        if not (Filename.check_suffix filename ".json") then (entries, unread)
+        else
+          let id = Filename.remove_extension filename in
+          if not (valid_id id) then
+            (entries, (filename, "invalid artifact filename") :: unread)
+          else
+            match load ~base_path id with
+            | Ok { revisions = latest :: _ as revisions; _ } ->
+              let authors =
+                List.map (fun (revision : revision) -> revision.author) revisions
+                |> List.sort_uniq String.compare
+              in
+              ((id, latest, authors) :: entries, unread)
+            | Ok { revisions = []; _ } ->
+              (entries, (filename, "empty revision history") :: unread)
+            | Error error -> (entries, (filename, error_message error) :: unread))
+      ([], []) (Option.value ~default:[] files)
+  in
+  let entries =
+    List.sort
+      (fun (id_a, a, _) (id_b, b, _) ->
+        let order = String.compare b.created_at a.created_at in
+        if order = 0 then String.compare id_a id_b else order)
+      entries
+  in
+  match List.rev unread with
+  | [] -> Ok { entries; unread = [] }
+  | _ :: _ as unread -> Error (Partial { entries; unread })
 
 let catalog ~base_path = protect (fun () ->
-  let owner_uid = Unix.geteuid () in
-  let now_before = Unix.gettimeofday () in
-  let cached =
-    Stdlib.Mutex.protect catalog_cache_mu (fun () ->
-        Hashtbl.find_opt catalog_cache base_path)
-  in
-  match cached with
-  | Some entry
-    when catalog_stamp_matches ~now:now_before ~owner_uid ~base_path entry.cc_stamp ->
-      (match Eio_guard.execution_context () with
-       | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-       | Eio_guard.Non_eio -> ());
-      Ok (entry.cc_artifacts, [])
-  | Some _ | None ->
-      let start_gen = Atomic.get catalog_cache_forget_gen in
-      let before_dirs = observe_dir_chain ~now:now_before ~owner_uid ~base_path in
-      let* entries = directory_entries ~base_path in
-      let files = Option.value ~default:[] entries in
-      let dir = root ~base_path in
-      let artifacts, diagnostics, file_stamps_opt =
-        List.fold_left
-          (fun (entries, diagnostics, stamps_opt) filename ->
-            if not (Filename.check_suffix filename ".json") then
-              (entries, diagnostics, stamps_opt)
-            else
-              let id = Filename.remove_extension filename in
-              if not (valid_id id) then
-                (entries, (filename, "invalid artifact filename") :: diagnostics, None)
-              else
-                let file_path = Filename.concat dir filename in
-                let stamps_opt =
-                  match (stamps_opt, before_dirs) with
-                  | Some acc, Some _ when List.length acc < catalog_cache_max_files -> (
-                      match lstat_owned_kind ~now:now_before ~owner_uid Unix.S_REG file_path with
-                      | Some fs -> Some ((file_path, fs) :: acc)
-                      | None -> None)
-                  | (Some _ | None), (Some _ | None) -> None
-                in
-                match load ~base_path id with
-                | Ok { revisions = latest :: _ as revisions; _ } ->
-                    let authors =
-                      List.map (fun (revision : revision) -> revision.author) revisions
-                      |> List.sort_uniq String.compare
-                    in
-                    ((id, latest, authors) :: entries, diagnostics, stamps_opt)
-                | Ok { revisions = []; _ } ->
-                    (entries, (filename, "empty revision history") :: diagnostics, None)
-                | Error error ->
-                    (entries, (filename, error_message error) :: diagnostics, None))
-          ([], [], Some []) files
-      in
-      let artifacts =
-        List.sort
-          (fun (id_a, a, _) (id_b, b, _) ->
-            let order = String.compare b.created_at a.created_at in
-            if order = 0 then String.compare id_a id_b else order)
-          artifacts
-      in
-      let diagnostics = List.rev diagnostics in
-      (match (entries, diagnostics, before_dirs, file_stamps_opt) with
-       | Some _, [], Some (base_st, masc_path, masc_st, dir_path, dir_st), Some rev_files ->
-           let candidate_stamp =
-             {
-               pcs_base_stamp = base_st;
-               pcs_masc_path = masc_path;
-               pcs_masc_stamp = masc_st;
-               pcs_dir_path = dir_path;
-               pcs_dir_stamp = dir_st;
-               pcs_files = List.rev rev_files;
-             }
-           in
-           let now_after = Unix.gettimeofday () in
-           if
-             catalog_stamp_matches ~now:now_after ~owner_uid ~base_path
-               candidate_stamp
-           then
-             Stdlib.Mutex.protect catalog_cache_mu (fun () ->
-                 if Atomic.get catalog_cache_forget_gen = start_gen then (
-                   if
-                     Hashtbl.length catalog_cache >= catalog_cache_max_entries
-                     && not (Hashtbl.mem catalog_cache base_path)
-                   then Hashtbl.clear catalog_cache;
-                   Hashtbl.replace catalog_cache base_path
-                     {
-                       cc_stamp = candidate_stamp;
-                       cc_artifacts = artifacts;
-                     }))
-       | (Some _ | None), ([] | _ :: _), (Some _ | None), (Some _ | None) -> ());
-      Ok (artifacts, diagnostics))
+  Eio_guard.check_if_ready ();
+  match
+    File_version_cache.Strict.Paths.load catalogs base_path
+      ~paths:(catalog_paths ~base_path)
+      ~decode:(fun () -> read_catalog ~base_path)
+  with
+  | Ok catalog | Error (Partial catalog) -> Ok catalog
+  | Error (Failed error) -> Error error)
 
 type latest_listing =
   { latest_revisions : (string * revision) list
@@ -325,20 +194,20 @@ type latest_listing =
   }
 
 let list_latest ~base_path =
-  let* artifacts, diagnostics = catalog ~base_path in
+  let* { entries; unread } = catalog ~base_path in
   Ok
-    { latest_revisions = List.map (fun (id, revision, _authors) -> (id, revision)) artifacts
-    ; latest_diagnostics = diagnostics
+    { latest_revisions = List.map (fun (id, revision, _authors) -> (id, revision)) entries
+    ; latest_diagnostics = unread
     }
 
 let list_with_authors ~base_path =
-  let* artifacts, diagnostics = catalog ~base_path in
+  let* { entries; unread } = catalog ~base_path in
   let* artifacts = List.fold_left (fun collected (id, revision, authors) ->
     let* collected = collected in
     match list_summary_to_json ~id revision with
     | `Assoc fields -> Ok (`Assoc (("authors", `List (List.map (fun author -> `String author) authors)) :: fields) :: collected)
-    | _ -> Error (Unavailable "invalid artifact summary")) (Ok []) artifacts in
-  Ok { artifacts = List.rev artifacts; diagnostics }
+    | _ -> Error (Unavailable "invalid artifact summary")) (Ok []) entries in
+  Ok { artifacts = List.rev artifacts; diagnostics = unread }
 
 module Share = Published_artifact_share
 
@@ -504,7 +373,7 @@ let lookup_receipt ~base_path ~id ~state ~operation_id =
 
 let observed_save ~ownership_root save =
   Fun.protect ~finally:(fun () ->
-    forget_catalog_cache ~base_path:ownership_root;
+    File_version_cache.Strict.Paths.forget catalogs ownership_root;
     Dashboard_observation_commit.written ~base_path:ownership_root
       ~scope:`Workspace `Published_artifacts)
     save

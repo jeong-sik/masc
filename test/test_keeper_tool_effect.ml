@@ -335,7 +335,9 @@ let test_effect_at_destination () =
   in
   let bind channel_id =
     let (_ : Yojson.Safe.t) =
-      Channel_gate_discord_state.bind ~channel_id ~keeper_name ~actor_name:"operator" |> require
+      Channel_gate_discord_state.bind ~channel_id ~keeper_name ~actor_name:"operator"
+      |> Result.map_error Channel_gate_binding_store.mutation_error_to_string
+      |> require
     in ()
   in
   bind "20";

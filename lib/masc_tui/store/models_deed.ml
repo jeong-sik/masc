@@ -51,14 +51,14 @@ let setting settings = function
         ~en:(Printf.sprintf "renaming “%s” to “%s”" order name)
   | Set_default { order } ->
       say
-        ~ko:(Printf.sprintf "「%s」 순서를 기본 순서로 정한 것" order)
+        ~ko:(Printf.sprintf "「%s」 순서를 기본 순서로 지정한 것" order)
         ~en:(Printf.sprintf "making “%s” the default order" order)
   | Set_spare { order = Some order } ->
       say
-        ~ko:(Printf.sprintf "「%s」 순서를 예비 순서로 정한 것" order)
+        ~ko:(Printf.sprintf "「%s」 순서를 예비 순서로 지정한 것" order)
         ~en:(Printf.sprintf "making “%s” the spare order" order)
   | Set_spare { order = None } ->
-      say ~ko:"예비 순서를 없앤 것" ~en:"having no spare order"
+      say ~ko:"예비 순서를 해제한 것" ~en:"clearing the spare order"
   | Set_context_cap { tokens = None } ->
       say ~ko:"기본 컨텍스트 상한을 없앤 것"
         ~en:"removing the default context limit"
@@ -175,11 +175,12 @@ let of_edit settings : Models_edit.t -> Say.t = function
         ~ko:(Printf.sprintf "%s 모델을 %s 모델로 모두 바꾼 것" model with_.model)
         ~en:(Printf.sprintf "replacing %s with %s everywhere" model with_.model)
   | Move_account { service; account; by } -> account_moved settings ~service ~account by
-  | Keep_aside { account; _ } ->
+  | Keep_aside { service; account } ->
       let label = Models_words.account settings account in
+      let service = Models_words.service settings service in
       say
-        ~ko:(Printf.sprintf "「%s」 계정을 기본 순서에서 제외한 것" label)
-        ~en:(Printf.sprintf "excluding “%s” from default rotation" label)
+        ~ko:(Printf.sprintf "「%s」 계정을 %s 계정 순서에서 제외한 것" label service)
+        ~en:(Printf.sprintf "excluding “%s” from the %s account order" label service)
   | Put_in_order { service; account } ->
       let label = Models_words.account settings account in
       let service = Models_words.service settings service in
@@ -194,7 +195,7 @@ let of_edit settings : Models_edit.t -> Say.t = function
   | Start_from { service; start = By_keeper } ->
       let service = Models_words.service settings service in
       say
-        ~ko:(service ^ " 계정을 Keeper마다 분산 배정하게 설정한 것")
+        ~ko:(service ^ " 계정을 Keeper별로 분산 배정하게 설정한 것")
         ~en:(Printf.sprintf "distributing Keepers across %s accounts" service)
   | Leave_default { job; without = _ } ->
       let job = owner (In_job job) in

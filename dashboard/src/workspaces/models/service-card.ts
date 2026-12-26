@@ -13,9 +13,9 @@ import { billingWords, say } from './words'
 
 function StartChoice({ service }: { readonly service: ModelService }) {
   const { mayChange, isBlocked, change } = useModels()
-  const label = say(`${service.label} 계정을 부르는 차례`, `Where ${service.label} starts`)
+  const label = say(`${service.label} 계정을 호출하는 차례`, `Where ${service.label} starts`)
   const first = say('1번 계정부터', 'From account 1')
-  const byKeeper = say('Keeper마다 나눠서', 'Spread over Keepers')
+  const byKeeper = say('Keeper별 분산 배정', 'Distribute across Keepers')
   const eachItsOwn = say('Keeper를 이 계정들에 나눠 둡니다.', 'Keepers are spread over these accounts.')
   if (service.start !== 'FIRST' && service.start !== 'BY_KEEPER') return null
   if (!mayChange) return service.start === 'BY_KEEPER' && html`<p className="mdl-hint">${eachItsOwn}</p>`
@@ -43,10 +43,10 @@ function Undecided({ service }: { readonly service: ModelService }) {
   return html`
     <div className="mdl-note">
       <p className="mdl-note-text">${isCalled
-        ? say('어느 계정부터 부를지 아직 정하지 않았습니다.', 'Nobody has said which account comes first.')
-        : say('순서에 넣으려면 어느 계정부터 부를지 정하세요.', 'To use it in an order, say which account comes first.')}</p>
+        ? say('어느 계정부터 호출할지 아직 정하지 않았습니다.', 'Nobody has said which account comes first.')
+        : say('순서에 넣으려면 어느 계정부터 호출할지 정하세요.', 'To use it in an order, say which account comes first.')}</p>
       ${canSettle && html`<div className="mdl-note-acts">
-        <button type="button" className="btn-primary btn-sm" aria-disabled=${!canChange} onClick=${() => change(settleAccounts(service))}>${say('이 순서로 쓰기', 'Use this order')}</button>
+        <button type="button" className="btn-primary btn-sm" aria-disabled=${!canChange} onClick=${() => change(settleAccounts(service))}>${say('이 순서로 사용', 'Use this order')}</button>
       </div>`}
     </div>
   `
@@ -82,7 +82,7 @@ export function ServiceCard({ service, linked }: {
       ${areRanked(service) && html`<${StartChoice} service=${service} />`}
       ${aside.length > 0 && html`
         <div className="mdl-aside">
-          <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('평소에는 빼 둡니다', 'Kept aside')}</h4>
+          <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('계정 순서에서 제외한 계정', 'Out of the account order')}</h4>
           <ul className="mdl-accounts">${aside.map((account) => row(account, null))}</ul>
         </div>
       `}

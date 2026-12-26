@@ -118,6 +118,12 @@ val readable_lines : string -> (string list * bool, refusal) result
     that replaces a span it located by {!structural_lines} checks this first.
     A file that fails is refused as it is; nothing in it is repaired. *)
 
+val key_path_of_string : string -> string list option
+(** The key path a text spells when all of it is one, as it stands between the
+    brackets of a header or left of an [=]: [a.b] is [["a"; "b"]] and ["a.b"]
+    is [["a.b"]]. [None] for any other text, an empty one included, so a path
+    has at least one key. {!render_path} spells it again. *)
+
 val key_path_of_line : string -> string list option
 (** Return the key path of a [key = value] line, if present. A bare dotted key
     splits into its segments ([a.b] is [["a"; "b"]]), while a quoted segment
@@ -133,10 +139,9 @@ val edit_table_scalar :
 (** Set or remove a scalar key inside [[path]]. A key the table does not hold
     yet goes below its last value line, above the blank lines and comments
     that trail the table; the other [edit_table_*] setters place one the same
-    way. Every [edit_table_*] setter and {!edit_root_bool} answer [Error] and
-    change nothing for a file {!readable_lines} refuses, and for a key the
-    table holds as a table ([Key_held_as_table]), whether setting or
-    removing it. *)
+    way. Every [edit_table_*] setter answers [Error] and changes nothing for a
+    file {!readable_lines} refuses, and for a key the table holds as a table
+    ([Key_held_as_table]), whether setting or removing it. *)
 
 val edit_table_multiline_array :
   string -> path:string -> key:string -> values:string list ->
@@ -153,11 +158,6 @@ val edit_table_bool :
     [true]/[false], not a quoted string: a reader that expects a boolean
     refuses ["true"]. When replacing an existing boolean, its trailing
     comment and preceding whitespace are retained. *)
-
-val edit_root_bool : string -> key:string -> value:bool -> (string, refusal) result
-(** Update a boolean in the root table, before any table header. Unrelated
-    bytes and the key's trailing comment are retained. The caller validates
-    the document and boolean type before editing and parses the result. *)
 
 val edit_table_float :
   string -> path:string -> key:string -> value:float -> (string, refusal) result

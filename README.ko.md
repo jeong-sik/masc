@@ -134,7 +134,7 @@ masc dashboard --base-path /path/to/your/workspace
 | **순서** | Keeper가 첫 단계부터 차례로 호출할 모델 목록입니다. 새 Keeper는 기본 순서를 따릅니다. |
 
 <p align="center">
-  <img src="docs/assets/models-screen.png" width="960" alt="지어낸 작업 공간의 대시보드 모델 화면. 왼쪽에 순서 넷(main, review, quick, last-resort)이 있습니다. main에서는 claude-opus-5-5와 glm-5.4가 쉬는 중이고 돌아오는 때가 적혀 있으며, gpt-6.2-sol에 지금 부른다는 표시가 있습니다. 오른쪽에는 Claude Code, Codex, GLM Coding Plan, OpenRouter, Studio box 계정이 있습니다. Codex 계정 하나는 로그인이, OpenRouter 계정은 다른 키가 필요합니다. 화면 글자는 영어입니다.">
+  <img src="docs/assets/models-screen.png" width="960" alt="지어낸 작업 공간의 대시보드 모델 화면. 왼쪽에 순서 넷(main, review, quick, last-resort)이 있습니다. main에서는 claude-opus-5-5와 glm-5.4가 쉬는 중이고 돌아오는 때가 적혀 있으며, gpt-6.2-sol에 지금 부른다는 표시가 있습니다. 맨 위에는 조치할 곳이 둘이라고 적혀 있습니다. 오른쪽에는 Claude Code, Codex, GLM Coding Plan, OpenRouter, Studio box 계정이 있습니다. Codex 계정 하나는 로그인이, OpenRouter 계정은 다른 키가 필요합니다. 화면 글자는 영어입니다.">
 </p>
 
 순서에 Claude Opus, GPT, GLM을 차례로 적으면 연결된 Claude 계정을 모두 시도한 뒤 Codex로
@@ -145,13 +145,15 @@ masc dashboard --base-path /path/to/your/workspace
   찾아 한 번에 연결하고 짧은 응답 점검을 실행합니다. **모델** 화면에서는 7개 CLI 구독(Claude
   Code, Codex, Kimi Code, Muse Code, Antigravity, Grok Build, Mistral Vibe), API 키 제공자,
   Ollama, OpenAI 호환 서버를 추가로 연결할 수 있습니다.
-- **실시간 응답 상태를 보여 줍니다.** 상단 요약에 현재 응답 가능한 Keeper 수가 표시됩니다.
-  순서마다 지금 선택되는 모델이 표시되고, 휴식 중인 계정은 한도 복귀 시각을, 로그인·키·결제
-  확인이 필요한 계정은 원인을 바로 알려 줍니다.
+- **실시간 응답 상태를 보여 줍니다.** 상단 요약에 현재 응답 가능한 Keeper 수와 사람이
+  조치할 곳의 개수가 표시됩니다. 대시보드에서는 그 옆의 문장을, 터미널에서는 `f`를 누르면
+  고치는 자리로 갑니다. 순서마다 지금 선택되는 모델이 표시되고, 휴식 중인 계정은 한도 복귀
+  시각을, 로그인·키·결제 확인이 필요한 계정은 원인을 바로 알려 줍니다.
 - **저장 전에 오류를 검증합니다.** 연결된 계정이 없거나 컨텍스트 크기를 알 수 없거나
   지원하지 않는 추론 강도를 지정한 단계는 저장 전에 해당 항목에 바로 표시됩니다.
-- **바로 되돌릴 수 있습니다.** 저장하면 즉시 반영되며, **되돌리기**로 직전 설정으로 복구할 수
-  있습니다. 계정 연결 해제는 되돌릴 수 없으므로 실행 전에 확인 안내를 보여 줍니다.
+- **차례로 되돌릴 수 있습니다.** 저장하면 즉시 반영됩니다. **되돌리기**로 저장을 하나씩
+  거슬러 되돌리고, **다시 적용**으로 되돌린 것을 다시 적용합니다. 계정 연결 해제는 되돌릴 수
+  없으므로 실행 전에 확인 안내를 보여 줍니다.
 - **하나의 설정 파일을 공유합니다.** 대시보드 **모델** 화면, TUI(`Ctrl+L`), `masc setup`은
   모두 같은 `runtime.toml`을 읽고 씁니다. 자동화용 저수준 명령 `masc models`는 표준 입력과
   출력으로 JSON을 주고받습니다(`masc models check-default`는 사람이 읽을 수 있는 텍스트를

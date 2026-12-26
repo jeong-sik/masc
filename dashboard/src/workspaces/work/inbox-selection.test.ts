@@ -1,0 +1,374 @@
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { rereadMountedViews, resetObserverStateForTests } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { inboxItemPath, ROUTE } from '../../routes/paths'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlDashboardGateData,
+  gqlDashboardGatePendingItem,
+  gqlKeeperAsksListData,
+  isDashboardGateRead,
+  isKeeperAsksOpenRead,
+} from '../../test-support/gate-graphql'
+import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
+import { stillClock } from '../../test-support/still-clock'
+import { InboxTab } from './inbox-tab'
+
+const json = (payload: unknown, status = 200) =>
+  new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+
+/** The server: the tools and the gates that wait, longest first, how it answers a read and a decision, and what was decided. */
+let tools: string[]
+let gates: string[]
+let answerRead: (rows: unknown) => Response | Promise<Response>
+let answerDecision: () => Response | Promise<Response>
+let decided: unknown[]
+let clock: ReturnType<typeof stillClock>
+
+const settle = () => act(async () => { for (let turn = 0; turn < 6; turn += 1) await new Promise((done) => setTimeout(done, 0)) })
+const detail = () => document.querySelector<HTMLElement>('.md-detail')!
+const heading = () => detail().querySelector('h2')?.textContent ?? null
+const rows = () => [...document.querySelectorAll('.wk-row-title')].map((title) => title.textContent!.split(' ')[0])
+const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.wk-row-btn')].find((button) => button.textContent!.includes(name))!
+const approve = () => within(detail()).queryByRole<HTMLButtonElement>('button', { name: /^승인/ })
+const over = () => detail().querySelector('[data-testid="inbox-over"]')
+const alertText = () => within(detail()).queryByRole('alert')?.textContent ?? null
+const press = async (target: HTMLElement | null) => {
+  // A button takes no press in the moment after its item came on screen.
+  clock.pass(500)
+  await act(async () => {
+    target!.focus()
+    fireEvent.click(target!)
+  })
+  await settle()
+}
+const key = async (pressed: string) => {
+  await act(async () => { fireEvent.keyDown(document.body, { key: pressed, code: `Key${pressed.toUpperCase()}` }) })
+  await settle()
+}
+
+/** The stream came back, so every list on screen is read again. */
+const reread = async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  rereadMountedViews()
+  await act(() => vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS))
+  vi.useRealTimers()
+  await settle()
+}
+
+const Inbox = () => html`
+  <${InboxTab} route=${currentRoute.value} entityId=${currentRoute.value.entityId} onNavigate=${navigate} onInspect=${() => {}} />
+`
+/** Holds the answer to the next decision until the test gives it. */
+const holdDecision = () => {
+  let answer!: (response: Response) => void
+  answerDecision = () => new Promise((resolve) => { answer = resolve })
+  return async (payload: unknown, status?: number) => {
+    await act(async () => { answer(json(payload, status)) })
+    await settle()
+  }
+}
+const openInbox = async (address: string = ROUTE.workInbox) => {
+  navigate(address)
+  const view = render(html`<${Inbox} />`)
+  await settle()
+  return view
+}
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  bumpSessionEpoch()
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  resetObserverStateForTests()
+  resetShellStateForTests()
+  resetRelayEnvironmentForTest()
+  resetRouterForTests(ROUTE.workInbox)
+  resourceCache.clearAll()
+  for (const side of ['clientHeight', 'clientWidth', 'offsetHeight', 'offsetWidth'] as const) {
+    vi.spyOn(HTMLElement.prototype, side, 'get').mockReturnValue(600)
+  }
+  clock = stillClock()
+  tools = ['build', 'test', 'deploy']
+  gates = []
+  answerRead = json
+  answerDecision = () => json({ settled: true })
+  decided = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (['/api/v1/keepers/tool-approval', '/api/v1/dashboard/gate/resolve', '/api/v1/dashboard/gate/mode'].includes(url)) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      decided.push(body.approval_id ?? body)
+      return answerDecision()
+    }
+    if (isKeeperToolApprovalsRead(url)) {
+      return answerRead({
+        data: keeperToolApprovalsData(tools.map((tool, place) => ({
+          approvalId: tool, toolCallId: `call-${tool}`, keeperName: 'sangsu', tool, askedAt: 1_700_000_000 + place,
+        }))),
+      })
+    }
+    if (isDashboardGateRead(url)) {
+      return json({
+        data: gqlDashboardGateData({
+          approvalQueue: {
+            __typename: 'DashboardGateApprovalQueueReady',
+            items: gates.map((id, place) => gqlDashboardGatePendingItem({
+              approvalId: id, keeperName: 'sangsu', toolName: id, sequence: place + 1, waitingSec: 100 - place,
+            })),
+          },
+        }),
+      })
+    }
+    if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
+    return json({ goals: [] })
+  }))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  resourceCache.clearAll()
+  resetShellStateForTests()
+  resetAuthStateForTests()
+})
+
+describe('the item the Inbox shows', () => {
+  it.each([
+    ['j', 'deploy'],
+    ['k', 'build'],
+  ])('stays when it is over elsewhere, without its buttons, until the reader goes on (%s)', async (pressed, next) => {
+    await openInbox()
+    await press(row('test'))
+    tools = ['build', 'deploy']
+    await reread()
+    expect(rows()).toEqual(['build', 'deploy'])
+    expect(heading()).toBe('test')
+    expect(over()).not.toBeNull()
+    expect(approve()).toBeNull()
+
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Enter', code: 'Enter' }) })
+    await key(pressed)
+    expect(heading()).toBe(next)
+    expect(approve()).not.toBeNull()
+  })
+
+  it('stays when one that waited longer comes in, and when the list cannot be read', async () => {
+    await openInbox()
+    expect(heading()).toBe('build')
+    tools = ['older', ...tools]
+    await reread()
+    expect(rows()[0]).toBe('older')
+    expect(heading()).toBe('build')
+
+    answerRead = () => json({ error: 'restarting' }, 503)
+    await reread()
+    expect(rows()).toEqual(['older', 'build', 'test', 'deploy'])
+    expect(heading()).toBe('build')
+    expect(over()).toBeNull()
+  })
+
+  it('is still over while the Gate mode is on its way', async () => {
+    await openInbox()
+    await press(row('test'))
+    tools = ['build', 'deploy']
+    await reread()
+    holdDecision()
+    fireEvent.change(within(document.body).getByLabelText('워크스페이스 Gate 모드'), { target: { value: 'auto_judge' } })
+    await settle()
+    expect(decided).toEqual([{ mode: 'auto_judge' }])
+    expect(over()).not.toBeNull()
+  })
+
+  it('gives way to the one after it once it is decided, and does not come back with a list read before', async () => {
+    await openInbox()
+    await press(row('test'))
+    for (const next of ['deploy', 'build']) {
+      await press(approve())
+      expect(heading()).toBe(next)
+      expect(document.activeElement).toBe(detail().querySelector('h2'))
+    }
+    expect(decided).toEqual(['test', 'deploy'])
+    expect(rows()).toEqual(['build'])
+
+    await press(approve())
+    expect(rows()).toEqual([])
+    expect(heading()).toBeNull()
+  })
+
+  it('is left alone by an answer to a decision the reader went on from', async () => {
+    await openInbox()
+    const answer = holdDecision()
+    await press(approve())
+    await press(row('deploy'))
+    await answer({ settled: true })
+    expect(heading()).toBe('deploy')
+    expect(document.activeElement).toBe(row('deploy'))
+  })
+
+  it.each([
+    ['closed', true],
+    ['on display until the next screen is ready', false],
+  ])('does not call the reader back to the Inbox once a linked one is decided (%s)', async (_inbox, isClosed) => {
+    navigate(inboxItemPath('tool_approval', 'test'))
+    const address = currentRoute.value
+    const view = render(html`<${InboxTab} route=${address} entityId=${address.entityId} onNavigate=${navigate} onInspect=${() => {}} />`)
+    await settle()
+    const answer = holdDecision()
+    await press(approve())
+    navigate(ROUTE.lanes)
+    if (isClosed) view.unmount()
+    await answer({ settled: true })
+    expect(decided).toEqual(['test'])
+    expect(currentRoute.value.path).toBe(ROUTE.lanes)
+  })
+
+  it('is not what the Inbox opens on again once it is decided, also when the reader left before the answer', async () => {
+    const view = await openInbox()
+    await press(row('test'))
+    const answer = holdDecision()
+    await press(approve())
+    view.unmount()
+    tools = ['build', 'deploy']
+    await answer({ settled: true })
+    await openInbox()
+    expect(heading()).toBe('build')
+  })
+
+  it('follows the address: after a decision on a linked item it is the next one, and at the end the plain Inbox', async () => {
+    gates = ['mail']
+    await openInbox(inboxItemPath('tool_approval', 'test'))
+    expect(heading()).toBe('test')
+    for (const next of ['deploy', 'build']) {
+      await press(approve())
+      expect(heading()).toBe(next)
+      expect(currentRoute.value.entityId).toBe(next)
+      expect(document.activeElement).toBe(detail().querySelector('h2'))
+    }
+    await press(approve())
+    expect(currentRoute.value.entityId).toBeUndefined()
+    expect(currentRoute.value.path).toBe(ROUTE.workInbox)
+    expect(heading()).toBe('mail')
+    expect(document.activeElement).toBe(detail().querySelector('h2'))
+  })
+
+  it('leaves the focus where the reader took it while a decision was on its way', async () => {
+    const elsewhere = document.body.appendChild(document.createElement('button'))
+    await openInbox(inboxItemPath('tool_approval', 'test'))
+    const answer = holdDecision()
+    await press(approve())
+    elsewhere.focus()
+    await answer({ settled: true })
+    expect(heading()).toBe('deploy')
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
+  })
+
+  it('is there again when the reader comes back, also one that an address had opened', async () => {
+    const view = await openInbox(inboxItemPath('tool_approval', 'deploy'))
+    view.unmount()
+    await openInbox()
+    expect(heading()).toBe('deploy')
+  })
+
+  it('is there again when it had ended under a filter', async () => {
+    const view = await openInbox()
+    await press(within(document.body).getByRole('button', { name: /^도구 승인/ }))
+    await press(row('test'))
+    tools = ['build', 'deploy']
+    await reread()
+    view.unmount()
+    await openInbox()
+    expect(heading()).toBe('test')
+    expect(over()).not.toBeNull()
+  })
+
+  it('moves to a row that a search shows', async () => {
+    await openInbox()
+    const search = document.querySelector<HTMLInputElement>('[data-shortcut-search]')!
+    for (const [query, shown] of [['dep', 'deploy'], ['', 'deploy'], ['nothing like it', null], ['', 'deploy']] as const) {
+      await act(async () => { fireEvent.input(search, { target: { value: query } }) })
+      await settle()
+      expect(heading()).toBe(shown)
+    }
+  })
+})
+
+describe('what the Inbox says of a decision', () => {
+  it('stands with the item it is about', async () => {
+    answerDecision = () => json({ error: 'not now' }, 503)
+    await openInbox()
+    await press(approve())
+    expect(alertText()).toContain('not now')
+    await press(row('deploy'))
+    expect(alertText()).toBeNull()
+    await press(row('build'))
+    expect(alertText()).toContain('not now')
+    expect(shellToasts.value).toEqual([])
+  })
+
+  it.each([
+    ['another item is on screen', async () => { await press(row('deploy')) }],
+    ['the Inbox is closed', async () => { cleanup() }],
+  ])('is a toast when it failed and %s', async (_why, goAway) => {
+    const answer = holdDecision()
+    await openInbox()
+    await press(approve())
+    await goAway()
+    await answer({ error: 'not now' }, 503)
+    expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('not now')])).toEqual([['error', true]])
+    expect(document.querySelector('.md-detail [role="alert"]')).toBeNull()
+  })
+})
+
+it('leaves the caret in the reason being written when its request ends elsewhere, and still says why a press failed', async () => {
+  tools = []
+  gates = ['mail', 'post']
+  await openInbox()
+  const reason = within(detail()).getByRole<HTMLInputElement>('textbox')
+  answerDecision = () => {
+    gates = ['post']
+    return json({ error: 'already gone' }, 404)
+  }
+  clock.pass(500)
+  await act(async () => {
+    reason.focus()
+    fireEvent.input(reason, { target: { value: '받는 사람이' } })
+    fireEvent.click(approve()!)
+  })
+  await settle()
+  expect(rows()).toEqual(['post'])
+  expect(heading()).toBe('mail')
+  expect(over()).not.toBeNull()
+  expect(alertText()).toContain('already gone')
+  expect(document.activeElement).toBe(reason)
+  expect(reason).toMatchObject({ value: '받는 사람이', readOnly: true, disabled: false })
+})
+
+it('keeps the reason for a rejection with its request, and asks for one where it is missing', async () => {
+  tools = []
+  gates = ['mail', 'post']
+  await openInbox()
+  const reason = () => within(detail()).getByRole<HTMLInputElement>('textbox')
+  const reject = () => within(detail()).getByRole('button', { name: /^거절/ })
+  await act(async () => { fireEvent.input(reason(), { target: { value: '받는 사람이 달라요' } }) })
+  await press(row('post'))
+  expect(reason().value).toBe('')
+  await press(reject())
+  expect(decided).toEqual([])
+  expect(alertText()).not.toBeNull()
+  expect(document.activeElement).toBe(reason())
+
+  await press(row('mail'))
+  expect(alertText()).toBeNull()
+  await press(reject())
+  expect(decided).toEqual([expect.objectContaining({ id: 'mail', decision: 'reject', reason: '받는 사람이 달라요' })])
+})

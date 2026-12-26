@@ -6,6 +6,8 @@
 // `base` would be with the saves that were left out of the state, where there are any.
 import { lacksChannel, neutralSound, partLane } from '../studio-performance.mjs'
 import { clashes, meets, someMeet } from './note-edits.mjs'
+import { keepStaves, sameScoreValue, sameSheet, storedSheet } from '../studio-sheet.mjs'
+import { removedSourceNotes } from '../midi-source.mjs'
 
 const placeFields = ['tick', 'duration', 'pitch'], noteFields = [...placeFields, 'velocity']
 const soundFields = ['program', 'level', 'pan']
@@ -45,6 +47,15 @@ const mergedFields = (was, now, saved, names, undone, same = sameFields) =>
 
 const isChanged = (notes, note, names = noteFields) => !notes.has(note.id) || !sameFields(notes.get(note.id), note, names)
 
+// A local tie changes the identity and the bytes of the release together.
+// The original plays through the tie edit, but a duplicate made before
+// saving takes its release directly from the merged note.
+const sameRelease = (a, b) => a.off === b.off && sameScoreValue(a.release, b.release)
+function mergedNote(was, now, saved) {
+  const note = mergedFields(was, now, saved, noteFields)
+  return sameRelease(was, now) ? note : withFields(note, ['off', 'release'], now)
+}
+
 // A note that either editor took away is gone, and one that either put in is there.
 // A Keeper that gives a note another pitch or place takes it away and puts a new one in.
 function mergedNotes(was, now, saved, undone) {
@@ -58,7 +69,7 @@ function mergedNotes(was, now, saved, undone) {
   return [...saved.flatMap(note => {
     // One put in here is there too after a save whose answer was lost. A later edit of it counts, and an undo of that does not.
     if (!before.has(note.id)) return [undone ? note : here.get(note.id) ?? note]
-    return here.has(note.id) ? [mergedFields(before.get(note.id), here.get(note.id), note, noteFields)] : []
+    return here.has(note.id) ? [mergedNote(before.get(note.id), here.get(note.id), note)] : []
   }), ...now.filter(note => !before.has(note.id) && !there.has(note.id))]
 }
 
@@ -78,10 +89,17 @@ function mergedItems(base, mine, theirs, merged, undone) {
   }), ...mine.filter(({ id }) => !before.has(id) && !there.has(id))]
 }
 
-const joined = (base, mine, theirs, undone) => base.audioEdit
-  ? { audioEdit: mergedFields(base.audioEdit, mine.audioEdit, theirs.audioEdit, audioFields, undone) }
-  : { tracks: mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack, undone),
-    parts: mergedItems(base.parts, mine.parts, theirs.parts, mergedPart, undone) }
+function chosenSheet(base, mine, theirs, undone) {
+  return sameSheet(mine.sheet, base.sheet) || (undone && !sameSheet(theirs.sheet, base.sheet)) ? theirs.sheet : mine.sheet
+}
+
+function joined(base, mine, theirs, undone) {
+  if (base.audioEdit) return { audioEdit: mergedFields(base.audioEdit, mine.audioEdit, theirs.audioEdit, audioFields, undone) }
+  const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack, undone)
+  const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart, undone)
+  const sheet = chosenSheet(base, mine, theirs, undone)
+  return { tracks, parts, ...storedSheet(keepStaves(sheet, [...tracks, ...parts])) }
+}
 
 // The file with what is undone in both of two states, as it is in the second.
 function undoneInBoth(file, one, other) {
@@ -97,7 +115,8 @@ function undoneInBoth(file, one, other) {
   }
   const notes = (was, now, then) => each(was.notes, now.notes, then.notes, (a, b) => sameFields(a, b, noteFields),
     (a, b, c) => values(a, b, c, noteFields))
-  return { tracks: each(file.tracks, one.tracks, other.tracks, isSame, (was, now, then) =>
+  return { ...storedSheet(sameSheet(one.sheet, file.sheet) ? file.sheet : other.sheet),
+    tracks: each(file.tracks, one.tracks, other.tracks, isSame, (was, now, then) =>
     ({ ...withSound(was, values(was.sound ?? {}, now.sound ?? {}, then.sound ?? {}, soundFields)), notes: notes(was, now, then) })),
   parts: each(file.parts, one.parts, other.parts, isSame, (was, now, then) =>
     ({ ...ownSoundOf(values(was, now, then, ['name', ...soundFields], samePartFields), was, then), notes: notes(was, now, then) })) }
@@ -108,7 +127,7 @@ function areSame(items, others) {
   return items.length === others.length && items.every(item => there.has(item.id) && isSame(item, there.get(item.id)))
 }
 export const isSameState = (a, b) => a === b || (a.audioEdit ? sameFields(a.audioEdit, b.audioEdit, audioFields)
-  : areSame(a.tracks, b.tracks) && areSame(a.parts, b.parts))
+  : sameSheet(a.sheet, b.sheet) && areSame(a.tracks, b.tracks) && areSame(a.parts, b.parts))
 
 // Whether edits of notes go together with a save. A change of a note that is gone there
 // would be lost unseen. And where both took one away, what each put in its place would
@@ -124,10 +143,21 @@ function notesGoTogether(was, now, saved) {
   return !put.every(notes => someMeet(notes, gone)) || !gone.some(place => put.every(notes => isFilled(notes, place)))
 }
 
+// Joining edits to a saved change of time would put them on the wrong
+// beat. Undoing that save is also a change of time for incoming notes.
+function conflictingTime(base, mine, theirs) {
+  const changed = state => !sameScoreValue(state.sheet?.clock ?? null, base.sheet?.clock ?? null) ||
+    (state.sheet?.clock && state.sheet.endTick !== base.sheet?.endTick)
+  return (changed(mine) || changed(theirs)) &&
+    !isSameState(mine, base) && !isSameState(theirs, base) && !isSameState(mine, theirs)
+}
+
 // Whether edits go together with a save. Different ones of one recording do not, nor do they where
 // one editor took a track or part away and the other went on with it.
 function goTogether(base, mine, theirs) {
   if (base.audioEdit) return isSameState(mine, base) || isSameState(theirs, base)
+  if (conflictingTime(base, mine, theirs)) return false
+  if (!sameSheet(mine.sheet, theirs.sheet) && !sameSheet(base.sheet, mine.sheet) && !sameSheet(base.sheet, theirs.sheet)) return false
   return ['tracks', 'parts'].every(key => {
     const here = byId(mine[key]), there = byId(theirs[key])
     return base[key].every(was => {
@@ -197,7 +227,7 @@ function asInFile(file, isEdited, undone, id) {
     const notes = [...was.notes, ...item.notes.filter(note => isEdited(note, id))]
     return sameNotes(item.notes, notes) ? { ...was, notes } : { ...item, notes }
   }
-  return { tracks: undone.tracks.flatMap(change), parts: undone.parts.flatMap(change) }
+  return { ...storedSheet(undone.sheet), tracks: undone.tracks.flatMap(change), parts: undone.parts.flatMap(change) }
 }
 
 // What can stay undone where `next` is what will be seen: all of it, `undone` itself, or it without the
@@ -210,7 +240,7 @@ function roomFor(song, file, isEdited, undone, base, saved, next) {
       : { audioEdit: { ...file.audioEdit, gainDb: undone.audioEdit.gainDb } }
   }
   // Each editor can take away the part that the other left. A phrase file needs one.
-  if (song.kind === 'phrase' && !next.parts.length) return { tracks: undone.tracks, parts: file.parts }
+  if (song.kind === 'phrase' && !next.parts.length) return { ...storedSheet(undone.sheet), tracks: undone.tracks, parts: file.parts }
   let isRoom = true
   for (const { id, wasUndone } of misfits(song, file, undone, base, saved, next)) {
     if (wasUndone) return asInFile(file, isEdited, undone, id)
@@ -231,6 +261,12 @@ function settled({ base, lacking, ...state }, saved) {
 // The same track or part, with other IDs for some of its notes.
 const renamed = (item, ids) => !ids?.size || !item.notes.some(note => ids.has(note.id)) ? item
   : { ...item, notes: item.notes.map(note => ids.has(note.id) ? { ...note, id: ids.get(note.id) } : note) }
+function renamedSheet(sheet, ids) {
+  if (!sheet?.staves.length) return storedSheet(sheet)
+  return { sheet: { ...sheet, staves: sheet.staves.map(staff => ({ ...staff,
+    positions: staff.positions.map(position => ({ ...position, id: ids.get(staff.id)?.get(position.id) ?? position.id })),
+  })) } }
+}
 const itemsOf = ({ tracks, parts }) => byId([...tracks, ...parts])
 
 // Which note that a save put in is which one here, for as many of them as can be. One is known by what it
@@ -284,9 +320,25 @@ function recognizing(file, saved) {
   return state => {
     if (!fresh.length) return state
     const ids = idsOf(itemsOf(state.base ?? file), itemsOf(state))
-    const named = ({ tracks, parts }) => ({ tracks: tracks.map(track => renamed(track, ids.get(track.id))), parts: parts.map(part => renamed(part, ids.get(part.id))) })
+    const named = ({ tracks, parts, sheet }) => ({ ...renamedSheet(sheet, ids), tracks: tracks.map(track => renamed(track, ids.get(track.id))), parts: parts.map(part => renamed(part, ids.get(part.id))) })
     return { ...state, ...named(state), ...(state.base && { base: named(state.base) }), ...(state.lacking && { lacking: named(state.lacking) }) }
   }
+}
+
+// Tying two MIDI notes retains the second release, including its track
+// and order. Keep the operation when an unrelated save arrives. If a
+// participant itself changed, only the musician can reconcile the edits.
+function withLocalTies(here, file, saved, merged) {
+  const checkpoint = here.sourceTie
+  if (!checkpoint || merged === saved) return merged
+  const touched = new Set(checkpoint.edits.flatMap(e => e.nextId ? [e.id, e.nextId] : [e.id]))
+  const selected = state => state.tracks.flatMap(t => t.notes.filter(n => touched.has(n.id)))
+  const before = selected(file), after = selected(saved)
+  if (!sameNotes(before, after)) return undefined
+  const latest = byId(after)
+  if (before.some(note => !sameRelease(note, latest.get(note.id)))) return undefined
+  const tracks = mergedItems(file.tracks, checkpoint.tracks, saved.tracks, mergedTrack)
+  return { ...merged, sourceTie: { edits: checkpoint.edits, tracks } }
 }
 
 // What a state of the song becomes when another editor turns `file` into `saved`: the save,
@@ -297,10 +349,19 @@ export function takenIn(song, file, state, saved, waited) {
   const recognize = recognizing(file, saved), here = recognize(state), from = here.base ?? file
   const lacking = waited ? undefined : here.lacking, whole = ({ base = file, lacking = base }) => lacking, isEdited = editedSince(file, from, here)
   for (let undone = waited ? undoneInBoth(file, whole(here), whole(recognize(waited))) : from;;) {
+    if (conflictingTime(file, undone, saved)) return undefined
     const base = joined(file, undone, saved, isEdited), isThere = isSameState(here, base)
+    if (!sameSheet(base.sheet, chosenSheet(file, undone, saved, isEdited))) return undefined
     if (!isThere && !goTogether(from, here, base)) return undefined
-    const next = isThere ? base : joined(from, here, base), left = roomFor(song, file, isEdited, undone, base, saved, next)
-    if (left === undone) return settled({ ...next, base, lacking: lacking && joined(file, lacking, saved, nothing) }, saved)
+    const next = isThere ? base : joined(from, here, base)
+    // A removed, unplayable or double-booked string can invalidate an
+    // explicit choice even when neither editor changed the same note.
+    if (!sameSheet(next.sheet, chosenSheet(from, here, base))) return undefined
+    const left = roomFor(song, file, isEdited, undone, base, saved, next)
+    if (left === undone) {
+      const merged = settled({ ...next, base, lacking: lacking && joined(file, lacking, saved, nothing) }, saved)
+      return withLocalTies(here, file, saved, merged)
+    }
     // What has no room is an edit.
     if (!left || isSameState(left, undone)) return undefined
     undone = left
@@ -316,13 +377,18 @@ export const stepTo = state => () => state
 const changedSteps = (steps, change) => steps.map(step => () => change(step()))
 
 // Makes a state from before a save turned `file` into `saved` one to go to. A note that
-// the file no longer holds is one to put in, with a new ID: another can have its own by now.
-function restoring(kind, file, saved) {
+// the file no longer holds needs a fresh ID unless its original MIDI pair
+// is still available in the backing file.
+function restoring({ kind, midi }, file, saved) {
   if (kind === 'audio') return state => settled(state, saved)
   const recognize = recognizing(file, saved), there = itemsOf(saved)
+  const removed = midi && (kind === 'midi' || kind === 'dawproject') ? removedSourceNotes(midi) : null
+  const source = byId(file.tracks)
   const lost = new Map([...itemsOf(file).values()].map(({ id, notes }) => {
     const kept = byId(there.get(id)?.notes ?? [])
-    return [id, new Map(notes.filter(note => !kept.has(note.id)).map(note => [note.id, 'new:' + crypto.randomUUID()]))]
+    const canRestore = note => source.has(id) && removed?.attacks.has(note.id) && removed.releases.has(note.off)
+    const missing = notes.filter(note => !kept.has(note.id) && !canRestore(note))
+    return [id, new Map(missing.map(note => [note.id, 'new:' + crypto.randomUUID()]))]
   }))
   // Most states share most of their tracks.
   const done = new WeakMap()
@@ -330,7 +396,7 @@ function restoring(kind, file, saved) {
     if (!done.has(item)) done.set(item, renamed(item, lost.get(item.id)))
     return done.get(item)
   }
-  const restored = ({ tracks, parts }) => ({ tracks: tracks.map(restoredItem), parts: parts.map(restoredItem) })
+  const restored = ({ tracks, parts, sheet }) => ({ ...renamedSheet(sheet, lost), tracks: tracks.map(restoredItem), parts: parts.map(restoredItem) })
   return state => {
     const { base, lacking, ...here } = recognize(state)
     return settled({ ...restored(here), base: restored(base), lacking: lacking && restored(lacking) }, saved)
@@ -340,8 +406,9 @@ function restoring(kind, file, saved) {
 // The history after a save from elsewhere turned `file` into `saved`. A state that was undone
 // is put on top of it, as `takenIn` does. Where the two do not go together it stays in place
 // of the save, which it lacks then.
-export function stepsOnTop({ past, future }, { id, kind }, file, saved) {
-  const restored = restoring(kind, file, saved), recognize = recognizing(file, saved)
+export function stepsOnTop({ past, future }, song, file, saved) {
+  const { id, kind } = song
+  const restored = restoring(song, file, saved), recognize = recognizing(file, saved)
   const leaving = state => {
     const { base = file, lacking = base, ...here } = recognize(state)
     return restored({ ...here, base, lacking: joined(file, lacking, saved, nothing) })
@@ -353,8 +420,8 @@ export function stepsOnTop({ past, future }, { id, kind }, file, saved) {
 // The history after a save made here turned `file` into `saved`, which is what `mine` holds.
 // The edits in it are edits no more: an earlier state has no others, and a later one has them
 // in its `base`. What `mine` lacked is not in the file any more, and no state lacks it.
-export function stepsAfterSave({ past, future }, { kind }, file, saved, mine) {
-  const restored = restoring(kind, file, saved), from = mine.base ?? file, whole = mine.lacking ?? from
+export function stepsAfterSave({ past, future }, song, file, saved, mine) {
+  const restored = restoring(song, file, saved), from = mine.base ?? file, whole = mine.lacking ?? from
   return { past: changedSteps(past, ({ base, lacking, ...state }) => restored({ ...state, base: state,
     lacking: lacking && joined(whole, from, joined(base, state, lacking)) })),
   future: changedSteps(future, ({ base = file, lacking, ...state }) => restored({ ...state, base: joined(from, mine, base),

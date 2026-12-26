@@ -44,7 +44,7 @@ related: []
 
 ## 2. 간극표
 
-「지금」은 main `0fba91cd458` 기준이다. resources·prompts 줄과 이미지 줄은 main `dd257b978ba` 에서 다시 확인했다(2026-12-19).
+「지금」은 main `0fba91cd458` 기준이다. 이미지 줄은 main `dd257b978ba` 에서 다시 확인했다(2026-12-19). resources·prompts 줄은 2026-12-24 에 다시 확인했다.
 
 | 항목 | 지금 | 층 |
 |---|---|---|
@@ -57,7 +57,7 @@ related: []
 | 붙이기 전 검사·CLI | 붙인 뒤 검사(`/oauth/check-tools`)만 있다. CLI 가 없다 | L3 |
 | 오류 안내 | 403 `insufficient_scope` 만 빠진 권한을 말한다. Slack 의 「App is not enabled」는 그대로 모델에게 간다. HTTP 본문 길이 제한이 없다(`lib/mcp_client/mcp_client.ml:63-67`) | L3a(길이만. 안내는 L3 을 본다) |
 | 도구 단위 상시 허가 | 저장한 규칙은 입력 전체가 같을 때만 맞는다 | 유지(L4 를 본다) |
-| resources·prompts | 요청 넷이 `Mcp_client` 에 있다(L5a). Keeper 가 부르는 도구는 없다 | L5b |
+| resources·prompts | resources 요청 둘이 `Mcp_client` 에 있다(L5a). Keeper 는 `keeper_identity_resource` 로 부른다(L5b). prompts 요청은 없다 | resources 는 L5a·L5b, prompts 는 유지(§4) |
 | 이미지 주소와 바이트 | 네트워크를 가진 샌드박스에서 `curl`·ffmpeg·Pillow·CairoSVG 로 된다. ImageMagick 은 #60751 이 넣는다. `attach` 는 SVG 를 거절한다 | L7 |
 | 도구 고르기 | `tools.attached_allow` 가 정확한 이름으로 고른다. 정적 선택은 OpenClaw·Hermes 를 보고 정했다(`lib/keeper/keeper_identity_tool_allow.mli`) | 유지 |
 | 토큰 보관 | Keeper 마다 따로 둔다 | 유지(Hermes 와 같다) |
@@ -241,26 +241,24 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 
 ### L5 — resources 와 prompts
 
-- `Mcp_client` 에 `resources/list`·`resources/read`·`prompts/list`·`prompts/get` 을 더한다.
+- `Mcp_client` 에 `resources/list`·`resources/read` 를 더한다. prompts 는 넣지 않는다(L5b 의 결정).
 - 요청은 서버가 그 기능을 알린 때만 보낸다. Hermes 도 서버가 알린 때만 올린다.
 - masc 는 도구를 붙은 서비스가 있는 Keeper 에 올린다. 쓰여 놓은 catalog 에는 서버가 알린 기능이 없어서, 턴을 꾸릴 때는 그 서비스가 문서를 내놓는지 알 수 없다. 알리지 않은 서버에 대한 호출은 요청을 보내기 전에 거절한다(L5b).
 - Figma 원격 서버의 도구 설명은 `skill://` 주소를 준다. 데스크톱 서버는 문서를 내놓지 않는다(L5b 의 재기).
 
 #### L5a — 클라이언트가 묻고 읽는다
 
-- 세션은 서버가 알린 기능을 `Mcp_client.offers` 로 들고 있다. `capabilities` 아래 `resources`·`prompts` 가 객체이면 알린 것이다. 옛 `initialize` 와 새 `server/discover` 결과 모두에서 읽는다. 지금까지 옛 경로는 `capabilities` 를 읽지 않았다.
-- 요청 넷: `list_resources`·`read_resource`·`list_prompts`·`get_prompt`. 목록은 모든 페이지를 한 deadline 안에서 읽는다. 새 프로토콜에서는 `tools/list` 처럼 `resultType = "complete"` 만 받는다.
+- 세션은 서버가 알린 기능을 `Mcp_client.offers` 로 들고 있다. `capabilities` 아래 `resources` 가 객체이면 알린 것이다. 옛 `initialize` 와 새 `server/discover` 결과 모두에서 읽는다. 지금까지 옛 경로는 `capabilities` 를 읽지 않았다.
+- 요청 둘: `list_resources`·`read_resource`. 목록은 모든 페이지를 한 deadline 안에서 읽는다. 새 프로토콜에서는 `tools/list` 처럼 `resultType = "complete"` 만 받는다.
 - 응답은 `Mcp_client_offer` 가 읽는다. masc 가 쓰는 칸만 읽는다.
-  - `mcp_protocol` 의 디코더를 쓰지 않는다. 그 디코더는 스펙이 허용하는 `size`·`annotations`·`_meta` 와, prompt 메시지의 `audio`·`resource_link` 를 거절한다(12-18 확인). 그대로 쓰면 맞는 서버를 거절한다.
+  - `mcp_protocol` 의 디코더를 쓰지 않는다. 그 디코더는 스펙이 허용하는 `size`·`annotations`·`_meta` 를 거절한다(12-18 확인). 그대로 쓰면 맞는 서버를 거절한다.
   - 읽는 칸의 모양이 틀리면 기본값으로 바꾸지 않고 `Malformed` 로 답한다. 목록의 한 줄이 틀려도 목록 전체를 거절한다. 빠진 줄이 있는 목록은 Keeper 에게 완전해 보이기 때문이다.
   - resource 내용은 `text` 와 `blob` 중 하나만 있다. 둘 다 있거나 둘 다 없으면 거절한다. `blob` 은 받은 base64 그대로 둔다.
-  - prompt 메시지의 내용은 받은 블록 그대로 둔다. `role` 은 `user`·`assistant` 둘뿐이다.
-- `get_prompt` 의 인자는 `Map` 으로 받는다. 같은 이름을 두 번 보낼 수 없다.
 - 이 층은 Keeper 도구로 올리지 않는다. 그것은 L5b 다.
 
 확인:
 
-- 기능 표시, 페이지 넘기기, 모르는 칸이 있는 행, 틀린 행, text·blob, prompt 인자와 audio 블록, 새 프로토콜의 `resultType` 없는 결과(`test/test_mcp_client_offer.ml`).
+- 기능 표시, 페이지 넘기기, 모르는 칸이 있는 행, 틀린 행, text·blob, 새 프로토콜의 `resultType` 없는 결과(`test/test_mcp_client_offer.ml`).
 
 #### L5b — Keeper 가 도구로 읽는다
 

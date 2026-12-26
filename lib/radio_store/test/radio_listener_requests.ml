@@ -42,10 +42,13 @@ let kind name =
 let piece db id = Result.bind (Piece.find db id) (Option.to_result ~none:"no such piece")
 
 let named db name add =
-  let* (kept : Requests.kept) = add db in
-  let* (_ : int) =
-    Database.change db "UPDATE listener_requests SET id = ? WHERE id = ?" [ Db.text name; Db.text kept.id ] in
-  Ok (request { kept with id = name })
+  let* added = add db in
+  match added with
+  | Requests.Full -> Error Requests.full_message
+  | Requests.Added kept ->
+    let* (_ : int) =
+      Database.change db "UPDATE listener_requests SET id = ? WHERE id = ?" [ Db.text name; Db.text kept.id ] in
+    Ok (request { kept with id = name })
 
 let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
   | `List [ `String "request"; `String name; `String channel; `String listener; `String query; `String note; song;

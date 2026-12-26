@@ -541,10 +541,7 @@ let test_client_document_uses_the_configured_origin_and_callbacks () =
   in
   with_base_url None check_unpublished;
   List.iter (fun origin -> with_base_url (Some origin) check_unpublished)
-    [ "http://masc.example.org"; "https://localhost"; "https://127.0.0.1"
-    ; "https://[::1]"; "https://masc.example.org:0"; "https://user@masc.example.org"
-    ; "https://masc.example.org/path"; "https://masc.example.org?query"
-    ];
+    [ "http://masc.example.org"; "https://localhost"; "https://127.0.0.1"; "https://[::1]" ];
   with_base_url (Some "https://masc.example.org:443/") @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
@@ -718,7 +715,8 @@ let test_request_authority_keeps_local_callbacks_local () =
         ~bind_host:"127.0.0.1"
         ~bind_port:55137
         ~https_port:None
-        ~explicit_base_url:(Some "https://masc.example.org")
+        ~explicit_base_url:
+          (Some (Result.get_ok (Public_base_url.parse "https://masc.example.org")))
     with
     | Ok policy -> Server_request_authority.projection_context policy
     | Error err ->

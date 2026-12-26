@@ -117,6 +117,36 @@ let test_policy () =
   | Run -> fail "a missing session cannot clear the rule"
 ;;
 
+let test_web_read_changes_next_decision () =
+  with_session ~writers:{|"web"|} ~mode:Keeper_gate_mode.Auto_judge
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let config = Workspace.default_config installation.base_path in
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String running_trace])) in
+  let check_call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  let fetch status =
+    Tool_misc_web_fetch.with_http_get_for_test
+      (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _ -> Ok (Some status, "page text"))
+    @@ fun () ->
+    Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
+      ~fits_ceiling:(fun _ -> true) ~config ~meta
+      ~args:(`Assoc ["url", `String "https://journal.example.org/article"]) ()
+  in
+  ok (Record.enter place [ L.Unknown_writer ]);
+  check bool "unknown alone does not match web" true (check_call () = Outside.Run);
+  check bool "the upstream request failed" true
+    ((fetch 404).disposition = Tool_result.Failed Tool_result.Dependency_unavailable);
+  check bool "a failed request returned no page" true (check_call () = Outside.Run);
+  let result = fetch 200 in
+  check bool "the page reached the caller" true (result.disposition = Tool_result.Completed ());
+  match check_call () with
+  | Run -> fail "the next command must ask after reading a web page"
+  | Reject detail -> fail detail
+  | Ask review ->
+    check bool "the question names the source" true
+      (String_util.contains_substring (Outside.because review) "journal.example.org")
+;;
+
 (* The turn's own list says what an exported tool does; the table of masc's
    tools holds none. *)
 let test_an_addon_read_runs () =
@@ -1240,6 +1270,55 @@ let test_judge_releases_a_chat_call () =
   | _ -> fail "Manual leaves the call to a person even after the judge approved it"
 ;;
 
+(* What a publish is given does not say whether its link opens for everybody. The
+   judge finds that beside the turn. *)
+let test_the_judge_is_told_where_a_held_call_goes () =
+  with_session ~persist:true ~ask:{|"posts_elsewhere"|} ~mode:Keeper_gate_mode.Auto_judge
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let said = ["user_message", `String "publish the plan"] in
+  let causal_context =
+    Some { Keeper_gate.turn_id = Some 1; origin = Keeper_approval_origin.unavailable
+         ; snapshot = `Assoc said }
+  in
+  let held_call title =
+    let input =
+      `Assoc ["title", `String title; "summary", `String "What comes next"
+             ; "format", `String "markdown"; "content", `String "# Plan"]
+    in
+    let approval = ref None in
+    let on_deferred ~approval_id = approval := approval_id in
+    (match
+       Outside.check turn ~identity_tool_index ~tool_name:"keeper_artifact_publish" ~input
+     with
+     | Ask review -> ignore (Outside.gate review ~causal_context ~on_deferred ())
+     | Reject detail -> fail detail
+     | Run -> fail "a web source requires approval");
+    match !approval with
+    | None -> fail "the call does not wait for an answer"
+    | Some id ->
+      (match
+         Queue.get_pending_entry_for_workspace ~base_path ~id
+         |> Result.map_error Result_row.storage_error_to_string |> ok
+       with
+       | Some entry -> entry.request_context
+       | None -> fail "the waiting call is gone")
+  in
+  let is = check (option (testable Yojson.Safe.pp Yojson.Safe.equal)) in
+  is "the judge" (Some (`Assoc (said @ ["destination", `Assoc ["place", `String "document"
+                                                              ; "open_link", `Bool false]])))
+    (held_call "Plan");
+  set_mode installation Keeper_gate_mode.Manual;
+  is "a person" (Some (`Assoc said)) (held_call "Another plan")
+;;
+
 (* Approvals that arrive together open one turn. Each call finds its own among
    them, whatever the order, and none of them runs a second call. *)
 let test_a_turn_makes_every_approved_call () =
@@ -1572,6 +1651,8 @@ let test_the_file_a_call_publishes () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "a returned web page changes the next decision" `Quick
+                    test_web_read_changes_next_decision
                 ; test_case "an Add-on's named read runs" `Quick test_an_addon_read_runs
                 ; test_case "a call reads its rules on the pool" `Quick
                     test_a_call_reads_its_rules_on_the_pool
@@ -1615,6 +1696,8 @@ let () =
               ; test_case "a wake survives an account outage" `Quick
                   (test_approved_review_waits_for_accounts ~resuming:true)
               ; test_case "the judge releases a chat call" `Quick test_judge_releases_a_chat_call
+              ; test_case "the judge is told where a held call goes" `Quick
+                  test_the_judge_is_told_where_a_held_call_goes
               ; test_case "one turn makes every approved call" `Quick
                   test_a_turn_makes_every_approved_call
               ; test_case "a manager speaks after the judge approved" `Quick

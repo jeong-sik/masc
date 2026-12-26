@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 240" fill="none">
+  <defs>
+    <linearGradient id="paper" x2=".09" y2="1">
+      <stop stop-color="#eee8da"/><stop offset=".63" stop-color="#fbf6ec"/><stop offset="1" stop-color="#e1e2d7"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".1" y2="1">
+      <stop stop-color="#bd301d"/><stop offset=".6" stop-color="#e4582c"/>
+      <stop offset="1" stop-color="#ec8e4b" stop-opacity=".54"/>
+    </linearGradient>
+    <linearGradient id="distant" x2="0" y2="1">
+      <stop stop-color="#647983" stop-opacity=".54"/><stop offset=".94" stop-color="#c5c9c4" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="azurite" x2=".08" y2="1">
+      <stop stop-color="#191d21"/><stop offset=".22" stop-color="#123857"/>
+      <stop offset=".58" stop-color="#146699"/><stop offset=".84" stop-color="#4e9cb3" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#a9d1d1" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="malachite" x2=".08" y2="1">
+      <stop stop-color="#1d3033"/><stop offset=".43" stop-color="#2f7778"/>
+      <stop offset=".85" stop-color="#7aafb0" stop-opacity=".77"/><stop offset="1" stop-color="#abccc5" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ochre" x2=".1" y2="1">
+      <stop stop-color="#433223"/><stop offset=".4" stop-color="#b57431"/>
+      <stop offset=".88" stop-color="#e0b766" stop-opacity=".74"/><stop offset="1" stop-color="#f3da9f" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="soot" x2=".04" y2="1">
+      <stop stop-color="#151419"/><stop offset=".65" stop-color="#1a262d" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#0d171d" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#f7f3e9" stop-opacity="0"/><stop offset=".8" stop-color="#f7f3e9"/>
+      <stop offset="1" stop-color="#f7f3e9" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bank" x2=".25" y2="1">
+      <stop stop-color="#161b20"/><stop offset=".58" stop-color="#274858"/><stop offset="1" stop-color="#4d797e" stop-opacity=".37"/>
+    </linearGradient>
+    <pattern id="fibre" width="67" height="41" patternUnits="userSpaceOnUse">
+      <path d="M1 12 17 9M38 11l9 1M58 38l7-2M22 33l5-5M7 29l-5 3M39 25h15M55 8l5-5M31 2l-4 2" stroke="#786849" stroke-width=".61" opacity=".34"/>
+      <path d="M43 32l5 1M8 14l18 3M59 15l-3 4M25 38l11-1M2 22l7-1" stroke="#fffff6" opacity=".55"/>
+    </pattern>
+    <pattern id="bristles" width="23" height="105" patternUnits="userSpaceOnUse">
+      <path d="M3-5 1 61 4 39 5-5ZM6 16 3 102 7 68ZM10-1 7 82 11 59 12-1ZM19-3 16 57 17 91 21 30 21-3Z" fill="#061a2a" opacity=".28"/>
+      <path d="M13 23 11 94 15 47ZM22 4 20 63 22 48ZM2-2 1 34 4 1Z" fill="#fffcdf" opacity=".27"/>
+    </pattern>
+    <filter id="wet" x="-2%" y="-4%" width="104%" height="108%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".14 .071" numOctaves="2" seed="12" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="5" xChannelSelector="R" yChannelSelector="B"/>
+    </filter>
+    <path id="massif" d="M116 154Q145 113 154 77L160 71 165 48 175 38 181 29 187 27 192 17 199 20Q209 9 219 12L226 18 235 19 244 36 251 39 256 60 264 65 275 92 290 109 305 152Z"/>
+    <path id="ridge" d="M221 166Q253 132 263 89L271 79 274 65 282 58 288 51 295 55Q301 46 307 57L318 79 321 91 332 99 338 116 356 131 365 162Z"/>
+    <path id="hill" d="M348 167 380 124 387 103 398 97Q414 62 424 68L431 62 441 66 452 82 459 84 467 99 478 110Q494 145 520 160Z"/>
+    <path id="small" d="M26 164 59 135 73 102 89 90 97 73 108 69 119 55 124 61 134 63 144 93 151 99 162 117 177 128 194 167Z"/>
+    <g id="pine" fill="#182727">
+      <path d="M0 .5C-3-6 2-10 0-13S-5-20-3-27L-1-24Q-2-20 1-17L6-20 2-15Q4-10 1-5L3 0Z"/>
+      <path d="M-15-11Q-8-11 0-7L1-5ZM-16-19-8-17-2-19-1-17-8-15ZM1-11 16-15 9-12 2-9Z"/>
+      <path d="M-13-22-9-26-7-26-6-29-2-28 0-31 4-27 7-27 11-23 4-22 2-23-3-21-6-23Z"/>
+      <path d="M-22-18-19-21-16-20-12-23-7-22-4-20-7-18-14-17ZM2-18 6-21 8-20 12-22 17-19 19-16 13-15 10-17Z"/>
+      <path d="M-21-11-16-14-13-13-10-15-6-12-4-10-10-10-13-9ZM9-12 13-16 17-15 20-16 24-13 17-11Z"/>
+    </g>
+    <path id="bird" d="M-12-5Q-5-6 0-1 6-6 13-4 5-4 0 2-7-4-12-5Z" fill="#2a3031"/>
+  </defs>
+
+  <path fill="url(#paper)" d="M0 0H720V240H0Z"/>
+  <circle cx="538" cy="68" r="39" fill="url(#sun)"/>
+  <g fill="url(#distant)">
+    <path d="M0 96Q38 69 64 74L116 38Q133 36 162 57L246 90 297 46 321 29 346 36 372 54 411 86 482 65 503 72 544 109 600 64 642 53 664 66 720 28V159H0Z"/>
+    <path d="M0 46 36 60 54 64 102 116 327 132 386 89 411 73 468 122 509 90 529 87 556 113 613 74 649 86 701 47 720 60V156H0Z"/>
+  </g>
+  <path d="M413 81Q529 80 645 72L521 84 608 85 501 88 448 84ZM514 56 629 50 569 56Z" fill="#faf4e4" opacity=".78"/>
+  <g transform="translate(377 39)">
+    <use href="#bird" transform="rotate(14) scale(.78)"/>
+    <use href="#bird" transform="translate(27 -11) rotate(-8) scale(.49)"/>
+    <use href="#bird" transform="translate(8 -15) rotate(-10) scale(.4)"/>
+  </g>
+
+  <!-- Pigment gathers under each ridge and breaks into thin strokes toward the water. -->
+  <g filter="url(#wet)">
+    <use href="#massif" fill="url(#azurite)"/>
+    <use href="#massif" fill="url(#bristles)"/>
+    <path fill="url(#soot)" d="M192 18 203 22 213 12 222 16 229 22 235 19 243 39 247 44 252 98 238 58 232 48 240 95 222 33 214 20 211 57 205 42 201 106 196 40 183 87 184 55 174 91 177 40 179 32 187 28Z"/>
+    <path fill="#98d8e9" opacity=".7" d="M189 35 183 123 192 90ZM199 52 196 125 201 91ZM218 34 211 119 216 93 225 133 220 83ZM229 44 230 129 236 125ZM171 52 159 119 169 89ZM249 71 251 131 260 122Z"/>
+    <path fill="#192127" d="M153 82 161 60 167 44 173 39 179 27 186 26 191 16 197 17 206 12 217 10 224 12 226 16 236 17 246 34 252 39 258 63 248 44 243 40 234 23 225 21 219 17 205 19 198 24 192 22 186 32 181 33 175 42 168 48 165 66Z"/>
+
+    <use href="#ridge" fill="url(#azurite)"/>
+    <use href="#ridge" fill="url(#bristles)"/>
+    <path fill="url(#soot)" d="M252 116 267 77 276 64 287 48 292 52 299 49 308 55 321 83 331 107 318 95 315 113 309 75 300 60 302 100 293 55 288 97 284 66 272 117 276 78Z"/>
+    <path fill="#91c7d0" d="M289 69 285 126 292 102 292 145 295 102ZM319 89 324 126 329 131Z"/>
+
+    <use href="#small" fill="url(#malachite)"/>
+    <use href="#small" fill="url(#bristles)"/>
+    <path fill="url(#soot)" d="M71 123 89 87 96 71 108 68 118 52 126 58 134 59 144 93 127 71 119 60 120 105 114 77 103 132 104 79 94 106 94 88Z"/>
+    <path fill="#b0dbd3" opacity=".65" d="M110 83 97 148 109 121ZM123 74 116 150 125 120 131 147ZM130 79 145 144 144 125Z"/>
+
+    <use href="#hill" fill="url(#ochre)"/>
+    <use href="#hill" fill="url(#bristles)" opacity=".5"/>
+    <path fill="url(#soot)" d="M388 112 398 95 414 70 425 66 432 60 443 65 451 82 460 84 472 111 458 99 432 67 427 113 421 78 409 119 411 84Z"/>
+    <path fill="#ffd89a" opacity=".7" d="M414 82 404 140 416 122ZM431 78 434 136 447 149 434 124ZM455 108 465 139 479 152Z"/>
+    <use href="#ridge" transform="translate(409 49) scale(.68 .72)" fill="url(#malachite)"/>
+    <use href="#ridge" transform="translate(409 49) scale(.68 .72)" fill="url(#bristles)"/>
+    <path fill="url(#azurite)" d="M-8 88 10 94 22 111 29 100 37 109 46 115 55 131 77 150 90 160H-8Z"/>
+    <path fill="url(#bank)" d="M605 159 629 135 652 129 674 98 684 96 699 76 707 80 725 63V161Z"/>
+  </g>
+  <use href="#pine" transform="translate(123 62) rotate(-12) scale(.61)"/>
+  <use href="#pine" transform="translate(301 55) scale(-.55 .59)"/>
+  <use href="#pine" transform="translate(308 60) scale(.38)"/>
+  <use href="#pine" transform="translate(682 101) rotate(8) scale(.56)"/>
+  <use href="#pine" transform="translate(708 81) scale(-.7 .79)"/>
+  <path fill="url(#mist)" d="M0 127Q157 89 334 129T720 116V184H0Z"/>
+  <path d="M0 138 162 144 126 145 281 150 107 149 176 155 0 153ZM298 142 652 131 493 141 602 142 348 152Z" fill="#fbf7ed" opacity=".82"/>
+
+  <!-- A low pavilion on the bankside. -->
+  <g transform="translate(575 167)">
+    <path d="M-17 1V-21H17V1Z" fill="#bf5634"/>
+    <path d="M-13-16H-3V0H-13ZM2-16H12V0H2Z" fill="#f6e6c4"/>
+    <path d="M-28-26Q-19-21-8-32H7Q19-22 28-27L22-20Q-1-13-22-20ZM-11-35Q0-32 11-35L8-30H-9Z" fill="#1b2525"/>
+    <path d="M-21 2H22M-18-19H19M-6-17V0M9-17V0" stroke="#342a20" stroke-width="2.7"/>
+  </g>
+  <use href="#pine" transform="translate(630 157) rotate(-15) scale(1.3)"/>
+  <use href="#pine" transform="translate(646 154) scale(-.8 .92)"/>
+  <path d="M458 183 478 177 517 174 536 170 555 162 574 168 599 163 612 154 624 155 642 148 670 141 699 132 720 139V195L680 190 591 185 618 181 544 183Z" fill="url(#bank)"/>
+  <path d="M0 151 63 163 82 161 99 168 119 166 149 175 171 176 194 187 268 199 112 197 161 202 0 209Z" fill="url(#bank)"/>
+  <use href="#pine" transform="translate(34 168) rotate(12) scale(-1.8 1.95)"/>
+  <use href="#pine" transform="translate(76 168) rotate(-5) scale(1.04)"/>
+  <use href="#pine" transform="translate(122 176) scale(-.82 .77)"/>
+  <path d="M0 180 69 182 113 178 76 183 189 193 50 191 0 199ZM532 177 635 161 610 170 720 150 720 156 637 174Z" fill="#b6d4d0" opacity=".58"/>
+
+  <g fill="#265572" opacity=".57">
+    <path d="M17 215 210 204 128 211 309 208 90 218ZM236 223 423 217 351 222 373 224ZM387 192 488 191 467 194ZM452 205 711 198 626 204 644 207ZM170 171 266 166 310 169ZM612 217 720 214V217Z"/>
+    <path d="M198 193Q274 185 332 190L275 190ZM415 229 515 224 478 229ZM315 180 394 173 435 176 372 176Z"/>
+  </g>
+  <g transform="translate(351 202)">
+    <path d="M-48-12Q-22-2 44-10L51-15Q44-2 26 1L-30 2Z" fill="#1a2628"/>
+    <path d="M-14-9Q-6-35 15-27L31-9Z" fill="#9b6c3b" stroke="#352f26" stroke-width="2"/>
+    <path d="M-12-10Q-4-34 7-9M-8-9 21-9M10-26 22-10" stroke="#37332b" stroke-width="2.4"/>
+    <path d="M-37-10 6 10" stroke="#282421" stroke-width="2"/>
+    <rect x="-29" y="-26" width="12" height="17" rx="1" fill="#ffe8a5" stroke="#201e1a" stroke-width="2"/>
+    <path d="M-28-26-31-31-25-26M-22-26-17-31-17-26" fill="#232530"/>
+    <path d="M-23-26Q-30-30-22-39-17-28-23-26Z" fill="#e24d21"/>
+    <path d="M-26-21V-18M-20-21V-18" stroke="#261f1a" stroke-width="2"/>
+    <path d="M-62 6-34 3 66 4 38 6Z" fill="#2c5859" opacity=".66"/>
+  </g>
+  <path fill="url(#fibre)" d="M0 0H720V240H0Z"/>
+</svg>

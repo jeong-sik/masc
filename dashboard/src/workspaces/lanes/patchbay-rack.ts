@@ -14,8 +14,6 @@
  */
 
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -27,7 +25,9 @@ import {
 } from 'react'
 import { sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
+import { ShellPart } from '../../shell/shell-part'
 import { pushShellToast } from '../../shell/shell-state'
 import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
@@ -36,7 +36,7 @@ import type { GoalItem } from '../work/types'
 import { resolvePatchIdentity } from './lane-identity'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
-import { ApprovalRules } from './patchbay-approval-rules'
+import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
@@ -85,7 +85,7 @@ import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from '.
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
 import { usePresetApplication, usePresetSheetState } from './patchbay-preset-apply'
 import { PresetSheet } from './patchbay-preset-sheet'
-import { useRackCables } from './patchbay-rack-cables'
+import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft } from './patchbay-rack-draft'
 import { useRackEscape } from './patchbay-rack-escape'
 import { useRackForms } from './patchbay-rack-forms'
@@ -164,9 +164,7 @@ export interface PatchbayRackProps {
 }
 
 // The Keepers page's dialog. A workspace starts with no Keeper and setup ends here, so the shelf makes the first one.
-const LazyCreateKeeperModal = lazy(async () => ({
-  default: (await import('../keepers/create-keeper-modal')).CreateKeeperModal,
-}))
+const createKeeperModal = createPreloadableLazy(async () => (await import('../keepers/create-keeper-modal')).CreateKeeperModal)
 
 const NO_GROUPS: readonly PatchbayGroup[] = []
 const NO_NAMES: readonly string[] = []
@@ -211,6 +209,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
+  const ruleKey = JSON.stringify([epoch, presetId, draftId])
+  const ruleEntry = useApprovalEntry(
+    ruleKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
+  )
   const utilities = draft?.utilities ?? NO_UTILITIES
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
@@ -269,7 +271,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const presetSheet = usePresetSheetState(saving)
   const exits = useRackExits({ desk, sandbox, focus, forms, view, writes, resetPresetSheet: presetSheet.reset })
   const { pendingMove, dropMove, exitPreset, exitWalkthrough } = exits
-  const latest: LatestRack = { draft, pendingMove, hasFormInput: forms.hasInput, patches }
+  const leavePreset = () => { if (!forms.keepRule()) exitPreset() }
+  const latest: LatestRack = {
+    draft, pendingMove, hasFormInput: forms.hasInput, hasPendingRule: forms.hasPendingRule, patches,
+  }
   const latestRef = useRef(latest)
   latestRef.current = latest
   const landing = useSnapshotLanding({
@@ -277,7 +282,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     desk,
     sandbox,
     writes,
-    awaitsFirstLoad: restored !== undefined && props.initialSnapshot === undefined,
+    awaitsFirstLoad: restored !== undefined && restored.pending?.patchEdited !== false
+      && props.initialSnapshot === undefined,
     askedPatchIdRef,
     editsOnRack,
     holdsInput: forms.hasInput,
@@ -307,7 +313,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onDelivered: sync.readNow,
   })
 
-  useKeptEdits({ practice, desk, inSandbox: sandbox.chosen, restored, askedPatchIdRef })
+  useKeptEdits({
+    practice, desk, inSandbox: sandbox.chosen, restored, pendingRule: ruleEntry.pending,
+    snapshot, requestedPatchId: props.requestedPatchId,
+  })
   const walkFormOpen = draft !== null && forms.walkFor === draft.id
   useRackEscape({
     yields: menu.name !== null || forms.creatingKeeper,
@@ -318,7 +327,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     forms,
     walkFormOpen,
     practising: practice !== null,
-    leaveSandbox: presetId !== null ? exitPreset : walkthroughId !== null ? exitWalkthrough : null,
+    leaveSandbox: presetId !== null ? leavePreset : walkthroughId !== null ? exitWalkthrough : null,
     fullscreen,
     closeFullscreen,
   })
@@ -371,7 +380,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const viewOnly = target?.block != null
   const shown = useRackMode({
     shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
-    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty },
+    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
     viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
   })
   const viewing = shown.mode === 'view'
@@ -399,7 +408,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   })
   const gateChoices = { groups, goalFilterIds, goalTitleById }
   const slackChannels = useSlackAppChannels(cables)
-  const channelNames = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
+  const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
 
   const goalScope = useMemo(
     () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, view.focusedGoalId),
@@ -590,6 +599,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** 보기 puts down what only 편집 can finish: a cable in hand, an open builder, a pending delete. */
   const switchMode = (next: RackMode) => {
     if (next === 'view') {
+      if (forms.keepRule()) return
       dropCable()
       menu.close()
       desk.dropDelete()
@@ -911,7 +921,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               }
             : null}
           saving=${saving}
-          onRevert=${editsOnRack ? () => exits.ask({ kind: 'revert' }) : null}
+          onRevert=${editsOnRack ? () => { if (!forms.keepRule()) exits.ask({ kind: 'revert' }) } : null}
           save=${viewing ? null : save}
           confirmsDelete=${desk.confirmsDelete}
           onDelete=${rights.canDelete && (!viewing || viewOnly)
@@ -969,7 +979,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const { selectedCable, inspectedCable } = highlight
     if (selectedCable !== null) {
-      const savedCable = wiring.savedCables.find((c) => c.id === selectedCable.id)
+      const route = savedPassageRoute(wiring, selectedCable, epoch)
       return html`
         <${CableStrip}
           cable=${selectedCable}
@@ -980,15 +990,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
           effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
           slackChannels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
-          channelNames=${channelNames}
+          channelNames=${channelNamesFor(selectedCable)}
           gateChoices=${gateChoices}
           groupNameById=${groupNameById}
           utilById=${utilById}
           nowSec=${nowSec}
-          passages=${savedPatchId !== null && savedCable !== undefined && transport.cablePassages !== undefined
+          passages=${route !== null && transport.cablePassages !== undefined
             ? {
-                patchId: savedPatchId,
-                cable: savedCable,
+                ...route,
                 oldestAt: snapshot?.passageOldestAt ?? null,
                 unreadableLines: snapshot?.passageUnreadableLines ?? null,
                 read: transport.cablePassages,
@@ -1007,7 +1016,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         chips=${flowChips}
         cables=${cables}
         states=${cableStates}
-        channelNames=${channelNames}
+        channelNamesFor=${channelNamesFor}
         status=${statusInput}
         nowSec=${nowSec}
         focus=${focus}
@@ -1018,8 +1027,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           ? {
               saving,
               applyRef: applyPresetRef,
-              onApply: canWrite && !viewing ? () => { if (!saving) presetSheet.open() } : null,
-              onExit: exitPreset,
+              onApply: canWrite && !viewing ? () => { if (!saving && !forms.keepRule()) presetSheet.open() } : null,
+              onExit: leavePreset,
             }
           : null}
       />
@@ -1093,7 +1102,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`
         <${ApprovalRules}
-          key=${draft.id}
+          key=${ruleKey}
+          entry=${ruleEntry}
+          pendingField=${forms.pendingRuleField}
           rules=${draft.outsideText ?? []}
           policy=${snapshot.outsideTextPolicy}
           keepers=${snapshot.configuredKeeperNames ?? []}
@@ -1285,8 +1296,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </div>
       `}
       ${forms.creatingKeeper && html`
-        <${Suspense} fallback=${null}>
-          <${LazyCreateKeeperModal}
+        <${ShellPart} name="Keeper 만들기" onFail=${() => forms.setCreatingKeeper(false)}>
+          <${createKeeperModal.Component}
             onClose=${() => forms.setCreatingKeeper(false)}
             onCreated=${() => {
               forms.setCreatingKeeper(false)

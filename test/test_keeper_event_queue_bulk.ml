@@ -137,7 +137,7 @@ let test_two_cancellations_project_before_next () =
     enqueue ~base_path ~keeper_name "first";
     enqueue ~base_path ~keeper_name "second";
     let planned = Bulk.rows_for_keeper ~base_path keeper_name |> require_ok in
-    let results = Bulk.execute_rows ~cancel:(Bulk.cancel_row ~config)
+    let results = Bulk.execute_rows ~cancel:(Bulk.cancel_row ~config ~actor:"operator")
                     ~operation_id:"same-owner" ~reason:"operator cleared both" planned in
     check int "both selected rows have outcomes" 2 (List.length results);
     List.iter (fun (result : Bulk.row_result) -> match result.status with
@@ -149,6 +149,27 @@ let test_two_cancellations_project_before_next () =
     check int "no occupied transition outbox" 0 (List.length (State.transition_outbox state)))
 ;;
 
+(* Clearing a fleet's queues leaves the same record as clearing one row does:
+   a row in the audit log for each source, naming who asked. *)
+let test_each_cancelled_row_names_who_asked () =
+  with_durable_queue (fun ~config ~base_path ~keeper_name ->
+    enqueue ~base_path ~keeper_name "first";
+    enqueue ~base_path ~keeper_name "second";
+    let planned = Bulk.rows_for_keeper ~base_path keeper_name |> require_ok in
+    let results = Bulk.execute_rows ~cancel:(Bulk.cancel_row ~config ~actor:"operator")
+                    ~operation_id:"who-asked" ~reason:"operator cleared both" planned in
+    let field name json = Yojson.Safe.Util.(member name json |> to_string) in
+    check (list (triple string string string)) "one audit row for each cancelled source"
+      (List.map (fun (row : Bulk.row) -> "operator", keeper_name, row.source_ref) planned)
+      (Masc_test_deps.Audit_rows.read config
+       |> List.map (fun (row : Masc_test_deps.Audit_rows.row) ->
+         row.agent_id, field "keeper_name" row.details, field "source_ref" row.details));
+    List.iter (fun result ->
+      check bool "the answer says the audit row was written" true
+        Yojson.Safe.Util.(Bulk.row_result_json result |> member "audit"
+                          |> member "recorded" |> to_bool)) results)
+;;
+
 let test_new_enqueue_survives_execution () =
   with_durable_queue (fun ~config ~base_path ~keeper_name ->
     enqueue ~base_path ~keeper_name "previewed";
@@ -156,7 +177,7 @@ let test_new_enqueue_survives_execution () =
     enqueue ~base_path ~keeper_name "arrived-after-preview";
     let current = Bulk.rows_for_keeper ~base_path keeper_name |> require_ok in
     let selected = Bulk.select_rows no_filter (List.map selection planned) current |> require_ok in
-    let results = Bulk.execute_rows ~cancel:(Bulk.cancel_row ~config)
+    let results = Bulk.execute_rows ~cancel:(Bulk.cancel_row ~config ~actor:"operator")
                     ~operation_id:"frozen-target" ~reason:"only previewed" selected in
     check int "new row was not selected" 1 (List.length results);
     let ids = State.pending_selections (read_pending ~base_path ~keeper_name)
@@ -171,7 +192,7 @@ let test_committed_projection_failure_stays_visible () =
     let ledger = Masc.Keeper_reaction_ledger.store_dir ~base_path ~keeper_name in
     mkdir_p (Filename.dirname ledger);
     write_file ledger "a file blocks the ledger directory";
-    let result = Bulk.cancel_row ~config ~operation_id:"projection-failure" ~reason:"operator" selected in
+    let result = Bulk.cancel_row ~config ~actor:"operator" ~operation_id:"projection-failure" ~reason:"operator" selected in
     (match result.status with
      | Bulk.Committed_followup_failed -> ()
      | Bulk.Cancelled -> fail "failed ledger projection reported complete"
@@ -235,7 +256,7 @@ let test_dormant_keeper_queue_is_cancelled () =
         let planned = Bulk.rows_for_keeper ~base_path keeper_name |> require_ok in
         let results =
           Bulk.execute_rows
-            ~cancel:(Bulk.cancel_row ~config)
+            ~cancel:(Bulk.cancel_row ~config ~actor:"operator")
             ~operation_id:"dormant-keeper"
             ~reason:"operator cleared a keeper that is not booted"
             planned
@@ -354,6 +375,7 @@ let () =
     ; "selection", [ test_case "selection cannot expand or cross filters" `Quick test_selection_does_not_expand
                    ; test_case "filters and admission age" `Quick test_filters_and_age ]
     ; "durable", [ test_case "two rows of one keeper finish their own outboxes" `Quick test_two_cancellations_project_before_next
+                 ; test_case "each cancelled row names who asked" `Quick test_each_cancelled_row_names_who_asked
                  ; test_case "new enqueue outside preview survives" `Quick test_new_enqueue_survives_execution
                  ; test_case "committed cancellation survives projection failure" `Quick test_committed_projection_failure_stays_visible
                  ; test_case "keeper with metadata and no registration is cancelled through its owner" `Quick test_dormant_keeper_queue_is_cancelled ]

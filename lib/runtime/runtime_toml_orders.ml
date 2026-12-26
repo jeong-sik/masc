@@ -49,6 +49,7 @@ let model_value_keys =
     ; name Tail_window_messages
     ; name Compaction_keep_ratio
     ; name Agent_compaction_threshold
+    ; Runtime_toml_models.speed_key
     ; name Explicit_context_cache_ttl_s
     ]
 ;;
@@ -70,6 +71,11 @@ let binding_value_keys =
 
 let request_keys = model_value_keys @ binding_value_keys
 
+(* Only Codex is asked to answer faster. *)
+let http_value_keys =
+  List.filter (fun key -> not (String.equal key Runtime_toml_models.speed_key)) request_keys
+;;
+
 (* What MASC itself does with a conversation that an official client holds. The
    client writes its own requests, and a turn that brings it a temperature is
    refused. *)
@@ -82,6 +88,8 @@ let client_value_keys =
     ]
 ;;
 
+let codex_value_keys = Runtime_toml_models.speed_key :: client_value_keys
+
 (* The request of an internal job is written for its one question. Of the values
    of a step it carries which hosts behind a router may see the prompt. *)
 let job_value_keys = Runtime_toml_bindings.[ provider_only_key; provider_ignore_key ]
@@ -89,8 +97,9 @@ let job_value_keys = Runtime_toml_bindings.[ provider_only_key; provider_ignore_
 (* A completion review goes out like a turn of a Keeper. *)
 let values_sent (place : Schema.step_place) (service : Runtime_service.t) =
   match place, service with
-  | (Order _ | Seat _ | Job (Builtin Verifier)), Http _ -> request_keys
-  | (Order _ | Seat _), (Claude_code | Codex | Acp _) -> client_value_keys
+  | (Order _ | Seat _ | Job (Builtin Verifier)), Http _ -> http_value_keys
+  | (Order _ | Seat _), Codex -> codex_value_keys
+  | (Order _ | Seat _), (Claude_code | Acp _) -> client_value_keys
   | ( Job
         ( Builtin
             ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser | Librarian_memory
@@ -103,13 +112,15 @@ let values_sent (place : Schema.step_place) (service : Runtime_service.t) =
 let request_value_refusals ~path (place : Schema.step_place) service fields =
   let sent = values_sent place service in
   let why key =
-    match place with
-    | Order _ | Seat _ ->
+    match place, (service : Runtime_service.t) with
+    | (Order _ | Seat _), (Claude_code | Codex | Acp _) ->
       Printf.sprintf
         "%s writes its own requests and takes no %s; leave it out of the step"
         (Runtime_service.name service)
         key
-    | Job _ ->
+    | (Order _ | Seat _), Http _ ->
+      Printf.sprintf "%s takes no %s; leave it out of the step" (Runtime_service.name service) key
+    | Job _, (Claude_code | Codex | Acp _ | Http _) ->
       Printf.sprintf
         "the request of an internal job is written for its one question and carries no %s; leave it \
          out of the step"

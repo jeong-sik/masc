@@ -299,73 +299,21 @@ let test_host_level_respects_max_nodes () =
     let nodes = W.host_level ~base:dir ~depth:0 ~max_nodes:25 dir in
     Alcotest.(check int) "node cap" 25 (List.length nodes))
 
-let test_tree_node_limit_default () =
-  Alcotest.(check int) "default" 750 (W.tree_node_limit_of_query None)
+let check_tree_node_limit what expected raw =
+  Alcotest.(check (result int string)) what expected (W.tree_node_limit_of_query raw)
 
-let test_tree_node_limit_invalid_falls_back () =
-  Alcotest.(check int) "invalid" 750 (W.tree_node_limit_of_query (Some "bad"))
+let test_tree_node_limit_default () = check_tree_node_limit "default" (Ok 750) None
+let test_tree_node_limit_clamps_low () = check_tree_node_limit "low" (Ok 1) (Some "0")
+let test_tree_node_limit_clamps_high () = check_tree_node_limit "high" (Ok 2000) (Some "9000")
+let test_tree_node_limit_accepts_valid () = check_tree_node_limit "valid" (Ok 42) (Some "42")
 
-let test_tree_node_limit_clamps_low () =
-  Alcotest.(check int) "low" 1 (W.tree_node_limit_of_query (Some "0"))
-
-let test_tree_node_limit_clamps_high () =
-  Alcotest.(check int) "high" 2000 (W.tree_node_limit_of_query (Some "9000"))
-
-let test_tree_node_limit_accepts_valid () =
-  Alcotest.(check int) "valid" 42 (W.tree_node_limit_of_query (Some "42"))
-
-(* Issue #13191 follow-up: numeric overflow on [int_of_string] used to
-   fall back to the default (750) instead of clamping to the documented
-   maximum (2000), so a client asking for "very large" got fewer nodes
-   than asking for 9000. *)
-let test_tree_node_limit_overflow_clamps_to_max () =
-  Alcotest.(check int) "huge numeric input clamps to max"
-    2000
-    (W.tree_node_limit_of_query (Some "99999999999999999999"))
-
-let test_tree_node_limit_overflow_with_underscores () =
-  Alcotest.(check int) "huge underscore-separated digits clamp to max"
-    2000
-    (W.tree_node_limit_of_query (Some "99_999_999_999_999_999_999"))
-
-let test_tree_node_limit_negative_overflow_clamps_low () =
-  Alcotest.(check int) "huge negative value clamps to 1"
-    1
-    (W.tree_node_limit_of_query (Some "-99999999999999999999"))
-
-let test_tree_node_limit_non_numeric_still_default () =
-  Alcotest.(check int) "non-numeric junk falls back to default"
-    750
-    (W.tree_node_limit_of_query (Some "9000abc"))
-
-(* Reviewer #13222: malformed underscore forms must classify as junk and
-   fall back to the default, not be promoted to overflow.  These mirror
-   OCaml's int_of_string rejection: underscores are only valid between
-   digits, never leading/trailing/adjacent. *)
-let test_tree_node_limit_lone_underscore_is_junk () =
-  Alcotest.(check int) "'_' falls back to default"
-    750
-    (W.tree_node_limit_of_query (Some "_"))
-
-let test_tree_node_limit_trailing_underscore_is_junk () =
-  Alcotest.(check int) "'1_' falls back to default"
-    750
-    (W.tree_node_limit_of_query (Some "1_"))
-
-let test_tree_node_limit_leading_underscore_is_junk () =
-  Alcotest.(check int) "'_1' falls back to default"
-    750
-    (W.tree_node_limit_of_query (Some "_1"))
-
-let test_tree_node_limit_double_underscore_is_junk () =
-  Alcotest.(check int) "'1__2' falls back to default"
-    750
-    (W.tree_node_limit_of_query (Some "1__2"))
-
-let test_tree_node_limit_signed_lone_underscore_is_junk () =
-  Alcotest.(check int) "'+_' falls back to default"
-    750
-    (W.tree_node_limit_of_query (Some "+_"))
+(* An unreadable limit read as the default gave a client that asked for more
+   nodes fewer of them, and did not say so. *)
+let test_tree_node_limit_refuses_an_unreadable_one () =
+  List.iter
+    (fun raw ->
+       Alcotest.(check bool) raw true (Result.is_error (W.tree_node_limit_of_query (Some raw))))
+    [ "bad"; "9000abc"; "_"; "1_"; "_1"; "1__2"; "+_"; "99999999999999999999" ]
 
 let test_workspace_failure_observer_increments_metric () =
   let labels = [("site", "unit_test")] in
@@ -1395,19 +1343,10 @@ let () =
     ; ( "host_level"
       , [ Alcotest.test_case "respects max node cap" `Quick test_host_level_respects_max_nodes
         ; Alcotest.test_case "limit default" `Quick test_tree_node_limit_default
-        ; Alcotest.test_case "limit invalid falls back" `Quick test_tree_node_limit_invalid_falls_back
+        ; Alcotest.test_case "an unreadable limit is refused" `Quick test_tree_node_limit_refuses_an_unreadable_one
         ; Alcotest.test_case "limit clamps low" `Quick test_tree_node_limit_clamps_low
         ; Alcotest.test_case "limit clamps high" `Quick test_tree_node_limit_clamps_high
         ; Alcotest.test_case "limit accepts valid" `Quick test_tree_node_limit_accepts_valid
-        ; Alcotest.test_case "limit overflow clamps to max" `Quick test_tree_node_limit_overflow_clamps_to_max
-        ; Alcotest.test_case "limit overflow with underscores clamps to max" `Quick test_tree_node_limit_overflow_with_underscores
-        ; Alcotest.test_case "limit negative overflow clamps to 1" `Quick test_tree_node_limit_negative_overflow_clamps_low
-        ; Alcotest.test_case "limit non-numeric falls back to default" `Quick test_tree_node_limit_non_numeric_still_default
-        ; Alcotest.test_case "limit lone underscore is junk" `Quick test_tree_node_limit_lone_underscore_is_junk
-        ; Alcotest.test_case "limit trailing underscore is junk" `Quick test_tree_node_limit_trailing_underscore_is_junk
-        ; Alcotest.test_case "limit leading underscore is junk" `Quick test_tree_node_limit_leading_underscore_is_junk
-        ; Alcotest.test_case "limit double underscore is junk" `Quick test_tree_node_limit_double_underscore_is_junk
-        ; Alcotest.test_case "limit signed lone underscore is junk" `Quick test_tree_node_limit_signed_lone_underscore_is_junk
         ; Alcotest.test_case "failure observer increments metric" `Quick
             test_workspace_failure_observer_increments_metric
         ; Alcotest.test_case "failure observer counts when warn suppressed" `Quick

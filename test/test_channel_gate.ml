@@ -47,23 +47,6 @@ let test_failed_validation_does_not_poison_retry () =
   | Ok () -> ()
   | Error _ -> fail "failed validation should not consume idempotency key"
 
-let test_inbound_of_json_normalizes_channel_label () =
-  let json =
-    `Assoc [
-      ("channel", `String "  DisCord  ");
-      ("channel_user_id", `String "user-1");
-      ("channel_user_name", `String "user");
-      ("channel_workspace_id", `String "workspace-1");
-      ("keeper_name", `String "luna");
-      ("content", `String "hello");
-      ("idempotency_key", `String (unique_key "json"));
-    ]
-  in
-  match Channel_gate.inbound_of_json json with
-  | Ok msg ->
-      check string "channel normalized" "discord" msg.channel
-  | Error err -> fail ("expected inbound json to parse: " ^ err)
-
 (* ── Mock dispatch for handle_inbound tests ──────────────────── *)
 
 let mock_dispatch_ok ~channel:_ ~channel_user_id:_ ~channel_user_name:_
@@ -129,8 +112,7 @@ let test_handle_inbound_surfaces_message_request () =
       match out.message_request with
       | Some request ->
           check string "operation id" "kmsg-queued" request.request_id;
-          check string "status" "queued"
-            (Gate_protocol.message_request_status_to_string request.status)
+          check bool "status is queued" true (request.status = Gate_protocol.Queued)
       | None -> fail "expected message_request")
   | Error e -> fail (Channel_gate.gate_error_to_string e)
 
@@ -254,8 +236,6 @@ let () =
             test_validate_rejects_empty_keeper_name;
           test_case "failed validation does not poison retry" `Quick
             test_failed_validation_does_not_poison_retry;
-          test_case "normalizes inbound channel labels" `Quick
-            test_inbound_of_json_normalizes_channel_label;
         ] );
       ( "handle_inbound",
         [

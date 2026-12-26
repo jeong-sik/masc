@@ -1497,6 +1497,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .ap-cmdk-input-row {
+  background-image: var(--look-panel, none);
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -1635,6 +1636,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   padding: var(--sp-2) var(--sp-4);
   border-top: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   font-size: var(--fs-11);
   color: var(--fg-3);
 }
@@ -2290,6 +2292,12 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   font-size: var(--fs-12);
 }
 
+/* The words give way, not the buttons. */
+.ap-toast > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .ap-toast--success { border-left-color: var(--ok); }
 .ap-toast--warning { border-left-color: var(--warn); }
 .ap-toast--error { border-left-color: var(--err); }
@@ -2373,6 +2381,21 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   .ap-topbar {
     padding: 0 var(--sp-2);
     gap: var(--sp-2);
+    height: auto;
+    min-height: var(--topbar-h);
+  }
+  /* Keep the account, theme and command buttons reachable when two alerts
+     share the bar. The alerts can use another line at their natural width. */
+  .ap-topbar-left {
+    flex: none;
+  }
+  .ap-topbar-right {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .ap-topbar-right .ap-prov-wrap {
+    flex: none;
   }
   .ap-switcher-trigger {
     max-width: 148px;

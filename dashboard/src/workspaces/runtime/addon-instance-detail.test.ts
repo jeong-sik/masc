@@ -6,11 +6,13 @@ import {
   actionSchemaOf,
   actionVariants,
   buildAction,
+  currentPages,
   LaneAddonActionForm,
   LaneAddonReadings,
   readingValue,
 } from './addon-instance-detail'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
+import { pageAddress, pageHref } from './addon-page'
 
 const reading = (format: LaneAddonReadingSpec['format'], path: string[] = ['n']): LaneAddonReadingSpec => ({
   lane_id: 'quality', path, label: 'Missing records', unit: 'records', format,
@@ -68,6 +70,59 @@ describe('readingValue', () => {
 })
 
 describe('LaneAddonReadings', () => {
+  it('opens only the current URL declared by the serving worker and never contacts it on render', () => {
+    const address = 'https://viewer.example.test/feeds/active'
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+    try {
+      const worker = instance({ stopping: false, package: { presentation: {
+        description: null, readings: [{ ...reading('url'), label: 'Viewer' }, reading('text', ['title'])],
+      } } })
+      const row = { id: 'new', lane_id: 'a1/quality', kind: 'value', observed_at: 3,
+        fields: { n: address, title: 'https://viewer.example.test/text' } }
+      const el = mount(html`<${LaneAddonReadings} instance=${worker} rows=${[
+        { ...row, id: 'old', observed_at: 2, fields: { n: 'https://viewer.example.test/old' } },
+        { ...row, id: 'other', lane_id: 'b2/quality', observed_at: 4 }, row,
+      ]} />`)
+      const links = [...el.querySelectorAll('a')]
+      expect(links.map(link => link.href)).toEqual([address])
+      expect(links[0]?.target).toBe('_blank')
+      expect(links[0]?.rel.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']))
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it('withdraws a page on a missing or ambiguous latest value, irrespective of event order', () => {
+    const worker = instance({ stopping: false, package: { presentation: {
+      description: null, readings: [reading('url')],
+    } } })
+    const row = { lane_id: 'a1/quality', kind: 'value', observed_at: 3,
+      fields: { n: 'https://viewer.example.test/old' } }
+    const withdrawn = { ...row, fields: {} }
+    expect(currentPages(worker, [withdrawn, row])).toEqual([])
+    expect(currentPages(worker, [row, { ...withdrawn, observed_at: 4 }])).toEqual([])
+    expect(currentPages(worker, [row, { ...withdrawn, kind: 'event', observed_at: 4 }])).toEqual([
+      { label: 'Missing records', address: row.fields.n },
+    ])
+  })
+
+  it('keeps a loopback page local to a direct local dashboard', () => {
+    const address = 'http://127.0.0.1:9010/view'
+    const page = pageAddress(address)
+    if (!page) throw new Error('Expected a page URL')
+    expect(pageHref(page, 'localhost', true)).toBe(address)
+    expect(pageHref(page, 'dashboard.example.test', true)).toBeNull()
+    expect(pageHref(page, '127.0.0.1', false)).toBeNull()
+    expect(pageHref(new URL('http://viewer.example.test'), 'localhost', true)).toBeNull()
+  })
+
+  it.each(['javascript:open()', 'https://user@viewer.example.test', 'https://viewer.example.test/path?',
+    'https://viewer.example.test/path#', 'https://viewer.example.test/a\tb', 'https://viewer.example.test/%0a',
+    'https://viewer.example.test/\\other', 'http://127.1/view', 'http://viewer.example.test/view', 'http://localhost/view'])('rejects a non-public page %s', address => {
+    expect(readingValue(reading('url'), { n: address }).kind).toBe('unavailable')
+  })
+
   it('shows only rows owned by the selected instance', () => {
     const el = mount(html`<${LaneAddonReadings} instance=${instance()} rows=${[
       { id: '1', lane_id: 'a1/quality', title: 'mine', observed_at: 1_797_499_906, fields: { n: 4 } },

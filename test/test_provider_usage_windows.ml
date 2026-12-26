@@ -1775,7 +1775,7 @@ let reported scope =
 ;;
 
 let codex_exec : Runtime_execution.codex_app_server =
-  { Runtime_execution.cli_path = "/usr/bin/true"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
+  { Runtime_execution.cli_path = "/usr/bin/true"; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 1.0 }
 
 let antigravity_read : Read.antigravity_read =
   { Read.cli_path = "/usr/bin/true"; oauth_source = "/nonexistent/oauth" }
@@ -2580,7 +2580,6 @@ command = "/usr/bin/true"
 protocol = "acp"
 driver = "muse_code"
 command = "/usr/bin/true"
-credentials = { type = "file", path = %S }
 
 [runtime.services.antigravity.models.claude-opus-5-5-high]
 max-context = 128000
@@ -2600,7 +2599,7 @@ max-context = 128000
 [runtime.services.muse_code.models.claude-opus-5-5-high]
 max-context = 128000
 |}
-    oauth_file other_file oauth_file
+    oauth_file other_file
 ;;
 
 let require_runtime id =
@@ -2645,16 +2644,16 @@ let test_acp_model_admission () =
   refused "other member of the same group" sonnet reset (check_model sonnet);
   permitted "Gemini still has room" (check_model gemini);
   permitted "different account" (check_model "usage_other.claude-opus-5-5-high");
-  let muse = "usage_muse.claude-opus-5-5-high" in
-  check bool "the other driver sees the same usage scope" true
-    (Runtime_quota_window.scope_equal scope (scope_of muse));
-  permitted "different host" (check_model muse);
-  let unsigned = "usage_unsigned.claude-opus-5-5-high" in
-  let report =
-    decode_ok (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+  let permitted_on_a_spent_report name id =
+    let report =
+      decode_ok
+        (Usage.decode_antigravity_usage (Yojson.Safe.from_string antigravity_usage_response))
+    in
+    Usage.record ~scope:(scope_of id) ~observed_at:now report;
+    permitted name (check_model id)
   in
-  Usage.record ~scope:(scope_of unsigned) ~observed_at:now report;
-  permitted "no declared account" (check_model unsigned);
+  permitted_on_a_spent_report "different host" "usage_muse.claude-opus-5-5-high";
+  permitted_on_a_spent_report "no declared account" "usage_unsigned.claude-opus-5-5-high";
   permitted "unknown model" (check_model "usage_pool.claude-opus-5-5-high-future");
   permitted "unknown CLI default" (check_model "usage_pool.default");
   permitted "at the reported reset" (check_model ~at:reset claude);
@@ -2700,11 +2699,11 @@ let test_model_group_preflight () =
   let walk ~on_check candidates =
     let sent = ref [] and waits = ref [] in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn { keeper_name = "model-group-test" })
         ~runtime_id:"usage_pool" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Not_composed)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Not_composed)
         ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
           check bool "no request left the host" true
             (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
@@ -2884,12 +2883,12 @@ pool-wait = "pool_lane"
   let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
   let deferred = ref None and terminal = ref None in
   let retry_deferral =
-    { Keeper_lane_walk.continuation =
-        Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry }
+    { Keeper_walk_deferral.continuation =
+        Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry }
     ; on_deferred = (fun lane -> deferred := Some lane) }
   in
   let err =
-    match Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    match Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
         ~runtime_id:assignment_id ~runtime_id_of:Fun.id ~retry_deferral
         ~on_lane_terminal_error:(fun t -> terminal := Some t)

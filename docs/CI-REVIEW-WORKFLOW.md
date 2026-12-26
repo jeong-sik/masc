@@ -44,7 +44,17 @@ type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file; a native stack runs it once, at its top.
-`pr-python-bin-free.yml` also runs on every pull request, and
+The `changes` job passes every changed path to the Dune suite selector,
+including deletions and both names of a move. It reads the diff once, keeps
+paths in a NUL-delimited file and shares one checkout with the radio tests.
+Only the optional `targeted-ocaml` job needs a second runner for these suites.
+At the top of a native stack the diff starts at the stack base. Lower layers
+skip selection and execution. A layer split out for independent delivery
+needs a fresh selection against its own base to obtain a standalone result.
+The Python checks in `pr-python-bin-free.yml` run for installer, script, test
+fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
+workflow inputs selected by `pr_source_changes.py`. They also support manual
+dispatch. A skipped job provides no test result.
 `alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
 other than main, or on a tag push.
@@ -70,6 +80,21 @@ two minutes is an example of their size, not a fixed cap, job timeout or pass/fa
 boundary. Existing stalled-job and runner hang guards are separate resource
 safeguards. Incomplete or skipped coverage is never a successful build or test
 result.
+
+Choose the failure a test must catch before choosing a suite. For example,
+reject a submission, submit a revision and read back both decisions in
+the task history after accepting the revision.
+Keep a separate test for a write failure or a race that this sequence cannot
+reproduce. Remove a lower-level check once the same fault breaks the feature
+test. A refactor that preserves the outcome should leave the test intact.
+
+Continue independent source review while checks run. Before adding a PR
+check, look for distinct P0/P1 failures it would catch before merge. Trace
+the failing head to the diagnosis, fix and passing case. Count repeated
+stack failures with the same cause once. Compare recovery work with runner
+time, time from approval until required checks finish, and actual conflict
+repairs separately. Parallel job time can overlap review and a shared file
+path alone does not establish a conflict.
 
 Choose suites that exercise the change. For edits under `config/tools/`,
 include `test_tool_definition_toml`. It loads the same immutable
@@ -108,24 +133,50 @@ when that coverage is needed; it does not grant merge permission.
 
 `test.yml` runs on explicit dispatch and as the optional `targeted-ocaml` job of
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
-When a restack starts two runs for one merge commit, the first runs those
-suites. The second shows `targeted-ocaml` skipped, and the summary of its
-`select-ocaml-suites` job links the first run.
+Run full stack regression manually when the combined changes warrant it.
+Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
+run URL. Stack size and time of day do not trigger a full run. Release
+candidates still need every stage of `release-candidate.yml` at the candidate SHA.
+After a restack, the second run can reuse the first run's active or successful
+test job only for the same merge commit and comparison base. The `changes`
+summary links the first run. It uses `actions: read` to check the earlier
+job. If the job was skipped, used a different base or cannot be verified,
+the second run tests the selected suites. When both runs select suites
+before either test job exists, both run the tests. If the first run later fails or is
+cancelled, rerun all jobs of the second run to select suites again.
+
+Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
+starts no test job. If selection fails, the optional
+`targeted-ocaml` job fails before setup. Check the checkout and selection
+steps in `changes`, then rerun all jobs. A checkout failure also fails
+`changes` when the required radio tests need that checkout. Checkout and
+selection each have a two-minute limit so a stalled step leaves the original
+five minutes for required checks.
+
 A suite is selected when its own source changed or when it uses a changed module.
 Its sources are its driver and the modules of the same Dune stanza that the driver
 reaches, so a suite split into modules is selected as one file would be.
+A suite a rule of `test/dune` runs without an OCaml driver, in Python, Node or a
+shell, is selected when a file the rule names in `(deps ...)` changed. OCaml
+suites also run when a declared script, HTML page or stylesheet changes.
+For `source_tree` and `glob_files`, Git's changed paths determine the file type
+even when the file was removed. Shared prompt data alone selects no suite.
 A constructor with the module's name is no use of it, and a change under
 `test/deps`, the fixtures suites share, selects no suite by itself: `type-check`
 compiles every suite that uses them.
-An empty `suite` runs the full root `@runtest`; named suites run on the targeted
-path. Both paths install the native media tools, the presentation verification
-inputs and pnpm. Only targeted runs install the Codex CLI: in run 50627606397 a
-failing Codex suite left `/tmp/.git`, and unrelated suites that share `/tmp`
-then failed. Without the pinned codex-cli on PATH `test_codex_read_boundary`
-skips its cases.
+An empty `suite` runs the full root `@runtest`. Named suites run on the targeted
+path. On PRs, `workflow_setup` in `scripts/ci/targeted_suites.py` combines the
+host requirements of the selected suites. Declare a new dependency there
+using the name printed by the selector, including the directory for nested
+suites. Presentation tests also need native media tools and the managed
+parser tests. The real Codex boundary skips cases without its pinned CLI.
+Manual runs accept paths and aliases, so they always prepare native media,
+presentation inputs and pnpm. Manual targeted runs also install Codex. The
+full run keeps Codex off PATH because a failed run left `/tmp/.git` for
+unrelated suites (run 50627606397).
 The full path always builds the Keeper sandbox image. A targeted run builds it
 only when one of a selected suite's sources names `live_sandbox_image_tag` or
-`MASC_TEST_ALLOW_REAL_DOCKER` (`scripts/ci/targeted_suites.py needs-sandbox`).
+`MASC_TEST_ALLOW_REAL_DOCKER`.
 
 Full type checking, release
 profile, dashboard, behavioral suites and distribution/installation
@@ -275,3 +326,43 @@ available. A failed-job rerun can reuse installation artifacts from an earlier
 successful job in the same run. The exact RC-checked release body travels with
 the receipt and is not regenerated at publication. Missing or expired artifacts require another RC; rebuilding inside the
 publication job would no longer publish the bytes that were verified.
+
+## Generate dashboard Relay files on GitHub
+
+Commit your query and push its branch. Use a trusted source commit in
+this repository. The manual job runs its dashboard dependencies and
+generator on a hosted Ubuntu runner with read-only repository access.
+It runs only when you supply `dashboard-relay-source-sha`.
+
+```bash
+source_sha=$(git rev-parse HEAD)
+gh workflow run pr-check.yml --ref main -f dashboard-relay-source-sha="$source_sha"
+```
+
+Use the run URL returned by the command. After the job passes, run
+the following from the same clean worktree. Set `run` to that run ID.
+The artifact name includes the attempt so a retry selects its own patch.
+
+```bash
+(
+  set -eu
+  attempt=$(gh run view "$run" --json attempt --jq .attempt)
+  mkdir -p .tmp
+  out=$(mktemp -d .tmp/relay.XXXXXXXX)
+  gh run download "$run" -n "dashboard-relay-$source_sha-$attempt" -D "$out"
+  test "$(cat "$out/workflow.sha")" = "$(gh run view "$run" --json headSha --jq .headSha)"
+  test "$(cat "$out/source.sha")" = "$source_sha"
+  test "$(git rev-parse HEAD)" = "$source_sha"
+  test -z "$(git status --porcelain)"
+  git apply --stat --allow-empty "$out/relay.patch"
+  git apply --check --allow-empty "$out/relay.patch"
+  git apply --allow-empty "$out/relay.patch"
+  git status --short
+)
+```
+
+`workflow.sha` identifies the workflow revision. `source.sha` identifies
+the dashboard input. The patch includes new, changed and removed Relay
+operations and the persisted document list. It is empty when the files
+are current. Review the resulting files before committing them. The PR
+checks still validate the committed files.

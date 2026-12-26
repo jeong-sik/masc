@@ -130,6 +130,11 @@ base path:
 The writer is the one the HTTP setup route uses: the same revision guard, and
 the same refusal to publish a section the loader would reject.
 
+`--voice` goes to the endpoint `macos-say` and `--model` to `whisper-local`.
+When an endpoint of another kind has that id, as the one in
+[Local STT](#local-stt) does, the command answers that the id already names
+another provider, exits 1 and writes nothing.
+
 `--voice` is looked up in the list `--list-voices` prints before anything is
 written, ignoring ASCII case as `say` does. `say` would speak a name it does not
 print in another voice and exit 0, so a name that is not in the list is
@@ -582,6 +587,11 @@ built — not a string match on the URL:
 The two command kinds take an optional `command` naming the executable and
 refuse a `base_url`.
 
+An address (`base_url`, `mcp_url`) starts with `http://` or `https://` and names
+a host, without a user name. Any other text fails the load with the name of the
+field. Plain `http://` is for a server on this computer or network: it sends the
+key and the audio unencrypted.
+
 `voice_tuning` (stability / similarity_boost / style) is ElevenLabs vocabulary
 and is not sent to an `openai_compat` endpoint, which never asked for it.
 A voice id is provider-specific in the same way, so the fallback chain resolves
@@ -658,9 +668,9 @@ without them, and the answer says `"hints":"not_taken"`. Without either option
 the answer has no `hints`.
 
 The server takes a request of up to `transport.max_body_bytes`, 20 MiB unless
-it is changed: about 11 minutes of 16 kHz mono WAV. An HTTP endpoint has 30
-seconds to answer, or `voice_bridge.http_request_timeout_sec` when that is
-shorter. Send a long recording as MP3, or in parts.
+it is changed: about 11 minutes of 16 kHz mono WAV. Send a longer recording as
+MP3, or in parts. [How long one request may take](#how-long-one-request-may-take)
+says when an endpoint that is still working on it is given up.
 
 Measured 2026-12-25 by uploading to OpenAI directly, not with this command:
 `gpt-transcribe` on the first ten minutes of one
@@ -683,6 +693,13 @@ can send it twice, and stderr says so. `--status-fd` gets a code for the reason;
 `masc voice-transcribe --help` lists them. Interrupting the command does not
 call back a recording the server has received. A mistake in the arguments ends
 with 124, or 2 for an unusable `--status-fd`, and writes no code.
+
+### How long one request may take
+
+An endpoint's `timeout_seconds` ends one clip or one transcription there,
+whether the endpoint answers over HTTP or by a command. An endpoint that names
+none takes `[voice_bridge] http_request_timeout_sec`. A `voice_mcp` call that
+names none waits five seconds.
 
 ### There is no retry count
 
@@ -1168,5 +1185,6 @@ local STT/TTS server remains an external step using that server's own command.
 ### Verification and voice bridge checks
 
 - Wizard question order and `[voice]` TOML save/load round-trips are covered by `test/voice_wizard/test_voice_wizard.ml`, `test/voice_setup/test_voice_setup.ml`, and `test/voice_setup_routes/test_voice_setup_routes.ml`.
-- Voice bridge state and transport behavior (`lib/voice_bridge_core/voice_bridge_core.mli`, `lib/voice_bridge_core/voice_bridge_transport.mli`) are covered by `test/test_voice_bridge_error.ml`, `test/test_voice_bridge_watched_work.ml`, and `test/test_env_config_voice_bridge_timeouts.ml`.
+- `test/test_voice_bridge_watched_work.ml` distinguishes an answer received at the deadline from a timeout with no answer.
+- `test/test_runtime_setting_set.ml` saves and reads separate timeouts for the HTTP request and the local test tone.
 

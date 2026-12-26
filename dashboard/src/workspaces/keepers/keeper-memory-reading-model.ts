@@ -83,10 +83,24 @@ export function orderMemoryRows(
   const recent = (a: MemoryReadingRow, b: MemoryReadingRow) =>
     latest(b) - latest(a)
     || b.searches - a.searches || b.changes.length - a.changes.length || a.id.localeCompare(b.id)
-  switch (order) {
-    case 'recent': return matching.filter(row => row.appearances.length > 0).sort(recent)
-    case 'search': return matching.filter(row => row.searches > 0).sort((a, b) => b.searches - a.searches || recent(a, b))
-    case 'changes': return matching.filter(row => row.changes.length > 0)
+  if (order === 'changes') {
+    const linked = matching.filter(row => row.changes.length > 0)
       .sort((a, b) => b.changes.length - a.changes.length || b.changes[0]!.revision - a.changes[0]!.revision || recent(a, b))
+    return { linked, stored: [] }
   }
+  // A stored fact can answer a text query without evidence tying it to a
+  // selected turn. Partition by the same criterion used to rank that view.
+  const hasTurn = (row: MemoryReadingRow) => order === 'recent' ? row.appearances.length > 0 : row.searches > 0
+  const linked = matching.filter(hasTurn).sort(order === 'recent' ? recent : (a, b) => b.searches - a.searches || recent(a, b))
+  const stored: RichOrdinaryMemoryFact[] = []
+  if (term || !linked.length) {
+    for (const row of matching) {
+      if (hasTurn(row) || !row.fact?.claim) continue
+      const eligible = order === 'search' ? row.fact.retrieved_count > 0 : term.length > 0 || row.fact.last_seen !== 0
+      if (eligible) stored.push(row.fact)
+    }
+    stored.sort((a, b) => (order === 'search' ? b.retrieved_count - a.retrieved_count : memoryDateKey(b.last_seen) - memoryDateKey(a.last_seen))
+      || a.memory_id.localeCompare(b.memory_id))
+  }
+  return { linked, stored }
 }

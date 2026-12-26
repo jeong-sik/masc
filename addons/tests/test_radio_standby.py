@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from media_vault import MediaVault
 from models import ControlCommand, LiveConfig, PlaybackMode, SegmentKind, SignalKind, TrackSource

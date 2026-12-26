@@ -124,9 +124,11 @@ let a_guest_s_mention_reads_by_the_names_on_record () =
   check string "invited" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000820");
   rig.drain ();
+  let book = Keeper_slack_channel_names.open_app ~keeper_name:Rig.keeper ~team_id:Rig.team in
+  Fun.protect ~finally:(fun () -> Keeper_slack_channel_names.close book) @@ fun () ->
   List.iter
     (fun (channel_id, name) ->
-       Keeper_slack_channel_names.remember ~keeper_name:Rig.keeper ~channel_id ~name)
+       Keeper_slack_channel_names.remember book ~channel_id ~name)
     [ Rig.channel, "general"; "C0PRIVATE", "hiring" ];
   let asked_slack = !(rig.slack_calls) in
   check string "a mention in a channel" "durable"

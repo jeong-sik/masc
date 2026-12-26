@@ -2,7 +2,7 @@
 
 import type { BilingualCopy } from '../../lib/copy'
 import { accountsFor, everyStep, haltOf, serviceNamed, type ModelAccount, type ModelCall, type ModelService, type ModelSettings, type ModelStanding, type ModelStep } from './model-types'
-import { clockWords } from './words'
+import { backWords, clockWords } from './words'
 
 /** `rest` is called again without anybody's help, `bad` waits for a person. */
 export type Tone = 'ok' | 'rest' | 'bad' | 'off'
@@ -63,7 +63,7 @@ function refusedWords(renewal: Renewal): BilingualCopy {
     case 'login':
       return { ko: '로그인이 필요합니다', en: 'You need to sign in' }
     case 'key':
-      return { ko: '키를 바꾸세요', en: 'Replace its key' }
+      return { ko: '키를 교체하세요', en: 'Replace its key' }
     case 'elsewhere':
       return { ko: '이 계정이 거절됐습니다', en: 'This account was refused' }
   }
@@ -81,8 +81,8 @@ export function askedOf(
 export const hasNoProgram = ({ enabled, standing }: Pick<ModelAccount, 'enabled' | 'standing'>): boolean =>
   toneOf(enabled, standing) === 'bad' && standing?.cause === 'PROGRAM_MISSING'
 
-/** `service` is what the client is called. Each of those ends in a vowel, so the particle is always the same. */
-export const notHereWords = (service: string): BilingualCopy => ({ ko: `${service}가 이 컴퓨터에 없습니다`, en: `${service} is not on this computer` })
+/** `service` is what the client is called. Neutral Korean phrasing avoids batchim-sensitive particles. */
+export const notHereWords = (service: string): BilingualCopy => ({ ko: `이 컴퓨터에 ${service} 프로그램이 없습니다`, en: `${service} is not on this computer` })
 
 const labelIn = (settings: ModelSettings, serviceName: string): string => serviceNamed(settings, serviceName)?.label ?? serviceName
 
@@ -106,9 +106,9 @@ export function outlookOf({ enabled, standing }: ModelCall): Outlook {
 function causeWords(service: string, cause: Cause, renewal: Renewal): BilingualCopy {
   switch (cause) {
     case 'RATE':
-      return { ko: '한꺼번에 너무 많이 불렀습니다', en: 'Called too often at once' }
+      return { ko: '요청 속도 한도', en: 'Rate limit reached' }
     case 'WINDOW':
-      return { ko: '한도를 다 썼습니다', en: 'Allowance used up' }
+      return { ko: '사용량 한도 초과', en: 'Usage limit reached' }
     case 'PAYMENT':
       return { ko: '구독과 결제를 확인하세요', en: 'Check the subscription and payment' }
     case 'CREDENTIAL':
@@ -118,25 +118,25 @@ function causeWords(service: string, cause: Cause, renewal: Renewal): BilingualC
     case 'PROGRAM_MISSING':
       return notHereWords(service)
     case 'REQUEST':
-      return { ko: '서비스가 요청을 모두 거절합니다', en: 'The service refuses every request' }
+      return { ko: '제공자가 요청을 모두 거절합니다', en: 'The service refuses every request' }
     case 'PROVIDER':
-      return { ko: '서비스가 답하지 않았습니다', en: 'The service did not answer' }
+      return { ko: '제공자가 응답하지 않았습니다', en: 'The service did not answer' }
     case 'CONNECTION':
       return { ko: '연결하지 못했습니다', en: 'Could not connect' }
     case null:
     case undefined:
-      return { ko: '답하지 못했습니다', en: 'It did not answer' }
+      return { ko: '응답하지 못했습니다', en: 'It did not answer' }
     default: {
       const unnamed: '%future added value' = cause
       void unnamed
-      return { ko: '답하지 못했습니다', en: 'It did not answer' }
+      return { ko: '응답하지 못했습니다', en: 'It did not answer' }
     }
   }
 }
 
 export const UNKNOWN: BilingualCopy = { ko: '상태를 모릅니다', en: 'State unknown' }
 
-const IN_ITS_TURN: BilingualCopy = { ko: '차례가 오면 다시 불러 봅니다', en: 'Tried again in its turn' }
+const IN_ITS_TURN: BilingualCopy = { ko: '차례가 오면 다시 시도합니다', en: 'Tried again in its turn' }
 
 /** When it is called again. Until the time a provider states, it is not. A time MASC set itself only puts it after every other one. */
 function returnWords(until: ModelStanding['until'], now: number): BilingualCopy {
@@ -144,22 +144,22 @@ function returnWords(until: ModelStanding['until'], now: number): BilingualCopy 
   const when = clockWords(until.at, now)
   switch (until.by) {
     case 'PROVIDER':
-      return { ko: `${when.ko}에 돌아옵니다`, en: `Back ${when.en}` }
+      return backWords(until.at, now)
     case 'MASC':
-      return { ko: `${when.ko}까지 맨 나중에 부릅니다`, en: `Called last until ${when.en}` }
+      return { ko: `${when.ko}까지 후순위로 호출합니다`, en: `Called last until ${when.en}` }
     // Whoever set the time, it is over by then.
     default: {
       const unnamed: '%future added value' = until.by
       void unnamed
-      return { ko: `${when.ko} 뒤에 다시 불러 봅니다`, en: `Tried again after ${when.en}` }
+      return { ko: `${when.ko} 뒤에 다시 시도합니다`, en: `Tried again after ${when.en}` }
     }
   }
 }
 
 /** What the server says of an account that something calls. */
 function standingWords(service: string, renewal: Renewal, standing: ModelStanding, now: number): BilingualCopy {
-  if (standing.state === 'VERIFIED') return { ko: '쓸 수 있습니다', en: 'Ready' }
-  if (standing.state === 'UNVERIFIED') return { ko: '아직 써 보지 않았습니다', en: 'Not used yet' }
+  if (standing.state === 'VERIFIED') return { ko: '사용 가능', en: 'Ready' }
+  if (standing.state === 'UNVERIFIED') return { ko: '아직 확인 기록이 없습니다', en: 'Not verified yet' }
   const tone = toneOf(true, standing)
   if (tone === 'off') return UNKNOWN
   const why = causeWords(service, standing.cause, renewal)
@@ -197,7 +197,7 @@ export function accountFor(settings: ModelSettings, { service, model }: Pick<Mod
 export function accountWords(settings: ModelSettings, service: ModelService, account: ModelAccount, now: number): BilingualCopy {
   if (!account.enabled) return { ko: '꺼 두었습니다', en: 'Turned off' }
   if (account.standing) return standingWords(service.label, renewalOf(service.kind, account.billing), account.standing, now)
-  return isUncalled(settings, account) ? { ko: '부르는 곳이 없습니다', en: 'Nothing calls it' } : UNKNOWN
+  return isUncalled(settings, account) ? { ko: '호출하는 곳이 없습니다', en: 'Nothing calls it' } : UNKNOWN
 }
 
 export interface StepState {
@@ -241,7 +241,7 @@ function silentState(settings: ModelSettings, step: ModelStep): StepState {
     return { tone: 'bad', words: { ko: '계정 순서를 정하세요', en: 'Put its accounts in order' } }
   }
   return accountsFor(settings, step.service, step.ownAccounts).some((account) => account.enabled)
-    ? { tone: 'off', words: { ko: '앞 번호에서 이미 부릅니다', en: 'Already called by an earlier step' } }
+    ? { tone: 'off', words: { ko: '앞 단계에서 이미 호출합니다', en: 'Already called by an earlier step' } }
     : NO_ACCOUNT
 }
 
@@ -264,5 +264,5 @@ export function stepState(settings: ModelSettings, step: ModelStep, now: number)
   if (!standing || tone === 'off') return { tone: 'off', words: UNKNOWN }
   if (tone !== 'rest' || !standing.until) return { tone, words: causeWords(labelIn(settings, step.service), standing.cause, renewalIn(settings, step.service, soonest.account)) }
   const returns = returnWords(standing.until, now)
-  return { tone, words: standing.until.by === 'PROVIDER' ? { ko: `쉬는 중, ${returns.ko}`, en: `Resting. ${returns.en}` } : returns }
+  return { tone, words: standing.until.by === 'PROVIDER' ? { ko: `휴식 중 · ${returns.ko}`, en: `Resting. ${returns.en}` } : returns }
 }

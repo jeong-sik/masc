@@ -1,4 +1,4 @@
-The fonts of the Lanes looks, each cut down to the letters the looks draw. Where a name is reserved, the font carries another.
+The fonts of the Lanes looks, including the shared subsets in src/assets/fonts. Where a name is reserved, the font carries another.
 
 bagel.woff2
 Copyright 2022 The Bagel Fat Project Authors (https://github.com/JAMO-TYPEFACE/BagelFat)

@@ -93,8 +93,8 @@ let lines view =
     title view ~ko:"내부 작업" ~en:"Internal jobs"
       ~about:
         ([
-           ("MASC가 뒤에서 부르는 모델입니다.", "What MASC calls behind the scenes.");
-           ("Keeper의 답과는 따로입니다.", "It is apart from the answers of your Keepers.");
+           ("MASC가 뒤에서 호출하는 모델입니다.", "What MASC calls behind the scenes.");
+           ("Keeper의 응답과는 따로입니다.", "It is apart from the answers of your Keepers.");
          ]
         @
         if Models_rows.all_run view.settings then

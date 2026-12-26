@@ -17,6 +17,7 @@ val speaker : string -> string -> Radio_station_config.speech -> (string, string
 (** How somebody speaks, by their name. *)
 
 val save : Addon_records.Writes.t option -> string -> was:string -> string -> (unit, string) result
-(** Puts a text into the file at this path. Refused when the file does not hold
-    [was] any more, so that nobody's change is lost. The file is then
-    its owner's alone to read. *)
+(** Check the expected contents and permissions before staging and again
+    immediately before rename. Only a change writes a new, owner-only file.
+    As with the station itself, writers must serialize the final check and
+    rename. An independent editor does not share that protocol. *)

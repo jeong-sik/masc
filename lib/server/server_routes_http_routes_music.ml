@@ -1,16 +1,17 @@
 module Http = Http_server_eio
 module Carried = Lane_addon_carried
 
-let package_id = "music-studio"
+let package_id = Carried.name Carried.Music_studio
 
-let project_root masc_root = Filename.concat (Filename.concat masc_root Common.tui_music_dirname) "projects"
+let project_arguments masc_root =
+  [ "--project-root"; Filename.concat (Filename.concat masc_root Common.tui_music_dirname) "projects" ]
 
 (* The worker of this build, with the songs that the page changes, too. *)
 let holds_these_songs ~masc_root ~package_source ~command =
   package_source = Lane_addon_config.Carried Carried.Music_studio
   && match command with
-     | [_; _; "--project-root"; projects] -> projects = project_root masc_root
-     | _ -> false
+     | _ :: _ :: arguments -> arguments = project_arguments masc_root
+     | [] | [_] -> false
 
 let select_active_lane ~ready instances =
   let matching (instance : Lane_addon_inventory.inventory_instance) =
@@ -47,6 +48,8 @@ let active_lane ~(config : Workspace.config) ~masc_root =
 let workspace_paths (config : Workspace.config) = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   Server_base_path_diagnostics.served_paths ~cwd:(Config_dir_resolver.current_working_dir ())
     ~effective_base_path:config.base_path ~effective_masc_root:(Workspace.masc_dir config))
+
+let declaration_arguments config = project_arguments (snd (workspace_paths config))
 
 (* What the browser loads, and what Node runs for each command.
    scripts/build-music-studio.sh makes them before the build, and the
@@ -112,7 +115,7 @@ let command state _actor request reqd =
   match installation (), state.Mcp_server.proc_mgr with
   | Ok node, Some mgr ->
       let _, masc_root = workspace_paths config in
-      let root = project_root masc_root in
+      let arguments = project_arguments masc_root in
       Http.Request.read_body_async reqd (fun body ->
         match command_input ~config body with
         | Error (status, code, detail) -> fail request reqd status code detail
@@ -125,7 +128,7 @@ let command state _actor request reqd =
               let stdin = Eio.Flow.string_source input in
               let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
               match Eio.Process.parse_out mgr Eio.Buf_read.take_all ~stdin ~env
-                      [node; program; "--project-root"; root] with
+                      (node :: program :: arguments) with
               | exception (Eio.Io _ | Unix.Unix_error _) ->
                   fail request reqd `Service_unavailable "unavailable" "Music Studio could not finish the request"
               | reply ->

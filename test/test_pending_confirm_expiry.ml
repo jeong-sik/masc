@@ -5,6 +5,11 @@ module Store = Operator_pending_confirm
 module Observation = Masc.Pending_confirm_observation
 module Server_keeper_waiting_inventory = Masc.Server_keeper_waiting_inventory
 
+let operator_inventory config =
+  Server_keeper_waiting_inventory.dashboard_json
+    ~caller:Masc.Keeper_access.Operator_keeper_turn
+    config
+
 let fixture ~token ~expires_at : Store.pending_confirm =
   { confirm_token = token
   ; actor_source = Workspace_hooks.Other_actor
@@ -474,7 +479,7 @@ let test_deadline_observation_failure_and_recovery () =
           check int "timer observation has a distinct error count" 1
             Yojson.Safe.Util.(health |> member "observation_error_count" |> to_int);
           let rows =
-            Yojson.Safe.Util.(Server_keeper_waiting_inventory.dashboard_json config
+            Yojson.Safe.Util.(operator_inventory config
               |> member "global_waiting_on" |> to_list) in
           check bool "waiting inventory identifies the unavailable observer" true
             (List.exists (fun row ->
@@ -601,7 +606,7 @@ let test_observation_does_not_cross_workspace_epoch () =
       check bool "an invalid workspace path is not treated as a foreign workspace" true
         (observation invalid_config = Observation.Scope_unavailable);
       let other_rows =
-        Yojson.Safe.Util.(Server_keeper_waiting_inventory.dashboard_json other_config
+        Yojson.Safe.Util.(operator_inventory other_config
           |> member "global_waiting_on" |> to_list) in
       check bool "the unobserved workspace has an actionable status" true
         (List.exists (fun row ->
@@ -674,7 +679,7 @@ let test_inventory_read_crossing_publication_is_unavailable () =
             ~observation_changed:(fun ~base_path:_ -> ());
           wait_for clock (fun () -> observation config = Observation.Observed);
           Eio.Fiber.fork ~sw (fun () ->
-            Eio.Promise.resolve publish_result (Server_keeper_waiting_inventory.dashboard_json config));
+            Eio.Promise.resolve publish_result (operator_inventory config));
           Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await started);
           Store.write_pending_confirms config [fixture ~token:"new" ~expires_at:None]
           |> Result.get_ok;
@@ -720,7 +725,7 @@ let test_inventory_read_crossing_deadline_is_unavailable () =
             ~observation_changed:(fun ~base_path:_ -> ());
           wait_for clock (fun () -> observation config = Observation.Observed);
           Eio.Fiber.fork ~sw (fun () ->
-            Eio.Promise.resolve publish_result (Server_keeper_waiting_inventory.dashboard_json config));
+            Eio.Promise.resolve publish_result (operator_inventory config));
           Eio.Time.with_timeout_exn clock 2.0 (fun () -> Eio.Promise.await started);
           Eio.Promise.resolve fire_deadline ();
           wait_for clock (fun () -> !reads >= 2 && observation config = Observation.Observed);

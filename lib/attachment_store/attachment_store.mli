@@ -347,9 +347,27 @@ val resize_png_to_cache_path :
     Returns [png_bytes] unchanged without writing [cache_path] when its
     dimensions are already within the quantized bound. *)
 
-val promote_to_durable : t -> id:string -> (meta option, get_error) result
-(** Atomically promote an [Ephemeral] attachment to [Durable]. Returns [Ok None]
-    if absent. *)
+type 'item promote_error =
+  | Not_readable of 'item
+      (** Its id names no attachment, or an [Ephemeral] one that no reader
+          holds. No attachment was changed. *)
+  | Promote_failed of
+      { item : 'item
+      ; error : get_error
+      }
+      (** The store could not be read or written at [item]. An attachment before
+          it may be [Durable] already; asking again is safe. *)
+
+val promote_to_durable :
+  t ->
+  readers:string list ->
+  id:('item -> string) ->
+  'item list ->
+  (unit, 'item promote_error) result
+(** Make the attachments that [items] name [Durable], for a caller who goes by
+    the names [readers]. A [Durable] attachment is open to every member, so its
+    id is not enough: each must be {!readable_by} [readers]. All are checked
+    before the first one changes. *)
 
 val check_ephemeral_pin : t -> keeper:string -> sha256:string -> (bool, string) result
 (** Whether [keeper] currently holds an owned regular ephemeral pin for the
@@ -363,6 +381,12 @@ val evicted_marker_exists : t -> sha256:string -> bool
     64-hex [sha256]. The prune writes the marker after deleting an evicted
     attachment's pin, metadata and bytes, so [true] names eviction; a purge
     via {!delete_unreferenced} removes the marker with everything else. *)
+
+val readable_by : t -> readers:string list -> meta -> (bool, get_error) result
+(** Whether a caller who goes by the names [readers] may read the attachment of
+    [meta]: a [Durable] one is open to every caller the door lets ask, an
+    [Ephemeral] one to a reader that holds a pin on it. [Error _] when a pin
+    cannot be read and no other reader holds one. *)
 
 val can_keeper_read :
   t -> keeper:string -> id_or_sha256:string -> (bool, get_error) result

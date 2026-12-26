@@ -116,19 +116,92 @@ let authorize_raw_keeper_name ~caller ~scope ~allow_unregistered_for_admin raw_k
          ~keeper:(Keeper_id.Keeper_name.to_string keeper_name))
 ;;
 
+let unverified_lane_installation ~installation_id detail =
+  Policy_refusal
+    (Printf.sprintf
+       "cannot verify Keeper authorization for lane installation %s: %s"
+       installation_id
+       detail)
+;;
+
+let authorize_lane_visibility ~refusal ~access ~keeper_caller ~scope visibility =
+  Lane_addon_visibility.require_visibility_for_caller ~access ~keeper_caller ~scope visibility
+  |> Result.map_error (function
+    | Lane_addon_operation.Authorization_unread detail -> Authorization_unread detail
+    | Lane_addon_operation.Request_rejected detail
+    | Lane_addon_operation.Policy_rejected detail
+    | Lane_addon_operation.Runtime_failed detail -> Policy_refusal (refusal detail))
+;;
+
+(* A read must not wait for a container engine during a configuration pass.
+   A change still waits until that pass has finished. *)
+let installation_visibility (scope : Keeper_access_scope.t) =
+  match scope with
+  | Private_read -> Lane_addon_installation_keeper.installation_visibility_now
+  | Private_mutate | Sandbox_or_stop | Operator_admin ->
+    Lane_addon_installation_keeper.installation_visibility
+;;
+
 let authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id =
-  match Lane_addon_installation_keeper.installation_keeper_owner ~config ~installation_id with
-  | Error detail ->
-    Error
-      (Policy_refusal
-         (Printf.sprintf
-            "cannot verify Keeper authorization for lane installation %s: %s"
-            installation_id
-            detail))
+  match installation_visibility scope ~config ~installation_id with
+  | Error detail -> Error (unverified_lane_installation ~installation_id detail)
   | Ok None -> Ok ()
-  | Ok (Some raw_keeper) ->
-    authorize_raw_keeper_name
-      ~caller ~scope ~allow_unregistered_for_admin:false raw_keeper
+  | Ok (Some visibility) ->
+    (* A Keeper's turn does not carry the operator's configuration authority.
+       Linked people are judged by the current account behind their id. *)
+    let access =
+      match caller with
+      | Keeper_access.Caller who -> (Lane_addon_visibility.reader_of_request who).access
+      | Keeper_access.Person_keeper_turn keeper ->
+        Lane_addon_sources.Keeper (Authz_types.Engine_name.to_string keeper)
+      | Keeper_access.Operator_keeper_turn
+      | Keeper_access.Unresolved_turn
+      | Keeper_access.Slack_linked_person _ -> Lane_addon_sources.Unauthenticated
+    in
+    authorize_lane_visibility ~refusal:Fun.id ~access ~keeper_caller:caller ~scope visibility
+;;
+
+(* An act a schedule is given is judged as a direct masc_lane_act call of the
+   same caller. [Server_schedule_consumers] asks again when the act is due, of
+   the scheduler the row names, and can no longer see which credential that was:
+   what a PAT may not do is refused here. A change keeps the scheduler of the
+   row it changes ([stored]), so it asks for them too: what they may not do
+   would fail at every run. An installation that nothing names yet is judged
+   only when the act is due. *)
+let authorize_lane_act ctx ~keeper_caller ~stored ~installation_id =
+  match
+    Lane_addon_installation_keeper.installation_visibility ~config:ctx.config ~installation_id
+  with
+  | Error detail -> Error (unverified_lane_installation ~installation_id detail)
+  | Ok None -> Ok ()
+  | Ok (Some visibility) ->
+    (* [refusal] words a decision. Records that could not be read decided
+       nothing, so they are reported as they are. *)
+    let may_act ~refusal ~access ~keeper_caller =
+      authorize_lane_visibility
+        ~refusal ~access ~keeper_caller ~scope:Keeper_access_scope.Private_mutate visibility
+    in
+    let access =
+      match ctx.caller with
+      | Operator_caller (_ : string) -> Lane_addon_sources.Operator_configuration
+      | Named_caller name -> Lane_addon_sources.Keeper name
+      | Unnamed_caller -> Lane_addon_sources.Unauthenticated
+    in
+    let* () = may_act ~refusal:Fun.id ~access ~keeper_caller in
+    (match stored with
+     | None -> Ok ()
+     | Some (row : Schedule_domain.schedule_request) ->
+       let access, keeper_caller = Schedule_lane_act.acts_as row.scheduled_by in
+       may_act
+         ~refusal:
+           (Printf.sprintf
+              "schedule %s acts as %s, who scheduled it and may not act on lane \
+               installation %s: %s"
+              row.schedule_id
+              row.scheduled_by.id
+              installation_id)
+         ~access
+         ~keeper_caller)
 ;;
 
 let authorize_schedule_row_keeper
@@ -163,14 +236,21 @@ let authorize_schedule_row_keeper
        authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id)
 ;;
 
-let schedule_readable_by ~config ~caller (request : Schedule_domain.schedule_request) =
-  Result.is_ok
-    (authorize_schedule_row_keeper
-       ~config
-       ~caller
-       ~scope:Keeper_access_scope.Private_read
-       ~allow_unregistered_for_admin:false
-       request)
+(* A schedule is read by who reads the Keeper it wakes. Nobody reads a Keeper
+   that is not registered, and an Admin session or an Operator Keeper's turn
+   may make a schedule for one. Those two read its row, or nobody could find
+   it again. *)
+let authorize_schedule_read ~config ~caller request =
+  authorize_schedule_row_keeper
+    ~config
+    ~caller
+    ~scope:Keeper_access_scope.Private_read
+    ~allow_unregistered_for_admin:true
+    request
+;;
+
+let schedule_readable_by ~config ~caller request =
+  Result.is_ok (authorize_schedule_read ~config ~caller request)
 ;;
 
 let plain result = Result.map_error (fun message -> Refusal message) result
@@ -270,40 +350,6 @@ let caller_actor ctx ~instead =
     | Named_caller _ | Unnamed_caller -> Schedule_domain.Automated_actor
   in
   Ok Schedule_domain.{ id; kind; display_name = None }
-;;
-
-(* The actor fields are not in the tool schemas, but a call that skips schema
-   validation can still send them. A field that names an actor other than the
-   caller is refused rather than ignored, so the caller learns the record is
-   not what it asked for; a field that names the caller changes nothing. *)
-let refuse_other_actor ~(actor : Schedule_domain.actor) ~prefix args =
-  let mismatch field given described =
-    Error
-      (Typed_refusal
-         { kind = Schedule_contract_values.Refusal_actor_mismatch
-         ; message =
-             Printf.sprintf
-               "%s names %s but the caller is %s; the actor is the caller, so \
-                omit the field"
-               field given described
-         ; facts =
-             [ "field", `String field
-             ; "caller", `String actor.id
-             ; "caller_kind", `String (Schedule_domain.actor_kind_to_string actor.kind)
-             ; "given", `String given
-             ]
-         })
-  in
-  let id_field = prefix ^ "_id" in
-  let kind_field = prefix ^ "_kind" in
-  let kind = Schedule_domain.actor_kind_to_string actor.kind in
-  match string_opt args id_field with
-  | Some given when not (String.equal given actor.id) ->
-    mismatch id_field given actor.id
-  | Some _ | None ->
-    (match string_opt args kind_field with
-     | Some given when not (String.equal given kind) -> mismatch kind_field given kind
-     | Some _ | None -> Ok ())
 ;;
 
 let parse_due_at_iso8601 value =
@@ -412,33 +458,6 @@ let source_of_requester (requested_by : Schedule_domain.actor) =
   | Schedule_domain.Human_operator -> Schedule_domain.Operator_request
   | Schedule_domain.Automated_actor -> Schedule_domain.Automated_request
   | Schedule_domain.System -> Schedule_domain.System_request
-;;
-
-(* [source] is not in the tool schemas; a call that skips schema validation
-   can still send it. One that disagrees with the requester is refused, the
-   same rule as the actor fields in [refuse_other_actor]. *)
-let refuse_other_source ~(requested_by : Schedule_domain.actor) ~source args =
-  let derived = Schedule_domain.schedule_source_to_string source in
-  match strict_string args "source" with
-  | Error refusal -> Error refusal
-  | Ok (Some given) when not (String.equal given derived) ->
-    let requester_kind = Schedule_domain.actor_kind_to_string requested_by.kind in
-    Error
-      (Typed_refusal
-         { kind = Schedule_contract_values.Refusal_actor_mismatch
-         ; message =
-             Printf.sprintf
-               "source %s does not match the requester %s (%s); the source \
-                follows the requester, so omit the field"
-               given requested_by.id requester_kind
-         ; facts =
-             [ "field", `String "source"
-             ; "requester", `String requested_by.id
-             ; "requester_kind", `String requester_kind
-             ; "given", `String given
-             ]
-         })
-  | Ok (Some _ | None) -> Ok ()
 ;;
 
 let status_of_arg args =
@@ -1012,7 +1031,7 @@ let absent_schedule_refusal ~config ~caller state ~schedule_id =
           it. The ledger drops the row of a finished schedule, and \
           masc_schedule_notes_list refuses ids without a row because \
           wake-target authorization requires the schedule row. \
-          masc_schedule_list returns the ids the ledger holds now."
+          masc_schedule_list returns the ids you may read now."
          schedule_id)
 ;;
 
@@ -1331,11 +1350,12 @@ let handle_write
         , Schedule_payload_projection.Lane_act
         , (Some _ | None)
         , Some installation_id ) ->
-        authorize_lane_installation_keeper
-          ~config:ctx.config
-          ~caller:keeper_caller
-          ~scope:Keeper_access_scope.Private_mutate
-          ~installation_id
+        let stored =
+          match target with
+          | New_row _ -> None
+          | Stored_row { stored; _ } -> Some stored
+        in
+        authorize_lane_act ctx ~keeper_caller ~stored ~installation_id
       | Update_schedule, Schedule_payload_projection.Keeper_wake, None, (Some _ | None)
       | (Create_schedule | Update_schedule), Schedule_payload_projection.Lane_act, (Some _ | None), None
       | Create_schedule, Schedule_payload_projection.Keeper_wake, (Some _ | None), (Some _ | None) ->
@@ -1416,8 +1436,6 @@ let handle_write
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    let* () = refuse_other_actor ~actor:caller ~prefix:"requested_by" args in
-    let* () = refuse_other_actor ~actor:caller ~prefix:"scheduled_by" args in
     let* authority = mutation_authority ctx in
     let caller_as_creator () = Ok (caller, caller, payload) in
     let* requested_by, scheduled_by, payload =
@@ -1448,7 +1466,6 @@ let handle_write
       | New_row _ -> caller_as_creator ()
     in
     let source = source_of_requester requested_by in
-    let* () = refuse_other_source ~requested_by ~source args in
     let* expires_at = strict_number args "expires_at_unix" in
     let write_request () =
       let* () =
@@ -1781,8 +1798,11 @@ let cursor_of_args ~owner ~status args =
    Schedule ids are random, though, so a row created while a caller walks the
    pages lands anywhere in that order: one that sorts before the cursor is on
    none of the remaining pages, and a listing started again from the first
-   page shows it. *)
-let handle_list ~tool_name ~start_time ctx args =
+   page shows it.
+
+   A row the caller may not read is left out before the page is cut, so
+   neither the length of a page nor [next_cursor] tells that it exists. *)
+let handle_list ~keeper_caller ~tool_name ~start_time ctx args =
   let parsed =
     let* owner = owner_filter_of_args ctx args in
     let* status = status_of_arg args in
@@ -1807,7 +1827,8 @@ let handle_list ~tool_name ~start_time ctx args =
          |> List.filter (fun request ->
            after_cursor request
            && status_selected status request
-           && owner_filter_matches owner request)
+           && owner_filter_matches owner request
+           && schedule_readable_by ~config:ctx.config ~caller:keeper_caller request)
          |> List.sort
               (fun
                   (left : Schedule_domain.schedule_request)
@@ -1853,14 +1874,7 @@ let handle_get ~keeper_caller ~tool_name ~start_time ctx args =
          ~start_time
          (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
      | Some request ->
-       (match
-          authorize_schedule_row_keeper
-            ~config:ctx.config
-            ~caller:keeper_caller
-            ~scope:Keeper_access_scope.Private_read
-            ~allow_unregistered_for_admin:false
-            request
-        with
+       (match authorize_schedule_read ~config:ctx.config ~caller:keeper_caller request with
         | Error refusal -> refusal_result ~tool_name ~start_time refusal
         | Ok () ->
           let last_wake =
@@ -1885,7 +1899,6 @@ let handle_cancel ~keeper_caller ~tool_name ~start_time ctx args =
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    let* () = refuse_other_actor ~actor:cancelled_by ~prefix:"cancelled_by" args in
     let* _stored =
       authorize_row_change
         ~keeper_caller
@@ -1927,6 +1940,24 @@ let handle_cancel ~keeper_caller ~tool_name ~start_time ctx args =
            ]))
 ;;
 
+let note_target_changed =
+  Refusal "the current schedule definition could not be confirmed. Read the schedule again"
+;;
+
+(* A stale caller cannot follow an id onto another definition. Check the
+   caller's expectation only after authorizing the stored Keeper. *)
+let check_note_target args (request : Schedule_domain.schedule_request) =
+  let field = "expected_schedule_instance_id" in
+  if has_duplicate_field field args then Error (Refusal "repeated expected_schedule_instance_id")
+  else
+    match Json_util.assoc_member_opt field args with
+    | None -> Ok ()
+    | Some (`String id) ->
+      if String.equal id request.schedule_instance_id then Ok () else Error note_target_changed
+    | Some (`Null | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Assoc _ | `List _) ->
+      Error (Refusal "expected_schedule_instance_id must be a string")
+;;
+
 (* Notes append to the store directly (task-381): the note tool owns the
    argument contract while the store owns identity and ordering. The author is
    the caller by the same rule as [scheduled_by] on create. *)
@@ -1938,7 +1969,6 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    let* () = refuse_other_actor ~actor:author ~prefix:"author" args in
     Ok (schedule_id, body, author)
   with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal
@@ -1954,12 +1984,15 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
             (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some stored ->
           (match
-             authorize_schedule_row_keeper
-               ~config:ctx.config
-               ~caller:keeper_caller
-               ~scope:Keeper_access_scope.Private_mutate
-               ~allow_unregistered_for_admin:false
-               stored
+             let* () =
+               authorize_schedule_row_keeper
+                 ~config:ctx.config
+                 ~caller:keeper_caller
+                 ~scope:Keeper_access_scope.Private_mutate
+                 ~allow_unregistered_for_admin:false
+                 stored
+             in
+             check_note_target args stored
            with
            | Error refusal -> refusal_result ~tool_name ~start_time refusal
            | Ok () ->
@@ -1968,6 +2001,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
              let now = Time_compat.now () in
              (match
                 Schedule_store.append_note
+                  ~expected_instance_id:stored.schedule_instance_id
                   ctx.config
                   ~schedule_id
                   ~author_id
@@ -2015,6 +2049,8 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                         ~tool_name
                         ~start_time
                         (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)))
+              | Error (Schedule_store.Stale_instance _) ->
+                refusal_result ~tool_name ~start_time note_target_changed
               | Error
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
@@ -2027,7 +2063,6 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                    | Schedule_store.Running_wake_absent _
                    | Schedule_store.Running_wake_settled _
                    | Schedule_store.Schedule_not_due_candidate
-                   | Schedule_store.Stale_instance _
                    | Schedule_store.Running_attempt_superseded _) as err) ->
                 workflow_error ~tool_name ~start_time (Schedule_store.store_error_to_string err)
               | Ok (note, note_count) ->
@@ -2190,21 +2225,18 @@ let handle_notes_list ~keeper_caller ~tool_name ~start_time ctx args =
             (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some request ->
           (match
-             authorize_schedule_row_keeper
-               ~config:ctx.config
-               ~caller:keeper_caller
-               ~scope:Keeper_access_scope.Private_read
-               ~allow_unregistered_for_admin:false
-               request
+             let* () = authorize_schedule_read ~config:ctx.config ~caller:keeper_caller request in
+             check_note_target args request
            with
            | Error refusal -> refusal_result ~tool_name ~start_time refusal
            | Ok () ->
-             (match Schedule_store.read_notes_for_schedule_result ctx.config ~schedule_id with
+             (match Schedule_store.read_notes_for_request_result ctx.config request with
               | Error (Schedule_store.Corrupt_notes_ledger err) ->
                 schedule_read_runtime_error ~tool_name ~start_time err
               | Error (Schedule_store.Corrupt_notes_log detail) ->
                 runtime_error ~tool_name ~start_time ("schedule notes read failed: " ^ detail)
-              | Ok all_notes ->
+              | Ok None -> refusal_result ~tool_name ~start_time note_target_changed
+              | Ok (Some all_notes) ->
                 (match make_notes_page ~limit ~before_note_id ~contains all_notes with
                  | Error refusal -> refusal_result ~tool_name ~start_time refusal
                  | Ok page ->
@@ -2242,7 +2274,7 @@ let dispatch ?judged_keeper ~keeper_caller ?written_in ctx ~name ~args
          ~action:Create_schedule
          ~kind:Schedule_payload_projection.Keeper_wake)
   | Some { action = Update_request; _ } -> handle (handle_update ~keeper_caller ?written_in)
-  | Some { action = List_requests; _ } -> handle handle_list
+  | Some { action = List_requests; _ } -> handle (handle_list ~keeper_caller)
   | Some { action = Get_request; _ } -> handle (handle_get ~keeper_caller)
   | Some { action = Cancel_request; _ } -> handle (handle_cancel ~keeper_caller)
   | Some { action = Add_note; _ } -> handle (handle_note_add ~keeper_caller)

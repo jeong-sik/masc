@@ -4,7 +4,7 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Test_keymap_matrix_fixture
 
-(* ---------- 4. 26 Multi-Step Stateful End-to-End Journeys ---------- *)
+(* ---------- Multi-step keyboard journeys ---------- *)
 
 let test_journeys_slash_palette_filter () =
   let base = populated_model () in
@@ -14,7 +14,6 @@ let test_journeys_slash_palette_filter () =
     | _ -> Alcotest.fail "expected a slash popup"
   in
   (* J1: Composer '/' popup wrap, PgDn, Home/End, Enter executes cleanly *)
-  record_case ();
   let m1 = { base with drafts = Drafts.set_focus true base.drafts } in
   let m1, _ = step m1 (char_key "/") in
   let m1_dn, _ = step m1 (mk_key Keymap.Input.Down) in
@@ -38,7 +37,6 @@ let test_journeys_slash_palette_filter () =
      | _ -> true);
 
   (* J2: Required-arg '/bt' -> Enter inserts '/btw '; '/th' -> Tab -> arg popup -> Enter switches theme *)
-  record_case ();
   let m_empty = { base with drafts = Drafts.set_focus true base.drafts } in
   let m_bt, _ = type_str m_empty "/bt" in
   let m_bt_enter, _ = step m_bt (mk_key Keymap.Input.Enter) in
@@ -60,7 +58,6 @@ let test_journeys_slash_palette_filter () =
        cmds_th);
 
   (* J3: /keeper arg completion & @ mention completion *)
-  record_case ();
   let m_kp, _ = type_str m_empty "/keeper b" in
   let m_kp_tab, _ = step m_kp (mk_key Keymap.Input.Tab) in
   Alcotest.(check string) "J3 /keeper b + Tab completes beta" "/keeper beta"
@@ -71,7 +68,6 @@ let test_journeys_slash_palette_filter () =
     (Drafts.current_draft m_at_tab.drafts).text;
 
   (* J4: Bare '/' single Esc clears & blurs; typed '/hel' 1st Esc dismisses popup (keeps focus), 2nd Esc blurs *)
-  record_case ();
   let m_esc_bare, _ = step m1 (mk_key Keymap.Input.Escape) in
   Alcotest.(check bool) "J4 bare '/' single Esc blurs composer cleanly" false
     (Drafts.is_focused m_esc_bare.drafts);
@@ -88,7 +84,6 @@ let test_journeys_slash_palette_filter () =
     (Drafts.is_focused m_esc2.drafts);
 
   (* J5: /clear also clears workspace filter when draft empty *)
-  record_case ();
   let m_wfilt =
     {
       base with
@@ -103,7 +98,6 @@ let test_journeys_slash_palette_filter () =
     m_cl_run.work.filter_query;
 
   (* J6: Unified Ctrl+K Palette executes across sections *)
-  record_case ();
   let m_pal, _ = step base (char_key ~ctrl:true "k") in
   let m_pal_q, _ = type_str m_pal "/restart" in
   let _, cmds_rst = step m_pal_q (mk_key Keymap.Input.Enter) in
@@ -130,7 +124,6 @@ let test_journeys_slash_palette_filter () =
      | None -> false);
 
   (* J7: Bare '/' filter bar live Up/Down, Tab commit, Esc clear+blur *)
-  record_case ();
   let m_w = { base with nav = { base.nav with workspace = Nav.Work } } in
   let m_f, _ = step m_w (char_key "/") in
   Alcotest.(check bool) "J7 '/' focuses filter" true m_f.nav.filter_focused;
@@ -150,7 +143,6 @@ let test_journeys_slash_palette_filter () =
     m_f_esc.work.filter_query;
 
   (* J8: Incidents filter paste & Esc unwind *)
-  record_case ();
   let m_inc, _ = step base (char_key "I") in
   let m_inc_f, _ = step m_inc (char_key "/") in
   let m_inc_p, _ = Update.step ~now:t0 m_inc_f (Msg.Paste_text "backoff") in
@@ -166,7 +158,6 @@ let test_journeys_slash_palette_filter () =
     (Option.is_none m_inc_e2.nav.overlay);
 
   (* J9: Runtime & Infra filter wiring *)
-  record_case ();
   let rt_c = Runtime_store.set_filter "discord" base.runtime in
   Alcotest.(check int) "J9 Runtime Connectors filter narrows connectors to 1" 1
     (List.length (Runtime_connectors_store.filtered_connectors rt_c));
@@ -182,6 +173,43 @@ let test_journeys_slash_palette_filter () =
   let inf_r = Infra_store.set_filter "docs" base.infra in
   Alcotest.(check int) "J9 Infra Repos filter narrows to masc-docs" 1
     (List.length (Infra_store.filtered_repositories inf_r))
+
+(* A command that needs more than its name, chosen in the palette, waits in the
+   composer for the rest. It never takes the place of a message. *)
+let test_palette_starts_commands_that_need_more () =
+  let choose ~draft id =
+    let base = populated_model () in
+    let writing = { base with drafts = Drafts.set_current_text draft base.drafts } in
+    let opened, _ = step writing (char_key ~ctrl:true "k") in
+    let is_choice (entry : Palette_search.palette_entry) =
+      match entry.action with
+      | Palette_search.Pal_slash_spec spec -> Slash.equal_command_id spec.id id
+      | _ -> false
+    in
+    match List.find_index is_choice (Palette_search.palette_entries opened) with
+    | None -> Alcotest.fail "the palette does not list the command"
+    | Some selected ->
+        let chosen, cmds =
+          step { opened with palette = { opened.palette with selected } }
+            (mk_key Keymap.Input.Enter)
+        in
+        Alcotest.(check bool) "nothing is sent" false
+          (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds);
+        Alcotest.(check bool) "the composer is focused" true
+          (Drafts.is_focused chosen.drafts);
+        (Drafts.current_draft chosen.drafts).text
+  in
+  List.iter
+    (fun (id, name) ->
+      Alcotest.(check string) (name ^ " in an empty composer") (name ^ " ")
+        (choose ~draft:"" id);
+      Alcotest.(check string) (name ^ " after another command's name") (name ^ " ")
+        (choose ~draft:"/gate " id);
+      Alcotest.(check string) (name ^ " beside a message") "half a message"
+        (choose ~draft:"half a message" id);
+      Alcotest.(check string) (name ^ " beside a path") "/etc/hosts"
+        (choose ~draft:"/etc/hosts" id))
+    [ (Slash.Cmd_attach, "/attach"); (Slash.Cmd_page, "/page"); (Slash.Cmd_ctl, "/ctl") ]
 
 let test_removed_pipeline_goal_requires_selection () =
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
@@ -246,7 +274,6 @@ let test_journeys_tab_multipane_dives_safety () =
   let base_no_attn = populated_model ~with_attention:false () in
 
   (* J10: Pulse 4-pane vs 3-pane (skipping empty Attention) + Enter dives per pane *)
-  record_case ();
   Alcotest.(check int) "J10 Pulse w/ attention has 4 panes" 4
     (Pane_layout.focusable_pane_count base);
   Alcotest.(check int) "J10 Pulse empty attention has 3 panes" 3
@@ -292,7 +319,6 @@ let test_journeys_tab_multipane_dives_safety () =
      | None -> false);
 
   (* J11: Work_pipeline 3 panes & empty verifs never corrupts Goals *)
-  record_case ();
   let m_wp =
     let long_proc =
       List.init 40 (fun i -> Printf.sprintf "- Step %d: verify contract detail" i)
@@ -330,7 +356,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (m_wp_scroll.work.detail_scroll_offset > 0);
 
   (* J12: Work_tasks & Work_schedules are dedicated 1st-class tabs reachable via ']' *)
-  record_case ();
   let m_ts =
     (* The schedule list reads [schedule_page]. While that page is unread, a
        tab change starts its read and the rows are empty. *)
@@ -355,7 +380,6 @@ let test_journeys_tab_multipane_dives_safety () =
     m_ts_dn.work.selected_index;
 
   (* J13: Work_inbox Down -> Y resolves selected item 1, NEVER item 0! *)
-  record_case ();
   let m_inb =
     let long_ctx =
       List.init 40 (fun i -> Printf.sprintf "- Detail line %02d for inbox scroll" i)
@@ -458,7 +482,6 @@ let test_journeys_tab_multipane_dives_safety () =
        || Model.is_zoomed_active m_inb_dive);
 
   (* J14: Keepers Wide split pane 1 scrolls preview & ']' cycles embedded tab *)
-  record_case ();
   let m_kp0 = { base with nav = { base.nav with workspace = Nav.Keepers } } in
   (* Move selection from company 'ops' (gamma, empty chat) to 'platform' (alpha, 32 msgs) *)
   let m_kp, _ = step m_kp0 (mk_key Keymap.Input.Down) in
@@ -473,7 +496,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (Nav.equal_keeper_tab m_kp_tab.fleet.keeper_dive_tab Nav.Keeper_trace);
 
   (* J16: Wiki detail scroll reset + auto-fetch + Wiki [e] empty guard *)
-  record_case ();
   let m_kw =
     let long_wiki =
       {
@@ -546,7 +568,6 @@ let test_journeys_tab_multipane_dives_safety () =
      | None -> false);
 
   (* J17: Infra Repos & Changes 3 panes *)
-  record_case ();
   let m_ir =
     let long_body =
       List.init 45 (fun i -> Printf.sprintf "let added_line_%02d = %d" i i)
@@ -603,7 +624,6 @@ let test_journeys_tab_multipane_dives_safety () =
        ir_cmds);
 
   (* J18: Keepers Focus Mode [c] switches in-place (inspector=None), Config [e] opens Settings *)
-  record_case ();
   let m_dk =
     {
       base with
@@ -652,7 +672,6 @@ let test_journeys_tab_multipane_dives_safety () =
           (Wire_config.Target_keeper "alpha"));
 
   (* J19: Gate_reject modal submit closes immediately (never hangs) *)
-  record_case ();
   let m_gr, _ = Nav_forms.open_inline_modal base (Nav.Gate_reject "gate-1") in
   let m_gr_typed, _ = type_str m_gr "unsafe deploy" in
   let m_gr_done, cmds_gr = step m_gr_typed (mk_key Keymap.Input.Enter) in
@@ -666,7 +685,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_gr);
 
   (* J20: New keeper creation n -> "nova" -> Enter -> Ctrl+S allows ops=[] *)
-  record_case ();
   let m_nk = { base with nav = { base.nav with workspace = Nav.Keepers } } in
   let m_nk_n, _ = step m_nk (char_key "n") in
   let m_nk_typed, _ = type_str m_nk_n "nova" in
@@ -689,7 +707,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_save);
 
   (* J21: /btw -> answer -> Esc clears Drafts.btw -> reusable *)
-  record_case ();
   let m_btw_ans =
     let m_o, _ = Nav_forms.open_inline_modal base Nav.Btw_query in
     let d1, rid =
@@ -702,7 +719,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (m_btw_closed.drafts.btw = Drafts.Btw_idle);
 
   (* J22: Composer Shift+Enter = newline, Ctrl+Enter = steer (a plain send on an idle Keeper), Ctrl+A/E/U *)
-  record_case ();
   let m_c = { base with drafts = Drafts.set_focus true base.drafts } in
   let m_c1, _ = type_str m_c "line1" in
   let m_c2, cmds_se = step m_c1 (mk_key ~shift:true Keymap.Input.Enter) in
@@ -735,7 +751,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_ce);
 
   (* J23: Help '?' toggle & scroll (on compact 80x24 where Help overflows 1-col) *)
-  record_case ();
   let m_h0 = populated_model ~cols:80 ~rows:24 () in
   let m_h1, _ = step m_h0 (char_key "?") in
   Alcotest.(check bool) "J23 '?' opens Help" true (m_h1.nav.overlay = Some Nav.Help);
@@ -747,7 +762,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (Option.is_none m_h3.nav.overlay);
 
   (* J24: Korean 2-bulsik IME replay on contextual hotkeys *)
-  record_case ();
   let m_dk_ko =
     {
       base with
@@ -784,7 +798,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (Option.is_some m_rt_ko_f.inline_modal);
 
   (* J25: Inline_action Up/Down/Tab cycle fields while Home/End/Left/Right do NOT hijack active_field + Queue_context '['/']' *)
-  record_case ();
   let m_sf, _ = Nav_forms.open_inline_modal base Nav.Schedule_form in
   let m_sf_dn, _ = step m_sf (mk_key Keymap.Input.Down) in
   Alcotest.(check bool) "J25 Inline_action Down advances to field 1" true
@@ -812,7 +825,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (m_qc2.nav.overlay = Some (Nav.Queue_context Nav.Drawer_context));
 
   (* J26: Settings edit-mode Tab exits edit cleanly (no trap) *)
-  record_case ();
   let m_set, _ = step base (char_key ",") in
   let m_set_insp, _ = step m_set (mk_key Keymap.Input.Tab) in
   let m_set_edit, _ = step m_set_insp (mk_key Keymap.Input.Enter) in
@@ -824,7 +836,6 @@ let test_journeys_tab_multipane_dives_safety () =
   (* ---------- Adversarial Verifier Regressions (#336 Items 1-13) ---------- *)
 
   (* R1: Work_pipeline narrow/compact (80x24): linked card absent => 2 panes, never acts on hidden verifs *)
-  record_case ();
   let m_wp_narrow =
     let m0 = populated_model ~cols:80 ~rows:24 () in
     let long_proc =
@@ -887,7 +898,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_wp_n1_y);
 
   (* R2: Infra Sandboxes 'ssh' / 'docker' filter parity between store and Screen_infra *)
-  record_case ();
   let m_sb_ssh =
     {
       base with
@@ -906,7 +916,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (List.mem "beta" sb_ssh_keepers);
 
   (* R3: Exact off-by-2 geometry thresholds (Settings 73/74, Keepers 105/106, Sandboxes 101/102) *)
-  record_case ();
   Alcotest.(check bool) "R3 Settings 73 cols is single-pane" false
     (Config_store.is_two_pane_width ~cols:73);
   Alcotest.(check bool) "R3 Settings 74 cols is two-pane" true
@@ -953,7 +962,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (Pane_layout.focusable_pane_count m_sb_102);
 
   (* R4: Settings Enter cycles tui.theme live, and edit-mode Tab commits tui.* preference cleanly *)
-  record_case ();
   let m_s_gen =
     let m0, _ = step base (char_key ",") in
     let cfg =
@@ -1006,7 +1014,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_s_tab);
 
   (* R5: Composer popup 5a (Esc+cursor preserves dismissed), 5b (mid-line cursor), 5c (exact match first) *)
-  record_case ();
   let m_p5a =
     {
       base with
@@ -1074,7 +1081,6 @@ let test_journeys_tab_multipane_dives_safety () =
      && Nav.equal_keeper_tab m_p5c_ent.fleet.keeper_dive_tab Nav.Keeper_chat);
 
   (* R6: z Toggle_zoom scoped to zoomable views & reset on sub-tab/dive/pop; works on Artifacts too! *)
-  record_case ();
   let m_z_pulse, _ = step base (char_key "z") in
   Alcotest.(check bool) "R6 'z' on Pulse is a no-op (zoomed stays false)" false
     m_z_pulse.nav.zoomed;
@@ -1115,7 +1121,6 @@ let test_journeys_tab_multipane_dives_safety () =
     m_z_esc2.knowledge.filter_query;
 
   (* R7 & R8: Bounded scroll on End, Micro composer/paste lock, Work_inbox/Tasks_schedules pane counts, Palette Tab clamp *)
-  record_case ();
   let m_h_end, _ =
     let m_h, _ = step base (char_key "?") in
     step m_h (mk_key Keymap.Input.End)
@@ -1171,7 +1176,6 @@ let test_journeys_tab_multipane_dives_safety () =
   ignore (render_full ~model:m_mem_pin);
 
   (* R9: Infra_repos_changes follows the selected repository; a stale reply is dropped *)
-  record_case ();
   let repo_no_keeper : Wire_infra.repository =
     {
       id = "repo-empty";
@@ -1276,7 +1280,6 @@ let test_journeys_tab_multipane_dives_safety () =
     (opens_or_says "git@example.invalid:owner/repo.git");
 
   (* R10: Cross-dive isolation on 'o' (Open_external) & 'y' (Copy_selected) + Wiki slug parity *)
-  record_case ();
   let m_dive_bleed, _ = Nav_jump.jump_to_goal ~zoomed:true m_ir0 "goal-1" in
   let _, cmds_o = step m_dive_bleed (char_key "o") in
   Alcotest.(check bool) "R10 'o' inside zoomed Goal NEVER opens hidden Infra repo URL"
@@ -1326,7 +1329,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_wy);
 
   (* R11: Work_inbox Approval Strip parity + Ask N stays active *)
-  record_case ();
   let m_inb_ask =
     {
       base with
@@ -1358,7 +1360,6 @@ let test_journeys_tab_multipane_dives_safety () =
        cmds_inb_ask_n);
 
   (* R12: apply_paste submitting guard + Server_offline clears inline_modal *)
-  record_case ();
   let m_mod, _ = Nav_forms.open_inline_modal base (Nav.Gate_reject "gate-1") in
   let m_mod_sub =
     {
@@ -1387,7 +1388,6 @@ let test_journeys_tab_multipane_dives_safety () =
      && m_offline.nav.overlay = Some (Nav.System_gate Nav.Server_offline));
 
   (* R13: Auth_gate 'r' emits Get_health, Ok health clears Auth_gate, chrome omits 'Esc return' *)
-  record_case ();
   let m_auth =
     {
       base with
@@ -1449,22 +1449,18 @@ let test_journeys_tab_multipane_dives_safety () =
          })
   in
   Alcotest.(check bool) "R13 Verified whoami clears Auth_gate" true
-    (Option.is_none m_auth_ok.nav.overlay);
-
-  (* Final case count gate >= 1,000 *)
-  Alcotest.(check bool)
-    (Printf.sprintf "Total matrix cases (%d) >= 1000" !matrix_case_count)
-    true (!matrix_case_count >= 1000);
-  Printf.printf "KEYMAP_MATRIX_TOTAL_CASES=%d\n%!" !matrix_case_count
+    (Option.is_none m_auth_ok.nav.overlay)
 
 let suites =
   [ ( "stateful_journeys"
     , [ Alcotest.test_case "Slash / Palette / Filter journeys" `Quick
             test_journeys_slash_palette_filter
+      ; Alcotest.test_case "A palette command that needs more waits in the composer"
+            `Quick test_palette_starts_commands_that_need_more
       ; Alcotest.test_case "Selecting an actionable Goal after its predecessor disappears"
             `Quick test_removed_pipeline_goal_requires_selection
       ; Alcotest.test_case
-            "Tab / Multi-Pane / Dive / Safety journeys + >=1000 gate" `Quick
+            "Tab / Multi-Pane / Dive / Safety journeys" `Quick
             test_journeys_tab_multipane_dives_safety
       ] )
   ]

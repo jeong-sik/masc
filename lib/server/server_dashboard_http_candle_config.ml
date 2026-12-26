@@ -39,9 +39,6 @@ type reload_scope = Shared_types.Config_reload_scope.t =
   | Restart_required
 
 let reload_scope_to_string = Config_schema_projection.reload_scope_to_string
-let strip_toml_quotes = Config_schema_projection.strip_toml_quotes
-let split_dotted_key_segments = Config_schema_projection.split_dotted_key_segments
-let split_table_key = Config_schema_projection.split_table_key
 let is_secret_key = Config_schema_projection.is_secret_key
 let redact_value_secrets = Config_schema_projection.redact_value_secrets
 let group_file_has_header = Config_schema_projection.group_file_has_header
@@ -344,14 +341,17 @@ type patch_value =
   | Val_bool of bool
   | Val_string_list of string list
 
+(* [path] is the key path of the table, read once from the request, so two
+   spellings of one name are the same change to every question asked below. It
+   is never empty: no settings file holds a setting outside its tables. *)
 type patch_op =
   | Op_set of
-      { table : string
+      { path : string list
       ; key : string
       ; value : patch_value
       }
   | Op_remove of
-      { table : string
+      { path : string list
       ; key : string
       }
 
@@ -391,113 +391,82 @@ let parse_patch_value ~op_kind json =
   | other, _ -> Error (Printf.sprintf "unknown op %S" other)
 ;;
 
-let is_valid_toml_bare_segment (s : string) : bool =
-  let len = String.length s in
-  if len = 0
-  then false
-  else (
-    let ok = ref true in
-    for i = 0 to len - 1 do
-      match s.[i] with
-      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> ()
-      | _ -> ok := false
-    done;
-    !ok)
-;;
-
-let is_valid_toml_quoted_segment (s : string) : bool =
-  let len = String.length s in
-  if len < 3
-  then false
-  else (
-    let q = s.[0] in
-    if (q <> '"' && q <> '\'') || s.[len - 1] <> q
-    then false
-    else (
-      let inner = String.sub s 1 (len - 2) in
-      let ok = ref (String.length inner > 0) in
-      let escaped = ref false in
-      for i = 0 to String.length inner - 1 do
-        let c = inner.[i] in
-        if !escaped
-        then escaped := false
-        else if q = '"' && c = '\\'
-        then escaped := true
-        else if c = q || Char.code c < 0x20 || Char.code c = 0x7f
-        then ok := false
-      done;
-      !ok && not !escaped))
-;;
-
-let is_valid_toml_table_segment (s : string) : bool =
-  is_valid_toml_bare_segment s || is_valid_toml_quoted_segment s
-;;
-
-let is_valid_table_path (table : string) : bool =
-  if String.equal table ""
-  then true
-  else (
-    let segs = split_dotted_key_segments table in
-    segs <> []
-    && List.for_all is_valid_toml_table_segment segs
-    &&
-    match Otoml.Parser.from_string_result ("[" ^ table ^ "]") with
-    | Ok _ -> true
-    | Error _ -> false)
-;;
-
 let parse_patch_op idx = function
   | `Assoc fields ->
-    let field_s name =
+    let open Result.Syntax in
+    let refuse name message = Error (Printf.sprintf "changes[%d].%s" idx name, message) in
+    let text name =
       match List.assoc_opt name fields with
-      | Some (`String s) -> Some (String.trim s)
-      | _ -> None
+      | None -> Ok None
+      | Some (`String s) -> Ok (Some (String.trim s))
+      | Some _ -> refuse name (name ^ " must be a string")
     in
-    let op_kind =
-      match field_s "op" with
-      | Some s -> s
-      | None -> "set"
+    let* op = text "op" in
+    let* table = text "table" in
+    let* key = text "key" in
+    let* full_key = text "full_key" in
+    let key_path name = function
+      | "" -> refuse name (name ^ " is required")
+      | spelled ->
+        (match Toml_line_editor.key_path_of_string spelled with
+         | Some names -> Ok names
+         | None ->
+           refuse
+             name
+             (Printf.sprintf
+                "%s %S does not read as TOML names; put a dot between two names, and quotes \
+                 around one that holds more than A-Z, a-z, 0-9, _ and -"
+                name
+                spelled))
     in
-    let table_opt = field_s "table" in
-    let key_opt = field_s "key" in
-    let full_key_opt = field_s "full_key" in
-    let table, key =
-      match table_opt, key_opt, full_key_opt with
-      | Some t, Some k, _ when not (String.equal k "") -> t, k
-      | None, None, Some fk when not (String.equal fk "") -> split_table_key fk
-      | None, Some k, _ when String.contains k '.' -> split_table_key k
-      | Some t, Some k, _ -> t, k
-      | None, Some k, _ -> "", k
-      | _ -> "", ""
+    let table_and_key name spelled =
+      let* names = key_path name spelled in
+      match List.rev names with
+      | key :: (_ :: _ as tables) -> Ok (List.rev tables, key)
+      | [] | [ _ ] -> refuse "table" "table is required"
     in
-    if String.equal key ""
-    then Error (Printf.sprintf "changes[%d]" idx, "key is required")
-    else if not (is_valid_table_path table)
-    then
-      Error
-        ( Printf.sprintf "changes[%d].table" idx
-        , Printf.sprintf
-            "invalid TOML table path %S; expected dot-separated bare [A-Za-z0-9_-] or quoted TOML segments"
-            table )
-    else if not (is_valid_toml_bare_segment key)
-    then
-      Error
-        ( Printf.sprintf "changes[%d].key" idx
-        , Printf.sprintf
-            "invalid TOML key %S; only [A-Za-z0-9_-] characters are allowed"
-            key )
-    else (
-      match op_kind with
-      | "remove" | "remove_key" -> Ok (Op_remove { table; key })
-      | _ ->
-        (match List.assoc_opt "value" fields with
-         | None -> Error (Printf.sprintf "changes[%d].value" idx, "value is required")
-         | Some `Null -> Ok (Op_remove { table; key })
-         | Some vjson ->
-           (match parse_patch_value ~op_kind vjson with
-            | Ok value -> Ok (Op_set { table; key; value })
-            | Error msg -> Error (Printf.sprintf "changes[%d].value" idx, msg))))
+    let* path, key =
+      match table, key, full_key with
+      | Some table, Some key, _ ->
+        let* path = key_path "table" table in
+        let* names = key_path "key" key in
+        (match names with
+         | [ name ] -> Ok (path, name)
+         | [] | _ :: _ :: _ ->
+           (* A name with a dot in it whose quotes were left out would open a
+              table of its own below [path]. *)
+           refuse
+             "key"
+             (Printf.sprintf
+                "key %S is more than one name; put quotes around a name that holds a dot"
+                key))
+      | None, Some key, _ -> table_and_key "key" key
+      | None, None, Some full_key -> table_and_key "full_key" full_key
+      | Some _, None, _ | None, None, None -> refuse "key" "key is required"
+    in
+    (match op, List.assoc_opt "value" fields with
+     | Some ("remove" | "remove_key"), _ | None, Some `Null -> Ok (Op_remove { path; key })
+     | _, None -> refuse "value" "value is required"
+     | Some _, Some `Null ->
+       refuse "value" {|null removes a setting only with the op "remove" or with no op|}
+     | _, Some json ->
+       (match parse_patch_value ~op_kind:(Option.value op ~default:"set") json with
+        | Ok value -> Ok (Op_set { path; key; value })
+        | Error message -> refuse "value" message))
   | _ -> Error (Printf.sprintf "changes[%d]" idx, "each change must be a JSON object")
+;;
+
+(* The Keeper a request names under [key]. A name that is refused is answered
+   with the rule it breaks. *)
+let named_keeper ~field key fields =
+  match List.assoc_opt key fields with
+  | Some (`String raw) ->
+    let name = String.trim raw in
+    if Keeper_config.validate_name name
+    then Ok name
+    else Error (field, Keeper_config.invalid_name_error name)
+  | Some _ -> Error (field, field ^ " must be a string")
+  | None -> Error (field, field ^ " is required")
 ;;
 
 let parse_target_json fields =
@@ -505,47 +474,38 @@ let parse_target_json fields =
   | Some (`String raw) ->
     (match parse_target ~target:(Some raw) ~keeper:None with
      | Ok Target_keeper_create ->
-       (match List.assoc_opt "keeper_name" fields with
-        | Some (`String name) when Keeper_config.validate_name (String.trim name) ->
-          Ok (Target_keeper_create, Some (String.trim name))
-        | Some (`String name) ->
-          Error ("keeper_name", Keeper_config.invalid_name_error (String.trim name))
-        | _ ->
-          Error
-            ( "keeper_name"
-            , "valid keeper_name is required when target is keeper_create" ))
+       named_keeper ~field:"keeper_name" "keeper_name" fields
+       |> Result.map (fun name -> Target_keeper_create, Some name)
      | Ok ((Target_runtime | Target_keeper _ | Target_group _) as t) -> Ok (t, None)
      | Error err -> Error err)
   | Some (`Assoc tfields) ->
     (match List.assoc_opt "kind" tfields with
      | Some (`String "runtime_toml") | Some (`String "runtime") -> Ok (Target_runtime, None)
      | Some (`String "keeper_toml") | Some (`String "keeper") ->
-       (match List.assoc_opt "keeper" tfields with
-        | Some (`String k) when Keeper_config.validate_name (String.trim k) ->
-          Ok (Target_keeper (String.trim k), None)
-        | _ -> Error ("target.keeper", "valid keeper name is required"))
+       named_keeper ~field:"target.keeper" "keeper" tfields
+       |> Result.map (fun name -> Target_keeper name, None)
      | Some (`String "keeper_create") ->
-       (match List.assoc_opt "keeper" tfields with
-        | Some (`String k) when Keeper_config.validate_name (String.trim k) ->
-          Ok (Target_keeper_create, Some (String.trim k))
-        | _ -> Error ("target.keeper", "valid keeper name is required"))
+       named_keeper ~field:"target.keeper" "keeper" tfields
+       |> Result.map (fun name -> Target_keeper_create, Some name)
      | _ -> Error ("target.kind", "unknown target kind"))
   | _ -> Error ("target", "target is required")
 ;;
 
 let apply_patch_op ~target text op =
   let closed = Result.map_error Toml_line_editor.refusal_message in
-  let edit_string ~table ~key ~value =
+  let edit_string ~path ~key ~value =
     match target with
     | Target_runtime | Target_group _ ->
-      closed (Toml_line_editor.edit_table_scalar text ~path:table ~key ~value)
+      closed
+        (Toml_line_editor.edit_table_scalar
+           text
+           ~path:(Toml_line_editor.render_path path)
+           ~key
+           ~value)
     | Target_keeper _ | Target_keeper_create ->
-      (match Toml_line_editor.key_path_of_line (table ^ " = true") with
-       | None -> Error (Printf.sprintf "invalid TOML table path %S" table)
-       | Some path ->
-         Toml_line_editor.edit_nested_scalar text ~path ~key
-           ~value:(Option.map (fun s -> Toml_line_editor.String s) value)
-         |> Result.map_error Toml_line_editor.nested_edit_error_message)
+      Toml_line_editor.edit_nested_scalar text ~path ~key
+        ~value:(Option.map (fun s -> Toml_line_editor.String s) value)
+      |> Result.map_error Toml_line_editor.nested_edit_error_message
   in
   (* A group file without its [[group]] header cannot be edited by the editors
      below. It is refused before any op is applied, so no op of the request
@@ -556,36 +516,26 @@ let apply_patch_op ~target text op =
       "the group file is written without a [group] header, so it cannot be edited here; rewrite it with a [group] header"
   | Target_runtime | Target_keeper _ | Target_keeper_create | Target_group _ ->
   match op with
-  | Op_remove { table; key } ->
-    if String.equal table ""
-    then Error "removing a root-level key is not supported; specify table"
-    else edit_string ~table ~key ~value:None
-  | Op_set { table; key; value } ->
-    if String.equal table ""
-    then (
-      match value with
-      | Val_bool b -> closed (Toml_line_editor.edit_root_bool text ~key ~value:b)
-      | Val_string _ | Val_int _ | Val_float _ | Val_string_list _ ->
-        Error "table is required for non-boolean root keys")
-    else (
-      match value with
-      | Val_string s ->
-        edit_string ~table ~key ~value:(Some s)
-      | Val_int i -> closed (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
-      | Val_float f -> closed (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
-      | Val_bool b -> closed (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
-      | Val_string_list xs ->
-        closed (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
+  | Op_remove { path; key } -> edit_string ~path ~key ~value:None
+  | Op_set { path; key; value } ->
+    let table = Toml_line_editor.render_path path in
+    (match value with
+     | Val_string s -> edit_string ~path ~key ~value:(Some s)
+     | Val_int i -> closed (Toml_line_editor.edit_table_int text ~path:table ~key ~value:i)
+     | Val_float f -> closed (Toml_line_editor.edit_table_float text ~path:table ~key ~value:f)
+     | Val_bool b -> closed (Toml_line_editor.edit_table_bool text ~path:table ~key ~value:b)
+     | Val_string_list xs ->
+       closed (Toml_line_editor.edit_table_multiline_array text ~path:table ~key ~values:xs))
 ;;
 
 let reload_scope_for_ops ~target ops =
   List.fold_left
     (fun acc op ->
-       let table, key =
+       let path, key =
          match op with
-         | Op_set { table; key; _ } | Op_remove { table; key } -> table, key
+         | Op_set { path; key; _ } | Op_remove { path; key } -> path, key
        in
-       let full_key = if String.equal table "" then key else table ^ "." ^ key in
+       let full_key = Toml_line_editor.render_path (path @ [ key ]) in
        let step =
          match target with
          | Target_runtime ->
@@ -610,10 +560,7 @@ let reload_scope_for_ops ~target ops =
 (* Whether a patch writes [keeper.group]. A create writes the whole file. A
    patch on an existing Keeper writes it only when it carries a [keeper.group]
    op; a group the patch leaves in place was not stored by this call, and the
-   Patchbay view reports it when it names no group file. The writer resolves
-   [table] with [Toml_line_editor.key_path_of_line], which reads a quoted
-   segment ("keeper", 'keeper') as the table the bare spelling names, so the
-   predicate resolves it the same way. *)
+   Patchbay view reports it when it names no group file. *)
 let patch_stores_group ~target file_ops =
   match target with
   | Target_runtime | Target_group _ -> false
@@ -621,27 +568,23 @@ let patch_stores_group ~target file_ops =
   | Target_keeper _ ->
       List.exists
         (function
-          | Op_set { table; key = "group"; _ } ->
-              Toml_line_editor.key_path_of_line (table ^ " = true") = Some [ "keeper" ]
+          | Op_set { path = [ "keeper" ]; key = "group"; _ } -> true
           | Op_set _ | Op_remove _ -> false)
         file_ops
 ;;
 
+let ops_touch_runtime_key ~ops target_segs =
+  List.exists
+    (function
+      | Op_set { path; key; _ } | Op_remove { path; key } -> path @ [ key ] = target_segs)
+    ops
+;;
+
 (* RFC keeper-group D6: the patched text has to be a group file the one reader
    accepts, and its goals have to exist, exactly as a group saved through
-   GraphQL is checked. A refusal here leaves the file as it was. *)
-let exact_op_segments = function
-  | Op_set { table; key; _ } | Op_remove { table; key } ->
-    let full_key = if String.equal table "" then key else table ^ "." ^ key in
-    split_dotted_key_segments full_key
-    |> List.map strip_toml_quotes
-;;
+   GraphQL is checked. A refusal here leaves the file as it was.
 
-let ops_touch_runtime_key ~ops target_segs =
-  List.exists (fun op -> exact_op_segments op = target_segs) ops
-;;
-
-(* RFC a-production-template-brings-qualified-desks-and-typed-checks D2: the
+   RFC a-production-template-brings-qualified-desks-and-typed-checks D2: the
    services are checked only when this patch writes [[requires].identity], so a
    service a later release stops shipping does not block an edit of the name.
    Goals are checked on every write, as before. *)
@@ -885,14 +828,13 @@ let validate_boot_fields ~target ~ops ~keeper_name
     |> Result.map_error (fun message -> None, message)
 ;;
 
-let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
+let validate_patched_toml ~target ~after_text ~target_path
     ~config ~config_root ~stores_group ~ops =
   let reject message = Error (None, message) in
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
-  match Otoml.Parser.from_string after_text with
-  | exception Otoml.Parse_error (_, msg) ->
-    reject ("patched TOML failed to parse: " ^ msg)
-  | toml ->
+  match Otoml.Parser.from_string_result after_text with
+  | Error msg -> reject ("patched TOML failed to parse: " ^ msg)
+  | Ok toml ->
     (match target with
      | Target_group id ->
        validate_patched_group ~config ~id ~ops ~after_text
@@ -924,96 +866,27 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                | Ok () -> Ok []
                | Error msg -> reject ("runtime validation failed: " ^ msg))))
      | Target_keeper _ | Target_keeper_create ->
-       (match Keeper_toml_loader.parse_toml after_text with
-        | Error msg -> reject ("keeper TOML parse failed: " ^ msg)
-        | Ok doc ->
-          let unknown = Keeper_types_profile.detect_unknown_keeper_toml_keys doc in
-          if unknown <> []
-          then
-            reject
-              ("unknown keeper TOML keys: " ^ String.concat ", " unknown)
-          else (
-            (* Verify keeper.name matches target filename and passes validate_name *)
-            let name_check =
-              match List.assoc_opt "keeper.name" doc, expected_keeper_name with
-              | Some (Keeper_toml_loader.Toml_string actual_name), Some expected ->
-                let trimmed = String.trim actual_name in
-                if not (Keeper_config.validate_name trimmed)
-                then Error (Printf.sprintf "invalid keeper.name %S" actual_name)
-                else if not (String.equal trimmed expected)
-                then
-                  Error
-                    (Printf.sprintf
-                       "keeper.name %S must match target keeper %S"
-                       trimmed
-                       expected)
-                else Ok trimmed
-              | Some (Keeper_toml_loader.Toml_string actual_name), None ->
-                let trimmed = String.trim actual_name in
-                if Keeper_config.validate_name trimmed
-                then Ok trimmed
-                else Error (Printf.sprintf "invalid keeper.name %S" actual_name)
-              | ( Some
-                    ( Keeper_toml_loader.Toml_int _
-                    | Keeper_toml_loader.Toml_float _
-                    | Keeper_toml_loader.Toml_bool _
-                    | Keeper_toml_loader.Toml_string_array _
-                    | Keeper_toml_loader.Toml_array _
-                    | Keeper_toml_loader.Toml_table _
-                    | Keeper_toml_loader.Toml_inline_table _
-                    | Keeper_toml_loader.Toml_table_array _
-                    | Keeper_toml_loader.Toml_offset_datetime _
-                    | Keeper_toml_loader.Toml_local_datetime _
-                    | Keeper_toml_loader.Toml_local_date _
-                    | Keeper_toml_loader.Toml_local_time _ )
-                , _ ) -> Error "keeper.name must be a string"
-              | None, Some expected ->
-                Error
-                  (Printf.sprintf
-                     "keeper.name is required and must equal %S"
-                     expected)
-              | None, None -> Error "keeper.name is required"
-            in
-            match name_check with
-            | Error msg -> reject msg
-            | Ok keeper_name ->
-              (match Keeper_types_profile.profile_defaults_of_toml doc with
-               | Error msg -> reject ("keeper profile validation failed: " ^ msg)
-               | Ok defaults ->
-                 let open Result.Syntax in
-                 let* () = validate_boot_fields ~target ~ops ~keeper_name defaults in
-                 (* A [keeper.group] this patch stores has to name a group
-                    file that exists and reads, like one stored by any other
-                    Keeper write. *)
-                 let group_check =
-                   if not stores_group then
-                     Ok ()
-                   else
-                     match defaults.group with
-                     | None -> Ok ()
-                     | Some group -> (
-                         match
-                           Keeper_group_config.resolve_stored_group ~config_root group
-                         with
-                         | Ok _ -> Ok ()
-                         | Error error ->
-                             Error
-                               ( "keeper.group: "
-                               ^ Keeper_group_config.stored_group_error_to_string
-                                   error ))
-                 in
-                 (match group_check with
-                  | Error msg -> reject msg
-                  | Ok () ->
-                    let unknown_deny =
-                      Keeper_types_profile.unknown_deny_tools defaults.tool_deny
-                    in
-                    if unknown_deny <> []
-                    then
-                      reject
-                        ("unknown keeper.tools.deny tools: "
-                         ^ String.concat ", " unknown_deny)
-                    else Ok [])))))
+       let open Result.Syntax in
+       let* defaults =
+         Keeper_types_profile.declared_profile_of_content ~path:target_path after_text
+         |> Result.map_error (fun (error : Keeper_types_profile.keeper_toml_load_error) ->
+           None, error.detail)
+       in
+       let* () =
+         validate_boot_fields ~target ~ops
+           ~keeper_name:(Keeper_types_profile_toml.keeper_toml_stem target_path)
+           defaults
+       in
+       (* A [keeper.group] this patch stores has to name a group file that
+          exists and reads, like one stored by any other Keeper write. *)
+       (match defaults.group with
+        | Some group when stores_group ->
+          Keeper_group_config.resolve_stored_group ~config_root group
+          |> Result.map (fun _ -> [])
+          |> Result.map_error (fun error ->
+            ( None
+            , "keeper.group: " ^ Keeper_group_config.stored_group_error_to_string error ))
+        | Some _ | None -> Ok []))
 ;;
 
 let max_retained_config_snapshots = 32
@@ -1078,7 +951,7 @@ let snapshots_dir_for_base_path ~base_path =
   Filename.concat res.config_root.path "snapshots"
 ;;
 
-let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_str () =
+let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_str () =
   let base_path = config.Workspace.base_path in
   match Yojson.Safe.from_string body_str with
   | exception Yojson.Json_error msg ->
@@ -1126,19 +999,9 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
       in
       let* () =
         match target with
-        | Target_keeper _ ->
-          let mutates_name =
-            List.exists
-              (function
-                | Op_set { table = "keeper"; key = "name"; _ }
-                | Op_remove { table = "keeper"; key = "name" } -> true
-                | Op_set _ | Op_remove _ -> false)
-              ops
-          in
-          if mutates_name
-          then Error ("changes", "keeper.name is immutable for existing keepers")
-          else Ok ()
-        | Target_runtime | Target_keeper_create | Target_group _ -> Ok ()
+        | Target_keeper _ when ops_touch_runtime_key ~ops [ "keeper"; "name" ] ->
+          Error ("changes", "keeper.name is immutable for existing keepers")
+        | Target_keeper _ | Target_runtime | Target_keeper_create | Target_group _ -> Ok ()
       in
       Ok (target, create_name_opt, expected_sha256, dry_run, ops)
     in
@@ -1264,11 +1127,11 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
              | Error _ as err -> err
              | Ok () ->
                let is_keeper_assignment_op ~keeper_name = function
-                 | Op_set { table = "runtime.assignments"; key; _ }
-                 | Op_remove { table = "runtime.assignments"; key } ->
+                 | Op_set { path = [ "runtime"; "assignments" ]; key; _ }
+                 | Op_remove { path = [ "runtime"; "assignments" ]; key } ->
                    String.equal key "runtime" || String.equal key keeper_name
-                 | Op_set { table = "keeper"; key = "runtime"; _ }
-                 | Op_remove { table = "keeper"; key = "runtime" } -> true
+                 | Op_set { path = [ "keeper" ]; key = "runtime"; _ }
+                 | Op_remove { path = [ "keeper" ]; key = "runtime" } -> true
                  | Op_set _ | Op_remove _ -> false
                in
                let assignment_ops, file_ops =
@@ -1290,11 +1153,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                         | Ok _ ->
                           (match op with
                            | Op_remove _ -> Ok (Some None)
-                           | Op_set { value = Val_string s; _ } ->
-                             let trimmed = String.trim s in
-                             if String.equal trimmed ""
+                           | Op_set { value = Val_string order; _ } ->
+                             if String.equal (String.trim order) ""
                              then Ok (Some None)
-                             else Ok (Some (Some trimmed))
+                             else Ok (Some (Some order))
                            | Op_set
                                { value =
                                    Val_int _
@@ -1382,7 +1244,6 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                    else
                      validate_patched_toml
                        ~target
-                       ~expected_keeper_name
                        ~after_text
                        ~target_path
                        ~config
@@ -1445,7 +1306,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                               ; "diff_hunks", `List diff_hunks
                               ; ( "validation_warnings"
                                 , `List (List.map (fun w -> `String w) warnings) )
-                              ]))
+                              ]), None)
                      else (
                        match register_created_owner () with
                        | Error _ as refused -> refused
@@ -1490,8 +1351,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                      after_text
                                  with
                                  | Ok receipt ->
-                                   committed_runtime_commit :=
-                                     Some (after_text, receipt.Runtime_config_projection.order);
+                                   committed_runtime_commit := Some (after_text, receipt);
                                    Workspace_dataset_event.announce
                                      Workspace_dataset_event.Runtime_config;
                                    Ok ()
@@ -1637,7 +1497,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                       ; "diff_hunks", `List diff_hunks
                                       ; ( "validation_warnings"
                                         , `List (List.map (fun w -> `String w) warnings) )
-                                      ]))))))))
+                                      ]),
+                                  (match target with
+                                   | Target_keeper_create -> Some (create_name, after_sha256)
+                                   | Target_keeper _ | Target_runtime | Target_group _ -> None))))))))
        in
        if dry_run
        then run_patch ()
@@ -1663,16 +1526,38 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                     so owner-domain switch dispatch never nests inside the config file lock. *)
                  (match !committed_runtime_commit with
                   | None -> Ok response_json
-                  | Some (committed_text, commit_order) ->
-                    (match
-                       sync_runtime_connector_hot_reload
-                         ~base_path ~ops ~commit_order committed_text
-                     with
-                     | Ok () -> Ok response_json
-                     | Error detail ->
+                  | Some (committed_text, receipt) ->
+                    let connectors =
+                      sync_runtime_connector_hot_reload
+                        ~base_path
+                        ~ops
+                        ~commit_order:receipt.Runtime_config_projection.order
+                        committed_text
+                    in
+                    (* The file is replaced: a client that leaves now must not
+                       stop the Skill list from following it. *)
+                    let skills =
+                      Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+                        Server_skill_snapshot_runtime.apply_commit ~base_path receipt)
+                    in
+                    let failures =
+                      (match connectors with
+                       | Ok () -> []
+                       | Error detail -> [ "live connector sync failed: " ^ detail ])
+                      @
+                      match skills with
+                      | Ok (_ : Server_skill_snapshot_runtime.commit_application) -> []
+                      | Error error ->
+                        [ "the Skill list did not follow it: "
+                          ^ Server_skill_snapshot_runtime.error_to_string error
+                        ]
+                    in
+                    (match failures with
+                     | [] -> Ok response_json
+                     | _ :: _ ->
                        error_result
                          Env.Store_unavailable
-                         ("runtime.toml was saved, but live connector sync failed: " ^ detail)))
+                         ("runtime.toml was saved, but " ^ String.concat "; " failures)))
                | Ok (Error _ as err) -> err
                | Error detail ->
                  error_result
@@ -1742,13 +1627,29 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
   | _ -> error_result Env.Invalid_param "request body must be a JSON object"
 ;;
 
+(* Starting a Keeper reads and locks its declaration again. Leave the worker
+   and all three configuration locks before entering the supervisor. *)
+let config_patch_json ?now ?on_created ~config ~actor ~caller ~body_str () =
+  let result =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      apply_config_patch ?now ~config ~actor ~caller ~body_str ())
+  in
+  Result.map
+    (fun (json, created) ->
+       (match created, on_created with
+        | Some (name, sha256), Some start -> start ~name ~sha256
+        | None, _ | Some _, None -> ());
+       json)
+    result
+;;
+
 let respond_result ~req reqd = function
   | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
   | Error (status, json) ->
     Http.Response.json_value ~status ~compress:true ~request:req json reqd
 ;;
 
-let add_routes router =
+let add_routes ~sw ~clock router =
   router
   |> Server_route.get
        (Server_route.Token_permission Masc_domain.CanAdmin)
@@ -1772,12 +1673,22 @@ let add_routes router =
        "/api/v1/config/patch"
        (fun state actor req reqd ->
           Http.Request.read_body_async reqd (fun body_str ->
-            let config = Mcp_server.workspace_config state in
+            let scope = Mcp_server.workspace_scope state in
+            let config = scope.config in
             (* Read on the request fiber: the pool domain below has no binding. *)
             let caller = Server_auth_context.current () in
-            let result =
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                config_patch_json ~config ~actor ~caller ~body_str ())
+            let on_created ~name ~sha256 =
+              let ctx : _ Keeper_types_profile.context =
+                { config; agent_name = "keeper-autoboot"; sw; clock
+                ; proc_mgr = state.Mcp_server.proc_mgr; net = state.net
+                ; publication_recovery_provider =
+                    Mcp_server.publication_recovery_availability_provider state }
+              in
+              let is_scope_current () =
+                Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
+              in
+              Keeper_runtime.start_created_keeper ctx ~is_scope_current ~name ~sha256
             in
+            let result = config_patch_json ~on_created ~config ~actor ~caller ~body_str () in
             respond_result ~req reqd result))
 ;;

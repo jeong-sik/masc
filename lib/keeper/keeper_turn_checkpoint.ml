@@ -258,7 +258,7 @@ let close_after_operator_stop t =
      | Ok { Keeper_transcript_unit.messages; closed_tool_use_ids } ->
        (match
           write t ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~stage_label:"operator_stop"
-            { stored with messages }
+            (Keeper_native_result_link.clear { stored with messages })
         with
         | Ok (Keeper_checkpoint_store.Saved _) ->
           Keeper_turn_log_turn.note_closing_save t.turn_log Keeper_turn_log_turn.Saved;

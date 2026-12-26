@@ -245,10 +245,7 @@ let read_uncached store ~since ~until ~window_start ~window_end =
 
 let read_window config ~window_start ~window_end ~since ~until =
   (* Closing this name-only handle would drop today's shared append writer. *)
-  let store =
-    Dated_jsonl.open_store
-      (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events)
-  in
+  let store = Dated_jsonl.open_store (Workspace.task_ledger config) in
   let key = config.Workspace.base_path in
   let prior = Cache.find key in
   let previous = match prior with None -> Days.empty | Some c -> c.kept in

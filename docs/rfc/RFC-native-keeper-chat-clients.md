@@ -28,7 +28,7 @@ related: []
   - TUI 와 Dashboard 의 규칙을 맞추는 일은 다른 RFC 로 다룬다(§3).
 - 먼저 있는 결정:
   - 대화 스트림은 AG-UI 모양의 SSE 다. frame 은 `type` 필드를 가진 평평한 JSON 객체다. 모양은 `lib/keeper_chat_wire/keeper_chat_wire.atd` 에 있고, 서버 타입 `Ag_ui.event` 는 그 생성 타입이다(`lib/ag_ui/ag_ui.ml:32`).
-  - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI 가 이 길을 쓴다(`lib/masc_tui/app/cmd_executor.ml:4284-4319`).
+  - 끊긴 스트림은 같은 `request_id` 에 `since_seq` 를 주어 다시 POST 하면 이어진다. 서버는 `since_seq` 의 이벤트부터(포함) 다시 보내고, 클라이언트가 frame 위치로 거른다(RFC-agui-1-0-conformance D2). TUI(`lib/masc_tui/app/cmd_streams.ml` 의 `chat_reattach_delay`)와 Dashboard(`dashboard/src/workspaces/keepers/chat-stream.ts`)가 이 길을 쓴다.
   - `transport.http_base_url` 이 loopback 이 아니면 strict auth 가 켜진다(`docs/spec/09-server-transport.md:410-412`).
   - ATD 선례: `lib/sse_event/sse_event.atd` 는 dune 의 atdgen 으로 OCaml 을 만든다. Dashboard 는 `dashboard/src/schemas/sse.ts` 에서 SSE 응답을 해석한다.
   - 성능 목표 `docs/PERFORMANCE-SLO.md`: SSE 연결 1초 미만, 이벤트 전달 P95 500ms 미만.
@@ -126,7 +126,7 @@ related: []
   - `KEEPER_TOOL_CALL_ARGS_REPLACED`: 도구 인자 글 전체를 바꾼다.
   - 이것들을 무시하는 앱은 실패한 시도의 글을 답에 섞어 그린다.
 - TUI 가 `value` 를 읽는 CUSTOM 은 20개다(`wire_fleet.ml:3651-4005`). `KEEPER_TURN_STARTED`·`KEEPER_EXTERNAL_EFFECT_COMPLETED` 는 이름만 본다.
-- `KEEPER_TURN_FAILED` 는 둘 다 그리지 않는다(`wire_fleet.ml:3660`, `chat-stream-frames.ts`). 턴이 아니라 run 이 `RUN_FINISHED`·`RUN_ERROR` 로 끝나기 때문이다.
+- `KEEPER_TURN_FAILED` 는 둘 다 그리지 않는다(`wire_fleet.ml:3660`, `schemas/sse.ts`). 턴이 아니라 run 이 `RUN_FINISHED`·`RUN_ERROR` 로 끝나기 때문이다.
 - 진행 중 항목은 기록 쪽 행이 받아 간다. 기록 행 provenance 의 operation id(또는 `KEEPER_CHAT_BATCH_BOUND` 의 id)에 terminal result 가 있으면 진행 중 항목을 숨긴다. TUI 는 `chat_transcript.ml:1288-1301`, Dashboard 는 `chat-blocks.ts:1017-1024` 에서 한다.
 - 두 클라이언트는 19곳에서 다르게 그린다. 예:
   - `KEEPER_TURN_STARTED` 때 TUI 만 text 를 비운다.

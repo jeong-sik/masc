@@ -62,6 +62,12 @@ val snapshot_with_additional_secret_files_waiting :
     snapshot of the calling domain. The fiber can be cancelled while it waits,
     and must not hold a [Stdlib.Mutex]. *)
 
+val snapshot_waiting : base_path:string -> keeper_name:string -> t
+(** {!snapshot} for a fiber that may wait, as
+    {!snapshot_with_additional_secret_files_waiting} is. A turn and a request
+    on the serving domain take this one; a job already on a worker takes
+    {!snapshot}. *)
+
 val redact_text : t -> string -> string
 (** Replace exact projected secret values and generic sensitive patterns
     with [\[REDACTED\]], preserving message length semantics except for

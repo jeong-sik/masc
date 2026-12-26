@@ -49,9 +49,11 @@ let declaration ?(enabled = true) ?(id = "quiz") ?(manifest = "../../package.tom
     id enabled manifest
 
 (* The worker: the actions it was called with, the instance that observed last,
-   and the barriers its start and its action wait on. *)
+   and the barriers its start and its action wait on. [image_asked] runs when a
+   configuration pass asks the engine whether an image is ready. *)
 type worker = { calls : string list ref; observed : string option ref;
-                attach : unit Eio.Promise.t option ref; barrier : unit Eio.Promise.t option ref }
+                attach : unit Eio.Promise.t option ref; barrier : unit Eio.Promise.t option ref;
+                image_asked : (unit -> unit) ref }
 
 let output : Lane_addon_types.output = { rows = []; coverage = [] }
 
@@ -83,6 +85,7 @@ let backend worker : Lane_addon_runtime.For_testing.backend = {
   (* A package whose image is not ready never gets a worker: declared and
      enabled, with no live instance. *)
   package_ready = (fun ~(package : Lane_addon_types.package) ->
+    !(worker.image_asked) ();
     if String.equal package.id "broken-package" then Error "image is not loaded" else Ok ());
   acquire = (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_ ~read_browser_document:_ ~binding:_ -> Ok (`List []));
   recover_stop = (fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
@@ -193,18 +196,26 @@ let start_and_accept ~clock ~config ~worker ~now schedule_id =
   await clock (fun () -> List.length !(worker.calls) = started + 1);
   handed_over (dispatch_of (tick config ~now:(now +. 1.)) schedule_id)
 
-(* An operator changes the schedule through the tool and names no due time. *)
-let change config schedule_id =
+let call_schedule_tool ~keeper_caller config ~caller ~name args =
   let context : Tool_schedule.context =
-    { config; caller = Tool_schedule.Operator_caller operator.id
+    { config; caller
     ; stamp_keeper_wake_result_delivery = (fun ~payload -> Ok payload)
     ; admit_keeper_wake_creation = Keeper_schedule_creation_admission.run
     ; withdraw_queued_keeper_wakes = Keeper_schedule_cancel_withdrawal.run
     ; result_boundary = Tool_output.Sent_to_client } in
-  match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn context ~name:"masc_schedule_lane_act_update"
-          ~args:(obj [ "schedule_id", str schedule_id; "installation_id", str "quiz"; "action", compose ]) with
+  match Tool_schedule.dispatch ~keeper_caller context ~name ~args:(obj args) with
   | Some result -> result
-  | None -> fail "the update tool is missing"
+  | None -> failf "the %s tool is missing" name
+
+let schedule_tool ~keeper_caller config ~caller ~name ~schedule_id timing =
+  call_schedule_tool ~keeper_caller config ~caller ~name
+    ([ "schedule_id", str schedule_id; "installation_id", str "quiz"; "action", compose ] @ timing)
+
+(* An operator changes the schedule through the tool and names no due time. *)
+let change config schedule_id =
+  schedule_tool ~keeper_caller:Keeper_access.Operator_keeper_turn config
+    ~caller:(Tool_schedule.Operator_caller operator.id)
+    ~name:"masc_schedule_lane_act_update" ~schedule_id []
 
 (* A declared installation [quiz] whose worker takes actions. [declare] writes
    a declaration and runs a configuration pass. [unread] runs before the first
@@ -228,7 +239,8 @@ let with_installation ?(unread = fun (_ : Workspace.config) -> ()) f =
               Lane_addon_instance.register_owed_scheduled_acts Consumers.owed_lane_acts;
               let config = Workspace.default_config root in
               ignore (Workspace.init config ~agent_name:(Some "test"));
-              let worker = { calls = ref []; observed = ref None; attach = ref None; barrier = ref None } in
+              let worker = { calls = ref []; observed = ref None; attach = ref None; barrier = ref None
+                           ; image_asked = ref ignore } in
               let refuse_write = ref (fun (_ : Yojson.Safe.t) -> false) in
               let writer ~store ~instance_id ~request_id json =
                 if !refuse_write json then Error "the fixture refused this write"
@@ -493,6 +505,35 @@ let test_a_start_accepted_twice_names_one_receipt () =
     check bool "the same receipt" true (Yojson.Safe.equal first second);
     check int "run once" 1 (List.length !(worker.calls)))
 
+(* A pass that attaches a lane asks the engine about its image, and nothing else
+   changes a lane until the engine answers. Every list of schedules and of
+   Keepers asks whose an installation is, and does not wait for that answer.
+   The guard is on, as in a running server: before that the records answer, and
+   nothing waits. *)
+let test_a_list_of_schedules_does_not_wait_for_a_pass () =
+  with_installation (fun ~clock:_ ~config ~worker ~refuse_write:_ ~declare ->
+    ignore (create_schedule ~schedule_id:"quiz-listed" config);
+    let asked, ask = Eio.Promise.create () in
+    let answered, answer = Eio.Promise.create () in
+    worker.image_asked := (fun () ->
+      ignore (Eio.Promise.try_resolve ask () : bool);
+      Eio.Promise.await answered);
+    Eio_guard.enable ();
+    Fun.protect ~finally:Eio_guard.disable (fun () ->
+      Eio.Fiber.both
+        (fun () -> declare ~id:"second" "second.toml")
+        (fun () ->
+          Eio.Promise.await asked;
+          let listed =
+            call_schedule_tool ~keeper_caller:Keeper_access.Operator_keeper_turn config
+              ~caller:(Tool_schedule.Operator_caller operator.id)
+              ~name:"masc_schedule_list" [ "owner", str "all" ]
+          in
+          Eio.Promise.resolve answer ();
+          check (list string) "the list answers while the pass waits" [ "quiz-listed" ]
+            (member "schedules" (Tool_result.data listed) |> Yojson.Safe.Util.to_list
+             |> List.map (text "schedule_id")))))
+
 (* A Lane action acts with its scheduler's access, so removing a Keeper
    cancels the ones it scheduled. An operator's schedule stays, even under
    the same name. *)
@@ -511,6 +552,253 @@ let test_removing_a_keeper_cancels_the_lane_actions_it_scheduled () =
       (List.for_all (fun (d : Schedule_runner.dispatch_result) -> d.schedule_id <> "by-keeper") result.dispatches);
     check (list (option string)) "and is not handed over" [ None; Some "in_queue" ]
       (List.map (wait_of result) [ "by-keeper"; "by-operator" ]))
+
+(* Who may act on [quiz] when it is not everyone's: the callers of the Keeper
+   whose webhook connection it is, or the operator, whose shared storage it
+   reads. *)
+type private_to = One_keeper of string | The_operator
+
+let connection keeper = Printf.sprintf {|[[webhooks]]
+id="send"
+protocol="masc_v1"
+direction="outbound"
+action_id="lane_act"
+destination="https://receiver.example.test/events"
+secret_name="signing"
+identity={ kind="keeper", keeper=%S }
+|} keeper
+
+(* Each reader is a run of its own: records of one revision that differ in who
+   may read them settle nothing. *)
+let private_declaration reader =
+  let run_id, manifest_path, webhooks = match reader with
+    | One_keeper keeper -> "for-" ^ keeper, "../../package.toml", connection keeper
+    | The_operator -> "for-the-operator", "../../storage.toml", "" in
+  Printf.sprintf "id=\"quiz\"\nrun_id=%S\noperator_authority=true\nmanifest_path=%S\n[binding]\nsources=[]\n%s"
+    run_id manifest_path webhooks
+
+(* The Keeper's owner approves the key of its connection. *)
+let approve_connection ~config ~directory keeper =
+  let packages = Lane_addon_instance.carried_packages (Lane_addon_instance.manager config) in
+  let snapshot = Lane_addon_config.load ~packages ~workspace:config.Workspace.base_path ~directory in
+  match List.find_opt (fun (d : Lane_addon_config.declaration) -> String.equal d.id "quiz") snapshot.declarations with
+  | None -> fail "the private declaration was not read"
+  | Some declaration ->
+    Lane_webhook_grant.provision ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper) ~keeper ~declaration
+      ~binding_id:"send" ~expected_source_revision:declaration.source_revision ~key:"scheduled act fixture key"
+    |> Result.map_error Lane_webhook_grant.error_to_string |> unwrap
+
+(* A workspace with accounts: the operator's Keepers [planner] and [mailer],
+   and a member with a Keeper of their own, [own]. [serve] declares [quiz]
+   again for one reader and waits for its worker. *)
+let with_accounts f =
+  with_installation (fun ~clock ~config ~worker ~refuse_write:_ ~declare ->
+    let root = config.Workspace.base_path in
+    let directory = Filename.concat root ".masc/config/lane-addons" in
+    write (Filename.concat root ".masc/storage.toml")
+      (Str.global_replace (Str.regexp_string "[world.actions]")
+         "[world]\nshared_storage=true\n[world.actions]" manifest);
+    let switch_off () =
+      declare ~enabled:false "quiz.toml";
+      await clock (fun () -> Option.is_none (live_instance config)) in
+    let serve reader =
+      switch_off ();
+      write (Filename.concat directory "quiz.toml") (private_declaration reader);
+      (match reader with
+       | The_operator -> ()
+       | One_keeper keeper -> approve_connection ~config ~directory keeper);
+      ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
+      await clock (fun () -> serving ~config worker) in
+    Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:[ "planner"; "mailer" ]
+      (fun accounts ->
+        let own = "kp-" ^ String.make 32 'a' in
+        Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+          ~keeper_id:"own" ~engine_name:own;
+        f ~clock ~config ~worker ~accounts ~own ~serve;
+        switch_off ()))
+
+let test_inspection_follows_the_running_owner () =
+  with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own ~serve ->
+    let member = Lane_addon_visibility.reader_of_request
+        { Auth_gate.principal = Authz_types.Principal.Human accounts.worker_user_id;
+          binding = Auth_gate.Session (Authz_browser_session.Cookie.session_id accounts.worker_session);
+          pat_binding = Authz_types.Pat_binding.Not_pat; role = Masc_domain.Worker;
+          narrowing = Auth.Unnarrowed } in
+    let declaration () =
+      let manager = Lane_addon_instance.manager config in
+      match manager.configuration_status with
+      | None -> fail "missing configuration"
+      | Some reading ->
+          match List.find_opt (fun (d : Lane_addon_config.declaration) -> String.equal d.id "quiz")
+              reading.snapshot.declarations with
+          | Some d -> d | None -> fail "missing installation"
+    in
+    let inspected d = Option.map fst (Lane_addon_snapshot.current_output ~config ~reader:member d) in
+    serve (One_keeper own);
+    let mine = declaration () in
+    let id = match live_instance config with Some id -> id | None -> fail "expected a ready worker" in
+    check (option string) "the account can read the output of its own Keeper's worker"
+      (Some id) (inspected mine);
+    serve The_operator;
+    check (option string) "the replacement cannot lend a page to the old settings" None (inspected mine);
+    check (option string) "the same account cannot inspect the operator's worker"
+      None (inspected (declaration ())))
+
+let automated id : Schedule_domain.actor =
+  { id; kind = Schedule_domain.Automated_actor; display_name = None }
+
+let starts ~clock ~config ~worker ~now ~scheduled_by schedule_id =
+  ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~scheduled_by ~schedule_id config);
+  ignore (start_and_accept ~clock ~config ~worker ~now schedule_id)
+
+let is_refused ~config ~worker ~now ~scheduled_by schedule_id =
+  let ran = List.length !(worker.calls) in
+  ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~scheduled_by ~schedule_id config);
+  ignore (failure_of (dispatch_of (tick config ~now) schedule_id));
+  check int (schedule_id ^ " reached no worker") ran (List.length !(worker.calls))
+
+let test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    let administrator = { operator with id = Masc_test_rbac_fixture.admin_actor accounts } in
+    serve (One_keeper "mailer");
+    starts ~clock ~config ~worker ~now:201. ~scheduled_by:(automated "planner") "another-operator-keeper";
+    starts ~clock ~config ~worker ~now:204. ~scheduled_by:administrator "the-operator";
+    is_refused ~config ~worker ~now:207. ~scheduled_by:(automated member) "a-member";
+    serve (One_keeper own);
+    starts ~clock ~config ~worker ~now:210. ~scheduled_by:(automated member) "its-owner";
+    is_refused ~config ~worker ~now:213. ~scheduled_by:administrator "the-operator-on-a-persons")
+
+let test_an_act_on_the_operators_installation_needs_an_administrator_now () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    let administrator = Masc_test_rbac_fixture.admin_actor accounts in
+    serve The_operator;
+    starts ~clock ~config ~worker ~now:201. ~scheduled_by:{ operator with id = administrator } "the-operator";
+    starts ~clock ~config ~worker ~now:204. ~scheduled_by:(automated administrator) "the-operators-client";
+    is_refused ~config ~worker ~now:207. ~scheduled_by:(automated "planner") "a-keeper";
+    is_refused ~config ~worker ~now:208. ~scheduled_by:{ operator with id = member } "no-longer-an-administrator")
+
+(* Authority can change between occurrences without anyone editing the schedule.
+   Granting it must not replay the occurrence that already ended. *)
+let test_only_the_next_occurrence_uses_a_new_grant () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    let scheduled_by = { operator with id = member; display_name = Some "Planner" } in
+    let schedule_id = "new-grant" in
+    serve The_operator;
+    let request = create_schedule ~scheduled_by ~schedule_id config in
+    let first = current_request config schedule_id in
+    let error = failure_of (dispatch_of (tick config ~now:201.) schedule_id) in
+    check bool "the refusal identifies the scheduler by account" true
+      (String.starts_with ~prefix:("lane_act scheduler_not_allowed: " ^ member ^ " ") error);
+    (match Schedule_store.last_wake_for_schedule_instance (Schedule_store.read_state config)
+             ~schedule_instance_id:request.schedule_instance_id ~schedule_id with
+     | None -> fail "the failed occurrence has no rejection receipt"
+     | Some wake ->
+       check bool "the first occurrence failed" true (wake.status = Schedule_domain.Wake_failed);
+       check bool "only this occurrence ended" true
+         (wake.settlement_kind = Some Schedule_domain.Occurrence_rejected);
+       check (option string) "the refusal is kept on the occurrence" (Some error) wake.error);
+    check (list string) "the first occurrence reached no worker" [] !(worker.calls);
+    let next = stored config schedule_id in
+    check bool "the schedule survives" true (next.status = Schedule_domain.Scheduled);
+    check (float 0.001) "the next interval is still scheduled" 260. next.due_at;
+    let second = current_request config schedule_id in
+    check bool "the occurrence changed" false (String.equal first second);
+    (match Masc_test_rbac_fixture.grant_worker_admin accounts with
+     | Ok _ -> ()
+     | Error _ -> fail "could not grant the scheduler the administrator role");
+    check int "the rejected occurrence is not retried" 0
+      (List.length (tick config ~now:259.).dispatches);
+    let _, started = start_and_accept ~clock ~config ~worker ~now:261. schedule_id in
+    check string "only the next occurrence started" second started;
+    check (list string) "the worker ran just once" [ second ] !(worker.calls))
+
+(* That nobody can tell who may act refuses nobody. *)
+let test_an_act_waits_while_the_accounts_cannot_be_read () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    serve The_operator;
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot
+        ~scheduled_by:{ operator with id = Masc_test_rbac_fixture.admin_actor accounts }
+        ~schedule_id:"the-operator" config);
+    ignore (Masc_test_rbac_fixture.with_unreadable_zone (fun () -> tick config ~now:201.));
+    check string "it stays due" "due" (status config "the-operator");
+    ignore (start_and_accept ~clock ~config ~worker ~now:216. "the-operator");
+    check string "it is done once they can" "succeeded" (status config "the-operator"))
+
+(* A schedule outlives the account of who made it. *)
+let test_an_act_of_a_stopped_account_is_refused () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    serve (One_keeper own);
+    ignore (create_schedule ~scheduled_by:(automated member) ~schedule_id:"its-owner" config);
+    let _, ran = start_and_accept ~clock ~config ~worker ~now:201. "its-owner" in
+    let stopped =
+      match Authz_principal_event.to_body
+              (Authz_principal_event.Disabled { user_id = accounts.worker_user_id }) with
+      | Ok body -> body
+      | Error _ -> fail "the record of the stop did not encode" in
+    (match Authz_zone.commit accounts.zone
+             { Authz_zone.author = Authz_records.Author.Authenticated
+                 (Authz_types.Principal.Human accounts.admin_user_id)
+             ; kind = Authz_record.Kind.Principal; body = stopped } with
+     | Ok (_ : Authz_zone.committed) -> ()
+     | Error error -> fail (Authz_zone.error_detail error));
+    let error = failure_of (dispatch_of (tick config ~now:261.) "its-owner") in
+    check bool ("the refusal is about who scheduled it: " ^ error) true
+      (String.starts_with ~prefix:("lane_act scheduler_not_allowed: " ^ member ^ " ") error);
+    check (list string) "only the occurrence before the stop ran" [ ran ] !(worker.calls))
+
+let test_an_act_its_maker_may_not_ask_for_is_not_scheduled () =
+  with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own:_ ~serve ->
+    let administrator = Masc_test_rbac_fixture.admin_actor accounts in
+    (* Its scope is [All], which does not name the operator's Keepers. *)
+    let token =
+      let trusted = match Authz_zone.read accounts.zone with
+        | Ok trusted -> trusted | Error _ -> fail "the accounts cannot be read" in
+      match Authz_pat.authenticate trusted ~now_ms:(accounts.now_ms ()) accounts.admin_pat with
+      | Error _ -> fail "the token was refused"
+      | Ok { Authz_pat.user_id; pat_id; pat_scope } ->
+        Keeper_access.Caller
+          { Auth_gate.principal = Authz_types.Principal.Human user_id; binding = Auth_gate.Pat pat_id
+          ; pat_binding = Authz_types.Pat_binding.Pat pat_scope; role = Masc_domain.Admin
+          ; narrowing = Auth.Unnarrowed } in
+    serve The_operator;
+    let made ~caller ~keeper_caller schedule_id =
+      Tool_result.is_success
+        (schedule_tool ~keeper_caller config ~caller ~name:"masc_schedule_lane_act_create" ~schedule_id
+           [ "due_at_unix", `Float 4_102_444_800. ]) in
+    check bool "an administrator" true
+      (made ~caller:(Tool_schedule.Operator_caller administrator)
+         ~keeper_caller:(Keeper_access.caller_of_person administrator) "by-administrator");
+    check bool "a Keeper's turn" false
+      (made ~caller:(Tool_schedule.Named_caller "planner")
+         ~keeper_caller:(Keeper_access.caller_of_keeper_turn "planner") "by-keeper");
+    check bool "an administrator's token that may not act for the operator" false
+      (made ~caller:(Tool_schedule.Named_caller administrator) ~keeper_caller:token "by-token"))
+
+(* The row keeps its scheduler, so the act would run as them. *)
+let test_a_change_is_refused_for_a_scheduler_who_may_not_act () =
+  with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own:_ ~serve ->
+    let administrator = Masc_test_rbac_fixture.admin_actor accounts in
+    let changed schedule_id =
+      Tool_result.is_success
+        (schedule_tool ~keeper_caller:(Keeper_access.caller_of_person administrator) config
+           ~caller:(Tool_schedule.Operator_caller administrator) ~name:"masc_schedule_lane_act_update"
+           ~schedule_id []) in
+    let make ~scheduled_by schedule_id =
+      ignore (create_schedule ~installation_id:"elsewhere" ~scheduled_by ~schedule_id config) in
+    make ~scheduled_by:(automated "planner") "by-keeper";
+    make ~scheduled_by:{ operator with id = administrator } "by-administrator";
+    serve The_operator;
+    check bool "a Keeper's schedule" false (changed "by-keeper");
+    check bool "an administrator's schedule" true (changed "by-administrator");
+    let acts_on schedule_id =
+      text "installation_id"
+        (member "body" (Schedule_domain.payload_to_yojson (stored config schedule_id).payload)) in
+    check (pair string string) "only the taken change is stored" ("elsewhere", "quiz")
+      (acts_on "by-keeper", acts_on "by-administrator"))
 
 let () =
   run "Lane_addon_scheduled_act"
@@ -543,5 +831,23 @@ let () =
             test_an_act_waits_while_nothing_can_take_it
         ; test_case "a start accepted twice names one receipt" `Quick
             test_a_start_accepted_twice_names_one_receipt
+        ; test_case "a list of schedules does not wait for a pass" `Quick
+            test_a_list_of_schedules_does_not_wait_for_a_pass
         ; test_case "removing a Keeper cancels the Lane actions it scheduled" `Quick
-            test_removing_a_keeper_cancels_the_lane_actions_it_scheduled ] ) ]
+            test_removing_a_keeper_cancels_the_lane_actions_it_scheduled
+        ; test_case "an act on a Keeper's installation is judged as its scheduler" `Quick
+            test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler
+        ; test_case "the output behind an installation page follows its running owner" `Quick
+            test_inspection_follows_the_running_owner
+        ; test_case "an act on the operator's installation needs an administrator now" `Quick
+            test_an_act_on_the_operators_installation_needs_an_administrator_now
+        ; test_case "only the next occurrence uses a new grant" `Quick
+            test_only_the_next_occurrence_uses_a_new_grant
+        ; test_case "an act waits while the accounts cannot be read" `Quick
+            test_an_act_waits_while_the_accounts_cannot_be_read
+        ; test_case "an act of a stopped account is refused" `Quick
+            test_an_act_of_a_stopped_account_is_refused
+        ; test_case "an act its maker may not ask for is not scheduled" `Quick
+            test_an_act_its_maker_may_not_ask_for_is_not_scheduled
+        ; test_case "a change is refused for a scheduler who may not act" `Quick
+            test_a_change_is_refused_for_a_scheduler_who_may_not_act ] ) ]

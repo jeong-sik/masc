@@ -74,6 +74,13 @@ module Strict : sig
   val lstat_any : string -> version option
   val same_version : version -> version -> bool
 
+  val settled : now:float -> version -> bool
+  (** Whether the file's last change is far enough before [now] that a later
+      change gets a different version. File clocks move in steps, so two
+      writes within one step leave the same times, and a value read between
+      them would pass for the second. A read that began at [now] saw all of a
+      settled version. *)
+
   type 'a t
   type read_stamp
 
@@ -84,14 +91,27 @@ module Strict : sig
   val load_regular :
     'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
   (** Like {!load}, following symlinks via [Unix.stat] and caching only regular
-      files ([Unix.S_REG]) whose full {!version} matches before and after
-      [decode]. Errors, missing paths, and non-regular entries are never kept
-      and drop any stale cached entry for [path]. *)
+      files ([Unix.S_REG]) whose full {!version} was {!settled} when the read
+      began and matches after [decode]. Errors, missing paths, and non-regular
+      entries are never kept and drop any stale cached entry for [path]. *)
+
+  val keep_written : 'a t -> string -> 'a -> unit
+  (** The outer {!keep_written}, for a cache read with {!load_regular}. The
+      caller has just replaced [path] with a new file, and no other writer can
+      reach [path] until this returns. *)
 
   val load_lstat_regular :
-    'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
+    ?force:bool -> ?on_hit:(unit -> unit) -> 'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
   (** Like {!load_regular}, inspecting [path] with [Unix.lstat] so symbolic
-      links are never followed or cached. *)
+      links are never followed or cached. [force] evicts the cached value and
+      decodes directly. [on_hit] runs outside the lock before returning a hit. *)
+
+  val load_directory :
+    'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
+  (** The same for what [decode] read from the directory at [path], such as its
+      names. Adding, renaming or removing an entry changes the directory's
+      version; writing to a file inside it does not. A symbolic link and
+      anything else that is not a directory is decoded on each call. *)
 
   val find_regular : 'a t -> string -> 'a option
   (** Fast-path lookup for a regular file via [Unix.stat]: returns [Some value]
@@ -101,7 +121,8 @@ module Strict : sig
   val stamp_regular : 'a t -> string -> read_stamp option
   (** Capture the current invalidation epoch and regular-file {!version} before
       reading [path] manually. Pair with {!remember_regular} after a successful
-      decode. *)
+      decode. [None] when what this read finds must not be kept: [path] is not
+      a regular file, or its version is not {!settled}. *)
 
   val remember_regular : 'a t -> string -> read_stamp -> 'a -> unit
   (** Publish [value] for [path] only when [stat_regular path] still matches
@@ -115,4 +136,41 @@ module Strict : sig
   val clear : 'a t -> unit
   (** Drop all cached entries, advance the invalidation epoch, and detach all
       in-flight slots. *)
+
+  (** A value read from several files and directories. *)
+  module Paths : sig
+    type seen
+    (** What stood at each of some paths: a version, or nothing. *)
+
+    val see : started:float -> string list -> seen option
+    (** [started] is a time taken before the paths were chosen. [None] when a
+        value read from these paths now must not be kept: one is a symbolic
+        link or a special file, cannot be examined, or was not {!settled} at
+        [started]. *)
+
+    val unchanged : seen -> bool
+    (** Whether each path still holds what it held. *)
+
+    type ('key, 'a) t
+
+    val create : ?max_entries:int -> unit -> ('key, 'a) t
+    (** At most [max_entries] keys, [256] when it is left out. *)
+
+    val load :
+      ('key, 'a) t
+      -> 'key
+      -> paths:(unit -> string list option)
+      -> decode:(unit -> ('a, 'e) result)
+      -> ('a, 'e) result
+    (** The value kept for the key while every path it was read from is
+        {!unchanged}, and [decode ()] otherwise. [paths] names all of them,
+        with a directory for each list of names the value depends on; a file
+        that may appear later is named although it is missing. An [Error] is
+        not kept, nor is a value for which [paths] answers [None].
+        Concurrent misses for the same key may each run [paths ()] and
+        [decode ()]. *)
+
+    val forget : ('key, 'a) t -> 'key -> unit
+    (** Drop what is kept for the key. A writer calls it after it writes. *)
+  end
 end

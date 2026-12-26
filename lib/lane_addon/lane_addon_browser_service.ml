@@ -27,8 +27,8 @@ let browser_service_of (e : Lane_addon_instance.entry) connection = match e.Lane
    that declaration is named. A declaration that did not load, or that shares
    its id with another, is not in the snapshot and is left out. One that an
    installation still stands for is left out too, whether or not this caller
-   reads that installation. [reads_declaration] is the rule Inspect lists
-   declarations by. *)
+   reads that installation. [reads_declaration] is the rule a browser is
+   offered by. *)
 let browser_unapplied m access =
   match m.Lane_addon_instance.configuration_status with
   | None -> []

@@ -17,8 +17,6 @@ import {
   parseNonNegativeInt,
   parseRecordPaths,
   recordRowsOf,
-  recordSpecFromEntry,
-  sourceSpecFromEntry,
   suggestedRecordIdForKind,
   suggestedSourceId,
   suggestedSourceIdForKind,
@@ -180,7 +178,7 @@ describe('suggestedSourceId', () => {
 
 describe('changeBody', () => {
   it('writes a lane_output source as the server reads one', () => {
-    expect(changeBody({ kind: 'add_source', sourceId: 'scores', to: { installationId: 'producer', outputId: 'runs' } })).toEqual({
+    expect(changeBody({ kind: 'add_source', sourceId: 'scores', source: { kind: 'lane_output', to: { installationId: 'producer', outputId: 'runs' } } })).toEqual({
       kind: 'add_source', source_id: 'scores',
       fields: { kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' },
     })
@@ -188,7 +186,7 @@ describe('changeBody', () => {
 
   it('leaves output_id out for the whole output, and gives a removal no fields', () => {
     // The entry the admin was shown is for this dashboard to check against the file; the server is sent the id.
-    expect(changeBody({ kind: 'replace_source', sourceId: 'scores', to: { installationId: 'producer', outputId: null }, shown: 'entry' })).toEqual({
+    expect(changeBody({ kind: 'replace_source', sourceId: 'scores', source: { kind: 'lane_output', to: { installationId: 'producer', outputId: null } }, shown: 'entry' })).toEqual({
       kind: 'replace_source', source_id: 'scores', fields: { kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' },
     })
     expect(changeBody({ kind: 'remove_source', sourceId: 'scores', shown: 'entry' })).toEqual({ kind: 'remove_source', source_id: 'scores' })
@@ -234,7 +232,7 @@ describe('changeBody', () => {
   })
 })
 
-describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry', () => {
+describe('suggestedSourceIdForKind / parseNonNegativeInt / the fields of a source row', () => {
   it('picks unique default source ids for each non-lane_output kind', () => {
     expect(suggestedSourceIdForKind('snapshot_file', [])).toBe('snapshot')
     expect(suggestedSourceIdForKind('snapshot_file', ['snapshot', 'snapshot-2'])).toBe('snapshot-3')
@@ -252,27 +250,24 @@ describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry',
     expect(parseNonNegativeInt('1e2')).toBeNull()
   })
 
-  it('round-trips canonical entry JSON into editable SourceSpec values and rejects malformed entries', () => {
-    const file = {
-      sources: [
-        { source_id: 'snap', kind: 'snapshot_file', path: '/w/a.json' },
-        { source_id: 'msx', kind: 'msx_capture' },
-        {
-          source_id: 'doc',
-          kind: 'browser_document',
-          installation_id: 'browser-ego',
-          lane: 'live',
-          client_id: '11111111-1111-4111-8111-111111111111',
-          tab_id: 3,
-          target_id: 'tgt',
-          environment: 'dev',
-          request_id: 'rq',
-        },
-      ],
+  it('reads the fields the form edits from an entry, and none from one the form cannot hold', () => {
+    const specOf = (entry: object) => {
+      const rows = inputRowsOf({ sources: [entry] }, null)
+      return rows.ok ? rows.value[0]?.spec : rows.error
     }
-    expect(sourceSpecFromEntry(fileEntryOf(file, 'snap')!)).toEqual({ kind: 'snapshot_file', path: '/w/a.json' })
-    expect(sourceSpecFromEntry(fileEntryOf(file, 'msx')!)).toEqual({ kind: 'msx_capture' })
-    expect(sourceSpecFromEntry(fileEntryOf(file, 'doc')!)).toEqual({
+    expect(specOf({ source_id: 'snap', kind: 'snapshot_file', path: '/w/a.json' })).toEqual({ kind: 'snapshot_file', path: '/w/a.json' })
+    expect(specOf({ source_id: 'msx', kind: 'msx_capture' })).toEqual({ kind: 'msx_capture' })
+    expect(specOf({
+      source_id: 'doc',
+      kind: 'browser_document',
+      installation_id: 'browser-ego',
+      lane: 'live',
+      client_id: '11111111-1111-4111-8111-111111111111',
+      tab_id: 3,
+      target_id: 'tgt',
+      environment: 'dev',
+      request_id: 'rq',
+    })).toEqual({
       kind: 'browser_document',
       installationId: 'browser-ego',
       lane: 'live',
@@ -282,9 +277,8 @@ describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry',
       environment: 'dev',
       requestId: 'rq',
     })
-    expect(sourceSpecFromEntry('{bad')).toBeNull()
-    expect(sourceSpecFromEntry(JSON.stringify({ kind: 'browser_document', installation_id: 'b', lane: 'other', tab_id: 0 }))).toBeNull()
-    expect(sourceSpecFromEntry(JSON.stringify({ kind: 'snapshot_file' }))).toBeNull()
+    expect(specOf({ source_id: 'doc', kind: 'browser_document', installation_id: 'b', lane: 'other', tab_id: 0 })).toBeNull()
+    expect(specOf({ source_id: 'snap', kind: 'snapshot_file' })).toBeNull()
   })
 })
 
@@ -469,31 +463,26 @@ describe('binding.records helpers', () => {
     expect(parseRecordPaths('/abs/path')).toMatchObject({ ok: false })
   })
 
-  it('round-trips recordSpecFromEntry for all 4 kinds and rejects malformed or extra-key entries', () => {
-    const file = {
-      sources: [],
-      records: [
-        { source_id: 'b', kind: 'board', visibilities: ['public', 'internal'] },
-        { source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['lib/', 'README.md'] },
-        { source_id: 'w', kind: 'wiki' },
-        { source_id: 'p', kind: 'github_pulls', repository_id: 'masc' },
-      ],
+  it('reads the fields the form edits from each kind of grant, and none from one the form cannot hold', () => {
+    const specOf = (entry: object) => {
+      const rows = recordRowsOf({ sources: [], records: [entry] }, null)
+      return rows.ok ? rows.value[0]?.spec : rows.error
     }
-    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'b')!)).toEqual({ kind: 'board', visibilities: ['public', 'internal'] })
-    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'r')!)).toEqual({ kind: 'repository', repositoryId: 'masc', paths: ['lib/', 'README.md'] })
-    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'w')!)).toEqual({ kind: 'wiki' })
-    expect(recordSpecFromEntry(fileRecordEntryOf(file, 'p')!)).toEqual({ kind: 'github_pulls', repositoryId: 'masc' })
+    expect(specOf({ source_id: 'b', kind: 'board', visibilities: ['public', 'internal'] })).toEqual({ kind: 'board', visibilities: ['public', 'internal'] })
+    expect(specOf({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['lib/', 'README.md'] }))
+      .toEqual({ kind: 'repository', repositoryId: 'masc', paths: ['lib/', 'README.md'] })
+    expect(specOf({ source_id: 'w', kind: 'wiki' })).toEqual({ kind: 'wiki' })
+    expect(specOf({ source_id: 'p', kind: 'github_pulls', repository_id: 'masc' })).toEqual({ kind: 'github_pulls', repositoryId: 'masc' })
 
-    expect(recordSpecFromEntry('{bad')).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'b', kind: 'board', visibilities: [] }))).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'b', kind: 'board', visibilities: ['secret'] }))).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'b', kind: 'board', visibilities: ['public', 'public'] }))).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'w', kind: 'wiki', extra: true }))).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: ' masc ', paths: ['lib/'] }))).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['../x'] }))).toBeNull()
+    expect(specOf({ source_id: 'b', kind: 'board', visibilities: [] })).toBeNull()
+    expect(specOf({ source_id: 'b', kind: 'board', visibilities: ['secret'] })).toBeNull()
+    expect(specOf({ source_id: 'b', kind: 'board', visibilities: ['public', 'public'] })).toBeNull()
+    expect(specOf({ source_id: 'w', kind: 'wiki', extra: true })).toBeNull()
+    expect(specOf({ source_id: 'r', kind: 'repository', repository_id: ' masc ', paths: ['lib/'] })).toBeNull()
+    expect(specOf({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['../x'] })).toBeNull()
     // The server takes these two; the form would send them back changed.
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['docs/a '] }))).toBeNull()
-    expect(recordSpecFromEntry(JSON.stringify({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['docs/a\nb'] }))).toBeNull()
+    expect(specOf({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['docs/a '] })).toBeNull()
+    expect(specOf({ source_id: 'r', kind: 'repository', repository_id: 'masc', paths: ['docs/a\nb'] })).toBeNull()
   })
 
   it('serializes add_record, replace_record, and remove_record wire bodies and classifies changes', () => {
@@ -513,7 +502,7 @@ describe('binding.records helpers', () => {
     expect(isRecordChange(removeRec)).toBe(true)
     expect(isLaneOutputChange(addBoard)).toBe(false)
     expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', source: { kind: 'msx_capture' } })).toBe(false)
-    expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', to: { installationId: 'p', outputId: null } })).toBe(true)
+    expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', source: { kind: 'lane_output', to: { installationId: 'p', outputId: null } } })).toBe(true)
   })
 })
 

@@ -21,6 +21,8 @@ export type ServerRead =
   | 'gate_policy'
   | 'gate_connectors'
   | 'lane_addon_asks'
+  /** The selected installation's wiring and active schedule targets. */
+  | 'lane_addon_impact'
   | 'goals'
   | 'verification_requests'
   /** The Task backlog: `Query.tasks`, the Task feed and the read of one Task. */
@@ -39,6 +41,8 @@ export type ServerRead =
   | 'model_settings'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
   | 'provider_accounts'
+  /** The Keepers a person made, `Query.personalKeepers`. */
+  | 'personal_keepers'
   /**
    * What the Candle ledger replays to: `Query.candleLedger`, and a Keeper's items and gift windows. The ledger
    * page and the items also read candle.toml, which only the operator edits on disk, and decay balances to the
@@ -74,7 +78,7 @@ export const TOPIC_READS: ReadsByName = {
   runtime_resolved: ['runtime_resolved', 'model_settings', 'provider_accounts'],
   model_metrics: [],
   runtime_observables: [],
-  scheduled_automation: ['schedules'],
+  scheduled_automation: ['schedules', 'lane_addon_impact'],
   tools: [],
   tool_metrics: [],
   skills: [],
@@ -110,6 +114,8 @@ export const TOPIC_READS: ReadsByName = {
   // the disk again on each read.
   host_disk: ['host_disk'],
   provider_accounts: ['provider_accounts'],
+  // A person made a Keeper, gave it a Runtime or set who reads it.
+  personal_keepers: ['personal_keepers'],
   // Something the Shell counts changed: the running Keepers, a turn, the Tasks, the agents, the Keeper
   // groups, the Runtimes or the 24-hour cost.
   shell: ['shell'],
@@ -145,7 +151,7 @@ export const DATASET_READS: ReadsByName = {
   lane_addons: [],
   lane_addon_declarations: [],
   browser_observation: [],
-  patchbay: ['patchbay'],
+  patchbay: ['patchbay', 'lane_addon_impact'],
 }
 
 /** Events that change a read no notice above names. */

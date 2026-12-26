@@ -1913,7 +1913,7 @@ let test_create_primary_failure_survives_cleanup_cancellation ~fs () =
      | None -> fail "create omitted the interrupted write failure")
 ;;
 
-let test_precommit_cancellation_cleans_staging ~fs () =
+let test_precommit_cancellation_cleans_staging ~stage ~fs () =
   with_tmp_dir @@ fun directory ->
   let target = Filename.concat directory "target" in
   write_file target "old";
@@ -1923,11 +1923,11 @@ let test_precommit_cancellation_cleans_staging ~fs () =
       Eio.Cancel.sub (fun context ->
         ignore
           (replace_capability_file_for_testing
-             ~before_stage:(function
-               | Fs_compat.Write_payload ->
+             ~before_stage:(fun reached ->
+               if reached = stage
+               then (
                  Eio.Cancel.cancel context Exit;
-                 Eio.Fiber.check ()
-               | _ -> ())
+                 Eio.Fiber.check ()))
              ~recovery
              ~allowed_root_path:directory
              ~parent
@@ -2961,7 +2961,23 @@ let () =
         ; test_case "create primary plus cleanup cancellation" `Quick
             (test_create_primary_failure_survives_cleanup_cancellation ~fs)
         ; test_case "precommit cancellation" `Quick
-            (test_precommit_cancellation_cleans_staging ~fs)
+            (test_precommit_cancellation_cleans_staging ~stage:Fs_compat.Write_payload ~fs)
+        ; test_case "cancellation as the stage directory is made" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Create_staging_directory
+               ~fs)
+        ; test_case "cancellation before the stage directory is looked at" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Inspect_staging_directory
+               ~fs)
+        ; test_case "cancellation before the stage directory is opened" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Acquire_staging_directory
+               ~fs)
+        ; test_case "cancellation as the payload is made" `Quick
+            (test_precommit_cancellation_cleans_staging
+               ~stage:Fs_compat.Inspect_open_resource
+               ~fs)
         ; test_case "pending payload sync cancellation" `Quick
             (test_pending_payload_sync_cancellation_does_not_publish ~fs)
         ; test_case "cleanup identity drift preserves unknown payload" `Quick

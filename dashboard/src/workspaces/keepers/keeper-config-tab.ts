@@ -3,7 +3,7 @@
  *
  * - Schema-driven Keeper editor (`/api/v1/config/schema?target=keeper:<name>`, V2Envelope)
  * - `POST /api/v1/config/patch` `dry_run: true` unified diff preview + CAS `expected_sha256` apply
- *   + plain reload notice after a patch (`reloadScopeNotice`) + `409 conflict_cas` handling
+ *   + `409 conflict_cas` handling, in the save bar that the shared settings use too
  *   A field shows where its value came from only when the person acts on it,
  *   and says so when a change to it waits for a server restart.
  * - Secrets (`POST /api/v1/keepers/:k/secrets`) & OAuth Identity Providers (`/api/v1/keepers/oauth/attached-tools`)
@@ -19,8 +19,7 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
-import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
@@ -39,6 +38,7 @@ import {
   isConfigDraftRejection,
   patchOpForField,
   postConfigPatchApi,
+  type ConfigFieldSpec,
   type ConfigPatchChange,
   type ConfigPatchResult,
   type ConfigSchemaData,
@@ -46,15 +46,23 @@ import {
 import { isConnectionsSection, type ResolvedRoute } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
-import { reloadScopeNotice } from '../settings/types'
+import { SettingsSaveBar, type EditNotice } from '../settings/settings-save-bar'
+import { SaveDock, SavePreview } from '../settings/settings-save-dock'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
-import { keeperSettingsCategories, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SETTINGS_CARD_TITLE } from './keeper-config-copy'
+import {
+  keeperFieldCopy, keeperSettingsCategories, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SETTINGS_CARD_TITLE,
+} from './keeper-config-copy'
+import {
+  editKeeperField, followLateSaves, forgetKeeperEdits, keeperEdits, putBackKeeperEdits, settleKeeperEdits, settleLateSave,
+  type KeeperEdits,
+} from './keeper-config-edits'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { changedKeeperField, heldToAList, keeperBootProblems, keeperValue, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
+import { KeeperAllowedHostsCard } from './keeper-allowed-hosts-card'
 import { KeeperChatApprovalCard } from './keeper-chat-approval-card'
 import { KeeperOrderCard } from './keeper-order-card'
 import { toolApprovalModeOf } from './keeper-tool-approval-modes'
@@ -70,6 +78,9 @@ import type {
   KeeperAttachedProvider,
   KeeperOwnership,
 } from './types'
+
+// A field used at another time says so on its own row.
+const WHEN_A_SAVE_APPLIES = '저장하면 다음 턴부터 적용됩니다'
 
 export interface KeeperConfigTabProps {
   /** The address the Keepers screen is drawn for. */
@@ -167,7 +178,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [showKeys, setShowKeys] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, KeeperFieldDraft>>({})
+  const drafts = keeperEdits(keeperName)
+  // What the save bar took out. One press puts it back until the next save.
+  const [dropped, setDropped] = useState<KeeperEdits | null>(null)
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
   const [failure, setFailure] = useState<ConfigFailure | null>(null)
   const [casConflict, setCasConflict] = useState(false)
@@ -204,6 +217,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   activeKeeperRef.current = keeperName
   const routeSection = props.route.query.section
   const connections = isConnectionsSection(routeSection)
+  // What a save answers is drawn under the settings, so not while the connections are on screen.
+  const isDockShown = useRef(!connections)
+  useLayoutEffect(() => { isDockShown.current = !connections }, [connections])
   const broughtTo = useRef<string | null>(null)
   // Another address, or the same one after the connections, is asked for anew. The cleanup runs before the groups look.
   useEffect(() => () => { broughtTo.current = null }, [keeperName, routeSection])
@@ -218,8 +234,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     }
   }, [])
 
-  const loadSchema = useCallback(async (afterApply = false) => {
+  // The edits stay while the file is read, unless the read was asked for to
+  // be rid of them.
+  const loadSchema = useCallback(async (purpose: 'read' | 'discard' | 'after-apply' = 'read') => {
     if (adminLocked) return
+    const afterApply = purpose === 'after-apply'
     schemaAbortRef.current?.abort()
     const ctrl = new AbortController()
     schemaAbortRef.current = ctrl
@@ -236,10 +255,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!schemaRes.ok) {
       // A successful write invalidated the old revision. Leave the receipt
       // and retry button available without offering the old patch again.
-      if (afterApply) {
-        setSchema(null)
-        setDrafts({})
-      }
+      if (afterApply) setSchema(null)
       if (schemaRes.error.kind !== 'aborted' && schemaRes.error.kind !== 'epoch_stale') {
         const message = readFailureMessage(schemaRes.error)
         setFailure({ message: afterApply ? `저장한 설정을 다시 읽지 못했습니다. ${message}` : message })
@@ -249,11 +265,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     // Deep links and drafts use the same set the tab draws.
     const categories = keeperSettingsCategories(schemaRes.value.categories)
     setSchema({ ...schemaRes.value, categories })
-    setDrafts({})
+    settleKeeperEdits(targetKeeper, purpose === 'discard' ? [] : categories.flatMap(({ fields }) => fields))
     if (!afterApply) {
       setPatchOutcome(null)
     }
   }, [keeperName, adminLocked])
+
+  useEffect(() => followLateSaves(keeperName, () => loadSchema('after-apply')), [keeperName, loadSchema])
 
   const preferredProvider = routeSection === 'oauth' ? props.route.query.provider : undefined
   const oauthHeading = oauthFocus.heading
@@ -383,9 +401,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!canAdminOperatorKeeper(ownership, cur)) return
     oauthFlowRef.current?.cancel()
     setOauthError(null)
-    if (prov.provider === 'github') {
+    if (prov.gh_hostname !== undefined) {
       oauthFlowRef.current = startKeeperGithubDeviceFlow({
         keeper: keeperName,
+        provider: prov.provider,
+        hostname: prov.gh_hostname,
         providerLabel: prov.provider_label,
         onUpdate: (st) => {
           setActiveOAuthFlow(st)
@@ -417,7 +437,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     providersAbortRef.current?.abort()
     setActivity(null)
     setSchema(null)
-    setDrafts({})
     setPatchOutcome(null)
     setFailure(null)
     setCasConflict(false)
@@ -450,14 +469,21 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     [schema],
   )
 
-  const { editedCount, pendingChanges, problems } = useMemo(() => {
+  const { editedCount, pendingChanges, problems, overwritten } = useMemo(() => {
     const out: ConfigPatchChange[] = []
     let editedCount = 0
+    // The settings that hold another value now than when their edit began.
+    const overwritten: EditNotice[] = []
     const problems = keeperBootProblems(allFields, drafts)
     for (const field of allFields) {
       const draft = drafts[field.full_key]
       if (!draft || !changedKeeperField(field, draft)) continue
       editedCount += 1
+      if (draft.from !== keeperValue(field)) overwritten.push({
+        key: field.full_key,
+        name: keeperFieldCopy(field).label,
+        text: '고치는 사이 파일의 값이 바뀌었습니다. 저장하면 여기 적은 값으로 바뀝니다.',
+      })
       const change = patchOpForField(field, draft.text, draft.remove, ',')
       if (change) out.push(change)
       else problems.push({
@@ -465,7 +491,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         message: field.kind.type === 'integer' ? '정수를 입력하세요.' : '입력한 값을 확인하세요.',
       })
     }
-    return { editedCount, pendingChanges: out, problems }
+    return { editedCount, pendingChanges: out, problems, overwritten }
   }, [allFields, drafts])
 
   const canSubmit = activity === null && pendingChanges.length > 0 && problems.length === 0
@@ -479,17 +505,24 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       ? patchOutcome.result
       : null
 
-  const configError = !failure?.sent || failure.sent === pendingChanges ? failure?.message : null
+  const preview = patchResult?.applied === false ? patchResult : null
+
+  const configError = !failure?.sent || failure.sent === pendingChanges ? failure?.message ?? null : null
 
   const { rememberSubmitter, resultRef, errorRef } = useConfigActionFocus(activity !== null)
+  const previewId = useId()
 
   const runPatch = async (dryRun: boolean, event: MouseEvent<HTMLButtonElement>) => {
     if (adminLocked || !schema || !canSubmit) return
     rememberSubmitter(event)
     const sent = pendingChanges
+    const written = drafts
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setActivity(dryRun ? 'preview' : 'apply')
+    if (!dryRun) setDropped(null)
+    // The receipt of the save before this one would read as the answer to it.
+    setPatchOutcome((last) => last?.result.applied ? null : last)
     setFailure(null)
     setCasConflict(false)
     const res = await postConfigPatchApi({
@@ -498,7 +531,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       dryRun,
       changes: sent,
     })
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
+    if (!isEpochCurrent(startEpoch)) return
+    const isStillHere = mountedRef.current && activeKeeperRef.current === targetKeeper
+    if (!dryRun && !res.ok && !(isStillHere && isDockShown.current)) {
+      pushShellToast(`${targetKeeper} 설정을 저장하지 못했습니다: ${res.error.message}`, 'error')
+    }
+    if (!isStillHere) {
+      if (!dryRun && res.ok) void settleLateSave(targetKeeper, written)
       return
     }
     setActivity(null)
@@ -513,15 +552,19 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     }
     setPatchOutcome({ result: res.value, sent })
     if (!dryRun && res.value.applied) {
-      await loadSchema(true)
+      await loadSchema('after-apply')
+      // Until the file is read again, they are what it says.
+      forgetKeeperEdits(targetKeeper, written)
       if (mountedRef.current && activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch)) {
         props.onMutated()
       }
     }
   }
 
-  const renderDiffLines = (diffText: string) =>
-    html`<${UnifiedDiffView} diffText=${diffText} inline=${true} />`
+  const dropEdits = (edits: KeeperEdits) => {
+    setDropped((before) => ({ ...before, ...edits }))
+    forgetKeeperEdits(keeperName, edits)
+  }
 
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
@@ -537,14 +580,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </h3>
           ${!adminLocked && html`
             <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>
-              ${editedCount > 0 && html`<span className="kp-pill" data-tone="brass">저장하지 않은 변경 ${editedCount}개</span>`}
               <button type="button" className="btn-ghost btn-compact" data-testid="keeper-config-show-keys" aria-pressed=${showKeys ? 'true' : 'false'}
                 title="각 설정이 이 Keeper의 설정 파일에 적히는 이름을 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>설정 파일의 키 이름 보기</button>
               ${isMobileViewport.value && html`<${SettingsLink} page="keepers" className="btn-ghost btn-compact" />`}
               <${KeeperSchemaRefresh}
-                hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
+                hasEdits=${/* Without the file there is no editor on screen, and a read brings the edits back. */ schema !== null && Object.keys(drafts).length > 0}
                 reading=${reading}
-                onRefresh=${() => loadSchema(activity === 'readback' || (schema === null && patchResult?.applied === true))}
+                onRead=${() => loadSchema(activity === 'readback' || (schema === null && patchResult?.applied === true) ? 'after-apply' : 'read')}
+                onDiscard=${() => loadSchema('discard')}
               />
             </fieldset>
           `}
@@ -556,13 +599,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </div>
         `}
 
-        ${!adminLocked && casConflict && html`
-          <div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1} data-cas-conflict="true">
-            그 사이 설정 파일이 바뀌었습니다. 새로고침한 뒤 저장하세요.
-          </div>
-        `}
-        ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1}>${configError}</div>`}
-
         ${!adminLocked && schema && html`
           <${KeeperConfigSections}
             categories=${schema.categories}
@@ -573,60 +609,50 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             showKeys=${showKeys}
             asksInChat=${toolApprovalModeOf(keeperName) === 'auto'}
             disabled=${editLocked}
-            onEdit=${(key: string, value: KeeperFieldDraft) => {
-              if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
+            onEdit=${(field: ConfigFieldSpec, value: KeeperFieldDraft) => {
+              if (!editLocked) editKeeperField(keeperName, field, value)
             }}
           />
         `}
 
-        ${!adminLocked && allFields.some((field) => field.writable) && html`
-          <div className="kp-lifecycle-bar kp-config-save">
-            <span className="kp-config-when">저장하면 다음 턴부터 적용됩니다.</span>
-            <span className="sr-only" role="status">
-              ${activity === 'preview' ? '변경분 확인 중' : activity === 'apply' ? '설정 저장 중' : activity === 'readback' ? '저장한 설정 확인 중' : ''}
-            </span>
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled=${!canSubmit}
-              onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(true, event)}
-            >
-              바뀌는 것 보기
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              disabled=${!canSubmit}
-              onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(false, event)}
-            >
-              저장
-            </button>
-          </div>
-        `}
-
-        ${!adminLocked && patchResult && html`
-          <div>
-            <div className="kp-pill-row" role="status" ref=${resultRef} tabIndex=${-1}>
-              <span
-                className="kp-pill"
-                data-tone=${patchResult.applied ? 'ok' : 'info'}
-                data-snapshot-id=${patchResult.snapshot_id ?? undefined}
-                title=${patchResult.snapshot_id ? `snapshot: ${patchResult.snapshot_id}` : undefined}
-              >
-                ${patchResult.applied ? '저장했습니다' : '저장하면 바뀌는 것'}
-              </span>
-              ${(() => {
-                const notice = reloadScopeNotice(patchResult.reload_scope)
-                return html`<span className="kp-pill" data-tone=${notice.tone} title=${notice.detail}>${notice.label}</span>`
-              })()}
-            </div>
-            ${patchResult.validation_warnings.map((w, i) => html`
-              <div key=${i} className="ap-error sev-warn">⚠ ${w}</div>
-            `)}
-            <pre className="kp-diff" tabIndex=${0} role="region" aria-label="파일에서 바뀌는 줄">${renderDiffLines(patchResult.unified_diff)}</pre>
-          </div>
+        ${!adminLocked && html`
+          <${SaveDock}
+            isStale=${casConflict}
+            onReadAgain=${() => void loadSchema()}
+            error=${casConflict ? null : configError}
+            saved=${patchResult?.applied ? patchResult : null}
+            onCloseSaved=${() => setPatchOutcome(null)}
+            errorRef=${errorRef}
+            resultRef=${resultRef}
+          >
+            ${preview && html`<${SavePreview} id=${previewId} result=${preview} resultRef=${resultRef} />`}
+            <${SettingsSaveBar}
+              count=${/* Saved already, while the file is read again. */ activity === 'readback' ? 0 : editedCount}
+              resting=${allFields.some((field) => field.writable) ? `${WHEN_A_SAVE_APPLIES}.` : null}
+              applies=${problems.length > 0 ? null : WHEN_A_SAVE_APPLIES}
+              notices=${overwritten}
+              onDrop=${(key: string) => dropEdits({ [key]: drafts[key]! })}
+              busy=${activity === 'preview' ? 'preview' : activity === 'apply' || activity === 'readback' ? 'apply' : null}
+              blocked=${!canSubmit}
+              previewId=${preview ? previewId : null}
+              onDiscard=${() => dropEdits(drafts)}
+              onPutBack=${dropped && (() => {
+                putBackKeeperEdits(keeperName, dropped)
+                if (schema) settleKeeperEdits(keeperName, allFields)
+                setDropped(null)
+              })}
+              onPreview=${(event: MouseEvent<HTMLButtonElement>) => {
+                if (preview) setPatchOutcome(null)
+                else void runPatch(true, event)
+              }}
+              onSave=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(false, event)}
+            />
+          <//>
         `}
       </section>
+      ${!adminLocked && (heldToAList(allFields, drafts) || heldToAList(allFields, {})) && html`
+        <${KeeperAllowedHostsCard} key=${`hosts-${keeperName}`} keeperName=${keeperName} />
+      `}
       ${!adminLocked && schema && html`
         <${KeeperChatApprovalCard}
           key=${`approval-${keeperName}`} keeperName=${keeperName}
@@ -785,7 +811,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     preferredProvider=${preferredProvider}
                     renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
                       <div className="ap-service-actions">
-                        ${prov.provider !== 'github' && html`
+                        ${prov.login_kept_here && html`
                           <button
                             type="button"
                             className="btn-ghost"

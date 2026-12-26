@@ -79,7 +79,7 @@ let test_changed_eof_source_is_not_published () =
     Alcotest.(check string) "failed publication retains the untouched stream" stderr
       (In_channel.with_open_bin stderr_path In_channel.input_all);
     Alcotest.(check (list string)) "failed publication issued no artifact address" []
-      (Tool_blob_store.list_all (Tool_blob_store.create ~base_path)))
+      (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path))))
 
 let test_publication_retains_sources_until_release () =
   with_process_output (fun ~base_path ~redaction ~stdout_path ~stderr_path files ->
@@ -113,7 +113,7 @@ let claude_lane =
 
 let codex_lane =
   Runtime_execution.Codex_app_server
-    { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
+    { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 1.0 }
 
 (* The ceiling of the projection the Keeper tool bundle builds for an
    Official-client lane: [Store_above] at that lane's inline ceiling. *)

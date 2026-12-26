@@ -15,6 +15,7 @@ import {
   unwrapOkData,
   unwrapV2Envelope,
 } from './transport'
+import { makeSignedInSession } from '../test-support/auth-session'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -208,6 +209,42 @@ describe('core/transport', () => {
     expect(posts).toBe(sends)
   })
 
+  it.each([
+    [401, 'unauthorized', { kind: 'signed_out' }],
+    [403, 'forbidden', { kind: 'signed_in', role: 'worker' }],
+  ] as const)('rechecks the session when the one CSRF retry returns %i', async (status, kind, expected) => {
+    let sessions = 0
+    const sent: Array<string | null> = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      switch (String(input)) {
+        case '/health':
+          return jsonResponse({ account_mode: 'Multi_account' })
+        case '/auth/session':
+          return jsonResponse({ user_id: 'acct-1', csrf_token: `csrf-${++sessions}` })
+        case '/api/v1/auth/whoami': {
+          if (sent.length === 2 && status === 401) return new Response(null, { status: 401 })
+          const role = sent.length === 2 ? 'worker' : 'admin'
+          return jsonResponse({ principal: { kind: 'human', id: 'acct-1' }, role })
+        }
+        case '/api/v1/operator/action':
+          sent.push(new Headers(init?.headers).get('x-masc-csrf-token'))
+          return sent.length === 1
+            ? jsonResponse({ error: { code: 'csrf_invalid', message: 'CSRF expired' } }, 403)
+            : jsonResponse({ error: 'Access denied' }, status)
+        default:
+          throw new Error(`Unexpected request to ${input}`)
+      }
+    }
+    await bootstrapAuthSession({ fetchImpl })
+    const before = currentSessionEpoch()
+    const result = await apiMutate('POST', '/api/v1/operator/action', {}, { fetchImpl })
+    expect(result).toMatchObject({ ok: false, error: { kind, status } })
+    await vi.waitFor(() => expect(authSession.peek()).toMatchObject(expected))
+    expect(currentSessionEpoch()).toBe(before + 1)
+    expect(sessions).toBe(2)
+    expect(sent).toEqual(['csrf-1', 'csrf-2'])
+  })
+
   it('shows the sentence of a refusal that also has a title', async () => {
     const fetchMock: typeof fetch = async () =>
       jsonResponse({ error: 'Too Many Requests', message: 'Per-agent rate limit exceeded' }, 429)
@@ -349,6 +386,21 @@ describe('core/transport', () => {
     await apiGet('/api/v1/dashboard/logs', { fetchImpl: fetchMock as unknown as typeof fetch })
     await new Promise((r) => setTimeout(r, 10))
     expect(whoamiFetches).toBe(2)
+  })
+
+  it.each([
+    ['ends a session whose login has ended', 401, 'signed_out'],
+    ['keeps a session that the server still knows', 200, 'signed_in'],
+  ] as const)('%s once a request is refused for want of one', async (_label, status, kind) => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/v1/auth/whoami'
+      ? jsonResponse({ principal: { kind: 'human', id: session.accountId }, role: session.role }, status)
+      : jsonResponse({ error: 'the route needs a credential' }, 401))
+    await apiGet('/api/v1/dashboard/logs', { fetchImpl })
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(authSession.value.kind).toBe(kind)
   })
 
   it('coalesces simultaneous GET requests while preserving independent caller AbortSignals', async () => {

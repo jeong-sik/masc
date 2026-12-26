@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pr_targeted_suites import select_suites
-from targeted_suites import suites_need_sandbox
+from targeted_suites import workflow_setup
 
 
 class SelectorTests(unittest.TestCase):
@@ -145,6 +145,61 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
             self.assertEqual(select_suites(root, [Path("test/group/unused.ml")]), {})
 
+    # No named file exists in the two trees below: a removed file counts too.
+
+    def test_a_script_suite_runs_when_a_file_its_rule_names_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text("""
+(rule (alias runtest-page_client)
+ (deps (:cases client.cjs) ../lib/page.ml ../bin/built.exe (:parts (glob_files ../assets/*.mjs)) (source_tree pages))
+ (action (run node client.cjs)))
+(rule (alias runtest-by_hand) (deps notes.cjs) (action (run node notes.cjs)))
+(alias (name runtest) (deps (alias runtest-page_client)))
+""", encoding="utf-8")
+            for path in ("test/client.cjs", "assets/page.mjs", "lib/page.ml", "test/pages/deep/a.json"):
+                with self.subTest(path=path):
+                    self.assertEqual(select_suites(root, [Path(path)]), {"page_client": [path]})
+            self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css"),
+                                                  Path("assets/deep/page.mjs")]), {})
+
+    def test_an_ocaml_suite_runs_when_a_script_it_names_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test" / "group").mkdir(parents=True)
+            (root / "test" / "group" / "dune").write_text("""
+(test (name parent) (deps child.cjs case.json (source_tree %{workspace_root}/prompts)))
+""", encoding="utf-8")
+            self.assertEqual(select_suites(root, [Path("test/group/child.cjs")]),
+                             {"test/group/parent": ["test/group/child.cjs"]})
+            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]), {})
+
+    def test_an_ocaml_suite_uses_the_changed_filename_inside_a_tree_or_glob(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "test").mkdir()
+            (root / "test" / "dune").write_text("""
+(test (name skills) (deps (source_tree fixtures/skills)))
+(test (name page) (deps (glob_files ../assets/*)))
+""", encoding="utf-8")
+            script = Path("test/fixtures/skills/read/scripts/summarize.sh")
+            (root / script).parent.mkdir(parents=True)
+            (root / script).touch()
+            self.assertEqual(select_suites(root, [script]), {"skills": [script.as_posix()]})
+            (root / script).unlink()
+            self.assertEqual(select_suites(root, [script]), {"skills": [script.as_posix()]})
+            for name in ("client.mjs", "body.html", "page.css"):
+                with self.subTest(name=name):
+                    source = Path("assets", name)
+                    self.assertEqual(select_suites(root, [source]), {"page": [source.as_posix()]})
+            self.assertEqual(select_suites(root, [
+                Path("test/fixtures/skills/read/notes.md"),
+                Path("test/fixtures/skills-other/run.sh"),
+                Path("assets/cases.json"),
+                Path("assets/deep/client.mjs"),
+            ]), {})
+
     def test_a_suite_owns_the_stanza_modules_its_driver_reaches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -179,8 +234,38 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 with self.subTest(path=path):
                     self.assertEqual(select_suites(root, [Path(path)]), selected)
 
-            self.assertTrue(suites_need_sandbox(root, "whole"))
-            self.assertFalse(suites_need_sandbox(root, "left,right,plain"))
+            self.assertTrue(workflow_setup(root, "whole", pull_request=True)["image"])
+            self.assertFalse(any(workflow_setup(root, "left,right,plain", pull_request=True).values()))
+
+    def test_workflow_installs_the_union_of_selected_tools_and_preserves_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            boundary = tests / "codex_read_boundary"
+            boundary.mkdir(parents=True)
+            (tests / "dune").write_text("(tests (names test_run_local_script test_attachment_store))")
+            (boundary / "dune").write_text("(test (name test_codex_read_boundary))")
+            selected = select_suites(root, [
+                Path("test/test_attachment_store.ml"), Path("test/test_run_local_script.ml"),
+                Path("test/codex_read_boundary/test_codex_read_boundary.ml"),
+            ])
+
+            def tools(event: str, suites: str) -> set[str]:
+                result = subprocess.run(
+                    [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "targeted_suites.py"),
+                     "workflow-setup", "--event", event, "--repo-root", directory, "--suites", suites],
+                    capture_output=True, text=True, check=True,
+                )
+                return {line.removesuffix("=true") for line in result.stdout.splitlines()
+                        if line.endswith("=true")}
+
+            self.assertEqual(tools("pull_request", ",".join(selected)), {"media", "codex", "pnpm"})
+            self.assertEqual(tools("pull_request", "test_verification_presentation"),
+                             {"media", "presentation"})
+            self.assertEqual(tools("workflow_dispatch", "some/alias"),
+                             {"media", "presentation", "pnpm", "codex"})
+            self.assertEqual(tools("workflow_dispatch", ""),
+                             {"media", "presentation", "pnpm", "image"})
 
     def test_cli_reports_sources_outside_selection_scope(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -196,7 +281,7 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
 
         self.assertEqual(result.stdout.strip(), "")
-        self.assertIn("Selected 0 OCaml suite(s)", result.stderr)
+        self.assertIn("Selected 0 suite(s)", result.stderr)
         warning = next((line for line in result.stderr.splitlines()
                         if line.startswith("::warning::")), "")
         self.assertIn("apps/linux/chat/http_answer.ml", warning)

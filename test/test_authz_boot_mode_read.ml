@@ -290,6 +290,57 @@ let test_install_record_lost () =
     check_decision "row 8" (Read.Stop Read.Authorization_uncertain) dirs)
 ;;
 
+(* macOS has a second, longer name for a folder of its data volume, and a
+   workspace that was set up under it has its install record in the file of that
+   name. It is not a new workspace, also when its log is gone. The case runs
+   where the volume is. *)
+let test_record_under_the_longer_macos_name () =
+  let volume = "/System/Volumes/Data" in
+  if not (Sys.file_exists volume) then Alcotest.skip ();
+  with_dirs (fun dirs ->
+    let base = Unix.realpath dirs.base in
+    let longer = volume ^ base in
+    if not (Sys.file_exists longer) then Alcotest.skip ();
+    bootstrap dirs;
+    write_config dirs {|{}|};
+    let record = install_record_file dirs in
+    let old_name = "authz-install-" ^ String.sub (Agent_core_sha256.hex longer) 0 16 ^ ".json" in
+    let old_record = Filename.concat dirs.config old_name in
+    let write_record file base_path =
+      write_file
+        file
+        (Yojson.Safe.to_string
+           (`Assoc [ "base_path", `String base_path; "external_store", `String dirs.store ]))
+    in
+    Sys.remove record;
+    write_record old_record longer;
+    check_decision "with the log" (Read.Stop Read.Authorization_uncertain) dirs;
+    let log = L.path_of_base_path ~base_path:dirs.base in
+    let kept = Filename.concat (Filename.dirname dirs.base) "kept.jsonl" in
+    Sys.rename log kept;
+    check_refused_by "without the log" store_unreadable dirs;
+    (match
+       Authz_activation.auto_bootstrap
+         ~base_path:dirs.base
+         ~config_dir:(Some dirs.config)
+         ~external_store:None
+         ~operator_keepers:[]
+         ~now_ms:(fun () -> at_ms)
+     with
+     | Ok (_ : Authz_activation.auto_bootstrapped) ->
+       Alcotest.fail "a first administrator was made a second time"
+     | Error (_ : Authz_activation.auto_bootstrap_error) -> ());
+    Alcotest.(check (list string))
+      "the old record is alone, with no second store beside it"
+      [ old_name ]
+      (Array.to_list (Sys.readdir dirs.config));
+    Sys.rename kept log;
+    (* What the refusal tells the person to do. *)
+    Sys.remove old_record;
+    write_record record base;
+    check_decision "with the record under the shorter name" Read.Boot_multi_account dirs)
+;;
+
 (* Row 1 again once the log, the store and the install record are deleted and
    the config asks for nothing. The lock file of the log stays: a boot makes
    it anyway. *)
@@ -770,6 +821,10 @@ let () =
         ; Alcotest.test_case "bootstrapped" `Quick test_bootstrapped
         ; Alcotest.test_case "restored before bootstrap" `Quick test_restored_before_bootstrap
         ; Alcotest.test_case "install record lost" `Quick test_install_record_lost
+        ; Alcotest.test_case
+            "record under the longer macOS name"
+            `Quick
+            test_record_under_the_longer_macos_name
         ; Alcotest.test_case "everything deleted" `Quick test_everything_deleted
         ; Alcotest.test_case "turned off" `Quick test_turned_off
         ; Alcotest.test_case "config dir others can write" `Quick test_unreadable_config_dir

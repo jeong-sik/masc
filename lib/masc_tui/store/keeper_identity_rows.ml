@@ -15,20 +15,57 @@ type identity_service_accounts =
   | Accounts_unlisted of string
       (** The service's row acts on [default]; the account folders did not list. *)
 
+(** Whether the Keeper holds the [default] account of a service. *)
+type identity_attachment =
+  | Attached
+  | Unattached
+  | Attachment_unread
+      (** The Keeper's services were not read, or the server could not read
+          this one. *)
+
 type keeper_identity_entry =
   | Identity_oauth of {
       provider : string;
       label : string;
-      attached : bool;
-      enabled : bool option;
+      attachment : identity_attachment;
+      switch : Wire_keeper_oauth.oauth_switch;
       accounts : identity_service_accounts;
     }
   | Identity_oauth_account of {
       provider : string;
       account : Wire_keeper_oauth.oauth_attached_account;
-      enabled : bool option;
+      switch : Wire_keeper_oauth.oauth_switch;
     }
   | Identity_github
+
+let turned_switch ~provider = function
+  | Wire_keeper_oauth.Switch_on -> Ok false
+  | Wire_keeper_oauth.Switch_off -> Ok true
+  | Wire_keeper_oauth.Switch_unreadable problem ->
+      Error
+        (Say.make
+           ~ko:(Printf.sprintf "서버가 %s 스위치를 읽지 못해서 바꾸지 않았어요: %s" provider problem)
+           ~en:
+             (Printf.sprintf "The server could not read the %s switch, so it was not changed: %s"
+                provider problem))
+  | Wire_keeper_oauth.Switch_not_connected ->
+      Error
+        (Say.make
+           ~ko:
+             (Printf.sprintf "이 Keeper 는 %s 에 연결되어 있지 않아서 켜고 끌 것이 없어요. [l] 로 연결해요"
+                provider)
+           ~en:
+             (Printf.sprintf
+                "This Keeper is not connected to %s, so there is nothing to turn on or off. [l] \
+                 connects it"
+                provider))
+  | Wire_keeper_oauth.Switch_unreported ->
+      Error
+        (Say.make
+           ~ko:(Printf.sprintf "서버가 %s 스위치 상태를 알려 주지 않아서 바꾸지 않았어요" provider)
+           ~en:
+             (Printf.sprintf "The server did not say where the %s switch stands, so it was not changed"
+                provider))
 
 let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
@@ -45,7 +82,7 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   | None -> ());
   let seen = Hashtbl.create 8 in
   let acc = ref [] in
-  let push_service ~provider ~label ~attached ~enabled ~accounts =
+  let push_service ~provider ~label ~attachment ~switch ~accounts =
     let apart = Wire_keeper_oauth.accounts_apart accounts in
     let accounts =
       match accounts, apart with
@@ -63,10 +100,15 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
                   rows;
             }
     in
-    acc := Identity_oauth { provider; label; attached; enabled; accounts } :: !acc;
+    acc := Identity_oauth { provider; label; attachment; switch; accounts } :: !acc;
     List.iter
-      (fun account -> acc := Identity_oauth_account { provider; account; enabled } :: !acc)
+      (fun account -> acc := Identity_oauth_account { provider; account; switch } :: !acc)
       apart
+  in
+  let attachment_of = function
+    | Some true -> Attached
+    | Some false -> Unattached
+    | None -> Attachment_unread
   in
   (match Observed.to_option m.keeper_context.oauth_providers with
   | Some snap ->
@@ -74,17 +116,16 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
         (fun (p : Wire_keeper_oauth.oauth_provider_row) ->
           if not (Hashtbl.mem seen p.id) then (
             Hashtbl.add seen p.id ();
-            let att = Hashtbl.find_opt attached_map p.id in
-            let attached =
-              match att with Some a -> a.attached | None -> false
+            let attachment, switch, accounts =
+              match Hashtbl.find_opt attached_map p.id with
+              | Some a -> (attachment_of a.attached, a.switch, a.accounts)
+              | None ->
+                  ( (if Observed.is_value ks.oauth_attached then Unattached
+                     else Attachment_unread)
+                  , Wire_keeper_oauth.Switch_unreported
+                  , Wire_keeper_oauth.Accounts_listed [] )
             in
-            let enabled = Option.bind att (fun a -> a.enabled) in
-            let accounts =
-              match att with
-              | Some a -> a.accounts
-              | None -> Wire_keeper_oauth.Accounts_listed []
-            in
-            push_service ~provider:p.id ~label:p.label ~attached ~enabled ~accounts))
+            push_service ~provider:p.id ~label:p.label ~attachment ~switch ~accounts))
         snap.providers
   | None -> ());
   (match Observed.to_option ks.oauth_attached with
@@ -94,7 +135,7 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
           if not (Hashtbl.mem seen a.provider) then (
             Hashtbl.add seen a.provider ();
             push_service ~provider:a.provider ~label:a.provider_label
-              ~attached:a.attached ~enabled:a.enabled ~accounts:a.accounts))
+              ~attachment:(attachment_of a.attached) ~switch:a.switch ~accounts:a.accounts))
         snap.providers
   | None -> ());
   List.rev (Identity_github :: !acc)
@@ -158,8 +199,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
       let mark = if is_sel then ">" else " " in
       let tone = if is_sel then Detail_text.Line_selected else Detail_text.Line_plain in
       match entry with
-      | Identity_oauth { provider; label; attached; enabled; accounts } ->
-          let held = if attached then "attached" else "unattached" in
+      | Identity_oauth { provider; label; attachment; switch; accounts } ->
+          let held =
+            match attachment with
+            | Attached -> "attached"
+            | Unattached -> "unattached"
+            | Attachment_unread -> "not read"
+          in
           let st =
             match accounts with
             | Default_only -> held
@@ -167,15 +213,17 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
             | Account_rows_follow { default_held = false } -> "per account · no default"
             | Accounts_unlisted _ -> held ^ " · ⚠ accounts unlisted"
           in
-          let en =
-            match enabled with
-            | Some true -> "enabled"
-            | Some false -> "disabled"
-            | None -> "-"
+          let stand =
+            match switch with
+            | Wire_keeper_oauth.Switch_on -> "enabled"
+            | Wire_keeper_oauth.Switch_off -> "disabled"
+            | Wire_keeper_oauth.Switch_unreadable _ -> "⚠ switch unreadable"
+            | Wire_keeper_oauth.Switch_not_connected | Wire_keeper_oauth.Switch_unreported ->
+                "-"
           in
           push ~tone
             (Printf.sprintf "%s [OAuth] %s (%s) · %s · %s" mark label provider st
-               en)
+               stand)
       | Identity_oauth_account { account; _ } -> (
           match account with
           | Wire_keeper_oauth.Account_held
@@ -248,6 +296,11 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
           (* The row's own problem is default's, so it comes first, as
              default's row does. *)
           Option.iter (push_problem ~label:owner) p.problem;
+          (match p.switch with
+          | Wire_keeper_oauth.Switch_unreadable problem ->
+              push_problem ~label:(p.provider ^ " switch") problem
+          | Wire_keeper_oauth.Switch_on | Wire_keeper_oauth.Switch_off
+          | Wire_keeper_oauth.Switch_not_connected | Wire_keeper_oauth.Switch_unreported -> ());
           (match p.accounts with
           | Wire_keeper_oauth.Accounts_unlisted pr ->
               push_problem ~label:(p.provider ^ " accounts") pr
@@ -298,9 +351,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : Detail_text.styled_line l
     push ~tone:Detail_text.Line_warn
       "  [CanAdmin required] GitHub identity endpoint returned 401/403"
   else (
-    match Observed.to_option ks.github_identity with
-    | None -> push "  (loading /api/v1/keepers/:name/github-identity...)"
-    | Some g ->
+    match ks.github_identity with
+    | Observed.Failed { reason; _ } ->
+        push_all ~tone:Detail_text.Line_warn
+          (Detail_text.wrap_lines ~width:w ("  read error: " ^ reason))
+    | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+        push "  (loading /api/v1/keepers/:name/github-identity...)"
+    | Observed.Value { data = g; _ } ->
         push
           (Printf.sprintf "  Host: %s · Scope: %s" g.hostname
              g.effective_probe_scope);

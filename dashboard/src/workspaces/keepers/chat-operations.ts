@@ -9,6 +9,7 @@ import {
   chatFramePositionKey,
   compareChatFramePosition,
 } from '../../lib/keeper-chat-frame-position'
+import type { AssistantStream } from './chat-assistant-stream'
 import type { ChatStreamFrameDispatcher } from './chat-stream-frames'
 
 const MAX_SEEN_POSITIONS = 4096
@@ -21,13 +22,27 @@ interface StreamingOperation {
   readonly executionId: string
 }
 
+/** An event of an operation, as the observer brought it. */
+export interface FollowedEvent {
+  readonly position: ChatFramePosition | null
+  readonly agUiEvent: Record<string, unknown>
+}
+
 /** One operation of another window, as far as this chat has followed it. */
 export interface FollowedOperation {
   readonly operationId: string
   executionId: string
   readonly assistantId: string
   dispatcher: ChatStreamFrameDispatcher | null
-  cancelPendingDeltas: (() => void) | null
+  stream: AssistantStream | null
+  /** The events that wait for the journal, or null when it is not being read. Each read has a list of its own. */
+  held: FollowedEvent[] | null
+  /** The first event that was drawn since the last attempt began, or null. */
+  drawnFrom: number | null
+  /** The position of the last event that was drawn, or -1 before the first. */
+  drawnTo: number
+  /** What the journal had of the reply up to the event at `seq`. */
+  journal: { readonly seq: number; readonly text: string } | null
   // Insertion order; the oldest positions leave first and raise the watermark.
   readonly seenPositions: Map<string, ChatFramePosition>
   evictedWatermark: ChatFramePosition | null
@@ -46,14 +61,18 @@ export function isFollowedReplyId(entryId: string): boolean {
 
 export function followedOperation(
   operationId: string,
-  settled?: Partial<Pick<FollowedOperation, 'executionId' | 'completedAtHistorySeq' | 'shadowed'>>,
+  settled?: Pick<FollowedOperation, 'completedAtHistorySeq'>,
 ): FollowedOperation {
   return {
     operationId,
     executionId: operationId,
     assistantId: `${FOLLOWED_REPLY_PREFIX}${operationId}`,
     dispatcher: null,
-    cancelPendingDeltas: null,
+    stream: null,
+    held: null,
+    drawnFrom: null,
+    drawnTo: -1,
+    journal: null,
     seenPositions: new Map(),
     evictedWatermark: null,
     entryCreated: false,
@@ -97,6 +116,8 @@ export interface ChatOperations {
 
   readonly followed: (operationId: string) => FollowedOperation | undefined
   readonly follow: (operation: FollowedOperation) => void
+  /** The followed operations that have not ended. */
+  readonly unended: () => readonly FollowedOperation[]
   readonly isExecutionFollowed: (executionId: string, exceptOperationId: string) => boolean
   /** Stops following this execution, which this tab now draws itself. Answers the rows to remove. */
   readonly shadowExecution: (executionId: string) => readonly string[]
@@ -163,6 +184,7 @@ export function createChatOperations(): ChatOperations {
         if (!evictFollowed(operation.operationId)) break
       }
     },
+    unended: () => [...followed.values()].filter(({ terminal }) => !terminal),
     isExecutionFollowed: (executionId, exceptOperationId) => {
       for (const candidate of followed.values()) {
         if (candidate.operationId === exceptOperationId || candidate.shadowed) continue
@@ -176,7 +198,7 @@ export function createChatOperations(): ChatOperations {
         if (operation.shadowed || !isExecutionOf(operation, executionId)) continue
         operation.shadowed = true
         operation.terminal = true
-        operation.cancelPendingDeltas?.()
+        operation.stream?.cancelPending()
         if (operation.entryCreated) drawn.push(operation.assistantId)
       }
       return drawn
@@ -195,7 +217,10 @@ export function createChatOperations(): ChatOperations {
     },
 
     forget: () => {
-      for (const operation of followed.values()) operation.cancelPendingDeltas?.()
+      for (const operation of followed.values()) {
+        operation.stream?.cancelPending()
+        operation.held = null
+      }
       followed.clear()
       own.clear()
     },

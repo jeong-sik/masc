@@ -104,6 +104,14 @@ val failure_data
   -> Yojson.Safe.t
   -> t
 
+(** A refusal before the call or a withheld result afterwards. No part of
+    the original result is returned when its writers could not be recorded. *)
+val session_record_unwritten
+  :  tool_name:string
+  -> effect_disposition:Tool_result.failure_effect_disposition
+  -> string
+  -> t
+
 (** Attach the already committed Gate authorization and its audit receipts to
     a completed or deferred result's metadata. A failed result keeps only its
     producer metadata, because that metadata is rendered into the model's

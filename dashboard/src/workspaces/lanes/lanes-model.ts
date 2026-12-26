@@ -8,9 +8,9 @@
  * counted in the head.
  */
 
+import { isKeeperPathResting } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
-import { isKeeperPathResting } from '../keepers/keeper-roster-view'
 import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
 import { openActivityReachLabel } from '../keepers/turn-open-work'
@@ -188,15 +188,6 @@ function isGoalNeedsAttention(goal: GoalItem): boolean {
   return goal.phase === 'Verifying' || goal.phase === 'Awaiting_confirmation' || goal.phase === 'Blocked'
 }
 
-function isKeeperOffline(roster: KeeperRosterItem): boolean {
-  if (roster.active_turn !== null) return false
-  if (!roster.keepalive_running) return true
-  const h = roster.health.toLowerCase()
-  const p = roster.phase.toLowerCase()
-  const s = roster.status.toLowerCase()
-  return h === 'offline' || p === 'offline' || p === 'stopped' || s === 'offline'
-}
-
 function summarizeWaiting(roster: KeeperRosterItem) {
   const ws = roster.waiting_summary
   if (!ws || isWaitingUnavailable(ws)) {
@@ -270,7 +261,7 @@ export function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem
     faultState,
     failing: faultState === 'active_fault',
     resting: isKeeperPathResting(roster) && !running,
-    offline: isKeeperOffline(roster),
+    offline: !running && !roster.keepalive_running,
     paused: roster.paused,
     ...summarizeWaiting(roster),
     whereSummary: [...new Set(rawWhere)],

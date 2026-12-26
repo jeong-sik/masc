@@ -40,6 +40,13 @@ val path : string
     not an Admin gets a 403. *)
 val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answer
 
+(** What a row of {!list} says of who a person is: [user_id], [identity] and
+    [role]. {!Login_credential_routes.list} names people with it too. *)
+val named
+  :  Authz_state.t
+  -> Authz_types.User_id.t * Authz_principal_state.principal
+  -> ((string * Yojson.Safe.t) list, Authz_body.error) result
+
 (** [POST /api/v1/auth/members/<id>/disable]. Commits
     {!Authz_principal_event.Disabled}, which also ends the open sessions and
     PATs of the principal. Answers 200

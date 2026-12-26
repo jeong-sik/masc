@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observedValue } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -11,12 +11,12 @@ import { ok } from '../../lib/result'
 import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { letGo } from '../models/dragging'
-import type { GroupMoveTransport } from './keeper-group-moves'
+import type { GroupMoveTransport, KeeperGroupChange } from './keeper-group-moves'
 import { KeeperRoster } from './keeper-roster'
 import { closedRosterGroups } from './keeper-roster-groups'
 import type { KeeperRosterItem } from './types'
 
-type SetGroup = NonNullable<GroupMoveTransport['setKeeperGroup']>
+type SetGroup = GroupMoveTransport['setKeeperGroup']
 
 const keeper = (name: string, group: string | null, owner: string | null): KeeperRosterItem => ({
   name, ownership: owner === null ? { kind: 'operator' } : { kind: 'person', ownerAccountId: owner }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
@@ -35,6 +35,8 @@ function open(setKeeperGroup?: SetGroup, personal: readonly string[] = []) {
     return ok({ kind: 'updated' as const, keeperName: name, groupId: group })
   }))
   const onSelect = vi.fn()
+  const create = vi.fn<GroupMoveTransport['createKeeperGroup']>(async groupId => ok({ kind: 'created' as const, groupId }))
+  const changed = vi.fn<(change: KeeperGroupChange) => Promise<void>>(async () => {})
   function Screen() {
     const [roster, setRoster] = useState(read)
     const [selected, setSelected] = useState('ada')
@@ -44,8 +46,8 @@ function open(setKeeperGroup?: SetGroup, personal: readonly string[] = []) {
       selectedKeeper=${selected}
       onSelectKeeper=${(name: string) => { onSelect(name); setSelected(name) }}
       onCreatedKeeper=${vi.fn()}
-      onGroupsChanged=${async () => { setRoster(read()) }}
-      moveTransport=${{ setKeeperGroup: save, saveGroup: vi.fn() }}
+      onGroupsChanged=${async (change: KeeperGroupChange) => { await changed(change); setRoster(read()) }}
+      moveTransport=${{ setKeeperGroup: save, createKeeperGroup: create }}
     />`
   }
   const view = render(html`<${Screen} />`)
@@ -60,7 +62,7 @@ function open(setKeeperGroup?: SetGroup, personal: readonly string[] = []) {
     }
     return under
   }
-  return { view, row, shown, save, onSelect }
+  return { view, row, shown, save, create, changed, onSelect }
 }
 
 const carry = () => ({ setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: 'none', dropEffect: 'none' })
@@ -169,6 +171,38 @@ describe('moving a Keeper to another group from the list', () => {
     expect(shown().ops).toEqual(['cy'])
   })
 
+  it.each([false, true])('rolls back the move after creation and only refreshes the same session (changed=%s)', async switched => {
+    const { view, shown, row, save, create, changed } = open()
+    save.mockResolvedValueOnce(ok({ kind: 'group_not_found' as const, reason: 'missing' }))
+    save.mockImplementationOnce(async () => {
+      if (switched) bumpSessionEpoch()
+      return ok({ kind: 'validation_failure' as const, reason: 'assignment refused' })
+    })
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    changed.mockReturnValueOnce(pending)
+    const dataTransfer = carry()
+    fireEvent.dragStart(row('bo')!, { dataTransfer })
+    fireEvent.drop(view.container.querySelector('[data-group-key="::new"]')!, { dataTransfer })
+    const form = within(view.getByTestId('keeper-new-group'))
+    fireEvent.input(form.getByRole('textbox'), { target: { value: 'Night Shift' } })
+    fireEvent.click(form.getByRole('button', { name: '만들기' }))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(shown().art).toEqual(['ada', 'bo']))
+    expect(shown()['night-shift']).toBeUndefined()
+    expect(create).toHaveBeenCalledExactlyOnceWith('night-shift')
+    if (switched) {
+      expect(changed).not.toHaveBeenCalled()
+      expect(shellToasts.value).toHaveLength(0)
+    } else {
+      expect(changed).toHaveBeenCalledExactlyOnceWith({ kind: 'created', groupId: 'night-shift' })
+      expect(shellToasts.value.at(-1)?.message).toContain('night-shift')
+      expect(shellToasts.value.at(-1)?.message).toContain('assignment refused')
+    }
+    await act(async () => { finish() })
+    expect(shown().art).toEqual(['ada', 'bo'])
+  })
+
   it('keeps the form open when the name already denotes the current group', () => {
     const { view, row, save } = open()
     const dataTransfer = carry()
@@ -179,6 +213,27 @@ describe('moving a Keeper to another group from the list', () => {
     fireEvent.click(form.getByRole('button', { name: '만들기' }))
     expect(view.getByRole('alert')).toBeTruthy()
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it('retries the assignment from the same new-group form without a second creation', async () => {
+    const { view, shown, save, create, changed } = open()
+    save.mockResolvedValueOnce(ok({ kind: 'group_not_found' as const, reason: 'missing' }))
+      .mockResolvedValueOnce(ok({ kind: 'validation_failure' as const, reason: 'temporarily locked' }))
+    const move = async (text: string) => {
+      fireEvent.click(view.getByRole('button', { name: 'bo 그룹 옮기기' }))
+      fireEvent.click(await view.findByRole('menuitem', { name: '새 그룹…' }))
+      const form = within(view.getByTestId('keeper-new-group'))
+      fireEvent.input(form.getByRole('textbox'), { target: { value: text } })
+      fireEvent.click(form.getByRole('button', { name: '만들기' }))
+    }
+    await move('Night Shift')
+    await waitFor(() => expect(changed).toHaveBeenCalledExactlyOnceWith({ kind: 'created', groupId: 'night-shift' }))
+    expect(shown().art).toEqual(['ada', 'bo'])
+    await move('night-shift')
+    await waitFor(() => expect(changed).toHaveBeenLastCalledWith({ kind: 'updated', keeperName: 'bo', groupId: 'night-shift' }))
+    expect(shown()['night-shift']).toEqual(['bo'])
+    expect(create).toHaveBeenCalledExactlyOnceWith('night-shift')
+    expect(save).toHaveBeenCalledTimes(3)
   })
 
   it('asks the name of a new group, and sends only a name that can be one', async () => {

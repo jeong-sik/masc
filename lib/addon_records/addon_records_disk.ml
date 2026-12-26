@@ -76,9 +76,39 @@ let write_file ~fsync path text =
     ~missing:(fun () -> Error (io "open" path Unix.ENOENT))
     (fun descriptor -> write_all descriptor text; Ok (fsync descriptor))
 
+let rename temporary path =
+  match Unix.rename temporary path with
+  | () -> Ok ()
+  | exception Unix.Unix_error (error, _, _) -> Error (io "rename" temporary error)
+
 let replace ~fsync ~temporary path text =
   let* () = write_file ~fsync temporary text in
-  let* () = match Unix.rename temporary path with
-    | () -> Ok ()
-    | exception Unix.Unix_error (error, _, _) -> Error (io "rename" temporary error) in
+  let* () = rename temporary path in
   sync_entry ~fsync (Filename.dirname path)
+
+(* An editor has no reserved staging name. The open channel owns this
+   exclusively created file until it is closed, before publication. *)
+let replace_checked ~fsync ~check path text =
+  let directory = Filename.dirname path in
+  match Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o600 ~temp_dir:directory ".addon-" ".tmp" with
+  | exception Sys_error why -> Error (`Io_error why)
+  | temporary, channel ->
+    let published = ref false in
+    let clean () =
+      close_out_noerr channel;
+      if not !published then
+        try Unix.unlink temporary with Unix.Unix_error (Unix.ENOENT, _, _) -> () in
+    let publish () =
+      output_string channel text;
+      flush channel;
+      fsync (Unix.descr_of_out_channel channel);
+      close_out channel;
+      let* () = check () in
+      let* () = rename temporary path in
+      published := true;
+      sync_entry ~fsync directory in
+    match Fun.protect ~finally:clean publish with
+    | result -> result
+    | exception Sys_error why -> Error (`Io_error why)
+    | exception Unix.Unix_error (error, call, _) -> Error (io call temporary error)
+    | exception Fun.Finally_raised (Unix.Unix_error (error, call, _)) -> Error (io call temporary error)

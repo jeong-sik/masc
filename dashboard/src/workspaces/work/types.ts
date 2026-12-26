@@ -13,11 +13,9 @@ import { isRecord, isStringArray } from '../../lib/type-guards'
  * - Strict closed-sum `TaskStatus` with accurate mutually-consistent filter counts
  *   (`active = Claimed + InProgress`, eliminating contradictory active vs in_progress metrics).
  * - Goalless tasks may link to a Goal once; already-linked tasks are refused (`Already_assigned`).
- * - Candle `supply.*_milli` & `decayed_milli` arrive as decimal strings while `balance_milli` is numeric;
- *   all milli parsers distinguish absent (`"없음"`) from zero (`"0.000"`).
  */
 
-import type { KeeperAskReturnsTo } from '../../__generated__/KeeperAsksOpenQuery.graphql'
+import type { OpenKeeperAsk, OpenKeeperAskChoice, OpenKeeperAskQuestion } from '../../api/keeper-asks-read'
 import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
@@ -285,6 +283,7 @@ export async function callMcpToolViaCore(
       code: 'tool_rejected',
       message: errMsg,
       retryable: false,
+      body: resultObj,
     })
   }
 
@@ -462,7 +461,7 @@ export function decodeGoalPhaseStrict(
   }
 }
 
-export function validateNewGoalInput(input: {
+export interface GoalFormFields {
   title: string
   measureKind: 'done_when' | 'count' | 'quantity'
   condition: string
@@ -473,12 +472,16 @@ export function validateNewGoalInput(input: {
   target: string
   procedure: string
   priority: number
-}): Result<{ title: string; measure: GoalMeasure; procedure: string; priority: number }, string> {
+}
+
+export function validateGoalInput(input: GoalFormFields): Result<{
+  title: string; measure: GoalMeasure; procedure: string; priority: number
+}, string> {
   const title = input.title.trim()
   if (!title) return err('목표 제목을 입력하세요.')
   const procedure = input.procedure.trim()
   if (!procedure) {
-    return err('constitution.xml 규약상 비어 있지 않은 측정 절차(procedure)가 필수입니다.')
+    return err('목표를 달성했는지 확인할 방법을 적어 주세요.')
   }
   let measure: GoalMeasure
   if (input.measureKind === 'done_when') {
@@ -497,10 +500,13 @@ export function validateNewGoalInput(input: {
     const unit = input.unit.trim()
     const target = Number(input.target)
     if (!unit || unit.includes('\n')) return err('수량 단위(unit)를 한 줄로 입력하세요.')
-    if (!Number.isFinite(target)) return err('목표 수치(target)는 유한한 숫자여야 합니다.')
+    if (!input.target.trim() || !Number.isFinite(target)) return err('목표 수치를 숫자로 입력하세요.')
     measure = { kind: 'quantity', unit, direction: input.direction, target }
   }
-  const priority = Number.isSafeInteger(input.priority) ? input.priority : 2
+  const priority = input.priority
+  if (!Number.isSafeInteger(priority) || priority < 1 || priority > 5) {
+    return err('우선순위는 1부터 5까지의 정수로 입력하세요.')
+  }
   return ok({ title, measure, procedure, priority })
 }
 
@@ -954,33 +960,9 @@ export function toolApprovalTimeout(
     : { kind: 'expired', timeoutSec: wait.timeoutSec, overdueSec: -leftSec }
 }
 
-export interface AskChoiceItem {
-  readonly choiceId: string
-  readonly label: string
-  readonly description: string | null
-}
-
-export interface AskQuestionItem {
-  readonly questionId: string
-  readonly header: string
-  readonly prompt: string
-  readonly mode: 'single' | 'multi'
-  readonly freeTextHint: string | null
-  readonly choices: readonly AskChoiceItem[]
-}
-
-export interface KeeperAskItem {
-  readonly askId: string
-  readonly keeper: string
-  /** Unix seconds; null when the row carries no readable time. */
-  readonly askedAt: number | null
-  readonly context: string | null
-  readonly returnsTo: KeeperAskReturnsTo
-  readonly questions: readonly AskQuestionItem[]
-  readonly revision: string
-  /** Whether the server lets this session answer it: an Admin for an Operator Keeper, only the owner for a Person's Keeper. */
-  readonly viewerCanAnswer: boolean
-}
+export type AskChoiceItem = OpenKeeperAskChoice
+export type AskQuestionItem = OpenKeeperAskQuestion
+export type KeeperAskItem = OpenKeeperAsk
 
 export interface GatePendingItem {
   readonly id: string
@@ -1038,6 +1020,16 @@ export interface ScheduleFailureItem {
   readonly failureLabel: string
 }
 
+/** What the Inbox has open, as it was last read. */
+export interface OpenInboxRequest {
+  readonly epoch: number
+  /** The filter and the search it was open under. */
+  readonly view: string
+  readonly entry: InboxEntry
+  /** Where it stood in the list. What stands there after it has left is the next one. */
+  readonly place: number
+}
+
 /** `waitingSinceMs` is when the item began to wait, in ms since the epoch,
  *  and null when its row carries no time to count from. */
 export type InboxEntry =
@@ -1047,20 +1039,10 @@ export type InboxEntry =
   | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: number | null; readonly goal: GoalItem }
   | { readonly kind: 'schedule_failure'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ScheduleFailureItem }
 
-// ── 4. Candle Ledger & Decimal-String Milli Parsers (`#36`) ───────────────
-
-export function parseCandleMilli(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) ? raw : null
-  }
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed || !/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null
-    const parsed = Number(trimmed)
-    return Number.isFinite(parsed) ? parsed : null
-  }
-  return null
-}
+// ── 4. Candle Ledger (`#36`) ──────────────────────────────────────────────
+//
+// Every `…Milli` below is the ledger's own text for thousandths of a Candle:
+// digits only. `api/candle-relay.ts` checks it once.
 
 export function formatMilliCandles(raw: unknown): string {
   const input = typeof raw === 'string' || typeof raw === 'number' ? raw : null
@@ -1070,10 +1052,8 @@ export function formatMilliCandles(raw: unknown): string {
 
 export interface CandleBalanceRow {
   readonly keeper: string
-  readonly balanceMilli: number
-  readonly balanceMilliRaw: string
-  readonly decayedMilli: number | null
-  readonly decayedMilliRaw: string
+  readonly balanceMilli: string
+  readonly decayedMilli: string
   readonly lastEventUnix: number | null
   readonly ownedItems: readonly string[]
   readonly equipped: Readonly<Record<PortraitSlot, string | null>>
@@ -1097,7 +1077,8 @@ export interface CandleEventRow {
   readonly atUnix: number
   readonly atRfc3339: string
   readonly kind: string
-  readonly raw: Record<string, unknown>
+  /** What the event paid, granted, gave or took; '0' when it moved nothing. */
+  readonly movedMilli: string
 }
 
 export interface CandleLedgerData {
@@ -1113,14 +1094,9 @@ export interface CandleLedgerData {
     readonly halfLifeSec: number | null
   }
   readonly supply: {
-    readonly issuedMilli: number | null
-    readonly issuedMilliRaw: string
-    readonly burnedMilli: number | null
-    readonly burnedMilliRaw: string
-    readonly circulatingMilli: number | null
-    readonly circulatingMilliRaw: string
-    readonly totalSupplyMilli: number | null
-    readonly totalSupplyMilliRaw: string
+    readonly issuedMilli: string
+    readonly burnedMilli: string
+    readonly circulatingMilli: string
     readonly activeKeepers: number
   }
   readonly balances: readonly CandleBalanceRow[]
@@ -1161,22 +1137,12 @@ export function buildCandleTrendSeries(ledger: CandleLedgerData): CandleTrendSer
     }
     prevUnix = ev.atUnix
 
-    const kind = ev.kind.toLowerCase()
-    const totalMilli =
-      parseCandleMilli(ev.raw.total_milli)
-      ?? parseCandleMilli(ev.raw.amount_milli)
-      ?? (Array.isArray(ev.raw.allocations)
-        ? ev.raw.allocations.reduce<number>((sum, item) => {
-            if (!isRecord(item)) return sum
-            return sum + (parseCandleMilli(item.amount_milli) ?? 0)
-          }, 0)
-        : 0)
-
-    if (kind === 'paid' || kind === 'candle_paid' || kind === 'granted' || kind === 'candle_granted') {
-      cumIssuedMilli += totalMilli
-      decayedMilli += totalMilli
-    } else if (kind === 'purchased' || kind === 'candle_purchased' || kind === 'burned') {
-      decayedMilli = Math.max(0, decayedMilli - totalMilli)
+    const milli = Number(ev.movedMilli)
+    if (ev.kind === 'paid' || ev.kind === 'granted') {
+      cumIssuedMilli += milli
+      decayedMilli += milli
+    } else if (ev.kind === 'purchased') {
+      decayedMilli = Math.max(0, decayedMilli - milli)
     }
 
     const lastIdx = timestamps.length - 1

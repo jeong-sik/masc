@@ -46,7 +46,9 @@ module type S = sig
 
   type t
 
-  (** [mpat_] or [msvc_]. *)
+  (** [mpat_], [msvc_] or [mplay_]. {!Secret_patterns} holds the three and
+      masks every text that starts with one, so a token that reaches a log or
+      a screen is not shown. *)
   val prefix : string
 
   (** The bytes hashed into a digest start with this label, followed by the

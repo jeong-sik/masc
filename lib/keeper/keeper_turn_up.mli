@@ -17,6 +17,11 @@ val handle_keeper_up :
   Yojson.Safe.t ->
   tool_result
 
+val start_declaration :
+  _ Keeper_types_profile.context -> name:string -> sha256:string -> tool_result
+(** Materialize the exact declaration the server just saved. Never reconfigure
+    an existing Keeper or write a replacement for a missing declaration. *)
+
 module For_testing : sig
   val handle_with_preflight :
     docker_preflight:(image:string -> timeout_sec:float -> unit -> Keeper_sandbox_runtime.docker_preflight option) ->

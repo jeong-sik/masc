@@ -120,19 +120,22 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
   | Nav.Keeper_identity -> (
       match Keeper_identity_rows.selected_identity_entry m ~name with
       | Some
-          ( Keeper_identity_rows.Identity_oauth { provider; enabled; _ }
-          | Keeper_identity_rows.Identity_oauth_account { provider; enabled; _ } ) ->
-          let next_enabled = not (Option.value ~default:false enabled) in
-          Enter_keeper_action
-            [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_oauth_identity_switch
-                      { keeper = name; provider; enabled = next_enabled };
-                };
-            ]
+          ( Keeper_identity_rows.Identity_oauth { provider; switch; _ }
+          | Keeper_identity_rows.Identity_oauth_account { provider; switch; _ } ) -> (
+          match Keeper_identity_rows.turned_switch ~provider switch with
+          (* The row says why, and [a] says it again. *)
+          | Error _ -> Enter_noop
+          | Ok enabled ->
+              Enter_keeper_action
+                [
+                  Cmd.Http_post
+                    {
+                      epoch = m.epoch;
+                      req =
+                        Cmd.Post_oauth_identity_switch
+                          { keeper = name; provider; enabled };
+                    };
+                ])
       | Some Keeper_identity_rows.Identity_github | None -> Enter_noop)
   | Nav.Keeper_chat
   | Nav.Keeper_memory
@@ -445,7 +448,7 @@ let enter_plan (m : Model.t) : enter_plan =
               | Runtime_state.Tools_keeper_skills
               | Runtime_state.Tools_quality_gate ->
                   Enter_noop)
-          | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
+          | Nav.Runtime_addons_browser when m.runtime.addon_view = Catalog -> (
               (* The catalog lists installed packages only; there is no folder
                  to walk into (#56655). *)
               match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
@@ -460,6 +463,11 @@ let enter_plan (m : Model.t) : enter_plan =
                     ]
               | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> Enter_noop)
           | Nav.Runtime_addons_browser when Pane_focus.pane_focused m 0 ->
+              let detail =
+                if m.runtime.addon_view <> Browser
+                   && Option.is_some (Runtime_addon_rows.selected m.runtime)
+                then Enter_toggle_zoom else Enter_noop
+              in
               (match Option.bind (Runtime_addons_store.selected_addon_instance m.runtime)
                        Wire_music.studio_instance with
               | Some id when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
@@ -468,8 +476,8 @@ let enter_plan (m : Model.t) : enter_plan =
               | None when Rbac.is_allowed m.auth_session Rbac.Machine_play ->
                   (match Runtime_addons_store.selected_live_machine m.runtime with
                   | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
-                  | None -> Enter_noop)
-              | None -> Enter_noop)
+                  | None -> detail)
+              | None -> detail)
           | Nav.Runtime_connectors | Nav.Runtime_addons_browser -> Enter_noop)
       | Nav.Infra -> (
           match m.infra.active_tab with

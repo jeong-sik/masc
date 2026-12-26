@@ -1,6 +1,14 @@
 open Alcotest
 
-module D = Masc.Keeper_chat_discord.For_testing
+module D = Masc.Keeper_chat_discord_turn
+module Draft = Masc.Keeper_chat_reply_draft
+module Text = Masc.Keeper_chat_discord_text
+
+let embeds_of_text = Masc.Keeper_chat_discord_embeds.of_text
+
+let live_content ?trail text =
+  let draft = Draft.append_text Draft.empty ~response:Server_text text in
+  fst (Text.live draft ~trail)
 
 let contains haystack needle =
   String_util.contains_substring haystack needle
@@ -24,7 +32,7 @@ let run_adapter ?release_reply ?on_upload ?authorize ?destination ?send_files ?p
     | Some post -> Some (fun ~reply_to_message_id ~files ->
         Ok (fun () -> post ~reply_to_message_id ~files |> Result.map (fun () -> "810")))
   in
-  D.adapter_loop ?release_reply ?on_upload ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.run ?release_reply ?on_upload ?authorize ?destination ?prepare_files ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -52,7 +60,7 @@ let check_single_network_error label expected = function
 
 let test_streaming_holds_back_trailing_token () =
   let content =
-    D.streaming_patch_content "prefix sk-proj-abcdefghijklmnop"
+    live_content "prefix sk-proj-abcdefghijklmnop"
   in
   check string "only stable prefix is published" "prefix " content;
   check bool "raw token prefix withheld" false (contains content "sk-proj")
@@ -60,21 +68,21 @@ let test_streaming_holds_back_trailing_token () =
 let test_streaming_redacts_delimited_secret () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
   let content =
-    D.streaming_patch_content ("prefix " ^ secret ^ " done ")
+    live_content ("prefix " ^ secret ^ " done ")
   in
   check bool "redaction marker present" true
     (contains content "[REDACTED]");
   check bool "raw secret removed" false (contains content secret)
 
 let test_streaming_single_word_waits_for_final_send () =
-  let content = D.streaming_patch_content "hello" in
+  let content = live_content "hello" in
   check string "no stable segment yet" "" content
 
 let trail_of name = Some ("```\n\xe2\x94\x94 " ^ name ^ "\n```")
 
 let test_final_split_preserves_overflow () =
   let input = String.concat "" (List.init 420 (fun _ -> "word ")) in
-  match D.final_parts ~text:input ~trail:None with
+  match Text.final_parts ~text:input ~trail:None with
   | [ head; overflow ], None ->
       check int "head capped at Discord limit" 2000 (String.length head);
       check int "overflow preserves tail" (String.length input - 2000)
@@ -85,7 +93,7 @@ let test_final_split_preserves_overflow () =
 let test_final_split_redacts_before_chunking () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
   let chunks, activity =
-    D.final_parts ~text:("prefix " ^ secret ^ " suffix") ~trail:None
+    Text.final_parts ~text:("prefix " ^ secret ^ " suffix") ~trail:None
   in
   check (option string) "no supplementary message" None activity;
   let full = String.concat "" chunks in
@@ -107,7 +115,7 @@ let test_final_split_keeps_the_trail_whole () =
   List.iter
     (fun text_len ->
       let text = String.make text_len 'x' in
-      let chunks, activity = D.final_parts ~text ~trail in
+      let chunks, activity = Text.final_parts ~text ~trail in
       let last_length = 1 + ((text_len - 1) mod 2000) in
       check (option string) "only overflowing activity is supplementary"
         (if last_length + 1 + String_util.utf8_length block > 2000 then trail else None)
@@ -128,17 +136,17 @@ let test_live_draft_shortens_text_for_the_trail () =
   let trail = trail_of "Read" in
   let block = Option.get trail in
   let content =
-    D.live_content ~preview:(String.make 2100 'x' ^ " ") ~trail
+    live_content ?trail (String.make 2100 'x' ^ " ")
   in
   check bool "the draft fits Discord" true (String_util.utf8_length content <= 2000);
   check bool "the draft ends with the whole trail" true
     (String.ends_with ~suffix:("\n" ^ block) content);
   check string "a draft without text shows the trail" block
-    (D.live_content ~preview:"" ~trail)
+    (fst (Text.live Draft.empty ~trail))
 
 let test_rich_embeds_of_text_projects_links_and_images () =
   let embeds =
-    D.rich_embeds_of_text
+    embeds_of_text
       "https://example.com/page\n![diagram](https://example.com/diagram.png)\nplain text"
   in
   check int "two embeds" 2 (List.length embeds);
@@ -160,7 +168,7 @@ let test_rich_embeds_of_text_projects_links_and_images () =
 let test_rich_embeds_redacts_text_derived_image_secrets () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
   let embeds =
-    D.rich_embeds_of_text
+    embeds_of_text
       (Printf.sprintf "![%s](https://example.com/diagram.png?token=%s)"
          secret secret)
   in
@@ -174,13 +182,13 @@ let test_rich_embeds_redacts_text_derived_image_secrets () =
 
 let test_rich_embeds_suppresses_credential_url () =
   let embeds =
-    D.rich_embeds_of_text "https://user:pass@example.com/diagram.png"
+    embeds_of_text "https://user:pass@example.com/diagram.png"
   in
   check int "credential URL does not become embed" 0 (List.length embeds)
 
 let test_rich_embeds_includes_code_and_mermaid () =
   let embeds =
-    D.rich_embeds_of_text
+    embeds_of_text
       "```ocaml\nlet x = 1 + 2\n```\n```mermaid\nflowchart TD\nA-->B\n```"
   in
   check int "code and mermaid embeds" 2 (List.length embeds);
@@ -198,7 +206,7 @@ let test_rich_embeds_includes_code_and_mermaid () =
 let test_rich_embeds_cut_long_hangul_between_characters () =
   let hangul = String.concat "" (List.init Discord_rest_client.embed_description_limit (fun _ -> "가")) in
   let embeds =
-    D.rich_embeds_of_text
+    embeds_of_text
       ("```ocaml\n" ^ hangul ^ "\n```\n```mermaid\n" ^ hangul ^ "\n```")
   in
   check int "code and mermaid embeds" 2 (List.length embeds);
@@ -360,7 +368,7 @@ let test_publisher_is_not_wedged_behind_the_settled_adapter () =
     publisher_finished := true;
     `Stop_daemon);
   let outcomes = ref [] in
-  D.adapter_loop
+  D.run
     ~events:stream
     ~post_message:(fun ~reply_to_message_id:_ ~nonce:_ ~content:_ -> Ok "stream-message")
     ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
@@ -1018,7 +1026,7 @@ let test_combined_figure_lengths () =
       (List.map Rest.upload_media_type projected.files);
     check (pair (list string) (option string)) "no split within an aligned table"
       ([ projected.content ], None)
-      (D.final_parts ~text:projected.content ~trail:None);
+      (Text.final_parts ~text:projected.content ~trail:None);
     projected.content
   in
   let together = check_message (expanding_table ^ "\n\n" ^ expanding_table) [ "text/plain" ] in
@@ -1302,6 +1310,35 @@ let test_missing_file_after_review () =
     ~expected:[Masc.Keeper_chat_run_signal.answer_not_sent_notice] ~upload:None ~receipt:(false, Ok ());
   run answer ~expected:["Here."; "파일 1개가 올라갔는지 확인하지 못했습니다."]
     ~upload:(Some false) ~receipt:(true, Ok ())
+;;
+
+let test_review_hides_an_image_of_this_server () =
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let id = save Model_generated "chart.txt" "text/plain" "chart" in
+  let digest =
+    match Attachment_store.parse_id id with
+    | Ok digest -> digest
+    | Error reason -> fail reason
+  in
+  let drafts = ref [] in
+  let outcomes =
+    run_adapter ~destination:{ base_path; keeper_name = "atlas" }
+      ~release_reply:(fun ~draft -> drafts := draft :: !drafts; Error "held")
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content:_ -> Ok ())
+      ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ ->
+        Ok (fun () -> fail "a held file is not posted"))
+      [ reply_started
+      ; Masc.Keeper_chat_events.Image_block
+          { url = Attachment_store.url_of_id id; caption = None }
+      ; reply_details ("The chart is " ^ digest)
+      ; reply_finished
+      ]
+  in
+  check (list bool) "the answer is held" [ true ] (List.map Result.is_error outcomes);
+  check (list bool) "the one draft leaves out the file's digest" [ false ]
+    (List.map (fun draft -> contains draft digest) !drafts)
 ;;
 
 let test_upload_groups () =
@@ -2849,14 +2886,15 @@ let test_an_error_replaces_the_draft () =
        ; Masc.Keeper_chat_events.event_error "Prompt is too long"
        ])
 
-module Draft = Masc.Keeper_chat_reply_draft
 
 let observed scope =
   Masc.Keeper_chat_events.Observed_response
     { response_generation = 1; response_scope = scope }
 
+let delivered draft = Draft.delivery ~reviewed:false draft
+
 let draft_final draft =
-  match Draft.final draft with
+  match (delivered draft).projection with
   | Some (Masc.Keeper_chat_blocks.Connector_text text) -> "text: " ^ text
   | Some (Masc.Keeper_chat_blocks.Connector_waiting_text text) -> "waiting: " ^ text
   | Some (Masc.Keeper_chat_blocks.Connector_status _) -> "status"
@@ -2899,7 +2937,7 @@ let test_connector_delivery_decisions () =
   let inspect (outcome, body, projection, media) =
     let label = O.to_label outcome in
     let draft = settle preview outcome body in
-    let delivery = Draft.delivery draft in
+    let delivery = delivered draft in
     let speaks, answer = match projection with
       | B.Connector_text _ -> true, true
       | B.Connector_waiting_text _ -> true, false
@@ -2910,13 +2948,18 @@ let test_connector_delivery_decisions () =
       (delivery.selected_response = (if speaks then Some (observed 2) else None));
     check bool (label ^ " rates only an answer") true
       (delivery.answer_turn = (if answer then Some turn_ref else None));
+    check bool (label ^ " shows the channel all of it") true
+      (delivery.shown = delivery.projection);
+    check bool (label ^ " passes a reviewer only as an answer") true
+      ((Draft.delivery ~reviewed:true draft).shown
+       = (if answer then Some projection else None));
     let retry = draft |> Draft.attempt_restarted |> Draft.attempt_restarted in
     check bool (label ^ " a retry cannot reuse media") true
-      (let retired = Draft.delivery retry in
+      (let retired = delivered retry in
        retired.media = Omit_media && retired.projection = delivery.projection
        && retired.selected_response = delivery.selected_response
        && retired.answer_turn = delivery.answer_turn);
-    let next = settle retry O.No_visible_reply "" |> Draft.delivery in
+    let next = settle retry O.No_visible_reply "" |> delivered in
     check bool (label ^ " the next settlement can own a new file") true
       (next.media = Include_media && next.projection = Some B.Connector_no_visible_reply
        && next.answer_turn = None && next.selected_response = None)
@@ -2934,23 +2977,23 @@ let test_connector_delivery_decisions () =
   let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
   let blank = server " \t\n" in
   check bool "a whitespace-only server stream cannot own the answer" true
-    (Draft.selected_response blank = None && Draft.final blank = None);
+    ((delivered blank).selected_response = None && (delivered blank).projection = None);
   let unscoped draft reply =
     Draft.settle draft { Masc.Keeper_chat_events.reply; turn_ref; turn_outcome = O.Visible_reply;
                          terminal_stream_scope = None } in
   let adopted = unscoped preview (text ^ "more") in
-  let delivery = Draft.delivery adopted in
+  let delivery = delivered adopted in
   check bool "the provider prefix is eligible without selecting the response" true
     (delivery.selected_response = None && delivery.prefix_response = Some (observed 2));
   List.iter (fun inactive ->
     check bool "retiring a prefix cannot make it current a second time" true
-      ((Draft.delivery (Draft.append_text inactive ~response:(observed 2) text)).prefix_response = None))
+      ((delivered (Draft.append_text inactive ~response:(observed 2) text)).prefix_response = None))
     [ Draft.attempt_restarted adopted; Draft.tool_call_started adopted
     ; Draft.append_text adopted ~response:(observed 3) text ];
   check bool "only complete server replay is eligible" true
-    ((Draft.delivery (unscoped (server text) (text ^ "more"))).prefix_response = None
-     && (Draft.delivery (unscoped (server text) text)).prefix_response = Some Server_text);
-  let live = Draft.delivery (server text) in
+    ((delivered (unscoped (server text) (text ^ "more"))).prefix_response = None
+     && (delivered (unscoped (server text) text)).prefix_response = Some Server_text);
+  let live = delivered (server text) in
   check bool "unsettled server text has no media or rating" true
     (live.projection = Some (B.Connector_text text) && live.media = Omit_media
      && live.answer_turn = None && live.selected_response = Some Server_text)
@@ -2986,7 +3029,7 @@ let test_draft_answer_turn_names_only_an_answer () =
       ; terminal_stream_scope = None
       }
   in
-  let turn_of draft = Option.map Ids.Turn_ref.to_string (Draft.answer_turn draft) in
+  let turn_of draft = Option.map Ids.Turn_ref.to_string (delivered draft).answer_turn in
   check (option string) "an answer names its turn"
     (Some (Ids.Turn_ref.to_string turn))
     (turn_of (settled Masc.Keeper_turn_outcome.Visible_reply));
@@ -3423,6 +3466,8 @@ let () =
             test_cancelled_draft_cleanup_reports_unsent_media
         ; test_case "a missing-file notice cannot follow a reviewed answer" `Quick
             test_missing_file_after_review
+        ; test_case "a review hides an image of this server" `Quick
+            test_review_hides_an_image_of_this_server
         ; test_case "automatic uploads reuse requests and recheck ownership" `Quick test_upload_groups
         ; test_case "automatic uploads respect encoded bytes" `Quick test_group_upload_bytes
         ; test_case "a refused upload preserves its neighbors" `Quick test_refused_middle_upload

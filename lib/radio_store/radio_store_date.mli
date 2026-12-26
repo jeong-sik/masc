@@ -10,6 +10,10 @@ val of_string : string -> (t, string) result
 
 val to_string : t -> string
 
+val minute : Iana_zone.t -> int -> (string, string) result
+(** The local date and time of this UTC second, to the minute, with its
+    offset. Two occurrences of the same local hour have distinct labels. *)
+
 val month_to_string : int -> int -> string
 (** [2026-12] of a year and a month. *)
 

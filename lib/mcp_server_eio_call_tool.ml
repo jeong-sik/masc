@@ -35,74 +35,23 @@ let structured_content_of_result ~protocol (result : Tool_result.result) : Yojso
      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
 ;;
 
-let activity_preview_string value =
-  value
-  |> Safe_ops.sanitize_text_utf8
-  |> Observability_redact.redact_preview
-  |> Safe_ops.sanitize_text_utf8
-
-let activity_plain_string value = Safe_ops.sanitize_text_utf8 value
-
-let activity_tool_called_payload ~tool_name ~success ~duration_ms ~source
-    ?error_detail ?tool_args_preview arguments =
-  (* This activity is broadcast to every observer. Board requests can name or
-     contain Direct posts, including when the tool returns an error. Keep the
-     operation observable, but never publish its request or error text here.
-     The request's own retained execution record remains the detailed source. *)
-  let arguments, error_detail, tool_args_preview, board_io_redacted =
-    match Tool_name.Board_name.of_string tool_name with
-    | Some _ -> `Assoc [], None, None, true
-    | None -> arguments, error_detail, tool_args_preview, false
-  in
-  let activity_string_field key =
-    match Safe_ops.json_string_opt key arguments with
-    | Some value ->
-        let value =
-          if Command_secret_mask.names_command key
-          then Observability_redact.redact_text value |> Command_secret_mask.redact_command
-          else value
-        in
-        let preview = activity_preview_string value in
-        if String.trim preview <> "" then Some (key, `String preview) else None
-    | None -> None
-  in
-  let activity_int_field key =
-    match Safe_ops.json_int_opt key arguments with
-    | Some value -> Some (key, `Int value)
-    | None -> None
+(* Every signed-in reader is given this row, and a call can carry words meant for
+   one Keeper or one person. So the row names the tool and the task, takes
+   nothing else from the request, and of a failure says only that it failed. *)
+let activity_tool_called_payload ~tool_name ~success ~duration_ms ~source arguments =
+  let task_id =
+    Option.bind (Json_util.get_string_nonempty arguments "task_id") (fun task_id ->
+      Result.to_option (Validation.Task_id.validate task_id))
   in
   `Assoc
-    ([
-       ("tool_name", `String (activity_plain_string tool_name));
-       ("success", `Bool success);
-       ("duration_ms", `Int duration_ms);
-       ("source", `String (activity_plain_string source));
-       ( "error",
-         match error_detail with
-         | Some e -> `String (activity_plain_string e)
-         | None -> `Null );
-       ( "tool_args_preview",
-         match tool_args_preview with
-         | Some preview -> `String (activity_plain_string preview)
-         | None -> `Null );
-     ]
-     @ (if board_io_redacted then ["tool_io_redacted", `Bool true] else [])
-     @ List.filter_map activity_string_field
-         [
-           "cmd";
-           "task_id";
-           "repo";
-           "path";
-           "message";
-           "branch";
-           "branch_name";
-           "title";
-           "session_id";
-           "operation_id";
-           "verification_id";
-         ]
-     @ List.filter_map activity_int_field [ "pr_number"; "issue_number" ])
+    [ "tool_name", `String tool_name
+    ; "success", `Bool success
+    ; "duration_ms", `Int duration_ms
+    ; "source", `String source
+    ; "task_id", Json_encode.string_opt (Option.map Validation.Task_id.to_string task_id)
+    ]
   |> Safe_ops.sanitize_json_utf8
+;;
 
 let option_label key = function
   | Some value when String.trim value <> "" -> [ key, value ]
@@ -170,7 +119,6 @@ let failure_observation ~duration_ms
 ;;
 
 module For_testing = struct
-  let activity_tool_called_payload = activity_tool_called_payload
   let failure_observation = failure_observation
   let record_mcp_server_operation_duration = record_mcp_server_operation_duration
 end
@@ -569,10 +517,9 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     ~broadcast_tools_list_changed ?(wire_result = fun () -> None)
     ?(protocol = Mcp_transport_protocol.Legacy_protocol)
     ~sw ~clock ?(profile = Full) ?mcp_session_id ~bearer state id request =
-  (* The active workspace is an admission fact for this call.  In particular,
-     [masc_start] may publish a new current scope while executing, but the
-     initiating call and every post-execution observation remain attributed to
-     this source scope. *)
+  (* The active workspace is an admission fact for this call: every
+     post-execution observation remains attributed to this source scope, also
+     when the scope is replaced meanwhile. *)
   let workspace_scope : Mcp_server.workspace_scope =
     Mcp_server.workspace_scope state
   in
@@ -874,16 +821,11 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     ~tool_name:name ~disposition:result ~duration_ms ();
 
   let activity_payload =
-    let tool_args_preview =
-      Observability_redact.redact_tool_input ~tool_name:name arguments
-    in
     activity_tool_called_payload
       ~tool_name:name
       ~success
       ~duration_ms
       ~source:(Tool_registry.string_of_source source)
-      ?error_detail
-      ?tool_args_preview
       arguments
   in
 

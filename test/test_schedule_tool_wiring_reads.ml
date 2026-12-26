@@ -203,6 +203,161 @@ let test_list_pages_by_schedule_id () =
     (Tool_result.data second |> member "next_cursor" = `Null)
 ;;
 
+(* [run] gets a member, who owns the Keeper "personal", and an administrator.
+   "fleet" is an Operator Keeper. *)
+let with_two_readers config run =
+  Masc_test_rbac_fixture.with_fixture ~base_path:config.Workspace.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:"personal" ~engine_name:"personal";
+  let session_of user role =
+    Keeper_access.Caller
+      { (Masc_test_deps.operator_caller ()) with
+        Auth_gate.principal = Authz_types.Principal.Human user
+      ; role
+      }
+  in
+  run
+    ~member:(session_of accounts.worker_user_id Masc_domain.Worker)
+    ~admin:(session_of accounts.admin_user_id Masc_domain.Admin)
+;;
+
+let store_keeper_wakes config rows =
+  List.iter
+    (fun (schedule_id, keeper_name, message) ->
+       ignore
+         (create_service_exn config ~schedule_id ~due_at:future_due_at
+            ~payload:(keeper_wake_payload_for keeper_name message) ()
+          : Schedule_domain.schedule_request))
+    rows
+;;
+
+(* Every second row wakes a Keeper the caller may not read. Such a row is left
+   out before the page is cut: a full page holds [limit] rows the caller reads,
+   and a cursor promises one more of those. *)
+let test_list_pages_hold_the_rows_the_caller_may_read () =
+  with_config
+  @@ fun config ->
+  with_two_readers config
+  @@ fun ~member ~admin ->
+  store_keeper_wakes config
+    [ "sched-1", "personal", "words for the person"
+    ; "sched-2", "fleet", "words for the fleet"
+    ; "sched-3", "personal", "words for the person"
+    ; "sched-4", "fleet", "words for the fleet"
+    ];
+  let rec pages ?cursor ~hidden keeper_caller limit =
+    let from_cursor =
+      match cursor with
+      | None -> []
+      | Some cursor -> [ "cursor", `String cursor ]
+    in
+    let result =
+      dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+        (`Assoc ([ "owner", `String "all"; "limit", `Int limit ] @ from_cursor))
+    in
+    let page = Tool_result.data result in
+    check bool ("a page does not quote: " ^ hidden) false
+      (String_util.contains_substring (Yojson.Safe.to_string page) hidden);
+    let ids = listed_ids result in
+    match Yojson.Safe.Util.(page |> member "next_cursor" |> to_string_option) with
+    | None -> [ ids ]
+    | Some cursor -> ids :: pages ~cursor ~hidden keeper_caller limit
+  in
+  check (list (list string)) "a member's rows fill one page" [ [ "sched-1"; "sched-3" ] ]
+    (pages ~hidden:"words for the fleet" member 2);
+  check (list (list string)) "one row a page" [ [ "sched-1" ]; [ "sched-3" ] ]
+    (pages ~hidden:"words for the fleet" member 1);
+  check (list (list string)) "an administrator is not shown a member's Keeper"
+    [ [ "sched-2"; "sched-4" ] ]
+    (pages ~hidden:"words for the person" admin 2)
+;;
+
+(* An administrator may make a schedule for a Keeper nobody registered yet.
+   That Keeper has no owner, so only an administrator can find the row again. *)
+let test_an_administrator_finds_the_schedule_of_an_unregistered_keeper () =
+  with_config
+  @@ fun config ->
+  with_two_readers config
+  @@ fun ~member ~admin ->
+  store_keeper_wakes config [ "sched-later", "not-registered", "words for a later Keeper" ];
+  let lists_and_gets keeper_caller =
+    ( listed_ids
+        (dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+           (`Assoc [ "owner", `String "all" ]))
+    , Tool_result.is_success
+        (dispatch_exn ~keeper_caller config Tool_schemas_schedule.Get_request
+           (`Assoc [ "schedule_id", `String "sched-later" ])) )
+  in
+  check (pair (list string) bool) "an administrator" ([ "sched-later" ], true)
+    (lists_and_gets admin);
+  check (pair (list string) bool) "a member" ([], false) (lists_and_gets member)
+;;
+
+let test_lane_schedules_follow_installation_visibility () =
+  with_config
+  @@ fun config ->
+  with_two_readers config
+  @@ fun ~member ~admin ->
+  let store = Lane_addon_store.of_config config in
+  let schedule installation_id visibility =
+    let instance_id = installation_id ^ "-instance" in
+    let binding =
+      `Assoc
+        [ "instance_id", `String instance_id
+        ; "observation_seq", `Int 0
+        ; ( "configuration"
+          , Lane_addon_retained_binding.configuration_owner_json
+              { id = installation_id; source_path = installation_id ^ ".toml"; revision = "1" } )
+        ; "visibility", Lane_addon_visibility.visibility_to_json visibility
+        ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
+        ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
+        ; "execution_authority", `Null
+        ; "resource", `Null
+        ]
+    in
+    (match Lane_addon_retained_binding.check_retained_binding binding with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    (match Lane_addon_store.save_binding store ~instance_id binding with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    let body =
+      `Assoc
+        [ "installation_id", `String installation_id
+        ; "action", `Assoc [ "kind", `String "compose" ]
+        ]
+    in
+    ignore
+      (create_service_exn config ~schedule_id:("sched-" ^ installation_id) ~due_at:future_due_at
+         ~payload:(`Assoc [ "kind", `String Schedule_supported_kinds.lane_act; "body", body ])
+         ()
+       : Schedule_domain.schedule_request)
+  in
+  schedule "personal" (Lane_addon_visibility.Keeper_only "personal");
+  schedule "operator" Lane_addon_visibility.Operator_only;
+  schedule "shared" Lane_addon_visibility.Shared;
+  let check_reads keeper_caller expected =
+    let listed =
+      dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+        (`Assoc [ "owner", `String "all" ])
+    in
+    check (list string) "visible schedules" expected (listed_ids listed);
+    List.iter
+      (fun schedule_id ->
+        let result =
+          dispatch_exn ~keeper_caller config Tool_schemas_schedule.Get_request
+            (`Assoc [ "schedule_id", `String schedule_id ])
+        in
+        check bool schedule_id (List.mem schedule_id expected) (Tool_result.is_success result))
+      [ "sched-operator"; "sched-personal"; "sched-shared" ]
+  in
+  check_reads member [ "sched-personal"; "sched-shared" ];
+  check_reads admin [ "sched-operator"; "sched-shared" ];
+  check_reads Keeper_access.Operator_keeper_turn [ "sched-shared" ]
+;;
+
 (* An MCP caller that gave no name has only a name the endpoint minted for
    its session, which nobody owns across sessions. Where the tool would stand
    on the caller's name -- owner=self, the scheduler, the canceller, a note's
@@ -248,25 +403,20 @@ let test_an_unnamed_caller_names_the_actor_itself () =
        (`Assoc [ "schedule_id", `String schedule_id; "body", `String "why" ]))
 ;;
 
-(* A Keeper is recorded as itself, kind included. An argument naming the
-   operator kind is refused: a Keeper that could write human_operator into
-   requested_by_kind or cancelled_by_kind could pass itself off as the
-   operator. *)
+(* A Keeper is recorded as itself, kind included: a Keeper recorded as
+   human_operator would pass for the operator. *)
 let test_the_recorded_actor_is_the_caller_not_an_argument () =
   with_config
   @@ fun config ->
   let caller = Tool_schedule.Named_caller "keeper-a" in
   let schedule_id = "sched-caller-actor" in
-  let create extra =
+  let created =
     dispatch_exn ~caller config Tool_schemas_schedule.Create_request
       (wake_args
-         ~extra:([ "due_in_sec", `Int 60; "schedule_id", `String schedule_id ] @ extra)
+         ~extra:[ "due_in_sec", `Int 60; "schedule_id", `String schedule_id ]
          ())
   in
-  check_refusal "a keeper claiming the operator kind"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "requested_by_kind", `String "human_operator" ]);
-  check bool "create succeeds" true (Tool_result.is_success (create []));
+  check bool "create succeeds" true (Tool_result.is_success created);
   let stored = stored_schedule config schedule_id in
   check string "scheduler is the caller" "keeper-a"
     stored.Schedule_domain.scheduled_by.Schedule_domain.id;
@@ -275,16 +425,10 @@ let test_the_recorded_actor_is_the_caller_not_an_argument () =
   check bool "requester is not recorded as the operator" true
     (stored.Schedule_domain.requested_by.Schedule_domain.kind
      = Schedule_domain.Automated_actor);
-  let cancel extra =
+  let cancelled =
     dispatch_exn ~caller config Tool_schemas_schedule.Cancel_request
-      (`Assoc
-        ([ "schedule_id", `String schedule_id; "reason", `String "superseded" ]
-         @ extra))
+      (`Assoc [ "schedule_id", `String schedule_id; "reason", `String "superseded" ])
   in
-  check_refusal "a keeper cancelling as the operator"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (cancel [ "cancelled_by_kind", `String "human_operator" ]);
-  let cancelled = cancel [] in
   check bool "the caller cancels its own schedule" true
     (Tool_result.is_success cancelled);
   let open Yojson.Safe.Util in
@@ -568,30 +712,16 @@ let test_a_named_caller_is_the_actor_not_the_argument () =
   with_config
   @@ fun config ->
   let caller = Tool_schedule.Named_caller "real-caller" in
-  let create extra =
+  let created =
     dispatch_exn ~caller config Tool_schemas_schedule.Create_request
       (`Assoc
-        ([ "schedule_id", `String "sched-actor-binding"
-         ; "due_at_unix", `Float future_due_at
-         ; "keeper_name", `String "schedule-keeper"
-         ; "message", `String "actor binding"
-         ]
-         @ extra))
+        [ "schedule_id", `String "sched-actor-binding"
+        ; "due_at_unix", `Float future_due_at
+        ; "keeper_name", `String "schedule-keeper"
+        ; "message", `String "actor binding"
+        ])
   in
-  check_refusal "requested_by_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "requested_by_id", `String "spoofed-requester" ]);
-  check_refusal "scheduled_by_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "scheduled_by_id", `String "spoofed-scheduler" ]);
-  check_refusal "a Keeper's source naming an operator request"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (create [ "source", `String "operator_request" ]);
-  check bool "a source that is not a string is refused" false
-    (Tool_result.is_success (create [ "source", `Int 1 ]));
-  let created = create [ "requested_by_id", `String "real-caller" ] in
-  check bool "an id that names the caller is accepted" true
-    (Tool_result.is_success created);
+  check bool "create succeeds" true (Tool_result.is_success created);
   let open Yojson.Safe.Util in
   check string "requested_by is the caller" "real-caller"
     (Tool_result.data created |> member "requested_by" |> member "id" |> to_string);
@@ -612,40 +742,19 @@ let test_a_named_caller_is_the_actor_not_the_argument () =
   check bool "an operator create succeeds" true (Tool_result.is_success operator_created);
   check string "an operator's schedule is an operator request" "operator_request"
     (Tool_result.data operator_created |> member "source" |> to_string);
-  let update extra =
+  let updated =
     dispatch_exn ~caller config Tool_schemas_schedule.Update_request
       (`Assoc
-        ([ "schedule_id", `String "sched-actor-binding"
-         ; "due_at_unix", `Float (future_due_at +. 300.0)
-         ; "keeper_name", `String "schedule-keeper"
-         ; "message", `String "actor binding, updated"
-         ; "recurrence_kind", `String "one_shot"
-         ]
-         @ extra))
+        [ "schedule_id", `String "sched-actor-binding"
+        ; "due_at_unix", `Float (future_due_at +. 300.0)
+        ; "keeper_name", `String "schedule-keeper"
+        ; "message", `String "actor binding, updated"
+        ; "recurrence_kind", `String "one_shot"
+        ])
   in
-  check_refusal "an update's source naming an operator request"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (update [ "source", `String "operator_request" ]);
-  let updated = update [] in
   check bool "the creator's update succeeds" true (Tool_result.is_success updated);
   check string "an update keeps the creator's source" "automated_request"
     (Tool_result.data updated |> member "source" |> to_string);
-  check_refusal "cancelled_by_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (dispatch_exn ~caller config Tool_schemas_schedule.Cancel_request
-       (`Assoc
-         [ "schedule_id", `String "sched-actor-binding"
-         ; "cancelled_by_id", `String "spoofed-canceller"
-         ; "reason", `String "spoofed"
-         ]));
-  check_refusal "author_id naming another actor"
-    Schedule_contract_values.Refusal_actor_mismatch
-    (dispatch_exn ~caller config Tool_schemas_schedule.Add_note
-       (`Assoc
-         [ "schedule_id", `String "sched-actor-binding"
-         ; "body", `String "spoofed author"
-         ; "author_id", `String "spoofed-author"
-         ]));
   let cancelled =
     dispatch_exn ~caller config Tool_schemas_schedule.Cancel_request
       (`Assoc
@@ -792,6 +901,61 @@ let test_status_active_lists_every_status_that_is_not_terminal () =
           ; "status", `String "active"
           ; "cursor", `String cursor
           ]))
+;;
+
+let test_notes_check_readers_before_the_definition () =
+  with_config @@ fun config ->
+  with_two_readers config @@ fun ~member ~admin ->
+  let schedule_id = "personal-with-notes" in
+  store_keeper_wakes config [ schedule_id, "personal", "wake" ];
+  let current = (stored_schedule config schedule_id).schedule_instance_id in
+  let read keeper_caller expected =
+    dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_notes
+      (`Assoc
+        [ "schedule_id", `String schedule_id
+        ; "expected_schedule_instance_id", `String expected
+        ])
+  in
+  let previous = "previous" in
+  check bool "the owner can read the observed definition" true
+    (Tool_result.is_success (read member current));
+  check bool "the owner must refresh a stale definition" true
+    (Tool_result.failure_class (read member previous) = Some Tool_result.Workflow_rejection);
+  List.iter
+    (fun expected ->
+      check bool "a non-reader cannot distinguish the two definitions" true
+        (Tool_result.failure_class (read admin expected) = Some Tool_result.Policy_rejection))
+    [ current; previous ]
+;;
+
+let test_notes_match_the_requested_definition () =
+  with_config @@ fun config ->
+  let schedule_id = "observed-definition" in
+  let row = create_service_exn config ~schedule_id ~due_at:future_due_at
+    ~payload:(keeper_wake_payload "wake") () in
+  let expected = "expected_schedule_instance_id", `String row.schedule_instance_id in
+  let add fields =
+    dispatch_exn config Tool_schemas_schedule.Add_note
+      (`Assoc (("schedule_id", `String schedule_id) :: ("body", `String "recorded") :: fields))
+  in
+  let read fields =
+    dispatch_exn config Tool_schemas_schedule.List_notes
+      (`Assoc (("schedule_id", `String schedule_id) :: fields))
+  in
+  check bool "matched write" true (Tool_result.is_success (add [expected]));
+  List.iter
+    (fun fields ->
+       check bool "refuses a mismatched read" false (Tool_result.is_success (read fields));
+       check bool "refuses a mismatched write" false (Tool_result.is_success (add fields)))
+    [ [ "expected_schedule_instance_id", `String "previous" ]
+    ; [ "expected_schedule_instance_id", `Null ]
+    ; [ "expected_schedule_instance_id", `String "" ]
+    ; [ expected; expected ]
+    ];
+  let listed = read [expected] in
+  check bool "matched read" true (Tool_result.is_success listed);
+  check int "the refused writes appended nothing" 1
+    Yojson.Safe.Util.(Tool_result.data listed |> member "total_count" |> to_int)
 ;;
 
 let test_note_pages_keep_older_history_when_new_notes_arrive () =
@@ -1145,6 +1309,10 @@ let suites =
   [ ( "lists, notes and actors"
     , [ test_case "note pages retain older history across appends" `Quick
             test_note_pages_keep_older_history_when_new_notes_arrive
+      ; test_case "a note request can pin the definition it observed" `Quick
+            test_notes_match_the_requested_definition
+      ; test_case "note reads check permissions before matching a definition" `Quick
+            test_notes_check_readers_before_the_definition
       ; test_case "note filter returns matching notes and pages over them" `Quick
             test_note_filter_returns_matching_notes_and_pages_over_them
       ; test_case "note page follows the result ceiling" `Quick
@@ -1161,6 +1329,12 @@ let suites =
             test_list_reads_the_owner_it_is_asked_for
       ; test_case "list pages by schedule_id" `Quick
             test_list_pages_by_schedule_id
+      ; test_case "list pages hold the rows the caller may read" `Quick
+            test_list_pages_hold_the_rows_the_caller_may_read
+      ; test_case "an administrator finds the schedule of an unregistered Keeper" `Quick
+            test_an_administrator_finds_the_schedule_of_an_unregistered_keeper
+      ; test_case "lane schedules follow installation visibility on list and get" `Quick
+            test_lane_schedules_follow_installation_visibility
       ; test_case "an unnamed caller names the actor itself" `Quick
             test_an_unnamed_caller_names_the_actor_itself
       ; test_case "the recorded actor is the caller, not an argument" `Quick

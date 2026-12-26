@@ -47,11 +47,11 @@ let workspace_or_default ?(warn_on_failure = true) ~site ~path ~default f =
 
    Without a keeper name (or with an empty / whitespace-only one) the
    project root is used. With a name, [lookup_keeper_tree] says where the
-   keeper's tree is if the keeper meta is known. A host tree is used when
-   [exists_dir] finds its playground directory on disk; a sandbox tree is
-   read in the sandbox whatever the host directory holds. Failures fall
-   back to the project root so the IDE always renders something and never
-   depends on disk state to draw a tree.
+   keeper's tree is if the caller may open the keeper and its meta is known.
+   A host tree is used when [exists_dir] finds its playground directory on
+   disk; a sandbox tree is read in the sandbox whatever the host directory
+   holds. Any other name keeps the project root as its base, and the routes
+   refuse its tag before they read anything there.
 
    This split keeps the side-effecting wiring (state -> config,
    Keeper_meta_store.read_meta, Sys.file_exists / Sys.is_directory) at the
@@ -125,15 +125,24 @@ let resolve_workspace_base ~state ~uri =
     | Ok repo -> Some (Repo_store.local_path ~base_path:project_base repo)
     | Error _ -> None
   in
+  (* The caller is judged before the Keeper's metadata is read, for the scope
+     that reads a sandbox; a PAT holds it only with [Manage_own_keeper]. A
+     refused caller gets the answer of a name no Keeper has, so the answer does
+     not say whether the Keeper exists. *)
   let lookup_keeper_tree name =
-    match Keeper_meta_store.read_effective_meta config name with
-    | Ok (Some m) ->
-      let host_root = Keeper_sandbox.host_root_abs_of_meta ~config m in
-      Some
-        (match Keeper_types_profile_sandbox.tree_location_of_profile m.sandbox_profile with
-         | Keeper_types_profile_sandbox.Shared_mount -> Host_tree host_root
-         | Keeper_types_profile_sandbox.Endpoint_owned -> Sandbox_tree host_root)
-    | Ok (None) | Error _ -> None
+    match Server_auth_context.current () with
+    | Some { Server_auth_context.caller; state = authz }
+      when Server_auth_context.can_read_keeper_sandbox ~state:authz caller ~keeper:name
+           && Keeper_access.pat_allows_keeper_mutation caller ->
+      (match Keeper_meta_store.read_effective_meta config name with
+       | Ok (Some m) ->
+         let host_root = Keeper_sandbox.host_root_abs_of_meta ~config m in
+         Some
+           (match Keeper_types_profile_sandbox.tree_location_of_profile m.sandbox_profile with
+            | Keeper_types_profile_sandbox.Shared_mount -> Host_tree host_root
+            | Keeper_types_profile_sandbox.Endpoint_owned -> Sandbox_tree host_root)
+       | Ok (None) | Error _ -> None)
+    | Some (_ : Server_auth_context.caller_context) | None -> None
   in
   let exists_dir = Fs_compat.is_directory in
   classify_workspace_query
@@ -259,64 +268,11 @@ let tree_noise_dirs =
 let default_tree_node_limit = 750
 let max_tree_node_limit = 2000
 
-(* Strict numeric validator.  OCaml's [int_of_string] accepts forms
-   that we want to reject ("1_" -> 1, "1__2" -> 12) because they let
-   malformed inputs request meaningful tree sizes.  This validator
-   mirrors what an operator would reasonably expect of a [limit=]
-   query parameter: optional sign, at least one decimal digit,
-   underscores only between digits.  When this returns [false] we
-   fall back to the default regardless of what [int_of_string_opt]
-   would have produced. *)
-let is_strict_decimal_int_string s =
-  let len = String.length s in
-  if len = 0 then false
-  else
-    let start = if s.[0] = '-' || s.[0] = '+' then 1 else 0 in
-    if start >= len then false
-    else if Char.equal s.[start] '_' || Char.equal s.[len - 1] '_' then false
-    else
-      let ok = ref true in
-      let has_digit = ref false in
-      let prev_was_underscore = ref false in
-      for i = start to len - 1 do
-        let c = s.[i] in
-        if c >= '0' && c <= '9' then begin
-          has_digit := true;
-          prev_was_underscore := false
-        end else if c = '_' then begin
-          if !prev_was_underscore then ok := false;
-          prev_was_underscore := true
-        end else begin
-          ok := false;
-          prev_was_underscore := false
-        end
-      done;
-      !ok && !has_digit
-
-let tree_node_limit_of_query = function
-  | Some raw ->
-      (* Reject malformed numerics up front so that "1_" / "1__2" /
-         "_1" are treated as junk and fall back to default, even
-         though [int_of_string_opt] would otherwise accept them. *)
-      if not (is_strict_decimal_int_string raw) then default_tree_node_limit
-      else (
-        match int_of_string_opt raw with
-        | Some n -> max 1 (min max_tree_node_limit n)
-        | None ->
-            (* Issue #13191 follow-up: parse failure on a strict
-               numeric input means the value overflowed [int].  A
-               request like [?limit=99999999999999999999] used to fall
-               back to [default_tree_node_limit] (750) instead of
-               clamping to [max_tree_node_limit] (2000), so clients
-               asking for "very large" got fewer nodes than a
-               smaller-but-valid request would.  Positive overflow
-               clamps to the maximum; negative overflow mirrors the
-               existing in-range "clamps low" behaviour and pins to 1. *)
-            let is_negative =
-              String.length raw > 0 && Char.equal raw.[0] '-'
-            in
-            if is_negative then 1 else max_tree_node_limit)
-  | None -> default_tree_node_limit
+let tree_node_limit_of_query raw =
+  Server_utils.int_param ~name:"limit" raw
+  |> Result.map (fun limit ->
+    Server_utils.clamp ~min_v:1 ~max_v:max_tree_node_limit
+      (Option.value limit ~default:default_tree_node_limit))
 
 (* Resolve symlinks in [path], tolerating a non-existent final component
    so a deleted file (still shown by [git diff]) and a missing file
@@ -417,6 +373,16 @@ let resolve_workspace_file base requested =
             lexical_path = full;
             resolved_path = resolved_full;
           }
+
+(* Whether [file] is one the server keeps for itself: a Keeper's folder or
+   definition, its records, its settings. The checkouts it manages lie in the
+   same folder and are repositories like any other. *)
+let is_server_file ~base_path (file : workspace_file) =
+  let under directory =
+    path_within ~base:(resolve_existing_prefix directory) file.resolved_path
+  in
+  under (Config_dir_resolver.masc_root ~base_path)
+  && not (under (Config_dir_resolver.repos_dir ~base_path))
 
 let run_blocking_file_io f = Eio_guard.run_in_systhread ~label:"workspace-file-read" f
 
@@ -2108,9 +2074,9 @@ let handle_workspace_children_get
        json_response ~status:`Bad_request request reqd
          (json_error "Invalid path")
      | Ok file ->
-       let max_nodes =
-         tree_node_limit_of_query (Uri.get_query_param uri "limit")
-       in
+       match tree_node_limit_of_query (Uri.get_query_param uri "limit") with
+       | Error detail -> json_response ~status:`Bad_request request reqd (json_error detail)
+       | Ok max_nodes ->
        (* A rel path with N non-empty segments sits at depth N-1, so
           its children are at depth N. *)
        let child_depth =
@@ -2219,15 +2185,7 @@ let handle_workspace_file_post
             if not scope_valid then invalid ()
             else
               let base, source = resolve_workspace_base ~state ~uri in
-              match source with
-              | `RepositoryMissing _ | `RepositoryUnknown _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
-                refuse `Not_found Server_refusal.Code.(Workspace Workspace_unavailable) "The selected workspace is unavailable"
-              | `Sandbox name ->
-                (* Writing the host playground would put the file where the
-                   Keeper never reads it. *)
-                refuse `Not_implemented Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
-                  (Printf.sprintf "Keeper %s keeps its tree in its sandbox; ask the Keeper to change the file" name)
-              | `Project | `Repository _ | `Playground _ ->
+              let save () =
                 (match save_workspace_file
                   ~publication_recovery:(Mcp_server.publication_recovery_availability_provider state)
                   ~base ~path ~expected_revision ~content with
@@ -2267,7 +2225,32 @@ let handle_workspace_file_post
                     | Fs_compat.Target_unchanged -> refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_failed) "Save failed before publication; retain the draft"
                     | Fs_compat.Target_created
                     | Fs_compat.Target_replaced | Fs_compat.Target_state_unknown ->
-                      refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save")))
+                      refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save"))
+              in
+              match source with
+              | `RepositoryMissing _ | `RepositoryUnknown _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
+                refuse `Not_found Server_refusal.Code.(Workspace Workspace_unavailable) "The selected workspace is unavailable"
+              | `Sandbox name ->
+                (* Writing the host playground would put the file where the
+                   Keeper never reads it. *)
+                refuse `Not_implemented Server_refusal.Code.(Workspace Workspace_tree_in_sandbox)
+                  (Printf.sprintf "Keeper %s keeps its tree in its sandbox; ask the Keeper to change the file" name)
+              | `Project -> save ()
+              | `Repository _ ->
+                (* A repository may be registered anywhere below the base path,
+                   so also over files that have a check of their own. *)
+                (match resolve_workspace_file base path with
+                 | Ok file when is_server_file ~base_path:(base_path_of_state state) file ->
+                   refuse `Forbidden Server_refusal.Code.(Workspace Workspace_file_save_refused)
+                     "This file is the server's, not a repository's; name the Keeper to save into its folder"
+                 | Ok (_ : workspace_file) | Error (_ : path_rejection) -> save ())
+              | `Playground keeper ->
+                (* An Admin reads the folder of every Keeper. A save changes the
+                   Keeper, and only its owner changes a person's. *)
+                if Server_auth_gate_wrappers.caller_mutates_keeper keeper then save ()
+                else
+                  refuse `Forbidden Server_refusal.Code.(Workspace Workspace_file_save_refused)
+                    "Only its owner saves into a person's Keeper, and nobody into a Keeper that is not registered")
        | _ -> invalid ())
     | _ -> invalid ())
 
@@ -2346,13 +2329,10 @@ let handle_git_log_get
       (json_error "The selected workspace is unavailable")
   | `Playground _ -> refuse_keeper_git ~source request reqd
   | (`Project | `Repository _ | `Sandbox _) as source ->
-  let limit =
-    match
-      Option.bind (Uri.get_query_param uri "limit") int_of_string_opt
-    with
-    | Some n when n >= 1 -> min n 200
-    | Some _ | None -> 50
-  in
+  match Server_utils.int_query_param request "limit" ~default:50 with
+  | Error detail -> json_response ~status:`Bad_request request reqd (json_error detail)
+  | Ok limit ->
+  let limit = Server_utils.clamp ~min_v:1 ~max_v:200 limit in
   match Uri.get_query_param uri "path" with
   | None | Some "" ->
     json_response ~status:`Bad_request request reqd

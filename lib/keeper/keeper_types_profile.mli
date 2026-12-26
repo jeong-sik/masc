@@ -56,8 +56,6 @@ val validate_keeper_instructions : string option -> (unit, string) result
 (** Creation and boot require the same instructions. The text itself, including
     line breaks and indentation, stays as the operator wrote it. *)
 
-val detect_unknown_keeper_toml_keys : Keeper_toml_loader.toml_doc -> string list
-
 type keeper_toml_error_kind =
   Keeper_types_profile_toml.keeper_toml_error_kind =
   | Read_error
@@ -147,10 +145,11 @@ val load_keeper_declaration_for_base_path :
 type keeper_profile_snapshot
 val read_keeper_profile_snapshot : base_path:string -> keeper_profile_snapshot
 
-val read_available_keeper_profile_snapshot : base_path:string -> keeper_profile_snapshot option
-(** A missing directory or a path that is not a directory yields [None]. An
-    existing empty directory yields [Some] with no members. A listing failure
-    raises [Sys_error]. The returned snapshot uses the same single listing. *)
+val read_available_keeper_profile_snapshot :
+  base_path:string -> (keeper_profile_snapshot, string) result
+(** [Error] says why the keepers directory gave no list: it is missing, is not
+    a directory, or cannot be read. An existing empty directory yields a
+    snapshot with no members. The snapshot uses the same single listing. *)
 
 module For_testing : sig
   val read_keeper_profile_snapshot :
@@ -209,6 +208,12 @@ type declarative_materialization_defaults =
   { profile_defaults : keeper_profile_defaults
   ; manifest_snapshot : declarative_manifest_snapshot
   }
+
+(** What [bytes] declare as the file at [path], judged as every load judges
+    it: the keys, their types, the Keeper's name and that it is the file's
+    name. The instructions are not judged. *)
+val declared_profile_of_content :
+  path:string -> string -> (keeper_profile_defaults, keeper_toml_load_error) result
 
 (** Validate the complete materialization contract from already captured bytes,
     without re-reading the manifest or mutating workspace state. *)
@@ -280,23 +285,14 @@ type keeper_config_probe_error =
   ; detail : string
   }
 
-type keeper_toml_unknown_keys =
-  { keeper_name : string
-  ; path : string
-  ; unknown_keys : string list
-  }
-
 val keeper_toml_config_error_to_json : keeper_toml_config_error -> Yojson.Safe.t
 val keeper_config_probe_error_to_json : keeper_config_probe_error -> Yojson.Safe.t
 val keeper_toml_config_error_of_load_error :
   keeper_name:string -> keeper_toml_load_error -> keeper_toml_config_error
-val keeper_toml_unknown_keys_to_json : keeper_toml_unknown_keys -> Yojson.Safe.t
 val keeper_toml_config_errors_in_dir_result :
   string -> (keeper_toml_config_error list, keeper_config_probe_error) result
-val keeper_toml_unknown_keys_in_dir : string -> keeper_toml_unknown_keys list
 val keeper_toml_config_errors_result :
   unit -> (keeper_toml_config_error list, keeper_config_probe_error) result
-val keeper_toml_unknown_keys : unit -> keeper_toml_unknown_keys list
 
 type keeper_default_source_snapshot =
   { source_kind : string option

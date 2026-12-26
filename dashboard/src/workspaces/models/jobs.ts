@@ -45,7 +45,7 @@ function AnswerLength({ job, onClose }: { readonly job: ModelJob; readonly onClo
     text.trim() === '' && limit !== null ? { ok: true, value: null } : readLength(text)
   return html`
     <${InlineField}
-      label=${say('답 길이', 'Answer length')} head=${say('답 길이', 'Answer length')} isShort=${true} read=${read}
+      label=${say('출력 길이', 'Output length')} head=${say('출력 길이', 'Output length')} isShort=${true} read=${read}
       first=${limit === null ? '' : tokenText(limit)} note=${lengthNote(limit)} onClose=${onClose}
       onSave=${(tokens: number | null, save: (edit: Edit) => void) => save(setJob(job.name, { kind: 'max_output', tokens }))}
     />
@@ -58,7 +58,7 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   const order = shown.defaultOrder
   const saves = (setting: JobSetting) => ({ disabled: !canChange, onSelect: () => { change(setJob(job.name, setting)) } })
   const items: readonly PopoverMenuItem[] = [
-    { id: 'length', label: say('답 길이', 'Answer length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength },
+    { id: 'length', label: say('출력 길이', 'Output length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength },
     ...(ownSteps(job).length === 0 || typeof order !== 'string' ? [] : [{
       id: 'follow', label: say(`「${order}」 순서 따르기`, 'Follow the default order'), ...saves({ kind: 'follow', order }),
     }]),
@@ -137,12 +137,12 @@ function pickedWords(stored: ModelSettings, { seat: kind, step }: ModelMediaSeat
   if (!saved.step) {
     return named
       ? say(`지금은 ${named.model.ko}, ${named.account.ko}입니다.`, `Right now it is ${named.model.en} on the ${named.account.en}.`)
-      : say('지금은 부를 수 있는 모델이 없습니다.', 'No model can be called right now.')
+      : say('지금은 호출할 수 있는 모델이 없습니다.', 'No model can be called right now.')
   }
   if (kind !== 'MAKES_IMAGES' || !isAway(saved)) return null
   return named
-    ? say(`지금 대신 부르는 모델은 ${named.model.ko}, ${named.account.ko}입니다.`, `For now ${named.model.en} on the ${named.account.en} is called instead.`)
-    : say('지금은 대신 부르는 모델이 없습니다.', 'No other model is called instead right now.')
+    ? say(`지금 대신 호출하는 모델은 ${named.model.ko}, ${named.account.ko}입니다.`, `For now ${named.model.en} on the ${named.account.en} is called instead.`)
+    : say('지금은 대신 호출하는 모델이 없습니다.', 'No other model is called instead right now.')
 }
 
 function SeatRow({ media, isFolded, title }: { readonly media: ModelMediaSeat; readonly isFolded: boolean; readonly title: Ref<HTMLHeadingElement> }) {
@@ -175,10 +175,10 @@ function SeatRow({ media, isFolded, title }: { readonly media: ModelMediaSeat; r
                 ${mayChange && toggle && html`
                   <button
                     ref=${register} type="button" className="btn-ghost btn-sm" aria-expanded=${open ? 'true' : 'false'}
-                    aria-label=${say(`「${words.name.ko}」 모델 고르기`, `Choose a model for “${words.name.en}”`)}
+                    aria-label=${say(`「${words.name.ko}」 모델 선택`, `Choose a model for “${words.name.en}”`)}
                     onClick=${toggle}
                   >
-                    ${say('모델 고르기', 'Choose a model')}
+                    ${say('모델 선택', 'Choose a model')}
                   </button>
                 `}
               </li>`}

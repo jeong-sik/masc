@@ -530,6 +530,9 @@ type model_spec =
         driver whose host takes no compaction point (Antigravity, Kimi Code,
         Mistral Vibe) refuses it at load, and so does a binding on any
         protocol other than ACP. [None] leaves the host's own default. *)
+  ; speed : Runtime_speed.t option
+    (** [speed] of a step. [None] asks for nothing. Only Codex is asked, so a
+        step of any other service that says it is refused. *)
   ; explicit_context_cache_ttl_s : int option
   ; capabilities : model_capabilities option
   }

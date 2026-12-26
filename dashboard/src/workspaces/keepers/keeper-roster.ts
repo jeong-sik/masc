@@ -9,7 +9,6 @@ import {
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  Suspense,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -28,13 +27,15 @@ import { NO_MODEL_SETTINGS } from '../../api/keeper-diagnostics'
 import { useLateRead } from '../../core/late-read'
 import { RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
-import { html, lazy } from '../../lib/html'
+import { html } from '../../lib/html'
 import { compareKeeperGroupNames, type KeeperGroupName } from '../../lib/keeper-group'
-import { isDismissEscape } from '../../lib/keyboard'
+import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ROUTE } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
+import { ShellPart } from '../../shell/shell-part'
 import { isMobileViewport } from '../../shell/shell-state'
 import { dragged, dragProps, letGo } from '../models/dragging'
 import { SettingsLink } from '../settings/settings-link'
@@ -54,7 +55,7 @@ import {
   readKeeperChannelBindings,
 } from './keeper-channel-bindings'
 import { GroupDropPlaces, KeeperGroupMenu, NEW_GROUP_KEY, NewGroupForm } from './keeper-group-menu'
-import { useGroupMoves, type GroupDestination, type GroupMoveTransport, type SavedKeeperGroup } from './keeper-group-moves'
+import { useGroupMoves, type GroupDestination, type GroupMoveTransport, type KeeperGroupChange } from './keeper-group-moves'
 import {
   identityConnectionsFailure,
   identityConnectionsOf,
@@ -69,9 +70,7 @@ import { filterAndSortRoster } from './keeper-roster-view'
 import type { KeeperTurnsObservation } from './turn-elapsed'
 import type { KeeperRosterItem, RosterMode } from './types'
 
-const LazyCreateKeeperModal = lazy(async () => ({
-  default: (await import('./create-keeper-modal')).CreateKeeperModal,
-}))
+const createKeeperModal = createPreloadableLazy(async () => (await import('./create-keeper-modal')).CreateKeeperModal)
 
 export interface KeeperRosterProps {
   readonly scopeSlot?: ReactNode
@@ -87,8 +86,8 @@ export interface KeeperRosterProps {
   readonly selectedKeeper: string | null
   readonly onSelectKeeper: (name: string) => void
   readonly onCreatedKeeper: (name: string) => void
-  /** Reads the list again after a Keeper went to another group. */
-  readonly onGroupsChanged: (saved: SavedKeeperGroup) => Promise<unknown>
+  /** Reads the list after an acknowledged assignment or group creation. */
+  readonly onGroupsChanged: (change: KeeperGroupChange) => Promise<unknown>
   /** Test seam. A move goes through the Patchbay's transport by default. */
   readonly moveTransport?: GroupMoveTransport
   readonly collapsed?: boolean
@@ -323,6 +322,20 @@ export function KeeperRoster(props: KeeperRosterProps) {
     </button>
   `
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    const first = isSearching && isUnmodifiedKeyDown(e) ? lines.findIndex(({ kind }) => kind === 'keeper') : -1
+    const hit = lines[first]
+    if (hit !== undefined && e.key === 'Enter') {
+      e.preventDefault()
+      // What is typed next is for the Keeper that opens, and not for the search.
+      e.currentTarget.blur()
+      onSelectKeeper(hit.key)
+      return
+    }
+    if (hit !== undefined && e.key === 'ArrowDown') {
+      e.preventDefault()
+      rosterListRef.current?.focusIndex(first)
+      return
+    }
     if (!isDismissEscape(e)) return
     if (query !== '') {
       e.preventDefault()
@@ -525,8 +538,8 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${settingsOf !== null && html`<${KeeperGroupSettings} key=${settingsOf} groupId=${settingsOf} onClose=${() => setSettingsOf(null)} />`}
 
       ${!adminLocked && createOpen && html`
-        <${Suspense} fallback=${null}>
-          <${LazyCreateKeeperModal}
+        <${ShellPart} name="Keeper 만들기" onFail=${closeCreate}>
+          <${createKeeperModal.Component}
             onClose=${closeCreate}
             onCreated=${(name: string) => {
               closeCreate()

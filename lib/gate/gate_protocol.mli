@@ -1,4 +1,4 @@
-(** Gate_protocol -- wire-level types for the Channel Gate HTTP API.
+(** Gate_protocol -- the types the connectors and the Channel Gate share.
 
     Pure module: no Eio, no Client_identity, no Keeper_tool_surface, no Workspace.
     Only depends on Yojson for JSON serialization.
@@ -9,7 +9,7 @@
 
     @since 2.222.0 *)
 
-(** {1 Wire Types} *)
+(** {1 Types} *)
 
 (** Message arriving from an external channel consumer. *)
 type inbound_message = {
@@ -28,21 +28,16 @@ type inbound_message = {
 (** Turn-level statistics from the keeper. *)
 type turn_stats = {
   model_used : string;
-      (** Internal in-memory model slot. Public JSON redacts this field;
-          callers should use duration/token metrics, not provider/model
-          identity. *)
+      (** Internal in-memory model slot. Callers should use duration/token
+          metrics, not provider/model identity. *)
   duration_ms : int;
   tokens_used : int;
 }
 
 (** Durable MASC message request envelope.
 
-    This is the layer shared by dashboard chat, Connectors, and future
-    MASC<->MASC peers: a producer submits a request, receives a
-    [request_id], then observes live projections and reconciles terminal
-    state by id.  [modalities] is intentionally open-string JSON so the
-    text-only dashboard path can grow into image/audio/file parts without
-    another route shape. *)
+    A producer submits a request, receives a [request_id], then observes
+    live projections and reconciles terminal state by id. *)
 type message_request_status =
   | Accepted
   | Acceptance_uncertain
@@ -64,8 +59,6 @@ type message_request = {
   transport : string option;
   metadata : (string * string) list;
 }
-
-val message_request_status_to_string : message_request_status -> string
 
 (** Successful response to send back to the consumer. *)
 type outbound_message = {
@@ -126,14 +119,7 @@ type dispatch_result =
   | Keeper_error_result of string
   | Unavailable_result
 
-(** {1 JSON Codecs} *)
-
-val inbound_of_json : Yojson.Safe.t -> (inbound_message, string) result
-(** Parse an inbound message from the HTTP request body.
-    The [channel] field is kept as a raw string -- no variant conversion. *)
-
-val outbound_to_json : outbound_message -> Yojson.Safe.t
-(** Serialize an outbound message to JSON for the HTTP response. *)
+(** {1 JSON helpers} *)
 
 val error_json : string -> Yojson.Safe.t
 (** [{ok: false, error: "<msg>"}] *)

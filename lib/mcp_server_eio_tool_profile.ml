@@ -336,14 +336,8 @@ let parse_cursor_only_params params =
   else
     let payload = `Assoc fields in
     let* () = validate_optional_meta payload in
-    match Json_util.assoc_member_opt "cursor" payload with
-    | None -> Ok { cursor = None }
-    | Some (`String cursor) -> Ok { cursor = Some cursor }
-    | Some other ->
-        Error
-          (Printf.sprintf
-             "Invalid params: cursor must be a string (received %s)"
-             (Json_util.kind_name other))
+    let* cursor = cursor_param payload in
+    Ok { cursor }
 
 let list_page_size () = Env_config.Tools.list_page_size ()
 

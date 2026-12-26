@@ -86,6 +86,29 @@ let optional_nonneg_int ~field key fields =
   | Some _ -> Error (field ^ "." ^ key ^ " must be an integer")
 ;;
 
+let normalize_media_type value = String.trim value |> String.lowercase_ascii
+
+(* The text before and after the first occurrence of [needle], found at
+   [index] in [value]. *)
+let split_at ~index ~needle value =
+  let after_index = index + String.length needle in
+  String.sub value 0 index, String.sub value after_index (String.length value - after_index)
+
+let split_once ~needle value =
+  Option.map (fun index -> split_at ~index ~needle value) (String_util.find_substring value needle)
+
+let data_url_scheme_prefix = "data:"
+
+let media_type_of_data_url_header header =
+  let prefix_len = String.length data_url_scheme_prefix in
+  let value =
+    String.sub header prefix_len (String.length header - prefix_len)
+    |> normalize_media_type
+  in
+  match split_once ~needle:";" value with
+  | Some (media_type, _) -> String.trim media_type
+  | None -> value
+
 let parse_attachment ~index json =
   let field = Printf.sprintf "attachments[%d]" index in
   let* fields =
@@ -123,7 +146,7 @@ let parse_attachment ~index json =
   in
   let* att_type_raw = optional_string_or_null ~field "type" fields in
   let* kind_raw = optional_string_or_null ~field "kind" fields in
-  let* att_type =
+  let* named_kind =
     let raw =
       match String.trim att_type_raw, String.trim kind_raw with
       | "", v -> v
@@ -147,6 +170,29 @@ let parse_attachment ~index json =
   let* bytes_opt = optional_nonneg_int ~field "bytes" fields in
   let* width = optional_nonneg_int ~field "width" fields in
   let* height = optional_nonneg_int ~field "height" fields in
+  (* The media type says what the file is, so a type the store names decides
+     the kind, not the sender's word: a PDF sent as an image reaches the model
+     as a document. A video type names a container, which may hold a sound
+     recording alone; there, as for a type the store does not name, the
+     sender's word stands. *)
+  let att_type =
+    let media_type =
+      let data = String.trim data_raw in
+      match String.trim mime_type with
+      | "" when String_util.starts_with_ci ~prefix:data_url_scheme_prefix data ->
+        let header_length =
+          Option.value (String.index_opt data ',') ~default:(String.length data)
+        in
+        media_type_of_data_url_header (String.sub data 0 header_length)
+      | declared -> declared
+    in
+    match
+      Option.map Attachment_store.media_kind_of_mime (Attachment_store.mime_of_string media_type)
+    with
+    | Some ((Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document) as kind)
+      -> kind
+    | Some Attachment_store.Video | None -> named_kind
+  in
   let size =
     match size_opt, bytes_opt with
     | Some n, _ -> n
@@ -524,22 +570,13 @@ let user_block_of_attachment (att : Keeper_chat_store.attachment) =
     ; size = if att.size > 0 then Some att.size else None
     }
   in
-  let mime = String.lowercase_ascii (String.trim att.mime_type) in
   match att.att_type with
+  | Attachment_store.Image -> User_image (Attached media)
+  | Attachment_store.Audio -> User_audio media
+  | Attachment_store.Document -> User_document media
   (* A document block refuses a stored video; the attachment block turns it
      into a text reference with its poster frame. *)
   | Attachment_store.Video -> User_attachment media
-  | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
-    if att.att_type = Attachment_store.Image
-       || String.starts_with ~prefix:"image/" mime
-    then User_image (Attached media)
-    else if
-      att.att_type = Attachment_store.Audio
-      || String.starts_with ~prefix:"audio/" mime
-    then User_audio media
-    else if att.att_type = Attachment_store.Document || mime <> ""
-    then User_document media
-    else User_attachment media
 
 let normalize_user_blocks ~attachments blocks =
   let referenced = referenced_attachment_ids blocks in
@@ -559,8 +596,6 @@ let find_attachment ~attachments attachment_id =
        String.equal att.id attachment_id)
     attachments
 
-let normalize_media_type value = String.trim value |> String.lowercase_ascii
-
 let declared_media_type (media : user_media_block) (att : Keeper_chat_store.attachment) =
   match String.trim media.mime_type with
   | "" ->
@@ -569,33 +604,12 @@ let declared_media_type (media : user_media_block) (att : Keeper_chat_store.atta
       | mime_type -> Some (normalize_media_type mime_type))
   | mime_type -> Some (normalize_media_type mime_type)
 
-(* The text before and after the first occurrence of [needle], found at
-   [index] in [value]. *)
-let split_at ~index ~needle value =
-  let after_index = index + String.length needle in
-  String.sub value 0 index, String.sub value after_index (String.length value - after_index)
-
-let split_once ~needle value =
-  Option.map (fun index -> split_at ~index ~needle value) (String_util.find_substring value needle)
-
 (* ASCII lowercasing keeps every byte offset, so the index found in the
    lowercased copy cuts the original [value]. *)
 let split_once_ci ~needle value =
   Option.map
     (fun index -> split_at ~index ~needle value)
     (String_util.find_substring (String.lowercase_ascii value) (String.lowercase_ascii needle))
-
-let data_url_scheme_prefix = "data:"
-
-let media_type_of_data_url_header header =
-  let prefix_len = String.length data_url_scheme_prefix in
-  let value =
-    String.sub header prefix_len (String.length header - prefix_len)
-    |> normalize_media_type
-  in
-  match split_once ~needle:";" value with
-  | Some (media_type, _) -> String.trim media_type
-  | None -> value
 
 let normalize_media_payload ~kind ~attachment_id ~declared_media_type data =
   let data = String.trim data in
@@ -677,9 +691,7 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
        let store = Attachment_store.create ~base_path:bp in
        let* meta =
          match Attachment_store.get_meta store ~id:media.attachment_id with
-         | Ok (Some meta) ->
-           ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-           Ok meta
+         | Ok (Some meta) -> Ok meta
          | Ok None -> unavailable "Attachment metadata missing"
          | Error err -> read_error err
        in
@@ -739,54 +751,60 @@ let media_block_to_agent_core ?base_path ~attachments kind make_block media =
     (fun (_att, media_type, data) -> make_block ~media_type ~data ())
     (resolve_media_payload ?base_path ~attachments kind media)
 
-let hydrate_attachments ~base_path ~attachments blocks =
+let hydrate_attachments ~base_path ~readers ~attachments blocks =
   let store = Attachment_store.create ~base_path in
-  let resolve_canonical id ~fallback_name =
-    match Attachment_store.parse_id (String.trim id) with
-    | Error _ -> Ok None
-    | Ok _ ->
-      (match Attachment_store.get_meta store ~id:(String.trim id) with
-       | Ok (Some meta) ->
-         ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-         Ok (Some (Keeper_chat_attachment.of_meta ~name:(reference_name fallback_name) meta))
-       | Ok None ->
-         Error (Printf.sprintf "attachment %S not found in attachment store" id)
-       | Error _ -> Error "Attachment metadata cannot be read")
-  in
-  let rec hydrate_existing acc = function
-    | [] -> Ok (List.rev acc)
-    | (att : Keeper_chat_store.attachment) :: rest ->
-      if String.equal (String.trim att.data) "" || is_attachment_url_ref att.data
-      then
-        let* resolved = resolve_canonical att.id ~fallback_name:att.name in
-        (match resolved with
-         | Some full -> hydrate_existing (full :: acc) rest
-         | None -> hydrate_existing (att :: acc) rest)
-      else hydrate_existing (att :: acc) rest
-  in
-  let* existing = hydrate_existing [] attachments in
-  let block_refs =
-    List.filter_map
-      (function
-        | User_text _ | User_image (Url_ref _) | User_image (File_id_ref _) -> None
-        | User_image (Attached media)
-        | User_document media
-        | User_audio media
-        | User_attachment media -> Some media)
+  let is_stored_id id = Result.is_ok (Attachment_store.parse_id id) in
+  (* The stored files that only a block names, with the name it gives them. *)
+  let unlisted =
+    List.fold_left
+      (fun found block ->
+         match block with
+         | User_text _ | User_image (Url_ref _) | User_image (File_id_ref _) -> found
+         | User_image (Attached media)
+         | User_document media
+         | User_audio media
+         | User_attachment media ->
+           let id = media.attachment_id in
+           if is_stored_id id
+              && Option.is_none (find_attachment ~attachments id)
+              && not (List.mem_assoc id found)
+           then found @ [ id, media.name ]
+           else found)
+      []
       blocks
   in
-  let rec add_missing acc = function
-    | [] -> Ok acc
-    | (media : user_media_block) :: rest ->
-      if List.exists (fun (att : Keeper_chat_store.attachment) -> String.equal att.id media.attachment_id) acc
-      then add_missing acc rest
-      else
-        let* resolved = resolve_canonical media.attachment_id ~fallback_name:media.name in
-        (match resolved with
-         | Some full -> add_missing (acc @ [ full ]) rest
-         | None -> add_missing acc rest)
+  let* () =
+    Attachment_store.promote_to_durable
+      store
+      ~readers
+      ~id:Fun.id
+      (List.filter_map
+         (fun (att : Keeper_chat_store.attachment) ->
+            if is_stored_id att.id then Some att.id else None)
+         attachments
+       @ List.map fst unlisted)
+    |> Result.map_error (function
+      | Attachment_store.Not_readable id ->
+        Printf.sprintf "attachment %S not found in attachment store" id
+      | Attachment_store.Promote_failed { item = (_ : string); error } ->
+        Log.Keeper.warn "attachment not kept for a chat message: %s"
+          (Keeper_chat_attachment.read_diagnostic error);
+        "Attachment storage is unavailable")
   in
-  add_missing existing block_refs
+  let stored id ~name =
+    match Attachment_store.get_meta store ~id with
+    | Ok (Some meta) -> Ok (Keeper_chat_attachment.of_meta ~name:(reference_name name) meta)
+    | Ok None | Error (_ : Attachment_store.get_error) ->
+      Error "Attachment metadata cannot be read"
+  in
+  let* from_list =
+    Masc_result_list.map
+      (fun (att : Keeper_chat_store.attachment) ->
+         if is_stored_id att.id then stored att.id ~name:att.name else Ok att)
+      attachments
+  in
+  let* from_blocks = Masc_result_list.map (fun (id, name) -> stored id ~name) unlisted in
+  Ok (from_list @ from_blocks)
 
 type document_projection =
   | Text_attachment of Text_format.t
@@ -876,10 +894,13 @@ let document_blocks ~att ~attachment_id ~media_type data =
             ~source:(Llm_provider.Types.Base64 data)
         ]
   | Unsupported_document ->
+      (* Another [type] helps a file sent inline. Beside the id of a stored
+         file it changes nothing, because the store decides that kind. *)
       Error (Invalid_input
         (Printf.sprintf
-           "document user block %S has media type %S, which no attachment \
-            type names"
+           "document user block %S has media type %S, which no Keeper reads as \
+            a document; a picture or a recording sent inline needs type \
+            \"image\" or \"audio\""
            attachment_id media_type))
 
 let document_block_to_agent_core ?base_path ~attachments media =

@@ -474,7 +474,6 @@ let status_json () =
 
 let bind_target ~target ~keeper_name ~stance ~actor_name =
   Discord_binding.bind binding_store ~target ~keeper_name ~stance ~actor_name
-  |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
 let bind_target_if ~still ~target ~keeper_name ~stance ~actor_name =
@@ -489,7 +488,6 @@ let bind ~channel_id ~keeper_name ~actor_name =
 
 let unbind_target ?expected_keeper_name ~target ~actor_name () =
   Discord_binding.unbind binding_store ?expected_keeper_name ~target ~actor_name ()
-  |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
 let unbind ~channel_id ~actor_name =
@@ -618,29 +616,35 @@ type bound_targets =
   ; servers : string list
   }
 
+let targets_in rows ~keeper_name =
+  let owned =
+    List.filter
+      (fun (row : Discord_binding.row) -> String.equal row.keeper_name keeper_name)
+      rows
+  in
+  let ids kind =
+    List.filter_map
+      (fun (row : Discord_binding.row) ->
+         match row.target, kind with
+         | Discord_binding.Channel id, `Channel
+         | Discord_binding.Server id, `Server -> Some id
+         | Discord_binding.Channel _, `Server
+         | Discord_binding.Server _, `Channel -> None)
+      owned
+  in
+  { channels = ids `Channel; servers = ids `Server }
+
 let bound_targets ~keeper_name =
   let keeper_name = String.trim keeper_name in
   if String.equal keeper_name "" then Ok { channels = []; servers = [] }
-  else
-    read_rows_result ()
-    |> Result.map (fun rows ->
-         let owned =
-           List.filter
-             (fun (row : Discord_binding.row) ->
-                String.equal row.keeper_name keeper_name)
-             rows
-         in
-         let ids kind =
-           List.filter_map
-             (fun (row : Discord_binding.row) ->
-                match row.target, kind with
-                | Discord_binding.Channel id, `Channel
-                | Discord_binding.Server id, `Server -> Some id
-                | Discord_binding.Channel _, `Server
-                | Discord_binding.Server _, `Channel -> None)
-             owned
-         in
-         { channels = ids `Channel; servers = ids `Server })
+  else read_rows_result () |> Result.map (targets_in ~keeper_name)
+
+let bound_targets_of_keepers_result ~keeper_names =
+  read_rows_lookup_result ()
+  |> Result.map (fun rows ->
+       List.map
+         (fun keeper_name -> keeper_name, targets_in rows ~keeper_name)
+         keeper_names)
 
 let bound_targets_result ~keeper_name =
   bound_targets ~keeper_name

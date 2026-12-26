@@ -2,7 +2,8 @@
     this runs before anyone has one. *)
 
 type error =
-  | Bad_mcp_url of string
+  | Bad_mcp_url
+  | Bad_authorization_server of string
   | Transport of { url : string; detail : string }
   | Not_published of { url : string; status : int }
   | Rejected of { url : string; status : int }
@@ -11,7 +12,9 @@ type error =
   | No_authorization_server of string
 
 let error_to_string = function
-  | Bad_mcp_url url -> Printf.sprintf "%S is not an https URL with a host" url
+  | Bad_mcp_url -> "mcp_url must be " ^ Https_address.expected
+  | Bad_authorization_server _ ->
+    "authorization_servers must name " ^ Https_address.expected ^ " without a query or fragment"
   | Transport { url; detail } ->
     Printf.sprintf "could not reach %s: %s" url detail
   | Not_published { url; status } ->
@@ -24,27 +27,34 @@ let error_to_string = function
       url status
   | Malformed { url; detail } ->
     Printf.sprintf "%s answered with something unreadable: %s" url detail
-  | Issuer_mismatch { url; expected; actual } ->
-    Printf.sprintf
-      "%s returned metadata for issuer %s, which does not match expected authorization server %s"
-      url (Keeper_oauth_answer_text.display actual) (Keeper_oauth_answer_text.display expected)
+  | Issuer_mismatch _ -> "issuer must match the advertised authorization server"
   | No_authorization_server resource ->
     Printf.sprintf
       "%s published its metadata but named no authorization server" resource
 
+type optional_endpoint =
+  | Not_offered
+  | Offered of Https_address.t
+  | Unusable of string
+
 type t = {
   resource : string;
   issuer : string;
-  authorize_url : string;
-  token_url : string;
+  authorize_url : Https_address.t;
+  token_url : Https_address.t;
   supports_public_cimd : bool;
-  registration_url : string option;
-  revocation_endpoint : string option;
+  registration_url : optional_endpoint;
+  revocation_endpoint : optional_endpoint;
   scopes_supported : string list;
   token_endpoint_auth_methods_supported : string list;
   iss_parameter_supported : bool;
   supports_pkce_s256 : bool;
 }
+
+let takes_registrations discovered =
+  match discovered.registration_url with
+  | Offered _ -> true
+  | Not_offered | Unusable _ -> false
 
 type get = url:string -> (int * string, string) result
 
@@ -88,35 +98,28 @@ let http_ask ?user_agent ~clock ~timeout_sec () : ask =
 
 open Result.Syntax
 
+(* A server's address taken apart: its origin, and the path below it. *)
+type server = { origin : string; path : string }
+
+let server_at uri =
+  { origin = Uri.to_string (Uri.with_path (Uri.with_query (Uri.with_fragment uri None) []) "")
+  ; path = Uri.path uri
+  }
+
 (* RFC 9728 puts the well-known segment between the origin and the resource
    path, not after it: the metadata for https://host/a/b lives at
    https://host/.well-known/oauth-protected-resource/a/b. Appending instead
    happens to work on some servers, which is exactly why it is worth being
    deliberate here rather than discovering the difference on the one that
    does not. *)
-let origin_of_https_uri uri =
-  match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
-  | Some "https", Some host, None when host <> "" ->
-    Some (Uri.to_string (Uri.with_path (Uri.with_query (Uri.with_fragment uri None) []) ""))
-  | _ -> None
-
-let well_known_url ~segment url =
-  let uri = Uri.of_string url in
-  match origin_of_https_uri uri with
-  | Some origin ->
-    let path = Uri.path uri in
-    Ok (Printf.sprintf "%s/.well-known/%s%s" origin segment path)
-  | None -> Error (Bad_mcp_url url)
+let well_known_url ~segment server =
+  Printf.sprintf "%s/.well-known/%s%s" server.origin segment server.path
 
 (* RFC 9728 §3 root fallback: if path-scoped metadata endpoint returns 404,
    clients should retry at server origin root:
    https://host/.well-known/<segment> *)
-let root_well_known_url ~segment url =
-  let uri = Uri.of_string url in
-  match origin_of_https_uri uri with
-  | Some origin ->
-    Ok (Printf.sprintf "%s/.well-known/%s" origin segment)
-  | None -> Error (Bad_mcp_url url)
+let root_well_known_url ~segment server =
+  Printf.sprintf "%s/.well-known/%s" server.origin segment
 
 (* RFC 9728 5.1: a protected resource answers an unauthenticated request
    with a WWW-Authenticate header naming where its metadata is:
@@ -133,12 +136,9 @@ let root_well_known_url ~segment url =
    where a token comes from, and one fetched over http could be replaced on
    the way. *)
 let resource_metadata_of_headers headers =
-  match Masc_http_client.Www_authenticate.resource_metadata_of_headers headers with
-  | None -> None
-  | Some location ->
-    let scheme = Uri.scheme (Uri.of_string location) in
-    if Option.equal String.equal scheme (Some "https") then Some location
-    else None
+  Option.bind
+    (Masc_http_client.Www_authenticate.resource_metadata_of_headers headers)
+    Https_address.of_string
 
 (* RFC 8414 3.1: a terminating "/" in the issuer is removed before the
    well-known segment goes in. Every Google Workspace MCP server names its
@@ -192,15 +192,15 @@ let is_valid_entra_tenant_segment tenant =
 
 let is_concrete_entra_tenant_issuer value =
   let cleaned = issuer_for_well_known (String.trim value) in
-  let uri = Uri.of_string cleaned in
-  match
-    Uri.scheme uri, Uri.host uri, Uri.port uri, Uri.userinfo uri, Uri.query uri, Uri.fragment uri
-  with
-  | Some "https", Some "login.microsoftonline.com", None, None, [], None ->
-    (match String.split_on_char '/' (Uri.path uri) with
-     | [ ""; tenant; "v2.0" ] -> is_valid_entra_tenant_segment tenant
+  match Option.map Https_address.uri (Https_address.of_string cleaned) with
+  | None -> false
+  | Some uri ->
+    (match Uri.host uri, Uri.port uri, Uri.query uri, Uri.fragment uri with
+     | Some "login.microsoftonline.com", None, [], None ->
+       (match String.split_on_char '/' (Uri.path uri) with
+        | [ ""; tenant; "v2.0" ] -> is_valid_entra_tenant_segment tenant
+        | _ -> false)
      | _ -> false)
-  | _ -> false
 
 let issuers_equal ~expected ~actual =
   let expected_norm = issuer_for_well_known (String.trim expected) in
@@ -240,7 +240,7 @@ let has_safe_nonempty_path path =
       fetch) names its own HTTPS origin (origin controls /.well-known/).
    3. Microsoft Entra multi-tenant endpoints (/common/v2.0, /organizations/v2.0,
       /consumers/v2.0) returning the documented {tenantid} template issuer. *)
-let validate_metadata_issuer ~advertised ~primary_url ~fetched_url ~actual =
+let validate_metadata_issuer ~advertised ~server ~primary_url ~fetched_url ~actual =
   let trimmed_actual = String.trim actual in
   let cleaned_advertised = issuer_for_well_known (String.trim advertised) in
   let cleaned_actual = issuer_for_well_known trimmed_actual in
@@ -250,16 +250,8 @@ let validate_metadata_issuer ~advertised ~primary_url ~fetched_url ~actual =
   else
     let origin_issued =
       String.equal fetched_url primary_url
-      &&
-      let uri = Uri.of_string cleaned_advertised in
-      has_safe_nonempty_path (Uri.path uri)
-      && Option.is_none (Uri.userinfo uri)
-      && Uri.query uri = []
-      && Option.is_none (Uri.fragment uri)
-      &&
-      match origin_of_https_uri uri with
-      | Some origin -> String.equal cleaned_actual origin
-      | None -> false
+      && has_safe_nonempty_path server.path
+      && String.equal cleaned_actual server.origin
     in
     if origin_issued then Ok trimmed_actual
     else Error (Issuer_mismatch { url = fetched_url; expected = advertised; actual = trimmed_actual })
@@ -278,30 +270,30 @@ let deduplicate_urls urls =
   in
   loop [] [] urls
 
+(* The authorization server a resource names. The well-known paths go after its
+   address, so it holds no query and no fragment. *)
+let authorization_server cleaned_issuer =
+  match Option.map Https_address.uri (Https_address.of_string cleaned_issuer) with
+  | Some uri when Uri.query uri = [] && Option.is_none (Uri.fragment uri) -> Ok (server_at uri)
+  | Some _ | None -> Error (Bad_authorization_server cleaned_issuer)
+
 (* RFC 8414 §3 + OIDC Discovery 1.0 candidate order for an authorization server:
    1. RFC 8414 path insertion: <origin>/.well-known/oauth-authorization-server<path>
    2. RFC 8414 OIDC path insertion: <origin>/.well-known/openid-configuration<path>
    3. OIDC 1.0 path append (non-empty path): <origin><path>/.well-known/openid-configuration
    4. Root RFC 8414 fallback (non-empty path): <origin>/.well-known/oauth-authorization-server
    5. Root OIDC fallback (non-empty path): <origin>/.well-known/openid-configuration *)
-let authorization_server_candidate_urls cleaned_issuer =
-  let uri = Uri.of_string cleaned_issuer in
-  match origin_of_https_uri uri with
-  | Some origin when Uri.query uri = [] && Option.is_none (Uri.fragment uri) ->
-    let* primary = well_known_url ~segment:"oauth-authorization-server" cleaned_issuer in
-    let* oidc_inserted = well_known_url ~segment:"openid-configuration" cleaned_issuer in
-    let* root_as = root_well_known_url ~segment:"oauth-authorization-server" cleaned_issuer in
-    let* root_oidc = root_well_known_url ~segment:"openid-configuration" cleaned_issuer in
-    let path = Uri.path uri in
-    let oidc_appended =
-      if path <> "" && path <> "/" then
-        [ Printf.sprintf "%s%s/.well-known/openid-configuration" origin path ]
-      else []
-    in
-    Ok
-      ( primary
-      , deduplicate_urls ([ primary; oidc_inserted ] @ oidc_appended @ [ root_as; root_oidc ]) )
-  | Some _ | None -> Error (Bad_mcp_url cleaned_issuer)
+let authorization_server_candidate_urls server =
+  let oidc_appended =
+    if server.path <> "" && server.path <> "/" then
+      [ Printf.sprintf "%s%s/.well-known/openid-configuration" server.origin server.path ]
+    else []
+  in
+  ( well_known_url ~segment:"oauth-authorization-server" server
+  , (well_known_url ~segment:"openid-configuration" server :: oidc_appended)
+    @ [ root_well_known_url ~segment:"oauth-authorization-server" server
+      ; root_well_known_url ~segment:"openid-configuration" server
+      ] )
 
 let fetch_json ~get ~url =
   match get ~url with
@@ -347,13 +339,31 @@ let supports_public_cimd pairs =
     && List.mem (`String "none") methods
   | _ -> false
 
-let require ~url ~key value =
-  match value with
-  | Some value -> Ok value
-  | None ->
-    Error (Malformed { url; detail = Printf.sprintf "no %s" key })
+(* The sign-in code, the client secret and the refresh token go to these
+   endpoints, so each is read as the address of a server that takes one. [url]
+   is the metadata document they stand in. *)
+let required_endpoint ~url pairs key =
+  match string_member pairs key with
+  | None -> Error (Malformed { url; detail = Printf.sprintf "no %s" key })
+  | Some published ->
+    Option.to_result
+      ~none:
+        (Malformed
+           { url
+           ; detail =
+               Printf.sprintf "%s must be %s" key Https_address.expected
+           })
+      (Https_address.of_string published)
 
-(* Try [urls] in order. Only 404 (Not_published) advances from the primary URL
+let optional_endpoint pairs key =
+  match string_member pairs key with
+  | None -> Not_offered
+  | Some published ->
+    (match Https_address.of_string published with
+     | Some address -> Offered address
+     | None -> Unusable (Printf.sprintf "%s must be %s" key Https_address.expected))
+
+(* Try [primary], then [fallbacks]. Only 404 (Not_published) advances from the primary URL
    to fallbacks: a non-404 on the primary endpoint means the endpoint answered
    and refused, so fallbacks should not mask it. After a primary 404, if a
    fallback hits a non-404 error (e.g. 403 WAF or malformed JSON) and no later
@@ -361,7 +371,7 @@ let require ~url ~key value =
    the initial 404. *)
 let is_transport = function
   | Transport _ -> true
-  | Bad_mcp_url _ | Not_published _ | Rejected _ | Malformed _
+  | Bad_mcp_url | Bad_authorization_server _ | Not_published _ | Rejected _ | Malformed _
   | Issuer_mismatch _ | No_authorization_server _ -> false
 
 let pick_fallback_error current next =
@@ -372,40 +382,27 @@ let pick_fallback_error current next =
     else if is_transport next then Some next
     else current
 
-let fetch_candidates ~get urls =
-  let rec walk ~is_primary ~first_not_published ~fallback_error = function
-    | [] ->
-      (match fallback_error, first_not_published with
-       | Some err, _ -> Error err
-       | None, Some err -> Error err
-       | None, None -> Error (Bad_mcp_url ""))
+let fetch_candidates ~get primary fallbacks =
+  let rec fall_back ~absent ~fallback_error = function
+    | [] -> Error (Option.value fallback_error ~default:absent)
     | url :: rest ->
       (match fetch_json ~get ~url with
        | Ok pairs -> Ok (url, pairs)
-       | Error (Not_published _ as err) ->
-         let first_not_published =
-           match first_not_published with
-           | Some _ -> first_not_published
-           | None -> Some err
-         in
-         walk ~is_primary:false ~first_not_published ~fallback_error rest
+       | Error (Not_published _) -> fall_back ~absent ~fallback_error rest
        | Error
-           (( Rejected _ | Bad_mcp_url _ | Transport _ | Malformed _
+           (( Rejected _ | Bad_mcp_url | Bad_authorization_server _ | Transport _ | Malformed _
             | Issuer_mismatch _ | No_authorization_server _ ) as err) ->
-         if is_primary then Error err
-         else
-           let fallback_error = pick_fallback_error fallback_error err in
-           walk ~is_primary:false ~first_not_published ~fallback_error rest)
+         fall_back ~absent ~fallback_error:(pick_fallback_error fallback_error err) rest)
   in
-  walk ~is_primary:true ~first_not_published:None ~fallback_error:None urls
-
-let fetch_with_root_fallback ~get ~url ~segment ~base_url =
-  let candidates =
-    match root_well_known_url ~segment base_url with
-    | Ok root_url -> deduplicate_urls [ url; root_url ]
-    | Error _ -> [ url ]
-  in
-  Result.map snd (fetch_candidates ~get candidates)
+  match fetch_json ~get ~url:primary with
+  | Ok pairs -> Ok (primary, pairs)
+  | Error (Not_published _ as absent) ->
+    deduplicate_urls fallbacks
+    |> List.filter (fun url -> not (String.equal url primary))
+    |> fall_back ~absent ~fallback_error:None
+  | Error
+      (( Rejected _ | Bad_mcp_url | Bad_authorization_server _ | Transport _ | Malformed _
+       | Issuer_mismatch _ | No_authorization_server _ ) as err) -> Error err
 
 let discover ~get ~ask ~mcp_url () =
   (* Asked before computed. Of 41 live MCP servers measured on 2026-08-27,
@@ -415,20 +412,26 @@ let discover ~get ~ask ~mcp_url () =
      answers, its answer is taken as it stands: every one measured returned
      a usable document, and trying a second location after the server has
      said which one is its own would be this code overruling it. *)
-  let* computed =
-    well_known_url ~segment:"oauth-protected-resource" mcp_url
+  let* mcp_server =
+    match Https_address.of_string mcp_url with
+    | Some address -> Ok (server_at (Https_address.uri address))
+    | None -> Error Bad_mcp_url
   in
+  let computed = well_known_url ~segment:"oauth-protected-resource" mcp_server in
   let* resource_url =
     match ask ~url:mcp_url with
     | Origin_unreachable detail ->
       Error (Transport { url = mcp_url; detail })
     | Unanswered -> Ok computed
     | Answered headers ->
-      Ok (Option.value (resource_metadata_of_headers headers) ~default:computed)
+      Ok
+        (match resource_metadata_of_headers headers with
+         | Some location -> (location :> string)
+         | None -> computed)
   in
-  let* resource_pairs =
-    fetch_with_root_fallback ~get ~url:resource_url
-      ~segment:"oauth-protected-resource" ~base_url:mcp_url
+  let* (_ : string), resource_pairs =
+    fetch_candidates ~get resource_url
+      [ root_well_known_url ~segment:"oauth-protected-resource" mcp_server ]
   in
   let resource =
     Option.value (string_member resource_pairs "resource") ~default:mcp_url
@@ -439,14 +442,13 @@ let discover ~get ~ask ~mcp_url () =
     | [] -> Error (No_authorization_server resource)
   in
   let cleaned_issuer = issuer_for_well_known (String.trim advertised_issuer) in
-  let* primary_as_url, as_candidates =
-    authorization_server_candidate_urls cleaned_issuer
-  in
-  let* server_url, server_pairs = fetch_candidates ~get as_candidates in
+  let* server = authorization_server cleaned_issuer in
+  let primary_as_url, fallbacks = authorization_server_candidate_urls server in
+  let* server_url, server_pairs = fetch_candidates ~get primary_as_url fallbacks in
   let* issuer =
     match List.assoc_opt "issuer" server_pairs with
     | Some (`String actual) when String.trim actual <> "" ->
-      validate_metadata_issuer ~advertised:advertised_issuer
+      validate_metadata_issuer ~advertised:advertised_issuer ~server
         ~primary_url:primary_as_url ~fetched_url:server_url ~actual
     | Some _ ->
       Error (Malformed { url = server_url; detail = "issuer must be a non-empty string" })
@@ -456,13 +458,9 @@ let discover ~get ~ask ~mcp_url () =
       else Error (Malformed { url = server_url; detail = "no issuer" })
   in
   let* authorize_url =
-    require ~url:server_url ~key:"authorization_endpoint"
-      (string_member server_pairs "authorization_endpoint")
+    required_endpoint ~url:server_url server_pairs "authorization_endpoint"
   in
-  let* token_url =
-    require ~url:server_url ~key:"token_endpoint"
-      (string_member server_pairs "token_endpoint")
-  in
+  let* token_url = required_endpoint ~url:server_url server_pairs "token_endpoint" in
   let scopes_supported =
     if List.mem_assoc "scopes_supported" resource_pairs
     then string_list_member resource_pairs "scopes_supported"
@@ -474,8 +472,8 @@ let discover ~get ~ask ~mcp_url () =
     ; authorize_url
     ; token_url
     ; supports_public_cimd = supports_public_cimd server_pairs
-    ; registration_url = string_member server_pairs "registration_endpoint"
-    ; revocation_endpoint = string_member server_pairs "revocation_endpoint"
+    ; registration_url = optional_endpoint server_pairs "registration_endpoint"
+    ; revocation_endpoint = optional_endpoint server_pairs "revocation_endpoint"
     ; scopes_supported
     ; token_endpoint_auth_methods_supported =
         string_list_member server_pairs "token_endpoint_auth_methods_supported"

@@ -169,6 +169,9 @@ let strict_inputs () =
      obj (base [step "click" ["selector",str "#x";"timeoutMs",`Int (-1)]]);
      obj (base [step "click" ["selector",str "#x";"timeoutMs",`Int 9007199254740992]]);
      obj (base [step "goto" ["url",str "javascript:alert(1)"]]);
+     (* The uri library raises on this host. *)
+     obj (base [step "goto" ["url",str "https://99999999999999999999.example.test/"]]);
+     obj (base [step "fetch" ["url",str "https://99999999999999999999.example.test/"]]);
      obj (base [step "keyboard.paste" ["text",str "x";"html",`Null]]);
      obj (base [step "keyboard.type" ["text",str "x";"timeoutMs",`Int 0]]);
      obj (base [step "keyboard.insertText" ["text",str "x";"selector",str "#other"]]);

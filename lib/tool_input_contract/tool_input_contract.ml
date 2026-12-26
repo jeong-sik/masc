@@ -616,16 +616,25 @@ let check_arguments ~contract ~schema ~name ~args =
                         ~args:prepared_args
                         errors)
                  | Agent_core.Tool_input_validation.Valid _ ->
-                   (match Tool_input_bounds.schema_constraint_failure schema prepared_args with
-                    | Some (Tool_input_bounds.Out_of_range { path; keyword; declared; message }) ->
+                   let bounded =
+                     match Tool_input_bounds.schema_constraint_failure schema prepared_args with
+                     | Some failure -> Error failure
+                     | None ->
+                       (match contract with
+                        | Host_tool ->
+                          Tool_input_bounds.with_native_integers ~path:"" schema prepared_args
+                        | Declared_schema | External_export -> Ok prepared_args)
+                   in
+                   (match bounded with
+                    | Error (Tool_input_bounds.Out_of_range { path; keyword; declared; message }) ->
                       reject
                         (Argument_out_of_range { path; keyword; declared })
                         (Printf.sprintf "Tool '%s' %s" name message)
-                    | Some (Tool_input_bounds.Malformed_bound { path; keyword; message }) ->
+                    | Error (Tool_input_bounds.Malformed_bound { path; keyword; message }) ->
                       reject
                         (Schema_bound_malformed { path; keyword })
                         (Printf.sprintf "Tool '%s' %s" name message)
-                    | None ->
+                    | Ok prepared_args ->
                       match contract with
                       | External_export -> Ok (prepared_args, Accepted_external_subset)
                       | Declared_schema -> Ok (prepared_args, Accepted_valid)

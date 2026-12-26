@@ -296,7 +296,7 @@ let test_durable_accept_precedes_delivery_handoff () =
   install_luna ~base_dir;
   Masc_test_deps.with_workspace base_dir @@ fun () ->
   (match State.bind ~channel_id:"8123" ~keeper_name:"luna" ~actor_name:"test" with
-   | Error detail -> fail detail
+   | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
    | Ok _ -> ());
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -474,7 +474,7 @@ let with_bound_luna ?thread_id ?rows f =
   (match rows with
    | None ->
      (match State.bind ~channel_id:"8123" ~keeper_name:"luna" ~actor_name:"test" with
-      | Error detail -> fail detail
+      | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
       | Ok _ -> ())
    | Some rows ->
      let connector_dir =
@@ -534,7 +534,7 @@ let check_delivery_outcome ~content ~message_request ~expected =
   with_bound_luna @@ fun ~base_dir ingress ->
   (* A reaction names numeric ids; the shared fixture's channel is not one. *)
   (match State.bind ~channel_id:"123" ~keeper_name:"luna" ~actor_name:"test" with
-   | Error detail -> fail detail
+   | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
    | Ok _ -> ());
   let message =
     match discord_message ~message_id:"456" with
@@ -1433,7 +1433,7 @@ let test_passive_retry_cannot_change_producer () =
     match State.bind_target ~target:(Channel "8123") ~keeper_name:"luna"
             ~stance:{ trigger = None; unmentioned } ~actor_name:"test" with
     | Ok _ -> ()
-    | Error detail -> fail detail
+    | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error)
   in
   write_file path "{broken}\n";
   submit (message "first body");
@@ -1480,7 +1480,7 @@ let test_queued_wake_cannot_outlive_the_passive_claim () =
   (match State.bind_target ~target:(Channel "8123") ~keeper_name:"luna"
            ~stance:{ trigger = None; unmentioned = Wake } ~actor_name:"test" with
    | Ok _ -> ()
-   | Error detail -> fail detail);
+   | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error));
   while_luna_waits ingress (fun () ->
     submit (message "edited into a wake");
     G.replay_pending_passive ~base_dir;
@@ -1521,7 +1521,7 @@ let test_queued_wake_requires_the_original_keeper () =
   exercise "removed channel binding" (fun ~base_dir:_ ->
     match State.unbind ~channel_id:"8123" ~actor_name:"test" with
     | Ok _ -> ()
-    | Error detail -> fail detail)
+    | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error))
 ;;
 
 let test_trigger_requires_the_original_keeper () =
@@ -1691,7 +1691,8 @@ let test_deferred_passive_obeys_revocation_and_purge () =
       | Ok () -> () | Error detail -> fail detail)
     else (
       match State.unbind ~channel_id:file_channel ~actor_name:"test" with
-      | Ok _ -> () | Error detail -> fail detail);
+      | Ok _ -> ()
+      | Error error -> fail (Channel_gate_binding_store.mutation_error_to_string error));
     write_file path "";
     G.replay_pending_passive ~base_dir;
     check (list string) "the former route cannot admit anything" [] (recorded_message_ids ~base_dir);

@@ -42,7 +42,8 @@ type plan_phase =
   | Plan_awaiting_dashboard_approval
   | Plan_completed
 
-val plan_title : plan_phase -> string
+val plan_chunk : plan_phase -> Slack_chat_stream.chunk
+(** The title of the plan block for this phase. *)
 
 type stream_text_state =
   | No_text
@@ -93,6 +94,9 @@ val stream_response : stream -> Keeper_chat_events.text_response option
 
 val stream_has_markdown : stream -> bool
 
+val stopped_by_person : open_stream -> stream
+(** The same message, now that Slack takes no more appends to it. *)
+
 val same_preview_wire : target_wire:string -> String.t -> bool
 
 val preview_observation : stream -> target_wire:string -> same_wire:(string -> bool) -> Connector_laws.preview_observation
@@ -126,3 +130,9 @@ val card_id : Slack_chat_stream.task -> string
 val closed_cards : Slack_chat_stream.task list -> Slack_chat_stream.task list
 
 val task_display_mode_of_chunks : Slack_chat_stream.chunk list -> Slack_chat_stream.task_display_mode option
+
+val log_failed_call : string -> Slack_chat_stream.error -> unit
+(** Given the Slack method. *)
+
+val log_failed_delete : what:string -> string -> Keeper_chat_slack_post.error -> unit
+(** Given what the message was, and its [ts]. *)

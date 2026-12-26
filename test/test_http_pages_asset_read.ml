@@ -32,18 +32,6 @@ let with_env vars f =
     List.iter (fun (name, value) -> restore_env name value) original)
 ;;
 
-let expected_dashboard_etag body =
-  let hash = Digest.string body |> Digest.to_hex in
-  String.sub hash 0 (min Pages.dashboard_etag_hex_chars (String.length hash))
-;;
-
-let test_dashboard_etag_of_body_content_hash () =
-  let first = Pages.dashboard_etag_of_body "first body" in
-  let second = Pages.dashboard_etag_of_body "second body" in
-  check string "matches content digest" (expected_dashboard_etag "first body") first;
-  check bool "changes when content changes" true (not (String.equal first second))
-;;
-
 let http1_dashboard_raw_response path =
   let router =
     Server_routes_http_routes_frontend.add_routes
@@ -898,8 +886,6 @@ let () =
             test_load_finds_no_file_where_the_tree_has_none
         ; test_case "links stay refused" `Quick test_load_still_refuses_links
         ] )
-    ; ( "dashboard_etag"
-      , [ test_case "body content hash" `Quick test_dashboard_etag_of_body_content_hash ] )
     ; ( "dashboard_root_files"
       , [ test_case "the worker and manifest answer their own type, uncached" `Quick
             test_dashboard_root_files_answer_their_own_type_uncached

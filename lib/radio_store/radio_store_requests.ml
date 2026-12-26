@@ -1,9 +1,16 @@
+module Channels = Radio_store_channels
 module Column = Radio_store_column
+module Command = Radio_store_command
+module Config = Radio_station.Config
 module Database = Radio_store_database
 module Db = Addon_database
+module Fields = Radio_store_fields
 module Instant = Radio_store_instant
+module Json = Addon_records.Json
 module Laws = Radio_requests_laws
 module Piece = Radio_store_piece
+module Presenters = Radio_store_presenters
+module Text = Radio_station.Text
 
 open Result.Syntax
 
@@ -81,9 +88,18 @@ let unanswered db ?channel ?since () =
   let since = Option.map Instant.parts since in
   Result.map (List.filter (fun kept -> Laws.unanswered since kept.request)) (pending db ?channel ())
 
+let holding since kept = Laws.holds_airtime since kept.request
+
 let hold_airtime db ~channel ?since () =
-  let since = Option.map Instant.parts since in
-  Result.map (List.exists (fun kept -> Laws.holds_airtime since kept.request)) (pending db ~channel ())
+  Result.map (List.exists (holding (Option.map Instant.parts since))) (pending db ~channel ())
+
+type priority = { pending : string list; recording : bool; holds : bool }
+
+let priority db ~channel ~since ~recording =
+  let+ rows = pending db ~channel () in
+  let recorded kept = Option.equal String.equal (Some kept.id) recording in
+  { pending = List.map (fun kept -> kept.id) rows; recording = List.exists recorded rows;
+    holds = List.exists (holding (Some since)) rows }
 
 let songs db ~channel =
   Result.map (fun there -> List.sort_uniq String.compare (List.filter_map (fun kept -> kept.request.rq_song) there))
@@ -107,9 +123,13 @@ let inbox db ?channel ?state ?since ~prepared ~most () =
 
 let most_open = 200
 
+type added = Added of kept | Full
+
+let full_message = "Listener request queue is full for this channel"
+
 let add db ~channel ~listener ~query ~note ?song ~at () =
   let* there = pending (Database.reading db) ~channel () in
-  if not (Laws.has_room most_open (List.length there)) then Error "Listener request queue is full for this channel"
+  if not (Laws.has_room most_open (List.length there)) then Ok Full
   else
     let* id = Database.fresh_id db in
     let* (_ : int) =
@@ -119,7 +139,8 @@ let add db ~channel ~listener ~query ~note ?song ~at () =
         [ Db.text id; Db.text channel; Db.text listener; Db.text query; Db.text note; Db.text_or_null song;
           Db.text (state_to_string Laws.Pending); Db.real at; Db.real at ] in
     let* kept = find (Database.reading db) id in
-    Option.to_result kept ~none:"the new request is not there"
+    let+ kept = Option.to_result kept ~none:"the new request is not there" in
+    Added kept
 
 let refusal_to_string = function
   | Laws.Elsewhere -> "Listener request not found on this channel"
@@ -142,20 +163,74 @@ let attach db id (reply : Piece.kept) =
        [ Db.text reply.piece.pc_id; Db.text id ])
 
 let ended db id state ~by ~at =
-  Result.map ignore
-    (Database.change db "UPDATE listener_requests SET status = ?, handled_by = ?, updated_at = ? WHERE id = ?"
-       [ Db.text (state_to_string state); Db.text_or_null by; Db.real at; Db.text id ])
+  let* changed =
+    Database.change db "UPDATE listener_requests SET status = ?, handled_by = ?, updated_at = ? WHERE id = ?"
+      [ Db.text (state_to_string state); Db.text_or_null by; Db.real at; Db.text id ] in
+  if changed = 1 then Ok () else Error "the listener request could not be settled"
+
+let resolve db kept claim ~by ~at ~mark_effect =
+  match Laws.respond claim kept.request with
+  | Unchanged -> Ok false
+  | Not_played ->
+    Command.refused "not_played" "Pass request_id with the track. Playback confirms the request."
+  | Already_handled -> Command.refused "already_handled" "This request is already queued or handled"
+  | Save how ->
+    mark_effect ();
+    let+ () = Command.failed (ended db kept.id (Laws.outcome how) ~by:(Some by) ~at) in
+    true
 
 let settle db id how ~by ~at =
   let* known = find (Database.reading db) id in
   match known with
   | None -> Error "Listener request not found"
-  | Some { request; _ } ->
-    (match Laws.settles how request with
-     | Some state -> Result.map (fun () -> true) (ended db id state ~by:(Some by) ~at)
-     | None ->
-       if String.equal (state_to_string request.rq_state) (state_to_string (Laws.outcome how)) then Ok false
-       else Error "This request is already queued or handled")
+  | Some kept ->
+    resolve db kept (Laws.Say how) ~by ~at ~mark_effect:Fun.id
+    |> Result.map_error (function Command.Refused { reason; _ } | Failed reason -> reason)
+
+(* -- A presenter answers the listener (radio_request_reply). -- *)
+
+type reply = { request_id : string; claim : Laws.claim }
+
+let reply value =
+  let check code = Result.map_error (fun reason -> Command.Refused { code; reason }) in
+  let* fields = check "invalid_input" (Fields.as_object Result.ok "radio_request_reply" value) in
+  let required = [ "request_id"; "status" ] in
+  let* () = check "invalid_fields" (Fields.only required fields) in
+  let* () =
+    if List.for_all (fun key -> List.mem_assoc key fields) required then Ok ()
+    else Command.refused "invalid_fields" "A request_id and status are required" in
+  let text key = check "invalid_input" (Fields.need Fields.as_text key fields) in
+  let* id = text "request_id" in
+  let* request_id =
+    if Json.is_blank id || String.contains id '\000' || List.compare_length_with (Text.scalars id) 64 > 0
+    then Command.refused "invalid_input" "request_id must be nonempty text up to 64 characters"
+    else check "refused" (Text.sha256 id) in
+  let* status = text "status" in
+  let+ claim = match state_of_string status with
+    | Some Played -> Ok Laws.Check_play
+    | Some Replied -> Ok (Laws.Say Answered_in_words)
+    | Some Dismissed -> Ok (Laws.Say Turned_down)
+    | Some Pending | None -> Command.refused "invalid_input" "status must be played, replied or dismissed" in
+  { request_id; claim }
+
+let answer db station ~by ~now ~mark_effect { request_id; claim } =
+  Command.in_one_piece db ~now (fun writing ~now ->
+    let reading = Database.reading writing in
+    let* station = Command.failed (Channels.on_air reading station) in
+    let* () = Presenters.require_participant station ~by in
+    let* found = Command.failed (find reading request_id) in
+    match found with
+    | None -> Command.refused "not_found" "Listener request not found"
+    | Some kept ->
+      let id = kept.request.rq_channel in
+      let* channel = match List.find_opt (fun (ch : Config.channel) -> String.equal ch.id id) station.channels with
+        | Some channel -> Ok channel
+        | None -> Command.refused "refused" ("Unknown channel: " ^ id) in
+      let* () = Presenters.require_authority reading station channel ~by ~at:now in
+      let by = Option.value by ~default:"operator" in
+      let+ _changed = resolve writing kept claim ~by ~at:now ~mark_effect in
+      `Assoc [ "request_id", `String request_id; "channel", `String id;
+               "status", `String (state_to_string (Laws.claimed claim)) ])
 
 let plays_a_song (piece : Piece.kept) =
   match piece.piece.pc_sort with

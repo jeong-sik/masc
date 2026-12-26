@@ -433,7 +433,7 @@ let test_page_provenance_survives_document_projection () =
   let selected : Masc.Browser_selection.selected = {route=Lane.Live_route (Some client_id);reason=Explicit_browser} in
   let info : Lane.client_info = {client_id;browser=Ego_lite;version="fixture";engine_version="fixture";
     transport=Ego_task_space;space=Some space} in
-  let binding=Masc.Browser_binding.of_browser selected (Masc.Browser_selection.Connected info) in
+  let binding=Masc.Browser_binding.of_client selected info in
   let plan=Result.get_ok (Surface.prepare_read ~tab_id:(Some 1) rows) in
   let page=obj ["url",str "https://app.slack.com/";"title",str "Slack";"text",str "observed";
     "chars",`Int 8;"truncated",`Bool false] in

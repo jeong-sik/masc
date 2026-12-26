@@ -84,15 +84,10 @@ type retained_image = {
   kind : Wire_attachment.kind;
 }
 
-let retained_image_of_attachment ?caption (a : Wire_attachment.t) =
-  let caption =
-    match caption with
-    | Some c when not (String.equal (String.trim c) "") -> Some c
-    | Some _ | None -> a.filename
-  in
+let retained_image_of_attachment (a : Wire_attachment.t) =
   {
     media_path = a.url;
-    caption;
+    caption = None;
     mime_type = Some a.mime_type;
     attachment_id = Some a.attachment_id;
     width = a.width;
@@ -101,6 +96,11 @@ let retained_image_of_attachment ?caption (a : Wire_attachment.t) =
     filename = a.filename;
     kind = a.kind;
   }
+
+let retained_file (img : retained_image) =
+  match img.attachment_id, Wire_attachment.attachment_id_of_path img.media_path with
+  | Some id, _ | None, Some id -> id
+  | None, None -> img.media_path
 
 type trace_tool_status =
   | Trace_tool_pending
@@ -342,19 +342,24 @@ let is_valid_media_or_attachment_path path =
       || String.starts_with ~prefix:"att_" token
   | None -> false
 
+(* A row names its files in [attachments], with their sizes, and a block names
+   the file it shows by its path, with its caption. One file named twice is one
+   picture with both. *)
 let decode_retained_images json =
-  let seen = Hashtbl.create 8 in
   let rev_acc = ref [] in
   let add (img : retained_image) =
-    let key =
-      match img.attachment_id with
-      | Some id when not (String.equal id "") -> "id:" ^ id
-      | Some _ | None -> "url:" ^ img.media_path
+    let same (seen : retained_image) =
+      String.equal (retained_file seen) (retained_file img)
     in
-    if not (Hashtbl.mem seen key) then begin
-      Hashtbl.replace seen key ();
-      rev_acc := img :: !rev_acc
-    end
+    if List.exists same !rev_acc then
+      rev_acc :=
+        List.map
+          (fun (seen : retained_image) ->
+            if same seen && Option.is_none seen.caption then
+              { seen with caption = img.caption }
+            else seen)
+          !rev_acc
+    else rev_acc := img :: !rev_acc
   in
   (* 1. Top-level canonical attachments[] (user, tool, assistant rows). *)
   (match member "attachments" json with
@@ -367,23 +372,12 @@ let decode_retained_images json =
            | Ok _ | Error _ -> ())
          items
    | _ -> ());
-  (* 2. Structured blocks[] (t = "attachment" or t = "image"). *)
+  (* 2. The pictures that blocks[] shows. *)
   (match member "blocks" json with
    | `List blocks ->
        List.iter
          (fun block ->
            match member "t" block with
-           | `String "attachment" -> (
-               match Wire_attachment.decode_attachment_ref block with
-               | Ok att when is_valid_media_or_attachment_path att.url ->
-                   let caption =
-                     match member "cap" block with
-                     | `String cap when not (String.equal (String.trim cap) "") ->
-                         Some cap
-                     | _ -> None
-                   in
-                   add (retained_image_of_attachment ?caption att)
-               | Ok _ | Error _ -> ())
            | `String "image" -> (
                let path_opt =
                  match member "src" block, member "url" block with
@@ -414,14 +408,6 @@ let decode_retained_images json =
                          Some (String.trim m)
                      | _ -> None
                    in
-                   let attachment_id =
-                     match member "attachment_id" block, member "id" block with
-                     | `String id, _ when not (String.equal (String.trim id) "") ->
-                         Some (String.trim id)
-                     | _, `String id when not (String.equal (String.trim id) "") ->
-                         Some (String.trim id)
-                     | _ -> None
-                   in
                    let opt_int k =
                      match member k block with `Int n when n > 0 -> Some n | _ -> None
                    in
@@ -436,7 +422,7 @@ let decode_retained_images json =
                        media_path;
                        caption;
                        mime_type;
-                       attachment_id;
+                       attachment_id = Wire_attachment.attachment_id_of_path media_path;
                        width = opt_int "width";
                        height = opt_int "height";
                        bytes = opt_int "bytes";

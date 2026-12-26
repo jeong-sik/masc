@@ -358,6 +358,15 @@ let () =
   | _ :: base_path :: keeper :: turn_id_str :: _ -> (
       match int_of_string_opt turn_id_str with
       | Some turn_id ->
+          (* A folder read as typed answers "no receipt found" for a turn that
+             has one: [W/.masc] keeps no store of its own. *)
+          let base_path =
+            match Workspace_root.resolve_current ~flag:(Some base_path) with
+            | Ok workspace -> workspace.Workspace_root.root
+            | Error error ->
+                prerr_endline (Workspace_root.error_message error);
+                exit 1
+          in
           let receipts_complete = dump_receipts ~base_path ~keeper ~turn_id in
           let manifests_complete = dump_runtime_manifests ~base_path ~keeper ~turn_id in
           dump_fsm_transitions ~base_path ~keeper ~turn_id;

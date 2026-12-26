@@ -1,11 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
+import { patchbayPath } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import { AddonsTab } from './addons-tab'
 
 const directory = '/cfg/lane-addons'
@@ -19,6 +22,7 @@ describe('removing a declaration', () => {
   /** The declaration folder. The list the server sends is read from it, as a finished configuration pass would. */
   let files: Map<string, StoredFile>
   let sent: Record<string, unknown>[]
+  let patchId: string
 
   const documentOf = (path: string, file: StoredFile) => ({
     file_name: path.slice(directory.length + 1), source_path: path, source_text: `# ${file.revision}\n`,
@@ -35,11 +39,23 @@ describe('removing a declaration', () => {
           ...(files.has(broken) ? [{ source_path: broken, id: null, message: 'not TOML' }] : []),
         ],
         declarations: files.has(off)
-          ? [{ id: 'quiz', source_path: off, enabled: false, source_revision: files.get(off)!.revision, application: { kind: 'inactive' } }]
+          ? [{ id: 'quiz', source_path: off, enabled: false, source_revision: files.get(off)!.revision, desired_revision: 'worker',
+              application: { kind: 'inactive' } }]
           : [],
       },
       instances: [], rows: [], coverage: [],
     }))
+    if (url === '/api/v1/lane-addons/impact?installation_id=quiz') {
+      return Response.json({
+        installation_id: 'quiz', source_revision: files.get(off)?.revision, desired_revision: 'worker',
+        complete: false,
+        items: [
+          { kind: 'tool', name: 'quiz_start', detail: null, effect: 'provided' },
+          { kind: 'patch', name: patchId, detail: null, effect: 'dependent' },
+          { kind: 'storage', name: 'quiz-history', detail: null, effect: 'retained' },
+        ],
+      })
+    }
     if (url.startsWith(`${declarationUrl}?`)) {
       const path = new URLSearchParams(url.slice(url.indexOf('?'))).get('source_path')!
       const file = files.get(path)
@@ -74,11 +90,13 @@ describe('removing a declaration', () => {
       [broken, { revision: 'broken-1', installationId: null }],
     ])
     sent = []
+    patchId = 'first-patch'
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => answer(String(input), init)))
   })
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resourceCache.clearAll()
     resetShellStateForTests()
@@ -99,8 +117,123 @@ describe('removing a declaration', () => {
   type Place = Awaited<ReturnType<typeof shown>>
   const press = async (place: Place) => {
     fireEvent.click(place.getByTestId('addon-declaration-remove'))
-    return within(await place.findByRole('alertdialog'))
+    const dialog = within(await place.findByRole('alertdialog'))
+    await waitFor(() => expect(dialog.getByTestId<HTMLButtonElement>('addon-declaration-remove-go').disabled).toBe(false))
+    return dialog
   }
+
+  it('reads current connections before removal and keeps the file if the operator cancels', async () => {
+    open()
+    const place = await shown(places['a module that is off'].find)
+    await screen.findByRole('link', { name: patchId })
+    patchId = 'new-patch'
+    const dialog = await press(place)
+    expect(dialog.getByRole('link', { name: patchId }).getAttribute('href')).toBe('#' + patchbayPath(patchId))
+    expect(dialog.getByText('quiz_start').closest('[data-effect]')?.getAttribute('data-effect')).toBe('provided')
+    expect(dialog.getByText('quiz-history').closest('[data-effect]')?.getAttribute('data-effect')).toBe('retained')
+    expect(dialog.getByRole('status')).toBeTruthy()
+    fireEvent.click(dialog.getByText('취소'))
+    expect(sent).toEqual([])
+    expect(files.has(off)).toBe(true)
+  })
+
+  it('does not reuse a detail request started before the confirmation', async () => {
+    let finish!: () => void
+    const wait = new Promise<void>(resolve => { finish = resolve })
+    const serve = globalThis.fetch
+    let held = false
+    globalThis.fetch = async (input, init) => {
+      if (!held && String(input).startsWith('/api/v1/lane-addons/impact?')) {
+        held = true
+        const earlier = answer(String(input), init)
+        await wait
+        return earlier
+      }
+      return serve(input, init)
+    }
+    open()
+    const place = await shown(places['a module that is off'].find)
+    await waitFor(() => expect(held).toBe(true))
+    const original = patchId
+    patchId = 'newer-route'
+    const dialog = await press(place)
+    expect(dialog.getByRole('link', { name: patchId })).toBeTruthy()
+    await act(async () => finish())
+    expect(dialog.queryByRole('link', { name: original })).toBeNull()
+    expect(sent).toEqual([])
+  })
+
+  it('keeps focus where the operator put it when a peer changes', async () => {
+    const target = { installation_id: 'quiz', source_revision: 'quiz-1', desired_revision: 'worker' }
+    const view = (wiring: string) => html`
+      <div>
+        <input aria-label="예약" />
+        <${AddonDeclarationRemoval} sourcePath=${off} installationId="quiz" impactTarget=${target}
+          impactKey=${wiring} disabled=${false} onRemoved=${vi.fn()} />
+      </div>`
+    const { container, rerender } = render(view('initial'))
+    const dialog = await press(within(container))
+    expect(document.activeElement).toBe(dialog.getByText('취소'))
+    const input = screen.getByLabelText('예약')
+    input.focus()
+    patchId = 'changed-route'
+    rerender(view('changed'))
+    await dialog.findByRole('link', { name: patchId })
+    expect(document.activeElement).toBe(input)
+    expect(sent).toEqual([])
+  })
+
+  it.each([
+    { dataset: 'patchbay' },
+    { dataset: 'dashboard_observation', topic: 'scheduled_automation' },
+  ])('updates an open confirmation on $dataset without accepting a new file', async notice => {
+    const listeners = new Set<observer.ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    open()
+    const place = await shown(places['a module that is off'].find)
+    const dialog = await press(place)
+    const previous = patchId
+    expect(dialog.getByRole('link', { name: previous })).toBeTruthy()
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const serve = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith('/api/v1/lane-addons/impact?')) await waiting
+      return serve(input, init)
+    }
+    patchId = 'rewired'
+    const data = { type: 'workspace_dataset_changed', ...notice }
+    act(() => {
+      for (const listener of [...listeners]) listener({ id: null, event: 'message', data, raw: JSON.stringify(data) })
+    })
+    const confirm = () => dialog.getByTestId<HTMLButtonElement>('addon-declaration-remove-go')
+    await waitFor(() => expect(confirm().disabled).toBe(true))
+    expect(dialog.queryByRole('link', { name: previous })).toBeNull()
+    fireEvent.click(confirm())
+    expect(sent).toEqual([])
+    await act(async () => release())
+    await dialog.findByRole('link', { name: patchId })
+    expect(confirm().disabled).toBe(false)
+    files.set(off, { revision: 'quiz-2', installationId: 'quiz' })
+    fireEvent.click(confirm())
+    await place.findByRole('alert')
+    expect(sent.map(body => body.expected_source_revision)).toEqual(['quiz-1'])
+    expect(files.has(off)).toBe(true)
+  })
+
+  it('does not borrow the connection list after the file changes but the installation name stays', async () => {
+    open()
+    const place = await shown(places['a module that is off'].find)
+    await screen.findByRole('link', { name: patchId })
+    files.set(off, { revision: 'quiz-2', installationId: 'quiz' })
+    const dialog = await press(place)
+    expect(dialog.getByRole('status')).toBeTruthy()
+    expect(dialog.queryByRole('link')).toBeNull()
+    expect(sent).toEqual([])
+  })
 
   it.each(Object.entries(places))('deletes the file of %s at the revision that was read, once confirmed', async (_, { path, find }) => {
     open()

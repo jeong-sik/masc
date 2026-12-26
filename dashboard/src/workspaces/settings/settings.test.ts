@@ -331,12 +331,16 @@ describe('workspaces/settings', () => {
 
     drop.click()
     await flushUi(20)
-    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
-    // The page draws no field now, so focus goes to search as after 「모두 취소」.
-    expect(document.activeElement).toBe(container.querySelector('.set-search'))
+    expect(container.querySelector('.set-save-bar-notices')).toBeNull()
+    // One press puts it back, on the button that has the focus now.
+    const putBack = container.querySelector<HTMLButtonElement>('.set-save-bar-actions button')!
+    expect(document.activeElement).toBe(putBack)
+    putBack.click()
+    await flushUi(20)
+    expect(container.querySelector('.set-save-bar-notices strong')!.textContent).toBe('server.log_level')
   })
 
-  it('moves focus to the next gone setting, then to the fields once no edit is left', async () => {
+  it('moves focus to the next gone setting, then to the button that puts the last one back', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {
         return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
@@ -361,7 +365,7 @@ describe('workspaces/settings', () => {
     drops()[0]!.click()
     await flushUi(20)
     expect(container.querySelector('[data-testid="settings-save-bar"]')!.hasAttribute('data-edited')).toBe(false)
-    expect(document.activeElement).toBe(container.querySelector('.set-sections'))
+    expect(document.activeElement).toBe(container.querySelector('.set-save-bar-actions button'))
   })
 
   // A save that is still running when the screen goes and comes back forgets

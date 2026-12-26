@@ -1,9 +1,10 @@
 (** HTTP routes for the Channel Gate.
 
-    Provides [/api/v1/gate/*] endpoints for external channel consumers
-    (Discord bots, Telegram bots, etc.) to interact with keepers.
+    Provides the [/api/v1/gate/*] endpoints that the interface lists. None of
+    them takes a channel message: a connector runs in this process and hands
+    its messages to {!Channel_gate.handle_inbound}.
 
-    Mutation endpoints use Bearer token auth via [with_tool_auth]. Public
+    Endpoints that change something need [CanAdmin]. Public
     monitoring surfaces stay on [with_ready_read_signed_in], but their JSON responses
     only emit CORS headers for same-origin or explicitly allowlisted local
     dev origins.
@@ -14,124 +15,6 @@ open Server_auth
 open Server_utils
 
 module Http = Http_server_eio
-
-(** POST /api/v1/gate/message
-
-    Accept an inbound message from an external channel,
-    route it to the named keeper, return the response.
-
-    Request body:
-    {[
-      {
-        "channel": "discord",
-        "channel_user_id": "123456789",
-        "channel_user_name": "user#1234",
-        "channel_workspace_id": "987654321",
-        "destination_id": "luna",
-        "content": "What is the project status?",
-        "idempotency_key": "discord-msg-abc123",
-        "metadata": {}
-      }
-    ]}
-
-    Response (success):
-    {[
-      {
-        "ok": true,
-        "destination_id": "luna",
-        "reply": "The project is on track...",
-        "turn_stats": { "model_used": null, "duration_ms": 1234, "tokens_used": 567 }
-      }
-    ]}
-
-    Response (accepted while keeper is busy):
-    {[
-      {
-        "ok": true,
-        "destination_id": "luna",
-        "reply": "luna is busy; your message is queued (request_id=luna-abc123).",
-        "turn_stats": { "model_used": null, "duration_ms": 8, "tokens_used": 0 },
-        "message_request": {
-          "request_id": "luna-abc123",
-          "destination_type": "keeper",
-          "destination_id": "luna",
-          "channel": "discord",
-          "actor_id": "123456789",
-          "status": "queued",
-          "modalities": ["text"],
-          "transport": "discord",
-          "metadata": { "status_source": "keeper_msg_async" }
-        }
-      }
-    ]}
-
-    Response (error):
-    {[ { "ok": false, "error": "destination_id is required" } ]}
-*)
-(** Map typed gate_error to HTTP status code. *)
-let http_status_of_gate_error : Channel_gate.gate_error -> Httpun.Status.t = function
-  | Validation _ -> `Bad_request
-  | Keeper_error _ -> `Bad_gateway
-  | Dispatch_unavailable -> `Service_unavailable
-  | Internal _ -> `Internal_server_error
-
-let http_status_of_outbound (out : Channel_gate.outbound_message) : Httpun.Status.t =
-  match out.message_request with
-  | Some
-      { status =
-          ( Gate_protocol.Accepted
-          | Gate_protocol.Queued
-          | Gate_protocol.Running )
-      ; _
-      } ->
-      `Accepted
-  | None
-  | Some
-      { status =
-          ( Gate_protocol.Acceptance_uncertain
-          | Gate_protocol.Done
-          | Gate_protocol.Failed
-          | Gate_protocol.Lost
-          | Gate_protocol.Cancelled )
-      ; _
-      } ->
-      `OK
-
-let handle_gate_message ~clock state request reqd =
-  Http.Request.read_body_async reqd (fun body_str ->
-    let workspace_scope = Mcp_server.workspace_scope state in
-    let dispatch =
-      Gate_keeper_backend.dispatch
-        ~clock
-        ~config:workspace_scope.config
-    in
-    let result =
-      try
-        match Channel_gate.inbound_of_json (Yojson.Safe.from_string body_str) with
-        | Error e -> Error (Channel_gate.Validation Channel_gate.Empty_content, e)
-        | Ok msg ->
-            Channel_gate.handle_inbound ~dispatch msg
-            |> Result.map_error (fun gate_err ->
-              gate_err, Channel_gate.gate_error_to_string gate_err)
-      with
-      | Yojson.Json_error _ ->
-          Error (Channel_gate.Validation Channel_gate.Empty_content, "invalid json")
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-          (* Log details server-side, return generic message to client *)
-          Log.Misc.error "channel_gate internal error: %s" (Printexc.to_string exn);
-          Error (Channel_gate.Internal "", "internal error")
-    in
-    match result with
-    | Ok out ->
-        let status = http_status_of_outbound out in
-        respond_json_value_with_cors ~status request reqd
-          (Channel_gate.outbound_to_json out)
-    | Error (gate_err, client_msg) ->
-        let status = http_status_of_gate_error gate_err in
-        respond_json_value_with_cors ~status request reqd
-          (Channel_gate.error_json client_msg)
-  )
 
 (** GET /api/v1/gate/connector/status?name=<connector>&audit_limit=<n>
 
@@ -156,10 +39,12 @@ let handle_gate_connector_status _state request reqd =
           respond_public_read_json_value ~status:`Not_found request reqd
             (Channel_gate.error_json ("unknown connector: " ^ name))
       | Some connector ->
-          let audit_limit =
-            int_query_param request "audit_limit" ~default:10
-            |> fun value -> max 1 (min 50 value)
-          in
+          match int_query_param request "audit_limit" ~default:10 with
+          | Error detail ->
+              respond_public_read_json_value ~status:`Bad_request request reqd
+                (Channel_gate.error_json detail)
+          | Ok audit_limit ->
+          let audit_limit = clamp ~min_v:1 ~max_v:50 audit_limit in
           respond_public_read_json_value ~status:`OK request reqd
             (Channel_gate_connector.reading_status_json
                (Channel_gate_connector.read_connector ~audit_limit connector)))
@@ -202,43 +87,6 @@ let respond_gate_roster request reqd = function
   | Gate_roster_error (status, body) ->
     Http.Response.json ~status ~compress:false ~request
       ~extra_headers:(admitted_cors_headers request) body reqd
-
-type gate_path_stamp = {
-  gp_dev : int;
-  gp_ino : int;
-  gp_size : int;
-  gp_mtime : float;
-  gp_ctime : float;
-}
-
-let equal_gate_path_stamp a b =
-  a.gp_dev = b.gp_dev
-  && a.gp_ino = b.gp_ino
-  && a.gp_size = b.gp_size
-  && Float.equal a.gp_mtime b.gp_mtime
-  && Float.equal a.gp_ctime b.gp_ctime
-
-let equal_opt_gate_stamp a b =
-  match a, b with
-  | None, None -> true
-  | Some x, Some y -> equal_gate_path_stamp x y
-  | Some _, None | None, Some _ -> false
-
-let stat_gate_path_opt path =
-  try
-    let st = Unix.stat path in
-    Some
-      { gp_dev = st.st_dev
-      ; gp_ino = st.st_ino
-      ; gp_size = st.st_size
-      ; gp_mtime = st.st_mtime
-      ; gp_ctime = st.st_ctime
-      }
-  with Unix.Unix_error _ | Sys_error _ -> None
-
-let gate_stamp_settled ~now = function
-  | None -> true
-  | Some st -> now -. st.gp_mtime >= 0.05 && now -. st.gp_ctime >= 0.05
 
 let current_authz_snapshot () =
   match Runtime_account_access.current_multi_account_zone () with
@@ -293,59 +141,49 @@ let with_keeper_ownership authz_state = function
          fields)
   | other -> other
 
-type gate_keepers_stamp = {
-  gk_toml_dir : gate_path_stamp option;
-  gk_meta_dir : gate_path_stamp option;
-  gk_candle_ledger : gate_path_stamp option;
-  gk_candle_config : gate_path_stamp option;
-  gk_registered : (string * Keeper_state_machine.phase) list;
-  gk_authz_head : int option;
-}
+let registered_phases ~base_path =
+  Keeper_registry.all ~base_path ()
+  |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name, entry.phase)
+  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
 
-let equal_gate_keepers_stamp a b =
-  equal_opt_gate_stamp a.gk_toml_dir b.gk_toml_dir
-  && equal_opt_gate_stamp a.gk_meta_dir b.gk_meta_dir
-  && equal_opt_gate_stamp a.gk_candle_ledger b.gk_candle_ledger
-  && equal_opt_gate_stamp a.gk_candle_config b.gk_candle_config
+(* What a roster answer was made from. A phase that moves without a metadata
+   write shows in no file. *)
+type roster_basis =
+  { files : File_version_cache.Strict.Paths.seen
+  ; registered : (string * Keeper_state_machine.phase) list
+  ; authz_head : int option
+  }
+
+let roster_basis ~(config : Workspace.config) ~authz_head =
+  let base_path = config.base_path in
+  let started = Unix.gettimeofday () in
+  File_version_cache.Strict.Paths.see ~started
+    [ Config_dir_resolver.keepers_dir_for_base_path ~base_path
+    ; Workspace.keepers_runtime_dir config
+    ; Candle_ledger.path ~base_path
+    ; Config_dir_resolver.candle_toml_path_for_base_path ~base_path
+    ]
+  |> Option.map (fun files -> { files; registered = registered_phases ~base_path; authz_head })
+
+let roster_basis_stands ~(config : Workspace.config) ~authz_head basis =
+  Option.equal Int.equal basis.authz_head authz_head
   && List.equal
        (fun (name_a, (phase_a : Keeper_state_machine.phase)) (name_b, phase_b) ->
           String.equal name_a name_b && phase_a = phase_b)
-       a.gk_registered b.gk_registered
-  && Option.equal Int.equal a.gk_authz_head b.gk_authz_head
+       basis.registered
+       (registered_phases ~base_path:config.base_path)
+  && File_version_cache.Strict.Paths.unchanged basis.files
 
-let gate_keepers_stamp_settled ~now s =
-  gate_stamp_settled ~now s.gk_toml_dir
-  && gate_stamp_settled ~now s.gk_meta_dir
-  && gate_stamp_settled ~now s.gk_candle_ledger
-  && gate_stamp_settled ~now s.gk_candle_config
-
-let current_gate_keepers_stamp ~(config : Workspace.config) ~authz_head =
-  let base_path = config.base_path in
-  { gk_toml_dir =
-      stat_gate_path_opt (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
-  ; gk_meta_dir = stat_gate_path_opt (Workspace.keepers_runtime_dir config)
-  ; gk_candle_ledger = stat_gate_path_opt (Candle_ledger.path ~base_path)
-  ; gk_candle_config =
-      stat_gate_path_opt (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
-  ; gk_registered =
-      (* A phase that moves without a metadata write shows in no file. *)
-      Keeper_registry.all ~base_path ()
-      |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name, entry.phase)
-      |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-  ; gk_authz_head = authz_head
+type kept_roster =
+  { basis : roster_basis
+  ; built_at : float
+  ; prepared : Server_cached_read_http.prepared_http
   }
 
-type cached_gate_keepers_http = {
-  cgk_stamp : gate_keepers_stamp;
-  cgk_built_at : float;
-  cgk_prepared : Server_cached_read_http.prepared_http;
-}
-
-let gate_keepers_http_cache_mu = Stdlib.Mutex.create ()
-let gate_keepers_http_cache : (string * int * bool * bool, cached_gate_keepers_http) Hashtbl.t =
-  Hashtbl.create 8
-let gate_keepers_http_cache_max = 16
-let gate_keepers_http_ttl_s = 2.0
+let kept_rosters_mu = Stdlib.Mutex.create ()
+let kept_rosters : (string * int * bool * bool, kept_roster) Hashtbl.t = Hashtbl.create 8
+let kept_rosters_max = 16
+let kept_roster_ttl_s = 2.0
 
 (* Upper bound on rows in one keeper-list response, and the default. One
    constant so the two cannot drift: before masc#29077 the default was 100
@@ -357,11 +195,12 @@ let keeper_list_max_limit = 200
 
 (** GET /api/v1/gate/keepers?limit=200&detailed=true&fresh=true&offset=<position>
 
-    Authenticated keeper discovery for channel-side connectors. [limit] only
+    The Keeper roster the native clients read. [limit] only
     narrows: it is clamped to [1, keeper_list_max_limit] and defaults to the
     bound. [name] narrows the roster to that Keeper's row, or to no row when
     it is not listed; that read never uses the list cache and is not cut by
-    [limit]. A [name] that is not one Keeper name answers 400.
+    [limit]. A [name] that is not one Keeper name answers 400, and so does a
+    [limit] that is not an integer.
     Only a detailed roster without [name] accepts [offset]. Follow
     [next_offset] while [roster_revision] and the observer stay the same. *)
 let handle_gate_keepers ~read_candle state request reqd =
@@ -418,10 +257,12 @@ let handle_gate_keepers ~read_candle state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json detail)
   | Ok named ->
-  let limit =
-    int_query_param request "limit" ~default:keeper_list_max_limit
-    |> fun value -> max 1 (min keeper_list_max_limit value)
-  in
+  match int_query_param request "limit" ~default:keeper_list_max_limit with
+  | Error detail ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json detail)
+  | Ok limit ->
+  let limit = clamp ~min_v:1 ~max_v:keeper_list_max_limit limit in
   let detailed = bool_query_param request "detailed" ~default:true in
   let offset =
     Keeper_roster_page.parse_offset ~detailed ~named:(Option.is_some named)
@@ -470,46 +311,38 @@ let handle_gate_keepers ~read_candle state request reqd =
   else
     let key = instance, limit, detailed, is_admin in
     let now = Time_compat.now () in
-    let stamp_before = current_gate_keepers_stamp ~config ~authz_head in
     let hit =
-      if authz_cacheable && gate_keepers_stamp_settled ~now stamp_before then
-        Stdlib.Mutex.protect gate_keepers_http_cache_mu (fun () ->
-          match Hashtbl.find_opt gate_keepers_http_cache key with
-          | Some cached
-            when equal_gate_keepers_stamp cached.cgk_stamp stamp_before
-                 && now -. cached.cgk_built_at >= 0.0
-                 && now -. cached.cgk_built_at < gate_keepers_http_ttl_s ->
-            Some cached.cgk_prepared
-          | Some _ | None -> None)
-      else None
+      match
+        if authz_cacheable
+        then Stdlib.Mutex.protect kept_rosters_mu (fun () -> Hashtbl.find_opt kept_rosters key)
+        else None
+      with
+      | Some { basis; built_at; prepared }
+        when now -. built_at >= 0.0
+             && now -. built_at < kept_roster_ttl_s
+             && roster_basis_stands ~config ~authz_head basis -> Some prepared
+      | Some _ | None -> None
     in
     match hit with
     | Some prepared ->
       Server_cached_read_http.respond_prepared
         ~extra_headers:(admitted_cors_headers request) ~request reqd prepared
     | None ->
+      let basis = if authz_cacheable then roster_basis ~config ~authz_head else None in
       let result = compute () in
-      (match result with
-       | Gate_roster_prepared prepared ->
-         let now_after = Time_compat.now () in
+      (match result, basis with
+       | Gate_roster_prepared prepared, Some basis ->
          let _state_after, authz_head_after, authz_cacheable_after = current_authz_snapshot () in
-         let stamp_after = current_gate_keepers_stamp ~config ~authz_head:authz_head_after in
-         if authz_cacheable
-            && authz_cacheable_after
-            && gate_keepers_stamp_settled ~now stamp_before
-            && equal_gate_keepers_stamp stamp_before stamp_after
-            && gate_keepers_stamp_settled ~now:now_after stamp_after
+         if authz_cacheable_after
+            && roster_basis_stands ~config ~authz_head:authz_head_after basis
          then
-           Stdlib.Mutex.protect gate_keepers_http_cache_mu (fun () ->
-             if Hashtbl.length gate_keepers_http_cache >= gate_keepers_http_cache_max
-                && not (Hashtbl.mem gate_keepers_http_cache key)
-             then Hashtbl.clear gate_keepers_http_cache;
-             Hashtbl.replace gate_keepers_http_cache key
-               { cgk_stamp = stamp_after
-               ; cgk_built_at = now_after
-               ; cgk_prepared = prepared
-               })
-       | Gate_roster_error _ -> ());
+           Stdlib.Mutex.protect kept_rosters_mu (fun () ->
+             if Hashtbl.length kept_rosters >= kept_rosters_max
+                && not (Hashtbl.mem kept_rosters key)
+             then Hashtbl.clear kept_rosters;
+             Hashtbl.replace kept_rosters key
+               { basis; built_at = Time_compat.now (); prepared })
+       | Gate_roster_prepared _, None | Gate_roster_error _, (Some _ | None) -> ());
       respond_gate_roster request reqd result
 
 (** GET /api/v1/gate/keeper-sandbox-logs?name=<keeper>&tail=<n>
@@ -541,7 +374,9 @@ let handle_gate_keeper_sandbox_logs state request reqd =
       ~keeper:keeper_name
       (fun () ->
     let config = Mcp_server.workspace_config state in
-    let tail = int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail in
+    match int_query_param request "tail" ~default:Keeper_sandbox_control.default_log_tail with
+    | Error detail -> respond ~status:`Bad_request (Channel_gate.error_json detail)
+    | Ok tail ->
     let timeout_sec =
       Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()
     in
@@ -557,19 +392,38 @@ let handle_gate_keeper_sandbox_logs state request reqd =
 
 (** GET /api/v1/gate/keeper-shims
 
-    Every keeper's execution lane as this process last saw it: the shim's
-    release and protocol, when that was read, and the last dispatch. The
-    operator's view of what [keeper_lane_status] gives one keeper about itself.
+    The execution lane of every keeper whose sandbox the caller reaches, as
+    this process last saw it: the shim's release and protocol, when that was
+    read, and the last dispatch. A person's view of what [keeper_lane_status]
+    gives one keeper about itself.
     Read-only; it starts no guest and asks no endpoint, so a lane nobody has
     used since the server started reads as not asked. *)
 let handle_gate_keeper_shims state request reqd =
   let config = Mcp_server.workspace_config state in
-  match Keeper_shim_fleet.json ~config with
+  (* What [handle_gate_keeper_sandbox_logs] asks of the one keeper it shows. *)
+  let reaches_sandbox keeper =
+    match Server_auth_context.current () with
+    | None -> false
+    | Some { Server_auth_context.caller; state = authz } ->
+      Result.is_ok
+        (Keeper_access.judge ~state:authz ~caller:(Keeper_access.Caller caller)
+           ~scope:Server_auth_context.Sandbox_or_stop ~keeper)
+  in
+  match Keeper_shim_fleet.json ~config ~reaches_sandbox with
   | Ok json -> Http_server_eio.Response.json_value ~request json reqd
   | Error error ->
     Http_server_eio.Response.json_value ~status:`Service_unavailable ~request
       (Channel_gate.error_json (Keeper_shim_fleet.error_detail error))
       reqd
+
+let http_status_of_binding_error (error : Channel_gate_binding_store.mutation_error) :
+    Httpun.Status.t =
+  match error with
+  | Mutation_refused (Invalid_binding _) -> `Bad_request
+  | Mutation_refused Binding_missing -> `Not_found
+  | Mutation_refused Binding_owner_changed | Mutation_superseded -> `Conflict
+  | Mutation_read_failed _ | Mutation_write_failed _ | Mutation_audit_failed _ ->
+      `Internal_server_error
 
 (** Bind one target: the shared channel row, or Discord's channel or server
     row with its stance. *)
@@ -663,9 +517,12 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                         ~sw ~clock
                         ~base_dir:(Mcp_server.workspace_config state).base_path;
                     respond_json_value_with_cors ~status:`OK request reqd payload
-                | Error err ->
-                    respond_json_value_with_cors ~status:`Internal_server_error
-                      request reqd (Channel_gate.error_json err)))))
+                | Error error ->
+                    respond_json_value_with_cors
+                      ~status:(http_status_of_binding_error error)
+                      request reqd
+                      (Channel_gate.error_json
+                         (Channel_gate_binding_store.mutation_error_to_string error))))))
 
 (** Shared unbind handler: parse body, dispatch to connector. *)
 let handle_unbind_for_connector request reqd ~connector_name
@@ -691,12 +548,10 @@ let handle_unbind_for_connector request reqd ~connector_name
          let status, response_json =
            match unbind_with_connector connector unbind_request ~actor_name with
            | Ok payload -> (`OK, payload)
-           | Error "binding not found" ->
-             (`Not_found, Channel_gate.error_json "binding not found")
-           | Error "binding changed" ->
-             (`Conflict, Channel_gate.error_json "binding changed")
-           | Error err ->
-             (`Internal_server_error, Channel_gate.error_json err)
+           | Error error ->
+             ( http_status_of_binding_error error
+             , Channel_gate.error_json
+                 (Channel_gate_binding_store.mutation_error_to_string error) )
          in
          respond_json_value_with_cors ~status request reqd response_json))
 
@@ -1455,10 +1310,6 @@ end
 
 let add_routes_with ~slack_app_token_check ~sw ~clock router =
   router
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "channel_gate" }) "/api/v1/gate/message" (fun state _submitted_by request reqd ->
-         handle_gate_message ~clock state request reqd
-       )
-
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connector/status" (fun state request reqd ->
          handle_gate_connector_status state request reqd
        )

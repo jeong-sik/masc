@@ -13,8 +13,7 @@
     [with_created_parent_directories] creates the missing components one by
     one and calls its continuation with the deepest directory and the commits.
     It calls [on_interrupted] with the commit of a directory it created when a
-    cancellation or an exception interrupts the work that follows.
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    cancellation or an exception interrupts the work that follows. *)
 open Keeper_tool_filesystem_runtime_write_types
 
 val with_created_parent_directories :

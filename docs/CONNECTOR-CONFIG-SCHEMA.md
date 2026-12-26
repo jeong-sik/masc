@@ -398,6 +398,39 @@ Bindings work like every other connector:
 The channel id is the conversation's `chat_identifier`. For a one-to-one chat
 that is the other party's phone number or email address.
 
+#### Text messages from an iPhone (SMS, MMS, RCS)
+
+An iPhone can show its text messages on a Mac, and Messages.app then stores them
+in the same `chat.db`. The connector reads them like iMessages, so a Keeper gets
+the texts of every conversation bound to it. One binding covers both: a
+one-to-one chat has the bare phone number as its `chat_identifier` for iMessages
+and for texts.
+
+1. Sign in to the same Apple Account on the iPhone and on the Mac.
+2. On the iPhone open Settings → Apps → Messages → Text Message Forwarding and
+   turn on this Mac. With Messages in iCloud on, there is nothing to turn on.
+3. Bind the phone number of each person who may write to the Keeper.
+4. Set the reply mode to `source-chat`. In `self-chat` the answer goes to your
+   own note-to-self chat and the person gets nothing.
+
+Things to know before you bind a number:
+
+- The iPhone must be on and connected, because it carries the texts.
+- An answer is an ordinary text from your number. Your carrier may charge for
+  it, and a long one goes out as several texts or as a multimedia message.
+- The number shown on a text can be forged. The answer goes to the real owner of
+  that number, but the words may be someone else's. The Keeper sees the service
+  Messages.app stored for texts, such as `SMS` or `RCS`. An absent service
+  means iMessage or an unknown service.
+- If the same message arrives once as an iMessage and once as a text, the
+  connector processes both deliveries and may reply twice.
+- Pictures are not read.
+- Do not bind your own number.
+- Messages.app reports that it took a text, not that the network delivered it.
+
+The steps on the iPhone are Apple's:
+<https://support.apple.com/en-us/102545> (read 2026-12-26).
+
 #### Two things that surprise people
 
 **Replies do not go back to the sender by default.** `self-chat` answers in
@@ -472,26 +505,49 @@ cannot be sent even if approved. Check the earlier delivery record before
 requesting a new post in the registered Slack conversation. MASC never fills
 in a missing registration from the app that is open at approval time.
 
-The channel path sends
-an admitted message to the Keeper's chat queue. A guest turn runs with
+The channel path sends an admitted message to the Keeper's chat queue.
+At turn opening the host checks the original registration and invitation
+against current access. A guest turn runs with
 principal `Nobody`. It can share the Keeper's conversation and memory.
 Choose a Keeper whose context may be used for the intended audience.
 A reply can contain files, tables and charts. Anyone who can read the
 thread can see the reply.
 
+For a direct Slack request, the [tool hook](../lib/keeper/keeper_outside_text.ml)
+rechecks the sender even when no approval rule covers the call. Revocation
+stops the next host tool call. It cannot undo work already started.
+Slack can also be just the destination of a scheduled result. See
+[schedule recovery](guides/slack-keeper-app.ko.md#slack-예약을-다시-만들-때)
+if the schedule lacks its original registration.
+
+In Rack, check the enabled patches for the Keeper. An invitation can create
+a path from the template when none exists. Only an automatically created
+operator patch includes the template's tool rules. An invitation leaves
+an existing path and its rules as configured.
+
 - Use [connector-path](../config/patch-templates/connector-path.toml) to
-  select writers and apply a Gate condition before admission or delivery.
+  select writers for the request and reply cables. Both must match a guest.
+  A Gate condition can hold a request or a reply.
 - Use [outside-text-guard](../config/patch-templates/outside-text-guard.toml)
-  to require approval for selected effects. The host checks all writers
-  retained in the session and the actual tool arguments. A rule on any
-  enabled patch can require approval. The workspace approval mode decides who
-  answers: a person in `Manual`, the Auto Judge first in `Auto` and
-  `Always allow`. A guest's text always goes to a person. Other calls follow
-  the existing tool policy.
+  to require approval for selected effects. The host checks the tool arguments
+  and the writers retained in the session against rules on all enabled patches.
+  A matching rule in a turn opened by a Slack guest requires a person.
+  In a later turn, the same text can still match a rule. The host checks
+  each writer's current standing and who opened that turn. In an owner's
+  turn, `Manual` requires a person. Both `Auto` and `Always allow` let the
+  Auto Judge review first. If the rules cannot be read, an outward action
+  that needs review still requires a person in either mode. If the host
+  cannot read the session's writer record for that review, the tool stops.
+  The ordinary tool policy also applies.
 - Use [connector-path-reviewed](../config/patch-templates/connector-path-reviewed.toml)
   to review the outgoing text, blocks and attachment descriptions together.
-  This review cannot authorize a tool. Only the final released content goes
-  to the invited conversation.
+  This review cannot authorize a tool. A rule on `answers_here` covers a
+  tool posting to this conversation. To review the final reply, set
+  `review` on the answer cable.
+
+See the [Rack setup](guides/slack-keeper-app.ko.md#채널-요청과-승인)
+and [proofs and host assumptions](../proofs/COMPOSITION.md#a-keeper-turn)
+for the separate decisions at admission, approval and reply.
 
 | Setting | Where | Notes |
 |---|---|---|
@@ -562,6 +618,14 @@ bot_token = "xoxb-..."
 - Every event the app receives belongs to its Keeper: its direct messages, its
   mentions and the messages of the channels it is in. The Keeper writes with
   that app's bot token and no other.
+- Administrators can read two different lists of channel names. Use
+  `gateSlackAppChannels(keeper: …)` for a channel picker. Its `id` is a
+  Slack channel ID for this app. In the stored directory returned by
+  `gateConnectorNames(connector: "slack", scope: CHANNEL)`, a new `id`
+  encodes the workspace and channel together as a JSON array in a string,
+  for example `["T01","C01"]`. Pass `nextAfterId` unchanged as `afterId`.
+  A historic bare ID has no workspace. The Keeper never uses such an entry
+  to supply a missing channel name.
 - `keeper_surface_post` and `keeper_surface_react` reach every channel or DM
   the app belongs to by Slack channel/DM ID (`C…`, `G…`, `D…`); Slack decides
   membership. The default `keeper_surface_read` reads the local transcript.

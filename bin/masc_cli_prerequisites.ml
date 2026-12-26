@@ -24,14 +24,13 @@ let searxng_config_dir ~base_path () =
   match explicit, xdg, home with
   | Some dir, _, _ | None, Some dir, _ | None, None, Some dir -> dir
   | None, None, None ->
-    let base_path = Env_config.normalize_masc_base_path_input (base_path ()) in
+    let base_path = base_path () in
     Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.searxng_dirname
 (* The runtime.toml of the workspace at [root], applied the way the server
    applies it. A file the loader refuses is reported, not read as one that sets
    nothing. *)
 let apply_settings root =
-  match Keeper_runtime_config.load_and_apply
-          ~base_path:(Env_config.normalize_masc_base_path_input root) with
+  match Keeper_runtime_config.load_and_apply ~base_path:root with
   | Error failure -> Error (Keeper_runtime_config.load_failure_to_string failure)
   | Ok (_ : int) -> Ok ()
 (* SearXNG is started and looked at where [web_search.searxng_url] says it
@@ -46,15 +45,15 @@ let whisper ~workspace =
     match workspace () with
     | Ok root -> apply_settings root
     | Error (Workspace_root.No_workspace _) -> Ok ()
-    | Error (Workspace_root.Unanchored _ as error) -> Error (Workspace_root.error_message error) in
+    | Error (Workspace_root.Unanchored _ | Workspace_root.Not_created _ as error) ->
+      Error (Workspace_root.error_message error) in
   Result.map (fun () -> Prerequisites.Whisper_cli) settings
 (* [None] for a name no catalog has; [Error] when the dependency is known and
    what it needs from the workspace could not be read. *)
 let dependency ~workspace ~base_path = function
   | "pdf-tools" -> Some (Ok Prerequisites.Pdf_tools)
   | "presentation-tools" ->
-    Some (Ok (Prerequisites.Presentation_tools
-                { base_path = Env_config.normalize_masc_base_path_input (base_path ()) }))
+    Some (Ok (Prerequisites.Presentation_tools { base_path = base_path () }))
   | "whisper" -> Some (whisper ~workspace)
   | "ego-browser" -> Some (Ok Prerequisites.Ego_browser)
   | "searxng" ->

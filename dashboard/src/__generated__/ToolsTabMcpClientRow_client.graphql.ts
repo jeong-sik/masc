@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<54ff025aa8d742318d2e89859ec1abff>>
+ * @generated SignedSource<<605ed78e6c634c2b97782236d277c630>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,6 @@
 
 import { ReaderFragment } from 'relay-runtime';
 export type AgentStatus = "ACTIVE" | "BUSY" | "INACTIVE" | "LISTENING" | "%future added value";
-export type McpClientSource = "AGENT_RECORD" | "KEEPER_REGISTRY" | "WORKSPACE_STATE" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type ToolsTabMcpClientRow_client$data = {
   readonly agentType: string;
@@ -21,7 +20,6 @@ export type ToolsTabMcpClientRow_client$data = {
   readonly lastSeen: string | null | undefined;
   readonly name: string;
   readonly sessionBoundAt: string | null | undefined;
-  readonly source: McpClientSource;
   readonly status: AgentStatus;
   readonly " $fragmentType": "ToolsTabMcpClientRow_client";
 };
@@ -82,13 +80,6 @@ const node: ReaderFragment = {
       "alias": null,
       "args": null,
       "kind": "ScalarField",
-      "name": "source",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
       "name": "currentTask",
       "storageKey": null
     },
@@ -118,6 +109,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "f8e1ce1dc6ae4f4972570d55b4c8128d";
+(node as any).hash = "8b66e2af4dca23702ef4d313a3c13a7b";
 
 export default node;

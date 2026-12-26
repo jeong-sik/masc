@@ -12,7 +12,7 @@ import { haltOf, orderNamed, serviceNamed, walksAnOrder, type ModelKeeper, type 
 import { useModels } from './models-view'
 import { standingIn, stepState, toneOf, type Outlook } from './standing-words'
 import { outlookAt, outlookOfTurn, walkOf, type Place, type WalkedStep } from './walk'
-import { accountName, clockWords, modelWords, say } from './words'
+import { accountName, backWords, clockWords, modelWords, say } from './words'
 
 interface PassedStep extends WalkedStep {
   /** The accounts that were passed over, or what keeps the step as a whole from being called. */
@@ -63,7 +63,7 @@ function passedWords(keeper: ModelKeeper, why: PassedStep['why']): string {
     case 'narrow':
       return say('모델은 컨텍스트가 좁아 건너뜁니다.', 'is passed over: it takes less context.')
     case 'nobody':
-      return say('모델은 부를 계정이 없어 건너뜁니다.', 'is passed over: it has no account to call.')
+      return say('모델은 호출할 계정이 없어 건너뜁니다.', 'is passed over: it has no account to call.')
   }
 }
 
@@ -99,12 +99,9 @@ function Passed({ keeper, passed }: { readonly keeper: ModelKeeper; readonly pas
 
 /** Nobody answers, and what changes that: time, where a provider has said when, or else a person. */
 function stuckWords(resumesAt: number | null | undefined, hasReasons: boolean, now: number): string {
-  const nobody = say('지금은 답할 수 있는 계정이 없습니다.', 'No account can answer right now.')
-  if (typeof resumesAt === 'number') {
-    const back = clockWords(resumesAt, now)
-    return `${nobody} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}`
-  }
-  return hasReasons ? say('지금은 답하지 못합니다. 아래를 손봐야 다시 답합니다.', 'It cannot be answered right now. What is below needs you first.') : nobody
+  const nobody = say('지금은 응답할 수 있는 계정이 없습니다.', 'No account can answer right now.')
+  if (typeof resumesAt === 'number') return `${nobody} ${resolveCopy(backWords(resumesAt, now))}.`
+  return hasReasons ? say('지금은 응답하지 못합니다. 아래를 손봐야 다시 응답합니다.', 'It cannot be answered right now. What is below needs you first.') : nobody
 }
 
 /** The step of a later call, as it is told after the next one: `from` is the order of that one, `own` the Keeper's. */
@@ -123,7 +120,7 @@ function spareWords({ orders, spareOrder }: ModelSettings, { order, nextAfter }:
   return ` ${nextAfter.some((place) => place.order === spareOrder)
     ? say(`모두 안 되면 「${spareOrder}」 순서로 넘어갑니다.`, `If all of them fail, it goes on to “${spareOrder}”.`)
     : say(
-      `모두 안 되면 「${spareOrder}」 순서로 넘어가지만, 거기에도 지금 답할 계정이 없습니다.`,
+      `모두 안 되면 「${spareOrder}」 순서로 넘어가지만, 거기에도 지금 응답할 계정이 없습니다.`,
       `If all of them fail, it goes on to “${spareOrder}”, where no account can answer now either.`,
     )}`
 }
@@ -139,10 +136,10 @@ function fallbackWords(settings: ModelSettings, keeper: ModelKeeper, next: Place
   // Whose turn it is in the spare order, or comes there next, is told by that.
   const goesOn = [next, later].some((place) => place?.order === settings.spareOrder) ? '' : spareWords(settings, keeper)
   if (then === null) {
-    return isSameModel ? `${say('안 되면 같은 모델을 다른 계정으로 부릅니다.', 'If that fails, the same model is called on another account.')}${goesOn}` : goesOn.trim() || null
+    return isSameModel ? `${say('안 되면 같은 모델을 다른 계정으로 호출합니다.', 'If that fails, the same model is called on another account.')}${goesOn}` : goesOn.trim() || null
   }
   return `${isSameModel
-    ? say(`안 되면 같은 모델을 다른 계정으로 부르고, 그다음은 ${then}입니다.`, `If that fails, the same model is called on another account, then ${then}.`)
+    ? say(`안 되면 같은 모델을 다른 계정으로 호출하고, 그다음은 ${then}입니다.`, `If that fails, the same model is called on another account, then ${then}.`)
     : say(`안 되면 다음은 ${then}입니다.`, `If that fails, next is ${then}.`)}${goesOn}`
 }
 
@@ -151,11 +148,11 @@ function callWords(outlook: Outlook, model: string, on: { readonly ko: string; r
   const b = html`<b>${model}</b>`
   switch (outlook) {
     case 'answers':
-      return html`${say('다음 턴은 ', 'The next turn is answered by ')}${b}${say(` 모델이 답합니다. ${on.ko}`, `, ${on.en}`)}`
+      return html`${say('다음 턴은 ', 'The next turn is answered by ')}${b}${say(` 모델이 응답합니다. ${on.ko}`, `, ${on.en}`)}`
     case 'retried':
-      return html`${say('다음 턴은 ', 'The next turn tries ')}${b}${say(` 모델을 다시 불러 봅니다. ${on.ko}`, ` again, ${on.en}`)}`
+      return html`${say('다음 턴은 ', 'The next turn tries ')}${b}${say(` 모델을 다시 시도합니다. ${on.ko}`, ` again, ${on.en}`)}`
     case 'unknown':
-      return html`${say('다음 턴은 ', 'The next turn calls ')}${b}${say(` 모델을 부릅니다. ${on.ko}`, `, ${on.en}`)}`
+      return html`${say('다음 턴은 ', 'The next turn calls ')}${b}${say(` 모델을 호출합니다. ${on.ko}`, `, ${on.en}`)}`
   }
 }
 
@@ -167,12 +164,12 @@ function doubtWords(outlook: Outlook | null): string | null {
       return null
     case 'retried':
       return say(
-        '지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다.',
+        '지난번에 응답하지 못한 계정만 남아 응답이 안 올 수 있습니다.',
         'Only accounts that did not answer last time are left, so there may be no answer.',
       )
     case 'unknown':
       return say(
-        '이 화면이 상태를 모르는 계정이 있어서 답이 올지 알 수 없습니다. 화면을 새로 고치세요.',
+        '상태를 알 수 없는 계정이 있어 응답 여부를 확인할 수 없습니다. 화면을 새로고침하세요.',
         'This page does not know the state of an account, so whether there will be an answer cannot be told. Reload the page.',
       )
   }
@@ -202,7 +199,7 @@ function LastAnswer({ last }: { readonly last: NonNullable<ModelKeeper['lastAnsw
   const what = typeof model === 'string'
     ? modelWords({ model, effort })
     : { ko: `${last.runtimeId} (지금 설정에는 없습니다)`, en: `${last.runtimeId} (no longer in the settings)` }
-  return html`<p className="mdl-why-after">${say(`마지막 답: ${when.ko}, ${what.ko}`, `Last answer: ${when.en}, ${what.en}`)}</p>`
+  return html`<p className="mdl-why-after">${say(`마지막 응답: ${when.ko}, ${what.ko}`, `Last answer: ${when.en}, ${what.en}`)}</p>`
 }
 
 /** The turn of a Keeper on an order: who answers it, or why nobody does, and what was passed over on the way. */
@@ -212,7 +209,7 @@ function NextTurn({ keeper }: { readonly keeper: ModelKeeper }) {
   const passed = passedSteps(stored, walkOf(stored, keeper), keeper, now)
   return html`
     ${next && next.order !== order && html`<p className="mdl-why-now" data-tone="rest">${say(
-      `「${order}」 순서에는 바로 답할 계정이 없어 예비 순서 「${next.order}」 차례입니다.`,
+      `「${order}」 순서에는 바로 응답할 계정이 없어 예비 순서 「${next.order}」 차례입니다.`,
       `Nobody in “${order}” is ready, so it is the turn of the spare order “${next.order}”.`,
     )}</p>`}
     ${next
@@ -227,8 +224,8 @@ function Turn({ keeper }: { readonly keeper: ModelKeeper }) {
   const halt = haltOf(useModels().stored)
   if (halt !== null) {
     return html`<p className="mdl-why-now" data-tone="bad">${halt.kind === 'refused'
-      ? say('서버가 이 설정을 받지 않아서 답하지 않습니다.', 'It does not answer: the server refuses these settings.')
-      : say('서버가 설정을 아직 읽지 않아서 답하지 않습니다.', 'It does not answer: the server has not read the settings yet.')}</p>`
+      ? say('서버가 이 설정을 받지 않아서 응답하지 않습니다.', 'It does not answer: the server refuses these settings.')
+      : say('서버가 설정을 아직 읽지 않아서 응답하지 않습니다.', 'It does not answer: the server has not read the settings yet.')}</p>`
   }
   if (walksAnOrder(keeper)) return html`<${NextTurn} keeper=${keeper} />`
   return html`<p className="mdl-why-now">${say('아직 모델을 정하지 않았습니다.', 'No model has been chosen for it yet.')}</p>`

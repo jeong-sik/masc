@@ -15,39 +15,10 @@ let equal_wired_keeper (a : wired_keeper) (b : wired_keeper) =
 let equal_law_judge ((patch_a, judge_a) : law_judge) ((patch_b, judge_b) : law_judge) =
   String.equal patch_a patch_b && FC.equal_slug judge_a judge_b
 
-(* The jack grammar gives both ports to a Keeper only, so a jack of another
-   module never holds one. *)
-let keeper_of ~patch_id = function
-  | FC.Mod_keeper keeper -> Some { keeper; patch_id }
-  | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
-  | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-      None
-
-let law_source ~patch_id (jack : FC.out_jack) =
-  match (FC.path_source_of_port jack.port, keeper_of ~patch_id jack.owner) with
-  | Some (FC.Tool_input_source judge), Some keeper ->
-      Laws.From_tool_input (keeper, Option.map (fun id -> (patch_id, id)) judge)
-  | Some (FC.Tool_input_source (_ : FC.slug option)), None
-  | ( ( Some
-          ( FC.Connector_message_source
-          | FC.Connector_answer_source (_ : FC.slug option) )
-      | None ),
-      (Some (_ : wired_keeper) | None) ) ->
-      Laws.From_elsewhere
-
-let law_target ~patch_id (jack : FC.in_jack) =
-  if FC.equal_in_port jack.port FC.In_tool_run then
-    Option.fold ~none:Laws.To_elsewhere
-      ~some:(fun keeper -> Laws.To_tool_run keeper)
-      (keeper_of ~patch_id jack.target)
-  else Laws.To_elsewhere
-
 let law_cable ~patch_id (cable : Patchbay_signal.cable) =
-  {
-    Laws.cable_from = law_source ~patch_id cable.from_jack;
-    cable_to = law_target ~patch_id cable.to_jack;
-  }
+  Patchbay_path_jacks.tool_cable
+    ~keeper:(fun keeper -> { keeper; patch_id })
+    ~judge:(fun id -> (patch_id, id)) cable.from_jack cable.to_jack
 
 let wired ~patch_id cables =
   List.filter_map

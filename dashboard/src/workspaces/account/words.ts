@@ -140,6 +140,27 @@ export const END_WORDS = Object.freeze({
   pat: { done: '토큰을 해지했습니다.', already: '이미 끝난 토큰입니다.', failed: '토큰을 해지하지 못했습니다' },
 })
 
+/** What an Admin who ends their own sign-ins takes along. */
+export const THIS_BROWSER_ENDS_WORDS = '이 브라우저에서도 로그아웃됩니다.'
+
+/** What an Admin is asked before a session of `who` ends. */
+export function endSessionQuestion(who: string): string {
+  return `${who}의 로그인입니다. 끝내면 이 로그인을 쓰는 프로그램이 로그아웃되고, 되살릴 수 없습니다.`
+}
+
+/** What an Admin is asked before a token of `who` ends. */
+export function endPatQuestion(who: string, name: string | null): string {
+  const which = name === null ? '이름 없는 토큰' : `토큰 「${name}」`
+  return `${who}의 ${which}입니다. 끝내면 이 토큰을 쓰는 프로그램이 바로 멈추고, 되살릴 수 없습니다.`
+}
+
+/** Why a list could not be read. `kept` is whether the one that was read before still shows. */
+export function unreadWords(list: '로그인과 토큰' | '로그인한 곳', error: ApiError, kept: boolean): string {
+  return kept
+    ? `${list}을 다시 읽지 못해 앞서 읽은 목록을 보여 줍니다: ${error.message}`
+    : `${list}을 읽지 못했습니다: ${error.message}`
+}
+
 /** What a request that ends the sessions and tokens of a person ended. */
 export function endedWords({ sessions, pats }: EndedCredentials): string {
   return `로그인 ${sessions}개, 토큰 ${pats}개`

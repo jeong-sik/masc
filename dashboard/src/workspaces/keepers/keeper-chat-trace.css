@@ -41,6 +41,7 @@
   --card-fill: var(--card-bg-quiet);
   --subbar-underlay: transparent;
   background: var(--card-fill);
+  background-image: var(--look-panel, none);
 }
 
 /* A subgroup sits in a message's turn trace, so it is a box inside a card. */
@@ -70,6 +71,7 @@
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
+  background-image: var(--look-panel, none);
   min-width: 0;
 }
 

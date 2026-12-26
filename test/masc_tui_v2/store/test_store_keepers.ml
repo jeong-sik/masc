@@ -97,6 +97,38 @@ let sent_get req cmds =
           false)
     (Cmd.flatten cmds)
 
+(* A Keeper's work tab lists what the Keeper wrote on the Board, so the tab asks
+   for the list itself when nothing has read it yet. *)
+let test_work_tab_reads_the_board () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let work_tab =
+    { m0 with
+      fleet =
+        m0.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+      nav = { m0.nav with workspace = Nav.Keepers; zoomed = true } }
+  in
+  let asks_for_the_board (m : Model.t) =
+    sent_get
+      (Cmd.Get_board_feed
+         { filter = Knowledge_board_store.board_filter m.knowledge;
+           limit = Some 50;
+           offset = None })
+      (View_fetches.fetches_for_current_view ~force:false m)
+  in
+  Alcotest.(check bool) "an unread Board is asked for" true
+    (asks_for_the_board work_tab);
+  let read =
+    { work_tab with
+      knowledge =
+        Knowledge_board_store.apply_board ~observed_at:t0
+          { posts = []; count = 0; sort_by = "hot"; signal_only = false }
+          work_tab.knowledge }
+  in
+  Alcotest.(check bool) "a Board in hand is not asked for again" false
+    (asks_for_the_board read)
+
 let keeper_costs_req = Cmd.Get_keeper_costs { window_minutes = 1440 }
 
 let test_roster_keeps_unreadable_keepers_apart () =
@@ -901,6 +933,15 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
   in
   let loaded = reply ~now:t1 first_failure (Ok ledger) in
   let after_failure = reply ~now:t2 loaded unavailable in
+  let failed_read (m : Model.t) = Observed.read_failure m.work.candle_ledger in
+  Alcotest.(check bool) "both first and later 404s report a failed ledger read" true
+    (List.for_all
+       (fun m -> match failed_read m with
+        | Some { retryable = false; _ } -> true
+        | Some _ | None -> false)
+       [ first_failure; after_failure ]);
+  Alcotest.(check bool) "a successful read clears the failure" true
+    (Option.is_none (failed_read loaded));
   Alcotest.(check bool) "a 404 keeps the original ledger, marked stale" true
     (match after_failure.work.candle_ledger with
      | Observed.Value
@@ -962,6 +1003,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     Cmd.Post_lane_addon_attach
       {
         manifest_path = "addons/browser/manifest.toml";
+        expected_execution_revision = None;
         run_id = "run-1";
         binding = `Assoc [ ("mode", `String "local") ];
         from_modal = true;
@@ -972,7 +1014,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   Alcotest.(check string) "addon attach JSON"
     {|{"manifest_path":"addons/browser/manifest.toml","run_id":"run-1","binding":{"mode":"local"}}|}
     (Yojson.Safe.to_string (Cmd.post_request_body attach_req));
-  let detach_req = Cmd.Post_lane_addon_detach { instance_id = "inst-1" } in
+  let detach_req = Cmd.Post_lane_addon_detach (Nav.Detach_worker "inst-1") in
   Alcotest.(check string) "addon detach path" "/api/v1/lane-addons/detach"
     (Cmd.post_request_path detach_req);
   Alcotest.(check string) "addon detach JSON" {|{"instance_id":"inst-1"}|}
@@ -1225,7 +1267,12 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   let addon_snap : Wire_lane_addons.lane_addons_snapshot =
     {
       configuration_complete = true;
-      declarations = [];
+      declarations =
+        [ { id = "decl-browser"; title = sample_inst.title; enabled = true;
+            source_path = "browser.toml"; source_revision = "s1"; desired_revision = "d1";
+            applied_revision = Some "d1"; instance_id = Some sample_inst.instance_id;
+            application_kind = Applied; application_messages = []; advertises_page = false;
+            ui_category = Some "browser" } ];
       instances = [ sample_inst ];
       issues = [];
     }
@@ -1368,7 +1415,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     (List.exists
        (function
          | Cmd.Http_post
-             { req = Cmd.Post_lane_addon_detach { instance_id = "inst-browser-1" }; _ } ->
+             { req = Cmd.Post_lane_addon_detach (Nav.Detach_worker "inst-browser-1"); _ } ->
              true
          | _ -> false)
        (Cmd.flatten det_cmds));
@@ -1382,6 +1429,21 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   let m_ask_sel, _ =
     Update.step ~now:t0 m_ask_open (Msg.Key_event (char_key "a"))
   in
+  let unrelated = { addon_ask with declaration_id = "another-browser" } in
+  let other_only (m : Model.t) =
+    { m with runtime = Runtime_addons_store.apply_lane_addon_asks
+        ~observed_at:t1 [unrelated] m.runtime }
+  in
+  let acting, _ = Update.step ~now:t1 (other_only m_addons) (Msg.Key_event (char_key "c")) in
+  Alcotest.(check bool) "an unrelated ask cannot take over the selected action" true
+    (match acting.inline_modal with
+     | Some { kind = Nav.Addon_act_form { instance_id = "inst-browser-1"; _ }; _ } -> true
+     | _ -> false);
+  let _, stale = Attention_answers.submit_ask_modal ~now:t1 (other_only m_ask_sel) in
+  Alcotest.(check bool) "same ask id in a different installation cannot revive an answer" false
+    (List.exists (function
+       | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
+       | _ -> false) (Cmd.flatten stale));
   let m_ask_sub, ask_cmds =
     Update.step ~now:t0 m_ask_sel (Msg.Key_event (key Keymap.Input.Enter))
   in
@@ -1440,7 +1502,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          {
            epoch = m_ask_sub.epoch;
            reply = Msg.Reply_lane_addon_ask_answer
-             { declaration_id = "different-addon"; ask_id = "ask-addon-1"; result = Ok () };
+             { declaration_id = "different-addon"; ask_id = "ask-addon-1"; result = Ok None };
          })
   in
   Alcotest.(check bool) "another declaration's receipt preserves the pending ask" true
@@ -1453,7 +1515,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            epoch = m_ask_sub.epoch;
            reply =
              Msg.Reply_lane_addon_ask_answer
-               { declaration_id = "decl-browser"; ask_id = "ask-addon-1"; result = Ok () };
+               { declaration_id = "decl-browser"; ask_id = "ask-addon-1"; result = Ok None };
          })
   in
   Alcotest.(check bool) "Reply_lane_addon_ask_answer Ok closes ask_modal and refreshes asks" true
@@ -1463,7 +1525,45 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
          (function
            | Cmd.Http_get { req = Cmd.Get_lane_addon_asks _; _ } -> true
            | _ -> false)
-         (Cmd.flatten ask_done_cmds))
+         (Cmd.flatten ask_done_cmds));
+  (* The server has recorded the answer in these two as well, and would refuse
+     a second one. *)
+  let recorded_with_a_warning label result ~incident =
+    let m, cmds =
+      Update.step ~now:t1 m_ask_sub
+        (Msg.Http_reply
+           {
+             epoch = m_ask_sub.epoch;
+             reply =
+               Msg.Reply_lane_addon_ask_answer
+                 { declaration_id = "decl-browser"; ask_id = "ask-addon-1"; result };
+           })
+    in
+    let check what = Alcotest.(check bool) (label ^ ": " ^ what) true in
+    check "the question closes"
+      (Option.is_none m.ask_modal && Option.is_none m.nav.overlay);
+    check "the open questions are read again"
+      (List.exists
+         (function
+           | Cmd.Http_get { req = Cmd.Get_lane_addon_asks _; _ } -> true
+           | _ -> false)
+         (Cmd.flatten cmds));
+    check "the person is warned"
+      (match m.toast with
+      | Some { level = Model.Toast_warning; _ } -> true
+      | Some _ | None -> false);
+    check "the reason stays among the incidents" (List.exists incident m.incidents.entries)
+  in
+  recorded_with_a_warning "an answer that did not reach the Keeper"
+    (Ok (Some { Wire_lane_addons.keeper_name = "alpha"; detail = "its queue is closed" }))
+    ~incident:(fun (incident : Health.incident) ->
+      incident.source = Health.Source_keeper "alpha"
+      && String.equal incident.detail "its queue is closed");
+  recorded_with_a_warning "an answer whose reply cannot be read"
+    (Error (Msg.Decode_error "told has no detail"))
+    ~incident:(fun (incident : Health.incident) ->
+      incident.source = Health.Source_runtime "lane_addon_asks"
+      && String.ends_with ~suffix:"told has no detail" incident.detail)
 
 (* #42667: how long a keeper has been failing, beside its last failure.
    [failing_since] counts only while the roster still calls it unhealthy. *)
@@ -1633,5 +1733,7 @@ let suites =
   ; ( "keepers_view"
     , [ Alcotest.test_case "Keepers views request active schedules" `Quick
             test_keepers_views_request_active_schedules
+      ; Alcotest.test_case "a Keeper's work tab reads the Board" `Quick
+            test_work_tab_reads_the_board
       ] )
   ]

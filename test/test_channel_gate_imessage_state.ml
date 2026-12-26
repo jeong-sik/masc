@@ -133,7 +133,8 @@ let test_audit_entries_omit_guild_id () =
       IMessage_state.bind ~channel_id:"user@example.com" ~keeper_name:"claude"
         ~actor_name:"tester"
     with
-    | Error message -> failf "bind failed: %s" message
+    | Error error ->
+      failf "bind failed: %s" (Channel_gate_binding_store.mutation_error_to_string error)
     | Ok _ ->
       let audit =
         IMessage_state.status_json () |> U.member "recent_audit" |> U.to_list
@@ -150,7 +151,8 @@ let test_binding_resolution_is_exact () =
       IMessage_state.bind ~channel_id:"user@example.com" ~keeper_name:"claude"
         ~actor_name:"tester"
     with
-    | Error message -> failf "bind failed: %s" message
+    | Error error ->
+      failf "bind failed: %s" (Channel_gate_binding_store.mutation_error_to_string error)
     | Ok _ ->
       (match
          IMessage_state.resolve_keeper_for_channel_result

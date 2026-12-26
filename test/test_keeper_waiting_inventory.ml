@@ -8,7 +8,19 @@ module Keeper_shutdown_types = Masc.Keeper_shutdown_types
 module Keeper_shutdown_store = Masc.Keeper_shutdown_store
 module Keeper_types_profile = Masc.Keeper_types_profile
 module Otel_metric_store = Masc.Otel_metric_store
-module Server_keeper_waiting_inventory = Masc.Server_keeper_waiting_inventory
+module Server_keeper_waiting_inventory = struct
+  include Masc.Server_keeper_waiting_inventory
+
+  (* Read as an Operator Keeper's turn. The tests of who reads pass an
+     explicit caller via [Masc.Server_keeper_waiting_inventory]. *)
+  let dashboard_json = dashboard_json ~caller:Masc.Keeper_access.Operator_keeper_turn
+
+  let dashboard_json_for_keeper =
+    dashboard_json_for_keeper ~caller:Masc.Keeper_access.Operator_keeper_turn
+
+  let keeper_turns_by_name =
+    keeper_turns_by_name ~caller:Masc.Keeper_access.Operator_keeper_turn
+end
 
 (* Fixture tick for create and modify: the runner's floor tick, below every
    interval these fixtures declare, so the runner-tick check never refuses one
@@ -119,6 +131,12 @@ let check_metric_float label name ~labels expected =
   check bool label true (Float.equal expected (metric_value name ~labels))
 ;;
 
+(* The gauges count the whole fleet, so the server's own read writes them and
+   a read for one caller leaves them alone. *)
+let record_fleet_gauges config =
+  ignore (Server_keeper_waiting_inventory.health_json config : Yojson.Safe.t)
+;;
+
 let human id : Schedule_domain.actor =
   { id; kind = Schedule_domain.Human_operator; display_name = None }
 ;;
@@ -134,7 +152,8 @@ let schedule_payload =
     ]
 ;;
 
-let create_schedule_exn ?(payload = schedule_payload) config ~schedule_id ~scheduled_by =
+let create_schedule_exn ?(due_at = 200.0) ?(payload = schedule_payload) config ~schedule_id
+    ~scheduled_by =
   match
     Schedule_service.create
       config
@@ -144,7 +163,7 @@ let create_schedule_exn ?(payload = schedule_payload) config ~schedule_id ~sched
       ~requested_at:100.0
       ~requested_by:(human "operator")
       ~scheduled_by
-      ~due_at:200.0
+      ~due_at
       ~payload
       ~source:Schedule_domain.Operator_request
       ()
@@ -268,8 +287,8 @@ let check_owner_action_for_pending_queue config keeper_name =
   check_action "a paused manual owner is never told to start" "keeper_drain_event_queue"
 ;;
 
-(* Everyone who reads the inventory reads the same rows, so what a person's
-   patch told their Keeper is not in them. An operator Keeper's is. *)
+(* Everyone who may read a Keeper reads the same row, so what a person's patch
+   told their Keeper is not in it. An operator Keeper's is. *)
 let test_a_persons_patch_is_not_quoted () =
   with_workspace
   @@ fun config ->
@@ -318,6 +337,7 @@ let test_event_queue_pending_is_visible () =
     ~keeper_name
     (queue_of_list [ pending ]);
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "event pending metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "keeper"; "source", "event_queue_pending" ]
@@ -787,6 +807,7 @@ let test_owner_shutdown_row_is_deferred () =
        | Error error ->
          fail (Keeper_owner_registry.command_error_to_string error));
       let json = Server_keeper_waiting_inventory.dashboard_json config in
+      record_fleet_gauges config;
       check_metric_float "Owner shutdown metric"
         Otel_metric_store.metric_keeper_waiting_count
         ~labels:[ "scope", "keeper"; "source", "owner_shutdown" ]
@@ -974,6 +995,7 @@ let test_keeper_owned_schedule_waiting_rows_are_lane_scoped () =
        ~scheduled_by:(automated "unknown-scheduler")
       : Schedule_domain.schedule_request);
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "keeper schedule metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ]
@@ -1062,13 +1084,20 @@ let test_due_schedule_waits_from_its_due_time () =
     check string "due schedule row" "schedule_waiting" (json_string_member "source" row);
     check (float 0.0) "a due reservation waits from its due time" 200.0
       U.(row |> member "since" |> to_number);
-    let summary_age = U.(json |> member "oldest_age_seconds" |> to_number) in
-    check bool "a due reservation has a waiting age" true (summary_age > 0.0);
-    (* One row, one clock: the per-source metric reads the same wait. *)
-    check (float 0.0) "the schedule age metric counts from the due time" summary_age
-      (metric_value
-         Otel_metric_store.metric_keeper_waiting_age_seconds
-         ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ])
+    check bool "a due reservation has a waiting age" true
+      (U.(json |> member "oldest_age_seconds" |> to_number) > 0.0);
+    (* The per-source metric reads the same wait. The fleet's read has its own
+       clock, so its age lies between the two taken around it. *)
+    let before = Time_compat.now () in
+    record_fleet_gauges config;
+    let after = Time_compat.now () in
+    let age =
+      metric_value
+        Otel_metric_store.metric_keeper_waiting_age_seconds
+        ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ]
+    in
+    check bool "the schedule age metric counts from the due time" true
+      (before -. 200.0 <= age && age <= after -. 200.0)
   | rows -> failf "expected one due schedule row, got %d" (List.length rows)
 ;;
 
@@ -1092,6 +1121,7 @@ let test_live_turn_keeper_is_busy_without_waiting_rows () =
         ~wake:Keeper_registry.Proactive_tick
         keeper_name;
       let json = Server_keeper_waiting_inventory.dashboard_json config in
+      record_fleet_gauges config;
       check_metric_float "busy keeper metric"
         Otel_metric_store.metric_keeper_waiting_keeper_count
         ~labels:[ "state", "busy" ]
@@ -1338,11 +1368,34 @@ let write_pending_confirms_exn config entries =
   | Error err -> fail ("write pending confirms failed: " ^ err)
 ;;
 
+let auth_session_of user role : Masc.Auth_gate.authenticated =
+  { (Masc_test_deps.operator_caller ()) with
+    Masc.Auth_gate.principal = Authz_types.Principal.Human user
+  ; role
+  }
+;;
+
+let session_of user role =
+  Masc.Keeper_access.Caller (auth_session_of user role)
+;;
+
+(* The read of one Keeper goes to everyone who may read that Keeper, and only an
+   administrator confirms. The owner of a personal Keeper gets no confirmation,
+   not even one that names it: no row, no count, and no word of a store that
+   failed. *)
 let test_scoped_confirmations_keep_target_identity () =
+  let module W = Masc.Server_keeper_waiting_inventory in
   with_workspace @@ fun config ->
-  let requested = "confirm-requested" and other = "confirm-other" in
-  ensure_keeper config requested;
-  ensure_keeper config other;
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let requested = "confirm-requested" and other = "confirm-other" and personal = "personal" in
+  List.iter (ensure_keeper config) [ requested; other; personal ];
+  List.iter (Masc_test_rbac_fixture.register_operator_keeper accounts) [ requested; other ];
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:personal ~engine_name:personal;
+  let administrator = session_of accounts.admin_user_id Masc_domain.Admin in
+  let owner = session_of accounts.worker_user_id Masc_domain.Worker in
   let global = pending_confirm_fixture () in
   let targeted target token =
     { global with
@@ -1353,8 +1406,8 @@ let test_scoped_confirmations_keep_target_identity () =
       confirm_token = token } in
   write_pending_confirms_exn config
     [global; targeted requested "confirm-a"; targeted other "confirm-b";
-     targeted "not-registered" "confirm-missing"];
-  let json = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name:requested in
+     targeted personal "confirm-personal"; targeted "not-registered" "confirm-missing"];
+  let json = W.dashboard_json_for_keeper ~caller:administrator config ~keeper_name:requested in
   let tokens rows = List.map (fun row -> U.(row |> member "detail" |> member "confirm_token" |> to_string)) rows in
   check (list string) "scoped global rows contain only workspace confirmation"
     [global.confirm_token] (tokens U.(json |> member "global_waiting_on" |> to_list));
@@ -1363,12 +1416,37 @@ let test_scoped_confirmations_keep_target_identity () =
   let keeper = match find_keeper json requested with Some row -> row | None -> fail "missing requested keeper" in
   check (list string) "only the requested keeper confirmation is local"
     ["confirm-a"] (tokens U.(keeper |> member "waiting_on" |> to_list));
-  let fleet = Server_keeper_waiting_inventory.dashboard_json config in
+  let fleet = W.dashboard_json ~caller:administrator config in
   check (list string) "fleet still exposes an unresolved target for diagnosis"
     [global.confirm_token; "confirm-missing"]
     (tokens U.(fleet |> member "global_waiting_on" |> to_list));
+  let confirms_in_turns caller keeper_name =
+    match W.keeper_turns_by_name ~caller config with
+    | Ok (Waiting_by_name rows) ->
+      (List.assoc keeper_name rows : W.keeper_turn_waiting).waiting_heads
+      |> List.filter (fun (head : W.waiting_row) -> head.source = W.Operator_pending_confirm)
+      |> List.length
+    | Ok (Waiting_unavailable _) | Error _ -> fail "every source the caller is told of is readable"
+  in
+  check int "an administrator's turns hold the Keeper's confirmation" 1
+    (confirms_in_turns administrator requested);
+  let check_the_owner_reads_none store =
+    let json = W.dashboard_json_for_keeper ~caller:owner config ~keeper_name:personal in
+    let answer = Yojson.Safe.to_string json in
+    List.iter
+      (fun words ->
+         check bool (Printf.sprintf "%s: the owner does not read %s" store words) false
+           (String_util.contains_substring answer words))
+      [ global.confirm_token; global.trace_id; "confirm-personal" ];
+    check int (store ^ ": no row for the owner") 0 (json_int_member "total_row_count" json);
+    check int (store ^ ": no count for the owner") 0
+      (json_int_member "global_pending_confirm_count" json);
+    check int (store ^ ": none in the owner's turns") 0 (confirms_in_turns owner personal)
+  in
+  check_the_owner_reads_none "readable store";
   save_text (Operator_pending_confirm.pending_confirms_path config) "{broken";
-  let failed = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name:requested in
+  check_the_owner_reads_none "broken store";
+  let failed = W.dashboard_json_for_keeper ~caller:administrator config ~keeper_name:requested in
   check bool "scoped pending confirmation read failure is not zero certainty" false
     (json_bool_member "global_pending_confirm_count_known" failed);
   check (list string) "scoped view retains authoritative read failure" ["read_error"]
@@ -1441,6 +1519,505 @@ let test_scoped_schedules_keep_participant_identity () =
     (U.(failed |> member "global_waiting_on" |> to_list) |> List.map (json_string_member "source"))
 ;;
 
+let keeper_wake_payload ~keeper_name ~message =
+  `Assoc
+    [ "kind", `String "masc.keeper_wake"
+    ; "body", `Assoc [ "keeper_name", `String keeper_name; "message", `String message ]
+    ]
+;;
+
+let share_person_keeper_exn (accounts : Masc_test_rbac_fixture.t) ~owner ~keeper_id =
+  let keeper_id =
+    match Authz_types.Keeper_id.of_string keeper_id with
+    | Ok id -> id
+    | Error err -> fail (Authz_id.error_to_string err)
+  in
+  match Authz_keeper.set_readers accounts.zone ~user_id:owner ~keeper_id Authz_keeper_event.Shared_pool with
+  | Ok () -> ()
+  | Error err -> fail (Authz_keeper.error_detail err)
+;;
+
+let authz_state_exn (accounts : Masc_test_rbac_fixture.t) =
+  match Authz_zone.read accounts.zone with
+  | Ok trusted -> (trusted :> Authz_zone.snapshot).Authz_zone.state
+  | Error _ -> fail "fixture authz zone unreadable"
+;;
+
+let graphql_query_exn ~config ~accounts ~caller query =
+  let authz_state = authz_state_exn accounts in
+  let reads_keeper keeper =
+    Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper
+  in
+  let response =
+    Masc_test_graphql.handle_query
+      ~config
+      ~caller
+      ~reads_keeper
+      ~authz_state
+      ~allow_mutations:false
+      ~query
+      ()
+  in
+  (match response.status with
+   | `OK -> ()
+   | `Bad_request -> fail ("GraphQL returned 400: " ^ response.body));
+  let json = Yojson.Safe.from_string response.body in
+  (match U.member "errors" json with
+   | `Null -> ()
+   | errors -> fail ("GraphQL errors: " ^ Yojson.Safe.to_string errors));
+  json
+;;
+
+(* Every per-Keeper waiting projection — the HTTP keeper inventory, the typed
+   summary behind GraphQL [keeperWaitingInventory], and the turn census behind
+   [keeperTurns] / [Keeper.activeTurn] — filters schedules with the same
+   [Tool_schedule.schedule_readable_by] rule as direct listing. A schedule whose
+   woken Keeper the caller may not read is omitted whole (row, counts, state,
+   timestamps, and text), and operator confirmations require admin authority. *)
+let test_per_keeper_projections_omit_unreadable_schedules () =
+  let module W = Masc.Server_keeper_waiting_inventory in
+  with_workspace
+  @@ fun config ->
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  List.iter (ensure_keeper config) [ "shared"; "private"; "fleet" ];
+  List.iter
+    (fun keeper_name ->
+       Masc_test_rbac_fixture.create_person_keeper accounts
+         ~owner:accounts.worker_user_id ~keeper_id:keeper_name ~engine_name:keeper_name)
+    [ "shared"; "private" ];
+  share_person_keeper_exn accounts ~owner:accounts.worker_user_id ~keeper_id:"shared";
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  List.iter
+    (fun (schedule_id, due_at, maker, keeper_name, message) ->
+       ignore
+         (create_schedule_exn
+            ~due_at
+            ~payload:(keeper_wake_payload ~keeper_name ~message)
+            config ~schedule_id ~scheduled_by:(automated maker)
+          : Schedule_domain.schedule_request))
+    [ "sched-shared-to-private", 200.0, "shared", "private", "words for the private Keeper"
+    ; "sched-shared-to-fleet", 210.0, "shared", "fleet", "words for the fleet"
+    ; "sched-shared-to-later", 220.0, "shared", "not-registered", "words for a later Keeper"
+    ; "sched-private-to-shared", 230.0, "private", "shared", "words for the shared Keeper"
+    ];
+  let broadcast = pending_confirm_fixture () in
+  let confirm_shared =
+    { broadcast with
+      Operator_pending_confirm.action_type = "keeper_message"
+    ; Operator_pending_confirm.target_type = "keeper"
+    ; Operator_pending_confirm.target_id = Some "shared"
+    ; Operator_pending_confirm.delegated_tool = "masc_keeper_delegate"
+    ; Operator_pending_confirm.confirm_token = "confirm-shared"
+    }
+  in
+  write_pending_confirms_exn config [ broadcast; confirm_shared ];
+  let admin_auth = auth_session_of accounts.admin_user_id Masc_domain.Admin in
+  let owner_auth = auth_session_of accounts.worker_user_id Masc_domain.Worker in
+  let admin = Masc.Keeper_access.Caller admin_auth in
+  let owner = Masc.Keeper_access.Caller owner_auth in
+  let schedule_ids_of_json_rows rows =
+    rows
+    |> List.filter_map (fun row ->
+      U.(row |> member "detail" |> member "schedule_id" |> to_string_option))
+    |> List.sort String.compare
+  in
+  let confirm_tokens_of_json_rows rows =
+    rows
+    |> List.filter_map (fun row ->
+      U.(row |> member "detail" |> member "confirm_token" |> to_string_option))
+    |> List.sort String.compare
+  in
+  (* Admin reads [shared] (shared pool): sees wakes targeting [fleet], [shared],
+     and [not-registered], plus operator confirmations, and omits the earlier
+     [sched-shared-to-private] (due_at 200.0) completely. *)
+  let admin_http = W.dashboard_json_for_keeper ~caller:admin config ~keeper_name:"shared" in
+  let admin_shared =
+    match find_keeper admin_http "shared" with
+    | Some row -> row
+    | None -> fail "admin per-keeper inventory missing shared"
+  in
+  let admin_shared_rows = U.(admin_shared |> member "waiting_on" |> to_list) in
+  check (list string) "admin HTTP per-keeper schedules omit private target"
+    [ "sched-private-to-shared"; "sched-shared-to-fleet"; "sched-shared-to-later" ]
+    (schedule_ids_of_json_rows admin_shared_rows);
+  check (list string) "admin HTTP per-keeper confirms keep shared target"
+    [ "confirm-shared" ]
+    (confirm_tokens_of_json_rows admin_shared_rows);
+  check int "admin HTTP per-keeper waiting_count excludes hidden schedule" 4
+    (json_int_member "waiting_count" admin_shared);
+  check int "admin HTTP per-keeper total_row_count excludes hidden schedule" 5
+    (json_int_member "total_row_count" admin_http);
+  check (float 0.0) "admin HTTP per-keeper due_at skips hidden earlier schedule" 210.0
+    U.(admin_shared |> member "due_at" |> to_number);
+  let admin_http_text = Yojson.Safe.to_string admin_http in
+  List.iter
+    (fun secret ->
+       check bool ("admin HTTP omits: " ^ secret) false
+         (String_util.contains_substring admin_http_text secret))
+    [ "sched-shared-to-private"; "words for the private Keeper" ];
+  check bool "admin HTTP quotes readable fleet schedule" true
+    (String_util.contains_substring admin_http_text "words for the fleet");
+  let admin_summary = W.keeper_summary_for_keeper ~caller:admin config ~keeper_name:"shared" in
+  let summary_schedule_ids (summary : W.keeper_summary) =
+    summary.keeper_rows
+    |> List.filter_map (fun (row : W.waiting_row) ->
+      U.(row.detail |> member "schedule_id" |> to_string_option))
+    |> List.sort String.compare
+  in
+  check (list string) "admin typed summary omits private target"
+    [ "sched-private-to-shared"; "sched-shared-to-fleet"; "sched-shared-to-later" ]
+    (summary_schedule_ids admin_summary);
+  check int "admin typed summary row count excludes hidden schedule" 4
+    (List.length admin_summary.keeper_rows);
+  let admin_turns : W.keeper_turn_waiting =
+    match W.keeper_turns_by_name ~caller:admin config with
+    | Ok (Waiting_by_name rows) -> List.assoc "shared" rows
+    | Ok (Waiting_unavailable _) | Error _ -> fail "admin turns census must succeed"
+  in
+  check int "admin turns waiting_count excludes hidden schedule" 4 admin_turns.waiting_count;
+  check (option (float 0.0)) "admin turns due_at skips hidden earlier schedule" (Some 210.0)
+    admin_turns.due_at;
+  check (option int) "admin turns schedule source count excludes hidden schedule" (Some 3)
+    (List.assoc_opt "schedule_waiting" admin_turns.sources);
+  List.iter
+    (fun (head : W.waiting_row) ->
+       check bool "admin turn head omits private schedule id" false
+         (String_util.contains_substring head.what "sched-shared-to-private");
+       check bool "admin turn head omits private words" false
+         (String_util.contains_substring head.what "words for the private Keeper"))
+    admin_turns.waiting_heads;
+  (* Owner (member) reads [shared]: sees [sched-shared-to-private] and
+     [sched-private-to-shared], and omits [fleet], [not-registered], and
+     operator confirmations. *)
+  let owner_http = W.dashboard_json_for_keeper ~caller:owner config ~keeper_name:"shared" in
+  let owner_shared =
+    match find_keeper owner_http "shared" with
+    | Some row -> row
+    | None -> fail "owner per-keeper inventory missing shared"
+  in
+  let owner_shared_rows = U.(owner_shared |> member "waiting_on" |> to_list) in
+  check (list string) "owner HTTP per-keeper schedules omit fleet and unregistered targets"
+    [ "sched-private-to-shared"; "sched-shared-to-private" ]
+    (schedule_ids_of_json_rows owner_shared_rows);
+  check int "owner HTTP per-keeper row_count excludes hidden schedules and confirms" 2
+    (json_int_member "row_count" owner_http);
+  check int "owner HTTP per-keeper global_row_count omits operator confirms" 0
+    (json_int_member "global_row_count" owner_http);
+  check int "owner HTTP per-keeper total_row_count" 2
+    (json_int_member "total_row_count" owner_http);
+  check (float 0.0) "owner HTTP per-keeper due_at uses readable private schedule" 200.0
+    U.(owner_shared |> member "due_at" |> to_number);
+  let owner_http_text = Yojson.Safe.to_string owner_http in
+  List.iter
+    (fun secret ->
+       check bool ("owner HTTP omits: " ^ secret) false
+         (String_util.contains_substring owner_http_text secret))
+    [ "sched-shared-to-fleet"
+    ; "words for the fleet"
+    ; "sched-shared-to-later"
+    ; "words for a later Keeper"
+    ; broadcast.confirm_token
+    ; "confirm-shared"
+    ];
+  check bool "owner HTTP quotes own private schedule" true
+    (String_util.contains_substring owner_http_text "words for the private Keeper");
+  let owner_summary = W.keeper_summary_for_keeper ~caller:owner config ~keeper_name:"shared" in
+  check (list string) "owner typed summary keeps only readable schedules"
+    [ "sched-private-to-shared"; "sched-shared-to-private" ]
+    (summary_schedule_ids owner_summary);
+  check int "owner typed summary unowned rows omit operator confirms" 0
+    (List.length owner_summary.unowned_rows);
+  let owner_turns =
+    match W.keeper_turns_by_name ~caller:owner config with
+    | Ok (Waiting_by_name rows) -> rows
+    | Ok (Waiting_unavailable _) | Error _ -> fail "owner turns census must succeed"
+  in
+  let owner_shared_turn : W.keeper_turn_waiting = List.assoc "shared" owner_turns in
+  check int "owner turns shared waiting_count excludes fleet, unregistered, and confirms" 1
+    owner_shared_turn.waiting_count;
+  check (option (float 0.0)) "owner turns shared due_at" (Some 200.0) owner_shared_turn.due_at;
+  (* End-to-end GraphQL [Query.keeperWaitingInventory] and [Query.keeperTurns]. *)
+  let gql_query =
+    {|{ keeperWaitingInventory(keeper: "shared") {
+          rowCount totalRowCount waitingKeeperCount oldestAgeSeconds
+          rows { source waitingOn what dueAt }
+        }
+        keeperTurns {
+          keepers {
+            ... on KeeperTurnReady {
+              keeperName
+              waiting { waitingCount stateHoldingCount dueAt sources { source count } waitingHeads { what dueAt } }
+            }
+            ... on KeeperTurnUnavailable {
+              keeperName
+              waiting { waitingCount stateHoldingCount dueAt sources { source count } waitingHeads { what dueAt } }
+            }
+          }
+        } }|}
+  in
+  let turn_entry_for json keeper_name =
+    U.(json |> member "data" |> member "keeperTurns" |> member "keepers" |> to_list)
+    |> List.find_opt (fun entry ->
+      String.equal keeper_name U.(entry |> member "keeperName" |> to_string))
+  in
+  let admin_gql = graphql_query_exn ~config ~accounts ~caller:admin_auth gql_query in
+  let admin_gql_text = Yojson.Safe.to_string admin_gql in
+  check int "GraphQL admin keeperWaitingInventory rowCount" 4
+    U.(admin_gql |> member "data" |> member "keeperWaitingInventory" |> member "rowCount" |> to_int);
+  check int "GraphQL admin keeperWaitingInventory totalRowCount" 5
+    U.(admin_gql |> member "data" |> member "keeperWaitingInventory" |> member "totalRowCount" |> to_int);
+  (match turn_entry_for admin_gql "shared" with
+   | None -> fail "GraphQL admin keeperTurns missing shared"
+   | Some shared_entry ->
+     let waiting = U.member "waiting" shared_entry in
+     check int "GraphQL admin keeperTurns shared waitingCount" 4
+       U.(waiting |> member "waitingCount" |> to_int);
+     check (float 0.0) "GraphQL admin keeperTurns shared dueAt skips hidden schedule" 210.0
+       U.(waiting |> member "dueAt" |> to_number));
+  check bool "GraphQL admin keeperTurns hides private keeper" true
+    (Option.is_none (turn_entry_for admin_gql "private"));
+  List.iter
+    (fun secret ->
+       check bool ("GraphQL admin omits: " ^ secret) false
+         (String_util.contains_substring admin_gql_text secret))
+    [ "sched-shared-to-private"; "words for the private Keeper" ];
+  let owner_gql = graphql_query_exn ~config ~accounts ~caller:owner_auth gql_query in
+  let owner_gql_text = Yojson.Safe.to_string owner_gql in
+  check int "GraphQL owner keeperWaitingInventory rowCount" 2
+    U.(owner_gql |> member "data" |> member "keeperWaitingInventory" |> member "rowCount" |> to_int);
+  check int "GraphQL owner keeperWaitingInventory totalRowCount" 2
+    U.(owner_gql |> member "data" |> member "keeperWaitingInventory" |> member "totalRowCount" |> to_int);
+  (match turn_entry_for owner_gql "shared" with
+   | None -> fail "GraphQL owner keeperTurns missing shared"
+   | Some shared_entry ->
+     let waiting = U.member "waiting" shared_entry in
+     check int "GraphQL owner keeperTurns shared waitingCount" 1
+       U.(waiting |> member "waitingCount" |> to_int);
+     check (float 0.0) "GraphQL owner keeperTurns shared dueAt" 200.0
+       U.(waiting |> member "dueAt" |> to_number));
+  check bool "GraphQL owner keeperTurns hides fleet keeper" true
+    (Option.is_none (turn_entry_for owner_gql "fleet"));
+  List.iter
+    (fun secret ->
+       check bool ("GraphQL owner omits: " ^ secret) false
+         (String_util.contains_substring owner_gql_text secret))
+    [ "sched-shared-to-fleet"
+    ; "words for the fleet"
+    ; "sched-shared-to-later"
+    ; "words for a later Keeper"
+    ; broadcast.confirm_token
+    ; "confirm-shared"
+    ]
+;;
+
+(* A due unauthorized schedule holds state for an authorized reader (making the
+   Keeper [waiting] with non-null [since], [due_at], and [oldest_age_seconds]),
+   yet leaves every per-Keeper projection completely [idle] with zero counts and
+   null timestamps for a caller who may not read its wake target. *)
+let test_per_keeper_projections_hide_due_unauthorized_schedule_metadata () =
+  let module W = Masc.Server_keeper_waiting_inventory in
+  with_workspace
+  @@ fun config ->
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  List.iter (ensure_keeper config) [ "shared"; "private" ];
+  List.iter
+    (fun keeper_name ->
+       Masc_test_rbac_fixture.create_person_keeper accounts
+         ~owner:accounts.worker_user_id ~keeper_id:keeper_name ~engine_name:keeper_name)
+    [ "shared"; "private" ];
+  share_person_keeper_exn accounts ~owner:accounts.worker_user_id ~keeper_id:"shared";
+  ignore
+    (create_schedule_exn
+       ~due_at:200.0
+       ~payload:
+         (keeper_wake_payload ~keeper_name:"private" ~message:"due words for private")
+       config
+       ~schedule_id:"sched-due-private"
+       ~scheduled_by:(automated "shared")
+      : Schedule_domain.schedule_request);
+  (match
+     Schedule_store.refresh_due
+       config
+       ~now:201.0
+       ~retention_days:Schedule_store.terminal_schedule_retention_days
+   with
+   | Ok (_state, 1) -> ()
+   | Ok (_state, changed) -> failf "expected one due schedule, got %d" changed
+   | Error err -> fail ("refresh_due failed: " ^ Schedule_store.store_error_to_string err));
+  let admin = session_of accounts.admin_user_id Masc_domain.Admin in
+  let owner = session_of accounts.worker_user_id Masc_domain.Worker in
+  (* Admin cannot read [private]: [shared] must look completely idle and empty. *)
+  let admin_http = W.dashboard_json_for_keeper ~caller:admin config ~keeper_name:"shared" in
+  let admin_shared =
+    match find_keeper admin_http "shared" with
+    | Some row -> row
+    | None -> fail "missing shared keeper row"
+  in
+  check int "admin HTTP row_count is 0" 0 (json_int_member "row_count" admin_http);
+  check int "admin HTTP total_row_count is 0" 0 (json_int_member "total_row_count" admin_http);
+  check int "admin HTTP waiting_keeper_count is 0" 0
+    (json_int_member "waiting_keeper_count" admin_http);
+  check bool "admin HTTP oldest_since is null" true (U.member "oldest_since" admin_http = `Null);
+  check bool "admin HTTP oldest_age_seconds is null" true
+    (U.member "oldest_age_seconds" admin_http = `Null);
+  check bool "admin HTTP source_counts is empty" true
+    (U.member "source_counts" admin_http = `Assoc []);
+  check string "admin HTTP keeper state is idle" "idle"
+    (json_string_member "state" admin_shared);
+  check int "admin HTTP keeper waiting_count is 0" 0
+    (json_int_member "waiting_count" admin_shared);
+  check bool "admin HTTP keeper since is null" true (U.member "since" admin_shared = `Null);
+  check bool "admin HTTP keeper due_at is null" true (U.member "due_at" admin_shared = `Null);
+  check bool "admin HTTP omits hidden schedule completely" false
+    (String_util.contains_substring (Yojson.Safe.to_string admin_http) "sched-due-private");
+  let admin_summary = W.keeper_summary_for_keeper ~caller:admin config ~keeper_name:"shared" in
+  check int "admin summary waiting_keeper_count is 0" 0 admin_summary.waiting_keeper_count;
+  check int "admin summary keeper_rows is empty" 0 (List.length admin_summary.keeper_rows);
+  check bool "admin summary oldest_since is None" true (Option.is_none admin_summary.oldest_since);
+  check bool "admin summary oldest_age_seconds is None" true
+    (Option.is_none admin_summary.oldest_age_seconds);
+  let admin_turn : W.keeper_turn_waiting =
+    match W.keeper_turns_by_name ~caller:admin config with
+    | Ok (Waiting_by_name rows) -> List.assoc "shared" rows
+    | Ok (Waiting_unavailable _) | Error _ -> fail "admin turns census must succeed"
+  in
+  (match admin_turn.state with
+   | W.Idle -> ()
+   | W.Busy | W.Waiting | W.Deferred -> fail "admin turn state must be Idle");
+  check int "admin turn waiting_count is 0" 0 admin_turn.waiting_count;
+  check int "admin turn state_holding_count is 0" 0 admin_turn.state_holding_count;
+  check (list (pair string int)) "admin turn sources is empty" [] admin_turn.sources;
+  check bool "admin turn since is None" true (Option.is_none admin_turn.since);
+  check bool "admin turn due_at is None" true (Option.is_none admin_turn.due_at);
+  check int "admin turn waiting_heads is empty" 0 (List.length admin_turn.waiting_heads);
+  (* Owner can read [private]: all three projections observe the due wait. *)
+  let owner_http = W.dashboard_json_for_keeper ~caller:owner config ~keeper_name:"shared" in
+  let owner_shared =
+    match find_keeper owner_http "shared" with
+    | Some row -> row
+    | None -> fail "missing shared keeper row for owner"
+  in
+  check int "owner HTTP waiting_keeper_count is 1" 1
+    (json_int_member "waiting_keeper_count" owner_http);
+  check string "owner HTTP keeper state is waiting" "waiting"
+    (json_string_member "state" owner_shared);
+  check (float 0.0) "owner HTTP keeper since is due time" 200.0
+    U.(owner_shared |> member "since" |> to_number);
+  let owner_summary = W.keeper_summary_for_keeper ~caller:owner config ~keeper_name:"shared" in
+  check int "owner summary waiting_keeper_count is 1" 1 owner_summary.waiting_keeper_count;
+  check (option (float 0.0)) "owner summary oldest_since is 200.0" (Some 200.0)
+    owner_summary.oldest_since;
+  let owner_turn : W.keeper_turn_waiting =
+    match W.keeper_turns_by_name ~caller:owner config with
+    | Ok (Waiting_by_name rows) -> List.assoc "shared" rows
+    | Ok (Waiting_unavailable _) | Error _ -> fail "owner turns census must succeed"
+  in
+  (match owner_turn.state with
+   | W.Waiting -> ()
+   | W.Idle | W.Busy | W.Deferred -> fail "owner turn state must be Waiting");
+  check int "owner turn waiting_count is 1" 1 owner_turn.waiting_count;
+  check int "owner turn state_holding_count is 1" 1 owner_turn.state_holding_count;
+  check (option (float 0.0)) "owner turn since is 200.0" (Some 200.0) owner_turn.since;
+  check (option (float 0.0)) "owner turn due_at is 200.0" (Some 200.0) owner_turn.due_at
+;;
+
+(* The tool answers with the Keepers its caller may read, what waits on them,
+   and counts of those rows alone. Only an administrator is told what waits for
+   an operator to confirm. *)
+let test_the_tool_answers_what_its_caller_may_read () =
+  with_workspace
+  @@ fun config ->
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  List.iter (ensure_keeper config) [ "fleet"; "personal" ];
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:"personal" ~engine_name:"personal";
+  List.iter
+    (fun (schedule_id, keeper_name, message) ->
+       ignore
+         (create_schedule_exn
+            ~payload:(keeper_wake_payload ~keeper_name ~message)
+            config ~schedule_id ~scheduled_by:(human "operator")
+          : Schedule_domain.schedule_request))
+    [ "sched-fleet", "fleet", "words for the fleet"
+    ; "sched-personal", "personal", "words for the person"
+    ; "sched-later", "not-registered", "words for a later Keeper"
+    ];
+  let broadcast = pending_confirm_fixture () in
+  write_pending_confirms_exn
+    config
+    [ broadcast
+    ; { broadcast with
+        Operator_pending_confirm.action_type = "keeper_message"
+      ; Operator_pending_confirm.target_type = "keeper"
+      ; Operator_pending_confirm.target_id = Some "personal"
+      ; Operator_pending_confirm.delegated_tool = "masc_keeper_delegate"
+      ; Operator_pending_confirm.confirm_token = "confirm-personal"
+      }
+    ];
+  record_fleet_gauges config;
+  let context : Masc.Tool_misc.context =
+    { config; agent_name = "reader"; help_schemas = [] }
+  in
+  let check_read reader caller ~keepers ~schedules ~confirms ~hidden =
+    let json =
+      match
+        Masc.Tool_misc.dispatch ~keeper_caller:caller context
+          ~name:"masc_keeper_waiting_inventory" ~args:(`Assoc [])
+      with
+      | Some result when Tool_result.is_success result -> Tool_result.data result
+      | Some result -> fail (reader ^ ": " ^ Tool_result.message result)
+      | None -> fail "the waiting inventory tool did not answer"
+    in
+    let ids field =
+      U.(json |> member "rows" |> to_list)
+      |> List.filter_map (fun row ->
+        U.(row |> member "detail" |> member field |> to_string_option))
+      |> List.sort String.compare
+    in
+    check (list string) (reader ^ ": the Keepers") keepers
+      (U.(json |> member "keepers" |> to_list)
+       |> List.map (json_string_member "keeper_name"));
+    check (list string) (reader ^ ": the schedules") schedules (ids "schedule_id");
+    check (list string) (reader ^ ": the confirmations") confirms (ids "confirm_token");
+    check int (reader ^ ": no count of another row")
+      (List.length schedules + List.length confirms)
+      (json_int_member "total_row_count" json);
+    let answer = Yojson.Safe.to_string json in
+    List.iter
+      (fun words ->
+         check bool (reader ^ " does not read: " ^ words) false
+           (String_util.contains_substring answer words))
+      hidden
+  in
+  check_read
+    "a member"
+    (session_of accounts.worker_user_id Masc_domain.Worker)
+    ~keepers:[ "personal" ]
+    ~schedules:[ "sched-personal" ]
+    ~confirms:[]
+    ~hidden:[ "words for the fleet"; "words for a later Keeper"; broadcast.trace_id ];
+  (* The Keeper of "sched-later" has no owner yet, so nobody but an
+     administrator could find that schedule. *)
+  check_read
+    "an administrator"
+    (session_of accounts.admin_user_id Masc_domain.Admin)
+    ~keepers:[ "fleet" ]
+    ~schedules:[ "sched-fleet"; "sched-later" ]
+    ~confirms:[ broadcast.confirm_token ]
+    ~hidden:[ "words for the person"; "confirm-personal" ];
+  check_metric_float "the gauge still counts the schedules of both Keepers"
+    Otel_metric_store.metric_keeper_waiting_count
+    ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ]
+    2.0
+;;
+
 let test_nonlive_keeper_has_no_current_execution () =
   with_workspace @@ fun config ->
   let keeper_name = "retained-turn" in
@@ -1471,6 +2048,7 @@ let test_corrupt_schedule_ledger_is_read_error () =
     (Filename.concat (Workspace_utils.masc_dir config) "schedules.json")
     "{not-json";
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "read_error" ]
@@ -1490,6 +2068,70 @@ let test_corrupt_schedule_ledger_is_read_error () =
   | _first :: _second :: _rest -> fail "expected one global waiting row, got multiple"
 ;;
 
+let test_corrupt_schedule_ledger_keeps_input_private () =
+  let module W = Masc.Server_keeper_waiting_inventory in
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let keeper_name = "reader" in
+  ensure_keeper config keeper_name;
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:keeper_name ~engine_name:keeper_name;
+  let caller = session_of accounts.worker_user_id Masc_domain.Worker in
+  let primary = Schedule_store.schedules_filename in
+  let mirror = primary ^ Common.recovery_mirror_suffix in
+  let primary_marker = "primary-fixture" and mirror_marker = "mirror-fixture" in
+  let write_malformed_fixture name marker =
+    save_text (Filename.concat (Workspace_utils.masc_dir config) name)
+      (Printf.sprintf {|{"schedules":[{"schedule_id":"%s",|} marker)
+  in
+  let check_private json =
+    let response = Yojson.Safe.to_string json in
+    List.iter
+      (fun value ->
+        check bool "no input excerpt or workspace path" false
+          (String_util.contains_substring response value))
+      [ primary_marker; mirror_marker; base_path ]
+  in
+  let observe ~mirror_present =
+    let check_detail detail =
+      check_private detail;
+      check bool "the primary filename is still available" true
+        (String_util.contains_substring (json_string_member "primary_err" detail) primary);
+      check bool "the recovery diagnostic is present" true (List.mem "recovery_err" (U.keys detail));
+      match U.(detail |> member "recovery_err" |> to_string_option) with
+      | None -> check bool "no recovery file" false mirror_present
+      | Some reason ->
+        check bool "the recovery file exists" true mirror_present;
+        check bool "the recovery filename is still available" true
+          (String_util.contains_substring reason mirror)
+    in
+    let only_failure = function
+      | [ row ] -> row
+      | [] | _ :: _ :: _ -> fail "expected exactly one schedule read failure"
+    in
+    let check_inventory json =
+      check_private json;
+      let row = only_failure U.(json |> member "global_waiting_on" |> to_list) in
+      check string "read failure stays visible" "read_error" (json_string_member "source" row);
+      check string "the repair action stays visible" "repair_schedule_ledger"
+        (json_string_member "next_action" row);
+      check_detail (U.member "detail" row)
+    in
+    check_inventory (W.dashboard_json ~caller config);
+    check_inventory (W.dashboard_json_for_keeper ~caller config ~keeper_name);
+    let summary = W.keeper_summary_for_keeper ~caller config ~keeper_name in
+    check_detail (only_failure summary.unowned_rows).detail;
+    match W.keeper_turns_by_name ~caller config with
+    | Ok (Waiting_unavailable { errors; _ }) -> check_detail (only_failure errors).detail
+    | Ok (Waiting_by_name _) | Error _ -> fail "the census must report a failed schedule read"
+  in
+  write_malformed_fixture primary primary_marker;
+  observe ~mirror_present:false;
+  write_malformed_fixture mirror mirror_marker;
+  observe ~mirror_present:true
+;;
+
 let test_keeper_name_discovery_failure_is_read_error () =
   with_workspace
   @@ fun config ->
@@ -1500,6 +2142,7 @@ let test_keeper_name_discovery_failure_is_read_error () =
    | Error _ -> ()
    | Ok _ -> fail "an unreadable keeper census cannot supply turns");
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global keeper-name read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "read_error" ]
@@ -1534,6 +2177,7 @@ let test_corrupt_external_attention_is_read_error () =
        ~keeper_name)
     "{not-json\n";
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "keeper external-attention read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "keeper"; "source", "read_error" ]
@@ -1580,6 +2224,7 @@ let test_global_pending_confirm_is_actionable_row () =
     config
     [ pending_confirm_fixture () ];
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global pending-confirm metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "operator_pending_confirm" ]
@@ -1615,6 +2260,7 @@ let test_corrupt_pending_confirms_is_read_error () =
   @@ fun config ->
   save_text (Operator_pending_confirm.pending_confirms_path config) "{not-json";
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global pending-confirm read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "read_error" ]
@@ -1750,6 +2396,14 @@ let test_health_retains_recovery_observation_without_known_totals () =
     "{private primary /sensitive/path token=secret" (Workspace_core.read_text config primary);
   Workspace_core.delete_path config primary;
   check_recovery "schedule_primary_missing";
+  let finished =
+    Filename.concat (Workspace_utils.masc_dir config) Schedule_store.finished_schedules_filename
+  in
+  save_text primary original_primary;
+  save_text finished "{private finished /sensitive/path token=secret";
+  check_recovery "schedule_finished_unusable";
+  Workspace_core.delete_path config finished;
+  Workspace_core.delete_path config primary;
   save_text (primary ^ ".last-good") "{unreadable mirror";
   let health = Server_keeper_waiting_inventory.health_json config in
   check string "unreadable is not empty" "unavailable" (json_string_member "status" health);
@@ -2076,6 +2730,12 @@ let () =
             test_keeper_wake_schedule_what_prefers_human_summary
         ; test_case "scoped schedules preserve participants" `Quick test_scoped_schedules_keep_participant_identity
         ; test_case "scoped confirmations preserve targets" `Quick test_scoped_confirmations_keep_target_identity
+        ; test_case "per-keeper projections omit unreadable schedules" `Quick
+            test_per_keeper_projections_omit_unreadable_schedules
+        ; test_case "per-keeper projections hide due unauthorized schedule metadata" `Quick
+            test_per_keeper_projections_hide_due_unauthorized_schedule_metadata
+        ; test_case "the tool answers what its caller may read" `Quick
+            test_the_tool_answers_what_its_caller_may_read
         ; test_case "nonlive keeper has no current execution" `Quick test_nonlive_keeper_has_no_current_execution
         ; test_case "live turn keeper is busy without waiting rows" `Quick
             test_live_turn_keeper_is_busy_without_waiting_rows
@@ -2087,6 +2747,8 @@ let () =
             test_quota_spent_waits_for_the_spare_candidates
         ; test_case "corrupt schedule ledger is read_error" `Quick
             test_corrupt_schedule_ledger_is_read_error
+        ; test_case "a corrupt schedule ledger keeps input and paths private" `Quick
+            test_corrupt_schedule_ledger_keeps_input_private
         ; test_case "keeper name discovery failure is read_error" `Quick
             test_keeper_name_discovery_failure_is_read_error
         ; test_case "corrupt external attention is read_error" `Quick

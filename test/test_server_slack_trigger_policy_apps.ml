@@ -4,6 +4,40 @@ open Test_server_slack_trigger_policy_fixture
 
 module State = Channel_gate_slack_state
 
+let test_a_channel_name_belongs_to_the_receiving_workspace () =
+  with_luna_app @@ fun env _sw base_dir ->
+  let module Channels = Keeper_slack_channel_names in
+  let channel_id = "C4SCOPED" in
+  let other = { sol_app with team_id = "T4OTHER" } in
+  let read writer app =
+    Server_slack_original_messages.resolve_channel_name ~writer ~clock:(Eio.Stdenv.clock env)
+      ~base_dir ~app ~channel_id
+  in
+  let resolve = read Server_slack_keeper_queue_entry.Owner_message in
+  let guest = read Server_slack_keeper_queue_entry.Guest_message in
+  Keeper_connector_names.remember ~base_dir ~connector:State.channel
+    ~scope:Keeper_connector_names.Channel ~id:channel_id ~name:"old-global" ();
+  Keeper_connector_names.remember_slack_channels ~base_dir ~team_id:luna_app.team_id
+    [ channel_id, "general" ];
+  Keeper_connector_names.remember_slack_channels ~base_dir ~team_id:other.team_id
+    [ channel_id, "design" ];
+  let book = Channels.open_app ~keeper_name:luna_app.keeper_name ~team_id:luna_app.team_id in
+  Fun.protect ~finally:(fun () -> Channels.close book) @@ fun () ->
+  check (option string) "a guest does not query the workspace directory" None (guest luna_app);
+  check (option string) "the current workspace" (Some "general") (resolve luna_app);
+  check (option string) "the app already knows the conversation" (Some "general")
+    (guest luna_app);
+  check (option string) "a guest from the old workspace cannot see this app's names" None
+    (guest { luna_app with team_id = other.team_id });
+  check (option string) "the other workspace" (Some "design") (resolve other);
+  check (option string) "a later arrival from the old workspace" (Some "design")
+    (resolve { luna_app with team_id = other.team_id });
+  check (option string) "only the receiving app learned its own label" (Some "general")
+    (Channels.lookup book ~channel_id);
+  Channels.remember book ~channel_id ~name:"new-name";
+  check (option string) "the current app has a fresher name" (Some "new-name")
+    (resolve luna_app)
+
 let test_a_name_seen_once_is_remembered () =
   with_temp_base (fun () ->
       Eio_main.run @@ fun env ->
@@ -456,11 +490,8 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
   Eio.Switch.run @@ fun sw ->
   let base = Env_config_core.base_path () in
   (* Known names: the app's bot token is never used to ask Slack for them. *)
-  List.iter
-    (fun id ->
-       Keeper_connector_names.remember ~base_dir:base ~connector:State.channel
-         ~scope:Keeper_connector_names.Channel ~id ~name:id ())
-    [ "C900"; "D900" ];
+  Keeper_connector_names.remember_slack_channels ~base_dir:base ~team_id:"TAPP"
+    [ "C900", "C900"; "D900", "D900" ];
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let reached = ref [] in
   let candidates = ref [] in
@@ -505,11 +536,8 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   Eio.Switch.run @@ fun sw ->
   let base = Env_config_core.base_path () in
   let channels = [ "C910"; "G911"; "G912"; "D913"; "D914"; "C915"; "C916" ] in
-  List.iter
-    (fun id ->
-       Keeper_connector_names.remember ~base_dir:base ~connector:State.channel
-         ~scope:Keeper_connector_names.Channel ~id ~name:id ())
-    channels;
+  Keeper_connector_names.remember_slack_channels ~base_dir:base ~team_id:"TAPP"
+    (List.map (fun id -> id, id) channels);
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let candidates = ref [] in
   let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery) ~channel
@@ -1486,6 +1514,8 @@ let suites =
             test_a_missing_author_name_is_not_replaced_by_the_id
       ; test_case "a name seen once is remembered" `Quick
             test_a_name_seen_once_is_remembered
+      ; test_case "a channel name belongs to the receiving workspace" `Quick
+            test_a_channel_name_belongs_to_the_receiving_workspace
       ; test_case "own bot mention reads as its Keeper" `Quick
             test_own_bot_mention_reads_as_its_keeper
       ; test_case "ambient receipt uses the event workspace without changing the route" `Quick

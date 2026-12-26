@@ -504,7 +504,7 @@ let as_asked review origin =
 let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
   let turn = review.turn in
   let base_path = turn.config.base_path and keeper_name = turn.meta.name in
-  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+  let redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
   (* A person or the judge decides on this text, so a mask may not hide what
      runs behind a secret. *)
   let redact_text = Keeper_secret_redaction.redact_approval_text redaction in
@@ -557,9 +557,13 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     | Unauthorized | Obsolete -> Gate.Ineligible
     | Verification_pending _ -> Gate.Unverified
   in
+  let destination =
+    Target.place ~config:turn.config ~meta:turn.meta ~continuation:turn.continuation
+      ~tool_name:review.tool_name ~input:review.input review.target
+  in
   let decide ?cycle_grant facts =
     match sender_status turn facts with
-    | Current _ -> Gate.decide_review ?cycle_grant ~authorize request
+    | Current _ -> Gate.decide_review ?cycle_grant ~destination ~authorize request
     | Changed -> Error Gate.Authority_changed
     | Pending _ -> Error Gate.Authority_unverified
   in

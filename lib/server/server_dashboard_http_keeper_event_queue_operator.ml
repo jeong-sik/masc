@@ -157,6 +157,88 @@ let record_audit record =
       ]
 ;;
 
+(* Every admin action on one queue row runs here, whichever route asked, so
+   each one leaves who asked for it. *)
+let run_recorded ~config ~actor ~keeper_name operation =
+  let source_ref, source_incarnation, action, operator_operation_id =
+    match operation with
+    | Cancel
+        { source_ref
+        ; source_incarnation
+        ; operator_operation_id
+        ; _
+        } ->
+      source_ref, source_incarnation, "cancel", Some operator_operation_id
+    | Transfer
+        { source_ref
+        ; source_incarnation
+        ; operator_operation_id
+        ; _
+        } ->
+      source_ref, source_incarnation, "transfer", Some operator_operation_id
+    | Reprioritize { source_ref; source_incarnation; _ } ->
+      source_ref, source_incarnation, "reprioritize", None
+  in
+  let result =
+    Execute.run
+      ~config
+      ~keeper_name
+      operation
+  in
+  (match result with
+   | Ok { Execute.completion = Execute.Complete; _ } ->
+     Log.Keeper.info
+       "keeper_event_queue_operator: applied keeper=%s action=%s"
+       keeper_name
+       action
+   | Ok { Execute.completion = Execute.Committed_followup_failed; _ } ->
+     Log.Keeper.warn
+       "keeper_event_queue_operator: committed follow-up incomplete keeper=%s action=%s"
+       keeper_name
+       action
+   | Error _ ->
+     Log.Keeper.warn
+       "keeper_event_queue_operator: rejected keeper=%s action=%s"
+       keeper_name
+       action);
+  let audit =
+    record_audit (fun () ->
+      let source_details =
+        match result with
+        | Ok { Execute.audit_source = Some source; _ } ->
+          [ "post_id", `String source.Execute.post_id
+          ; "payload_kind", `String source.payload_kind
+          ]
+        | Ok { Execute.audit_source = None; _ } | Error _ -> []
+      in
+      Audit_log.log_action
+        config
+        ~agent_id:actor
+        ~action:(Audit_log.Custom "keeper_event_queue_operator")
+        ~details:
+          (`Assoc
+            (([ "keeper_name", `String keeper_name
+              ; "action", `String action
+              ; "source_ref", `String source_ref
+              ; ( "source_incarnation"
+                , `String (Int64.to_string source_incarnation) )
+              ]
+              @ (match operator_operation_id with
+                 | Some value ->
+                   [ "operator_operation_id", `String value ]
+                 | None -> []))
+             @ source_details))
+        ~outcome:
+          (match result with
+           | Ok { Execute.completion = Execute.Complete; _ } -> Audit_log.Success
+           | Ok { Execute.completion = Execute.Committed_followup_failed; _ } ->
+             Audit_log.Failure "transition committed; follow-up incomplete"
+           | Error detail -> Audit_log.Failure detail)
+        ())
+  in
+  result, audit
+;;
+
 let handle_post state ~actor request reqd ~keeper_name body =
   let respond ?(status = `OK) json =
     Http.Response.json_value ~status ~request json reqd
@@ -182,82 +264,7 @@ let handle_post state ~actor request reqd ~keeper_name body =
           ])
     | Ok operation ->
       let config = Mcp_server.workspace_config state in
-      let source_ref, source_incarnation, action, operator_operation_id =
-        match operation with
-        | Cancel
-            { source_ref
-            ; source_incarnation
-            ; operator_operation_id
-            ; _
-            } ->
-          source_ref, source_incarnation, "cancel", Some operator_operation_id
-        | Transfer
-            { source_ref
-            ; source_incarnation
-            ; operator_operation_id
-            ; _
-            } ->
-          source_ref, source_incarnation, "transfer", Some operator_operation_id
-        | Reprioritize { source_ref; source_incarnation; _ } ->
-          source_ref, source_incarnation, "reprioritize", None
-      in
-      let result =
-        Execute.run
-          ~config
-          ~keeper_name
-          operation
-      in
-      (match result with
-       | Ok { Execute.completion = Execute.Complete; _ } ->
-         Log.Keeper.info
-           "keeper_event_queue_operator: applied keeper=%s action=%s"
-           keeper_name
-           action
-       | Ok { Execute.completion = Execute.Committed_followup_failed; _ } ->
-         Log.Keeper.warn
-           "keeper_event_queue_operator: committed follow-up incomplete keeper=%s action=%s"
-           keeper_name
-           action
-       | Error _ ->
-         Log.Keeper.warn
-           "keeper_event_queue_operator: rejected keeper=%s action=%s"
-           keeper_name
-           action);
-      let audit =
-        record_audit (fun () ->
-          let source_details =
-            match result with
-            | Ok { Execute.audit_source = Some source; _ } ->
-              [ "post_id", `String source.Execute.post_id
-              ; "payload_kind", `String source.payload_kind
-              ]
-            | Ok { Execute.audit_source = None; _ } | Error _ -> []
-          in
-          Audit_log.log_action
-            config
-            ~agent_id:actor
-            ~action:(Audit_log.Custom "keeper_event_queue_operator")
-            ~details:
-              (`Assoc
-                (([ "keeper_name", `String keeper_name
-                  ; "action", `String action
-                  ; "source_ref", `String source_ref
-                  ; ( "source_incarnation"
-                    , `String (Int64.to_string source_incarnation) )
-                  ]
-                  @ (match operator_operation_id with
-                     | Some value ->
-                       [ "operator_operation_id", `String value ]
-                     | None -> []))
-                 @ source_details))
-            ~outcome:
-              (match result with
-               | Ok { Execute.completion = Execute.Complete; _ } -> Audit_log.Success
-               | Ok { Execute.completion = Execute.Committed_followup_failed; _ } ->
-                 Audit_log.Failure "transition committed; follow-up incomplete"
-               | Error detail -> Audit_log.Failure detail)
-            ())
-      in
+      let result, audit = run_recorded ~config ~actor ~keeper_name operation in
       match result with
       | Ok outcome ->
         respond

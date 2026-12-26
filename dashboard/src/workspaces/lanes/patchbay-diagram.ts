@@ -13,6 +13,7 @@
 
 import { parseModuleAddr, splitInJack, splitOutJack } from './patchbay-address'
 import type { ChannelNames } from './patchbay-channel-filter'
+import type { ChannelNamesForCable } from './patchbay-slack-channels'
 import { hasGate } from './patchbay-gate'
 import {
   humanFilterLabel,
@@ -153,7 +154,7 @@ export function patchDiagram(
   patch: Pick<PatchbayPatch, 'cables' | 'utilities'>,
   layout: PatchbayRackLayout,
   groupNameById: ReadonlyMap<string, string>,
-  channelNames?: ChannelNames,
+  channelNamesFor?: ChannelNamesForCable,
 ): PatchDiagram {
   const lines = ['flowchart LR']
   const nodeAt = new Map<string, { readonly id: string; readonly address: string }>()
@@ -196,7 +197,7 @@ export function patchDiagram(
   }
 
   const draw = (wire: DiagramCable, index: number, count: number) => {
-    const label = edgeLabel(wire.cable, count, groupNameById, channelNames)
+    const label = edgeLabel(wire.cable, count, groupNameById, channelNamesFor?.(wire.cable))
     const line = edgeLine(wire, patch.utilities)
     return `  ${edgeText(diagramEdgeId(index), wire.from, wire.to, line, label)}`
   }

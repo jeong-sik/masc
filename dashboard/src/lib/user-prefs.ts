@@ -9,13 +9,14 @@
  */
 
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
+import { isPictureTheme, THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { persistentSignal } from './persisted-ui-signal'
 import { isRecord } from './type-guards'
 
 export const USER_PREFS_STORAGE_KEY = 'masc:user-prefs:v1'
 
-export type ThemePreset = 'system' | 'dark' | 'midnight' | 'ash' | 'light' | 'paper-sepia'
+export type { ThemePreset }
 type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
 type ThemeId = 'dark' | 'light'
 type ContrastId = 'normal' | 'high'
@@ -28,7 +29,7 @@ export type ReduceMotionPref = 'system' | 'on' | 'off'
 export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
-/** What the Lanes screen is drawn as: the list, or a look of `workspaces/lanes/looks/catalogue.ts`. */
+/** Each scene has its own renderer. Adding a dashboard theme does not register a scene. */
 export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
 export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
 /** What the picture button offers until this tab has shown a picture. */
@@ -57,15 +58,6 @@ export interface UserPrefs {
   readonly echoCancellation: boolean
   readonly autoGainControl: boolean
 }
-
-export const THEME_PRESETS: readonly ThemePreset[] = [
-  'system',
-  'dark',
-  'midnight',
-  'ash',
-  'light',
-  'paper-sepia',
-] as const
 
 export const ACCENT_IDS: readonly AccentId[] = [
   'brass',
@@ -223,15 +215,20 @@ const storedPrefs = persistentSignal<UserPrefs>({
 export const userPrefs: ReadonlySignal<UserPrefs> = storedPrefs
 
 const systemLight = signal(false)
+const systemHighContrast = signal(false)
+const forcedColors = signal(false)
 
 export const concreteTheme = computed<ConcreteThemePreset>(() => {
   const preset = userPrefs.value.theme
   return preset === 'system' ? (systemLight.value ? 'light' : 'dark') : preset
 })
 
-export const activeTheme = computed<ThemeId>(() => {
-  const preset = concreteTheme.value
-  return preset === 'light' || preset === 'paper-sepia' ? 'light' : 'dark'
+export const activeTheme = computed<ThemeId>(() => THEMES[concreteTheme.value].scheme)
+
+/** The picker needs to explain this even before the first picture is chosen. */
+export const contrastHidesArtwork = computed(() => {
+  const { contrast } = userPrefs.value
+  return forcedColors.value || contrast === 'high' || (contrast === 'auto' && systemHighContrast.value)
 })
 
 export const activeContrast = computed<ContrastId | null>(() => {
@@ -251,6 +248,8 @@ function applyDocumentPrefs(): void {
   else root.dataset.contrast = contrast
 
   root.dataset.themePreset = concreteTheme.value
+  if (isPictureTheme(prefs.theme) && !contrastHidesArtwork.value) root.dataset.dashboardLook = prefs.theme
+  else delete root.dataset.dashboardLook
   root.dataset.accent = prefs.accent
   root.dataset.lang = prefs.language
   root.lang = prefs.language
@@ -332,21 +331,26 @@ export function initUserPrefs(): () => void {
   const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, prefs.contrast)
   const language = pickLanguage(params.get('lang'), prefs.language)
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')
+  const high = window.matchMedia?.('(prefers-contrast: more)')
+  const forced = window.matchMedia?.('(forced-colors: active)')
+  const syncDisplay = () => batch(() => {
+    systemLight.value = scheme?.matches ?? false
+    systemHighContrast.value = high?.matches ?? false
+    forcedColors.value = forced?.matches ?? false
+  })
 
   batch(() => {
-    systemLight.value = scheme?.matches ?? false
+    syncDisplay()
     if (theme !== prefs.theme || contrast !== prefs.contrast || language !== prefs.language) {
       updateUserPrefs({ theme, contrast, language })
     }
   })
 
-  const onSchemeChange = (event: MediaQueryListEvent) => {
-    systemLight.value = event.matches
-  }
-  scheme?.addEventListener('change', onSchemeChange)
+  const queries = [scheme, high, forced]
+  for (const query of queries) query?.addEventListener('change', syncDisplay)
   const disposeEffect = effect(applyDocumentPrefs)
   return () => {
     disposeEffect()
-    scheme?.removeEventListener('change', onSchemeChange)
+    for (const query of queries) query?.removeEventListener('change', syncDisplay)
   }
 }

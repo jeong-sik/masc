@@ -144,10 +144,7 @@ let iso8601_of_ms ms =
 
 let play_origin_of_request request =
   match Env_config_core.masc_http_base_url_opt () with
-  | Some url ->
-    if Play_invite.is_http_public_base_url url
-    then Ok url
-    else Error Play_invite.Public_base_url_not_http
+  | Some base -> Ok base.Public_base_url.text
   | None ->
     ignore request;
     (match Server_request_authority.current () with

@@ -15,3 +15,6 @@ type validated_uri =
 val http_scheme_to_string : http_scheme -> string
 
 val parse_uri : string -> (validated_uri, Http_error.http_error) result
+(** The host and the port are the ones in the text: a URL whose server is not
+    read as it is written is refused ({!Url_text.read_as_written}). The message
+    of a refusal leaves out the query and a user name. *)

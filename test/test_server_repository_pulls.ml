@@ -605,6 +605,8 @@ let test_bad_endpoint_keys_are_invalid () =
     ; "graphql_url = \"http://ghe.example/api/graphql\"", "a plaintext endpoint would publish the token"
     ; "graphql_url = \"ghe.example/api/graphql\"", "a schemeless endpoint is not a URL"
     ; "graphql_url = \"https://\"", "a bare scheme names no endpoint"
+    ; ( "graphql_url = \"https://192.0.2.7.sslip.example/api/graphql\""
+      , "the token would go to the address the name starts with" )
     ; "graphql_url = 42", "a non-string endpoint is not a URL"
     ]
   in
@@ -625,6 +627,37 @@ let test_bad_endpoint_keys_are_invalid () =
       | Facts.Reader_declaration_invalid _ -> ()
       | _ -> failf "%s: %s" declaration why)
     cases
+
+let test_rejected_endpoint_values_stay_out_of_reader_responses () =
+  let base_path = temp_base_path () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  register base_path;
+  let marker = "private-fixture" in
+  let check_response ~key ~rule rest =
+    declare_reader ~rest base_path;
+    let snapshot =
+      Pulls.refresh ~now ~http_post:never_called ~config:(Masc.Workspace.default_config base_path)
+        ~previous:Facts.initial
+    in
+    match snapshot.reader with
+    | Facts.Reader_declaration_invalid reason ->
+      let response = Facts.reader_to_yojson snapshot.reader |> Yojson.Safe.to_string in
+      Alcotest.(check bool) "the refusal identifies the field" true
+        (String_util.contains_substring reason key);
+      Alcotest.(check bool) "the refusal explains the rule" true
+        (String_util.contains_substring reason rule);
+      Alcotest.(check bool) "the response omits the supplied value" false
+        (String_util.contains_substring response marker)
+    | _ -> failf "expected a rejected %s before reading the token" key
+  in
+  let check_value ~key ~rule value =
+    check_response ~key ~rule (Printf.sprintf "%s = %S\n" key value)
+  in
+  check_value ~key:"graphql_url" ~rule:"https://"
+    ("https://" ^ marker ^ "@example.invalid/graphql");
+  check_value ~key:"github_host" ~rule:"bare hostname" (marker ^ "@example.invalid");
+  check_value ~key:"github_host" ~rule:"graphql_url" (marker ^ ".invalid");
+  check_response ~key:"runtime.toml" ~rule:"TOML" ("graphql_url = \"" ^ marker)
 
 let test_reader_ready_reads_with_the_token_file () =
   let base_path = ready_base_path ~token:"gho_from_file" in
@@ -1432,6 +1465,10 @@ let () =
             "bad endpoint keys are invalid"
             `Quick
             test_bad_endpoint_keys_are_invalid
+        ; Alcotest.test_case
+            "the reader response omits rejected endpoint values"
+            `Quick
+            test_rejected_endpoint_values_stay_out_of_reader_responses
         ; Alcotest.test_case
             "explicit default host needs no endpoint"
             `Quick

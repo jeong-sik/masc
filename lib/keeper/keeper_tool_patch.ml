@@ -158,6 +158,41 @@ let operation_label = function
   | Insert_before_line _ -> "insert_before_line"
 ;;
 
+let operation_of_args args =
+  match Safe_ops.json_string ~default:"" "old_string" args with
+  | "" ->
+    let line = Safe_ops.json_int ~default:0 "insert_before_line" args in
+    if line > 0
+    then
+      Some
+        (Insert_before_line
+           { line; text = Safe_ops.json_string ~default:"" "insert_text" args })
+    else None
+  | old_string ->
+    Some
+      (Replace
+         { old_string
+         ; new_string = Safe_ops.json_string ~default:"" "new_string" args
+         ; replace_all = Safe_ops.json_bool ~default:false "replace_all" args
+         })
+;;
+
+let args_of_operation : operation -> (string * Yojson.Safe.t) list = function
+  | Replace { old_string; new_string; replace_all } ->
+    [ "old_string", `String old_string
+    ; "new_string", `String new_string
+    ; "replace_all", `Bool replace_all
+    ]
+  | Insert_before_line { line; text } ->
+    [ "insert_before_line", `Int line; "insert_text", `String text ]
+;;
+
+let result_fields : operation -> (string * Yojson.Safe.t) list = function
+  | Replace { replace_all; _ } -> [ "replace_all", `Bool replace_all ]
+  | Insert_before_line { line; text } ->
+    [ "insert_before_line", `Int line; "inserted", `String text ]
+;;
+
 let is_blank_char c = Char.equal c ' ' || Char.equal c '\t'
 
 (* The lines of [content], counted the way an editor shows them: a file

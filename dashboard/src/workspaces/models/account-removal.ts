@@ -35,8 +35,8 @@ function calledBy(settings: ModelSettings, account: string, places: readonly Mod
   ]
   const told = places.map((place) => callerSpot(place.in))
   const names = listWords(callers.filter((caller) => !told.includes(callerSpot(caller))).map((caller) => resolveCopy(callerWords(caller))))
-  if (places.length > 0) return names === '' ? null : say(`그 밖에 부르는 곳: ${names}.`, `Also called by ${names}.`)
-  return callers.length > 0 ? say(`부르는 곳: ${names}.`, `Called by ${names}.`) : say('부르는 곳이 없습니다.', 'Nothing calls it.')
+  if (places.length > 0) return names === '' ? null : say(`그 밖에 호출하는 곳: ${names}.`, `Also called by ${names}.`)
+  return callers.length > 0 ? say(`호출하는 곳: ${names}.`, `Called by ${names}.`) : say('호출하는 곳이 없습니다.', 'Nothing calls it.')
 }
 
 export interface AccountRemovalProps {
@@ -57,7 +57,7 @@ export function AccountRemoval({ service, account, onClose }: AccountRemovalProp
   const { places } = lost
   const bare = emptied(stored, 'order', places)
   const called = bare.length === 0 ? calledBy(stored, account.name, places) : null
-  const title = say(`「${account.label}」 계정의 연결을 끊을까요?`, `Disconnect “${account.label}”?`)
+  const title = say(`「${account.label}」 계정의 연결을 끊으시겠습니까?`, `Disconnect “${account.label}”?`)
   return html`
     <div className="mdl-note" role="group" aria-label=${title} data-testid="models-account-removal" onKeyDown=${preventRepeatedEnter}>
       <div className="mdl-note-text">

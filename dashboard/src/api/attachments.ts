@@ -408,6 +408,36 @@ export interface UploadAttachmentOptions {
   readonly fetchImpl?: typeof fetch
 }
 
+function interrupted(epoch: number, signal: AbortSignal | undefined, action: 'upload' | 'read'): ApiError | null {
+  if (!isEpochCurrent(epoch)) {
+    return { kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false }
+  }
+  if (!signal?.aborted) return null
+  const message = action === 'upload' ? '업로드가 취소되었습니다.' : '요청이 취소되었습니다.'
+  return { kind: 'aborted', status: null, code: null, message, retryable: false }
+}
+
+// Keep the subscription until the body has been read, not just until
+// headers arrive. A cached response can finish even after cancel().
+function attachmentTransfer(caller: AbortSignal | undefined, action: 'upload' | 'read') {
+  const epoch = currentSessionEpoch()
+  const controller = new AbortController()
+  const abort = () => controller.abort(caller?.reason)
+  if (caller?.aborted) abort()
+  else caller?.addEventListener('abort', abort, { once: true })
+  const unsubscribe = sessionEpoch.subscribe((next) => {
+    if (next !== epoch) controller.abort('epoch_stale')
+  })
+  return {
+    signal: controller.signal,
+    interruption: () => interrupted(epoch, controller.signal, action),
+    release: () => {
+      unsubscribe()
+      caller?.removeEventListener('abort', abort)
+    },
+  }
+}
+
 /**
  * Uploads a single File/Blob to `POST /api/v1/attachments` as raw binary with
  * verified `Content-Type` and optional `X-Filename` header. A file over the
@@ -427,20 +457,6 @@ export async function uploadAttachment(
     })
   }
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
-  const startEpoch = currentSessionEpoch()
-  if (opts.signal?.aborted) {
-    return err({ kind: 'aborted', status: null, code: null, message: '업로드가 취소되었습니다.', retryable: false })
-  }
-
-  const controller = new AbortController()
-  const onCallerAbort = () => controller.abort(opts.signal?.reason)
-  opts.signal?.addEventListener('abort', onCallerAbort, { once: true })
-  const unsubEpoch = sessionEpoch.subscribe((ep) => {
-    if (ep !== startEpoch && !controller.signal.aborted) {
-      controller.abort('epoch_stale')
-    }
-  })
-
   const rawMime = (opts.mimeType ?? file.type ?? '').trim()
   const filename = opts.filename ?? (file instanceof File ? file.name : undefined)
   // RFC workspace-documents-arrive-as-pages-and-text §3.1: upload all 9 document
@@ -452,10 +468,8 @@ export async function uploadAttachment(
     ? 'application/octet-stream'
     : rawMime || 'application/octet-stream'
 
+  const transfer = attachmentTransfer(opts.signal, 'upload')
   const executeOnce = async (): Promise<Result<AttachmentRef, ApiError>> => {
-    if (!isEpochCurrent(startEpoch)) {
-      return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
-    }
     const extra: Record<string, string> = {
       Accept: 'application/json',
       'Content-Type': resolvedMime,
@@ -468,6 +482,8 @@ export async function uploadAttachment(
     }
 
     opts.onProgress?.(15)
+    const beforeSend = transfer.interruption()
+    if (beforeSend) return err(beforeSend)
     let response: Response
     try {
       response = await fetchImpl(resolveWorkspaceUrl('/api/v1/attachments'), {
@@ -475,15 +491,11 @@ export async function uploadAttachment(
         credentials: 'same-origin',
         headers: buildAttachmentAuthHeaders('POST', extra),
         body: file,
-        signal: controller.signal,
+        signal: transfer.signal,
       })
     } catch (cause) {
-      if (!isEpochCurrent(startEpoch)) {
-        return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false, cause })
-      }
-      if (controller.signal.aborted) {
-        return err({ kind: 'aborted', status: null, code: null, message: '업로드가 취소되었습니다.', retryable: false, cause })
-      }
+      const stopped = transfer.interruption()
+      if (stopped) return err({ ...stopped, cause })
       return err({
         kind: 'network',
         status: null,
@@ -494,8 +506,10 @@ export async function uploadAttachment(
       })
     }
 
-    if (!isEpochCurrent(startEpoch)) {
-      return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
+    const afterHeaders = transfer.interruption()
+    if (afterHeaders) {
+      await response.body?.cancel().catch(() => {})
+      return err(afterHeaders)
     }
 
     let parsedBody: unknown = null
@@ -508,6 +522,8 @@ export async function uploadAttachment(
       parsedBody = null
     }
 
+    const afterBody = transfer.interruption()
+    if (afterBody) return err(afterBody)
     if (!response.ok) {
       return err(classifyUploadFailure(response.status, parsedBody))
     }
@@ -533,7 +549,11 @@ export async function uploadAttachment(
   }
 
   try {
-    const limits = await fetchAttachmentLimits(fetchImpl, controller.signal)
+    const cancelled = transfer.interruption()
+    if (cancelled) return err(cancelled)
+    const limits = await fetchAttachmentLimits(fetchImpl, transfer.signal)
+    const afterLimits = transfer.interruption()
+    if (afterLimits) return err(afterLimits)
     if (limits !== null) {
       const limit = uploadLimitOf(limits, resolvedMime.toLowerCase(), isDocumentUpload)
       if (file.size > limit) {
@@ -542,22 +562,26 @@ export async function uploadAttachment(
     }
     const prevCsrf = getActiveCsrfToken()
     const first = await executeOnce()
+    const afterUpload = transfer.interruption()
+    if (afterUpload) return err(afterUpload)
     if (
       !first.ok
       && first.error.kind === 'csrf_rejected'
       && canAccessMemberWorkspace(authSession.peek())
       && 'accountId' in authSession.peek()
-      && isEpochCurrent(startEpoch)
     ) {
       const refreshed = await refreshSessionCsrf(fetchImpl)
-      if (refreshed && refreshed !== prevCsrf && isEpochCurrent(startEpoch)) {
-        return await executeOnce()
+      const afterRefresh = transfer.interruption()
+      if (afterRefresh) return err(afterRefresh)
+      if (refreshed && refreshed !== prevCsrf) {
+        const retry = await executeOnce()
+        const afterRetry = transfer.interruption()
+        return afterRetry ? err(afterRetry) : retry
       }
     }
     return first
   } finally {
-    unsubEpoch()
-    opts.signal?.removeEventListener('abort', onCallerAbort)
+    transfer.release()
   }
 }
 
@@ -570,10 +594,75 @@ export interface FetchAttachmentBlobOptions {
   readonly fetchImpl?: typeof fetch
 }
 
-/** The whole body, or `null` when it is empty. */
-async function readBlob(response: Response, contentType: string): Promise<Blob | null> {
-  const body = await response.arrayBuffer()
-  return body.byteLength > 0 ? new Blob([body], { type: contentType }) : null
+type AttachmentBytes = { readonly blob: Blob; readonly contentType: string; readonly disposition: string | null }
+
+// Each caller has already checked the attachment ID and built its path.
+// A thumbnail and a document page must be raster images. Only rendition
+// endpoints return a structured document error.
+async function readAttachmentBytes(
+  path: string,
+  kind: 'file' | 'thumbnail' | 'page' | 'pdf',
+  opts: DocumentFetchOptions,
+): Promise<Result<AttachmentBytes, ApiError>> {
+  const destination = parseUrl(resolveWorkspaceUrl(path), window.location.origin)
+  if (!destination || destination.origin !== window.location.origin) {
+    return err({ kind: 'validation', status: null, code: 'cross_origin', message: '외부 출처 첨부는 불러올 수 없습니다.', retryable: false })
+  }
+  const transfer = attachmentTransfer(opts.signal, 'read')
+  try {
+    const cancelled = transfer.interruption()
+    if (cancelled) return err(cancelled)
+    const fetchImpl = opts.fetchImpl ?? globalThis.fetch
+    const response = await fetchImpl(destination.href, {
+      method: 'GET',
+      credentials: 'same-origin',
+      mode: 'same-origin',
+      redirect: 'error',
+      headers: buildAttachmentAuthHeaders('GET'),
+      signal: transfer.signal,
+    })
+    const afterHeaders = transfer.interruption()
+    if (afterHeaders) {
+      await response.body?.cancel().catch(() => {})
+      return err(afterHeaders)
+    }
+    if (!response.ok) {
+      let detail: unknown = null
+      if (kind === 'page' || kind === 'pdf') {
+        try { detail = await response.json() } catch { /* No readable error body. */ }
+      } else {
+        await response.body?.cancel().catch(() => {})
+      }
+      return err(transfer.interruption() ?? classifyUploadFailure(response.status, detail))
+    }
+    const contentType = kind === 'pdf'
+      ? 'application/pdf'
+      : response.headers.get('content-type')?.split(';', 1)[0]?.trim() || 'application/octet-stream'
+    if ((kind === 'thumbnail' || kind === 'page') && !isWorkspaceRasterMime(contentType)) {
+      await response.body?.cancel().catch(() => {})
+      return err({ kind: 'validation', status: response.status, code: 'non_raster_mime', message: `지원하지 않는 이미지 형식: ${contentType}`, retryable: false })
+    }
+    const bytes = await response.arrayBuffer()
+    const afterBody = transfer.interruption()
+    if (afterBody) return err(afterBody)
+    if (bytes.byteLength === 0) {
+      return err({ kind: 'decode', status: response.status, code: 'empty_body', message: '첨부 데이터를 읽을 수 없습니다.', retryable: false })
+    }
+    return ok({
+      blob: new Blob([bytes], { type: contentType }),
+      contentType,
+      disposition: response.headers.get('content-disposition'),
+    })
+  } catch (cause) {
+    const stopped = transfer.interruption()
+    if (stopped) return err({ ...stopped, cause })
+    return err({
+      kind: 'network', status: null, code: 'network_error', retryable: true, cause,
+      message: cause instanceof Error ? cause.message : '첨부 조회에 실패했습니다.',
+    })
+  } finally {
+    transfer.release()
+  }
 }
 
 /**
@@ -583,72 +672,17 @@ async function readBlob(response: Response, contentType: string): Promise<Blob |
 export async function fetchAttachmentBlob(
   path: string,
   opts: FetchAttachmentBlobOptions = {},
-): Promise<Result<{ readonly blob: Blob; readonly contentType: string; readonly disposition: string | null }, ApiError>> {
-  const fetchImpl = opts.fetchImpl ?? globalThis.fetch
-  const startEpoch = currentSessionEpoch()
+): Promise<Result<AttachmentBytes, ApiError>> {
   if (!isWorkspaceMediaPath(path)) {
     return err({ kind: 'validation', status: null, code: 'invalid_path', message: '허용되지 않은 첨부 경로입니다.', retryable: false })
   }
-
   const queryParams: Record<string, string | number | undefined> = {}
   if (isWorkspaceAttachmentPath(path)) {
     if (typeof opts.maxPx === 'number' && opts.maxPx > 0) queryParams.max_px = Math.trunc(opts.maxPx)
     if (opts.format) queryParams.format = opts.format
-    if (opts.download) queryParams.download = 1
-  } else if (opts.download) {
-    queryParams.download = 1
   }
-  const requestPath = appendAttachmentQuery(path, queryParams)
-  const destination = parseUrl(resolveWorkspaceUrl(requestPath), window.location.origin)
-  if (!destination || destination.origin !== window.location.origin) {
-    return err({ kind: 'validation', status: null, code: 'cross_origin', message: '외부 출처 첨부는 불러올 수 없습니다.', retryable: false })
-  }
-
-  let response: Response
-  try {
-    response = await fetchImpl(destination.href, {
-      method: 'GET',
-      credentials: 'same-origin',
-      mode: 'same-origin',
-      redirect: 'error',
-      headers: buildAttachmentAuthHeaders('GET'),
-      signal: opts.signal,
-    })
-  } catch (cause) {
-    if (opts.signal?.aborted) {
-      return err({ kind: 'aborted', status: null, code: null, message: '요청이 취소되었습니다.', retryable: false, cause })
-    }
-    return err({
-      kind: 'network',
-      status: null,
-      code: 'network_error',
-      message: cause instanceof Error ? cause.message : '첨부 조회에 실패했습니다.',
-      retryable: true,
-      cause,
-    })
-  }
-
-  if (!isEpochCurrent(startEpoch)) {
-    await response.body?.cancel().catch(() => {})
-    return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
-  }
-
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {})
-    return err(classifyUploadFailure(response.status, null))
-  }
-
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim() || 'application/octet-stream'
-  if (opts.requireRasterImage && !isWorkspaceRasterMime(contentType)) {
-    await response.body?.cancel().catch(() => {})
-    return err({ kind: 'validation', status: response.status, code: 'non_raster_mime', message: `지원하지 않는 이미지 형식: ${contentType}`, retryable: false })
-  }
-
-  const blob = await readBlob(response, contentType)
-  if (!blob) {
-    return err({ kind: 'decode', status: response.status, code: 'empty_body', message: '첨부 데이터를 읽을 수 없습니다.', retryable: false })
-  }
-  return ok({ blob, contentType, disposition: response.headers.get('content-disposition') })
+  if (opts.download) queryParams.download = 1
+  return readAttachmentBytes(appendAttachmentQuery(path, queryParams), opts.requireRasterImage ? 'thumbnail' : 'file', opts)
 }
 
 function defaultFilenameForMime(id: string, mimeType: string): string {
@@ -703,12 +737,15 @@ export async function downloadAttachment(
   att: Pick<AttachmentRef, 'url' | 'id' | 'mime_type' | 'filename'>,
   opts: { readonly fetchImpl?: typeof fetch; readonly signal?: AbortSignal } = {},
 ): Promise<Result<void, ApiError>> {
+  const epoch = currentSessionEpoch()
   const res = await fetchAttachmentBlob(att.url, {
     download: true,
     signal: opts.signal,
     fetchImpl: opts.fetchImpl,
   })
   if (!res.ok) return res
+  const stopped = interrupted(epoch, opts.signal, 'read')
+  if (stopped) return err(stopped)
   triggerBlobDownload(
     res.value.blob,
     att.filename?.trim() || dispositionFilename(res.value.disposition)
@@ -1095,65 +1132,9 @@ export async function fetchDocumentPageBlob(
   if (!path) {
     return err({ kind: 'validation', status: null, code: 'invalid_page', message: '올바르지 않은 페이지 요청입니다.', retryable: false })
   }
-  const fetchImpl = opts.fetchImpl ?? globalThis.fetch
-  const startEpoch = currentSessionEpoch()
-  const destination = parseUrl(resolveWorkspaceUrl(path), window.location.origin)
-  if (!destination || destination.origin !== window.location.origin) {
-    return err({ kind: 'validation', status: null, code: 'cross_origin', message: '외부 출처 페이지는 불러올 수 없습니다.', retryable: false })
-  }
-
-  let response: Response
-  try {
-    response = await fetchImpl(destination.href, {
-      method: 'GET',
-      credentials: 'same-origin',
-      mode: 'same-origin',
-      redirect: 'error',
-      headers: buildAttachmentAuthHeaders('GET'),
-      signal: opts.signal,
-    })
-  } catch (cause) {
-    if (opts.signal?.aborted) {
-      return err({ kind: 'aborted', status: null, code: null, message: '요청이 취소되었습니다.', retryable: false, cause })
-    }
-    return err({
-      kind: 'network',
-      status: null,
-      code: 'network_error',
-      message: cause instanceof Error ? cause.message : '문서 페이지를 불러오지 못했습니다.',
-      retryable: true,
-      cause,
-    })
-  }
-
-  if (!isEpochCurrent(startEpoch)) {
-    await response.body?.cancel().catch(() => {})
-    return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
-  }
-
-  if (!response.ok) {
-    let body: unknown = null
-    try {
-      body = await response.json()
-    } catch {
-      body = null
-    }
-    return err(classifyUploadFailure(response.status, body))
-  }
-
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim() || 'application/octet-stream'
-  if (!isWorkspaceRasterMime(contentType)) {
-    await response.body?.cancel().catch(() => {})
-    return err({ kind: 'validation', status: response.status, code: 'non_raster_mime', message: `지원하지 않는 페이지 이미지 형식: ${contentType}`, retryable: false })
-  }
-
-  const blob = await readBlob(response, contentType)
-  if (!isEpochCurrent(startEpoch)) {
-    return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
-  }
-  if (!blob) {
-    return err({ kind: 'decode', status: response.status, code: 'empty_body', message: '페이지 이미지를 읽을 수 없습니다.', retryable: false })
-  }
+  const result = await readAttachmentBytes(path, 'page', opts)
+  if (!result.ok) return result
+  const { blob, contentType } = result.value
   return ok({ blob, contentType })
 }
 
@@ -1166,60 +1147,12 @@ export async function downloadDocumentRenditionPdf(
   if (!path) {
     return err({ kind: 'validation', status: null, code: 'invalid_id', message: '올바르지 않은 첨부 ID입니다.', retryable: false })
   }
-  const fetchImpl = opts.fetchImpl ?? globalThis.fetch
-  const startEpoch = currentSessionEpoch()
-  const destination = parseUrl(resolveWorkspaceUrl(path), window.location.origin)
-  if (!destination || destination.origin !== window.location.origin) {
-    return err({ kind: 'validation', status: null, code: 'cross_origin', message: '외부 출처 문서는 내려받을 수 없습니다.', retryable: false })
-  }
-
-  let response: Response
-  try {
-    response = await fetchImpl(destination.href, {
-      method: 'GET',
-      credentials: 'same-origin',
-      mode: 'same-origin',
-      redirect: 'error',
-      headers: buildAttachmentAuthHeaders('GET'),
-      signal: opts.signal,
-    })
-  } catch (cause) {
-    if (opts.signal?.aborted) {
-      return err({ kind: 'aborted', status: null, code: null, message: '다운로드가 취소되었습니다.', retryable: false, cause })
-    }
-    return err({
-      kind: 'network',
-      status: null,
-      code: 'network_error',
-      message: cause instanceof Error ? cause.message : 'PDF 변환 다운로드에 실패했습니다.',
-      retryable: true,
-      cause,
-    })
-  }
-
-  if (!isEpochCurrent(startEpoch)) {
-    await response.body?.cancel().catch(() => {})
-    return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
-  }
-
-  if (!response.ok) {
-    let body: unknown = null
-    try {
-      body = await response.json()
-    } catch {
-      body = null
-    }
-    return err(classifyUploadFailure(response.status, body))
-  }
-
-  const blob = await readBlob(response, 'application/pdf')
-  if (!isEpochCurrent(startEpoch)) {
-    return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: '세션이 변경되었습니다.', retryable: false })
-  }
-  if (!blob) {
-    return err({ kind: 'decode', status: response.status, code: 'empty_body', message: 'PDF 데이터를 읽을 수 없습니다.', retryable: false })
-  }
-
+  const epoch = currentSessionEpoch()
+  const result = await readAttachmentBytes(path, 'pdf', opts)
+  if (!result.ok) return result
+  const stopped = interrupted(epoch, opts.signal, 'read')
+  if (stopped) return err(stopped)
+  const { blob } = result.value
   const baseName = att.filename?.trim() || defaultFilenameForMime(att.id, att.mime_type)
   const pdfFilename = baseName.toLowerCase().endsWith('.pdf') ? baseName : `${baseName}.pdf`
   triggerBlobDownload(blob, pdfFilename)

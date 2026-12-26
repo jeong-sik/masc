@@ -288,59 +288,6 @@ type gate_channel =
   ; user_id : string
   }
 
-(* ── Versioned warm caches ───────────────────────────────────────────────── *)
-
-let gate_mode_cache : (Keeper_gate_mode.t * bool) File_version_cache.Strict.t =
-  File_version_cache.Strict.create ~max_entries:64 ()
-;;
-
-let approval_rules_cache :
-    Rules_types.approval_rule list File_version_cache.Strict.t =
-  File_version_cache.Strict.create ~max_entries:64 ()
-;;
-
-let audit_write_gen : int Atomic.t = Atomic.make 0
-
-let (_audit_written_sub : unit -> unit) =
-  Audit.subscribe_written (fun _ ->
-    ignore (Atomic.fetch_and_add audit_write_gen 1))
-;;
-
-type cached_resolved =
-  { audit_gen : int
-  ; queue_rev : int
-  ; dir_stamp : File_version_cache.Strict.version option
-  ; month_stamp : File_version_cache.Strict.version option
-  ; today_stamp : File_version_cache.Strict.version option
-  ; today_path : string
-  ; computed_at : float
-  ; value : resolved_ready
-  }
-
-let resolved_cache_ttl_s = 30.0
-let resolved_cache_max_entries = 64
-let resolved_cache_mu = Stdlib.Mutex.create ()
-
-let resolved_cache : (string * int * int, cached_resolved) Hashtbl.t =
-  Hashtbl.create 16
-;;
-
-let recent_resolved_cache_misses_count : int Atomic.t = Atomic.make 0
-
-module For_testing = struct
-  let clear_caches () =
-    File_version_cache.Strict.clear gate_mode_cache;
-    File_version_cache.Strict.clear approval_rules_cache;
-    Stdlib.Mutex.protect resolved_cache_mu (fun () ->
-      Hashtbl.clear resolved_cache);
-    Atomic.set recent_resolved_cache_misses_count 0
-  ;;
-
-  let recent_resolved_cache_misses () =
-    Atomic.get recent_resolved_cache_misses_count
-  ;;
-end
-
 (* ── Pure projection helpers ─────────────────────────────────────────────── *)
 
 let clamp_int value ~low ~high = Int.max low (Int.min high value)
@@ -531,29 +478,9 @@ let read_judge_lane () : judge_lane =
        Judge_lane_available { lane_id; slots = List.map Registry.lane_slot_id slots })
 ;;
 
-let read_gate_mode_raw ~force ~path ~read_fn ~absent :
-    (Keeper_gate_mode.t * bool, string) result =
-  if force then File_version_cache.Strict.forget gate_mode_cache path;
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    File_version_cache.Strict.forget gate_mode_cache path;
-    Ok (absent, false)
-  | { Unix.st_kind = Unix.S_REG; _ } ->
-    File_version_cache.Strict.load_lstat_regular gate_mode_cache path
-      ~decode:(fun () ->
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ())))
-  | { Unix.st_kind =
-        Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
-    ; _
-    } ->
-    File_version_cache.Strict.forget gate_mode_cache path;
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ()))
-  | exception Unix.Unix_error _ ->
-    File_version_cache.Strict.forget gate_mode_cache path;
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ()))
+let read_gate_mode ~path ~read_fn : (Keeper_gate_mode.t * bool, string) result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ()))
 ;;
 
 let project_mode_status ~base_path ~topology_readiness = function
@@ -588,20 +515,16 @@ let project_mode_status ~base_path ~topology_readiness = function
       }
 ;;
 
-let read_hitl_status ~base_path ~force : hitl_status =
+let read_hitl_status ~force ~base_path : hitl_status =
   let ws_raw =
-    read_gate_mode_raw
-      ~force
+    read_gate_mode
       ~path:(Keeper_gate_path.mode ~base_path)
-      ~read_fn:(fun () -> Keeper_gate_mode.read ~base_path)
-      ~absent:Keeper_gate_mode.Auto_judge
+      ~read_fn:(fun () -> Keeper_gate_mode.read_with ~force ~base_path)
   in
   let ext_raw =
-    read_gate_mode_raw
-      ~force
+    read_gate_mode
       ~path:(Keeper_gate_path.external_mode ~base_path)
-      ~read_fn:(fun () -> Keeper_gate_mode.read_external ~base_path)
-      ~absent:Keeper_gate_mode.default_external
+      ~read_fn:(fun () -> Keeper_gate_mode.read_external_with ~force ~base_path)
   in
   let topology_cache = ref None in
   let topology_readiness () =
@@ -677,32 +600,10 @@ let sort_rules_newest_first rules =
     rules
 ;;
 
-let read_approval_rules ~base_path ~force : rules_result =
-  let path = Keeper_gate_path.always_allowed ~base_path in
-  if force then File_version_cache.Strict.forget approval_rules_cache path;
-  let load_uncached () =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Rules.list_rules ~base_path () |> Result.map sort_rules_newest_first)
-  in
+let read_approval_rules ~force ~base_path : rules_result =
   let loaded =
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      File_version_cache.Strict.forget approval_rules_cache path;
-      Ok []
-    | { Unix.st_kind = Unix.S_REG; _ } ->
-      File_version_cache.Strict.load_lstat_regular
-        approval_rules_cache
-        path
-        ~decode:load_uncached
-    | { Unix.st_kind =
-          Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
-      ; _
-      } ->
-      File_version_cache.Strict.forget approval_rules_cache path;
-      load_uncached ()
-    | exception Unix.Unix_error _ ->
-      File_version_cache.Strict.forget approval_rules_cache path;
-      load_uncached ()
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Rules.list_rules ~force ~base_path () |> Result.map sort_rules_newest_first)
   in
   match loaded with
   | Ok rules -> Rules_ready rules
@@ -721,23 +622,6 @@ let read_approval_rules ~base_path ~force : rules_result =
            error.reason)
     in
     Rules_unavailable sanitized
-;;
-
-let audit_paths ~base_path ~now_ts =
-  let location =
-    Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Audit_approvals)
-  in
-  let audit_dir = Dated_jsonl.Store.dir location in
-  let dated = Dated_jsonl.Store.dated_path location ~ts:now_ts in
-  let month_dir = Filename.concat audit_dir dated.Dated_jsonl.Store.month_dir in
-  audit_dir, month_dir, dated.Dated_jsonl.Store.path
-;;
-
-let capture_audit_stamps ~audit_dir ~month_dir ~today_path =
-  let dir_stamp = File_version_cache.Strict.lstat_any audit_dir in
-  let month_stamp = File_version_cache.Strict.lstat_any month_dir in
-  let today_stamp = File_version_cache.Strict.lstat_any today_path in
-  dir_stamp, month_stamp, today_stamp
 ;;
 
 let unread_history detail : Audit.read_error =
@@ -802,96 +686,14 @@ let read_recent_resolved_of ~(config : Workspace.config) ~now_ts ~limit ~window_
   | Error error -> resolved_unavailable ~base_path error
 ;;
 
-let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force :
-    resolved_result =
-  let audit_dir, month_dir, today_path = audit_paths ~base_path ~now_ts in
-  let key = base_path, limit, window_minutes in
-  let before_gen = Atomic.get audit_write_gen in
-  let before_qrev = Keeper_approval_queue.store_revision_for_workspace ~base_path in
-  let before_dir_stamp, before_month_stamp, before_today_stamp =
-    capture_audit_stamps ~audit_dir ~month_dir ~today_path
-  in
-  let cached_hit =
-    if force
-    then None
-    else
-      Stdlib.Mutex.protect resolved_cache_mu (fun () ->
-        match Hashtbl.find_opt resolved_cache key with
-        | Some entry
-          when entry.audit_gen = before_gen
-               && entry.queue_rev = before_qrev
-               && String.equal entry.today_path today_path
-               && Option.equal
-                    File_version_cache.Strict.same_version
-                    entry.dir_stamp
-                    before_dir_stamp
-               && Option.equal
-                    File_version_cache.Strict.same_version
-                    entry.month_stamp
-                    before_month_stamp
-               && Option.equal
-                    File_version_cache.Strict.same_version
-                    entry.today_stamp
-                    before_today_stamp
-               && now_ts -. entry.computed_at >= 0.0
-               && now_ts -. entry.computed_at < resolved_cache_ttl_s ->
-          Some entry.value
-        | Some _ | None -> None)
-  in
-  match cached_hit with
-  | Some value -> Resolved_ready value
-  | None ->
-    ignore (Atomic.fetch_and_add recent_resolved_cache_misses_count 1);
-    let computed =
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
-        |> decode_history)
-    in
-    (match computed with
-     | Ok value ->
-       let after_gen = Atomic.get audit_write_gen in
-       let after_qrev =
-         Keeper_approval_queue.store_revision_for_workspace ~base_path
-       in
-       let after_dir_stamp, after_month_stamp, after_today_stamp =
-         capture_audit_stamps ~audit_dir ~month_dir ~today_path
-       in
-       if after_gen = before_gen
-          && after_qrev = before_qrev
-          && Option.equal
-               File_version_cache.Strict.same_version
-               before_dir_stamp
-               after_dir_stamp
-          && Option.equal
-               File_version_cache.Strict.same_version
-               before_month_stamp
-               after_month_stamp
-          && Option.equal
-               File_version_cache.Strict.same_version
-               before_today_stamp
-               after_today_stamp
-       then
-         Stdlib.Mutex.protect resolved_cache_mu (fun () ->
-           if (not (Hashtbl.mem resolved_cache key))
-              && Hashtbl.length resolved_cache >= resolved_cache_max_entries
-           then Hashtbl.clear resolved_cache;
-           Hashtbl.replace
-             resolved_cache
-             key
-             { audit_gen = after_gen
-             ; queue_rev = after_qrev
-             ; dir_stamp = after_dir_stamp
-             ; month_stamp = after_month_stamp
-             ; today_stamp = after_today_stamp
-             ; today_path
-             ; computed_at = now_ts
-             ; value
-             });
-       Resolved_ready value
-     | Error error ->
-       Stdlib.Mutex.protect resolved_cache_mu (fun () ->
-         Hashtbl.remove resolved_cache key);
-       resolved_unavailable ~base_path error)
+let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes : resolved_result =
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
+      |> decode_history)
+  with
+  | Ok value -> Resolved_ready value
+  | Error error -> resolved_unavailable ~base_path error
 ;;
 
 let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapshot =
@@ -902,12 +704,12 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
   let recent_resolved =
     match reader with
     | Decides_requests _ ->
-      read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force
+      read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes
     | Reads_keepers reads_keeper ->
       read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
   in
   let approval_rules =
-    match reader, read_approval_rules ~base_path ~force with
+    match reader, read_approval_rules ~force ~base_path with
     | Decides_requests _, rules -> rules
     | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
     | Reads_keepers reads_keeper, Rules_ready rules ->
@@ -916,7 +718,7 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
            (fun (rule : Rules_types.approval_rule) -> reads_keeper rule.keeper_name)
            rules)
   in
-  let hitl = read_hitl_status ~base_path ~force in
+  let hitl = read_hitl_status ~force ~base_path in
   { generated_at = Masc_domain.now_iso ()
   ; note = gate_note
   ; approval_queue

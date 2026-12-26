@@ -197,10 +197,10 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   await chooseEffort('high')
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'count_missing', account: 'a', place: job }] }))
   await saveForm()
-  expect(within(editor()).getByLabelText<HTMLInputElement>('동시에 부르는 수').value).toBe('4')
+  expect(within(editor()).getByLabelText<HTMLInputElement>('동시 호출 제한').value).toBe('4')
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'limit_missing', job: job.name }] }))
   await saveForm()
-  fireEvent.change(within(editor()).getByLabelText('답 길이'), { target: { value: '9000' } })
+  fireEvent.change(within(editor()).getByLabelText('출력 길이'), { target: { value: '9000' } })
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: job }] }))
   await saveForm()
   expect(server.sent[2]?.changes).toMatchObject([{ steps: [{ effort: 'high' }] }, { account: 'a', max_concurrent: 4 }, { max_output_tokens: 9000 }])
@@ -282,7 +282,7 @@ it('names the model MASC finds for images while nobody chose one', () => {
   const picked = { model: 'terra', effort: 'high', account: 'a' }
   const media = (over: object) => (['READS_IMAGES', 'MAKES_IMAGES'] as const).map((seat) => ({ seat, step: null, answersNow: null, picked: null, ...(seat === 'READS_IMAGES' ? over : {}) }))
   const named = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('terra high'))
-  const nobody = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('부를 수 있는 모델이 없습니다'))
+  const nobody = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('호출할 수 있는 모델이 없습니다'))
   server.begin(at('r1', { media: media({ picked }) }))
   open()
   expect(named()).toEqual([true, false])
@@ -307,7 +307,7 @@ it('names what makes images while the chosen model is away, and says whether a j
     open()
     const said = document.querySelector('.mdl-jobs')?.textContent ?? ''
     cleanup()
-    return [said.includes('luna'), said.includes('대신 부르는 모델이 없습니다'), said.includes('멈춘 작업은 없습니다')]
+    return [said.includes('luna'), said.includes('대신 호출하는 모델이 없습니다'), said.includes('멈춘 작업은 없습니다')]
   }
   expect(seen({ model: 'luna', effort: null, account: 'a' })).toEqual([true, false, true])
   expect(seen(null)).toEqual([false, true, false])
@@ -317,7 +317,7 @@ it('names what makes images while the chosen model is away, and says whether a j
 it('says nothing of who stands in while another model waits to be saved', async () => {
   server.begin(at('r1', { media: [{ seat: 'MAKES_IMAGES', step: terra, answersNow: null, picked: { model: 'sol', effort: null, account: 'a' } }] }))
   open()
-  const said = () => document.querySelector('.mdl-jobs')?.textContent?.includes('대신 부르는')
+  const said = () => document.querySelector('.mdl-jobs')?.textContent?.includes('대신 호출하는')
   expect(said()).toBe(true)
   server.next(() => new Promise(() => {}))
   await act(async () => { void modelsLine.save(setSeat('makes_images', draftOf(first, terra), added)) })
@@ -405,7 +405,7 @@ it('repairs a file that names an order it does not have with one save, which ser
 it('takes out the step that is open, wherever and however somebody left it meanwhile, and saves nothing once it is gone', async () => {
   const elsewhere = (revision: string, steps: readonly ModelStep[]) =>
     act(() => { server.held.value = server.now = at(revision, { orders: [makeOrder('main', steps)] }) })
-  const takeOut = () => within(editor()).queryByRole('button', { name: '빼기' })
+  const takeOut = () => within(editor()).queryByRole('button', { name: '제거' })
   open()
   await openStep('main', 'terra')
   elsewhere('r2', [luna, sol, { ...terra, effort: 'low' }])
@@ -571,7 +571,7 @@ it('lets nothing else be changed while a change is out', async () => {
   await press(within(card('review')).getByRole('button', { name: /^reviewer/ }))
   await press(within(screen.getByTestId('models-keeper-reason')).getByRole('button', { name: 'main' }))
   await press(screen.getByRole('button', { name: '「review」 순서 고치기' }))
-  await press(screen.getByRole('menuitem', { name: /막혔을 때 쓰기/ }))
+  await press(screen.getByRole('menuitem', { name: /^예비 순서로 지정/ }))
   await saveForm()
   expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([1, 'true'])
   // Nor what was sent: the form closes with it.
@@ -615,15 +615,15 @@ it('keeps the focus by the order that was removed', async () => {
   menu.focus()
   await press(menu)
   server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
-  await press(screen.getByRole('menuitem', { name: '지우기' }))
+  await press(screen.getByRole('menuitem', { name: '삭제' }))
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 
 it('moves the Keepers of an order that is removed to one nobody uses, which is folded away until it is asked for', async () => {
   open()
   await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
-  await press(screen.getByRole('menuitem', { name: /^지우기/ }))
-  const question = within(screen.getByRole('group', { name: '「review」 순서 지우기' }))
+  await press(screen.getByRole('menuitem', { name: /^삭제/ }))
+  const question = within(screen.getByRole('group', { name: '「review」 순서 삭제' }))
   expect(question.getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['main', '쓰는 Keeper가 없는 순서 1개 보기', '그만두기'])
   await press(question.getByRole('button', { name: /^쓰는 Keeper가 없는 순서/ }))
   await press(question.getByRole('button', { name: 'old' }))
@@ -662,7 +662,7 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
   open()
   const everybody = async () => {
     await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
-    return screen.getByRole('menuitem', { name: /^모든 Keeper가 쓰기/ })
+    return screen.getByRole('menuitem', { name: /^모든 Keeper에 적용/ })
   }
   await press(screen.getByRole('button', { name: '새 순서' }))
   expect(editor().textContent).not.toContain('배정이 풀립니다')
@@ -698,7 +698,7 @@ it('has the file read in with one press, once what the server refused in it is c
   open()
   server.now = at('r1', { running: false, changedRevision: 'corrected' })
   server.saves(at('r2'))
-  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  await press(screen.getByRole('button', { name: /다시 불러오기/ }))
   expect([server.sent, server.held.value.revision]).toEqual([[{ revision: 'corrected', changes: [] }], 'r2'])
 })
 
@@ -707,7 +707,7 @@ it('says with the same press why the server does not take in what was corrected'
   open()
   server.now = at('r1', { running: false, changedRevision: 'corrected' })
   server.next(() => ({ kind: 'turned_down', message: 'line 3' }))
-  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  await press(screen.getByRole('button', { name: /다시 불러오기/ }))
   expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('line 3'))).toBe(true)
 })
 
@@ -715,7 +715,7 @@ it('only reads again for somebody who may not change the settings', async () => 
   server.begin(at('r1', { running: false, refusal: 'no order is called "main"' }))
   render(html`<${Scene} mayChange=${false} />`)
   server.now = at('r1', { running: false, changedRevision: 'corrected' })
-  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  await press(screen.getByRole('button', { name: /다시 불러오기/ }))
   expect([server.sent, server.held.value.changedRevision]).toEqual([[], 'corrected'])
 })
 
@@ -723,10 +723,10 @@ it('has a corrected file read in by a server that waits for it, before the first
   server.begin(at('r1', { running: false, changedRevision: 'corrected', orders: [], defaultOrder: null }))
   open()
   server.saves(at('r2', { orders: [], defaultOrder: null }))
-  const [readIn] = screen.getAllByRole('button', { name: '지금 읽기' })
+  const [readIn] = screen.getAllByRole('button', { name: '지금 불러오기' })
   if (!readIn) throw new Error('nothing to read it in with')
   await press(readIn)
-  expect([server.sent, screen.queryByRole('button', { name: '지금 읽기' })]).toMatchObject([[{ changes: [] }], null])
+  expect([server.sent, screen.queryByRole('button', { name: '지금 불러오기' })]).toMatchObject([[{ changes: [] }], null])
 })
 
 it('saves what is chosen in an open form, and takes the last save back, once a changed file is read in', async () => {
@@ -746,7 +746,7 @@ it('saves what is chosen in an open form, and takes the last save back, once a c
   expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([2, 'true'])
 
   server.saves(at('r3', { contextCap: 20_000 }))
-  const [readAgain] = screen.getAllByRole('button', { name: '다시 읽기' })
+  const [readAgain] = screen.getAllByRole('button', { name: '다시 불러오기' })
   if (!readAgain) throw new Error('nothing to read again with')
   await act(async () => {
     fireEvent.click(readAgain)

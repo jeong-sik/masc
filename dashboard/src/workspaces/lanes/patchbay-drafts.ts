@@ -8,23 +8,30 @@
  * before either while one is held.
  */
 
-import { sessionEpoch } from '../../core/auth'
-import type { PatchbayPatch } from './patchbay-model'
+import { holdUnsaved } from '../../core/unsaved'
+import type { PatchbayOutsideTextRule, PatchbayPatch } from './patchbay-model'
+
+/** A rule that the operator is still filling in. Only "Add to patch" may
+ *  put it into the document sent to the server. */
+export interface NewApprovalRule {
+  readonly initialKeeper: string
+  readonly rule: PatchbayOutsideTextRule
+}
 
 export interface UnsavedPatch {
   readonly patch: PatchbayPatch
   /** True when no saved patch has this id yet. */
   readonly isNew: boolean
+  /** Keep the patch's own edit state so cancelling a form alone leaves it clean. */
+  readonly pending?: { readonly rule: NewApprovalRule; readonly patchEdited: boolean }
 }
 
 let kept: UnsavedPatch | undefined
 
-sessionEpoch.subscribe(() => {
-  kept = undefined
-})
+holdUnsaved({ isHeld: () => kept !== undefined, forget: forgetUnsavedPatch })
 
-export function keepUnsavedPatch(patch: PatchbayPatch, isNew: boolean): void {
-  kept = { patch, isNew }
+export function keepUnsavedPatch(patch: PatchbayPatch, isNew: boolean, pending?: UnsavedPatch['pending']): void {
+  kept = { patch, isNew, ...(pending && { pending }) }
 }
 
 export function forgetUnsavedPatch(): void {
@@ -34,11 +41,3 @@ export function forgetUnsavedPatch(): void {
 export function unsavedPatch(): UnsavedPatch | undefined {
   return kept
 }
-
-export function warnOnUnsavedPatch(event: BeforeUnloadEvent): void {
-  if (kept === undefined) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-
-window.addEventListener('beforeunload', warnOnUnsavedPatch)

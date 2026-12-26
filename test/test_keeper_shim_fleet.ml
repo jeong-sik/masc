@@ -21,11 +21,13 @@ let with_workspace f =
       f config)
 ;;
 
+let read_all config = Keeper_shim_fleet.json ~config ~reaches_sandbox:(Fun.const true)
+
 (* An empty keeper directory is a complete read: the answer is the server's
    release and an empty list, not an error and not a missing key. *)
 let test_a_workspace_without_keepers_is_an_empty_list () =
   with_workspace @@ fun config ->
-  match Keeper_shim_fleet.json ~config with
+  match read_all config with
   | Error error -> fail (Keeper_shim_fleet.error_detail error)
   | Ok json ->
     let member name = Yojson.Safe.Util.member name json in
@@ -48,7 +50,7 @@ let test_an_unreadable_census_refuses_the_whole_answer () =
       Sys.remove path;
       Unix.rename retained path)
     (fun () ->
-      let result = Keeper_shim_fleet.json ~config in
+      let result = read_all config in
       match result with
       | Error (Keeper_shim_fleet.Keeper_names_unread _) -> ()
       | Error (Keeper_shim_fleet.Keeper_meta_unread _) ->
@@ -79,7 +81,7 @@ let declare config name profile extra =
 ;;
 
 let fleet config =
-  match Keeper_shim_fleet.json ~config with
+  match read_all config with
   | Error error -> fail (Keeper_shim_fleet.error_detail error)
   | Ok json -> Yojson.Safe.Util.(member "keepers" json |> to_list)
 ;;
@@ -161,12 +163,20 @@ let test_bad_meta_refuses_without_repair () =
   List.iter
     (fun bytes ->
       save path bytes;
-      (match Keeper_shim_fleet.json ~config with
+      (match read_all config with
        | Error (Keeper_shim_fleet.Keeper_meta_unread { keeper = "broken"; _ }) -> ()
        | Error error -> fail (Keeper_shim_fleet.error_detail error)
        | Ok _ -> fail "bad metadata cannot produce a partial fleet");
       check string "metadata bytes unchanged" bytes
-        (In_channel.with_open_bin path In_channel.input_all))
+        (In_channel.with_open_bin path In_channel.input_all);
+      (* Its row is not the reader's to see, and neither is its trouble. *)
+      match Keeper_shim_fleet.json ~config ~reaches_sandbox:(String.equal "healthy") with
+      | Error error -> fail (Keeper_shim_fleet.error_detail error)
+      | Ok json ->
+        check (list string) "a reader who does not reach it reads the others" [ "healthy" ]
+          Yojson.Safe.Util.(
+            member "keepers" json |> to_list
+            |> List.map (fun row -> to_string (member "keeper" row))))
     [ Yojson.Safe.to_string off_canon; "{not json" ]
 ;;
 
@@ -174,7 +184,7 @@ let test_metadata_owner_must_match_its_filename () =
   with_workspace @@ fun config ->
   save (meta_path config "claimed")
     (Yojson.Safe.to_string (Masc_test_deps.current_meta_json_fixture ~name:"other" ()));
-  match Keeper_shim_fleet.json ~config with
+  match read_all config with
   | Error (Keeper_shim_fleet.Keeper_meta_unread { keeper = "claimed"; _ }) -> ()
   | Error error -> fail (Keeper_shim_fleet.error_detail error)
   | Ok _ -> fail "a file cannot claim another keeper's endpoint"

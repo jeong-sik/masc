@@ -246,23 +246,8 @@ let prepare_state (state : state) : prepared_state =
   in
   { state; goals_by_id; sorted_goals = sort_goals state.goals }
 
-(* Content-addressed prepared cache — the byte-equality and locking mechanics
-   live in [Mirrored_store_cache.Content_cache], shared with the verification
-   store. This instance skips repeated JSON parsing, decoding, sorting, and
-   [Goal_id_map] construction when [goals.json] is unchanged. *)
-let goals_cache : prepared_state Mirrored_store_cache.Content_cache.t =
-  Mirrored_store_cache.Content_cache.create ()
-
-let goals_stat_cache : prepared_state File_version_cache.Strict.t =
+let kept_goals : prepared_state File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:16 ()
-
-let clear_goals_cache_for path =
-  Mirrored_store_cache.Content_cache.clear goals_cache path;
-  File_version_cache.Strict.forget goals_stat_cache path
-
-let decode_prepared_bytes ~path bytes : (prepared_state, reason) result =
-  Mirrored_store_cache.Content_cache.memo goals_cache ~path ~bytes
-    ~decode:decode_bytes ~prepare:prepare_state
 
 (* The mirror is evidence of how far the primary drifted, never state: a
    mirror that decodes is reported with its size and stamp and is not
@@ -286,35 +271,22 @@ let make_unavailable config ~reason ~mirror =
 
 let load_prepared_source config =
   let path = goals_path config in
-  match File_version_cache.Strict.find_regular goals_stat_cache path with
-  | Some prepared -> `Available prepared
-  | None ->
-      let stamp = File_version_cache.Strict.stamp_regular goals_stat_cache path in
-      let read_mirror () = mirror_status_of_read (read_file (goals_recovery_path config)) in
-      match read_file path with
-      | File_absent ->
-          clear_goals_cache_for path;
-          (match read_mirror () with
-           | Mirror_absent -> `Uninitialized
-           | (Mirror_unreadable _ | Mirror_nonregular _ | Mirror_decodes _ | Mirror_rejected _) as mirror ->
-               `Unavailable (make_unavailable config ~reason:Missing_after_init ~mirror))
-      | File_unreadable error ->
-          clear_goals_cache_for path;
-          `Unavailable (make_unavailable config ~reason:(Unreadable error) ~mirror:(read_mirror ()))
-      | File_nonregular kind ->
-          clear_goals_cache_for path;
-          `Unavailable (make_unavailable config ~reason:(Nonregular kind) ~mirror:(read_mirror ()))
-      | File_bytes bytes ->
-          (match decode_prepared_bytes ~path bytes with
-           | Ok prepared ->
-               Option.iter
-                 (fun stamp ->
-                   File_version_cache.Strict.remember_regular goals_stat_cache path stamp prepared)
-                 stamp;
-               `Available prepared
-           | Error reason ->
-               clear_goals_cache_for path;
-               `Unavailable (make_unavailable config ~reason ~mirror:(read_mirror ())))
+  let decode () =
+    match read_file path with
+    | File_absent -> Error Missing_after_init
+    | File_unreadable error -> Error (Unreadable error)
+    | File_nonregular kind -> Error (Nonregular kind)
+    | File_bytes bytes -> Result.map prepare_state (decode_bytes bytes)
+  in
+  match File_version_cache.Strict.load_regular kept_goals path ~decode with
+  | Ok prepared -> `Available prepared
+  | Error reason ->
+      (match reason, mirror_status_of_read (read_file (goals_recovery_path config)) with
+       | Missing_after_init, Mirror_absent -> `Uninitialized
+       | ( Missing_after_init
+         , ((Mirror_unreadable _ | Mirror_nonregular _ | Mirror_decodes _ | Mirror_rejected _) as mirror) )
+       | (Unreadable _ | Nonregular _ | Not_json _ | Schema_rejected _), mirror ->
+         `Unavailable (make_unavailable config ~reason ~mirror))
 
 (* Only opens and reads: no directory creation, rename, write, delete or log
    line. A primary that decodes is [Available] without the mirror being
@@ -366,18 +338,12 @@ let projection_source_changed config =
 
 let publish_state ~after_primary_commit ~projection_effect config state =
   ensure_dirs config;
-  let path = goals_path config in
-  clear_goals_cache_for path;
   let* json =
     Workspace_utils.readable_json ~read:validate_state_json (state_to_yojson state)
   in
   (* [load_source] reads the local primary for every workspace backend. Publish
      to that same authority through the shared encoder and atomic writer. *)
-  let* () =
-    Fun.protect
-      ~finally:(fun () -> File_version_cache.Strict.forget goals_stat_cache path)
-      (fun () -> Workspace_utils.write_json_local path json)
-  in
+  let* () = Workspace_utils.write_json_local (goals_path config) json in
   Goal_projection_generation.advance ();
   after_primary_commit ();
   (match projection_effect with
@@ -992,7 +958,37 @@ let resolve_goal_id = function
           (validate_goal_id raw_id) in
       Ok raw_id
 
-type upsert_precondition = Unconditional | Require_absent
+type upsert_precondition =
+  | Unconditional
+  | Require_absent
+  | Require_current of
+      { criterion_revision : string
+      ; priority : int
+      ; due_date : string option
+      ; phase : Goal_phase.t
+      }
+
+(* The criterion revision covers title, measure and procedure. An edit to
+   priority or due date does not change it, and a phase transition can make
+   an edit withdraw a proof the editor never saw. Compare all four values
+   while holding the same lock as the write. *)
+let goal_for_upsert goals id = function
+  | Unconditional -> unique_goal_in goals id
+  | Require_absent ->
+      if List.exists (fun (goal : goal) -> String.equal (String.trim goal.id) id) goals
+      then Error (Rejected "goal ID is already present")
+      else Ok None
+  | Require_current expected ->
+      let* current = unique_goal_in goals id in
+      match current with
+      | None -> Error (Goal_not_found id)
+      | Some goal ->
+          if String.equal expected.criterion_revision goal.criterion_revision
+             && Int.equal expected.priority goal.priority
+             && Option.equal String.equal expected.due_date goal.due_date
+             && expected.phase = goal.phase
+          then Ok current
+          else Error (Rejected "the Goal changed while you were editing it. Read it again before saving")
 
 let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
     ?(due_date = Keep_due_date)
@@ -1007,15 +1003,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
     | None ->
         commit_state config (fun state ->
           let now = Masc_domain.now_iso () in
-          let* () =
-            match precondition with
-            | Unconditional -> Ok ()
-            | Require_absent ->
-                if List.exists (fun (goal : goal) ->
-                  String.equal (String.trim goal.id) resolved_id) state.goals
-                then Error (Rejected "goal ID is already present")
-                else Ok () in
-          let* existing_goal = unique_goal_in state.goals resolved_id in
+          let* existing_goal = goal_for_upsert state.goals resolved_id precondition in
           let* goal, action =
             match existing_goal with
             | Some existing ->

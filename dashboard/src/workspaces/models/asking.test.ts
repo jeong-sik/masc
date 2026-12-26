@@ -34,7 +34,7 @@ const answered = (seconds: number): AnswerTo => ({ at: 0, answer: { kind: 'answe
 const menu = () => within(screen.getByTestId('models-account')).getByRole('button', { name: /계정 고치기/ })
 async function ask() {
   await press(menu())
-  await press(screen.getByRole('menuitem', { name: /^불러 보기/ }))
+  await press(screen.getByRole('menuitem', { name: /^연결 테스트/ }))
 }
 
 beforeEach(async () => {

@@ -160,13 +160,15 @@ let user_directory_of ~clock ~bot_token =
    D3). A fiber of its own, so reading names never delays the socket; on the
    app's switch, so reopening the app stops a read under the old token. A
    reconnect does not pass here and reads nothing. *)
-let learn_channel_names ~sw ~clock ~keeper_name ~bot_token =
+let learn_channel_names ~sw ~clock ~keeper_name ~team_id ~bot_token =
+  let app = Keeper_slack_channel_names.open_app ~keeper_name ~team_id in
+  Eio.Switch.on_release sw (fun () -> Keeper_slack_channel_names.close app);
   Eio.Fiber.fork ~sw (fun () ->
     (* [learn] answers Slack's failures itself. Anything else left to rise
        would fail the app's switch and close its socket over a list of
        names. *)
     try
-      Keeper_slack_channel_names.learn ~keeper_name ~fetch_page:(fun ~types ~cursor ->
+      Keeper_slack_channel_names.learn app ~fetch_page:(fun ~types ~cursor ->
         Slack_rest_client.users_conversations ~clock ~token:bot_token ~types ~cursor ())
     with
     | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled

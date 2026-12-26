@@ -14,6 +14,7 @@ module Code = struct
     | Workspace_file_save_unavailable
     | Workspace_file_save_uncertain
     | Workspace_file_save_failed
+    | Workspace_file_save_refused
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
     | Workspace_history_not_in_checkout
@@ -172,6 +173,8 @@ module Code = struct
     | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference
+    | Memory_claim_rests_on_fact
+    | Memory_fact_not_current
     | Memory_unwritable
     | Snapshot_conflict
     | Source_reference_not_current
@@ -350,6 +353,7 @@ module Code = struct
     | Workspace_file_save_unavailable -> "workspace_file_save_unavailable"
     | Workspace_file_save_uncertain -> "workspace_file_save_uncertain"
     | Workspace_file_save_failed -> "workspace_file_save_failed"
+    | Workspace_file_save_refused -> "workspace_file_save_refused"
     | Workspace_tree_in_sandbox -> "workspace_tree_in_sandbox"
     | Workspace_keeper_git_not_run -> "workspace_keeper_git_not_run"
     | Workspace_history_not_in_checkout -> "workspace_history_not_in_checkout"
@@ -499,6 +503,8 @@ module Code = struct
     | Invalid_expected_snapshot_sha256 -> "invalid_expected_snapshot_sha256"
     | Invalid_keeper_name -> "invalid_keeper_name"
     | Invalid_source_reference -> "invalid_source_reference"
+    | Memory_claim_rests_on_fact -> "memory_claim_rests_on_fact"
+    | Memory_fact_not_current -> "memory_fact_not_current"
     | Memory_unwritable -> "memory_unwritable"
     | Snapshot_conflict -> "snapshot_conflict"
     | Source_reference_not_current -> "source_reference_not_current"
@@ -671,6 +677,7 @@ module Code = struct
     | Workspace_file_too_large -> `Payload_too_large
     | Workspace_file_save_uncertain | Workspace_file_save_failed ->
       `Internal_server_error
+    | Workspace_file_save_refused -> `Forbidden
     | Workspace_tree_in_sandbox -> `Not_implemented
     | Workspace_keeper_git_not_run -> `Not_implemented
     | Workspace_history_not_in_checkout -> `Conflict
@@ -806,7 +813,10 @@ module Code = struct
     | Invalid_keeper_name
     | Invalid_source_reference -> `Bad_request
     | Working_context_not_found -> `Not_found
-    | Snapshot_conflict | Source_reference_not_current -> `Conflict
+    | Memory_claim_rests_on_fact
+    | Memory_fact_not_current
+    | Snapshot_conflict
+    | Source_reference_not_current -> `Conflict
     | Memory_unwritable | Working_context_store_unavailable -> `Service_unavailable
 
   let memory_act_default_status : memory_act -> Httpun.Status.t = function

@@ -2,8 +2,7 @@
     strict jack grammar, operator-authority predicate, and deterministic Tarjan
     SCC turnless-cycle validation across single or multiple enabled patches.
 
-    Pure standalone module (zero runtime/storage dependencies) aligned with
-    [docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md]. *)
+    This module depends on neither the runtime nor storage. *)
 
 type slug = private string
 (** Validated lowercase hyphen-separated identifier matching
@@ -86,8 +85,7 @@ type out_port =
   | Out_connector_message
       (** A connector user's message in this Keeper's chat queue. The host
           follows its cable to {!In_connector_turn} once for each message; no
-          event is routed for it (RFC
-          connector-requests-and-human-approval §3.1). *)
+          event is routed for it. *)
   | Out_owner_mention
       (** A post in a channel that calls the person this Keeper's app is
           registered to. The Keeper observes it: its writer gets no turn. The
@@ -95,9 +93,9 @@ type out_port =
           each post, and the cable's filter names the channels (RFC
           a-cable-brings-the-posts-that-call-the-owner). *)
   | Out_connector_answer of { review : slug option }
-      (** The answer this Keeper's turn gives a originating conversation. The host
+      (** The answer to the originating conversation. The host
           follows its cable to {!In_connector_reply}, through the [review] walk
-          when the cable names one (§3.5, §3.6). Only this source has a
+          when the cable names one. Only this source has a
           place for a reviewer. *)
   | Out_tool_input of { judge : slug option }
       (** A tool call of this Keeper that reached the Gate, before it runs. The
@@ -214,10 +212,9 @@ type in_port =
   | In_walk_run
   | In_connector_turn
       (** A connector message that reaches it is the input of this Keeper's
-          connector turn (RFC connector-requests-and-human-approval
-          §3.3). *)
+          connector turn. *)
   | In_connector_reply
-      (** An answer that reaches it goes to the originating conversation (§3.7). *)
+      (** An answer that reaches it goes to the originating conversation. *)
   | In_tool_run
       (** A tool call that reaches it runs (RFC
           a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
@@ -242,6 +239,13 @@ val requires_operator_authority_in_port : in_port -> bool
 val requires_operator_authority_out_port : out_port -> bool
 (** [out.owner_mention] or [out.tool_input]: a cable from it is an operator's to
     declare. *)
+
+val requires_channel_filter : out_port -> bool
+(** Posts that call the owner are taken from explicitly chosen channels. *)
+
+val followed_by_host : out_port -> bool
+(** The host follows these cables on the same Keeper. No event is
+    dispatched through the engine and no feedback behaviour is chosen. *)
 
 val required_refs_of_in_port : in_port -> ref_requirement
 
@@ -274,6 +278,14 @@ val out_jack_to_string : out_jack -> string
 val parse_out_jack : string -> (out_jack, string) result
 val in_jack_to_string : in_jack -> string
 val parse_in_jack : string -> (in_jack, string) result
+
+val addon_output_port : string -> out_port option
+(** A package output before it has an installation address. An invalid
+    identifier or a name reserved for another kind of port yields [None]. *)
+
+val addon_action_ports : string -> (in_port * out_port) option
+(** The request and completion ports of a valid action name. Which of them
+    a package offers depends on its action tool and webhook bindings. *)
 
 type jack_error =
   | Empty_identifier of { context : string }
@@ -312,8 +324,7 @@ val requires_keeper_inbox : out_jack -> bool
     supplies the recipient name when it emits an occurrence. *)
 
 (** A source whose cable the host follows itself, along one path of one Keeper: a
-    jack of a connector path (RFC connector-requests-and-human-approval §3.1) or
-    the input of a tool call. *)
+    jack of a connector path or the input of a tool call. *)
 type path_source =
   | Connector_message_source  (** [out.connector_message]: a channel message arrived. *)
   | Connector_answer_source of slug option
@@ -348,9 +359,8 @@ val is_connector_target : in_port -> bool
 
 val with_connector_review : out_jack -> slug -> (out_jack, string) result
 (** [source] with the reviewer a cable's [review] line names. Only
-    [out.connector_answer] has a place for one (RFC
-    connector-requests-and-human-approval §3.6); any other source,
-    or one that already names a reviewer, is an error. *)
+    [out.connector_answer] can name one. Any other source, or one that
+    already names a reviewer, is an error. *)
 
 val with_tool_judge : out_jack -> slug -> (out_jack, string) result
 (** [source] with the judge a cable's [judge] line names. Only [out.tool_input]

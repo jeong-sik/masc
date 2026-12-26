@@ -168,6 +168,14 @@ val sync_running_declarations : Workspace.config -> string list -> unit
     that loads again clears that record. A keeper that is not running when
     the reads end is left as it is. *)
 
+val start_created_keeper :
+  [> float Eio.Time.clock_ty ] Keeper_types_profile.context ->
+  is_scope_current:(unit -> bool) -> name:string -> sha256:string -> unit
+(** Give a newly committed operator declaration its first automatic start
+    before chat opens. The caller has released all configuration locks.
+    A manual Keeper or disabled automatic startup stays as configured.
+    Boot refusal leaves the saved file in place. *)
+
 val start_supervisor_sweep :
   [> float Eio.Time.clock_ty ] Keeper_types_profile.context -> unit
 (** Spawn a supervisor sweep fiber for the keeper bound to [context];

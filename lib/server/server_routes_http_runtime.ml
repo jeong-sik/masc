@@ -53,147 +53,6 @@ let quick_gc_json = Server_routes_http_runtime_health_helpers.quick_gc_json
 let process_memory_json = Server_routes_http_runtime_health_helpers.process_memory_json
 let scheduler_json = Server_routes_http_runtime_health_helpers.scheduler_json
 
-type health_file_stat = {
-  hf_dev : int;
-  hf_ino : int;
-  hf_size : int;
-  hf_mtime : float;
-  hf_ctime : float;
-}
-
-let equal_health_file_stat a b =
-  a.hf_dev = b.hf_dev
-  && a.hf_ino = b.hf_ino
-  && a.hf_size = b.hf_size
-  && Float.equal a.hf_mtime b.hf_mtime
-  && Float.equal a.hf_ctime b.hf_ctime
-
-let health_stat_regular_opt path =
-  try
-    let st = Unix.stat path in
-    if st.Unix.st_kind = Unix.S_REG then
-      Some
-        { hf_dev = st.st_dev
-        ; hf_ino = st.st_ino
-        ; hf_size = st.st_size
-        ; hf_mtime = st.st_mtime
-        ; hf_ctime = st.st_ctime
-        }
-    else None
-  with Unix.Unix_error _ | Sys_error _ -> None
-
-let health_stat_is_settled ~now st =
-  now -. st.hf_mtime >= 0.05 && now -. st.hf_ctime >= 0.05
-
-type cached_dashboard_surface_status = {
-  ds_assets_dir : string option;
-  ds_index_path : string;
-  ds_index_stat : health_file_stat;
-  ds_stamp_path : string option;
-  ds_stamp_stat : health_file_stat option;
-  ds_identity_stats : (string * health_file_stat option) list;
-  ds_json : Yojson.Safe.t;
-}
-
-let dashboard_surface_status_cache_mu = Stdlib.Mutex.create ()
-let dashboard_surface_status_cache : cached_dashboard_surface_status option ref = ref None
-
-let equal_opt_health_stat a b =
-  match a, b with
-  | None, None -> true
-  | Some x, Some y -> equal_health_file_stat x y
-  | Some _, None | None, Some _ -> false
-
-let cached_dashboard_surface_status_json () =
-  let assets_dir = (Host_config.from_env ()).assets_dir in
-  let now = Time_compat.now () in
-  let identity_paths =
-    match Installed_dashboard.current () with
-    | Installed_dashboard.Bound binding -> Installed_dashboard.identity_paths binding
-    | Installed_dashboard.Not_installed | Installed_dashboard.Unavailable _ -> []
-  in
-  let identity_stats () =
-    List.map (fun path -> path, health_stat_regular_opt path) identity_paths
-  in
-  let stat_opt_of_path = function
-    | Some p -> health_stat_regular_opt p
-    | None -> None
-  in
-  let opt_stat_settled ~now = function
-    | None -> true
-    | Some st -> health_stat_is_settled ~now st
-  in
-  let hit =
-    match
-      Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
-        !dashboard_surface_status_cache)
-    with
-    | Some cached when Option.equal String.equal cached.ds_assets_dir assets_dir ->
-      let idx_st = health_stat_regular_opt cached.ds_index_path in
-      let stamp_st = stat_opt_of_path cached.ds_stamp_path in
-      (match idx_st with
-       | Some st
-         when equal_health_file_stat st cached.ds_index_stat
-              && health_stat_is_settled ~now st
-              && equal_opt_health_stat stamp_st cached.ds_stamp_stat
-              && opt_stat_settled ~now stamp_st
-              && List.equal
-                   (fun (path_a, a) (path_b, b) ->
-                      String.equal path_a path_b && equal_opt_health_stat a b)
-                   (identity_stats ())
-                   cached.ds_identity_stats ->
-         Some cached.ds_json
-       | Some _ | None -> None)
-    | Some _ | None -> None
-  in
-  match hit with
-  | Some json -> json
-  | None ->
-    let json = Web_dashboard.surface_status_json () in
-    let status_is_ok =
-      match Json_util.assoc_string_opt "status" json with
-      | Some "ok" -> true
-      | Some _ | None -> false
-    in
-    let index_path =
-      Option.map (fun root -> Filename.concat root "index.html")
-        (Json_util.assoc_string_opt "dashboard_asset_root" json)
-    in
-    let stamp_path = Json_util.assoc_string_opt "build_stamp_path" json in
-    let idx_st = stat_opt_of_path index_path in
-    let stamp_st = stat_opt_of_path stamp_path in
-    let identity_st = identity_stats () in
-    let now_after = Time_compat.now () in
-    let opt_present_and_settled path st =
-      match path, st with
-      | None, None -> true
-      | Some _, Some stat -> health_stat_is_settled ~now:now_after stat
-      | Some _, None | None, Some _ -> false
-    in
-    (match index_path, idx_st with
-     | Some idx_path, Some idx_stat
-       when status_is_ok
-            && health_stat_is_settled ~now:now_after idx_stat
-            && opt_present_and_settled stamp_path stamp_st
-            && List.for_all
-                 (fun (path, st) -> opt_present_and_settled (Some path) st)
-                 identity_st ->
-       Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
-         dashboard_surface_status_cache :=
-           Some
-             { ds_assets_dir = assets_dir
-             ; ds_index_path = idx_path
-             ; ds_index_stat = idx_stat
-             ; ds_stamp_path = stamp_path
-             ; ds_stamp_stat = stamp_st
-             ; ds_identity_stats = identity_st
-             ; ds_json = json
-             })
-     | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-       Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
-         dashboard_surface_status_cache := None));
-    json
-
 let otel_health_json () =
   let enabled = Otel_config.enabled () in
   let degraded = Otel_spans.is_exporter_degraded () in
@@ -279,7 +138,7 @@ let make_health_probe_json ?timing ~listener ~request_authority request =
       ("runtime_startup_degradation", Runtime.startup_report_to_yojson ());
       ("dashboard_surface",
        measure_health_phase timing Server_timing.Health_dashboard_surface
-         cached_dashboard_surface_status_json);
+         Web_dashboard.surface_status_json);
       ("subsystems", Subsystem_health.to_yojson ());
       ("logs", Log.Ring.summary_json ());
       ("gc", quick_gc_json ());
@@ -329,28 +188,14 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
     | Ok errors -> errors, None
     | Error error -> [], Some error
   in
-  let keeper_config_unknown_keys =
-    match keeper_config_probe_error with
-    | Some _ -> []
-    | None -> Keeper_types_profile.keeper_toml_unknown_keys ()
-  in
-  let keeper_config_unknown_key_count =
-    List.fold_left
-      (fun acc (entry : Keeper_types_profile.keeper_toml_unknown_keys) ->
-        acc + List.length entry.unknown_keys)
-      0
-      keeper_config_unknown_keys
-  in
   let keeper_config_error_count = List.length keeper_config_errors in
   let keeper_config_schema_blocking =
     keeper_config_error_count > 0
     || Option.is_some keeper_config_probe_error
-    || keeper_config_unknown_key_count > 0
   in
   let keeper_config_schema_terminal_reason =
     if keeper_config_error_count > 0 then "config_invalid"
     else if Option.is_some keeper_config_probe_error then "config_probe_failed"
-    else if keeper_config_unknown_key_count > 0 then "config_unknown_keys"
     else "none"
   in
   let key_paused_keepers = "paused_keepers" in
@@ -596,12 +441,6 @@ let make_health_json ?(listener = default_listener) ~request_authority request =
       Json_encode.option
         Keeper_types_profile.keeper_config_probe_error_to_json
         keeper_config_probe_error );
-    ( "keeper_config_unknown_key_count",
-      `Int keeper_config_unknown_key_count );
-    ( "keeper_config_unknown_keys",
-      `List
-        (List.map Keeper_types_profile.keeper_toml_unknown_keys_to_json
-           keeper_config_unknown_keys) );
     ( "keeper_config_schema_status",
       `String (if keeper_config_schema_blocking then "blocked" else "ok") );
     ( "keeper_config_schema_blocking",

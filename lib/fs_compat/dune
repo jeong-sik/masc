@@ -33,6 +33,12 @@
   stage_flock
   atomic_orphan_cleanup
   atomic_replace
+  capability_write_model
+  capability_write_text
+  capability_write_step
+  capability_write_staging
+  capability_write_cleanup
+  capability_write_publication
   atomic_write
   blocking_write
   execution_context
@@ -53,7 +59,13 @@
   capability_recovery_reconciler_text
   publication_recovery_access_model
   publication_recovery_access_text
-  publication_recovery_access_lease)
+  publication_recovery_access_lease
+  capability_write_model
+  capability_write_text
+  capability_write_step
+  capability_write_staging
+  capability_write_cleanup
+  capability_write_publication)
  ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
  (flags
   (:standard -w +4 -w +33 -w +37))

@@ -6,7 +6,7 @@ inspect returns configuration and its revision; save replaces the subscriptions 
 read returns the caller's next immutable observation and receipt, without advancing its cursor.
 acknowledge confirms reading that exact receipt; it does not verify source completeness or semantic correctness.
 On no unread completed observation, await a new observation (wake=true can notify) before reading again. If a receipt no longer identifies the next observation, read the current observation and acknowledge its returned receipt after reviewing it.
-read and acknowledge never wake a Keeper or inject original source bodies; save may set wake=true on a subscription to enqueue a one-shot Keeper wake when unread observations arrive.
+read and acknowledge never wake a Keeper or inject original source bodies; save may set wake=true on a subscription to enqueue a one-shot Keeper wake when its rows differ from the ones last acknowledged. An observation that repeats those rows wakes nobody and can still be read.
 """
 defer_loading = true
 
@@ -68,7 +68,7 @@ min_length = 1
 [[params.items.params]]
 name = "wake"
 type = "boolean"
-description = "Optional; when true, unread observations enqueue an idempotent one-shot Keeper wake (defaults to false)."
+description = "Optional; when true, rows that differ from the ones last acknowledged enqueue an idempotent one-shot Keeper wake (defaults to false)."
 
 [[params]]
 name = "receipt"

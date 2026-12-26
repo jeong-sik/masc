@@ -6,7 +6,8 @@
     Messages.app's SQLite store ({!Imessage_chat_db}) and, for each new inbound
     message in a bound conversation, durably accepts a keeper turn through
     {!Channel_gate.handle_inbound}. Replies go out through
-    {!Imessage_applescript}.
+    {!Imessage_applescript}. A message's address carries [service] for text
+    services. An absent [service] means iMessage or an unknown service.
 
     There is no third process. Liveness is the poll itself, published into
     {!Channel_gate_imessage_state} — the sidecar this replaces kept liveness in
@@ -52,6 +53,15 @@ module For_testing : sig
       from a gate outcome to "advance" or "leave it" is the whole delivery
       guarantee, so it is a function that can be tested rather than a shape
       buried in the loop. *)
+
+  val handle_row :
+    dispatch_for_delivery:
+      (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
+    row:Imessage_chat_db.inbound_row ->
+    disposition
+  (** One row of a poll: find the Keeper bound to its conversation, hand the
+      message to [dispatch_for_delivery], and say whether the cursor may pass
+      it. A row of an unbound conversation is dropped without a trace. *)
 end
 
 val start :

@@ -58,12 +58,40 @@ let images () =
               | _ -> None) entries
           | _ -> fail "entries")
       | _ -> fail "catalog did not encode an object" in
-    let encoded = Catalog.to_json recorded in
+    let render = Catalog.to_json ~studio_arguments:(lazy (fail "unrelated package requested the Studio folder")) in
+    let encoded = render recorded in
     check (list (option yojson)) "the wire carries a missing image's reason and nothing for a row nobody asked about"
       [Some (`Assoc ["state",`String "unverified";"detail",`String reason]); None] (package_images encoded);
     check (list (option yojson)) "a confirmed image is one state field"
       [Some (`Assoc ["state",`String "available"]); Some (`Assoc ["state",`String "available"])]
-      (package_images (Catalog.to_json (Catalog.record_images [Some Catalog.Image_available; Some Catalog.Image_available] catalog))))
+      (package_images (render (Catalog.record_images [Some Catalog.Image_available; Some Catalog.Image_available] catalog))))
+
+let registration_defaults () =
+  let module Carried = Masc.Lane_addon_carried in
+  let row id carried =
+    let metadata : Catalog.metadata =
+      { id; title = id; revision = "1"; description = None; ui_category = None; carried } in
+    Catalog.Package { manifest_path = id ^ "/lane.toml"; metadata; image = None } in
+  let table = Carried.name Carried.Trpg_table and studio = Carried.name Carried.Music_studio in
+  let catalog : Catalog.t = { root = "packages"; entries = [
+    row table (Some Carried.Trpg_table); row studio (Some Carried.Music_studio);
+    row studio None; row (Carried.name Carried.Camera) (Some Carried.Camera)] } in
+  let arguments = ["--project-root"; "/workspace with spaces/.masc/music/projects"] in
+  let render () = Catalog.to_json ~studio_arguments:(lazy arguments) catalog in
+  let open Yojson.Safe.Util in
+  let registration = member "registration" in
+  match render () |> member "entries" |> to_list with
+  | [game; music; file; other] ->
+    check string "preset run" table (registration game |> member "run_id" |> to_string);
+    check (list string) "no Studio arguments for a table" []
+      (registration game |> member "arguments" |> to_list |> List.map to_string);
+    check string "Studio run" studio (registration music |> member "run_id" |> to_string);
+    check (list string) "the workspace supplies the Studio argument vector" arguments
+      (registration music |> member "arguments" |> to_list |> List.map to_string);
+    check yojson "a name alone supplies no host arguments" `Null (registration file);
+    check yojson "other packages leave the run to the operator" `Null (registration other)
+  | _ -> fail "catalog entries changed while rendering suggestions"
+
 let real_manifests () =
   let base = Filename.temp_file "masc-manifest-catalog-" "" in
   Sys.remove base; Unix.mkdir base 0o700;
@@ -181,7 +209,120 @@ let hidden_host_manifest_and_duplicates () =
     check (list string) "lane.toml failure is not masked by lane.host.toml"
       [Filename.concat resolved "both-broken/lane.toml";
        Filename.concat resolved "msx-broken/lane.host.toml"] issue_paths)
+let carried_selection () =
+  let module Carried = Masc.Lane_addon_carried in
+  let base = Filename.temp_file "masc-catalog-carried-" "" in
+  Sys.remove base;
+  Unix.mkdir base 0o700;
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
+    let root = Filename.concat (Unix.realpath base) "packages" in
+    Unix.mkdir root 0o700;
+    let installed, _ = Carried.install ~packages:root Carried.Webhook
+      |> Result.map_error (Carried.install_error_to_string Carried.Webhook) |> ok in
+    let copy = Filename.concat root "another-build" in
+    Unix.mkdir copy 0o700;
+    let copied = Filename.concat copy "lane.toml" in
+    write copied (In_channel.with_open_bin installed In_channel.input_all);
+    let choices () =
+      let catalog = Catalog.discover ~base_path:base ~root ~load_package |> ok in
+      List.filter_map (function
+        | Catalog.Package {manifest_path; metadata; _} ->
+            Some (manifest_path, Option.map Carried.name metadata.carried)
+        | Catalog.Issue _ -> None) catalog.entries in
+    check (list (pair string (option string))) "registration opens the selected package"
+      [installed, Some (Carried.name Carried.Webhook)] (choices ());
+    write (Filename.concat (Filename.dirname installed) "unowned") "different files";
+    check (list (pair string (option string))) "a refused build has no selectable copy"
+      [] (choices ()))
+
+let installation_connections () =
+  let module Config = Masc.Lane_addon_config in
+  let module Impact = Masc.Lane_addon_impact in
+  let root = Filename.temp_dir "masc-addon-connections-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+    let packages = Filename.concat root "packages" in
+    Unix.mkdir packages 0o700;
+    let path = Filename.concat packages "lane.toml" in
+    write path (manifest ^ {|
+[world.outputs.counters]
+all_lanes = true
+[interface]
+presentation = '''{"readings":[
+  {"lane_id":"stats","label":"Packets","path":["count"],"format":"number"},
+  {"lane_id":"stats","label":"Status","path":["url"],"format":"url"}
+]}'''
+|});
+    let declare id run sources =
+      let source_text = Printf.sprintf
+        "id=%S\nrun_id=%S\nmanifest_path=%S\n[binding]\nsources=[%s]\n"
+        id run path sources in
+      Config.load_source ~packages ~manifest_scope:(Config.Declared_authority root)
+        ~source_path:(Filename.concat root (id ^ ".toml")) ~source_text |> ok in
+    let declaration = declare "meter" "hall" "" in
+    let input owner = Printf.sprintf
+      {|{source_id="feed",kind="lane_output",selection="latest_completed",installation_id=%S,output_id="counters"}|} owner in
+    let peers = [declare "display" "hall" (input "meter");
+                 declare "other-run" "kiosk" (input "meter");
+                 declare "other-install" "hall" (input "second-meter")] in
+    let subscription run_id keeper_name : Masc.Lane_addon_subscription.subscription =
+      { run_id; keeper_name; installation_id="meter"; output_id="counters"; wake=false } in
+    let patchbay : Masc.Patchbay_addon_impact.t =
+      {inputs=[];outputs=[];references=[];complete=false} in
+    let row worker address : Masc.Lane_addon_types.row =
+      { id=worker; lane_id=worker ^ "/stats"; kind=Value; title="result"; observed_at=0.;
+        subject_id="sample"; clock=None; actor=None; fields=["url", `String address];
+        evidence=[]; related_ids=[] } in
+    let status = "https://example.org/status" in
+    let latest = { (row "selected" status) with observed_at = 5. } in
+    let project rows = Impact.installation ~declaration ~peers ~patchbay ~operator:true
+        ~observation:(Some ("selected", {rows; coverage=[]}))
+        ~subscriptions:[subscription "hall" "reader";subscription "kiosk" "another"]
+        ~schedules:["hourly"] ~complete:true in
+    let data = project [row "other-worker" "https://elsewhere.example/"; latest;
+                        row "selected" "https://example.org/retired";
+                        { latest with kind = Event; observed_at = 6. }] in
+    let names kind change json =
+      let open Yojson.Safe.Util in
+      member "items" json |> to_list |> List.filter_map (fun row ->
+        if member "kind" row = `String kind && member "effect" row = `String change
+        then Some (member "name" row |> to_string) else None)
+      |> List.sort String.compare in
+    check (list string) "only consumers bound to the installed producer lose a source"
+      ["display";"hourly";"reader"] (names "consumer" "dependent" data);
+    check bool "unreadable patch files prevent a complete answer" false
+      Yojson.Safe.Util.(member "complete" data |> to_bool);
+    let restricted =
+      let downstream = declare "private-display" "hall" (input "meter") in
+      let binding = `Assoc (("records", `List [
+        `Assoc ["source_id", `String "review-notes"; "kind", `String "wiki"]])
+        :: Yojson.Safe.Util.to_assoc downstream.binding) in
+      Impact.installation ~declaration:{ downstream with binding } ~peers:[declaration]
+        ~operator:false ~observation:None ~patchbay:{patchbay with complete=true}
+        ~subscriptions:[] ~schedules:[] ~complete:true in
+    check (list string) "a restricted projection keeps lane inputs but withholds record grants"
+      ["feed"] (names "input" "provided" restricted);
+    check bool "unreadable grants do not count as a complete projection" false
+      Yojson.Safe.Util.(member "complete" restricted |> to_bool);
+    let preview = Impact.preview declaration.package in
+    check (list string) "no live address before registration" [] (names "page" "provided" preview);
+    check (list string) "only a public URL on the selected worker's lane is a page"
+      [status] (names "page" "provided" data);
+    let withdrawn = { latest with observed_at = 6.; fields = ["url", `String "https://example.org/?key=private"] } in
+    check (list string) "a newer unavailable value withdraws the old page"
+      [] (names "page" "provided" (project [withdrawn; latest]));
+    check (list string) "a tie offers no page"
+      [] (names "page" "provided" (project [latest; {latest with fields = []}]));
+    check (list string) "saved consumers do not belong to a package" []
+      (names "consumer" "dependent" preview);
+    check (list string) "preview and installation expose the named output"
+      ["counters"] (names "output" "provided" preview);
+    check bool "the reading becomes a screen contribution" true
+      (List.mem "Packets" (names "screen" "provided" data)))
+
 let () = run "Package catalog manifest integration" ["manifest",[
+  test_case "installation effects follow named sources and subscriptions" `Quick installation_connections;
+  test_case "carried selection follows the verified declaration" `Quick carried_selection;
+  test_case "carried packages offer registration values for their consumers" `Quick registration_defaults;
   test_case "real parser controls selectable metadata" `Quick real_manifests;
   test_case "hidden dot-entries skipped, lane.host.toml discovered, duplicate ids ordered" `Quick
     hidden_host_manifest_and_duplicates];

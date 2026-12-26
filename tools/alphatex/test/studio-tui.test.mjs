@@ -288,6 +288,35 @@ test('arrows and note nudges use exact triplets until g changes the straight gri
   assert.deepEqual(final.parts[0].notes.map(n => [n.tick, n.duration]), [[0,320], [640,320], [1120,320]])
 })
 
+test('Enter and step input only send edits with matching attack and release ports', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-entry-port-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const events = [
+    { tick: 0, kind: 'channel', bytes: [0xc2, 27] },
+    { tick: 480, kind: 'meta', type: 0x21, data: [1] },
+    { tick: 1920, kind: 'meta', type: 0x2f, data: [] },
+  ]
+  const data = Buffer.from(exportMidiSource(midiSourceFromEvents(events, { ppq: 960 }))).toString('base64')
+  const before = await studioCommand(root, { op: 'import', name: 'ports.mid', data })
+  const attempts = [], positions = new Map()
+  const ui = await editor(t, root, before, positions, {
+    studioCommand(path, request) {
+      if (request.op === 'open' && request.edits?.length) attempts.push(request.edits.at(-1).duration)
+      return studioCommand(path, request)
+    },
+  })
+  ui.command('rhythm 1/8 straight')
+  ui.press('\r', 'return')
+  ui.press('i')
+  ui.command('rhythm 1/16 straight')
+  ui.press('i')
+  ui.press('q', 'q'); await ui.done
+  assert.deepEqual(attempts, [240])
+  assert.equal(positions.get(before.id).tick, 240)
+  const saved = await studioCommand(root, { op: 'open', id: before.id })
+  assert.deepEqual(saved.tracks[0].notes.map(n => [n.tick, n.duration, n.port]), [[0, 240, 0]])
+})
+
 test('Enter refuses a dotted insertion over a later attack and keeps the cursor for valid inserts', async t => {
   const root = await mkdtemp(join(tmpdir(), 'studio-dotted-enter-'))
   t.after(() => rm(root, { recursive: true, force: true }))

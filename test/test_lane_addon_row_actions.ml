@@ -54,6 +54,24 @@ let parser_refuses_invalid_actions () =
     {|{"actions":[{"lane_id":"a","label":"x","fixed":{},"from_row":{"m":["m"]}},
                   {"lane_id":"b","label":"x","fixed":{},"from_row":{"m":["m"]}}]}|}))
 
+let page_readings () =
+  let spec =
+    {|{"readings":[{"lane_id":"station","path":["player"],"label":"Listen","format":"url"}]}|} in
+  let reading = match parse spec with
+    | Ok { P.readings = [r]; _ } -> r
+    | Ok _ -> fail "no page reading"
+    | Error detail -> fail detail in
+  let read address = P.value reading (`Assoc ["player", `String address]) in
+  List.iter (fun address -> check bool "worker page" true (read address = Ok (`String address)))
+    ["https://radio.example/listen"; "http://127.0.0.1:19473/"];
+  List.iter (fun address -> check bool "no public page" true (read address = Error P.Format_mismatch))
+    ["javascript:alert(1)"; "//example.org"; "http://external.example/";
+     "https://user@radio.example/"; "https://radio.example/?private=1";
+     "https://radio.example/#secret"; "https://radio.example/\n";
+     "http://127.0.0.1\\@site.example/"; "https://radio.example:70000/";
+     "https://radio.example:garbage/"; "https://radio.example/%0a";
+     "https://radio.example/%3fprivate"; "https://radio.example/path?"]
+
 let row_values_are_typed () =
   let fields = json {|{"dispute":{"ask_id":"ask-1","question_id":null},"grading":"done"}|} in
   let is expected path = check bool (String.concat "." path) true (P.row_value path fields = expected) in
@@ -269,6 +287,7 @@ let () =
       test_case "actions round trip" `Quick actions_round_trip;
       test_case "invalid actions are refused" `Quick parser_refuses_invalid_actions;
       test_case "row values are typed" `Quick row_values_are_typed;
+      test_case "only declared public pages can be offered" `Quick page_readings;
     ];
     "verdict", [
       test_case "verdicts" `Quick verdicts;

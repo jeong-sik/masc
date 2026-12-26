@@ -233,6 +233,21 @@ let test_empty_pin_never_falls_back_to_idle_or_dns = with_runtime (fun env sw ->
     (Pool.For_testing.connect_failure_count pool);
   Pool.shutdown pool)
 
+(* The uri library ends this host after its fourth number, so what it reads is
+   port 80 of 192.0.2.7. *)
+let test_address_read_as_another_server_is_not_dialled = with_runtime (fun env sw ->
+  let attempted = ref [] and queries = ref 0 in
+  let resolve ~service:_ _ = incr queries;[] in
+  let pool = Pool.create ~sw ~env:(routed_env env ~resolve ~attempted) () in
+  Alcotest.(check bool) "address is refused" true
+    (match Pool.request pool ~method_:`POST
+       ~url:"http://192.0.2.7.provider.test:8080/request" () with
+     | Error (Pool.Invalid_request Pool.Not_an_http_address) -> true
+     | Ok _ | Error _ -> false);
+  Alcotest.(check int) "no lookup" 0 !queries;
+  check_attempts [] attempted;
+  Pool.shutdown pool)
+
 let () =
   Alcotest.run "Pool address selection"
     ["real HTTP",
@@ -245,4 +260,6 @@ let () =
       Alcotest.test_case "pinned address bypasses earlier idle authority" `Quick
         test_pinned_address_bypasses_previous_idle_client;
       Alcotest.test_case "empty pin never falls back to idle or DNS" `Quick
-        test_empty_pin_never_falls_back_to_idle_or_dns]]
+        test_empty_pin_never_falls_back_to_idle_or_dns;
+      Alcotest.test_case "address read as another server is not dialled" `Quick
+        test_address_read_as_another_server_is_not_dialled]]

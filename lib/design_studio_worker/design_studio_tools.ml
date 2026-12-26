@@ -32,20 +32,15 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Answers | Pins | Page | Foundation_text | Parts | Report | Outline
+type what = Brief | Page | Foundation_text | Parts | Report | Outline
 type read = { subject : Address.t option; what : what option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : string option; scale : int }
-
-type show =
-  | Ask of { design : string; drafts : int list; question : string }
-  | Take_back of { design : string; round : int; because : string }
 
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
   | Look of look
-  | Show of show
 
 type export = { name : string; keeps : bool; says : string; takes : asked Argument_shape.t }
 
@@ -68,9 +63,6 @@ let given_foundation =
       else match Address.of_text text with
         | Ok address -> Result.map (fun draft -> Worn draft) (draft_or otherwise address)
         | Error (_ : string) -> Error otherwise) text
-
-let of_a_design = told "Its name, such as slow-bread" (checked Address.design_of_text text)
-let from_one = whole ~least:1 ~most:largest
 
 (* -- Drawing and editing. -- *)
 
@@ -99,7 +91,7 @@ let parts = checked (fun parts ->
 
 let draw = closed (
     let+ asked, sent = known_by (
-        let+ design = need "design" of_a_design
+        let+ design = need "design" (told "Its name, such as slow-bread" (checked Address.design_of_text text))
         and+ page = need "page" (told "HTML with one <style>" text)
         and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
         and+ foundation = may "foundation" (told "Its text, or the draft whose foundation this one wears" given_foundation)
@@ -108,7 +100,7 @@ let draw = closed (
         and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
         and+ lang = may "lang" Words.lang
         and+ from = may "from" (told "The draft that this one goes on from. Foundation, parts, pictures and frames \
-                                      that you leave out are as in that one" from_one)
+                                      that you leave out are as in that one" (whole ~least:1 ~most:largest))
         and+ note = note
         and+ see = see "Frames to see. The first one unless you say; none with []" in
         { design; page; brief; foundation; parts; pictures; frames; lang; from; note; see }) in
@@ -148,21 +140,17 @@ let edit = closed (
 
 let what_text = function
   | Brief -> "brief"
-  | Answers -> "answers"
-  | Pins -> "pins"
   | Page -> "page"
   | Foundation_text -> "foundation"
   | Parts -> "parts"
   | Report -> "report"
   | Outline -> "outline"
 
-let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Brief; Answers; Pins ])
+let what = one_of (List.map (fun what -> what_text what, what) [ Page; Foundation_text; Parts; Report; Outline; Brief ])
 
 let read = closed (
     let+ subject = may "of" (told "A design, a draft such as slow-bread/4, or an element such as slow-bread/4#e12" address)
-    and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, or the pins, \
-                                  which are words that they left at places of its pictures. Whole, however long" what)
+    and+ what = may "what" (told "One text of a draft: whole, however long" what)
     and+ from = may "from" (told "Where to go on, as the last answer says" count) in
     Read { subject; what; from = Option.value from ~default:0 })
 
@@ -178,37 +166,12 @@ let look = closed (
     and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2)) in
     Look { subjects; frame; at; scale = Option.value scale ~default:1 })
 
-(* -- Showing. -- *)
-
-let most_shown = 5
-let longest_question = 200
-
-let show = closed (
-    let numbers = checked (fun numbers ->
-        if List.length numbers > most_shown then Error (Printf.sprintf "must hold at most %d" most_shown)
-        else if List.compare_lengths (List.sort_uniq Int.compare numbers) numbers < 0 then Error "names a draft twice"
-        else Ok numbers) (many ~least:1 from_one) in
-    that (function
-        | design, (Some drafts, Some question), (None, None) -> Ok (Show (Ask { design; drafts; question }))
-        | design, (None, None), (Some round, Some because) -> Ok (Show (Take_back { design; round; because }))
-        | _ -> Error "Give drafts and question to ask, or withdraw and because to take a question back")
-      (let+ design = need "design" of_a_design
-       and+ drafts = may "drafts" (told "The numbers of up to five drafts. The person sees them in an order drawn by \
-                                         lot" numbers)
-       and+ question = may "question" (told "One question to somebody who sees the pictures and knows nothing else"
-                                         (at_most longest_question))
-       and+ round = may "withdraw" (told "The number of the round that nobody needs to answer any more" from_one)
-       and+ because = may "because" (told "Why, for the person. If you heard the answer somewhere else: what you \
-                                           heard" text) in
-       design, (drafts, question), (round, because)))
-
 (* -- The list of tools. -- *)
 
 let draw_name = "design_draw"
 let edit_name = "design_edit"
 let read_name = "design_read"
 let look_name = "design_look"
-let show_name = "design_show"
 
 (* A Keeper that has not opened a tool yet sees the first line, up to 80 bytes. *)
 let exports = [
@@ -220,15 +183,11 @@ let exports = [
             By exact edits of its page, by lines of its foundation, or with facets of other drafts. It becomes a \
             new draft, and the old one stays." };
   { name = read_name; keeps = false; takes = read;
-    says = "Read how to draw here, your designs, what people said, a draft or an element.\n\
+    says = "Read how to draw here, your designs, a draft with its report, or an element.\n\
             Changes nothing." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
-            Changes nothing. The answer is one picture and a line for what is on it." };
-  { name = show_name; keeps = true; takes = show;
-    says = "Put up to five drafts of a design before a person, with one question.\n\
-            The answer comes to you as that person's message: do not wait for it, and do not ask again. A new question \
-            takes the place of the open one. Or take a question back, with withdraw and because." } ]
+            Changes nothing. The answer is one picture and a line for what is on it." } ]
 
 let to_read ?what ?from address =
   let optional key value to_json = Option.to_list (Option.map (fun value -> key, to_json value) value) in
@@ -250,14 +209,6 @@ let observation =
   let sources = need "sources" nothing_in_it in
   closed (let+ () = need "binding" (closed sources) and+ () = sources in ())
 
-let host_requests = "lane_host_requests"
-let further = closed (may "after" text)
-let host_result = "lane_host_result"
-
-let delivery = closed (
-    let+ id = need "request_id" text and+ result = need "result" (by_name anything) in
-    id, (`Assoc result : Yojson.Safe.t))
-
 let hinted read_only : S.tool_annotations =
   { title = None; read_only_hint = Some read_only; destructive_hint = Some false; idempotent_hint = None;
     open_world_hint = None }
@@ -267,10 +218,9 @@ let tool ?output_schema ?keeps name says input_schema : S.tool =
     annotations = Option.map (fun keeps -> hinted (not keeps)) keeps }
 
 let all =
-  tool observe "Read the newest drafts, questions and answers." (schema observation) ~keeps:false
-    ~output_schema:Addon_worker.output_schema
+  tool observe "Read the newest drafts." (schema observation) ~keeps:false ~output_schema:Addon_worker.output_schema
   :: tool Lane_addon_call_context.tool_name "Invoke a tool of Design Studio with the principal admitted by the host."
     Lane_addon_call_context.input_schema
-  :: tool host_requests "What the host is to ask a person." (schema further)
-  :: tool host_result "What came of it." (schema delivery)
+  :: tool Lane_addon_call_context.effects_tool "Declare the observation effects of Design Studio tools."
+    Lane_addon_call_context.effects_input_schema ~keeps:false
   :: List.map (fun { name; keeps; says; takes } -> tool name says (schema takes) ~keeps) exports

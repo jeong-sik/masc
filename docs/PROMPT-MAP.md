@@ -1,6 +1,6 @@
 # Prompt Map
 
-`config/prompts` 의 전체 52개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
+`config/prompts` 의 전체 50개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
 
 ## 원칙
 
@@ -86,7 +86,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `verification.md` | `task/anti_rationalization.ml` — Task 완료 검증 | system. 계약·증거·조회도구 슬롯이 본문에 끼워짐 |
 | `judge.md ### effect` | `keeper/hitl_summary_flow_prepare.ml` — 외부 효과 승인 판정 | system. `effect.output_contract` 가 JSON 계약 |
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |
-| `judge.md ### tool_call` | `patchbay_judgment.ml` — 패치의 심판이 도구 호출 하나를 판정 | system / user. 기준은 패치의 `[[judges]]` 가 적음. `effect` 와 같은 `input_speaker` 슬롯을 공유 |
+| `judge.md ### tool_call` | `patchbay_judgment.ml` — 패치의 심판이 도구 호출 하나를 판정 | system / user. 기준은 패치의 `[[judges]]` 가 적음. `effect` 와 같은 `input_speaker`, `destination` 슬롯을 공유. `destination` 은 호출이 가는 곳을 심판에게 알려 줄 때만 끼워짐 |
 | `goal_verification.md` | `goal_verification_agent.ml` — metric 이 target 에 닿았나 | system. `lookup` 이 `proof` 안에 끼워짐 |
 | `fusion.judge.md` | `fusion/fusion_judge.ml` — 패널 답을 읽는 심판과, 앞 심판의 종합도 읽는 메타 심판 | system. 둘이 같은 `output` 슬롯을 공유 |
 | `candle_appraiser_grade.md`, `candle_appraiser_relation.md`, `candle_appraiser_weights.md` | Candle 보상의 기여 평가 | system / user |
@@ -107,7 +107,6 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.memory.selection.md`, `keeper.memory.selection.candidate.md` | `keeper/keeper_memory_select.ml`, `keeper/keeper_workspace_memory_selection.ml` — 목적별 Memory 항목 선택 지침 및 후보 배치 | system / user (`primary`) |
 | `keeper.memory.selection.criteria.md`, `keeper.memory.selection.request_context.md` | `keeper/keeper_memory_select.ml` — Memory 선택 기준 및 요청 맥락 조각 | 조립용 슬롯 (`fragment`) |
 | `keeper.official_client.resume.md` | `keeper/keeper_direct_checkpoint_continuation.ml` — 공식 클라이언트 중단 작업 이어가기 | user (`primary`) |
-| `keeper.paste_delivery.correction_inlined.md`, `keeper.paste_delivery.correction_unreadable.md` | `keeper/keeper_paste_delivery.ml` — 붙여넣은 파일을 작업 폴더에 두지 못했을 때 본문 인라인/읽기 불가 정정 문구 | user (`primary`) |
 | `keeper.postcard.memory.md`, `keeper.postcard.subject.md`, `keeper.postcard.visit.md` | `keeper/keeper_postcard_art.ml` — 기억·방문 엽서 그림 및 Keeper 피사체 묘사 | 이미지 모델 prompt (`primary`) |
 | `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | `keeper/keeper_vision_ingest.ml`, `keeper/keeper_vision_tool.ml` — 첨부 이미지 텍스트 추출 질의, 요청 안내, 출력 지침 | system / user (`primary`) |
 | `librarian.context_review.md` | `keeper/keeper_librarian_context_review.ml` — 작업 문맥 변경안의 의미 보존 검토 | 조립용 슬롯 (`fragment`) |
@@ -148,7 +147,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `librarian.md` | `librarian.working_context` |
 | `workspace_memory_curator.md` | `workspace_memory_curator` |
 | `verification.md` | `verification` |
-| `judge.md` | `judge.board`, `judge.effect`, `judge.tool_call`, `judge.input_speaker` |
+| `judge.md` | `judge.board`, `judge.effect`, `judge.tool_call`, `judge.input_speaker`, `judge.destination` |
 | `goal_verification.md` | `goal_verification.proof` |
 | `fusion.judge.md` | `fusion.judge`, `.meta`, `.output` |
 | `mcp.md` | `mcp.full`, `.managed_agent`, `.operator_remote`, `.seat` |
@@ -158,7 +157,6 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.antigravity.native_none.md`, `keeper.codex.native_read.md`, `keeper.official_client.resume.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.fork.md`, `keeper.fork.channel.md`, `keeper.fork.panel.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.memory.selection.md`, `keeper.memory.selection.candidate.md` | 파일명과 동일한 키 (`primary`) |
-| `keeper.paste_delivery.correction_inlined.md`, `keeper.paste_delivery.correction_unreadable.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.postcard.memory.md`, `keeper.postcard.subject.md`, `keeper.postcard.visit.md` | 파일명과 동일한 키 (`primary`) |
 | `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | 파일명과 동일한 키 (`primary`) |
 | `runtime_verification.challenge.md` | `runtime_verification.challenge` |

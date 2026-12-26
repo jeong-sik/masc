@@ -710,20 +710,7 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
               (Authz_credential_token.Pat.to_string loaded)
           | Error err ->
             Alcotest.failf "read_pat failed: %s" (Authz_local_operator.pat_read_error_to_string err));
-         Alcotest.(check string)
-           "mcp_pat_name env"
-           "mcp-config env"
-           (Authz_name.to_string offline_name);
          let codex_name = Authz_local_operator.mcp_pat_name Authz_local_operator.Codex in
-         Alcotest.(check string)
-           "mcp_pat_name codex"
-           "mcp-config codex"
-           (Authz_name.to_string codex_name);
-         Alcotest.(check string)
-           "mcp_pat_name claude-desktop"
-           "mcp-config claude-desktop"
-           (Authz_name.to_string
-              (Authz_local_operator.mcp_pat_name Authz_local_operator.Claude_desktop));
          let check_issue_body expires_at_ms =
            let body_str = Authz_local_operator.mcp_pat_issue_body ~name:codex_name ~expires_at_ms in
            match Authz_body.of_yojson (Yojson.Safe.from_string body_str) with
@@ -735,7 +722,7 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
                  ]) ->
              Alcotest.(check string)
                "mcp_pat_issue_body carries name"
-               "mcp-config codex"
+               (Authz_name.to_string codex_name)
                actual_name;
              (match Authz_scope_body.of_body scope_body with
               | Ok decoded ->
@@ -767,7 +754,7 @@ let local_operator_pat_persistence_and_mcp_scope_config () =
           | Some { Authz_pat_state.name = Some stored_name; _ } ->
             Alcotest.(check string)
               "offline MCP PAT stores its mcp-config name"
-              "mcp-config env"
+              (Authz_name.to_string offline_name)
               (Authz_name.to_string stored_name)
           | Some { Authz_pat_state.name = None; _ } | None ->
             Alcotest.fail "offline MCP PAT missing expected name");

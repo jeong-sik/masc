@@ -79,8 +79,9 @@ val read_snapshot
 
 (** Read one fact and its incident edges from a single lock-free
     [BEGIN DEFERRED] read-only SQLite WAL snapshot. When [include_inactive] is
-    [false] (the default), terminal ([Superseded] / [Molted]) facts are filtered
-    out and returned as [Ok None]. When [visible_scope] is provided, incident
+    [false] (the default), a terminal ([Superseded] / [Molted]) fact returns
+    [Ok None] and edges to terminal or missing peers are omitted.
+    When [visible_scope] is provided, incident
     edges whose peer fact has a scope failing [visible_scope] (or is missing)
     are withheld within the same MVCC read transaction. *)
 val read_fact_with_edges

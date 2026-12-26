@@ -376,6 +376,35 @@ let test_rotating_the_current_file_out_keeps_the_fact () =
   check bool "the current file was rotated out on the way" true (!rotations >= 2)
 ;;
 
+(* A row made before its append, here by another domain, says the same to the
+   file and to the facts as the JSON it was made from. *)
+let test_a_row_made_before_is_appended_as_its_json () =
+  let made json = Domain.join (Domain.spawn (fun () -> D.row json)) in
+  let store = D.open_store (temp_location "djkf_made_before") in
+  ignore (last_row store : answer);
+  D.append_row store (made (`Assoc [ "n", `Intlit "7" ]));
+  check answer "the fact is the row as it is read" (Held (Some (D.Parsed (`Assoc [ "n", `Int 7 ]))))
+    (last_row store);
+  check_the_fact_is_the_files "as the strict read reads it" store;
+  let committed = ref 0 in
+  let append number =
+    D.append_rotating_row store ~max_current_file_bytes:40 (made (row number))
+      ~on_committed:(fun () -> incr committed)
+  in
+  let rotations = ref 0 in
+  for number = 1 to 12 do
+    (match append number with
+     | D.Appended_after_rotation _ -> incr rotations
+     | D.Appended_to_current -> ()
+     | D.Skipped_rotation_exhausted _ | D.Skipped_by_append_guard ->
+       fail "the row was not written");
+    check answer "no file is read" (Held (Some (D.Parsed (row number)))) (last_row store);
+    check_the_fact_is_the_files "and it is the files' newest row" store
+  done;
+  check int "each row is acknowledged once" 12 !committed;
+  check bool "its length counts towards the segment" true (!rotations >= 2)
+;;
+
 (* --- 3. whatever removes files forgets -------------------------------- *)
 
 let with_eio f =
@@ -1615,6 +1644,8 @@ let () =
             "rotating the current file out keeps the fact"
             `Quick
             test_rotating_the_current_file_out_keeps_the_fact
+        ; test_case "a row made before is appended as its JSON" `Quick
+            test_a_row_made_before_is_appended_as_its_json
         ] )
     ; ( "whatever removes files forgets"
       , [ test_case "a prune forgets" `Quick test_a_prune_forgets

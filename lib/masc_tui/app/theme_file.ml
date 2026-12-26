@@ -8,7 +8,9 @@ let default_dir ~base_path =
     "themes"
 
 let themes_dir_of_cli ~base_path themes_dir =
-  match themes_dir with Some dir -> dir | None -> default_dir ~base_path
+  match themes_dir with
+  | Some _ -> themes_dir
+  | None -> Option.map (fun base_path -> default_dir ~base_path) base_path
 
 let string_value key = function
   | Otoml.TomlString value -> Ok value
@@ -98,17 +100,18 @@ let load_palette ~preset path =
   parse_palette_text ~preset ~text
 
 let load_overrides ~base_path ~themes_dir =
-  let dir = themes_dir_of_cli ~base_path themes_dir in
   let overrides = ref [] in
   let warnings = ref [] in
-  List.iter
-    (fun preset ->
-      let path = Filename.concat dir (Theme.preset_name preset ^ ".toml") in
-      if Sys.file_exists path then
-        (match load_palette ~preset path with
-        | Ok palette -> overrides := (preset, palette) :: !overrides
-        | Error reason ->
-            warnings := Printf.sprintf "%s: %s (kept built-in)" path reason :: !warnings))
-    Theme.all_presets;
+  let load_from dir preset =
+    let path = Filename.concat dir (Theme.preset_name preset ^ ".toml") in
+    if Sys.file_exists path then
+      match load_palette ~preset path with
+      | Ok palette -> overrides := (preset, palette) :: !overrides
+      | Error reason ->
+          warnings := Printf.sprintf "%s: %s (kept built-in)" path reason :: !warnings
+  in
+  Option.iter
+    (fun dir -> List.iter (load_from dir) Theme.all_presets)
+    (themes_dir_of_cli ~base_path themes_dir);
   Theme.set_palette_overrides (List.rev !overrides);
   List.rev !warnings

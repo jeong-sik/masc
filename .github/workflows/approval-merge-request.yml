@@ -84,7 +84,10 @@ jobs:
        (github.event.pull_request.state == 'open' ||
         (github.event.action == 'closed' && github.event.pull_request.merged == true)) &&
        (github.event.action != 'edited' || github.event.changes.base != null))
-    runs-on: ubuntu-24.04
+    # macOS, because the Linux queue is the one the pull request checks fill
+    # (see `stop-older-heads` in pr-type-check.yml). On 2026-12-26 this
+    # 5-second job waited 18 minutes there (median, 47 jobs).
+    runs-on: macos-26
     steps:
       - name: Record the PR number as data
         env:

@@ -1,8 +1,6 @@
 open Alcotest
 open Test_keeper_chat_slack_fixture
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 let test_unconfirmed_preview_is_not_reposted () =
   let lost = Slack_rest_client.Other "unusable stream timestamp" in
   let start ~chunks =
@@ -47,7 +45,7 @@ let test_unconfirmed_preview_is_not_reposted () =
     (run ~on_blocks:(fun blocks -> posted := blocks :: !posted) ~blocks_result:(Ok ())
        [ said 0 "Done. "; link_block; reply_details ~terminal_stream_scope:1 "Done. \n"; run_finished ]);
   check bool "the link is sent without a copy of the answer or rating buttons" true
-    (!posted = [[S.link_block_json ~url:"https://example.com" ~title:"example" ~description:None]]);
+    (!posted = [[Masc.Keeper_chat_slack_blocks.link_block_json ~url:"https://example.com" ~title:"example" ~description:None]]);
   check (list string) "no plain copy after the card stream expired"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
@@ -110,7 +108,7 @@ let test_expired_text_wait () =
          :: expired_preview ~scope:0 ~reply:"First part.");
       E.close events;
       let stream_transport =
-        { S.start_stream = (fun ~chunks:_ -> Ok "draft")
+        { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ -> Ok "draft")
         ; append_stream = (fun ~ts:_ ~chunks:_ -> Error Slack_chat_stream.Not_in_streaming_state)
         ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> Ok ())
         ; delete_stream = (fun ~ts:_ -> expired := true; deleted)
@@ -120,7 +118,7 @@ let test_expired_text_wait () =
         if !expired then interrupt_post `Wait ~notify on_post
         else on_post Slack_rest_client.In_flight
       in
-      S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+      run_turn ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
         ~now:(preview_clock ()) ~send_plain:(fun ~content:_ -> fail "unexpected post")
         ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post") ~on_visible_reply ())
       (Error receipt)
@@ -246,7 +244,7 @@ let interrupt_replacement point ~answer expected =
     E.close events;
     let pause () = notify (); Eio.Fiber.await_cancel () in
     let stream_transport =
-      { S.start_stream = (fun ~chunks:_ -> observed := ["UNEW"]; Ok "draft")
+      { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ -> observed := ["UNEW"]; Ok "draft")
       ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "unexpected append")
       ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ ->
           incr stops;
@@ -260,7 +258,7 @@ let interrupt_replacement point ~answer expected =
       if !removed then interrupt_post `Wait ~notify on_post
       else on_post Slack_rest_client.In_flight
     in
-    S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+    run_turn ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
       ~now:(preview_clock ()) ~extra_mentionable:(fun () -> !observed)
       ~send_plain:(fun ~content:_ -> fail "unexpected post")
       ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post") ~on_visible_reply ())
@@ -277,6 +275,42 @@ let test_matching_replacement_interrupted_at_delete () =
 let test_replacement_interrupted_after_deletion () =
   interrupt_replacement `After_delete ~answer:"Done <@UOLD> and <@UNEW>." Connector_laws.Nothing_visible;
   interrupt_replacement `Delete ~answer:"Done <@UOLD> and <@UNEW>. Different." Connector_laws.Nothing_visible
+
+(* Slack refuses the rest of the answer, and the refused stream is deleted. The
+   whole answer then waits to be posted when the turn is interrupted. *)
+let test_a_deleted_message_is_not_stopped_again () =
+  Eio_main.run @@ fun _env ->
+  let module E = Masc.Keeper_chat_events in
+  let calls = ref [] in
+  let note call = calls := call :: !calls in
+  interrupt_reply (fun ~notify ~on_visible_reply ->
+    let events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; said 0 "Done "
+      ; reply_details ~terminal_stream_scope:0 "Done later."
+      ; run_finished ];
+    E.close events;
+    let refusal = Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] } in
+    let stream_transport =
+      { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ -> Ok "draft")
+      ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "unexpected append")
+      ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ ->
+          note "stop"; Error refusal)
+      ; delete_stream = (fun ~ts:_ -> note "delete"; Ok ())
+      }
+    in
+    let begin_post on_post =
+      if List.mem "delete" !calls then interrupt_post `Wait ~notify on_post
+      else on_post Slack_rest_client.In_flight
+    in
+    run_turn ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+      ~now:(preview_clock ())
+      ~send_plain:(fun ~content:_ -> fail "unexpected post")
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post") ~on_visible_reply ())
+    (Error Connector_laws.Nothing_visible);
+  check (list string) "with the rest, without it, and never after the deletion"
+    [ "stop"; "stop"; "delete" ] (List.rev !calls)
 
 let test_trailing_space_does_not_repost_a_confirmed_answer () =
   let receipts = ref [] in
@@ -538,9 +572,9 @@ let test_an_interrupted_turn_stops_its_stream () =
   (match
      Eio.Switch.run @@ fun turn_sw ->
      Eio.Fiber.fork ~sw:turn_sw (fun () ->
-       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+       run_turn ~keeper_name:feedback_keeper ~events:stream
          ~stream_transport:
-           { S.start_stream =
+           { Masc.Keeper_chat_slack_stream.start_stream =
                (fun ~chunks ->
                  calls := ("start: " ^ chunks_line chunks) :: !calls;
                  ignore (Eio.Promise.try_resolve show_card ());
@@ -589,14 +623,14 @@ let cleanup_after_media ~file_count ~successful ~stop_refused ~receipt events =
   E.close bus;
   let lost = Slack_rest_client.Other "operator-only delete failure" in
   let stream_transport =
-    { S.start_stream = (fun ~chunks:_ -> Ok "draft")
+    { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ -> Ok "draft")
     ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
     ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ ->
         if stop_refused then Error (Slack_chat_stream.Rate_limited {retry_after_sec=None})
         else Ok ())
     ; delete_stream = (fun ~ts:_ -> Error lost) }
   in
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ~stream_transport
+  run_turn ~keeper_name:feedback_keeper ~events:bus ~base_path ~stream_transport
     ~upload_files:(accept_files (fun _ -> incr uploads))
     ~send_plain:(fun ~content -> check bool "no diagnostic text" false
       (contains content "operator-only"); Ok ())
@@ -649,6 +683,8 @@ let suites =
             test_lost_delta_keeps_both_possible_texts
       ; test_case "a confirmed deletion or a distinct answer permits a new post" `Quick
             test_lost_delta_permits_distinct_replacement
+      ; test_case "a deleted message is not stopped again" `Quick
+            test_a_deleted_message_is_not_stopped_again
       ; test_case "an identical replacement stops during stream retirement" `Quick
             test_matching_replacement_interrupted_at_stop
       ; test_case "an identical replacement stops during deletion" `Quick

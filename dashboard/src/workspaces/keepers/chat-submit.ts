@@ -8,11 +8,12 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../../core/auth'
+import { SERVER_BOOTING_CODE } from '../../core/server-boot'
+import { type ApiError, streamRefusal } from '../../core/transport'
 import { type AttachmentRef, toAttachmentWirePayload } from '../../api/attachments'
-import { KeeperChatStreamEventSchema } from '../../schemas/sse'
-import type { KeeperRunAcceptance } from '../../lib/keeper-chat-stream-contract'
+import { decodeKeeperChatEvent } from '../../schemas/sse'
+import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
 import { isRecord } from '../../lib/type-guards'
-import { asNonEmptyString } from '../../lib/json-coerce'
 
 /** What a ⌘↵ Steer cuts: this tab's own running request, or the autonomous
  * turn the Owner published with `interrupt_token`. */
@@ -38,12 +39,15 @@ export function buildChatStreamRequestBody(params: {
   readonly operationId: string
   readonly mode: ChatSubmitMode
   readonly attachments?: readonly AttachmentRef[]
+  /** The journal event that a repeated request goes on from. */
+  readonly sinceSeq?: number
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
     request_id: params.operationId,
     name: params.keeper,
     message: params.message,
   }
+  if (params.sinceSeq !== undefined) body.since_seq = params.sinceSeq
   if (params.mode.kind === 'steer') {
     body.admission_intent = {
       kind: 'interactive',
@@ -72,11 +76,21 @@ export function buildChatStreamRequestBody(params: {
   return body
 }
 
-/** The acceptance a Keeper chat response opens with: RUN_STARTED's
- *  metadata.masc. `null` when the frame is not such a RUN_STARTED. */
-export function runAcceptanceOf(frame: Record<string, unknown>): KeeperRunAcceptance | null {
-  const head = KeeperChatStreamEventSchema.safeParse(frame)
-  return head.success && head.data.type === 'RUN_STARTED' ? head.data.metadata?.masc ?? null : null
+// What the server answers before it has written anything (`Keeper_chat_public_error.pre_acceptance`).
+const NOTHING_WRITTEN: ReadonlySet<unknown> = new Set([
+  'invalid_input', 'unknown_operation', 'not_queued', 'owner_stopping', 'owner_unavailable', 'store_fenced',
+  'store_unreadable', 'keeper_not_started', 'keeper_no_runtime', 'turn_not_allowed', 'access_unreadable',
+])
+
+/** Whether a response that opens with a run error of this code says that the server does not have the message. With
+ *  any other code it may have it, and only a look at the request's id tells. */
+export function isMessageRefused(code: unknown): boolean {
+  return NOTHING_WRITTEN.has(code)
+}
+
+/** The same for an answer that is not a success. One of 500 and above can come after the message was stored. */
+export function isRequestRefused({ status, code }: ApiError): boolean {
+  return (status !== null && status < 500) || code === SERVER_BOOTING_CODE
 }
 
 export function buildChatStreamHeaders(): Record<string, string> {
@@ -88,6 +102,23 @@ export function buildChatStreamHeaders(): Record<string, string> {
   if (csrf) headers['x-masc-csrf-token'] = csrf
   return headers
 }
+
+type EnqueueResult =
+  | {
+      readonly accepted: true
+      readonly rejected: false
+      readonly state: KeeperOperationState
+      readonly controlToken: string | null
+      readonly error: null
+    }
+  // Neither accepted nor rejected: the server may or may not have the message.
+  | {
+      readonly accepted: false
+      readonly rejected: boolean
+      readonly state: null
+      readonly controlToken: null
+      readonly error: string
+    }
 
 /**
  * Enqueues a follow-up Keeper chat operation via `POST /api/v1/keepers/chat/stream`
@@ -104,13 +135,7 @@ export async function enqueueKeeperChat(params: {
   readonly attachments?: readonly AttachmentRef[]
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
-}): Promise<{
-  readonly accepted: boolean
-  readonly rejected: boolean
-  readonly state: string | null
-  readonly controlToken: string | null
-  readonly error: string | null
-}> {
+}): Promise<EnqueueResult> {
   const fetchImpl = params.fetchImpl ?? globalThis.fetch
   const startEpoch = currentSessionEpoch()
   if (params.signal?.aborted) {
@@ -139,20 +164,20 @@ export async function enqueueKeeperChat(params: {
       return { accepted: false, rejected: false, state: null, controlToken: null, error: 'session_epoch_changed' }
     }
     if (!res.ok) {
-      const txt = await res.text().catch(() => `HTTP ${res.status}`)
-      return { accepted: false, rejected: true, state: null, controlToken: null, error: txt.trim() || `HTTP ${res.status}` }
+      const failure = await streamRefusal(res)
+      return {
+        accepted: false,
+        rejected: isRequestRefused(failure),
+        state: null,
+        controlToken: null,
+        error: failure.message,
+      }
     }
     if (!isSseResponse(res)) {
       return { accepted: false, rejected: false, state: null, controlToken: null, error: 'SSE 스트림을 받을 수 없습니다.' }
     }
 
-    let result: {
-      readonly accepted: boolean
-      readonly rejected: boolean
-      readonly state: string | null
-      readonly controlToken: string | null
-      readonly error: string | null
-    } | null = null
+    let result: EnqueueResult | null = null
 
     const inspectFrame = (_name: string, dataLine: string) => {
       let ev: Record<string, unknown>
@@ -163,34 +188,27 @@ export async function enqueueKeeperChat(params: {
       } catch {
         return
       }
-      const evType = asNonEmptyString(ev.type)
-      if (evType === 'RUN_ERROR') {
+      // One that cannot be read ends the read below as a cut response does: the
+      // server may have the message, and only a look at its id tells.
+      const head = decodeKeeperChatEvent(ev)
+      if (head?.type === 'RUN_ERROR') {
         result = {
           accepted: false,
-          rejected: true,
+          rejected: isMessageRefused(head.code),
           state: null,
           controlToken: null,
-          error: asNonEmptyString(ev.message) ?? '전송 오류',
+          error: head.message,
         }
         return
       }
-      if (evType === 'RUN_STARTED') {
-        const acceptance = runAcceptanceOf(ev)
-        result = acceptance === null
-          ? {
-              accepted: false,
-              rejected: false,
-              state: null,
-              controlToken: null,
-              error: 'RUN_STARTED without the acceptance',
-            }
-          : {
-              accepted: true,
-              rejected: false,
-              state: acceptance.state,
-              controlToken: acceptance.interactive?.chatControlToken ?? null,
-              error: null,
-            }
+      if (head?.type === 'RUN_STARTED') {
+        result = {
+          accepted: true,
+          rejected: false,
+          state: head.acceptance.state,
+          controlToken: head.acceptance.interactive?.chatControlToken ?? null,
+          error: null,
+        }
       }
     }
 

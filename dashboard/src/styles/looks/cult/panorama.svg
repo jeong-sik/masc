@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#270919"/><stop offset=".54" stop-color="#771441"/><stop offset="1" stop-color="#240824"/>
+    </linearGradient>
+    <linearGradient id="vault" x2="0" y2="1">
+      <stop stop-color="#c12541"/><stop offset="1" stop-color="#4c1036"/>
+    </linearGradient>
+    <radialGradient id="firelight">
+      <stop stop-color="#fff9c1"/><stop offset=".17" stop-color="#ffb225" stop-opacity=".9"/>
+      <stop offset=".51" stop-color="#ff5a1d" stop-opacity=".48"/><stop offset="1" stop-color="#fa0e41" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="disc">
+      <stop stop-color="#fffcd7"/><stop offset=".72" stop-color="#ffe470"/><stop offset="1" stop-color="#ffb32f"/>
+    </radialGradient>
+    <pattern id="cloth" width="21" height="18" patternUnits="userSpaceOnUse">
+      <path fill="#cc1238" d="M0 0H21V18H0Z"/><path fill="#a11139" d="M0 0H6V18H0Z"/>
+    </pattern>
+    <path id="spark" d="M0-11Q1-1 7 0Q1 1 0 11Q-1 1-7 0Q-1-1 0-11Z" fill="#fff5b5"/>
+    <g id="aisle">
+      <path d="M-59 197V94Q-59 53 0 30Q59 53 59 94V197Z" fill="currentColor" stroke="#1b0512" stroke-width="8"/>
+      <path d="M-49 186V95Q-49 57 0 43Q49 57 49 95V186Z" stroke="#ff9278" stroke-width="2" opacity=".43"/>
+      <path d="M-68 82H-48V95H-68ZM48 82H68V95H48Z" fill="#7b1c3f" stroke="#1b0512" stroke-width="4"/>
+      <path d="M0-6V55" stroke="#1b0512" stroke-width="6"/>
+      <path d="M0-6V55" stroke="#ffc986" stroke-width="2.6" stroke-dasharray="1 7"/>
+      <path d="m0 44 10 13L0 75-10 57Z" fill="#fb3974" stroke="#1b0512" stroke-width="4"/>
+      <path d="M0 51 4 57 0 64-4 57Z" fill="#ffe49e"/>
+      <use href="#spark" transform="translate(-33 81) scale(.68)"/>
+      <use href="#spark" transform="translate(31 71) scale(.42)"/>
+    </g>
+    <g id="wax-run" stroke="#1b0512" stroke-width="4">
+      <path d="M279 45C254 55 268 78 218 93S186 145 172 164C209 150 187 116 224 104S272 92 291 67Z" fill="#ff7c19"/>
+      <path d="M262 81C241 99 219 93 207 109" stroke="#ffea72" stroke-width="4"/>
+      <path d="M274 69C248 92 265 111 226 145Q256 133 261 117T293 82Z" fill="#ffb811"/>
+      <path d="M290 74Q266 101 279 154L304 80Z" fill="#ffb811"/>
+      <path d="M277 100Q275 105 276 114" stroke="#fff28d" stroke-width="3"/>
+    </g>
+    <g id="horn">
+      <path d="M-31-20Q-49-19-61-36Q-57-8-31-3Z" fill="#ffedb2" stroke="#1b0512" stroke-width="4"/>
+      <path d="M-56-25Q-46-14-29-12L-34-6Q-48-10-56-25Z" fill="#dfa269"/>
+    </g>
+    <g id="flame">
+      <circle cy="-16" r="35" fill="url(#firelight)"/>
+      <path d="M0 0C-15-2-16-15-8-23L-7-14Q1-20-2-36Q15-18 11-7Q9 0 0 0Z" fill="currentColor" stroke="#1b0512" stroke-width="3"/>
+      <path d="M0-2C-6-3-7-10-2-15Q2-18 1-23Q13-5 0-2Z" fill="#fffaa1"/>
+      <path d="M0-7Q-3-3 0 5" stroke="#1b0512" stroke-width="3"/>
+    </g>
+    <g id="wax" stroke="#1b0512" stroke-width="4">
+      <path d="M-20 6Q-27-12-19-18L-8 7ZM20 6Q27-12 19-18L8 7Z" fill="#ffc855"/>
+      <path d="M-23 5Q-23 0-16 0H19Q24 0 23 8L22 39Q22 45 15 45H-18Q-23 45-23 40Z" fill="currentColor"/>
+      <path d="M16 6H21L20 41H-19V36H11Q16 35 16 27Z" fill="#8e3660" fill-opacity=".28" stroke="none"/>
+      <path d="M-20 12Q-15 12-15 8Q-14 5-10 8Q-3 13 4 8Q10 6 10 12C10 18 17 18 17 10Q17 7 21 8V3H-20Z" fill="#fff7d6" fill-opacity=".77" stroke="none"/>
+      <path d="M-29 43Q0 40 29 43L24 49Q0 52-24 49Z" fill="#ffaf2e"/>
+    </g>
+    <g id="face">
+      <g fill="#21091c"><ellipse cx="-10" cy="22" rx="3.4" ry="5.5"/><ellipse cx="10" cy="22" rx="3.4" ry="5.5"/></g>
+      <g fill="white"><circle cx="-11" cy="20" r="1.2"/><circle cx="9" cy="20" r="1.2"/></g>
+      <path d="M-4 28Q0 34 4 28" stroke="#21091c" stroke-width="2.7"/>
+      <path d="M-17 29H-13M13 29H17" stroke="#ee6079" stroke-width="3"/>
+    </g>
+    <g id="nap" stroke="#20091c" stroke-width="3.5">
+      <path d="M-15 21Q-11 26-7 21M7 21Q11 26 15 21M-2 30H2"/>
+    </g>
+    <g id="glasses" stroke="#21091c" stroke-width="2.5">
+      <circle cx="-11" cy="22" r="8"/><circle cx="11" cy="22" r="8"/>
+      <path d="M-3 21H3M-22 21H-19M19 21H22"/>
+    </g>
+    <g id="banner" stroke="#1b0512" stroke-width="4">
+      <path d="M-23 0H23V32L12 22 0 33-12 22-23 32Z" fill="url(#cloth)"/>
+      <path d="m0 4 5 8-5 9-5-9Z" fill="#fff1b9" stroke="none"/>
+    </g>
+  </defs>
+
+  <rect width="600" height="200" fill="url(#night)"/>
+  <use href="#aisle" transform="translate(7 -25)" color="#511768"/>
+  <use href="#aisle" transform="translate(120 -8)" color="#431c75"/>
+  <use href="#aisle" transform="translate(480 -8)" color="#21356b"/>
+  <use href="#aisle" transform="translate(593 -25)" color="#66155a"/>
+  <path d="M170 181V92Q170 15 300-22Q430 15 430 92V181Z" fill="url(#vault)" stroke="#1b0512" stroke-width="9"/>
+  <path d="M185 176V90Q185 22 300-8Q415 22 415 90V176" stroke="#ff6e3b" stroke-width="3"/>
+  <path d="M196 176V90Q196 26 300 3Q404 26 404 90V176" stroke="#1b0512" stroke-width="5"/>
+  <g fill="#f45135" opacity=".75">
+    <path d="M300 59 211 74 216 59ZM300 59 226 44 235 34ZM300 59 246 24 255 20ZM300 59 265 16 277 13Z"/>
+    <path d="M300 59 389 74 384 59ZM300 59 374 44 365 34ZM300 59 354 24 345 20ZM300 59 335 16 323 13Z"/>
+  </g>
+  <circle cx="300" cy="57" r="100" fill="url(#firelight)"/>
+  <use href="#wax-run"/>
+  <use href="#wax-run" transform="translate(600 0) scale(-1 1)"/>
+  <g transform="translate(300 55)">
+    <use href="#horn"/><use href="#horn" transform="scale(-1 1)"/>
+    <circle r="42" fill="#ff8120" stroke="#1b0512" stroke-width="5"/>
+    <circle r="37" stroke="#8a1b23" stroke-width="6" stroke-dasharray="2 5" pathLength="210" stroke-linecap="butt"/>
+    <circle r="31" fill="url(#disc)" stroke="#1b0512" stroke-width="3"/>
+    <path d="M-22 0Q0-23 22 0Q0 23-22 0Z" fill="#fff3cd" stroke="#1b0512" stroke-width="3.5"/>
+    <circle r="10" fill="#b81d44" stroke="#1b0512" stroke-width="2"/>
+    <path d="M0-9Q8 0 0 9Q-8 0 0-9Z" fill="#1b0512"/>
+    <circle cx="-4" cy="-4" r="2.4" fill="white"/>
+    <path d="M0-14V-20M-10-12-13-17M10-12 13-17M0 14V20" stroke="#b81d44" stroke-width="2.5"/>
+  </g>
+  <path d="M0 168H600V200H0Z" fill="#440e2b" stroke="#1b0512" stroke-width="5"/>
+  <path d="M0 175H600M0 192H600" stroke="#a22c40" stroke-width="4"/>
+  <g transform="translate(42 138) scale(.79)">
+    <use href="#flame" color="#39db86"/><use href="#wax" color="#a3f2d4"/><use href="#nap"/>
+  </g>
+  <g transform="translate(98 123) scale(1.05)">
+    <use href="#flame" color="#ff5ca7"/><use href="#wax" color="#ffa2c0"/><use href="#face"/>
+  </g>
+  <g transform="translate(162 133) scale(.91)">
+    <use href="#flame" color="#457cff"/><use href="#wax" color="#bbdaff"/><use href="#face"/><use href="#glasses"/>
+  </g>
+  <g transform="translate(225 116) scale(1.2)">
+    <use href="#flame" color="#aa67fd"/><use href="#wax" color="#d6c5ff"/><use href="#nap"/>
+    <path d="M-10 35Q-8 30 0 35Q8 30 10 35V41L0 37-10 41Z" fill="#f23d56" stroke="#1b0512" stroke-width="2"/>
+  </g>
+  <g transform="translate(300 127) scale(1.23)">
+    <use href="#flame" color="#ff6c1d"/><use href="#wax" color="#ffefd9"/><use href="#face"/>
+    <path d="m-4 9 4-6 4 6-4 6Z" fill="#dd183c"/>
+  </g>
+  <g transform="translate(375 116) scale(1.2)">
+    <use href="#flame" color="#ff8a20"/><use href="#wax" color="#ffdc8c"/><use href="#face"/>
+    <path d="M-20 12Q0 18 16 30" stroke="#21091c" stroke-width="3"/>
+    <circle cx="10" cy="22" r="8" fill="#21091c"/>
+  </g>
+  <g transform="translate(438 133) scale(.91)">
+    <use href="#flame" color="#ff4091"/><use href="#wax" color="#ffb1c4"/><use href="#nap"/>
+  </g>
+  <g transform="translate(502 123) scale(1.05)">
+    <use href="#flame" color="#2ec5ff"/><use href="#wax" color="#bbffff"/><use href="#face"/><use href="#glasses"/>
+  </g>
+  <g transform="translate(558 138) scale(.79)">
+    <use href="#flame" color="#a569ff"/><use href="#wax" color="#e4bdff"/><use href="#face"/>
+  </g>
+  <use href="#banner" x="98" y="178"/><use href="#banner" x="225" y="178"/>
+  <use href="#banner" x="375" y="178"/><use href="#banner" x="502" y="178"/>
+  <path d="M254 187H346L340 200H260Z" stroke="#1b0512" stroke-width="4" fill="url(#cloth)"/>
+  <use href="#spark" x="207" y="64"/><use href="#spark" x="397" y="75"/>
+  <use href="#spark" transform="translate(260 111) scale(.64)"/><use href="#spark" transform="translate(339 114) scale(.58)"/>
+  <use href="#spark" transform="translate(67 128) scale(.48)"/><use href="#spark" transform="translate(531 103) scale(.64)"/>
+</svg>

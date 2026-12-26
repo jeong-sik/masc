@@ -18,6 +18,7 @@ open Result.Syntax
 
 type authorized =
   { config : Workspace.config
+  ; caller : Auth_gate.authenticated
   ; reads_keeper : string -> bool
   ; answers_keeper : string -> bool
   }
@@ -1128,8 +1129,8 @@ let compute_wake_counts ~selected_instances schedules
       Schedule_store.terminal_wakes_retained_per_schedule
   }
 
-let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
-    ~after =
+let load_scheduled_automation_page ~config ~caller ~payload_target ~active_only
+    ~cursor ~after =
   let now = Unix.gettimeofday () in
   let generated_at = unix_iso now in
   let runner_snapshot = Schedule_runner_status.snapshot () in
@@ -1156,7 +1157,15 @@ let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
         ; de_detail = sanitize_schedule_store_read_error err
         }
   | Ok state ->
-      let schedules = List.filter selects state.schedules in
+      (* Every number, target and cursor below is taken from these rows, so a
+         row the caller may not read shows in none of them. *)
+      let schedules =
+        List.filter
+          (fun request ->
+            selects request
+            && Tool_schedule.schedule_readable_by ~config ~caller request)
+          state.schedules
+      in
       let selected_instances =
         List.fold_left
           (fun acc (request : Schedule_domain.schedule_request) ->
@@ -1251,7 +1260,7 @@ let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
         ; pv_requests = requests
         }
 
-let load_scheduled_automation_detail ~config ~schedule_id =
+let load_scheduled_automation_detail ~config ~caller ~schedule_id =
   let now = Unix.gettimeofday () in
   let generated_at = unix_iso now in
   if String.trim schedule_id = "" then
@@ -1268,10 +1277,8 @@ let load_scheduled_automation_detail ~config ~schedule_id =
           }
     | Ok state -> (
         match Schedule_store.find_schedule state ~schedule_id with
-        | None ->
-            Outcome_not_found
-              { snf_generated_at = generated_at; snf_schedule_id = schedule_id }
-        | Some request ->
+        | Some request
+          when Tool_schedule.schedule_readable_by ~config ~caller request ->
             let runner_snapshot = Schedule_runner_status.snapshot () in
             let runner_status = runner_status_of ~now runner_snapshot in
             let wakes =
@@ -1314,7 +1321,12 @@ let load_scheduled_automation_detail ~config ~schedule_id =
               ; dv_wake_count = List.length projected_wakes
               ; dv_wake_retention_per_schedule =
                   Schedule_store.terminal_wakes_retained_per_schedule
-              })
+              }
+        | Some _ | None ->
+            (* One answer for both: a refusal would tell the caller that another
+               person's Keeper has a schedule under this id. *)
+            Outcome_not_found
+              { snf_generated_at = generated_at; snf_schedule_id = schedule_id })
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema builder                                                     *)
@@ -2830,7 +2842,7 @@ let make_bundle (type ctx)
                 Domain_pool_ref.submit_io_or_inline
                   ~name:"graphql_gate.scheduled_automation_detail" (fun () ->
                     load_scheduled_automation_detail ~config:auth.config
-                      ~schedule_id)
+                      ~caller:(Keeper_access.Caller auth.caller) ~schedule_id)
               in
               Ok (wrap_outcome outcome)
         | None ->
@@ -2850,6 +2862,7 @@ let make_bundle (type ctx)
                   Domain_pool_ref.submit_io_or_inline
                     ~name:"graphql_gate.scheduled_automation_page" (fun () ->
                       load_scheduled_automation_page ~config:auth.config
+                        ~caller:(Keeper_access.Caller auth.caller)
                         ~payload_target ~active_only ~cursor ~after)
                 in
                 Ok (wrap_outcome outcome)))

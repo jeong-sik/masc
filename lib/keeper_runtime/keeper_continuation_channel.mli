@@ -135,9 +135,9 @@ val imessage :
   user_id:string ->
   (t, string) result
 
-(** [gate] routes a generic HTTP Channel Gate inbound request ({!Surface_ref.Gate})
-    carrying an external [user_id] without conflating it with the operator's
-    Dashboard screen. *)
+(** [gate] is the route of a stored operation whose message came in under a
+    generic gate channel label, with its external [user_id]. Nothing writes a
+    new one; {!of_yojson} reads the old ones. *)
 val gate :
   channel:string ->
   workspace_id:string option ->

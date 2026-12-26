@@ -38,14 +38,13 @@ import {
   isPosterCoverSlug,
   isValidLaneCover,
   nextPosterCoverSlug,
-  normalizeLaneCover,
   LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
-  parseLaneArchetype,
   resolvePatchIdentity,
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
-import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
+import { validatePatchSlug } from '../../lib/patchbay-slug'
+import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -1234,7 +1233,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('when = "channel:C0123456789,G0987"')
   })
 
-  it('names the channels of an owner-mention cable without opening its settings', async () => {
+  it('keeps channel labels and settings with their own app when two teams use the same channel id', async () => {
     resetRelayEnvironmentForTest()
     onTestFinished(resetAuthStateForTests)
     authSession.value = makeSignedInSession({ role: 'admin' })
@@ -1243,16 +1242,23 @@ describe('PatchbayRack DOM integration', () => {
       const request = parseGraphqlRequest(String(input))
       if (request?.op !== 'GateSlackAppChannelsReadQuery') return new Response('{}', { status: 503 })
       asked.push(request.vars)
+      const name = request.vars['keeper'] === 'imp' ? 'general' : 'builds'
       return new Response(JSON.stringify({
-        data: { gateSlackAppChannels: [{ mappingId: 'C0123456789', name: 'general' }] },
+        data: { gateSlackAppChannels: [{ mappingId: 'C0123456789', name }] },
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     })
     const calls = connectorCable('calls', 'keeper:imp.out.owner_mention', 'keeper:imp.in.inbox')
+    const other = connectorCable('other', 'keeper:b-1.out.owner_mention', 'keeper:b-1.in.inbox')
     const rack = await mountConnectorPatch({
-      walks: [], cables: [{ ...calls, whenFilter: 'channel:C0123456789,G0987' }],
+      walks: [], cables: [
+        { ...calls, whenFilter: 'channel:C0123456789,G0987' },
+        { ...other, whenFilter: 'channel:C0123456789' },
+      ],
     })
     await waitFor(() => expect(rack.getByTestId('pb-flow-chip-1').textContent).toContain('채널 #general, G0987'))
-    expect(asked).toEqual([{ keeper: 'imp' }])
+    expect(rack.getByTestId('pb-flow-chip-2').textContent).toContain('채널 #builds')
+    expect(asked).toHaveLength(2)
+    expect(asked).toEqual(expect.arrayContaining([{ keeper: 'imp' }, { keeper: 'b-1' }]))
     await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
     const settings = rack.getByTestId('pb-cable-channels')
     expect(settings.textContent).toContain('채널 #general, G0987')
@@ -2418,8 +2424,9 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   async function mountRack(
-    snapshot: PatchbaySnapshot,
+    snapshot: PatchbaySnapshot | undefined,
     options: {
+      readonly requestedPatchId?: string
       readonly canWrite?: boolean
       readonly isAdmin?: boolean
       readonly personalKeepers?: ReadonlySet<string>
@@ -2433,6 +2440,7 @@ describe('PatchbayRack DOM integration', () => {
           isAdmin: options.isAdmin ?? true,
           canWrite: options.canWrite ?? true,
           initialSnapshot: snapshot,
+          requestedPatchId: options.requestedPatchId,
           personalKeepers: options.personalKeepers,
           transport: options.transport ?? makeMockTransport(options.savedCalls ?? []),
         }),
@@ -5775,6 +5783,141 @@ describe('PatchbayRack DOM integration', () => {
       await click(container.querySelector('.pb-approval summary')!)
     }
 
+    it('saves the replacement rule and cable together, never just the removal', async () => {
+      const first = withRules([rule])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await remove()
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      const section = container.querySelector<HTMLDetailsElement>('.pb-approval details')!
+      const pending = within(section)
+      section.open = false
+      await save()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      expect(section.open).toBe(true)
+      expect(document.activeElement).toBe(pending.getByRole('combobox', { description: /패치에 추가/ }))
+      await click(control('코드 실행'))
+      await connectByDrag()
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[0]!.id)
+      expect(q('patchbay-unsaved-discard')).toBeNull()
+      await save()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      await click(control('패치에 추가'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      expect(parseToml(wrote(transport))).toMatchObject({
+        outside_text: [rule], cables: [{ from: OUT_JACK, to: IN_JACK }],
+      })
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
+    })
+
+    it('focuses unfinished rule input before asking to discard patch edits', async () => {
+      const initial = withRules([rule])
+      await mountRack(initial, { transport: makeMockTransport([]) })
+      await start()
+      await remove()
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      const revert = q('patchbay-revert-btn')!
+      await click(revert)
+      const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
+      expect(document.activeElement).toBe(panel.getByRole('combobox', { description: /패치에 추가/ }))
+      expect(q('patchbay-unsaved-discard')).toBeNull()
+      await click(control('취소'))
+      await click(revert)
+      expect(q('patchbay-unsaved-discard')).not.toBeNull()
+    })
+
+    it('lets a user leave a new rule untouched, undo its choices, or explicitly cancel', async () => {
+      const first = withRules([])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await click(control('승인 규칙 추가'))
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[1]!.id)
+      await choosePatch(first.patches[0]!.id)
+      await start()
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[0]!.id)
+      await click(control('초대받은 손님'))
+      await choosePatch(first.patches[1]!.id)
+      expect(patchSelect().value).toBe(first.patches[1]!.id)
+      await choosePatch(first.patches[0]!.id)
+      await start()
+      await click(powerButton())
+      await click(control('승인 규칙 추가'))
+      await click(control('코드 실행'))
+      await click(control('취소'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      expect(parseToml(wrote(transport)).outside_text).toBeUndefined()
+    })
+
+    it('restores an unfinished replacement beside the removal after leaving the rack', async () => {
+      const initial = withRules([rule])
+      const transport = makeMockTransport([])
+      await mountRack(initial, { transport })
+      await start()
+      await remove()
+      for (const name of ['승인 규칙 추가', '초대받은 손님', '코드 실행']) await click(control(name))
+      await leaveRack()
+      await mountRack(initial, { transport })
+      await save()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
+      expect(panel.getByRole('checkbox', { name: '초대받은 손님', checked: true })).toBeTruthy()
+      expect(panel.getByRole('checkbox', { name: '코드 실행', checked: true })).toBeTruthy()
+      await click(control('패치에 추가'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      expect(parseToml(wrote(transport)).outside_text).toEqual([rule])
+    })
+
+    it('restores just a partial selection without making a clean patch dirty and drops it on session change', async () => {
+      const first = withRules([])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await click(control('승인 규칙 추가'))
+      expect(leavePage()).toBe(false)
+      await click(control('코드 실행'))
+      await leaveRack()
+      expect(leavePage()).toBe(true)
+      const saved = { ...first.patches[0]!, enabled: !first.patches[0]!.enabled }
+      const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+      vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [first.patches[1]!, saved] }))
+      await mountRack(undefined, { transport, requestedPatchId: first.patches[1]!.id })
+      await waitFor(() => expect(patchSelect().options).toHaveLength(2))
+      expect(patchSelect().value).toBe(saved.id)
+      const toasts = shellToasts.peek().filter((t) => t.id > mark)
+      expect(toasts.map((t) => t.tone)).toEqual(['info'])
+      expect(toasts[0]?.message).toContain('고른 패치는 열지 않았습니다')
+      await start()
+      expect(powerButton().getAttribute('aria-checked')).toBe(String(saved.enabled))
+      const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
+      expect(panel.getByRole('checkbox', { name: '코드 실행', checked: true })).toBeTruthy()
+      expect(saveButton().disabled).toBe(true)
+      expect((control('패치에 추가') as HTMLButtonElement).disabled).toBe(true)
+      await click(control('취소'))
+      expect(leavePage()).toBe(false)
+      expect(saveButton().disabled).toBe(true)
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      await leaveRack()
+      await act(async () => { bumpSessionEpoch() })
+      await mountRack(first, { transport })
+      await start()
+      expect(leavePage()).toBe(false)
+      expect(control('승인 규칙 추가')).toBeTruthy()
+      expect(transport.savePatch).not.toHaveBeenCalled()
+    })
+
     it('distinguishes a new draft from a file with the same id created elsewhere', async () => {
       const first = withRules([])
       const other = { ...first.patches[0]!, id: 'fresh', name: 'other tab', revision: 'theirs' }
@@ -5850,7 +5993,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
     })
 
-    it('keeps new edits while deleting as a create-only draft', async () => {
+    it.each(['added', 'pending'] as const)('keeps a rule %s during deletion in a create-only draft', async state => {
       const first = withRules([])
       const transport = makeMockTransport([])
       const { id } = first.patches[0]!
@@ -5865,11 +6008,22 @@ describe('PatchbayRack DOM integration', () => {
       await click(q('patchbay-delete-btn')!)
       await click(q('patchbay-delete-btn')!)
       expect(transport.deletePatch).toHaveBeenCalledOnce()
-      await add()
+      if (state === 'added') await add()
+      else {
+        await click(control('승인 규칙 추가'))
+        await click(control('초대받은 손님'))
+      }
       await act(async () => { finish() })
       expect(leavePage()).toBe(true)
+      if (state === 'pending') {
+        await save()
+        expect(transport.savePatch).not.toHaveBeenCalled()
+        await click(control('코드 실행'))
+        await click(control('패치에 추가'))
+      }
       await save()
-      expect(vi.mocked(transport.savePatch).mock.calls[0]).toEqual([id, expect.stringContaining('[[outside_text]]'), true, undefined])
+      expect(vi.mocked(transport.savePatch).mock.calls[0]).toEqual([id, expect.any(String), true, undefined])
+      expect(parseToml(wrote(transport)).outside_text).toEqual([rule])
     })
 
     it('cancels a delete confirmation when the stored rules change', async () => {
@@ -7504,6 +7658,36 @@ describe('PatchbayRack DOM integration', () => {
       patches: [{ ...snap.patches[0]!, cables: [cable] }],
     })
     expect(container.querySelector('[data-testid="patchbay-cable-done-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
+  })
+
+  it.each(['sender', 'receiver', 'filter'] as const)('keeps a restored draft’s passage log tied to both saved jacks after a %s edit', async (edit) => {
+    const snapshot = makeFixtureSnapshot()
+    const draft = snapshot.patches[0]!
+    const picked = draft.cables.find((c) => c.id === 'gate-to-review')!
+    const change = edit === 'sender' ? { fromJack: 'utility:release-gate.out.fire' }
+      : edit === 'receiver' ? { toJack: 'keeper:r-1.in.inbox' } : { whenFilter: 'has_ref:task' }
+    const saved = { ...draft, cables: draft.cables.map((c) => c.id === picked.id ? { ...c, ...change } : c) }
+    keepUnsavedPatch({ ...draft, toml: renderPatchToml(draft) }, false)
+    const read = vi.fn(async () => ok({
+      kind: 'lines' as const, total: 0, newest: [], waiting: null, unreadQueues: [],
+    }))
+    await mountRack({ ...snapshot, patches: [{ ...saved, toml: renderPatchToml(saved) }] }, {
+      transport: { ...makeMockTransport([]), cablePassages: read },
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="patchbay-cable-gate-to-review"] .pb-cable-hit')!)
+    })
+    const strip = within(within(container).getByTestId('patchbay-cable-strip'))
+    const open = strip.queryByTestId('pb-cable-passages-btn')
+    if (edit === 'filter') {
+      expect(open).not.toBeNull()
+      await act(async () => { fireEvent.click(open!) })
+      expect(read).toHaveBeenCalledWith(draft.id, picked.id, picked.fromJack, picked.toJack,
+        CABLE_PASSAGES_SHOWN, expect.anything())
+    } else {
+      expect(open).toBeNull()
+      expect(read).not.toHaveBeenCalled()
+    }
   })
 
   it('reads a saved cable’s passage lines only when its log is opened, and says why the log is empty', async () => {
@@ -9944,7 +10128,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     ]
     for (const bad of badCovers) {
       expect(isValidLaneCover(bad)).toBe(false)
-      expect(normalizeLaneCover(bad)).toBeNull()
       expect(resolveLaneCoverSrc(bad)).toBeNull()
     }
   })
@@ -9968,7 +10151,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(toml).toContain('archetype = "goal"')
     expect(toml).toContain('cover = "goal-campaign"')
 
-    const omitted = renderPatchToml({ ...patch, archetype: null, cover: 'https://evil.example/x.png' })
+    const omitted = renderPatchToml({ ...patch, archetype: null, cover: null })
     expect(omitted).not.toContain('archetype =')
     expect(omitted).not.toContain('cover =')
 
@@ -10155,6 +10338,20 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(tonesAfter(mark)).toEqual(['info'])
     expect(messagesAfter(mark)[0]).toContain('고른 패치는 열지 않았습니다')
     held.unmount()
+    forgetUnsavedPatch()
+
+    // A pending rule belonged to a patch that was removed while the rack was away.
+    keepUnsavedPatch({ ...snap.patches[0]!, id: 'removed' }, false, {
+      rule: { initialKeeper: 'desk', rule: { keeper: 'desk', writers: ['guest'], ask: [] } },
+      patchEdited: false,
+    })
+    mark = lastToastId()
+    const removed = mount('second')
+    await waitFor(() => expect(removed.loaded()).toBe(true))
+    expect(removed.shown()).toBe(base.patches[0]!.id)
+    expect(tonesAfter(mark)).toEqual(['info'])
+    expect(messagesAfter(mark)[0]).toContain('입력 중이던 승인 규칙을 버렸습니다')
+    removed.unmount()
     forgetUnsavedPatch()
 
     // A patch the list does not hold: the first patch opens, and an error says why.
@@ -11557,17 +11754,16 @@ function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch 
     patchFields.archetype !== undefined
       ? parseTomlStringLiteral(patchFields.archetype, `${id}.patch.archetype`)
       : null
-  const archetype = archetypeRaw !== null ? parseLaneArchetype(archetypeRaw) : null
+  const archetype = LANE_ARCHETYPES.find((meta) => meta.id === archetypeRaw)?.id ?? null
   if (archetypeRaw !== null && archetype === null) {
     throw new Error(`${id}: invalid archetype '${archetypeRaw}'`)
   }
-  const coverRaw =
+  const cover =
     patchFields.cover !== undefined
       ? parseTomlStringLiteral(patchFields.cover, `${id}.patch.cover`)
       : null
-  const cover = coverRaw !== null ? normalizeLaneCover(coverRaw) : null
-  if (coverRaw !== null && cover === null) {
-    throw new Error(`${id}: invalid cover '${coverRaw}'`)
+  if (cover !== null && !isValidLaneCover(cover)) {
+    throw new Error(`${id}: invalid cover '${cover}'`)
   }
 
   const utilities: PatchbayUtility[] = rawUtilities.map((entry, idx) => {

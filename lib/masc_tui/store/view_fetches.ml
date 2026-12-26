@@ -147,6 +147,16 @@ let may_read_own_providers ~force (m : Model.t) =
   Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
   && (force || Option.is_none m.account.own_provider_forbidden)
 
+(* The list of the Keepers a person made, by the same rule. *)
+let personal_keepers_reads ~force (m : Model.t) =
+  let pk = m.personal_keepers in
+  if
+    Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper
+    && (force || Option.is_none pk.own_keeper_forbidden)
+    && needs_fetch ~force pk.keepers
+  then [ Cmd.Get_auth_keepers ]
+  else []
+
 (* The operator's account usage, current and history, is admin only. A
    session that may not read it asks for nothing, so no view waits on a GET
    the RBAC filter would drop; the view says why instead. *)
@@ -811,6 +821,14 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.work.schedules)
            (Cmd.Get_schedules { cursor = None })
+      |> add_if
+           (needs_fetch ~force m.knowledge.board)
+           (Cmd.Get_board_feed
+              {
+                filter = Knowledge_board_store.board_filter m.knowledge;
+                limit = Some 50;
+                offset = None;
+              })
       |> shop_receipt_reqs ~force ~name m
       |> wardrobe_reqs ~force ~name m
       |> add_if sandbox_needed (Cmd.Get_keeper_sandbox { keeper = name })
@@ -1342,14 +1360,7 @@ let fetches_for_workspace ~force (m : Model.t) =
         let keepers_allowed =
           Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper
         in
-        let keepers_req =
-          if
-            keepers_allowed
-            && (force || Option.is_none pk.own_keeper_forbidden)
-            && needs_fetch ~force pk.keepers
-          then [ Cmd.Get_auth_keepers ]
-          else []
-        in
+        let keepers_req = personal_keepers_reads ~force m in
         let provider_req =
           if
             may_read_own_providers ~force m
@@ -1565,7 +1576,7 @@ let fetches_for_workspace ~force (m : Model.t) =
           @ name_reqs
       | Nav.Runtime_addons_browser ->
           let catalog_reqs =
-            if not m.runtime.addon_catalog_mode then []
+            if m.runtime.addon_view <> Catalog then []
             else
               let preview_req =
                 match Runtime_addons_store.selected_addon_catalog_entry m.runtime with
@@ -1593,17 +1604,18 @@ let fetches_for_workspace ~force (m : Model.t) =
                    Cmd.Get_addon_package_catalog)
               @ preview_req
           in
-          ([]
-          |> add_if
-               (needs_fetch ~force m.runtime.lane_addons)
-               Cmd.Get_lane_addons
-          |> add_if
-               (needs_fetch ~force m.runtime.lane_addon_asks)
-               (Cmd.Get_lane_addon_asks { include_resolved = false })
-          |> add_if
-               (needs_fetch ~force m.runtime.browser_lane)
-               Cmd.Get_browser_lane)
-          @ catalog_reqs)
+          (match m.runtime.addon_view with
+          | History ->
+              [] |> add_if (needs_read ~force m m.runtime.addon_history) Cmd.Get_addon_history
+          | Logs `History -> Addon_inspector_reads.requested ~force m
+          | Catalog -> catalog_reqs
+          | Installations | Logs `Current | Browser ->
+              Addon_inspector_reads.requested ~force m
+              |> add_if (needs_fetch ~force m.runtime.lane_addons) Cmd.Get_lane_addons
+              |> add_if (needs_fetch ~force m.runtime.lane_addon_asks)
+                   (Cmd.Get_lane_addon_asks { include_resolved = false })
+              |> add_if (m.runtime.addon_view = Browser && needs_fetch ~force m.runtime.browser_lane)
+                   Cmd.Get_browser_lane))
   | Nav.Infra -> (
       match m.infra.active_tab with
       | Nav.Infra_sandboxes ->
@@ -1798,40 +1810,6 @@ let plan_view ~force ~also (m : Model.t) =
     |> dedup_reqs
   in
   let get_cmds = List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req }) reqs in
-  let post_cmds =
-    if
-      Option.is_none (Model.active_inspector m)
-      && Nav.equal_workspace m.nav.workspace Nav.Runtime
-      && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
-    then
-      match Runtime_browser_store.selected_browser_client m.runtime with
-      | None -> []
-      | Some cl ->
-          let tabs_fresh =
-            match
-              Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id m.runtime
-            with
-            | Observed.Value { freshness = Observed.Fresh; _ }
-            | Observed.Failed { retryable = false; _ } ->
-                not force
-            | Observed.Loading _
-            | Observed.Value { freshness = Observed.Stale; _ }
-            | Observed.Absent
-            | Observed.Unreported
-            | Observed.Failed { retryable = true; _ } ->
-                false
-          in
-          if tabs_fresh then []
-          else
-            [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req = Cmd.Post_browser_tabs { client_id = cl.client_id };
-                };
-            ]
-    else []
-  in
   let mcp_schema_cmds =
     let on_tool_surface =
       match Model.active_inspector m with
@@ -1922,7 +1900,7 @@ let plan_view ~force ~also (m : Model.t) =
         []
   in
   Rbac_policy.filter_cmds m.auth_session
-    (get_cmds @ post_cmds @ mcp_schema_cmds @ skill_read_cmds)
+    (get_cmds @ mcp_schema_cmds @ skill_read_cmds)
 
 let fetches_for_current_view ?(force = false) m = plan_view ~force ~also:[] m
 
@@ -1953,6 +1931,11 @@ let provider_accounts_fetch (m : Model.t) =
     && needs_fetch ~force:false m.account.provider_accounts
   then [ Cmd.Http_get { epoch = m.epoch; req = (Cmd.provider_accounts_read m.account) } ]
   else []
+
+let personal_keepers_fetch (m : Model.t) =
+  List.map
+    (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+    (personal_keepers_reads ~force:false m)
 
 (* The keeper's Chat transcript is on screen on the Keepers workspace Chat tab
    with no dive open. *)

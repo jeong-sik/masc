@@ -61,6 +61,19 @@ let notify_observation_committed m (e : Lane_addon_instance.entry) ~seq ~output_
 let holds m e = match Hashtbl.find_opt m.Lane_addon_instance.entries e.Lane_addon_instance.instance_id with
   | Some held -> held == e
   | None -> false
+(* Errors returned to the owner include a filesystem path. Record the
+   stage and the operating system's reason before converting to text. *)
+let log_publication_failure e (failure : Fs_compat.atomic_replace_failure) =
+  let outcome, message = match failure.stage with
+    | Before_rename -> "before_rename", "binding was not published"
+    | After_rename -> "after_rename", "binding published but durability unconfirmed"
+  in
+  let reason = match failure.exception_ with
+    | Unix.Unix_error (code, _, _) -> Unix.error_message code
+    | exn -> Printexc.exn_slot_name exn
+  in
+  Lane_addon_instance.log_event e Log.Error ~event:"binding" ~outcome (message ^ ": " ^ reason)
+
 (* An instance's record belongs to its entry while the manager holds the
    entry, and to the store afterwards ([release_detached]). [attaching] is
    the one write before that: [attach_live_entry] saves the first record and
@@ -81,7 +94,13 @@ let persist ?(attaching = false) m e =
     | Some row -> row.Lane_addon_instance.sequence, row.Lane_addon_instance.rows_output, row.Lane_addon_instance.refresh_dependents
     | None -> e.Lane_addon_instance.seq, e.Lane_addon_instance.output, true in
   if Lane_addon_instance.leaves_no_record ~seq ~resource:(Option.map (fun c -> c.Lane_addon_instance.worker.Lane_addon_instance.resource) e.Lane_addon_instance.connection) e.Lane_addon_instance.state
-  then Lane_addon_instance.offload (fun () -> Lane_addon_store.remove_binding m.Lane_addon_instance.store ~instance_id:e.Lane_addon_instance.instance_id)
+  then (
+    let removed = Lane_addon_instance.offload (fun () ->
+        Lane_addon_store.remove_binding m.Lane_addon_instance.store ~instance_id:e.Lane_addon_instance.instance_id) in
+    Result.iter_error (fun _ ->
+        Lane_addon_instance.log_event e Log.Error ~event:"binding" ~outcome:"removal_failed"
+          "could not remove the empty worker record") removed;
+    removed)
   else
     let proposed = match held with
       | Some row when not e.Lane_addon_instance.stopping -> row.Lane_addon_instance.settle e.Lane_addon_instance.state
@@ -98,7 +117,10 @@ let persist ?(attaching = false) m e =
       committed := Some (seq, row.Lane_addon_instance.changed_ports)) held in
     match Lane_addon_instance.offload (fun () -> write ~store:m.Lane_addon_instance.store ~instance_id:e.Lane_addon_instance.instance_id json) with
     | Ok () -> commit ~unconfirmed:Fun.id; notify_commit m e; Ok ()
-    | Error (Lane_addon_store.Binding_rejected detail) -> Error detail
+    | Error (Lane_addon_store.Binding_rejected detail) ->
+        Lane_addon_instance.log_event e Log.Error ~event:"binding" ~outcome:"rejected"
+          "worker record rejected before publication";
+        Error detail
     | Error (Lane_addon_store.Binding_publication_failed failure) ->
         let detail = Fs_compat.atomic_replace_failure_to_string failure in
         let detail = match failure.Fs_compat.stage, held with
@@ -112,7 +134,7 @@ let persist ?(attaching = false) m e =
          | Fs_compat.Before_rename -> ());
         (match failure.exception_ with
          | Eio.Cancel.Cancelled _ -> Printexc.raise_with_backtrace failure.exception_ failure.backtrace
-         | _ -> Error detail)) in
+         | _ -> log_publication_failure e failure; Error detail)) in
   (* Told after the mutex is released, so the observer never runs inside the
      commit's no-yield step. *)
   Option.iter (fun (seq, output_ids) -> notify_observation_committed m e ~seq ~output_ids) !committed;
@@ -186,7 +208,7 @@ let publish_resource lifecycle e resource detail =
       package_id = e.Lane_addon_instance.package.id; package_revision = e.Lane_addon_instance.package.revision;
       resource; detail }
 let namespace ~instance_id seq output =
-  let prefix value = instance_id ^ "/" ^ string_of_int seq ^ "/" ^ value in
+  let prefix value = Lane_addon_types.observation_prefix ~instance_id seq ^ value in
   { output with rows = List.map (fun (row : row) -> { row with
       id = prefix row.id; lane_id = instance_id ^ "/" ^ row.lane_id;
       related_ids = List.map prefix row.related_ids }) output.rows }
@@ -198,7 +220,7 @@ let namespace_allowance ~instance_id seq output =
   let escaped_bytes value =
     Int64.of_int (String.length (Yojson.Safe.to_string (`String value)) - 2) in
   let lane_prefix = escaped_bytes (instance_id ^ "/") in
-  let row_prefix = escaped_bytes (instance_id ^ "/" ^ string_of_int seq ^ "/") in
+  let row_prefix = escaped_bytes (Lane_addon_types.observation_prefix ~instance_id seq) in
   List.fold_left (fun total (row : row) ->
     let* total = total in
     let* total = add_output_bytes total lane_prefix in

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<48ab9f501e679549ee8c258cacac6058>>
+ * @generated SignedSource<<cd3eb589ae470a996cf9b5204c6db66b>>
  * @relayHash 09e2722a42a3b6a89c38e3a96159325a
  * @lightSyntaxTransform
  */
@@ -44,7 +44,7 @@ export type PresetDetailQuery$data = {
       readonly instructions: ReadonlyArray<{
         readonly bytes: number;
         readonly keeperFile: string;
-        readonly text: string;
+        readonly text: string | null | undefined;
       }>;
       readonly lanes: ReadonlyArray<{
         readonly enabled: boolean;

@@ -1,5 +1,4 @@
-(** The lookups of a patch walk (RFC a-patch-cable-runs-a-named-keeper-walk
-    §3.3): every answer the host Keeper's Gate can give is decided in one
+(** The lookups of a patch walk. Every answer the host Keeper's Gate can give is decided in one
     place, an ask runs on the walk's declaration without an approval row or a
     Keeper tool-call log row, and a Gate that cannot answer refuses only that
     call. The Gate is the real one, on a workspace in a temporary directory;

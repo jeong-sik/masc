@@ -112,11 +112,6 @@ val carry_committed_cycle_grant :
   unit ->
   (cycle_grant, carried_grant_refusal) result
 
-val allow :
-  request ->
-  authorization_source ->
-  Keeper_approval.Audit.receipt list -> decision
-
 val observe_authorization_of_failed_result :
   authorization -> unit
 
@@ -137,6 +132,7 @@ val open_request :
 val submit :
   ?observation:Keeper_approval_queue_rules_types.observed_refusal ->
   ?cable_handover:Keeper_approval_queue_rules_types.cable_handover ->
+  ?destination:Yojson.Safe.t ->
   request ->
   (Keeper_approval_queue_result.pending_submission,
    Keeper_approval_queue_result.storage_error)

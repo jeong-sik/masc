@@ -1,4 +1,13 @@
-import { useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+  type SyntheticEvent,
+} from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -7,6 +16,7 @@ import { randomUuid } from '../../lib/uuid'
 import type { ChatOperations } from './chat-operations'
 import { acceptedReplyState } from './chat-stream-notices'
 import { canAccessKeeperPrivateContent } from './keeper-access'
+import type { KeeperChatDraft } from './keeper-chat-draft'
 import type { ChatScope } from './keeper-chat-scope'
 import { recoverCutReplyFromJournal } from './chat-reply-journal'
 import { streamKeeperChat } from './chat-stream'
@@ -18,26 +28,39 @@ const CUT_OFF = '작업이 끝나기 전에 스트림 연결이 끊어졌습니�
 /** `/btw`: one question beside the conversation. Its answer never joins the transcript. */
 export interface BtwQuery {
   readonly state: BtwQueryState
-  readonly isOpen: boolean
-  readonly setOpen: (open: boolean) => void
-  /** The question being written. It stays when the box closes. */
-  readonly input: string
-  readonly setInput: (text: string) => void
+  readonly inputRef: RefObject<HTMLInputElement | null>
+  readonly open: () => void
   readonly ask: (prompt: string) => Promise<void>
+  /** The box asked its last question with this request, and takes that question back itself. */
+  readonly hasAsked: (operationId: string) => boolean
+  /** Puts a question in its box to be asked again, in front of what is written there. */
+  readonly takeBack: (question: string, takesFocus: boolean) => void
   readonly abort: (reason?: string) => void
   readonly reset: () => void
 }
 
-export function useBtwQuery(keeper: KeeperRosterItem, scope: ChatScope, operations: ChatOperations): BtwQuery {
-  const [state, setState] = useState<BtwQueryState>(IDLE)
-  const [isOpen, setOpen] = useState(false)
-  const [input, setInput] = useState('')
-  const asking = useRef<AbortController | null>(null)
+/** The box has one line, which would join the words around a line break. */
+const inOneLine = (question: string) => question.replace(/\s*\n\s*/g, ' ')
 
-  const abort = useCallback((reason?: string) => asking.current?.abort(reason), [])
+export function useBtwQuery(keeper: KeeperRosterItem, chat: {
+  readonly scope: ChatScope
+  readonly operations: ChatOperations
+  readonly draft: KeeperChatDraft
+}): BtwQuery {
+  const { scope, operations, draft } = chat
+  const [state, setState] = useState<BtwQueryState>(IDLE)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const asked = useRef<{ readonly operationId: string; readonly controller: AbortController } | null>(null)
+
+  const show = (takesFocus: boolean) => {
+    const input = inputRef.current
+    draft.focusSideOnOpen = takesFocus && input === null
+    draft.isSideOpen.value = true
+    if (takesFocus) input?.focus()
+  }
+  const abort = useCallback((reason?: string) => asked.current?.controller.abort(reason), [])
   const reset = useCallback(() => {
     abort()
-    setOpen(false)
     setState(IDLE)
   }, [abort])
 
@@ -47,91 +70,134 @@ export function useBtwQuery(keeper: KeeperRosterItem, scope: ChatScope, operatio
     const stillShown = scope.hold(keeper.name)
     abort()
     const controller = new AbortController()
-    asking.current = controller
+    const returned = draft.returnedQuestion
+    draft.returnedQuestion = null
+    // Asked again unchanged it is the same request. The server runs a request once, and tells its answer again.
+    const { operationId, message } = returned !== null && inOneLine(returned.message) === prompt
+      ? returned
+      : { operationId: `btw-${randomUuid()}`, message: prompt }
+    asked.current = { operationId, controller }
     const isCurrent = () => stillShown() && !controller.signal.aborted
     const update = (change: (cur: BtwQueryState) => Partial<BtwQueryState>) => {
       if (isCurrent()) setState((cur) => ({ ...cur, ...change(cur) }))
     }
-    setOpen(true)
-    setState({ status: 'streaming', prompt, reply: '', error: null })
-    const operationId = `btw-${randomUuid()}`
+    /**
+     * The question goes back to its box, to be asked again, unless the next one is being written there. The server does
+     * not run a request again that has ended, so after that the question goes out as another one.
+     */
+    const fail = (error: string | null, hasEnded: boolean) => {
+      if (!isCurrent()) return
+      setState((cur) => ({ ...cur, status: 'error', error }))
+      if (!draft.sideQuestion.peek()) {
+        draft.sideQuestion.value = inOneLine(message)
+        draft.returnedQuestion = hasEnded ? null : { operationId, message }
+      }
+      show(false)
+    }
+    show(false)
+    setState({ status: 'streaming', prompt: message, reply: '', error: null })
     operations.claim(operationId)
+    let isAccepted = false
     const outcome = await streamKeeperChat({
       keeper: keeper.name,
-      message: prompt,
+      message,
       operationId,
       mode: { kind: 'btw' },
       signal: controller.signal,
       callbacks: {
+        onAccepted: () => { isAccepted = true },
         onTurnStarted: () => update(() => ({ reply: '' })),
         onTextDelta: (delta) => update((cur) => ({ reply: cur.reply + delta })),
         onReplyDetails: (reply) => update((cur) => ({ reply: reply || cur.reply })),
-        onError: (error) => update(() => ({ status: 'error', error })),
+        onError: (error) => fail(error, isAccepted),
         onFinished: () => update((cur) => ({ status: cur.status === 'error' ? 'error' : 'done' })),
-        onCancelled: () => update(() => ({ status: 'error', error: acceptedReplyState('Cancelled').detail })),
+        onCancelled: () => fail(acceptedReplyState('Cancelled').detail, true),
       },
     })
     if (outcome.terminal || !isCurrent()) return
     if (outcome.error) {
       const { error } = outcome
-      if (error !== 'aborted' && error !== 'session_epoch_changed') {
-        update((cur) => (cur.status === 'error' ? {} : { status: 'error', error }))
-      }
+      if (error !== 'aborted' && error !== 'session_epoch_changed') fail(error, false)
       return
     }
     if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) {
-      update(() => ({ status: 'error', error: CUT_OFF }))
+      fail(CUT_OFF, false)
       return
     }
     const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, { ownership: keeper.ownership })
     if (recovered.ok) {
       const { state: ended, text, failureDetail } = recovered.value
-      const succeeded = ended === 'Succeeded'
-      update((cur) => ({
-        status: succeeded ? 'done' : 'error',
-        reply: text || cur.reply,
-        error: succeeded ? null : failureDetail ?? acceptedReplyState(ended).detail ?? CUT_OFF,
-      }))
+      update((cur) => ({ reply: text || cur.reply }))
+      const { detail } = acceptedReplyState(ended)
+      if (ended === 'Succeeded') update(() => ({ status: 'done' }))
+      else fail(failureDetail ?? detail ?? CUT_OFF, detail !== null)
     } else if (recovered.error.kind !== 'aborted' && recovered.error.kind !== 'epoch_stale') {
-      const { message } = recovered.error
-      update(() => ({ status: 'error', error: message }))
+      fail(recovered.error.message, false)
     }
   }
 
-  return { state, isOpen, setOpen, input, setInput, ask, abort, reset }
+  return {
+    state,
+    inputRef,
+    open: () => show(true),
+    ask,
+    hasAsked: (operationId) => {
+      const last = asked.current
+      return last?.operationId === operationId && !last.controller.signal.aborted
+    },
+    takeBack: (question, takesFocus) => {
+      draft.sideQuestion.value = [inOneLine(question), draft.sideQuestion.peek()].filter(Boolean).join(' ')
+      show(takesFocus)
+    },
+    abort,
+    reset,
+  }
 }
 
-export function KeeperChatBtwBox({ btw }: { readonly btw: BtwQuery }) {
-  const { state, input } = btw
+export function KeeperChatBtwBox({ btw, draft }: { readonly btw: BtwQuery; readonly draft: KeeperChatDraft }) {
+  const { state, inputRef } = btw
+  const question = draft.sideQuestion.value
   const isAsking = state.status === 'streaming'
+  useLayoutEffect(() => {
+    if (!draft.focusSideOnOpen) return
+    draft.focusSideOnOpen = false
+    inputRef.current?.focus()
+  }, [draft, inputRef])
+
   const ask = () => {
-    btw.setInput('')
-    void btw.ask(input)
+    if (isAsking || !question.trim()) return
+    draft.sideQuestion.value = ''
+    void btw.ask(question)
   }
+  const close = () => { draft.isSideOpen.value = false }
   return html`
-    <section className="kp-btw-box" aria-label="/btw 사이드 질의">
+    <section
+      className="kp-btw-box"
+      aria-label="/btw 사이드 질의"
+      onPaste=${/* The message box around it would take a pasted file. */ (e: ReactClipboardEvent) => e.stopPropagation()}
+    >
       <div className="kp-card-head">
         <h3>/btw Ephemeral Side-Query</h3>
-        <button type="button" className="btn-ghost" onClick=${() => btw.setOpen(false)}>닫기</button>
+        <button type="button" className="btn-ghost" onClick=${close}>닫기</button>
       </div>
       <div className="kp-lifecycle-bar">
         <input
+          ref=${inputRef}
           type="text"
           className="kp-input"
           placeholder="임시 사이드 질문을 입력하세요…"
-          value=${input}
-          onInput=${(e: SyntheticEvent<HTMLInputElement>) => btw.setInput(e.currentTarget.value)}
+          value=${question}
+          onInput=${(e: SyntheticEvent<HTMLInputElement>) => { draft.sideQuestion.value = e.currentTarget.value }}
           onKeyDown=${(e: ReactKeyboardEvent) => {
             if (isImeComposing(e)) return
             if (e.key === 'Escape') {
               e.preventDefault()
               e.stopPropagation()
-              btw.setOpen(false)
+              close()
               return
             }
             if (e.key === 'Enter') {
               e.preventDefault()
-              if (isAsking || !input.trim()) return
               ask()
             }
           }}

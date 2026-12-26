@@ -82,9 +82,6 @@ type env_binding =
   ; precedence : env_precedence
   }
 
-val strip_toml_quotes : string -> string
-val split_dotted_key_segments : string -> string list
-val split_table_key : string -> string * string
 val is_secret_key : string -> bool
 val redact_value_secrets : string -> string
 val group_file_has_header : string -> bool
@@ -159,7 +156,8 @@ type field_spec =
   ; problem : string option
       (** Why the setting does nothing as it stands, though the file holds no
           wrong value: what it falls back to cannot be used on this host, or
-          the key it needs is not there. *)
+          the key it needs is not there. For the order of a Keeper, why nobody
+          knows it: runtime.toml cannot be read. *)
   ; meta : entity_meta option
   }
 

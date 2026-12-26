@@ -411,6 +411,84 @@ let test_parse_keeper_chat_stream_request_accepts_duplicate_attachment_reference
       check int "both references kept" 2 (List.length payload.user_blocks)
   | Error err -> fail ("expected a duplicate reference to parse: " ^ err)
 
+(* A PDF that a request calls an image was given to the model as an image, so
+   nobody read the document. The media type says what a file is: the one the
+   request names, the one its data URL names, or the one the store keeps. A
+   video type leaves the sender's word, because a sound recording is often
+   named by its container. *)
+let test_a_file_is_taken_for_what_its_media_type_says () =
+  let base_path = Unix.realpath (Filename.temp_dir "chat-file-kind-" "") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let pdf = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n" in
+  let stored =
+    match
+      Attachment_store.put ~declared_mime:"application/pdf" ~filename:"a.pdf"
+        ~origin:Attachment_store.User_upload ~created_by:"user"
+        ~retention:Attachment_store.Durable
+        (Attachment_store.create ~base_path)
+        ~bytes:pdf
+    with
+    | Ok meta -> meta
+    | Error error -> fail (Attachment_store.put_error_to_string error)
+  in
+  let given_to_the_model file =
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc
+          [ "request_id", `String "kmsg-file-kind"
+          ; "name", `String "luna"
+          ; "message", `String "read this"
+          ; "attachments", `List [ `Assoc file ]
+          ])
+    in
+    match
+      Server_keeper_chat_request.parse_keeper_chat_stream_request
+        ~stored_files:{ Server_keeper_chat_request.base_path; readers = [] }
+        ~media_store:test_media_store body
+    with
+    | Error reason -> fail ("expected the file to be accepted: " ^ reason)
+    | Ok payload ->
+      Keeper_invocation_contract.direct_message_user_agent_core_blocks payload.direct_message
+      |> Option.value ~default:[]
+      |> List.map (function
+        | Agent_core.Types.Image { media_type; _ } -> "image", media_type
+        | Agent_core.Types.Document { media_type; _ } -> "document", media_type
+        | Agent_core.Types.Audio { media_type; _ } -> "audio", media_type
+        | _ -> fail "expected nothing but the file")
+  in
+  let data_url mime_type bytes =
+    Printf.sprintf "data:%s;base64,%s" mime_type (Base64.encode_string bytes)
+  in
+  let inline ~called ~mime_type bytes =
+    [ "id", `String "f1"
+    ; "type", `String called
+    ; "mime_type", `String mime_type
+    ; "data", `String (data_url mime_type bytes)
+    ]
+  in
+  List.iter
+    (fun (label, file, expected) ->
+       check (list (pair string string)) label [ expected ] (given_to_the_model file))
+    [ ( "a PDF called an image"
+      , inline ~called:"image" ~mime_type:"application/pdf" pdf
+      , ("document", "application/pdf") )
+    ; ( "a PDF that only its data URL names"
+      , [ "id", `String "f1"
+        ; "type", `String "image"
+        ; "data", `String (data_url "application/pdf" pdf)
+        ]
+      , ("document", "application/pdf") )
+    ; ( "a stored PDF called an image"
+      , [ "id", `String stored.id; "type", `String "image" ]
+      , ("document", "application/pdf") )
+    ; ( "a picture called a document"
+      , inline ~called:"document" ~mime_type:"image/png" "picture"
+      , ("image", "image/png") )
+    ; ( "a recording in a video container"
+      , inline ~called:"audio" ~mime_type:"video/webm" "sound"
+      , ("audio", "video/webm") )
+    ]
+
 let test_parse_keeper_chat_stream_request_accepts_request_without_attachments () =
   let body =
     {|{"request_id":"kmsg-plain","name":"luna","message":"hello"}|}
@@ -906,6 +984,8 @@ let suites =
             test_parse_keeper_chat_stream_request_names_every_orphan_attachment
       ; test_case "stream request accepts duplicate attachment reference" `Quick
             test_parse_keeper_chat_stream_request_accepts_duplicate_attachment_reference
+      ; test_case "a file is taken for what its media type says" `Quick
+            test_a_file_is_taken_for_what_its_media_type_says
       ; test_case "stream request accepts request without attachments" `Quick
             test_parse_keeper_chat_stream_request_accepts_request_without_attachments
       ; test_case "chat operation input rejects orphan attachment" `Quick

@@ -540,14 +540,11 @@ export interface WorldClaimRow {
 }
 
 export interface CompetingClaimItem {
-  readonly storeKind: string
-  readonly keeperId: string
-  readonly path: string | null
-  readonly claimSha256: string
-  readonly resolved: boolean
+  readonly claimId: string
+  readonly supportingKeepers: readonly string[]
   readonly claim: string | null
   readonly category: string | null
-  readonly origin: string | null
+  readonly origin: string
 }
 
 export interface MemoryConflictRow {
@@ -581,7 +578,6 @@ export interface WorldMvccSummary {
 export interface WorldMemoryViewModel {
   readonly ledgerState: 'available' | 'missing'
   readonly claimsCount: number
-  readonly conflictsCount: number
   readonly worldMvcc: WorldMvccSummary | null
   readonly observedRev?: number
   readonly claims: readonly WorldClaimRow[]

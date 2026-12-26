@@ -37,24 +37,26 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
     ...(steps.length === 0 ? [] : [{
-      id: 'ask', label: say('불러 보기', 'Try it'), description: costWords(steps.length, saved ? billingsOf(stored, saved) : []), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
+      id: 'ask', label: say('연결 테스트', 'Test'), description: costWords(steps.length, saved ? billingsOf(stored, saved) : []), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
     }]),
-    { id: 'rename', label: say('이름 바꾸기', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
+    { id: 'rename', label: say('이름 변경', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
     ...(isEverybodys ? [] : [{
-      id: 'everybody', label: say('모든 Keeper가 쓰기', 'Use for every Keeper'), description: released ? resolveCopy(released) : undefined, separatorBefore: true, ...saves(useForEverybody(stored, name)),
+      id: 'everybody', label: say('모든 Keeper에 적용', 'Apply to all Keepers'), description: released ? resolveCopy(released) : undefined, separatorBefore: true, ...saves(useForEverybody(stored, name)),
     }]),
     ...(isDefault ? [] : [{
-      id: 'default', label: say('따로 정하지 않은 Keeper가 쓰기', 'Make it the default'), ...saves(useAsDefault(stored, name)),
+      id: 'default', label: say('기본 순서로 지정', 'Set as default order'), description: say('순서를 따로 정하지 않은 Keeper가 씁니다', 'For every Keeper without an order of its own'), ...saves(useAsDefault(stored, name)),
     }]),
     {
       id: 'spare',
-      label: isSpare ? say('막혔을 때 쓰지 않기', 'Stop using it as the spare') : say('다른 순서가 막혔을 때 쓰기', 'Use when another order fails'),
+      ...(isSpare
+        ? { label: say('예비 순서 해제', 'Clear spare order') }
+        : { label: say('예비 순서로 지정', 'Set as spare order'), description: say('다른 순서가 모두 막히면 이 순서로 넘어옵니다', 'Used when every model of another order is out') }),
       separatorBefore: isEverybodys && isDefault,
       ...saves(useAsSpare(isSpare ? null : name)),
     },
     {
       id: 'remove',
-      label: say('지우기', 'Remove'),
+      label: say('삭제', 'Remove'),
       danger: true,
       separatorBefore: true,
       ...(isUsed(shown, order) ? { onSelect: onRemove } : saves(removeOrder(stored, name, null))),
@@ -103,12 +105,12 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
   const question = isFixed
     ? `${resolveCopy(fusionUses(order, shown.orders))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
     : shown.orders.every(({ name }) => name === order.name)
-      ? say('하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
+      ? say('하나뿐인 순서라 삭제할 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
       : users !== null
-        ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮길까요?`, `This order serves ${users.en}. Which order should they use?`)
-        : say('따로 정하지 않은 Keeper는 이제 어느 순서를 쓸까요?', 'Which order should be the default from now on?')
+        ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮기시겠습니까?`, `This order serves ${users.en}. Which order should they use?`)
+        : say('따로 정하지 않은 Keeper는 이제 어느 순서를 쓰시겠습니까?', 'Which order should be the default from now on?')
   return html`
-    <div className="mdl-note" role="group" aria-label=${say(`「${order.name}」 순서 지우기`, `Remove “${order.name}”`)}>
+    <div className="mdl-note" role="group" aria-label=${say(`「${order.name}」 순서 삭제`, `Remove “${order.name}”`)}>
       <div className="mdl-note-text">
         <p>${question}</p>
         ${!isFixed && html`

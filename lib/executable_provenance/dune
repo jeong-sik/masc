@@ -1,0 +1,16 @@
+(include_subdirs no)
+
+;; The sidecar that scripts/run-local-executable-binding.py writes beside the
+;; executable it installs: what that executable was built from.
+
+(library
+ (name executable_provenance)
+ (public_name masc.executable_provenance)
+ (flags
+  (:standard -w +4))
+ (libraries
+  masc.agent_core.digest
+  masc.argument_shape
+  masc.json_field
+  masc.string_util
+  yojson))

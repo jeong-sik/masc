@@ -9,6 +9,7 @@ let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
 
 type target =
   | Current_memory of string
+  | Memory_correction of string
   | Working_context of string
 
 let route path =
@@ -21,6 +22,8 @@ let route path =
     with
     | [ keeper_name; "memory"; "retractions" ] when keeper_name <> "" ->
       Some (Current_memory keeper_name)
+    | [ keeper_name; "memory"; "corrections" ] when keeper_name <> "" ->
+      Some (Memory_correction keeper_name)
     | [ keeper_name; "working-context"; "source-retractions" ]
       when keeper_name <> "" ->
       Some (Working_context keeper_name)
@@ -35,6 +38,12 @@ type retraction =
 type current_memory_request =
   { plan_id : string
   ; retractions : retraction list
+  }
+
+type correction_request =
+  { plan_id : string
+  ; memory_id : string
+  ; claim : string
   }
 
 type working_context_request =
@@ -115,6 +124,24 @@ let parse_current_memory_request body =
     in
     let* retractions = decode 0 Set_util.StringSet.empty rows in
     Ok { plan_id; retractions }
+;;
+
+(* A correction reads the ordinary projection, which holds no personal fact.
+   A personal id is refused here, before it can answer "not current". *)
+let parse_correction_request body =
+  let* json = Json_util.parse body in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"request"
+      ~required:[ "plan_id"; "memory_id"; "claim" ]
+      json
+  in
+  let* plan_id = nonempty_trimmed_string "plan_id" fields in
+  let* memory_id = nonempty_trimmed_string "memory_id" fields in
+  let* claim = nonempty_trimmed_string "claim" fields in
+  if Keeper_memory_os_types.is_ordinary_memory_id memory_id
+  then Ok { plan_id; memory_id; claim }
+  else Error "memory_id must name an ordinary memory"
 ;;
 
 let parse_working_context_request body =
@@ -248,6 +275,107 @@ let retraction_json (({ memory_id; reason = (_ : string) } : retraction), result
        @ Keeper_tool_memory_runtime.removal_receipt commit.effects)
 ;;
 
+type correction_outcome =
+  | Corrected of Librarian_log.commit
+  | Already_corrected
+  | Not_current
+  | Same_text
+  | Claim_rests_on_fact
+  | Not_written of Unwritable.memory_unwritable
+  | Unreadable of string
+
+let correction_outcome_token = function
+  | Corrected (_ : Librarian_log.commit) -> "corrected"
+  | Already_corrected -> "already_corrected"
+  | Not_current -> "not_current"
+  | Same_text -> "same_text"
+  | Claim_rests_on_fact -> "claim_rests_on_fact"
+  | Not_written why -> Unwritable.memory_unwritable_to_string why
+  | Unreadable (_ : string) -> "snapshot_unreadable"
+;;
+
+(* A person states the corrected claim, so it stops resting on the premises a
+   derived fact was drawn from. Those also say who may be told the claim, so it
+   keeps them while one of them is not public. An observed fact keeps where it
+   was read. *)
+let corrected_basis ~facts (fact : Keeper_memory_os_types.fact)
+  : Keeper_memory_os_types.basis
+  =
+  match fact.basis with
+  | Observed _ as basis -> basis
+  | Derived _ as basis ->
+    if Librarian_plan.rests_on_private
+         ~is_public_board_post:Librarian_machine.is_public_board_post
+         ~facts
+         fact
+    then basis
+    else Observed Transcript
+;;
+
+(* The snapshot is read for the category and the basis, which the person does
+   not state. The writer plans against its own Memory, so a fact that left
+   after this read is still refused. *)
+let correct_through_writer ~base_path ~keeper ~actor (parsed : correction_request) =
+  let binding = Keeper_memory_writers.binding ~base_path in
+  match binding.table with
+  | None -> Not_written Unwritable.No_writer_in_process
+  | Some writers ->
+    (match
+       Keeper_memory_os_current.read_for_keepers_dir
+         ~keepers_dir:binding.keepers_dir
+         ~keeper_id:keeper
+     with
+     | Error detail -> Unreadable detail
+     | Ok snapshot ->
+       let facts =
+         match snapshot with
+         | None -> []
+         | Some (current : Keeper_memory_os_current.t) -> current.facts
+       in
+       let held id =
+         List.find_opt
+           (fun fact -> String.equal (Keeper_memory_os_types.memory_id fact) id)
+           facts
+       in
+       (match held parsed.memory_id with
+        | None ->
+          (match held (Keeper_memory_os_types.memory_id_of_claim parsed.claim) with
+           | Some (_ : Keeper_memory_os_types.fact) -> Already_corrected
+           | None -> Not_current)
+        | Some fact ->
+          (match
+             Librarian_writers.write
+               writers
+               keeper
+               ~by:(Librarian_effects.Operator actor)
+               ~trace:parsed.plan_id
+               (Supersede
+                  { old = parsed.memory_id
+                  ; claim = parsed.claim
+                  ; category = fact.category
+                  ; basis = corrected_basis ~facts fact
+                  })
+           with
+           | Written commit -> Corrected commit
+           | Already_done -> Already_corrected
+           | Refused Unknown_fact -> Not_current
+           | Refused Supersedes_itself -> Same_text
+           (* A corrected fact that stays derived has the premises the old one
+              had, and those held without it. Only a derived fact that already
+              says the claim can lack one, and only by resting on the fact this
+              write takes out. *)
+           | Refused (Premises_missing _) -> Claim_rests_on_fact
+           | Refused ((Blank_claim | Blank_trace | Malformed_derivation) as refusal) ->
+             Not_written (Unwritable.Refused_past_validation refusal)
+           | Already_held | Already_absent -> Not_written Unwritable.Answer_of_another_write
+           | Not_a_snapshot refusal -> Not_written (Unwritable.Not_a_snapshot refusal)
+           | Recovery_required evidence ->
+             Not_written (Unwritable.Recovery_required evidence)
+           | Unavailable (Store_stopped stop) -> Not_written (Unwritable.Store_stopped stop)
+           | Unavailable Writers_closed -> Not_written Unwritable.No_writer_in_process
+           | Unavailable Keeper_retired -> Not_written Unwritable.Keeper_not_registered)))
+;;
+
 (* Keep the same failure evidence for the operator and Keeper tools. *)
 let recovery_fields : Unwritable.memory_unwritable -> (string * Yojson.Safe.t) list = function
   | Recovery_required evidence as reason ->
@@ -315,6 +443,80 @@ let handle_current_memory state ~actor request reqd keeper_name body =
             ; "stopped_at_memory_id", `String memory_id
             ; answered
             ] @ recovery_fields why)))
+;;
+
+let handle_memory_correction state ~actor request reqd keeper_name body =
+  match parse_correction_request body with
+  | Error detail ->
+    respond_error request reqd ~status:`Bad_request
+      ~code:Server_refusal.Code.Invalid_request detail
+  | Ok parsed ->
+    let config = Mcp_server.workspace_config state in
+    let outcome =
+      correct_through_writer
+        ~base_path:config.Workspace.base_path
+        ~keeper:keeper_name
+        ~actor
+        parsed
+    in
+    let token = correction_outcome_token outcome in
+    Log.Keeper.info
+      "admin current Memory correction keeper=%s actor=%s plan_id=%s memory_id=%s outcome=%s"
+      keeper_name
+      actor
+      parsed.plan_id
+      parsed.memory_id
+      token;
+    let named =
+      [ "keeper", `String keeper_name
+      ; "plan_id", `String parsed.plan_id
+      ; "memory_id", `String parsed.memory_id
+      ]
+    in
+    let corrected commit_fields =
+      Server_no_store.json
+        request
+        reqd
+        (`Assoc
+           ((("ok", `Bool true) :: named)
+            @ [ ( "corrected_memory_id"
+                , `String (Keeper_memory_os_types.memory_id_of_claim parsed.claim) )
+              ; "outcome", `String token
+              ]
+            @ commit_fields))
+    in
+    (match outcome with
+     | Corrected commit ->
+       corrected
+         (("revision", `Int commit.revision)
+          :: Keeper_tool_memory_runtime.removal_receipt commit.effects)
+     | Already_corrected -> corrected []
+     | Not_current ->
+       respond_error request reqd ~status:`Conflict
+         ~code:Server_refusal.Code.(Memory_cleanup Memory_fact_not_current)
+         ("memory is not current: " ^ parsed.memory_id)
+     | Same_text ->
+       respond_error request reqd ~status:`Bad_request
+         ~code:Server_refusal.Code.Invalid_request
+         "claim is the text this memory already has"
+     | Claim_rests_on_fact ->
+       respond_error request reqd ~status:`Conflict
+         ~code:Server_refusal.Code.(Memory_cleanup Memory_claim_rests_on_fact)
+         "claim is the text of a memory that rests on this one"
+     | Unreadable detail ->
+       respond_error request reqd ~status:`Service_unavailable
+         ~code:Server_refusal.Code.(Memory_act Snapshot_unreadable) detail
+     | Not_written why ->
+       Server_no_store.json
+         request
+         reqd
+         ~status:(status_of_unwritable why)
+         (`Assoc
+            ((("ok", `Bool false) :: named)
+             @ [ Server_refusal.code_field Server_refusal.Code.(Memory_cleanup Memory_unwritable)
+               ; "unwritable", `String token
+               ]
+             @ recovery_fields why)))
 ;;
 
 let handle_working_context state ~actor request reqd keeper_name body =
@@ -456,7 +658,9 @@ let handle_working_context state ~actor request reqd keeper_name body =
 let handle_post state ~actor request reqd target body =
   let keeper_name =
     match target with
-    | Current_memory keeper_name | Working_context keeper_name -> keeper_name
+    | Current_memory keeper_name
+    | Memory_correction keeper_name
+    | Working_context keeper_name -> keeper_name
   in
   if not (Keeper_config.validate_name keeper_name)
   then
@@ -466,6 +670,8 @@ let handle_post state ~actor request reqd target body =
     match target with
     | Current_memory keeper_name ->
       handle_current_memory state ~actor request reqd keeper_name body
+    | Memory_correction keeper_name ->
+      handle_memory_correction state ~actor request reqd keeper_name body
     | Working_context keeper_name ->
       handle_working_context state ~actor request reqd keeper_name body
 ;;

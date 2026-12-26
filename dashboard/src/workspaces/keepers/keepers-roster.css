@@ -5,6 +5,7 @@
   flex-direction: column;
   border-right: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;

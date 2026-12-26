@@ -23,6 +23,11 @@ let load_or_fail ?(file_name = "atlassian") contents =
       Alcotest.failf "declaration rejected: %s"
         (Keeper_oauth_provider.error_to_string err)
 
+let https url =
+  match Https_address.of_string url with
+  | Some address -> address
+  | None -> Alcotest.failf "%s is not an https address" url
+
 let expect_rejected ~why ?(file_name = "atlassian") contents =
   match Keeper_oauth_provider.load ~file_name ~contents with
   | Ok _ -> Alcotest.failf "accepted a declaration that %s" why
@@ -87,6 +92,9 @@ let recorded_get ~expect_first ~expect_second =
    URL, and the default does that over the network. Every test here says
    what the server answered instead, so none of them reaches for it. *)
 let no_header ~url:_ = Keeper_oauth_discovery.Unanswered
+
+(* Where discovery looks for the metadata of https://mcp.example.com/mcp. *)
+let computed_url = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
 
 let protected_resource_url =
   "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp"
@@ -156,7 +164,7 @@ let ok_answer =
 
 let stub_discover
       ?(supports_pkce = true)
-      ?(registration = Some "https://auth.example.com/dcr")
+      ?(registration = Keeper_oauth_discovery.Offered (https "https://auth.example.com/dcr"))
       ()
   =
   fun ~mcp_url ->

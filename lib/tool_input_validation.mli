@@ -101,6 +101,12 @@ val validate_args :
   unit ->
   (Yojson.Safe.t, Tool_result.result) result
 
+(** {!validate_args} against the schema that [name] is registered with, for a
+    route that runs a tool's implementation itself. The error is the text for
+    the caller. A name that is not registered is refused. *)
+val check_registered :
+  name:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+
 (** The answer of {!validate_args} with no telemetry and no log line, for a
     caller that asks about a call it does not run. The call is validated, and
     counted, when it is dispatched. Pure, so any domain may ask. *)

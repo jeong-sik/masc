@@ -1,10 +1,10 @@
 import type { BrowserClientRow, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
-export const blue: BrowserClientRow = {
+export const blue = {
   clientId: 'blue-connection', browser: 'ego_lite', version: '1', transport: 'ego_task_space',
   space: { id: 17, name: 'Blue' }, interactions: [],
 }
-export const green: BrowserClientRow = {
+export const green = {
   ...blue, clientId: 'green-connection', space: { id: 23, name: 'Green' },
 }
 

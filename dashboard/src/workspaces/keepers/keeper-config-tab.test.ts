@@ -3,8 +3,9 @@ import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { sayYes } from '../../test-support/confirm'
 import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
@@ -14,8 +15,8 @@ import { keeperFieldCopy } from './keeper-config-copy'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { resetRouterForTests } from '../../routes/router'
-import { shellToasts } from '../../shell/shell-state'
+import { navigate, resetRouterForTests } from '../../routes/router'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 
 const STORED = 'First rule.\nSecond rule.'
 const EDITED = 'First rule.\nSecond rule.\n\n  Indented third rule.\n'
@@ -27,6 +28,9 @@ function json(data: unknown, status = 200): Response {
 function envelope(data: unknown): Response {
   return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data })
 }
+
+// Edits wait outside the tab until the session ends.
+beforeEach(() => { bumpSessionEpoch() })
 
 describe('KeeperConfigTab multi-line instructions', () => {
   beforeEach(() => {
@@ -141,6 +145,7 @@ const nameOf = (field: { readonly full_key: string }) => keeperFieldCopy({ descr
 
 interface PatchBody {
   readonly dry_run?: boolean
+  readonly expected_sha256?: string
   readonly changes?: readonly { readonly full_key?: string; readonly value?: unknown }[]
 }
 
@@ -205,7 +210,11 @@ const CONTEXT_AND_ACTIVATION_SCHEMA = {
 
 // The patch reply lists every change it received as one diff line, so a diff
 // on screen names exactly the changes its request carried.
-function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly patchStatus?: number; readonly readSchema?: () => Response | Promise<Response> } = {}) {
+function stubConfigApi(options: {
+  readonly holdPatchReply?: boolean
+  readonly patchStatus?: () => number | undefined
+  readonly readSchema?: () => Response | Promise<Response>
+} = {}) {
   const patchBodies: PatchBody[] = []
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -215,7 +224,8 @@ function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly pa
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
       if (options.holdPatchReply) await new Promise<void>((release) => { held.push(release) })
-      if (options.patchStatus) return json({ error: { message: 'rejected preview' } }, options.patchStatus)
+      const refusal = options.patchStatus?.()
+      if (refusal !== undefined) return json({ error: { message: 'rejected preview' } }, refusal)
       const applied = body.dry_run === false
       return envelope({
         applied,
@@ -239,7 +249,7 @@ function renderAlpha() {
   const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
   return {
     view,
-    diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
+    diff: () => view.container.querySelector('[data-testid="settings-unified-diff"]')?.textContent ?? null,
     contextInput: () => waitFor(() => view.getByLabelText('컨텍스트 크기 (토큰)')),
     pickActivation: (value: string) =>
       fireEvent.change(view.getByLabelText('언제 일하나'), { target: { value } }),
@@ -394,13 +404,16 @@ describe('Keeper connections', () => {
       // The delete worked. Another value the server cannot read does not turn it into a failure.
       return json({ ok: true, ...answer('another value is not read', [reference, own]) })
     })
-    const rows = within(await view.findByRole('list', { name: '저장된 시크릿' }))
+    const list = await view.findByRole('list', { name: '저장된 시크릿' })
+    const rows = within(list)
     expect(view.getByText(/TOKEN is both a file and a reference/).getAttribute('role')).toBe('alert')
     // The reference has no delete: only refs.toml takes it away.
     expect(rows.getAllByRole('listitem')).toHaveLength(3)
     expect(rows.getAllByRole('button')).toHaveLength(2)
 
     fireEvent.click(rows.getByRole('button', { name: 'TOKEN 삭제 (모든 Keeper)' }))
+    expect(writes).toEqual([])
+    await sayYes(list, '삭제')
     await waitFor(() => expect(rows.getAllByRole('listitem')).toHaveLength(2))
     expect(writes).toEqual([{ action: 'delete_env', scope: 'shared', name: 'TOKEN' }])
     expect(rows.getByRole('button', { name: 'TOKEN 삭제 (이 Keeper만)' })).toBeTruthy()
@@ -676,7 +689,9 @@ describe('Keeper connections', () => {
       { account: 'default', app_state: { kind: 'on_file' } },
       { account: 'work', app_state: { kind: 'on_file' } },
     ]
-    const { view, writes } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps }])
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps, login_kept_here: true,
+    }])
     const items = within(await view.findByRole('list', { name: 'Slack 계정' })).getAllByRole('listitem')
     expect(items.map(item => item.querySelector('[data-note=app]')?.getAttribute('data-app') ?? null))
       .toEqual([null, 'default', 'own'])
@@ -698,6 +713,7 @@ describe('Keeper connections', () => {
   it('says in the app form when the apps of other accounts could not be listed', async () => {
     const { view } = setupAccounts(() => [{
       ...slack,
+      login_kept_here: true,
       apps: [{ account: 'default', app_state: { kind: 'none' } }],
       apps_problem: 'Permission denied',
     }])
@@ -705,6 +721,42 @@ describe('Keeper connections', () => {
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
     const alert = view.getByText(/다른 계정의 앱 목록을 읽지 못했습니다/).closest('[role=alert]')
     expect(alert?.textContent).toContain('Permission denied')
+  })
+
+  // An operator may declare another way for GitHub to sign in, so its name does not say which one it uses.
+  it.each([
+    ['GitHub with an app of the operator', { provider: 'github', provider_label: 'GitHub', login_kept_here: true },
+      ['/oauth-login']],
+    ['GitHub with a token the operator filed', { provider: 'github', provider_label: 'GitHub', login_kept_here: false },
+      ['/oauth-login']],
+    ['GitHub with the gh login of another host',
+      { provider: 'github', provider_label: 'GitHub', login_kept_here: false, gh_hostname: 'git.example' },
+      ['/github-login?hostname=git.example', '/oauth-login']],
+    ['Figma Desktop, which has no login', { provider: 'figmadesktop', provider_label: 'Figma Desktop', login_kept_here: false },
+      ['/oauth-login']],
+  ] as const)('connects %s, and shows the app form only where an app is used', async (_way, service, calls) => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const posts: string[] = []
+    const view = setup((url, init) => {
+      if (init?.method !== 'POST') return json({ providers: [{ ...service, attached: false }] })
+      posts.push(url.replace('/api/v1/keepers/alpha', ''))
+      if (url.includes('/github-login')) {
+        return new Response(
+          'event: complete\ndata: {"observation":{"ok":true,"keeper":"alpha","stored":{"authenticated":true}}}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      return json(service.login_kept_here
+        ? { authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 }
+        : { keeper: 'alpha', provider: service.provider, attached: true })
+    })
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    const appForm = view.queryByRole('button', { name: `${service.provider_label} 앱 설정` })
+    expect(appForm !== null).toBe(service.login_kept_here)
+    fireEvent.click(view.getByRole('button', { name: `${service.provider_label} 연결` }))
+    await waitFor(() => expect(view.getByTestId('keeper-config-oauth-flow').textContent)
+      .toContain(service.login_kept_here ? 'awaiting_user' : 'completed'))
+    expect(posts).toEqual(calls)
   })
 
   it('refreshes one account\'s tools from its chip', async () => {
@@ -872,7 +924,7 @@ describe('Keeper connections', () => {
   it('keeps the shared app form accessible after a delayed rejection and an IME Escape', async () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
-    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [slack] }))
+    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [{ ...slack, login_kept_here: true }] }))
     fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     const opener = view.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(opener)
@@ -1103,12 +1155,12 @@ describe('KeeperConfigTab categories', () => {
     expect(input.matches(':disabled')).toBe(true)
     answer(json({ error: { code: 'store_unavailable', message: 'offline' } }, 503))
     await waitFor(() => expect(view.container.querySelector('[data-revision]')).toBeNull())
-    expect(view.getByText('저장했습니다')).toBeTruthy()
-    expect(document.activeElement).toBe(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))
+    expect(view.getByText('저장했습니다.')).toBeTruthy()
+    expect(document.activeElement!.contains(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))).toBe(true)
     expect(view.queryByRole('button', { name: '저장' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
     expect((await contextInput()).matches(':disabled')).toBe(false)
-    expect(view.getByText('저장했습니다')).toBeTruthy()
+    expect(view.getByText('저장했습니다.')).toBeTruthy()
     expect(api.patchBodies).toHaveLength(1)
   })
 
@@ -1227,6 +1279,24 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
   })
 
+  it('does not save a microVM that cannot hold the Keeper to its list of hosts', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = { ...keeperField('microvm_backend', 'enum', 'apple_container'), enum_values: ['apple_container', 'microsandbox', 'nerdctl_kata'] }
+    const image = keeperField('sandbox_image', 'string', 'base')
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm, image])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(microvm)), { target: { value: 'nerdctl_kata' } })
+    apply()
+    expect(api.patchBodies).toHaveLength(0)
+    fireEvent.change(view.getByLabelText(nameOf(network)), { target: { value: 'inherit' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
+  })
+
   it('saves another setting of a Keeper whose stored network does not go with its environment', async () => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'microvm', 'remote_ssh'] }
     const network = { ...keeperField('network_mode', 'enum', 'policy'), enum_values: ['none', 'inherit', 'policy'] }
@@ -1276,7 +1346,7 @@ describe('KeeperConfigTab Diff preview', () => {
   })
 
   it.each([false, true])('retires only a rejected preview for the old draft (late=%s)', async (late) => {
-    const api = stubConfigApi({ holdPatchReply: late, patchStatus: 422 })
+    const api = stubConfigApi({ holdPatchReply: late, patchStatus: () => 422 })
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '4096' } })
@@ -1292,7 +1362,7 @@ describe('KeeperConfigTab Diff preview', () => {
   })
 
   it.each([409, 429, 503])('keeps conflict and service errors across draft edits (%s)', async (patchStatus) => {
-    stubConfigApi({ patchStatus })
+    stubConfigApi({ patchStatus: () => patchStatus })
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '4096' } })
@@ -1302,21 +1372,23 @@ describe('KeeperConfigTab Diff preview', () => {
     expect(error.isConnected).toBe(true)
   })
 
-  it('returns keyboard focus to the receipt unless the user has moved on during a preview', async () => {
+  it('returns keyboard focus to the answer unless the user has moved on during a preview', async () => {
     const api = stubConfigApi({ holdPatchReply: true })
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '32768' } })
     const preview = tab.view.getByRole('button', { name: '바뀌는 것 보기' })
     for (const moved of [false, true]) {
+      // The same button closes what the first round opened.
+      if (moved) fireEvent.click(preview)
       preview.focus()
       tab.preview()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(true))
       if (moved) input.focus()
       api.releasePatchReplies()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(false))
-      const receipt = tab.view.getByText('저장하면 바뀌는 것').closest('[role="status"]')
-      expect(document.activeElement).toBe(moved ? input : receipt)
+      const answer = tab.view.getByRole('heading', { name: '저장하면 바뀌는 것' })
+      expect(document.activeElement).toBe(moved ? input : answer)
     }
   })
 
@@ -1342,11 +1414,240 @@ describe('KeeperConfigTab Diff preview', () => {
 
     fireEvent.input(await tab.contextInput(), { target: { value: '400000' } })
     tab.apply()
-    await waitFor(() => expect(tab.view.getByText('저장했습니다')).toBeTruthy())
+    await waitFor(() => expect(tab.view.getByText('저장했습니다.')).toBeTruthy())
 
     tab.pickActivation('manual')
-    expect(tab.view.getByText('저장했습니다')).toBeTruthy()
+    expect(tab.view.getByText('저장했습니다.')).toBeTruthy()
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
+  })
+})
+
+describe('KeeperConfigTab edits that wait', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetShellStateForTests()
+    resetRouterForTests('/keepers/alpha/config')
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+    resetShellStateForTests()
+    resetRouterForTests()
+  })
+
+  const asksBeforeClosing = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  const valueOf = (input: HTMLElement) => (input as HTMLInputElement).value
+
+  it('keeps an edit while another tab is open and asks before the page closes, until the file says the same', async () => {
+    stubConfigApi()
+    const first = renderAlpha()
+    fireEvent.input(await first.contextInput(), { target: { value: '8192' } })
+    first.view.unmount()
+    expect(asksBeforeClosing()).toBe(true)
+
+    const input = await renderAlpha().contextInput()
+    expect(valueOf(input)).toBe('8192')
+    fireEvent.input(input, { target: { value: '400' } })
+    expect(asksBeforeClosing()).toBe(false)
+  })
+
+  it('reads the file again without asking when it could not be read, and keeps the edit', async () => {
+    let isDown = false
+    stubConfigApi({ readSchema: () => isDown
+      ? json({ error: { message: 'offline' } }, 503)
+      : envelope(CONTEXT_AND_ACTIVATION_SCHEMA) })
+    const first = renderAlpha()
+    fireEvent.input(await first.contextInput(), { target: { value: '8192' } })
+    first.view.unmount()
+
+    isDown = true
+    const { view, contextInput } = renderAlpha()
+    await view.findByText(/offline/)
+    isDown = false
+    fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(valueOf(await contextInput())).toBe('8192')
+  })
+
+  it('names what changed in the file under an edit, before a save writes over it', async () => {
+    const contextSize = (value: number) => keeperField('max_context_override', 'integer', value)
+    let stored = 400
+    let patchStatus: number | undefined = 409
+    const api = stubConfigApi({
+      patchStatus: () => patchStatus,
+      readSchema: () => envelope({
+        ...CONTEXT_AND_ACTIVATION_SCHEMA,
+        file_sha256: `sha-${stored}`,
+        categories: [category('keepers_runtime', [contextSize(stored), keeperField('memory_limit', 'integer', 7)])],
+      }),
+    })
+    const { view, contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    const named = () => within(view.getByRole('region', { name: '설정 저장' })).queryAllByRole('listitem')
+      .some((notice) => notice.textContent?.includes(nameOf(contextSize(stored))))
+    expect(named()).toBe(false)
+
+    stored = 1000
+    apply()
+    const conflict = await waitFor(() => {
+      const box = view.queryByTestId('settings-cas-conflict')
+      expect(box).not.toBeNull()
+      return box!
+    })
+    patchStatus = undefined
+    fireEvent.click(within(conflict).getByRole('button'))
+    await waitFor(() => expect(named()).toBe(true))
+    expect(valueOf(await contextInput())).toBe('8192')
+    expect(view.container.contains(document.activeElement)).toBe(true)
+
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(2))
+    expect(api.patchBodies[1]).toMatchObject({
+      expected_sha256: 'sha-1000', changes: [{ full_key: 'keeper.max_context_override', value: 8192 }],
+    })
+  })
+
+  it('puts edits back after they were all dropped, until the next save', async () => {
+    const api = stubConfigApi()
+    const { view, contextInput, pickActivation, apply } = renderAlpha()
+    const input = await contextInput()
+    fireEvent.input(input, { target: { value: '8192' } })
+    pickActivation('manual')
+    const drop = view.getByRole('button', { name: '모두 취소' })
+    drop.focus()
+    fireEvent.click(drop)
+    expect(valueOf(input)).toBe('400')
+    expect(asksBeforeClosing()).toBe(false)
+
+    // The same button puts them back, so a pressed one never leaves with the focus.
+    expect(document.activeElement).toBe(drop)
+    fireEvent.click(drop)
+    expect(valueOf(input)).toBe('8192')
+
+    fireEvent.click(drop)
+    pickActivation('manual')
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    expect(api.patchBodies[0]!.changes).toHaveLength(1)
+    await waitFor(() => expect(view.getByText('저장했습니다.')).toBeTruthy())
+    expect(view.queryByRole('button', { name: '취소한 변경 되살리기' })).toBeNull()
+  })
+
+  it('puts back every edit that was dropped, not only the last', async () => {
+    stubConfigApi()
+    const { view, contextInput, pickActivation } = renderAlpha()
+    const input = await contextInput()
+    const dropAll = () => fireEvent.click(view.getByRole('button', { name: '모두 취소' }))
+    fireEvent.input(input, { target: { value: '8192' } })
+    dropAll()
+    pickActivation('manual')
+    dropAll()
+    fireEvent.click(view.getByRole('button', { name: '취소한 변경 되살리기' }))
+    expect(valueOf(input)).toBe('8192')
+    expect(valueOf(view.getByLabelText('언제 일하나'))).toBe('manual')
+  })
+
+  it('does not put back an edit that the file says by now', async () => {
+    let stored = 400
+    stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('keepers_runtime', [keeperField('max_context_override', 'integer', stored)])],
+    }) })
+    const { view, contextInput } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    fireEvent.click(view.getByRole('button', { name: '모두 취소' }))
+    stored = 8192
+    fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
+    await waitFor(async () => expect(valueOf(await contextInput())).toBe('8192'))
+    fireEvent.click(view.getByRole('button', { name: '취소한 변경 되살리기' }))
+    expect(asksBeforeClosing()).toBe(false)
+  })
+
+  it('takes the receipt of a save away once another save is sent', async () => {
+    let patchStatus: number | undefined
+    const api = stubConfigApi({ patchStatus: () => patchStatus })
+    const { view, contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await view.findByTestId('settings-apply-receipt')
+    // The file is read again before the next edit.
+    await waitFor(async () => expect(valueOf(await contextInput())).toBe('400'))
+
+    patchStatus = 503
+    fireEvent.input(await contextInput(), { target: { value: '9000' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(2))
+    await waitFor(() => expect(view.queryByTestId('settings-apply-receipt')).toBeNull())
+  })
+
+  it.each([undefined, 503])('settles a save whose tab was left before the answer (status %s)', async (patchStatus) => {
+    const api = stubConfigApi({ holdPatchReply: true, patchStatus: () => patchStatus })
+    const { view, contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    view.unmount()
+    await act(async () => { api.releasePatchReplies() })
+
+    const refused = patchStatus !== undefined
+    await waitFor(() => expect(asksBeforeClosing()).toBe(refused))
+    await waitFor(() => expect(shellToasts.value.filter(({ tone }) => tone === 'error')).toHaveLength(refused ? 1 : 0))
+    expect(valueOf(await renderAlpha().contextInput())).toBe(refused ? '8192' : '400')
+  })
+
+  it.each([8192, null])('settles a save on settings that were opened again before its answer (the file then says %s)', async (written) => {
+    let stored: number | null = 400
+    const api = stubConfigApi({
+      holdPatchReply: true,
+      readSchema: () => stored === null ? json({ error: { message: 'offline' } }, 503) : envelope({
+        ...CONTEXT_AND_ACTIVATION_SCHEMA,
+        categories: [category('keepers_runtime', [keeperField('max_context_override', 'integer', stored)])],
+      }),
+    })
+    const first = renderAlpha()
+    // The file does not spell the number as it was typed.
+    fireEvent.input(await first.contextInput(), { target: { value: '08192' } })
+    first.apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    first.view.unmount()
+
+    const { view, contextInput } = renderAlpha()
+    await contextInput()
+    stored = written
+    await act(async () => { api.releasePatchReplies() })
+    await waitFor(() => expect(asksBeforeClosing()).toBe(false))
+    if (written === null) await view.findByText(/offline/)
+    else expect(valueOf(await contextInput())).toBe(String(written))
+  })
+
+  it('tells in a toast that a save was refused while the connections are on screen', async () => {
+    const api = stubConfigApi({ holdPatchReply: true, patchStatus: () => 503 })
+    const { contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    await act(async () => { navigate('/keepers/alpha/config?section=connections') })
+    expect(shellToasts.value).toHaveLength(0)
+    await act(async () => { api.releasePatchReplies() })
+    await waitFor(() => expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['error']))
+  })
+
+  it('leaves a default setting where it stands while the edit that waited for it is cleared', async () => {
+    const field = { ...keeperField('max_context_override', 'integer', null), provenance: 'default', value_state: 'inherited' }
+    stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_ACTIVATION_SCHEMA, categories: [category('keepers_runtime', [field])] }) })
+    const first = renderAlpha()
+    fireEvent.click(await first.view.findByTestId('keeper-config-defaults-toggle'))
+    fireEvent.input(await first.contextInput(), { target: { value: '8192' } })
+    first.view.unmount()
+
+    const input = await renderAlpha().contextInput()
+    input.focus()
+    fireEvent.input(input, { target: { value: '' } })
+    expect(asksBeforeClosing()).toBe(false)
+    expect(document.activeElement).toBe(input)
   })
 })
 

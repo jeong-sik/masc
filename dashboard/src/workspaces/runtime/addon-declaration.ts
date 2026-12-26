@@ -49,7 +49,7 @@ export interface DeclarationDocument {
 
 function webhookPortsOf(record: Record<string, unknown>, context: string): readonly WebhookPort[] | null {
   if (record.webhook_ports === null || record.webhook_ports === undefined) return null
-  return expectRequiredArrayField<unknown>(record, 'webhook_ports', context).map((value, index) => {
+  return expectRequiredArrayField(record, 'webhook_ports', context).map((value, index) => {
     const path = `${context} webhook_ports[${index}]`
     const binding = expectWireRecord(value, path)
     const direction = expectRequiredStringField(binding, 'direction', path)
@@ -93,7 +93,7 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
     installationId: record.installation_id === undefined ? undefined
       : nullable(record, 'installation_id', context, isString, '문자열'),
     messages: expectStringElements(
-      expectRequiredArrayField<unknown>(validation, 'messages', `${context} validation`), 'messages', `${context} validation`,
+      expectRequiredArrayField(validation, 'messages', `${context} validation`), 'messages', `${context} validation`,
     ),
     enabled: nullable(record, 'enabled', context, isBoolean, '불리언'),
     runId: nullable(record, 'run_id', context, isString, '문자열'),

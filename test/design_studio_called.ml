@@ -48,7 +48,6 @@ let knows ~kept ~drawn { ask; question; _ } =
     Answers (drawing drawn page (List.map text_of (list_of (field "frames"))))
   | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
   | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
-  | "place" -> Answers (`Assoc [ "mark", string "e1"; "say", string "h1" ])
   | "look" | "beside" ->
     let picture = string (ok (Bytes.put drawn "a picture")) in
     Answers (`Assoc ([ "picture", picture; "width", `Int 390; "height", `Int 865 ]
@@ -63,7 +62,7 @@ let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.sta
   let inside name = Bytes.create (Filename.concat folder name) in
   let clock = clock () and played = create (knows ~kept:(inside "kept") ~drawn:(inside "drawn")) in
   let kit = Kit.create ~sw ~state:folder ~folder:shared ~browser:None ~start:(begins played)
-      ~now:(fun () -> clock.time) ~chance:(Fun.const 0) ~sleep:(sleep clock) in
+      ~now:(fun () -> clock.time) ~sleep:(sleep clock) in
   { clock; played; kit = kit (); worker = State.create kit ~guide:"how to write a page" ~max_reply_bytes }
 
 type told = { text : string; pictures : string list; refused : bool }
@@ -80,11 +79,6 @@ let call ?(keeper = "bakery") run tool arguments =
 let observed run =
   let nothing = [ "sources", `List [] ] in
   State.answer run.worker Tools.observe (Some (`Assoc (("binding", `Assoc nothing) :: nothing)))
-
-(* What the host gets from a tool of its own. [None]: a failure. *)
-let structured (result : Mcp_protocol.Mcp_types.tool_result) = match result.is_error, result.structured_content with
-  | Some false, Some answer -> Some answer
-  | (Some _ | None), (Some _ | None) -> None
 
 let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "slow-bread"))
 let kept run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
@@ -110,23 +104,6 @@ let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 
               "foundation", string foundation ]
 let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
 let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
-
-let does run tool arguments =
-  let told = call run tool arguments in
-  if told.refused then Alcotest.fail told.text;
-  told
-
-(* Two drafts with other colours. *)
-let two_drafts ~sw folder =
-  let run = start ~sw folder in
-  ignore (does run "design_draw" first : told);
-  ignore (does run "design_edit" (edit [ swap "느린" "바쁜"; "foundation", string "paper = #eee" ]) : told);
-  run
-
-let show more = ("design", string "slow-bread") :: more
-
-let ask drafts =
-  show [ "drafts", `List (List.map (fun n -> `Int n) drafts); "question", string "어느 쪽이 가게 앞 같으세요?" ]
 
 let with_folder run () = in_a_folder (fun folder ->
     Eio_mock.Backend.run (fun () -> Eio.Switch.run (fun sw -> run ~sw folder)))

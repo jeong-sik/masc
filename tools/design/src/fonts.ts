@@ -9,7 +9,7 @@ import type { Cut } from './compose.ts'
 import { cutFont, toWoff2Aside } from './cut.ts'
 import type { Used } from './eyes/cuts.ts'
 import { families, type Family } from './faces.ts'
-import { glyphOf, openFont } from './sfnt.ts'
+import { type Font, fontOf, glyphOf } from './sfnt.ts'
 
 /** One file of a family: a single weight, or all of them where the font varies. */
 export interface Style { readonly weight: string; readonly italic: boolean }
@@ -51,10 +51,9 @@ export interface WholeFonts {
 
 /** The folder, for the one who fills it. */
 export interface FontFolder extends FontStore, WholeFonts {
-  /** The whole file of a style. None when it is not there, or is not what was put there. */
-  find(family: Family, style: Style): Promise<Buffer | undefined>
-  /** Puts a file there, with the licence that goes wherever it goes. */
-  add(family: Family, style: Style, data: Buffer, licence: string | undefined): Promise<void>
+  /** A missing, damaged or unreadable font can be fetched again. */
+  find(family: Family, style: Style): Promise<Font | undefined>
+  add(family: Family, style: Style, font: Font, licence: string | undefined): Promise<void>
   /** Why a family did not come, for whoever asks for it next. */
   miss(family: Family, why: string): void
 }
@@ -107,11 +106,11 @@ export function openFonts(folder: string): FontFolder {
     return done
   }
 
-  const find = async (family: Family, style: Style): Promise<Buffer | undefined> => {
+  const find = async (family: Family, style: Style): Promise<Font | undefined> => {
     const kept = (await read())[family.family]?.find(k => same(k, style))
     const data = kept && await readFile(join(folder, kept.file)).catch(() => undefined)
-    // A file is called by its digest, so one that was damaged shows.
-    return data && kept.file === `${digest(data)}.ttf` ? data : undefined
+    // An error page saved under its own digest also passes the name check.
+    return data && kept.file === `${digest(data)}.ttf` ? fontOf(data) : undefined
   }
 
   // A sheet is set in many weights that come from one file. The letters are
@@ -119,10 +118,9 @@ export function openFonts(folder: string): FontFolder {
   const trimmed = new WeakMap<ReadonlySet<string>, Map<string, Promise<Trimmed | undefined>>>()
   const trim = (family: Family, style: Style, letters: ReadonlySet<string>, axes: readonly string[]): Promise<Trimmed | undefined> => {
     const done = trimmed.get(letters) ?? new Map<string, Promise<Trimmed | undefined>>(), key = [family.family, style.weight, style.italic, ...axes].join('|')
-    const one = done.get(key) ?? find(family, style).then(async whole => {
-      if (!whole) return undefined
-      const font = openFont(whole)
-      return { data: await cutFont(whole, letters, axes), lacks: new Set([...letters].filter(letter => !glyphOf(font, letter))) }
+    const one = done.get(key) ?? find(family, style).then(async font => {
+      if (!font) return undefined
+      return { data: await cutFont(font.bytes, letters, axes), lacks: new Set([...letters].filter(letter => !glyphOf(font, letter))) }
     })
     trimmed.set(letters, done.set(key, one))
     return one
@@ -130,7 +128,7 @@ export function openFonts(folder: string): FontFolder {
 
   return {
     find,
-    async add(family, style, data, licence) {
+    async add(family, style, { bytes: data }, licence) {
       const file = `${digest(data)}.ttf`
       await mkdir(folder, { recursive: true })
       await write(file, data)
@@ -161,7 +159,7 @@ export function openFonts(folder: string): FontFolder {
       const font = family && await find(family, style), licence = family && await at(`${family.family}.licence.txt`)
       if (!font || !licence) return undefined
       // Packing takes seconds, so it is done once for each font.
-      const file = `${digest(font)}.woff2`, before = await at(file), data = before ?? await toWoff2Aside(font)
+      const file = `${digest(font.bytes)}.woff2`, before = await at(file), data = before ?? await toWoff2Aside(font.bytes)
       if (!before) await write(file, data)
       return { data, licence }
     },

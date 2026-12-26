@@ -272,8 +272,7 @@ val heard_at :
   rosters:group_roster list ->
   Patchbay_signal.trigger_envelope ->
   Patchbay_first_class.module_addr list
-(** Ordered deduplicated module addresses where [trigger_envelope] is heard
-    ([RFC-patchbay-stages-first-class-modules-across-bays] §2.2). *)
+(** Ordered deduplicated module addresses where [trigger_envelope] is heard. *)
 
 val step_trigger :
   patches:Patchbay_toml.patch_doc list ->

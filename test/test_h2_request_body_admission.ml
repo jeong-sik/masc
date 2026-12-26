@@ -760,6 +760,220 @@ let get_h2 ~clock ~handler ?token path =
   exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close path
 let query path key value = path ^ "?" ^ Uri.encoded_of_query [key,[value]]
 
+let test_installation_impact () = with_gateway (fun ~fx ~base_path ~clock handler ->
+  let module Carried = Masc.Lane_addon_carried in
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let directory = Masc.Lane_addon_config.directory ~config_root in
+  Fs_compat.mkdir_p packages;
+  Fs_compat.mkdir_p directory;
+  let manifest = match Carried.install ~packages Carried.Webhook with
+    | Ok (path, _) -> path
+    | Error reason -> fail (Carried.install_error_to_string Carried.Webhook reason) in
+  let install id =
+    let path = Filename.concat directory (id ^ ".toml") in
+    write_file path (Printf.sprintf {|id=%S
+run_id="demo"
+package="webhook"
+operator_authority=true
+enabled=false
+[[webhooks]]
+id="intake"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="installation"}
+output_id="arrived"
+secret_name="signing"
+[[webhooks]]
+id="deliver"
+direction="outbound"
+protocol="masc_v1"
+identity={kind="installation"}
+action_id="forward"
+destination="https://receiver.example:8443/private/route?code=no"
+secret_name="signing"
+[binding]
+sources=[]
+|} id);
+    path in
+  let first = install "first" in
+  let second = install "second" in
+  let endpoint = "/api/v1/lane-addons/impact" in
+  let inspect = query endpoint "installation_id" in
+  let read path =
+    exchange ~clock ~handler ~meth:`GET ~headers:(Masc_test_rbac_fixture.admin_headers fx)
+      ~send:H2.Body.Writer.close path in
+  let response reply =
+    check int "read succeeded" 200 reply.status;
+    Yojson.Safe.from_string reply.body in
+  let names kind json =
+    let open Yojson.Safe.Util in
+    member "items" json |> to_list |> List.filter_map (fun row ->
+      if member "kind" row = `String kind then Some (member "name" row |> to_string)
+      else None) in
+  check int "anonymous refusal" 401 (get_h2 ~clock ~handler (inspect "first")).status;
+  List.iter (fun path -> check int "exactly one requested installation" 400 (read path).status)
+    [endpoint; inspect ""; inspect "first" ^ "&installation_id=second"];
+  let preview = response (read (query preview_path "manifest_path" manifest))
+    |> Yojson.Safe.Util.member "impact" in
+  check (list string) "a package has no installation-specific endpoint" [] (names "endpoint" preview);
+  let installed = response (read (inspect "first")) in
+  let complete json = Yojson.Safe.Util.(member "complete" json |> to_bool) in
+  check bool "the operator can inspect this intact installation" true (complete installed);
+  let inbound = Masc.Lane_webhook_config.endpoint_path ~installation_id:"first" ~binding_id:"intake" in
+  check (list string) "only this installation's inbound path" ["POST " ^ inbound] (names "endpoint" installed);
+  check (list string) "no destination path or query" ["https://receiver.example:8443"] (names "external" installed);
+  let worker = Authz_credential_token.Pat.to_string fx.worker_pat in
+  let shared = response (get_h2 ~clock ~handler ~token:worker (inspect "first")) in
+  check (list string) "shared ports do not grant webhook addresses" []
+    (names "endpoint" shared @ names "external" shared);
+  check bool "the public output name remains readable" true (List.mem "arrived" (names "output" shared));
+  let subscriptions = Filename.concat config_root "lane-subscriptions.toml" in
+  write_file subscriptions {|[[subscriptions]]
+keeper_name="private-reader"
+run_id="demo"
+installation_id="first"
+output_id="arrived"
+|};
+  let limited = response (read (inspect "first")) in
+  check bool "a subscription the caller cannot read makes the list incomplete" false (complete limited);
+  check (list string) "the unreadable owner stays private" [] (names "consumer" limited);
+  check bool "the subscription belongs to the other installation" true
+    (complete (response (read (inspect "second"))));
+  Sys.remove subscriptions;
+  let consumer = install_package ~base_path "reader" "Two inputs" in
+  write_file (Filename.concat directory "reader.toml") (Printf.sprintf {|id="reader"
+run_id="demo"
+manifest_path=%S
+enabled=false
+[binding]
+sources=[
+  {source_id="data",kind="lane_output",selection="latest_completed",installation_id="first",output_id="arrived"},
+  {source_id="other",kind="lane_output",selection="latest_completed",installation_id="absent",output_id="missing"}
+]
+|} consumer);
+  let partial = response (read (inspect "first")) in
+  check bool "a consumer missing a second input makes the list incomplete" false (complete partial);
+  check (list string) "the unresolved consumer's name is withheld" [] (names "consumer" partial);
+  let unresolved = response (read (inspect "reader")) in
+  check bool "an operator can identify the unresolved declaration" false (complete unresolved);
+  let keeps_history json =
+    let open Yojson.Safe.Util in
+    member "items" json |> to_list |> List.exists (fun row ->
+      member "kind" row = `String "storage" && member "effect" row = `String "retained"
+      && member "name" row = `String "실행 기록과 로그") in
+  check bool "retained records belong to installations even if an input cannot be resolved" true
+    (keeps_history installed && keeps_history unresolved && not (keeps_history preview));
+  check string "the requested installation owns this partial response" "reader"
+    Yojson.Safe.Util.(member "installation_id" unresolved |> to_string);
+  check (list string) "an unresolved declaration does not expose its inputs" [] (names "input" unresolved);
+  check int "ordinary callers cannot inspect the unresolved declaration" 404
+    (get_h2 ~clock ~handler ~token:worker (inspect "reader")).status;
+  Sys.remove first;
+  check int "removal withdraws the address" 404 (read (inspect "first")).status;
+  let other = response (read (inspect "second")) in
+  check string "a sibling using the same package remains" "second"
+    Yojson.Safe.Util.(member "installation_id" other |> to_string);
+  check bool "reading did not modify the remaining declaration" true (Sys.file_exists second))
+
+let test_installation_owner_reads () = with_gateway (fun ~fx ~base_path ~clock handler ->
+  Masc_test_deps.with_server_eio_ready @@ fun () ->
+  let state = match Server_auth.For_testing.snapshot_server_state () with
+    | Some state -> state | None -> fail "server state missing" in
+  let config = Masc.Mcp_server.workspace_config state in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let directory = Masc.Lane_addon_config.directory ~config_root in
+  Fs_compat.mkdir_p directory;
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"alice" ~engine_name:"alice";
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.admin_user_id
+    ~keeper_id:"bob" ~engine_name:"bob";
+  let manifest = install_package ~base_path "reports" "Reports" in
+  write_file manifest (package_manifest "Reports" ^ "[world.outputs.report]\nall_lanes=true\n");
+  let storage = install_package ~base_path "private-storage" "Storage" in
+  write_file storage (package_manifest "Storage" ^ "[world]\nshared_storage=true\n");
+  let install ?(records = "") path id extra =
+    write_file (Filename.concat directory (id ^ ".toml"))
+      (Printf.sprintf "id=%S\nrun_id=\"demo\"\nenabled=false\nmanifest_path=%S\n%s\n[binding]\nsources=[]\n%s"
+         id path extra records)
+  in
+  let inbox keeper = Printf.sprintf {|[[webhooks]]
+id="intake"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="report"
+secret_name="signing"
+|} keeper in
+  install manifest "shared" "";
+  install manifest "mine" (inbox "alice");
+  install manifest "theirs" (inbox "bob");
+  install ~records:{|[[binding.records]]
+kind="repository"
+source_id="changes"
+repository_id="private-project"
+paths=["private/folder/"]
+[[binding.records]]
+kind="wiki"
+source_id="manual"
+|} storage "operator" "operator_authority=true";
+  (match Masc.Lane_addon_configuration_pass.reconcile_configuration ~config ~directory with
+   | Ok () -> () | Error detail -> fail detail);
+  let get headers path =
+    exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close path in
+  let read headers path =
+    let answer = get headers path in
+    check int path 200 answer.status;
+    Yojson.Safe.from_string answer.body in
+  let inventory headers =
+    let open Yojson.Safe.Util in
+    read headers "/api/v1/lane-addons?include_retained=false"
+    |> member "configuration" |> member "declarations" |> to_list
+    |> List.map (fun d -> member "id" d |> to_string) |> List.sort String.compare in
+  let inspect id = query "/api/v1/lane-addons/impact" "installation_id" id in
+  let member_headers = Masc_test_rbac_fixture.worker_headers fx in
+  let operator_headers = Masc_test_rbac_fixture.admin_headers fx in
+  let visible = inventory member_headers in
+  check (list string) "a person sees the shared installation and their Keeper's"
+    ["mine"; "shared"] visible;
+  List.iter (fun id ->
+    let impact = read member_headers (inspect id) in
+    let open Yojson.Safe.Util in
+    let items = member "items" impact |> to_list in
+    check string "listing and inspection have the same owner" id (member "installation_id" impact |> to_string);
+    check bool "the owner can read the same output jack as Patchbay" true
+      (List.exists (fun item -> member "kind" item = `String "patch_out"
+          && member "name" item = `String ("addon:demo/" ^ id ^ ".out.report")) items);
+    check bool "no operator address on a member's read" false
+      (List.exists (fun item -> member "kind" item = `String "endpoint") items)) visible;
+  List.iter (fun id ->
+    check int "the other Keeper and operator are hidden from the member"
+      404 (get member_headers (inspect id)).status) ["theirs"; "operator"; "unknown"];
+  let all = inventory operator_headers in
+  check (list string) "the operator sees all four declarations" ["mine"; "operator"; "shared"; "theirs"] all;
+  List.iter (fun id ->
+    let data = read operator_headers (inspect id) in
+    if String.equal id "operator" then (
+      let open Yojson.Safe.Util in
+      let inputs = member "items" data |> to_list |> List.filter_map (fun item ->
+        if member "kind" item = `String "input" then Some (member "name" item |> to_string) else None) in
+      check (list string) "an operator sees the names of the granted inputs"
+        ["changes"; "manual"] (List.sort String.compare inputs);
+      let wire = Yojson.Safe.to_string data in
+      List.iter (fun name ->
+        check bool "grant selectors stay out of the feature list" false
+          (String_util.contains_substring wire name)) ["private-project"; "private/folder/"])) all;
+  let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let shown = read headers (inspect "mine") in
+  let removal = Yojson.Safe.to_string (`Assoc [
+    "mode", `String "remove"; "file_name", `String "mine.toml";
+    "expected_source_revision", Yojson.Safe.Util.member "source_revision" shown ]) in
+  let refused = exchange ~clock ~handler ~meth:`POST
+      ~headers:(("content-type", "application/json") :: headers)
+      ~send:(send_whole removal) "/api/v1/lane-addons/declaration" in
+  check int "reading an installation gives no permission to remove it" 403 refused.status;
+  check bool "the declaration was not removed" true (Sys.file_exists (Filename.concat directory "mine.toml")))
+
 let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path ~clock handler ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let manifest = install_package ~base_path "catalog-fixture" "HTTP2 package" in
@@ -876,6 +1090,8 @@ let () =
         test_case "RBAC tool refusal echoes numeric and string request ids" `Quick
           test_mcp_rbac_refusal_preserves_request_ids])
     ; ("package catalog", [
+        test_case "a declaration owns its addresses and their visibility" `Quick test_installation_impact;
+        test_case "listings, connections and jacks follow the same person's Keeper" `Quick test_installation_owner_reads;
         test_case "H2 read auth and payload parity" `Quick test_package_h2_read_auth_and_payloads;
         test_case "active linked worktree controls discovery and preview" `Quick test_package_active_worktree_payloads])
     ; ( "body ceiling"

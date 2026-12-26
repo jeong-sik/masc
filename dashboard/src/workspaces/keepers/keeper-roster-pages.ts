@@ -25,13 +25,6 @@ export interface KeeperRosterPageSlice {
   readonly next: unknown
 }
 
-/** A failed continuation may retire the cached rows even for a transient
- * failure. Keep the draft hidden until a fresh roster confirms its owner. */
-export function rosterAwaitingConfirmation(error: ApiError): boolean {
-  return error === listingScopeChanged || error === changed
-    || error.kind === 'timeout' || error.kind === 'network' || error.kind === 'server'
-}
-
 // A single logical listing has one read order. Never expose a prefix while
 // appending rows from an unconfirmed observer or ownership projection.
 export async function readKeeperRosterPages(

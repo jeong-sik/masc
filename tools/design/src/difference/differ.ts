@@ -1,48 +1,17 @@
-// What came out otherwise in the second of two drawings, seen on its own, and
-// what each change hangs on. Whether anybody asked for it is not told here:
-// that is for whoever knows what was edited.
-import type { Answers } from '../protocol.ts'
+// What came out otherwise in the second of two drawings.
+import type { Answers, Changed } from '../protocol.ts'
 import type { Remembered } from '../remember.ts'
-import { causesOf, PAGE } from './causes.ts'
-import { names, rules } from './declared.ts'
-import { dressed } from './dressed.ts'
-import { type Finding, traced } from './finding.ts'
-import { laid, type Marks, type Paired, paired } from './laid.ts'
-import { type Framed, lines } from './lines.ts'
-import { lost } from './lost.ts'
-import { asMany, still, unexplained } from './pixels.ts'
-import { listed } from './say.ts'
-import { shifted } from './shifted.ts'
-import { wroteIn } from './wrote.ts'
 
-/** In a page that was typed anew, what nothing else explains comes of that. Lost lines and other pixels are left to speak for themselves. */
-function ofPage(findings: readonly Finding[]): readonly Finding[] {
-  const trace = traced(findings), open = ({ kind, key }: Finding) => kind !== 'lost' && kind !== 'pixels' && !trace(key).roots.size
-  return findings.map(f => (open(f) ? { ...f, hangs: [...f.hangs, PAGE] } : f))
-}
-
-export function inFrame(before: Remembered, after: Remembered, { to, typed: drawn }: Paired, told: ReadonlySet<string>): Framed {
-  const typed = drawn !== undefined, both = laid(before, after, to), wrote = wroteIn(both, typed), causes = causesOf(both, typed, wrote)
-  const seen: Finding[] = [...dressed(both, causes, wrote.room), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
-  // The rules know what hangs on them when all else has asked for its causes.
-  const findings = [...names(causes, told), ...rules(causes, typed), ...wrote.findings, ...seen]
-  findings.push(...unexplained(both, findings))
-  if (drawn) {
-    const [was, is] = drawn, text = `the page was typed anew: ${to.size} of its ${was} elements are still there, ${is - to.size} are new`
-    findings.unshift({ key: PAGE, kind: 'page', root: true, hangs: [], what: { text } })
-  }
-  const all = typed ? ofPage(findings) : findings
-  return { frame: after.frame, laid: both, findings: all, trace: traced(all) }
-}
-
-export function differ(before: readonly Remembered[], after: readonly Remembered[], marks: Marks | undefined): Answers['differ'] {
-  const which = paired(before, after, marks), frames = before.flatMap((was, i) => { const is = after[i]; return is ? [{ was, is }] : [] })
-  const told = new Set(frames.flatMap(({ was: { names: old }, is: { names: now } }) =>
-    Object.keys({ ...old, ...now }).filter(n => old[n]?.is !== now[n]?.is || old[n]?.text !== now[n]?.text)))
-  const all = frames.map(({ was, is }) => inFrame(was, is, which, told))
-  const kept = [...Map.groupBy(all, f => still(f.laid))].flatMap(([text, at]) => {
-    if (text === undefined) return []
-    return [at.length === all.length ? text : `at ${listed(at.map(f => f.frame))} ${text}`]
+export function differ(before: readonly Remembered[], after: readonly Remembered[], marks: readonly (readonly [string, string])[] | undefined): Answers['differ'] {
+  const changes = after.flatMap((now, i): Changed[] => {
+    const was = before[i]
+    if (!was) return []
+    const old = new Map(was.nodes.map(n => [n.mark, n])), first = new Map(marks?.map(([b, a]) => [a, b]))
+    return now.nodes.flatMap((n): Changed[] => {
+      const o = old.get(first.get(n.mark) ?? n.mark)
+      if (!o) return [{ key: `${n.mark} new`, because: [], say: `${now.frame}: ${n.mark} is new` }]
+      return o.x === n.x && o.y === n.y && o.w === n.w && o.h === n.h ? [] : [{ key: `${n.mark} place`, because: [], say: `${now.frame}: ${n.mark} lies at ${n.x} ${n.y}, ${n.w}x${n.h}px; it was at ${o.x} ${o.y}, ${o.w}x${o.h}px` }]
+    })
   })
-  return { changes: lines(all), same: [kept.join('; '), asMany(all.map(f => f.laid)) ?? ''].filter(Boolean) }
+  return { changes: [...new Map(changes.map(c => [c.key, c])).values()], same: [] }
 }

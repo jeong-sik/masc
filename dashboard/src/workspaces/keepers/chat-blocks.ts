@@ -12,9 +12,11 @@
 
 import { Marked } from 'marked'
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
-import type { KeeperChatTranscriptSlot } from '../../keeper-delivery-provenance'
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
+import type { KeeperNativeToolCompletion, KeeperNativeToolProgress } from '../../lib/keeper-chat-stream-contract'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
+import { endedOperationId, operationReceiptId, waitingWordsTurn } from './chat-receipts'
+import { keepWordsSoFar } from './chat-unanswered'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import { TURN_ACTIVITY_COPY } from '../../lib/copy'
 import type { ChatToolBlock, ChatTranscriptEntry, TurnActivity } from './types'
@@ -497,7 +499,7 @@ export function shouldRenderChatEntry(
   prefs: Pick<ChatBlockPrefs, 'thinking' | 'tools' | 'internal' | 'broadcast'>,
 ): boolean {
   if (isUnaddressedBroadcast(msg) && prefs.broadcast === 'hidden') return false
-  if (msg.errorDetail || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
+  if (msg.errorDetail || msg.stoppedTurn || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
   if (blocks.isInternalOnly && prefs.internal === 'hidden') return false
   if (blocks.isToolOnly && prefs.tools === 'hidden') return false
   const hasVisibleBody = blocks.bodyText.length > 0
@@ -637,15 +639,13 @@ export interface ToolCallMatchRef {
 /**
  * Matches a streaming tool call in a turn's `toolCalls` list without cross-
  * contaminating parallel tool calls. Prefers `(toolStreamScope, toolCallBlockIndex)`
- * (`streamKey`), then `toolCallId`, and only falls back to the last entry when
- * neither identifier was supplied by the event.
+ * (`streamKey`), then `toolCallId`.
  */
 export function findToolCallIndex(
   list: readonly ChatToolBlock[],
   ref: ToolCallMatchRef,
 ): number {
-  const sk = ref.streamKey?.trim() || undefined
-  const id = ref.toolCallId?.trim() || undefined
+  const { streamKey: sk, toolCallId: id } = ref
   if (sk) {
     const byKey = list.findIndex((t) => t.streamKey === sk)
     if (byKey >= 0) return byKey
@@ -676,11 +676,8 @@ export function findToolCallIndex(
         }
         if (latestMatch < 0) latestMatch = i
       }
-      if (latestMatch >= 0) return latestMatch
+      return latestMatch
     }
-  }
-  if (!sk && !id && list.length > 0) {
-    return list.length - 1
   }
   return -1
 }
@@ -733,45 +730,36 @@ export function toolStatusMeta(
   }
 }
 
-export function formatNativeProgressLabel(progress: Record<string, unknown>): string | null {
-  const kind = typeof progress.kind === 'string' ? progress.kind : null
-  if (!kind) return null
-  if (kind === 'message_reported' && typeof progress.message === 'string' && progress.message.trim()) {
-    return summarizeCompact(progress.message, 80)
+export function formatNativeProgressLabel(progress: KeeperNativeToolProgress): string | null {
+  switch (progress.kind) {
+    case 'message_reported':
+      return progress.message.trim() ? summarizeCompact(progress.message, 80) : null
+    case 'heartbeat_reported':
+      return `실행 중 (${progress.elapsed_seconds}s)`
+    case 'output_observed':
+      return `출력 ${progress.byte_count.toLocaleString('en-US')}B`
+    case 'retry_reported': {
+      const category = progress.error_category
+      return `재시도 ${progress.attempt}/${progress.max_retries}${category ? ` · ${category}` : ''}`
+    }
+    case 'retry_cleared':
+      return '재시도 복구됨'
   }
-  if (kind === 'heartbeat_reported' && typeof progress.elapsed_seconds === 'number') {
-    return `실행 중 (${progress.elapsed_seconds}s)`
-  }
-  if (kind === 'output_observed' && typeof progress.byte_count === 'number') {
-    return `출력 ${progress.byte_count.toLocaleString('en-US')}B`
-  }
-  if (kind === 'retry_reported') {
-    const attempt = typeof progress.attempt === 'number' ? progress.attempt : null
-    const maxRetries = typeof progress.max_retries === 'number' ? progress.max_retries : null
-    const cat = typeof progress.error_category === 'string' ? progress.error_category : ''
-    const seq = attempt !== null && maxRetries !== null ? `${attempt}/${maxRetries}` : ''
-    return `재시도 ${seq}${cat ? ` · ${cat}` : ''}`.trim()
-  }
-  if (kind === 'retry_cleared') {
-    return '재시도 복구됨'
-  }
-  return null
 }
 
 export function formatNativeCompletionSummary(
-  completion: Record<string, unknown>,
+  completion: KeeperNativeToolCompletion,
 ): { readonly status: 'completed' | 'error'; readonly summary?: string } {
-  const kind = typeof completion.kind === 'string' ? completion.kind : 'end_observed'
-  const exitCode = typeof completion.exit_code === 'number' ? completion.exit_code : null
+  const { kind, exit_code: exitCode } = completion
   const isError =
     kind === 'error_reported'
     || kind === 'decline_reported'
-    || (kind === 'result_received' && completion.is_error === true)
+    || (completion.kind === 'result_received' && completion.is_error === true)
     || (exitCode !== null && exitCode !== 0)
   const parts: string[] = []
   if (kind === 'error_reported') parts.push('오류 보고됨')
   else if (kind === 'decline_reported') parts.push('거절됨')
-  else if (kind === 'unrecognized_status' && typeof completion.status === 'string') parts.push(completion.status)
+  else if (completion.kind === 'unrecognized_status') parts.push(completion.status)
   if (exitCode !== null) parts.push(`exit ${exitCode}`)
   return {
     status: isError ? 'error' : 'completed',
@@ -970,7 +958,7 @@ export function groupTranscriptEntries(
   }
 
   for (const entry of entries) {
-    if (entry.blocks.isToolOnly && !entry.msg.errorDetail && !entry.msg.retainedImages?.length && !entry.msg.attachments?.length) {
+    if (entry.blocks.isToolOnly && !entry.msg.errorDetail && !entry.msg.stoppedTurn && !entry.msg.retainedImages?.length && !entry.msg.attachments?.length) {
       run.push(entry)
     } else {
       flushRun()
@@ -990,41 +978,6 @@ function isUnconfirmedEntry(entry: ChatTranscriptEntry): boolean {
     entry.deliveryState !== undefined
     && entry.deliveryState !== 'Delivered'
     && entry.deliveryState !== 'Cut_recovered'
-  )
-}
-
-function operationReceiptId(
-  entry: ChatTranscriptEntry,
-  ...slots: readonly KeeperChatTranscriptSlot['kind'][]
-): string | undefined {
-  const provenance = entry.deliveryProvenance
-  return provenance?.delivery_key.kind === 'operation' && slots.includes(provenance.transcript_slot.kind)
-    ? provenance.delivery_key.operation_id
-    : undefined
-}
-
-/**
- * The turn whose words the row holds, when the Keeper said them before its
- * request stopped for an approval. The request goes on, so this is no receipt
- * of the request: its answer gets a row of its own.
- */
-export function waitingWordsTurn(entry: ChatTranscriptEntry): string | undefined {
-  const provenance = entry.deliveryProvenance
-  return provenance?.delivery_key.kind === 'operation_native' && provenance.transcript_slot.kind === 'terminal_result'
-    ? entry.turnRef
-    : undefined
-}
-
-/**
- * Returns true when the transcript already contains a persisted server receipt
- * (`terminal_result` or `settled_failure`) for `operationId`.
- */
-export function hasSettledOperation(
-  entries: readonly ChatTranscriptEntry[],
-  operationId: string,
-): boolean {
-  return entries.some(
-    (entry) => operationReceiptId(entry, 'terminal_result', 'settled_failure') === operationId,
   )
 }
 
@@ -1054,6 +1007,8 @@ export function mergeLatestHistoryPage(
   incoming: readonly ChatTranscriptEntry[],
   streaming: { readonly operationId: string; readonly executionId: string } | null = null,
   reconciledObserverOpIds?: ReadonlySet<string>,
+  /** Rows with a turn's last words that are off the screen until their page is read again. */
+  putAside: readonly ChatTranscriptEntry[] = [],
 ): readonly ChatTranscriptEntry[] {
   const isRetiredObserverReply = (entry: ChatTranscriptEntry): boolean =>
     entry.role === 'assistant'
@@ -1074,8 +1029,7 @@ export function mergeLatestHistoryPage(
       && entry.deliveryProvenance === undefined)
     const localUser = localEntries.find((entry) => entry.role === 'user')
     const localReply = localEntries.find((entry) => entry.role === 'assistant')
-    const settledFor = (id: string) => incoming.find((entry) =>
-      operationReceiptId(entry, 'terminal_result', 'settled_failure') === id)
+    const settledFor = (id: string) => incoming.find((entry) => endedOperationId(entry) === id)
     const replyReceipt = settledFor(streaming.operationId) ?? settledFor(streaming.executionId)
     stored = incoming.map((entry) => {
       if (entry === replyReceipt && localReply) return localReply
@@ -1117,6 +1071,7 @@ export function mergeLatestHistoryPage(
   // words and the images the model made. The images of a tool are on its card.
   const withoutStoredWords = (entry: ChatTranscriptEntry): ChatTranscriptEntry =>
     wordsAreStored(entry) ? { ...entry, content: '', retainedImages: undefined } : entry
+  stored = keepWordsSoFar(stored, [...prev.map(withoutStoredWords), ...putAside])
   const firstOverlapIdx = prev.findIndex((m) => loadedIds.has(m.id))
 
   if (firstOverlapIdx >= 0) {

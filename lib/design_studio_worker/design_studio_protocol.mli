@@ -52,7 +52,7 @@ val refusal : Yojson.Safe.t -> (no, string) result
 
 type hello = {
   engine : string;  (** The hash of its code and data. *)
-  browser : (string, string) result;  (** Its version, or why there is none. *)
+  browser : (string, no) result;  (** Its version or the refusal that stopped it from starting. *)
 }
 
 val hello : kept:string -> drawn:string -> fonts:string -> browser:string option -> hello question
@@ -135,9 +135,6 @@ type difference = { changed : changed list; same : string list }
 
 val differ : before:string list -> after:string list -> marks:(string * string) list option -> difference question
 (** Of the facts of the frames that both were drawn at. *)
-
-val place : facts:string -> x:int -> y:int -> (string option * string) question
-(** The mark of the element that lies there, and what to say of it. *)
 
 type picture = {
   bytes : string;

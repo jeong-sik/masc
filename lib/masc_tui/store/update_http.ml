@@ -227,6 +227,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_lanes.browser_tabs ~now ~client_id result m
   | Msg.Reply_lane_addons result ->
       Update_http_lanes.lane_addons ~now result m
+  | Msg.Reply_addon_history result ->
+      Update_http_lanes.addon_history ~now result m
+  | Msg.Reply_addon_impact { target; started_at; result } ->
+      Addon_inspector_reads.impact ~now ~target ~started_at result m
+  | Msg.Reply_addon_logs { target; started_at; result } ->
+      Addon_inspector_reads.logs ~now ~target ~started_at result m
   | Msg.Reply_lane_addon_asks result ->
       Update_http_lanes.lane_addon_asks ~now result m
   | Msg.Reply_lane_addon_ask_answer { declaration_id; ask_id; result } ->

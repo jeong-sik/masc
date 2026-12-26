@@ -39,8 +39,8 @@ import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
-import { keeperRowName, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
-import type { SavedKeeperGroup } from './keeper-group-moves'
+import { keeperEvent, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
+import type { KeeperGroupChange } from './keeper-group-moves'
 import { sameKeeperListingScope } from './keeper-roster-pages'
 import {
   type KeeperListing,
@@ -63,7 +63,7 @@ import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
-import { prepareWardrobeRequest, keeperChatDraftScope, useWorkspaceChatDraft } from './keeper-chat-draft'
+import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from './keeper-chat-draft'
 import type { KeeperConfigTabProps } from './keeper-config-tab'
 import type { KeeperMemoryTabProps } from './keeper-memory-tab'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
@@ -472,7 +472,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     const unsub = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
       if (topics.includes(keeperRosterSources.listing)) list()
-      else if (topics.includes('keeper_row_changed')) list(keeperRowName(frame.data))
+      else if (topics.includes('keeper_row_changed')) list(keeperEvent(frame.data)?.keeper)
       if (topics.includes(keeperRosterSources.turns)) turns()
     })
     const unsubResync = subscribeObserverResync(refreshMembership)
@@ -494,7 +494,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     // A preview belongs to the session that received it.
     fleetTurnPreviews.value = NO_FLEET_TURN_PREVIEWS
     return subscribeObserverFrames((frame) => {
-      const event = parseKeeperTurnPreviewEvent(frame.event, frame.data)
+      const event = parseKeeperTurnPreviewEvent(frame.data)
       if (!event) return
       fleetTurnPreviews.value = retainFleetTurnPreview(fleetTurnPreviews.peek(), event.keeperName, {
         ownerKey: event.ownerKey,
@@ -524,11 +524,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     setUnchosenName(activeKeeper.name)
   }
 
-  const draftSelection = isOperatorScope && session.kind === 'signed_in'
-    && (activeTab === 'chat' || activeTab === 'portrait-candle')
-    ? JSON.stringify([epoch, session.workspaceId, session.accountId, props.entityId ?? localSelectedName]) : null
-  const draftScope = draftSelection === null ? null : keeperChatDraftScope(activeKeeper, session, epoch)
-  const composerDraft = useWorkspaceChatDraft(listing, draftSelection, draftScope)
+  const draftScope = keeperChatDraftScope(activeKeeper, session, epoch)
 
   const rosterReadError = keeperReadError(roster)
 
@@ -565,7 +561,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const openWardrobeChatDraft = (request: string) => {
     if (!draftScope || draftScope !== keeperChatDraftScope(activeKeeper, authSession.peek(), currentSessionEpoch())) return
-    prepareWardrobeRequest(composerDraft, request)
+    prepareWardrobeRequest(keeperChatDraft(draftScope), request)
     handleSelectTab('chat')
   }
 
@@ -723,8 +719,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           selectedKeeper=${activeKeeper?.name ?? null}
           onSelectKeeper=${handleSelectKeeper}
           onCreatedKeeper=${handleCreatedKeeper}
-          onGroupsChanged=${(saved: SavedKeeperGroup) => {
-            if (listing.kind === 'value') acceptSavedKeeperGroup(epoch, listing.data, saved)
+          onGroupsChanged=${(change: KeeperGroupChange) => {
+            if (change.kind === 'updated' && listing.kind === 'value') acceptSavedKeeperGroup(epoch, listing.data, change)
             return refreshSource('listing', 'manual')
           }}
           collapsed=${!mobile && rosterCollapsed}
@@ -789,7 +785,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
-                compact=${mobile && activeTab === 'chat'}
+                compact=${/* One that never started has no chat to make room for, and is started from here. */ mobile && activeTab === 'chat' && !activeKeeper.declaration}
                 rosterCollapsed=${!mobile && rosterCollapsed}
                 onToggleRoster=${toggleRosterCollapsed}
               />
@@ -800,7 +796,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 ${activeTab === 'chat' && html`
                   <${KeeperChatTab}
                     key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
-                    composerDraft=${composerDraft}
                     keeper=${activeKeeper}
                     turnSnapshot=${turns}
                     onInspect=${props.onInspect}

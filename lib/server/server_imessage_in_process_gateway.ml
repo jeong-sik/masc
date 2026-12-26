@@ -112,6 +112,10 @@ let delivery_of_row ~(row : Db.inbound_row) :
                    , conversation_id ~chat_identifier:row.chat_identifier )
                  ; "external_message_id", string_of_int row.rowid
                  ]
+                 @
+                 (* Keep the old iMessage admission payload stable on cursor replay. *)
+                 if String.equal row.service "" || String.equal row.service "iMessage" then []
+                 else [ "service", row.service ]
              }
        ; conversation_id =
            Some (conversation_id ~chat_identifier:row.chat_identifier)
@@ -148,15 +152,6 @@ let disposition_of_outcome = function
   | Error (Channel_gate.Internal detail) -> Retry ("internal error: " ^ detail)
 ;;
 
-module For_testing = struct
-  let cursor_to_json = cursor_to_json
-  let cursor_of_json = cursor_of_json
-  let read_cursor = read_cursor
-  let conversation_id = conversation_id
-  let inbound_message_of_row = inbound_message_of_row
-  let disposition_of_outcome = disposition_of_outcome
-end
-
 (* ---- Poll loop ---- *)
 
 let handle_row ~dispatch_for_delivery ~(row : Db.inbound_row) =
@@ -187,6 +182,16 @@ let handle_row ~dispatch_for_delivery ~(row : Db.inbound_row) =
          (Channel_gate.handle_inbound
             ~dispatch:(dispatch_for_delivery delivery) message))
 ;;
+
+module For_testing = struct
+  let cursor_to_json = cursor_to_json
+  let cursor_of_json = cursor_of_json
+  let read_cursor = read_cursor
+  let conversation_id = conversation_id
+  let inbound_message_of_row = inbound_message_of_row
+  let disposition_of_outcome = disposition_of_outcome
+  let handle_row = handle_row
+end
 
 let refresh_self_chat_guid ~db_path =
   match Env_config_imessage.self_chat_guid_opt () with

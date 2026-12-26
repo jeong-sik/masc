@@ -143,6 +143,25 @@ let test_category_param_reads_a_closed_list () =
   Alcotest.(check bool) "an unknown name is refused" true
     (read "/api/v1/dashboard/logs?category=tool,provider" = Error "provider")
 
+(* A cursor that does not read, taken for none, gives the newest page again to
+   a reader that pages backwards. *)
+let test_a_number_that_does_not_read_is_refused () =
+  let read query =
+    Server_logs_query.of_request
+      (Httpun.Request.create ~headers:(Httpun.Headers.of_list []) `GET
+         ("/api/v1/dashboard/logs?" ^ query))
+  in
+  List.iter
+    (fun query -> Alcotest.(check bool) query true (Result.is_error (read query)))
+    [ "before_seq=abc"; "since_seq=12x"; "limit=1O0" ];
+  match read "before_seq=40&since_seq=-1" with
+  | Error _ -> Alcotest.fail "numbers that read are refused"
+  | Ok query ->
+    Alcotest.(check (option int)) "the cursor" (Some 40)
+      query.Server_logs_query.before_seq;
+    Alcotest.(check (option int)) "below zero is no cursor" None
+      query.Server_logs_query.since_seq
+
 (* #51304: a reader that follows the ring from another domain, the way the
    log stream does: it takes [bounds], reads the entries between its cursor
    and [total], and moves the cursor to [total - 1]. Every sequence in that
@@ -375,6 +394,11 @@ let () =
             test_uncategorized_and_exclusion_selectors;
           Alcotest.test_case "the category param reads a closed list" `Quick
             test_category_param_reads_a_closed_list;
+        ] );
+      ( "numbers",
+        [
+          Alcotest.test_case "a number that does not read is refused" `Quick
+            test_a_number_that_does_not_read_is_refused;
         ] );
       ( "domains",
         [

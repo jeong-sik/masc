@@ -8,6 +8,7 @@ let keeper = "keeper"
 let judge_board = "judge.board"
 let judge_effect = "judge.effect"
 let judge_input_speaker = "judge.input_speaker"
+let judge_destination = "judge.destination"
 let judge_tool_call = "judge.tool_call"
 let judge_tool_call_message = "judge.tool_call.message"
 let verification_system = "verification.system"
@@ -157,12 +158,6 @@ let patchbay_lane_cover_motif_pipeline = "patchbay.lane_cover.motif.pipeline"
 let patchbay_lane_cover_motif_watch = "patchbay.lane_cover.motif.watch"
 let patchbay_lane_cover_motif_solo = "patchbay.lane_cover.motif.solo"
 let patchbay_lane_cover_motif_other = "patchbay.lane_cover.motif.other"
-let keeper_paste_delivery_correction_inlined = "keeper.paste_delivery.correction_inlined"
-
-let keeper_paste_delivery_correction_unreadable =
-  "keeper.paste_delivery.correction_unreadable"
-;;
-
 let runtime_verification_challenge = "runtime_verification.challenge"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_input_entry_tag = "keeper.context.input_entry_tag"

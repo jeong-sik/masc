@@ -530,7 +530,7 @@ let account_observer_events_reach_only_their_readers () =
           streams)))
 ;;
 
-let browser_operator_broadcast_provenance () =
+let browser_operator_confirmations () =
   with_installation (fun t ->
     let previous_fs = Fs_compat.get_fs_opt () in
     Fun.protect
@@ -554,31 +554,36 @@ let browser_operator_broadcast_provenance () =
         (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:503).status;
       let actor = User_id.to_string (user_of t admin) in
       let csrf = csrf_of t admin in
-      let post path json =
+      let post ?(expected = 200) path json =
         let reply =
           send admin router ~meth:"POST" ~path
             ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
             ~body:(Yojson.Safe.to_string json)
         in
-        Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
+        Alcotest.(check int) (path ^ ": " ^ reply.body) expected reply.status;
         reply
       in
-      let stage content =
+      let stage_action action_type payload =
         let reply =
           post "/api/v1/operator/action"
-            (`Assoc
-               [ "action_type", `String "broadcast"
-               ; "actor", `String "a different name in the request body"
-               ; "payload", `Assoc [ "message", `String content ]
-               ])
+            (`Assoc [ "action_type", `String action_type; "payload", `Assoc payload ])
         in
         match member "confirm_token" reply with
         | Some (`String token) -> token
         | _ -> Alcotest.failf "no confirm token in %S" reply.body
       in
-      let confirm_args token =
-        `Assoc [ "confirm_token", `String token; "actor", `String "a different name in the request body" ]
+      let stage content = stage_action "broadcast" [ "message", `String content ] in
+      let pending token =
+        Operator_pending_confirm.raw_pending_confirms config
+        |> List.find_opt (fun (entry : Operator_pending_confirm.pending_confirm) ->
+          String.equal entry.confirm_token token)
       in
+      let waiting token =
+        match pending token with
+        | Some entry -> entry
+        | None -> Alcotest.fail "missing pending operator action"
+      in
+      let confirm_args token = `Assoc [ "confirm_token", `String token ] in
       let assert_origin content expected_origin (result : Yojson.Safe.t) =
         let open Yojson.Safe.Util in
         let request_id = result |> member "result" |> member "result" |> member "request_id" |> to_string in
@@ -594,19 +599,40 @@ let browser_operator_broadcast_provenance () =
         |> fun reply -> Yojson.Safe.from_string reply.body
       in
       let current = "confirmed from a signed-in administration session" in
-      assert_origin current Masc_domain.Authenticated_operator
-        (confirm_in_browser (stage current));
+      let token = stage current in
+      (* No decision confirms, so a misspelled denial must not be read as none.
+         Refused, it leaves the confirmation to be answered. *)
+      ignore (post ~expected:400 "/api/v1/operator/confirm"
+                (`Assoc [ "confirm_token", `String token; "decison", `String "deny" ]));
+      assert_origin current Masc_domain.Authenticated_operator (confirm_in_browser token);
       let legacy = "old staging row with no authenticated person evidence" in
       let token = stage legacy in
-      let pending =
-        Operator_pending_confirm.raw_pending_confirms config
-        |> List.find (fun (entry : Operator_pending_confirm.pending_confirm) ->
-          String.equal entry.confirm_token token)
-      in
       Operator_pending_confirm.upsert_pending_confirm config
-        { pending with actor_source = Workspace_hooks.Other_actor }
+        { (waiting token) with actor_source = Workspace_hooks.Other_actor }
       |> get_ok;
-      assert_origin legacy Masc_domain.External_request (confirm_in_browser token))))
+      assert_origin legacy Masc_domain.External_request (confirm_in_browser token);
+      (* Before the upgrade an invalid priority could reach the pending store.
+         Confirming must leave that same token available for an explicit denial. *)
+      let title = "title", `String "Do not inject this task" in
+      let token = stage_action "task_inject" [ title ] in
+      let payload = `Assoc [ title; "priority", `String "high" ] in
+      Operator_pending_confirm.upsert_pending_confirm config { (waiting token) with payload }
+      |> get_ok;
+      let task_count () = List.length (Masc.Workspace.get_tasks_raw config) in
+      let before = task_count () in
+      let decide ~expected decision =
+        post ~expected "/api/v1/operator/confirm"
+          (`Assoc [ "confirm_token", `String token; "decision", `String decision ])
+      in
+      ignore (decide ~expected:400 "confirm");
+      Alcotest.(check bool) "the rejected confirmation leaves its payload pending" true
+        (Yojson.Safe.equal payload (waiting token).payload);
+      Alcotest.(check int) "no task after a refused confirmation" before (task_count ());
+      let denied = decide ~expected:200 "deny" in
+      Alcotest.(check bool) "the operator denied the old action" true
+        (member "decision" denied = Some (`String "deny"));
+      Alcotest.(check bool) "denial removes the pending action" true (Option.is_none (pending token));
+      Alcotest.(check int) "denial creates no task" before (task_count ()))))
 ;;
 
 (* Regression for Play SSE (/api/v1/play/events) binding re-validation and expiry:
@@ -1311,6 +1337,58 @@ let hub_keeper_events_reach_only_their_readers () =
             (List.length (frames_with admin_observer fleet_chat))))))
 ;;
 
+(* The screens that show a person's Keepers read the list again when a change
+   of it is heard. A Keeper made and a change of its readers are, and the list
+   holds the change by then. A Keeper made a second time writes no record, and
+   a record of another kind changes no Keeper: neither is heard. *)
+let a_change_of_a_persons_keepers_is_heard () =
+  with_installation (fun t ->
+    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+      ~observer_cursor:no_observer_position t.router in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let csrf = csrf_of t admin in
+    let user_id = user_of t admin in
+    let listed () =
+      Masc.Personal_keepers_view.load
+        (Authz_zone.snapshot t.routes.R.zone).Authz_zone.state
+        user_id
+      |> List.map (fun (keeper : Masc.Personal_keepers_view.keeper) ->
+        keeper.keeper_id, Authz_keeper_event.readers_to_string keeper.readers)
+    in
+    let heard = ref [] in
+    let unsubscribe =
+      Masc.Personal_keepers_view.subscribe_changed (fun () -> heard := listed () :: !heard)
+    in
+    Fun.protect ~finally:unsubscribe (fun () ->
+      let post path body =
+        let reply =
+          send
+            admin
+            router
+            ~meth:"POST"
+            ~path
+            ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+            ~body
+        in
+        Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status
+      in
+      let make () = post Masc.Auth_preview_keeper.keepers_path {|{"keeper_id":"keeper-1"}|} in
+      make ();
+      make ();
+      let (_ : string) = registration_of (register t admin ~csrf {|{"provider":"github","user_id":7}|}) in
+      post
+        Masc.Auth_preview_keeper.readers_path
+        {|{"keeper_id":"keeper-1","readers":"shared_pool"}|};
+      Alcotest.(check (list (list (pair string string))))
+        "each change is heard once, with the list it made"
+        [ [ "keeper-1", "owner_only" ]; [ "keeper-1", "shared_pool" ] ]
+        (List.rev !heard)))
+;;
+
 let suites =
   [ ( "observers"
     , [ Alcotest.test_case
@@ -1321,8 +1399,11 @@ let suites =
             "a listen ends once its token is revoked"
             `Quick
             a_listen_ends_once_its_token_is_revoked
-      ; Alcotest.test_case "browser operator broadcasts keep authenticated provenance"
-            `Quick browser_operator_broadcast_provenance
+      ; Alcotest.test_case "a change of a person's Keepers is heard" `Quick
+            a_change_of_a_persons_keepers_is_heard
+      ; Alcotest.test_case
+            "browser confirmations preserve broadcast origins and reject invalid stored actions"
+            `Quick browser_operator_confirmations
       ; Alcotest.test_case "account observer closes on same-path replacement" `Quick
             account_observer_retires_with_workspace
       ; Alcotest.test_case "who-am-I carries the observer position" `Quick

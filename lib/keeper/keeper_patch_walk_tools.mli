@@ -1,6 +1,5 @@
-(** The tools of one patch walk (RFC a-patch-cable-runs-a-named-keeper-walk
-    §3.3): closures over the walk's declaration, handed to the run as its
-    only tools. A call does not go through [Tool_dispatch] or a Keeper's tool
+(** A patch walk gets only the tools its declaration names, each a closure
+    over that declaration. A call does not go through [Tool_dispatch] or a Keeper's tool
     surface, so it raises no Patchbay [tool] event. It writes nothing under a
     Keeper's name: no [Keeper_tool_call_log] row, no approval row and no Gate
     audit receipt. A search returns the engine's results and does not open

@@ -2,13 +2,13 @@
  * Lazy-loaded Canvas uPlot primitive wired to OKLCH SSOT tokens & shared crosshair sync.
  *
  * - Dynamically imports `uplot` so chart code stays strictly in the lazy `charts` chunk.
- * - Reads OKLCH CSS variables at mount and automatically re-renders on `data-theme` or
- *   `data-contrast` changes via `MutationObserver`.
+ * - Reads the CSS palette at mount and whenever the active theme or contrast changes.
  * - Shares crosshair across Telemetry & Cost charts via `uPlot.sync('masc-telemetry')`.
  * - Responsive via `ResizeObserver` inside a `min-width: 0` `.uplot-host`.
  */
 
 import { html } from '../../lib/html'
+import { useThemeRevision } from '../../lib/use-theme-revision'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type uPlot from 'uplot'
 import { getUPlotSync, publishCrosshair } from '../../core/time-window'
@@ -265,7 +265,7 @@ export function UPlotChart(props: UPlotChartProps) {
   onBrushRangeRef.current = props.onBrushRange
   const dataRef = useRef(props.data)
   dataRef.current = props.data
-  const [themeRevision, setThemeRevision] = useState(0)
+  const themeRevision = useThemeRevision()
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isZoomed, setIsZoomed] = useState(false)
   const wheelRafRef = useRef<number | null>(null)
@@ -276,19 +276,6 @@ export function UPlotChart(props: UPlotChartProps) {
   const brushingEnabled = typeof props.onBrushRange === 'function'
   const hasPoints = Array.isArray(props.data[0]) && props.data[0].length > 0
   const seriesSignature = computeSeriesSignature(props.series)
-
-  // Re-read OKLCH CSS tokens whenever data-theme or data-contrast changes
-  useEffect(() => {
-    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
-    const observer = new MutationObserver(() => {
-      setThemeRevision((v) => v + 1)
-    })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
-    })
-    return () => observer.disconnect()
-  }, [])
 
   useEffect(() => {
     const mountEl = mountRef.current

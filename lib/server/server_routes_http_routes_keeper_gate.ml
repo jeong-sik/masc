@@ -312,8 +312,7 @@ let read_gate view state request reqd =
       Http.Response.json_value_of_work ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           `OK, scoped_gate_http_json request ~base_path ~keepers
-                  ~decides ~principal))
+           `OK, scoped_gate_http_json ~base_path ~keepers ~decides ~principal))
         reqd
     in
     let timeline read =
@@ -323,9 +322,9 @@ let read_gate view state request reqd =
     in
     (match view, caller.binding with
      | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller ->
-       timeline (fun () -> scoped (Access.owned_keeper_names ~state:authz caller))
+       timeline (fun () -> scoped (Keeper_access.owned_keeper_names ~state:authz caller))
      | Operators, Session _ when can_resolve ->
-       timeline (fun () -> scoped (Access.visible_keeper_names ~state:authz caller))
+       timeline (fun () -> scoped (Keeper_access.visible_keeper_names ~state:authz caller))
      | (Personal | Operators), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
        denied ())
 ;;

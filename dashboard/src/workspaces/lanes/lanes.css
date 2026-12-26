@@ -14,7 +14,8 @@
   justify-content: space-between;
   gap: var(--sp-3);
   padding: var(--sp-2) var(--card-pad);
-  background: var(--bg-2);
+  background: var(--look-banner, var(--bg-2));
+  box-shadow: var(--look-shadow, none);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-lg);
 }
@@ -27,6 +28,7 @@
 }
 
 .ln-hero-title {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   font-size: var(--fs-16, 1rem);
   font-weight: 700;
@@ -107,6 +109,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--card-pad);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-lg);
   min-width: 0;
@@ -144,6 +147,8 @@
   gap: var(--sp-2);
   padding: var(--card-pad);
   background: var(--bg-2);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   border: 1px solid var(--info-border, var(--line-2));
   border-radius: var(--radius-lg);
 }
@@ -164,6 +169,7 @@
 }
 
 .ln-spotlight-title {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   font-size: var(--fs-13, 0.8125rem);
   font-weight: 700;
@@ -184,6 +190,7 @@
   gap: var(--sp-1);
   padding: var(--sp-2);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   border: 1px solid var(--line-1);
   border-left: 3px solid var(--line-2);
   border-radius: var(--radius-md);

@@ -109,6 +109,34 @@ let test_entries_project_latest_names_in_id_order () =
     [ ("U1", "First"); ("U2", "Renamed") ]
     (Names.entries ~base_dir ~connector:"slack" ~scope:Names.Person)
 
+let test_slack_directory_cursor_keeps_the_workspace () =
+  with_temp_base @@ fun base_dir ->
+  let entries () = Names.entries ~base_dir ~connector:"slack" ~scope:Names.Channel in
+  let page after_id = Names.page (entries ()) ~after_id ~limit:1 in
+  let take after_id =
+    let page = page after_id in
+    match page.mappings with
+    | [ id, name ] ->
+      check (option string) "cursor preserves the directory key" (Some id) page.next_after_id;
+      Yojson.Safe.from_string id, name, page
+    | _ -> fail "expected one Slack directory mapping"
+  in
+  let channel = "C01" in
+  Names.remember_slack_channels ~base_dir ~team_id:"T02" [ channel, "design" ];
+  Names.remember_slack_channels ~base_dir ~team_id:"T01" [ channel, "general" ];
+  let key, name, first = take None in
+  check bool "first key identifies both coordinates" true
+    (key = `List [ `String "T01"; `String channel ]);
+  check string "first workspace" "general" name;
+  check bool "a second workspace awaits" true first.has_more;
+  Names.remember_slack_channels ~base_dir ~team_id:"T01" [ channel, "renamed" ];
+  let key, name, second = take first.next_after_id in
+  check bool "the cursor reaches the other workspace after a rename" true
+    (key = `List [ `String "T02"; `String channel ]);
+  check string "second workspace" "design" name;
+  check bool "one mapping per workspace and channel" false second.has_more;
+  check (list (pair string string)) "cursor exhausted" [] (page second.next_after_id).mappings
+
 let test_sanitize_display_name () =
   check (option string) "strips ANSI CSI/OSC and C0/C1/bidi while keeping Hangul/emoji"
     (Some "연구실 🚀 ops")
@@ -129,7 +157,9 @@ let test_chat_projection_enriches_connector_locations () =
   Names.remember ~base_dir ~connector:"slack" ~scope:Names.Server ~id:"T1"
     ~name:"Acme" ();
   Names.remember ~base_dir ~connector:"slack" ~scope:Names.Channel ~id:"C1"
-    ~name:"ops" ();
+    ~name:"old-unscoped-name" ();
+  Names.remember_slack_channels ~base_dir ~team_id:"T1" [ "C1", "ops" ];
+  Names.remember_slack_channels ~base_dir ~team_id:"T2" [ "C1", "design\x07" ];
   Names.remember ~base_dir ~connector:"telegram" ~scope:Names.Channel ~id:"-100999"
     ~name:"운영팀 그룹" ();
   let field k = function
@@ -168,15 +198,28 @@ let test_chat_projection_enriches_connector_locations () =
   check bool "DM omits server_name" true (field "server_name" d_unknown = None);
   check bool "control-only channel_name omitted" true
     (field "channel_name" d_unknown = None);
-  (* Slack resolves team_id -> server_name and channel_id -> channel_name *)
-  let s_full =
-    proj
-      (Masc.Surface_ref.Slack
-         { team_id = Some "T1"; channel_id = "C1"; channel_name = None
-         ; thread_ts = None })
+  let slack team_id channel_name =
+    proj (Masc.Surface_ref.Slack { team_id; channel_id = "C1"; channel_name; thread_ts = None })
   in
+  let s_full = slack (Some "T1") None in
   check bool "slack server_name" true (field "server_name" s_full = Some (`String "Acme"));
   check bool "slack channel_name" true (field "channel_name" s_full = Some (`String "ops"));
+  check bool "the same channel id in a different workspace" true
+    (field "channel_name" (slack (Some "T2") None) = Some (`String "design"));
+  check bool "the label recorded with the message wins" true
+    (field "channel_name" (slack (Some "T2") (Some "original")) = Some (`String "original"));
+  List.iter
+    (fun team_id ->
+       check bool "a bare id cannot fill in missing workspace evidence" true
+         (field "channel_name" (slack team_id None) = None))
+    [ None; Some ""; Some " "; Some " T1"; Some "T2 "; Some "T3" ];
+  let gate address =
+    proj (Masc.Surface_ref.Gate { label = "slack"; address = ("channel_id", "C1") :: address })
+    |> field "channel_name"
+  in
+  check bool "generic Slack surfaces also require a workspace" true (gate [] = None);
+  check bool "generic Slack surfaces use the same workspace key" true
+    (gate [ "team_id", "T2" ] = Some (`String "design"));
   (* Telegram Gate resolves chat_id -> server_name *)
   let tg_surface =
     Masc.Keeper_telegram_coordinates.surface ~bot_user_id:777L ~chat_id:(-100999L)
@@ -210,6 +253,8 @@ let () =
             test_servers_have_their_own_id_space
         ; test_case "entries expose latest names in ID order" `Quick
             test_entries_project_latest_names_in_id_order
+        ; test_case "Slack pagination keeps each workspace's key" `Quick
+            test_slack_directory_cursor_keeps_the_workspace
         ; test_case "sanitize_display_name" `Quick
             test_sanitize_display_name
         ; test_case "chat projection enriches connector locations" `Quick

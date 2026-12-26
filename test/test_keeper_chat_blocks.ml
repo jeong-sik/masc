@@ -274,6 +274,22 @@ let test_link_without_www () =
     ]
     (blocks_to_json_list blocks)
 
+(* The uri library ends both hosts early, and a browser does not. *)
+let test_link_title_never_names_another_server () =
+  List.iter
+    (fun url ->
+       Alcotest.(check (list yojson_testable))
+         "the title is the whole address"
+         [ `Assoc
+             [ ("t", `String "link")
+             ; ("url", `String url)
+             ; ("title", `String url)
+             ; ("meta", `String url)
+             ]
+         ]
+         (blocks_to_json_list (B.parse_text_to_blocks url)))
+    [ "https://192.0.2.7.example.org/plan"; "https://example.com\u{3002}example.org/plan" ]
+
 let test_blocks_of_yojson_roundtrip () =
   let original = B.parse_text_to_blocks "text\n![a](https://x.com/a.png)\nhttps://x.com/post" in
   let json = B.blocks_to_yojson original in
@@ -506,10 +522,26 @@ let test_redacted_http_url_opt_reports_drop_reason () =
     [ B.Missing_scheme ]
     !drops
 
-(* Regression: the try/with wrappers around the Uri helpers were
-   removed because Uri.of_string is total. These pin that garbage input still
-   flows through the option-based checks as ordinary values — no exception
-   escapes, nothing is silently classified as valid. *)
+(* The uri library raises on a host that starts with more digits than an int
+   holds. A reply is split into blocks while it is stored, so that raise lost
+   the whole reply. *)
+let test_unreadable_link_stays_text () =
+  let unreadable = "https://99999999999999999999.example.com/a.png" in
+  let text html = `Assoc [ ("t", `String "p"); ("html", `String html) ] in
+  Alcotest.(check (list yojson_testable))
+    "a line holding only the link, and a picture at the link"
+    [ text "done"; text unreadable; text ("![a](" ^ unreadable ^ ")") ]
+    (blocks_to_json_list
+       (B.parse_text_to_blocks ("done\n\n" ^ unreadable ^ "\n\n![a](" ^ unreadable ^ ")")));
+  let drops = ref [] in
+  Alcotest.(check (option string))
+    "the link is dropped, not raised" None
+    (B.redacted_http_url_opt ~on_drop:(fun reason -> drops := reason :: !drops) unreadable);
+  Alcotest.(check (list dropped_reason_testable))
+    "its host is the reason" [ B.Invalid_authority ] !drops
+
+(* Garbage flows through the option-based checks as an ordinary value: nothing
+   is silently classified as valid. *)
 let test_url_helpers_are_total_on_garbage () =
   let garbage = "\x00 not a uri \xff%%%" in
   let drops = ref [] in
@@ -887,6 +919,26 @@ let test_slack_native_figures_use_the_chat_codec () =
   | _ -> Alcotest.failf "unusable block content %s" source
 ;;
 
+(* The other names of the format are written both ways ([xLabel], [x_label]), so
+   the type is too, and a number is a label. *)
+let test_chart_type_and_number_labels_as_keepers_write_them () =
+  let read ~kind ~labels =
+    B.parse_text_to_blocks
+      (Printf.sprintf
+         "```chart\n{%s\"title\":\"Orders\",\"labels\":%s,\"series\":[{\"label\":\"all\",\"values\":[3,5]}]}\n```"
+         kind labels)
+  in
+  List.iter
+    (fun kind ->
+      match read ~kind ~labels:"[2025,0.5]" with
+      | [ B.Chart { chart_type = Some B.Chart_bar; labels = Some [ "2025"; "0.5" ]; _ } ] -> ()
+      | _ -> Alcotest.failf "not the bar chart with its two labels: %s" kind)
+    [ {|"type":"bar",|}; {|"chart_type":"bar",|}; {|"chartType":"bar",|} ];
+  match read ~kind:"" ~labels:"[2025,null]" with
+  | [ B.Code _ ] -> ()
+  | _ -> Alcotest.fail "a missing label must leave the source"
+;;
+
 let test_chart_fence_parse_and_roundtrip () =
   let md =
     String.concat "\n"
@@ -1051,6 +1103,8 @@ let () =
             test_slack_native_figures_use_the_chat_codec;
           Alcotest.test_case "chart fence parses and roundtrips" `Quick
             test_chart_fence_parse_and_roundtrip;
+          Alcotest.test_case "chart type and number labels as Keepers write them" `Quick
+            test_chart_type_and_number_labels_as_keepers_write_them;
           Alcotest.test_case "invalid chart fence falls back to code block" `Quick
             test_chart_fence_invalid_falls_back_to_code;
           Alcotest.test_case "pele diagram fences become mermaid while alphatex stays code" `Quick
@@ -1063,6 +1117,8 @@ let () =
             test_empty_lines_ignored;
           Alcotest.test_case "www stripped from hostname" `Quick
             test_link_without_www;
+          Alcotest.test_case "a link title never names another server" `Quick
+            test_link_title_never_names_another_server;
           Alcotest.test_case "non-http markdown image becomes text" `Quick
             test_non_http_markdown_image_becomes_text;
           Alcotest.test_case "cmarkit image balanced parens and inline code" `Quick
@@ -1075,6 +1131,8 @@ let () =
             test_query_string_stripped_for_extension_check;
           Alcotest.test_case "redacted_http_url_opt reports drop reason" `Quick
             test_redacted_http_url_opt_reports_drop_reason;
+          Alcotest.test_case "a link that cannot be read stays text" `Quick
+            test_unreadable_link_stays_text;
           Alcotest.test_case "url helpers are total on garbage input" `Quick
             test_url_helpers_are_total_on_garbage;
         ] );

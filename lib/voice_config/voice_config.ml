@@ -9,9 +9,8 @@ type endpoint_kind =
 type endpoint = {
   id : string;
   kind : endpoint_kind;
-  base_url : string option;
-  mcp_url : string option;
-  health_url : string option;
+  base_url : Voice_address.t option;
+  mcp_url : Voice_address.t option;
   api_key_env : string option;
   enabled : bool;
   timeout_seconds : float option;
@@ -81,52 +80,12 @@ type t = {
 
 open Result.Syntax
 
-let default_elevenlabs_base_url = "https://api.elevenlabs.io/v1"
-
 let filename = "voice_config.json"
 
 let voice_config_file_in root =
   Filename.concat (Common.masc_dir_from_base_path ~base_path:root) filename
 
-let base_path_voice_config_path_opt () =
-  (Host_config.from_env ()).base_path
-  |> Option.map voice_config_file_in
-
-let repo_voice_config_path_opt () =
-  let root =
-    match (Host_config.from_env ()).base_path with
-    | Some bp -> bp
-    | None ->
-      let cwd = Config_dir_resolver.current_working_dir () in
-      (match Workspace_utils_backend_setup.find_git_root cwd with
-       | Some path -> path
-       | None -> cwd)
-  in
-  Some (voice_config_file_in root)
-
-let fallback_voice_config_path () =
-  let root =
-    match (Host_config.from_env ()).base_path with
-    | Some bp -> bp
-    | None -> Config_dir_resolver.base_path_or_cwd ()
-  in
-  voice_config_file_in root
-
-let config_path_candidates () =
-  [
-    base_path_voice_config_path_opt ();
-    repo_voice_config_path_opt ();
-    Some (fallback_voice_config_path ());
-  ]
-  |> List.filter_map Fun.id
-  |> Json_util.dedupe_keep_order
-
-let config_path () =
-  let candidates = config_path_candidates () in
-  match List.find_opt Sys.file_exists candidates, candidates with
-  | Some path, _ -> path
-  | None, path :: _ -> path
-  | None, [] -> fallback_voice_config_path ()
+let config_path () = voice_config_file_in (Config_dir_resolver.base_path_or_cwd ())
 
 let trim_nonempty_json = function
   | `String value -> String_util.trim_nonempty value
@@ -137,14 +96,17 @@ let require_string ~ctx ~field json =
   | Some value -> Ok value
   | None -> Error (Printf.sprintf "%s.%s is required" ctx field)
 
+(* The loader's message reaches the caller of a voice tool. Even a malformed
+   section or list can contain a private address, so report only its type. *)
+let wrong_type field expected value =
+  Error
+    (Printf.sprintf "%s must be %s, got %s" field expected
+       (Json_util.kind_name value))
+
 let require_list ~ctx ~field json =
-  match Json_util.get_array json field with
+  match Json_util.assoc_member_opt field json with
   | Some (`List items) -> Ok items
-  | _ ->
-      let raw = Option.value ~default:`Null (Json_util.assoc_member_opt field json) in
-      Error
-        (Printf.sprintf "%s.%s must be array, got %s: %s" ctx field
-           (Json_util.kind_name raw) (Json_util.excerpt raw))
+  | other -> wrong_type (ctx ^ "." ^ field) "an array" (Option.value ~default:`Null other)
 
 (* A field that takes a boolean. Absent is the default the caller names;
    present, it is a boolean or a refusal naming the key, the type wanted and
@@ -155,10 +117,7 @@ let optional_boolean ~ctx ~field ~default json =
   match Json_util.assoc_member_opt field json with
   | None -> Ok default
   | Some (`Bool v) -> Ok v
-  | Some other ->
-      Error
-        (Printf.sprintf "%s.%s must be a boolean, got %s: %s" ctx field
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type (ctx ^ "." ^ field) "a boolean" other
 
 let reject_unknown_fields ~ctx ~allowed = function
   | `Assoc fields -> (
@@ -170,10 +129,7 @@ let reject_unknown_fields ~ctx ~allowed = function
     | None -> Ok ()
     | Some (field, _) ->
       Error (Printf.sprintf "%s.%s is not a supported field" ctx field) )
-  | json ->
-    Error
-      (Printf.sprintf "%s must be object, got %s: %s" ctx
-         (Json_util.kind_name json) (Json_util.excerpt json))
+  | json -> wrong_type ctx "an object" json
 
 let endpoint_kind_of_string = function
   | "openai_compat" -> Ok Openai_compat
@@ -229,10 +185,19 @@ let parse_agent_voices ~ctx json =
       in
       loop [] pairs
   | None | Some `Null -> Ok []
-  | Some other ->
-      Error
-        (Printf.sprintf "%s.agent_voices must be an object, got %s: %s" ctx
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type (ctx ^ ".agent_voices") "an object" other
+
+(* Written means meant, as for the timeout below: a value that is no address is
+   refused by name rather than read as absent, which would quietly hand the
+   request to the default server. The refusal leaves the value out, whatever
+   its shape: an address can hold a password. *)
+let optional_address ~ctx ~field json =
+  match Json_util.assoc_member_opt field json with
+  | None -> Ok None
+  | Some value ->
+    (match Option.bind (trim_nonempty_json value) Voice_address.of_string with
+     | Some address -> Ok (Some address)
+     | None -> Error (Printf.sprintf "%s.%s must be %s" ctx field Voice_address.expected))
 
 let parse_endpoint ~ctx json =
   let open Result in
@@ -243,7 +208,6 @@ let parse_endpoint ~ctx json =
         ; "kind"
         ; "base_url"
         ; "mcp_url"
-        ; "health_url"
         ; "api_key_env"
         ; "enabled"
         ; "timeout_seconds"
@@ -257,20 +221,14 @@ let parse_endpoint ~ctx json =
   let* id = require_string ~ctx ~field:"id" json in
   let* kind_raw = require_string ~ctx ~field:"kind" json in
   let* kind = endpoint_kind_of_string kind_raw in
-  let base_url = Json_util.get_string_nonempty json "base_url" in
-  let mcp_url = Json_util.get_string_nonempty json "mcp_url" in
-  let health_url = Json_util.get_string_nonempty json "health_url" in
+  let* base_url = optional_address ~ctx ~field:"base_url" json in
+  let* mcp_url = optional_address ~ctx ~field:"mcp_url" json in
   let api_key_env = Json_util.get_string_nonempty json "api_key_env" in
   (* Absent means on. Written means meant, as for the timeout below: an
      [enabled] that is not a boolean, such as "no", is refused by name rather
      than read as absent, which would turn on the endpoint it was written to
      turn off. *)
-  let* enabled =
-    match Json_util.optional_bool json "enabled" with
-    | Error message -> Error (Printf.sprintf "%s.%s" ctx message)
-    | Ok None -> Ok true
-    | Ok (Some enabled) -> Ok enabled
-  in
+  let* enabled = optional_boolean ~ctx ~field:"enabled" ~default:true json in
   (* Absent means the workspace timeout. Written means meant: a value that is
      not a number, or that is not a finite duration above zero, is refused by
      name rather than read as absent, which would quietly hand this endpoint
@@ -280,15 +238,11 @@ let parse_endpoint ~ctx json =
      values before they reach the file. *)
   let* timeout_seconds =
     match Json_util.optional_float json "timeout_seconds" with
-    | Error message -> Error (Printf.sprintf "%s.%s" ctx message)
     | Ok None -> Ok None
     | Ok (Some seconds) when Float.is_finite seconds && seconds > 0. ->
       Ok (Some seconds)
-    | Ok (Some seconds) ->
-      Error
-        (Printf.sprintf
-           "%s.timeout_seconds must be a finite number greater than zero (got %g)"
-           ctx seconds)
+    | Ok (Some _) | Error _ ->
+      Error (ctx ^ ".timeout_seconds must be a finite number greater than zero")
   in
   (* A voice id is provider vocabulary, so it belongs to the endpoint that
      answers to it rather than to the workspace (#24068). *)
@@ -314,7 +268,7 @@ let parse_endpoint ~ctx json =
   in
   let base_url =
     match kind, base_url with
-    | Elevenlabs_direct, None -> Some default_elevenlabs_base_url
+    | Elevenlabs_direct, None -> Some Voice_address.elevenlabs
     | (Elevenlabs_direct, Some _)
     | ((Openai_compat | (Voice_mcp | (Macos_say | (Espeak_ng | Whisper_cli)))), _) -> base_url
   in
@@ -341,7 +295,6 @@ let parse_endpoint ~ctx json =
       kind;
       base_url;
       mcp_url;
-      health_url;
       api_key_env;
       enabled;
       timeout_seconds;
@@ -375,10 +328,7 @@ let parse_voice_tuning ~ctx json =
         }
   | `Null ->
       Ok { stability = 0.5; similarity_boost = 0.75; style = 0.0 }
-  | other ->
-      Error
-        (Printf.sprintf "%s must be an object, got %s: %s" ctx
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | other -> wrong_type ctx "an object" other
 
 let parse_agent_voice_settings json =
   match Json_util.assoc_member_opt "agent_voice_settings" json with
@@ -392,10 +342,7 @@ let parse_agent_voice_settings json =
       in
       loop [] pairs
   | None | Some `Null -> Ok []
-  | Some other ->
-      Error
-        (Printf.sprintf "tts.agent_voice_settings must be an object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "tts.agent_voice_settings" "an object" other
 
 (* The model an endpoint is asked for: its own, else the section's. *)
 let model_at_endpoint ~default_model (endpoint : endpoint) =
@@ -480,10 +427,7 @@ let parse_tts json =
              agent_voice_settings;
              endpoints;
            })
-  | Some other ->
-      Error
-        (Printf.sprintf "root.tts must be object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "root.tts" "an object" other
 
 let parse_stt json =
   match Json_util.assoc_member_opt "stt" json with
@@ -501,10 +445,7 @@ let parse_stt json =
         optional_boolean ~ctx:"stt" ~field:"send_on_stop" ~default:false stt_json
       in
       Ok (Some { default_model; endpoints; send_on_stop })
-  | Some other ->
-      Error
-        (Printf.sprintf "root.stt must be object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "root.stt" "an object" other
 
 let default_session = { endpoints = [] }
 
@@ -521,10 +462,7 @@ let parse_session json =
       | items ->
         let* endpoints = parse_endpoints ~ctx:"session.endpoints" [] items in
         Ok { endpoints })
-  | Some other ->
-      Error
-        (Printf.sprintf "root.session must be object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "root.session" "an object" other
 
 (* Defaults measured on one workstation 2026-09-04, which is exactly why they
    are configurable: a room read 4.48% peak here and speech clipped at 100%,
@@ -568,10 +506,7 @@ let parse_capture json =
         | None -> Ok default
         | Some (`Float v) -> Ok v
         | Some (`Int v) -> Ok (float_of_int v)
-        | Some other ->
-            Error
-              (Printf.sprintf "%s.%s must be a number, got %s: %s" ctx key
-                 (Json_util.kind_name other) (Json_util.excerpt other))
+        | Some other -> wrong_type (ctx ^ "." ^ key) "a number" other
       in
       let* calibration_seconds =
         number "calibration_seconds" ~default:default_capture.calibration_seconds
@@ -607,10 +542,7 @@ let parse_capture json =
           ; noise_reduction
           }
   | None | Some `Null -> Ok default_capture
-  | Some other ->
-      Error
-        (Printf.sprintf "root.capture must be an object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "root.capture" "an object" other
 
 let parse_local_playback json =
   match Json_util.assoc_member_opt "local_playback" json with
@@ -625,10 +557,7 @@ let parse_local_playback json =
       in
       Ok { enabled; agents }
   | None | Some `Null -> Ok { enabled = false; agents = [] }
-  | Some other ->
-      Error
-        (Printf.sprintf "root.local_playback must be an object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "root.local_playback" "an object" other
 
 (* Absent, the Gate reviews every speak: nobody is exempt. *)
 let default_gate = { always_allow = false }
@@ -654,10 +583,7 @@ let parse_gate json =
       in
       Ok { always_allow }
   | None | Some `Null -> Ok default_gate
-  | Some other ->
-      Error
-        (Printf.sprintf "root.gate must be an object, got %s: %s"
-           (Json_util.kind_name other) (Json_util.excerpt other))
+  | Some other -> wrong_type "root.gate" "an object" other
 
 let parse_json json =
   let open Result in
@@ -725,7 +651,7 @@ let runtime_toml_path () : string option =
     first speak or transcribe. *)
 let parse_runtime_toml_text text =
   match Otoml.Parser.from_string_result text with
-  | Error msg -> Error (Printf.sprintf "runtime.toml parse error: %s" msg)
+  | Error _ -> Error "runtime.toml parse error"
   | Ok toml -> (
     match Otoml.find_opt toml Fun.id [ Runtime_toml_namespace.(key Voice) ] with
     | None -> Ok None
@@ -790,12 +716,10 @@ let load_standalone_file path =
   with
   | Error msg -> Error msg
   | Ok content -> (
-    (* parse via parse_json_safe (keeps the UTF-8 repair pass) but
-       keep the Error — read_json_eio would swallow a syntax error
-       into a warn-log plus an empty object that then fails schema
-       parsing with a misleading "must be object" message. *)
+    (* Keep the UTF-8 repair pass and report a syntax error without
+       forwarding the input preview from parse_json_safe. *)
     match Safe_ops.parse_json_safe ~context:path content with
-    | Error msg -> Error (Printf.sprintf "invalid voice config json: %s" msg)
+    | Error _ -> Error "invalid voice config json"
     | Ok json -> parse_json json)
 
 let load_detailed () =

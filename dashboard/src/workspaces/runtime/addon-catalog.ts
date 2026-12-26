@@ -2,8 +2,71 @@
  * Lanes → Add-ons: Layer 4 package catalog grouping and module-scoped detail card helpers.
  */
 
+import { expectNullableStringField, expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
+import { decodeImageIssue, type PackagePreview } from './addon-attach'
+import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import type { MachineStreamSource } from './machine-spectator'
 import type { LaneAddonAskRow } from './types'
+
+export interface CatalogPackage {
+  readonly manifest_path: string
+  readonly id: string
+  readonly title: string
+  readonly revision: string
+  readonly description: string | null
+  // The server identifies its own installed copy. Another file with the same ID stays a path.
+  readonly carried?: string
+  readonly registration?: PackageRegistration
+  readonly imageIssue: string | null
+}
+type CatalogIssue = { readonly path: string; readonly message: string }
+export interface PackageCatalogPayload {
+  readonly packages: readonly CatalogPackage[]
+  readonly issues: readonly CatalogIssue[]
+}
+
+export function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
+  const ctx = '패키지 목록'
+  const rows = expectRequiredArrayField(expectWireRecord(raw, ctx), 'entries', ctx)
+  const packages: CatalogPackage[] = []
+  const issues: CatalogIssue[] = []
+  rows.forEach((row, index) => {
+    const label = `${ctx}[${index}]`
+    const entry = expectWireRecord(row, label)
+    const text = (key: string) => expectRequiredStringField(entry, key, label)
+    if (entry.kind === 'issue') {
+      issues.push({ path: text('path'), message: text('message') })
+      return
+    }
+    if (entry.kind !== 'package') throw new Error(`${label}: 알 수 없는 항목 종류 "${String(entry.kind)}"입니다.`)
+    const identifier = (key: string) => {
+      const value = text(key)
+      if (!value.trim()) throw new Error(`${label}의 ${key} 값이 비어 있습니다.`)
+      return value
+    }
+    const id = identifier('id')
+    const carried = entry.carried === undefined ? undefined : identifier('carried')
+    let registration: PackageRegistration | undefined
+    if (entry.registration !== undefined) {
+      const suggestion = expectWireRecord(entry.registration, `${label}.registration`)
+      if (carried !== id || !isNonBlank(suggestion.run_id) || !isStringArray(suggestion.arguments)) {
+        throw new Error(`${label} 내장 패키지의 등록 정보를 확인할 수 없습니다.`)
+      }
+      registration = { run_id: suggestion.run_id, arguments: suggestion.arguments }
+    }
+    packages.push({
+      manifest_path: identifier('manifest_path'), id, carried, registration,
+      title: text('title'), revision: identifier('revision'), description: expectNullableStringField(entry, 'description', label),
+      imageIssue: decodeImageIssue(entry.image, `${label}.image`),
+    })
+  })
+  return { packages, issues }
+}
+
+export function matchesPackagePreview(entry: CatalogPackage, preview: PackagePreview): boolean {
+  return preview.manifest_path === entry.manifest_path && preview.package.id === entry.id
+    && preview.package.revision === entry.revision
+}
 
 export interface CatalogPackageGroup<T extends { readonly id: string }> {
   readonly id: string
@@ -11,11 +74,8 @@ export interface CatalogPackageGroup<T extends { readonly id: string }> {
   readonly older: readonly T[]
 }
 
-/**
- * Group ready catalog packages by package `id`, preserving server order.
- * The first entry per `id` is rendered directly (`primary`); additional revisions fold into `older`.
- */
-export function groupCatalogPackages<T extends { readonly id: string }>(
+/** Put the server's own copy first even when an earlier build's directory sorts before it. */
+export function groupCatalogPackages<T extends { readonly id: string; readonly carried?: string }>(
   entries: readonly T[],
 ): readonly CatalogPackageGroup<T>[] {
   const groups = new Map<string, { readonly primary: T; readonly older: T[] }>()
@@ -23,6 +83,8 @@ export function groupCatalogPackages<T extends { readonly id: string }>(
     const existing = groups.get(entry.id)
     if (existing === undefined) {
       groups.set(entry.id, { primary: entry, older: [] })
+    } else if (entry.carried !== undefined && existing.primary.carried === undefined) {
+      groups.set(entry.id, { primary: entry, older: [existing.primary, ...existing.older] })
     } else {
       existing.older.push(entry)
     }
@@ -39,13 +101,13 @@ export interface ScopedAsks {
   readonly otherCount: number
 }
 
-/** Filter open Lane-Addon asks to the picked declaration when `installationId` is non-null. */
+/** A manual worker has no declaration and cannot own an installation question. */
 export function scopeAsksForModule(
   asks: readonly LaneAddonAskRow[],
-  installationId: string | null,
+  scope: { readonly kind: 'rack' } | { readonly kind: 'module'; readonly installationId: string | null },
 ): ScopedAsks {
-  if (installationId === null) return { visible: asks, otherCount: 0 }
-  const visible = asks.filter((ask) => ask.declaration_id === installationId)
+  if (scope.kind === 'rack') return { visible: asks, otherCount: 0 }
+  const visible = asks.filter((ask) => ask.declaration_id === scope.installationId)
   return { visible, otherCount: asks.length - visible.length }
 }
 
@@ -65,19 +127,46 @@ export function visibleMachineStreamSources(
   return spectator !== null ? [spectator] : []
 }
 
-/** The packages in `Lane_addon_carried.all` that this form offers by itself, by `Lane_addon_carried.name`.
- * The list of installed packages opens the form for the others. */
-export const CARRIED_PACKAGES = ['candle-appraiser'] as const
+export const DEFAULT_RUN_ID = 'default'
+
+export interface PackageRegistration {
+  readonly run_id: string
+  readonly arguments: readonly string[]
+}
 
 /** `runsOnHost`: the operator allowed this file to run directly on this computer. It holds for the named path only. */
 export type DeclarationPackageRef =
   | { readonly kind: 'manifest_path'; readonly manifestPath: string; readonly runsOnHost: boolean }
-  | { readonly kind: 'package'; readonly packageName: string }
+  | { readonly kind: 'package'; readonly packageName: string; readonly arguments?: readonly string[] }
 
 export interface InitialDeclarationInput {
   readonly id: string
   readonly runId: string
   readonly source: DeclarationPackageRef
+}
+
+export interface DeclarationChoices {
+  readonly id: string
+  readonly source: DeclarationPackageRef
+  readonly runId: string | null
+  readonly inheritedRunId: string
+  readonly packages: readonly CatalogPackage[]
+}
+
+// A second worker must not inherit the first worker's song folder. Bind
+// suggested arguments to the same address the consumer checks.
+export function declarationInput(choices: DeclarationChoices): InitialDeclarationInput & { readonly otherAddress?: PackageRegistration } {
+  const { id, source, runId, inheritedRunId, packages } = choices
+  const registration = source.kind === 'package'
+    ? packages.find(entry => entry.carried === source.packageName)?.registration : undefined
+  if (source.kind === 'package' && registration) {
+    const group = runId ?? registration.run_id
+    if (id.trim() !== source.packageName || group.trim() !== registration.run_id) {
+      return { id, runId: group, source, otherAddress: registration }
+    }
+    return { id, runId: group, source: { ...source, arguments: registration.arguments } }
+  }
+  return { id, runId: runId ?? inheritedRunId, source }
 }
 
 const TOML_SUFFIX = '.toml'
@@ -133,7 +222,8 @@ export function declarationFileNameOf(id: string): string {
  */
 export function buildInitialDeclarationToml(input: InitialDeclarationInput): string {
   const id = input.id.trim()
-  const runId = input.runId.trim() || 'default'
+  const runId = input.runId.trim() || DEFAULT_RUN_ID
+  const args = input.source.kind === 'package' ? input.source.arguments : undefined
   const runsOnHost = input.source.kind === 'package' || input.source.runsOnHost
   const sourceLine = input.source.kind === 'manifest_path'
     ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
@@ -143,6 +233,7 @@ export function buildInitialDeclarationToml(input: InitialDeclarationInput): str
     `run_id = ${tomlBasicString(runId)}`,
     ...(runsOnHost ? ['operator_authority = true'] : []),
     sourceLine,
+    ...(args?.length ? [`arguments = [${args.map(tomlBasicString).join(', ')}]`] : []),
     '',
     '[binding]',
     'sources = []',

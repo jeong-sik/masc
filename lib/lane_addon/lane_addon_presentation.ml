@@ -1,4 +1,4 @@
-type format = Text | Number | Boolean | Json
+type format = Text | Number | Boolean | Json | Url
 (* [row_action] comes before [reading] so an unannotated [lane_id] or [label]
    still means a reading's, as it did before row actions existed. *)
 type row_action = {
@@ -41,6 +41,7 @@ let reading value =
   let* format = get fields "format" (function
     | `String "text" -> Ok Text | `String "number" -> Ok Number
     | `String "boolean" -> Ok Boolean | `String "json" -> Ok Json
+    | `String "url" -> Ok Url
     | _ -> Error "unknown presentation format") in
   Ok {lane_id;path;label;unit;format}
 (* Members name top-level fields of the action object, so they follow the
@@ -96,7 +97,7 @@ let to_json t =
   `Assoc (["description",optional t.description; "readings",`List (List.map (fun (r : reading) ->
     `Assoc ["lane_id",`String r.lane_id;"path",Json_encode.string_list r.path;
       "label",`String r.label;"unit",optional r.unit;"format",`String (match r.format with
-        Text -> "text" | Number -> "number" | Boolean -> "boolean" | Json -> "json")]) t.readings)]
+        Text -> "text" | Number -> "number" | Boolean -> "boolean" | Json -> "json" | Url -> "url")]) t.readings)]
     @ (match t.actions with [] -> [] | actions -> ["actions",`List (List.map row_action_to_json actions)]))
 let resolve path fields =
   let rec step value = function
@@ -109,6 +110,26 @@ let resolve path fields =
 let row_value path fields = match resolve path fields with
   | Present `Null -> Wrong_shape
   | (Present _ | Absent | Wrong_shape) as value -> value
+
+(* An address is public only where the package explicitly declares a page.
+   Do not turn text, webhook destinations or arbitrary row fields into links. *)
+let public_page address =
+  (* Uri.of_string accepts a prefix. Require the entire authority to be
+     valid before treating any worker-supplied text as a public address. *)
+  let unsafe c = Char.code c < 32 || Char.code c = 127 || String.contains "\\?#" c in
+  if String.contains address ' ' || String.exists unsafe address
+     || String.exists unsafe (Uri.pct_decode address) then false
+  else match String.split_on_char '/' address with
+    | scheme :: "" :: authority :: _ ->
+        let scheme = String.lowercase_ascii scheme in
+        Public_base_url.is_http_origin (scheme ^ "//" ^ authority)
+        && (String.equal scheme "https:"
+            || (String.equal scheme "http:"
+                && match String.split_on_char ':' authority with
+                   | ["127.0.0.1"] | ["127.0.0.1"; _] -> true
+                   | _ -> false))
+    | _ -> false
+
 let value (reading : reading) fields =
   let* value = match resolve reading.path fields with
     | Present value -> Ok value
@@ -117,4 +138,5 @@ let value (reading : reading) fields =
   match reading.format,value with
   | Text,`String _ | Number,(`Int _ | `Intlit _) | Boolean,`Bool _ | Json,_ -> Ok value
   | Number,`Float number when Float.is_finite number -> Ok value
-  | (Text | Number | Boolean), _ -> Error Format_mismatch
+  | Url,`String address when public_page address -> Ok value
+  | (Text | Number | Boolean | Url), _ -> Error Format_mismatch

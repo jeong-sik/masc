@@ -64,7 +64,7 @@ const SAMPLE_BALANCES = [
   {
     keeper: 'sangsu',
     balanceMilli: '50000',
-    decayedMilli: '42500.5',
+    decayedMilli: '42501',
     lastEventUnix: 1732430000,
     ownedItems: ['crown', 'cape'],
     equipped: { face: null, neck: null, head: 'crown', hand: null, base: null, back: 'cape' },

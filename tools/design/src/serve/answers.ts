@@ -1,18 +1,16 @@
 // What this program answers, a function for each question.
 import { fold, side } from '../board.ts'
-import { carry } from '../carry/carry.ts'
-import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
-import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
 import type { Fetcher } from '../fetch.ts'
 import type { FontFolder } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
+import { MARK } from '../nodes.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
-import { type Hand, openHand } from '../studio.ts'
+import { openHand } from '../studio.ts'
 import { lackingIn, notesOn } from '../tell.ts'
 import { wantedBy } from '../wanted.ts'
 import { frameOf, jobOf } from './draft.ts'
@@ -21,7 +19,7 @@ import { elementAt } from './element.ts'
 import { within } from './limits.ts'
 import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
-import { refuse, Refused } from './refused.ts'
+import { refuse } from './refused.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher }
 
@@ -29,9 +27,9 @@ type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
 const MARKED = /^e\d+(\/e\d+)*$/
-const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 
 export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
+  const hand = openHand(eyes, fonts)
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
   const texts = async (sheet: string, parts: readonly Piece[]) => {
     const read = async (name: string, what: string) => (await bytes.find(name, what)).toString('utf8')
@@ -39,12 +37,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
   }
   // One browser draws one thing at a time: two at once take longer than one after the other.
   let before: Promise<unknown> = Promise.resolve()
-  const inTurn = <T>(work: (hand: Hand) => Promise<T>): Promise<T> => {
-    // Fonts are cut without the browser, so a drawing that was given up would go on with them.
-    const done = before.then(() => within(eyes, over => work(openHand(eyes, { wear: (used, letters, axes) => fonts.wear(used, letters, axes, over) })))).catch(heavy)
-    before = done.catch(() => undefined)
-    return done
-  }
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const done = before.then(() => within(eyes, work)); before = done.catch(() => undefined); return done }
 
   return {
     read: async ({ text }) => readLines(text),
@@ -62,7 +55,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       const { html, parts, foundation } = await jobOf(draft, [], bytes)
       return { missing: await fetcher.bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map())) }
     },
-    draw: ({ draft, frames }) => inTurn(async hand => {
+    draw: ({ draft, frames }) => inTurn(async () => {
       const job = await jobOf(draft, frames.map(frameOf), bytes), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
@@ -73,7 +66,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
     }),
     differ: async ({ before, after, marks }) => differ(await Promise.all(before.map(facts)), await Promise.all(after.map(facts)), marks),
     place: async question => placeAt(await facts(question.facts), question.x, question.y),
-    look: ({ draft, frame, at, scale, state, stress, moments }) => inTurn(async hand => {
+    look: ({ draft, frame, at, scale, state, stress, moments }) => inTurn(async () => {
       if (state ?? stress ?? moments) return refuse('bad_question', 'this program does not draw states, other content or moments yet')
       if (at !== undefined && !MARKED.test(at)) return refuse('no_place', `"${at}" is not the mark of an element; write one such as e12`)
       const seen = await hand.look(await jobOf(draft, [], bytes), frameOf(frame), at === undefined ? undefined : `[${MARK}="${at}"]`, scale)
@@ -87,12 +80,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       const { picture, width, height } = await side(eyes, pictures)
       return { picture: await bytes.put(picture), width, height }
     }),
-    async carry({ draft, page, pictures, name, version, story }) {
-      const { html, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
-      const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
-      return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
-    },
+    carry: async () => refuse('bad_question', 'this program does not make releases yet'),
     lift: async () => refuse('bad_question', 'this program does not read other formats yet'),
   }
 }

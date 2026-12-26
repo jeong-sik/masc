@@ -1,8 +1,8 @@
 (* Census of runtime-candidate rotation eligibility, per agent-core error class.
 
-   [Keeper_lane_walk.attempt_runtime_candidates] owns the decision "does this
+   [Keeper_lane_walk.run] owns the decision "does this
    lane move to its next declared candidate". The decision is reached through a
-   chain — [lane_should_retry] -> [core_error_to_http_error] ->
+   chain — [Keeper_lane_walk.another_may_serve] -> [core_error_to_http_error] ->
    [Runtime_attempt_fsm.should_try_next] — where two of the three links can
    answer [false] for reasons that are invisible at the call site. Reading the
    chain predicts the outcome; this test measures it.
@@ -19,7 +19,6 @@
    which rows matter, not an assertion. *)
 
 module Keeper_walk_owner = Masc.Keeper_walk_owner
-module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 let first_candidate = "first.model"
 let second_candidate = "second.model"
@@ -34,7 +33,7 @@ let test_fleet_turn = { Keeper_walk_owner.keeper_name = "census-test" }
 let attempted_candidates ?(dispatch = Masc.Keeper_attempt_dispatch.Dispatched) error =
   let attempts = ref [] in
   let _result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"census"
       ~runtime_id_of:(fun candidate -> candidate)
       ~emit_runtime_manifest:emit_manifest_ignored
@@ -368,10 +367,10 @@ let test_census_report () =
    confirm the new value is intended before updating the expectation.
 
    Two properties of this baseline are worth naming, because neither is
-   predictable from reading [lane_should_retry] alone:
+   predictable from reading [Keeper_lane_walk.another_may_serve] alone:
 
    - Every [Internal] row is [false]. [core_error_to_runtime_outcome] returns
-     [None] for [Internal _], so [lane_should_retry] short-circuits before any
+     [None] for [Internal _], so [Keeper_lane_walk.another_may_serve] short-circuits before any
      status is consulted. The official-client runtimes (Codex app-server,
      Claude Code, Antigravity) type provider- and transport-side failures at
      their boundary, so those failures do not reach this decision.
@@ -498,7 +497,7 @@ let route_of error =
 (* Rows where the walk and the route answer differently on purpose, with the
    reason. Empty since #38984: a context overflow used to be routed as a
    terminal fact about the turn's size while the walk still asked a later
-   candidate whose window may be larger ([lane_should_retry]). The route now
+   candidate whose window may be larger ([Keeper_lane_walk.another_may_serve]). The route now
    rotates on it too ([Context_window_exceeded]), so both overflow rows
    (api:context_overflow, projection:capacity_refusal) agree with the walk.
    A new entry needs a reason the two sides must disagree. *)
@@ -607,7 +606,7 @@ let test_request_refusal_preserves_retry_authority () =
    | _ -> Alcotest.fail "provider prose was reclassified as capacity");
   List.iter (fun (label, allow_retry, effect_disposition, expected) ->
     let attempts = ref [] in
-    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"request-refusal" ~runtime_id_of:Fun.id
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> allow_retry)
       ~emit_runtime_manifest:emit_manifest_ignored
@@ -624,7 +623,7 @@ let test_request_refusal_preserves_retry_authority () =
     ; "effect already attempted", true, Masc.Keeper_provider_attempt_effect.Effect_attempted, 1
     ; "effect unknown", true, Masc.Keeper_provider_attempt_effect.Observation_unavailable, 1 ];
   let attempts = ref 0 in
-  let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+  let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
     ~runtime_id:"all-refused" ~runtime_id_of:Fun.id
     ~emit_runtime_manifest:emit_manifest_ignored
     ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->

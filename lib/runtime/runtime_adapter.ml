@@ -1144,32 +1144,11 @@ let resolve_model ~declarations ~declaration ~base_url (provider : Runtime_schem
     (spec : Runtime_schema.model_spec) =
   let open Result.Syntax in
   let* kind = provider_kind_for_http_provider ?declaration provider in
-  (* Vertex AI serves the canonical Gemini model catalog without duplicating
-     [serves_bare_models] onto a second [models.toml] provider row. When a
-     [vertex-gemini] provider omits [catalog-provider] and has no matching
-     provider row of its own, resolve capabilities against the canonical
-     ["gemini"] provider row so Gemini 3 models inherit
-     [Gemini_explicit_cached_content] while Gemini 4 rows keep
-     [No_prompt_cache_wire]. *)
-  let capability_provider_id =
-    match provider.api_format, declaration, provider.catalog_provider with
-    | Runtime_schema.Vertex_gemini_api, None, None -> "gemini"
-    | Runtime_schema.Vertex_gemini_api, (Some _ | None), (Some _ | None)
-    | ( ( Runtime_schema.Messages_api
-        | Runtime_schema.Chat_completions_api
-        | Runtime_schema.Ollama_api
-        | Runtime_schema.Gemini_api
-        | Runtime_schema.Codex_app_server_runtime
-        | Runtime_schema.Claude_code_runtime
-        | Runtime_schema.Acp_runtime )
-      , _
-      , _ ) -> Runtime_schema.catalog_provider_id provider
-  in
   let request_policy =
     Llm_provider.Capabilities.resolve_snapshot_request_policy
       ~snapshot:declarations
       ~wire:kind
-      ~provider_id:capability_provider_id
+      ~provider_id:(Runtime_service_catalog.provider_of_account declarations provider)
       ~model_id:spec.api_name
   in
   let request_path = request_path_for_http_provider ~provider ~declaration ~kind ~base_url in
@@ -1571,6 +1550,7 @@ let codex_app_server_execution (provider : Runtime_schema.provider)
        { cli_path = command
        ; account_home
        ; model = Some spec.api_name
+       ; speed = spec.speed
        ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
        })
 ;;
@@ -1596,6 +1576,7 @@ let codex_app_server_person_execution
              ~integration_id
              ~account_home:home
        ; model = Some spec.api_name
+       ; speed = spec.speed
        ; timeout_s = Env_config_runtime.Official_clients.admission_timeout_sec ()
        })
 ;;
@@ -1703,6 +1684,15 @@ let claude_code_person_execution
     Ok (claude_code_execution_of ~command ~account_home ~spec)
 ;;
 
+let ignored_acp_file_credential (provider : Runtime_schema.provider) =
+  match provider.acp, provider.credentials with
+  | Some { driver = (Kimi_code | Mistral_vibe); _ }, Some (File path) ->
+    not (Filename.is_relative path)
+  | Some { driver = (Antigravity | Muse_code | Grok_build); _ }, Some (File _)
+  | Some _, (None | Some (Env _ | Inline _))
+  | None, (None | Some (Env _ | File _ | Inline _)) -> false
+;;
+
 let acp_execution (provider : Runtime_schema.provider)
     (spec : Runtime_schema.model_spec) : (Runtime_execution.t, string) result =
   match provider.transport with
@@ -1731,19 +1721,30 @@ let acp_execution (provider : Runtime_schema.provider)
     (match provider.acp, provider.credentials with
      | None, (None | Some (Env _ | Inline _ | File _)) ->
        Error (Printf.sprintf "provider %S uses protocol acp without typed ACP options" provider.id)
-     | Some _, Some (Env _ | Inline _) ->
-       Error
-         (Printf.sprintf
-            "provider %S uses protocol acp and accepts only a file credential (or none)"
-            provider.id)
-     | Some _, Some (File path) when Filename.is_relative path ->
-       Error
-         (Printf.sprintf
-            "provider %S uses protocol acp with a relative credential path %S"
-            provider.id
-            path)
-     | Some options, Some (File path) -> Ok (make_acp_execution options ~oauth_source:(Some path))
-     | Some options, None -> Ok (make_acp_execution options ~oauth_source:None))
+     | Some options, None -> Ok (make_acp_execution options ~oauth_source:None)
+     | Some options, Some _ when ignored_acp_file_credential provider ->
+       Ok (make_acp_execution options ~oauth_source:None)
+     | Some options, Some credential ->
+       (match options.driver, credential with
+        | (Kimi_code | Mistral_vibe | Muse_code | Grok_build), (Env _ | Inline _ | File _) ->
+          Error
+            (Printf.sprintf
+               "provider %S runs %S on the login of this computer and must not declare \
+                credentials"
+               provider.id
+               command)
+        | Antigravity, (Env _ | Inline _) ->
+          Error
+            (Printf.sprintf
+               "provider %S uses protocol acp and accepts only a file credential (or none)"
+               provider.id)
+        | Antigravity, File path when Filename.is_relative path ->
+          Error
+            (Printf.sprintf
+               "provider %S uses protocol acp with a relative credential path %S"
+               provider.id
+               path)
+        | Antigravity, File path -> Ok (make_acp_execution options ~oauth_source:(Some path))))
 ;;
 
 let refuse_anthropic_thinking_control_on_official_client

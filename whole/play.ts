@@ -1,8 +1,9 @@
 // One Keeper's call after another, as masc passes them on. What comes back is
 // written down as it came, and what must never be otherwise is checked.
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as pause } from 'node:timers/promises'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { sizeOfWebp } from './pictures.ts'
@@ -95,7 +96,9 @@ interface Content { readonly type: string; readonly text?: string; readonly data
 interface Result { readonly content?: readonly Content[]; readonly isError?: boolean; readonly structuredContent?: unknown; readonly _meta?: unknown }
 
 export let worker: Worker
-let tools = new Map<string, Schema>()
+let tools = new Map<string, Schema>(), records = ''
+/** The first workers have neither a board nor questions for people. */
+export const offers = (tool: string): boolean => tools.has(tool)
 
 interface Begin { readonly state?: string; readonly options?: readonly string[]; readonly folder?: string; readonly env?: Readonly<Record<string, string>> }
 
@@ -103,6 +106,7 @@ interface Begin { readonly state?: string; readonly options?: readonly string[];
 export async function begin({ state = join(room, 'state'), options = ['--folder', shared], folder = carried, env = {} }: Begin = {}): Promise<void> {
   const from = performance.now()
   mkdirSync(state, { recursive: true })
+  records = join(state, 'design-1.sqlite3')
   worker = startWorker(program, ['--state-dir', state, ...options], { folder, env, log: join(out, 'worker.log') })
   const { result: hello } = await worker.ask('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'whole', version: '1' } })
   worker.tell('notifications/initialized')
@@ -194,14 +198,25 @@ export interface Operated<T> { readonly status: 'confirmed' | 'failed_before_eff
 
 export const operate = <T>(action: object): Promise<Operated<T>> => host<Operated<T>>('lane_operator', { action })
 
+/** The numbers of the drafts of each design, newest first, out of the tables themselves. */
+function numbers(): Record<string, readonly number[]> {
+  if (!existsSync(records)) return {}
+  const db = new DatabaseSync(records, { readOnly: true })
+  try {
+    const rows = db.prepare('SELECT design, n FROM drafts ORDER BY design, n DESC').all() as unknown as readonly { readonly design: string; readonly n: number }[]
+    return Object.fromEntries(Map.groupBy(rows, row => row.design).entries().map(([design, of]) => [design, of.map(row => row.n)]))
+  } finally { db.close() }
+}
+
 export async function designCalled(name: string): Promise<Design | undefined> {
   const { status, result } = await operate<Design>({ kind: 'design', design: name })
   return status === 'confirmed' ? result : undefined
 }
-export const newest = async (design: string): Promise<number> => (await designCalled(design))?.drafts[0]?.n ?? 0
+export const newest = async (design: string): Promise<number> => offers('lane_operator') ? (await designCalled(design))?.drafts[0]?.n ?? 0 : numbers()[design]?.[0] ?? 0
 
 /** How many drafts each design has. */
 async function everything(): Promise<Record<string, number>> {
+  if (!offers('lane_operator')) return Object.fromEntries(Object.entries(numbers()).map(([design, of]) => [design, of.length]))
   const { result } = await operate<{ readonly designs: readonly { readonly design: string; readonly drafts: number }[] }>({ kind: 'board' })
   return Object.fromEntries(result.designs.map(d => [d.design, d.drafts]))
 }
@@ -233,6 +248,12 @@ export async function refused(name: string, keeper: string, tool: string, args: 
 export async function drawn(name: string, keeper: string, design: string, n: number): Promise<void> {
   const MOST_LOOKS = 10
   for (let looks = 0; ; looks++) {
+    if (!offers('lane_operator')) {
+      const { pictures } = await call(`${name}-look-again`, keeper, 'design_look', { of: [`${design}/${n}`] })
+      if (!pictures.length && looks < MOST_LOOKS) continue
+      check(`${name}: ${design}/${n} is drawn`, pictures.length === 1)
+      return
+    }
     const found = (await designCalled(design))?.drafts.find(draft => draft.n === n)
     if (found?.state !== 'drawing' || looks === MOST_LOOKS) { check(`${name}: ${design}/${n} is drawn`, found?.state === 'drawn', `${found?.state}, ${found?.why ?? ''}`); return }
     await call(`${name}-look-again`, keeper, 'design_look', { of: [`${design}/${n}`] })

@@ -190,9 +190,9 @@ the tool results it saved in its own folder. Keepers get MASC's skill catalog th
 `keeper_skill` at every posture. `driver` is required; `account-home` is refused. Use
 `strip-env` when a host API-key variable must be removed so the client uses its
 subscription login (for example, `strip-env = ["MISTRAL_API_KEY"]` on `vibe-acp`
-so it uses the host OS keyring). `credentials` may be omitted or a `file`
-credential naming an absolute path (`oauth_source` for Antigravity); `env` and
-`inline` credentials are refused.
+so it uses the host OS keyring). Only `antigravity` uses a `credentials` file.
+Kimi and Vibe ignore an absolute file path and use the client's login.
+Muse and Grok refuse any `credentials` declaration. See §2 before updating.
 
 `muse_code` differs from the other drivers in four ways (muse 1.4.25):
 
@@ -332,7 +332,15 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   and the effort of the step may not take effect: which of the two a model runs
   at was not measured.
 - Sessions live under `.local/share/muse` in the host's own `HOME` (first
-  bullet), not in the operator's store. Every run's skill catalog holds Muse's
+  bullet), not in the operator's store. Muse keeps every session it saved, and
+  a Keeper resumes only one that its own session records name
+  (`.masc/keepers/<Keeper>/official-client-runtime`). So before a new Muse host
+  of a Keeper starts, MASC removes the other sessions from the Keeper's `HOME`,
+  with the index and the views Muse makes from them. If a record is unreadable
+  or the folder for this turn's resume is missing, all stay in place. A fresh
+  start can replace the record of an interrupted turn. Its session is then
+  removed unless another record still names it. The Keeper log reports how
+  many session folders were removed and kept. Every run's skill catalog holds Muse's
   bundled skills and its bundled plugins' skills; the operator's personal
   skills and installed plugins are not in that `HOME`. The host reports no
   per-turn token counts over ACP, only the
@@ -540,7 +548,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
 | Key | Meaning |
 | --- | --- |
 | `type = "env"`, `key = <NAME>` | read the environment variable `NAME` of the server |
-| `type = "file"`, `path = <path>` | read a raw key from a file; absolute, or starting with `~/` |
+| `type = "file"`, `path = <path>` | an absolute path to the account's key or OAuth file. A leading `~/` expands to the server user's home. |
 | `type = "inline"`, `value = <key>` | the key itself; avoid for real secrets |
 
 Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
@@ -558,15 +566,24 @@ Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
 - **`claude-code`** needs none, since the client keeps its own login. A `file`
   credential makes it run on that API key instead; `env` and `inline` are refused.
 - **`codex-app-server`** must not declare one: the client keeps its own login.
-- **`acp`** takes none, or a `file` with an absolute path, which is how an Antigravity
-  account names the OAuth file of its login; `env` and `inline` are refused.
+- **`acp`** clients keep their own login. Antigravity can use an absolute `file`
+  path to its OAuth credentials. Kimi and Vibe ignore an absolute `file` setting.
+  The startup log and `masc doctor` name the unused setting. Muse and Grok
+  refuse declared credentials. All ACP clients refuse relative paths, `env`
+  and `inline`.
+
+Before updating, check each `[providers.<name>]` with `protocol = "acp"` and
+`driver = "kimi_code"` or `"mistral_vibe"`. If it declares `credentials`, check
+which login the client uses under the server's user and `strip-env` settings.
+Remove the declaration if that is the intended account. If the account must
+come from a file, choose a client that reads that file before using the order.
 
 How each is read:
 
 - `env`: while the variable is empty, the server goes past the account to the next
   one. `OLLAMA_CLOUD_API_KEY` is read from `OLLAMA_API_KEY` when it is empty.
-- `file`: a regular file owned by the server's user, with no group/other permission
-  bits, that holds a raw key on one line and no JSON document.
+- A `file` for an API key must be a regular file owned by the server's user,
+  with no group/other permission bits. It holds a raw key on one line.
 
 A key file that cannot be read costs only its account, as an empty variable does. So
 does a Codex home whose `config.toml` MASC cannot use. The server sends the account no
@@ -820,12 +837,14 @@ its conversation. Without one of them the service or MASC does what it does on i
 | `compaction-keep-ratio` | number from 0, below 1 | ACP clients | how much of the newest history such a summary leaves as it is; `[official_clients]` `compaction_keep_ratio` without it |
 | `tail-window-messages` | positive int | official clients | the start of the history a new session is given moves in steps of this many messages |
 | `agent-compaction-threshold` | number above 0, below 1 | Muse Code | how full of the step's window the client gets before it compacts its own session |
+| `speed` | `fast`\|`ultrafast` | Codex | answer faster, for more of the plan's usage ([Codex speed](https://learn.chatgpt.com/docs/agent-configuration/speed), [what it uses](https://learn.chatgpt.com/codex/pricing)). Without it MASC asks for nothing |
 
-A step of an order, or a media seat, may write any of these at an HTTP service, and the
-last four at an official client, which writes its own requests. A step of an internal
-job takes fewer (§6). A value its reader cannot carry is refused, with one exception:
-`context-rollover-threshold`, `compaction-keep-ratio` and `tail-window-messages` do
-nothing at a service that does not read them.
+A step of an order, or a media seat, may write any of these but `speed` at an HTTP
+service. An official client writes its own requests: it takes the four before `speed`,
+and Codex takes `speed` too. A step of an internal job takes fewer (§6). A value its
+reader cannot carry is refused, with one exception: `context-rollover-threshold`,
+`compaction-keep-ratio` and `tail-window-messages` do nothing at a service that does
+not read them.
 
 - `effort = "none"` or `thinking = false` goes out with the request or the step
   is refused. A model described under `[runtime.services]` that reasons
@@ -840,6 +859,12 @@ nothing at a service that does not read them.
   MASC asks for the highest one that is not above `effort`. When all are above it,
   Codex gets the lowest it offers and an ACP client keeps its own. Muse Code takes
   the level when it starts (§2).
+- An account of Codex says which speeds it offers for a model when it runs. MASC asks
+  for the fastest one that is not above `speed`, and for none when the account offers
+  none: the turn then runs as if the step had no `speed`, and is not refused. A list
+  that cannot be read fails the turn, as it does for `effort`. The log line `Codex speed`
+  of a Keeper's turn says what the step asked for and what MASC sent. The speed is of
+  that turn alone: a turn sent without one runs at the speed the conversation has.
 - Two steps that ask for the same thing share their calls. A walk calls each
   account with one model and one set of values once: a later step that comes to
   the same call goes past it.
@@ -1071,12 +1096,8 @@ finds no file writes the one MASC ships with and starts on that.
 | --- | --- |
 | a top-level table, or a table or a key of `[runtime]`, that nothing reads | the message says where an account, a model that answers and a model no catalog describes are written |
 | an unknown key in a table of §2 to §6 | only declared names are accepted |
-| `kind` on a catalogued account | the catalog row owns that fact |
-| `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
 | `kind` on an official client | it speaks no HTTP dialect |
-| `messages-http` with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
 | `catalog-provider` naming no catalog row, beside the account's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked for an account that is on and that a step calls |
-| credentials on `codex-app-server` or `vertex-gemini`; `env`/`inline` credentials on `claude-code` or `acp` | the client or Google's default credentials own the login (§2) |
 | missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex |
 | `healthcheck.path` not starting with `/` | must be absolute |
@@ -1114,13 +1135,21 @@ finds no file writes the one MASC ships with and starts on that.
 | `steps` of a job that is on that no account that is on answers | nobody to call |
 | a Fusion seat that names no order of the file | each run of that preset would fail there |
 | an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
-| a call to an account whose `credentials` name a file that is missing, relative, open to others, or no raw key | nothing could call the account (§2) |
+| a call to an account whose API key file is missing, relative, open to others, or holds no raw key | nothing could call the account (§2) |
+| a call to a catalogued account with a `kind` | the catalog row owns that fact |
+| a call to an `ollama-http`, `gemini-http` or `vertex-gemini` account with a `kind` | the protocol already fixes the dialect |
+| a call to a `messages-http` account with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
+| a call to a `codex-app-server` or `vertex-gemini` account, or to a Muse or Grok `acp` account, with `credentials` | the client or Google's default credentials own the login (§2) |
+| a call to a `claude-code` or `acp` account with `env`/`inline` credentials, or to an `acp` account with a relative file path | the client keeps its own login or requires an absolute file path (§2) |
 
 What the file had before the change does not stop it. Such a step can be in a file that
 was edited by hand, or come to that under the catalog of a newer build. A server that
-starts on one logs it, goes past it and lists it in `steps_passed_over` of `/health`. An
-order that has no other step refuses the file; a job or a media seat is unavailable by
-itself.
+starts on one logs it, goes past it and lists it in `steps_passed_over` of `/health`. Of
+a step that another of its accounts answers, it goes past the one account. An order that
+has no other step refuses the file; a job or a media seat is unavailable by itself.
+`masc doctor`, `masc setup` and `masc runtime-verify` judge the file as such a server
+does, and say what it goes past. `masc-lane-cli-probe` and
+`masc-keeper-capability-probe` come up on it the same way.
 
 **At a call**
 

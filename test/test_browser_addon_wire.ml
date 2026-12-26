@@ -96,8 +96,7 @@ let results () =
     [Ok (B.Answered payload);Ok B.Lane_absent;Ok B.Timed_out;Ok (B.Refused "unknown outcome");
      Ok (B.Rejected_before_effect "guard failed");Error (B.Selected_client_disconnected id);
      Error (B.Activity_rejected (B.Lane_off B.Lane_name.Live));Error (B.Activity_rejected B.Activity_unavailable);
-     Error B.No_live_client;Error (B.Ambiguous_clients [id]);
-     Error (B.Transport_unsupported {client_id=id;transport=B.Ego_task_space;capability=B.Touch_input})];
+     Error B.No_live_client;Error (B.Ambiguous_clients [id])];
   List.iter (fun reply -> check bool "service reply retained" true
     (ok (W.reply_of_json (W.reply_to_json reply))=reply))
     [W.Poll_result {command=None;state_id="snapshot-1"};

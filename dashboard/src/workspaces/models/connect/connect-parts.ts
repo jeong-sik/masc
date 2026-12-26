@@ -109,7 +109,7 @@ export const showWhole = (element: HTMLElement | null): void => { element?.scrol
 const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
   connect: { ko: '연결하는 중입니다.', en: 'Connecting.' },
   place: { ko: '순서에 넣는 중입니다.', en: 'Putting it into the order.' },
-  replace_key: { ko: '키를 바꾸는 중입니다.', en: 'Replacing the key.' },
+  replace_key: { ko: '키를 교체하는 중입니다.', en: 'Replacing the key.' },
   take_back: { ko: '되돌리는 중입니다.', en: 'Taking it back.' },
 }
 
@@ -117,7 +117,7 @@ const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
 function Unheard() {
   return html`
     <p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p>
-    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}<//></div>
+    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 불러오기', 'Reload')}<//></div>
   `
 }
 
@@ -132,7 +132,7 @@ const FAILED: Readonly<Record<Act, BilingualCopy>> = {
   connect: { ko: '연결하지 못했습니다.', en: 'Could not connect it.' },
   sign_in: { ko: '로그인하지 못했습니다.', en: 'Could not sign in.' },
   place: { ko: '순서에 넣지 못했습니다.', en: 'Could not put it into an order.' },
-  replace_key: { ko: '키를 바꾸지 못했습니다.', en: 'Could not replace the key.' },
+  replace_key: { ko: '키를 교체하지 못했습니다.', en: 'Could not replace the key.' },
   take_back: { ko: '되돌리지 못했습니다.', en: 'Could not take it back.' },
 }
 
@@ -162,8 +162,16 @@ const UNKNOWN: Readonly<Record<Extract<RowOutcome, { readonly kind: 'unheard' }>
     en: 'The connection was cut. The login may have gone through.',
   },
   replace_key: {
-    ko: '서버의 답을 받지 못해 키가 바뀌었는지 모릅니다. 계정이 답하지 않으면 키를 다시 넣으세요.',
-    en: 'No answer came, so it is not known whether the key was replaced. If the account does not answer, paste the key again.',
+    ko: '키가 바뀌었는지 확인하지 못했습니다. 키를 다시 넣기 전에 계정 상태를 확인하세요.',
+    en: 'Could not confirm whether the key was replaced. Check the account status before pasting the key again.',
+  },
+  connect: {
+    ko: '계정이 연결됐는지 확인하지 못했습니다. 다시 연결하기 전에 계정 목록을 확인하세요.',
+    en: 'Could not confirm whether the account was connected. Check the account list before trying again.',
+  },
+  take_back: {
+    ko: '연결이 해제됐는지 확인하지 못했습니다. 다시 시도하기 전에 계정 목록을 확인하세요.',
+    en: 'Could not confirm whether the account was disconnected. Check the account list before trying again.',
   },
 }
 
@@ -177,7 +185,7 @@ export function outcomeWords(outcome: RowOutcome, settings: ModelSettings): stri
     case 'perhaps': {
       const { ko, en } = accountName(settings, outcome.account)
       return say(
-        `연결하는 동안 서버의 답을 받지 못했습니다. 그 사이에 ${ko} 계정이 생겼습니다.`,
+        `연결하는 동안 서버의 응답을 받지 못했습니다. 그 사이에 ${ko} 계정이 생겼습니다.`,
         `No answer came while it was being connected. The ${en} is new since.`,
       )
     }

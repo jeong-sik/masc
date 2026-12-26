@@ -129,14 +129,13 @@ let lifecycle_action_suffix = function
 
 let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_action)
     state agent_name req reqd =
-  let req_path = Http.Request.path req in
   let action_wire = lifecycle_action_to_string action in
   let tool_name = lifecycle_action_tool_name action in
   let suffix = lifecycle_action_suffix action in
-  let name = extract_keeper_name_for_post req_path suffix in
-  if String.length name = 0 then
-    respond_error reqd "keeper name is required"
-  else
+  match extract_keeper_name_for_suffix (Http.Request.path req) suffix with
+  | Error reason -> respond_error reqd reason
+  | Ok keeper ->
+    let name = Keeper_id.Keeper_name.to_string keeper in
     let workspace_scope = Mcp_server.workspace_scope state in
     let config = workspace_scope.config in
     let persist_keeper_pause () =
@@ -218,7 +217,13 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                 let parsed = Yojson.Safe.from_string raw in
                 match parsed with
                 | `Assoc fields ->
-                    Ok (`Assoc (("name", `String name) :: List.remove_assoc "name" fields))
+                    (* The check every other caller of the tool passes. The
+                       clear reads [preserve_system_prompt] as absent when it
+                       is misspelled or not a boolean, and what it then takes
+                       away does not come back. *)
+                    Tool_input_validation.check_registered
+                      ~name:tool_name
+                      (`Assoc (("name", `String name) :: List.remove_assoc "name" fields))
                 | _ ->
                     Error "request body must be a JSON object"
               with

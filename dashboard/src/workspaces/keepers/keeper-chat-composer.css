@@ -27,6 +27,42 @@
   min-width: 0;
 }
 
+/* A message that did not go out, while another one is written in the box. */
+.kp-unsent-list {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
+.kp-unsent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* Where the row has no room for words this wide, its buttons go under them. */
+.kp-unsent > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.kp-unsent:not(.ap-error) {
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  font-size: var(--fs-13);
+}
+
+.kp-unsent-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 1279px) {
   .kp-chat-main {
     overflow-y: auto;

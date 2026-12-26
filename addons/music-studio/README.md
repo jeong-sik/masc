@@ -2,6 +2,8 @@
 
 Music Studio is a native Lane Add-on for the workspace's music library. Its worker lists projects, reads track summaries, creates MIDI songs, and adds, changes and removes notes of an editable track. The terminal and Dashboard editors share those project IDs and save revisions. Audio output and local Cubase handoff run on the musician's device.
 
+See [악보에서 연주하고 구간별로 작곡하기](../../docs/guides/MUSIC-STUDIO-SCORE.md) for the Dashboard score editor, TAB, bar and track changes, scales, the fretboard, comparison and questions for an invited Keeper.
+
 ## Install in a workspace
 
 masc brings the worker (`masc-addon-worker music-studio`), the page of the Dashboard and the programs that read and write songs. The programs need Node.js 22 or newer on the MASC host's `PATH`. Declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:
@@ -34,6 +36,13 @@ Operators administer the library and project access through the host's private o
 `list` returns a page of projects, `inspect` takes a `project_id` and returns track IDs and a save revision, and `create` takes a song title. `add_note` takes the project ID, that revision, a track ID (`part_id`), start and duration in project ticks, MIDI pitch (0–127) and velocity (1–127). The response reports whether the worker confirmed the operation. If another editor has saved since inspection, read the current revision before editing. If a write response is lost, inspect the library before repeating it.
 
 For a WAV project, `inspect` returns its sample rate, channels, original frame count and current edit. Use private `edit_audio` with `project_id`, `revision`, `start_frame` (inclusive), `end_frame` (exclusive), `gain_db`, `fade_in_frames` and `fade_out_frames`. The TUI and Dashboard render these settings against the original audio.
+
+For a saved passage, `music_read_notes` returns the musician's assigned
+`section` in each timing row where the range includes section settings.
+It becomes `null` between sections. Follow `timing.next_offset` with
+`timing_offset` for changes to meter, tempo or section. A hand-picked
+`fingering` on a note reports its string (1 is the top row of TAB), capo
+and fret relative to the capo. Automatic choices stay in the editor.
 
 ## Arrange a song with a Keeper
 

@@ -74,7 +74,7 @@ let failure_row_json (request, wake, reaction) =
     ]
 ;;
 
-let to_json config =
+let to_json ~caller config =
   let schema = "schema", `String "masc.dashboard.schedule_failures.v1" in
   match Schedule_store.read_state_result config with
   | Error error ->
@@ -101,7 +101,8 @@ let to_json config =
       List.filter_map
         (fun (request, wake) ->
           let reaction = failed_turn_json snapshot wake in
-          if Option.is_some reaction || dispatch_failed wake
+          if (Option.is_some reaction || dispatch_failed wake)
+             && Tool_schedule.schedule_readable_by ~config ~caller request
           then Some (request, wake, reaction)
           else None)
         latest

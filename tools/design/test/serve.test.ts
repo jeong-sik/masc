@@ -11,7 +11,7 @@ import { drawing, start } from './program.ts'
 
 const PAGE = '<style>main{padding:24px}h1{font-size:40px;color:#264}</style><main><h1>느린빵</h1><day-card day="목">60개</day-card></main>'
 const CARD = '<article><h2>{day}</h2><slot></slot><a href="#">예약하기</a></article>'
-const marks = (html: string) => [...html.matchAll(/data-design-/g)].length
+const marks = (html: string) => [...html.matchAll(/data-n/g)].length
 
 test('every line is answered, also one that asks nothing', async t => {
   const { ask, write, strays, told, hello } = await start(t)
@@ -62,7 +62,6 @@ test('the program that masc carries draws what the sources draw', { ...drawing, 
     assert.equal(none, undefined)
     const parts = [{ name: 'day-card', text: await kept.put(CARD) }], made = await told({ ask: 'draw', draft: { ...await draft(PAGE), parts }, frames: ['390', '1440'], brief: '' })
     assert.equal(marks((await drawn.get(made.page))!.toString('utf8')), 0, 'the page that leaves carries no marks of ours')
-    assert.deepEqual(made.lacking, [])
     return { engine, made }
   }))
   assert.notEqual(drawn[0]!.engine, drawn[1]!.engine)

@@ -20,13 +20,13 @@ import { err, ok, type Result } from '../lib/result'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 import { decodeFailed } from '../core/transport'
 
-interface OpenKeeperAskChoice {
+export interface OpenKeeperAskChoice {
   readonly choiceId: string
   readonly label: string
   readonly description: string | null
 }
 
-interface OpenKeeperAskQuestion {
+export interface OpenKeeperAskQuestion {
   readonly questionId: string
   readonly header: string
   readonly prompt: string
@@ -38,6 +38,7 @@ interface OpenKeeperAskQuestion {
 export interface OpenKeeperAsk {
   readonly askId: string
   readonly keeper: string
+  /** Unix seconds; null when the row carries no readable time. */
   readonly askedAt: number | null
   readonly context: string | null
   readonly promptSummary: string | null

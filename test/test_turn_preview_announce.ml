@@ -55,6 +55,20 @@ let test_only_the_shown_writer_reports () =
       !heard)
 ;;
 
+let store_keeper config keeper_name =
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "trace_id", `String ("trace-" ^ keeper_name);
+                "activation_mode", `String "manual" ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  match Keeper_meta_store.replace_snapshot config meta with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
 let test_a_burst_is_sent_once_after_the_interval () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -68,17 +82,7 @@ let test_a_burst_is_sent_once_after_the_interval () =
       Fs_compat.remove_tree base_path)
     (fun () ->
       ignore (Workspace.init config ~agent_name:None);
-      let meta =
-        match Masc_test_deps.meta_of_json_fixture
-          (`Assoc [ "name", `String keeper_name; "trace_id", `String "trace-preview";
-                    "activation_mode", `String "manual" ])
-        with
-        | Ok meta -> meta
-        | Error detail -> fail detail
-      in
-      (match Keeper_meta_store.replace_snapshot config meta with
-       | Ok () -> ()
-       | Error detail -> fail detail);
+      store_keeper config keeper_name;
       let secret = "preview-announcement-fixture-secret" in
       let secret_file = Filename.concat base_path "test-secret" in
       Out_channel.with_open_bin secret_file (fun out -> output_string out (secret ^ "\n"));
@@ -177,6 +181,108 @@ let test_a_burst_is_sent_once_after_the_interval () =
         | Error err -> fail (Keeper_owner_error.error_to_string err)))
 ;;
 
+type said =
+  | Sent of string
+  | Heard of string
+
+(* A reader that waits for each announcement hears one Keeper before the next
+   is sent, although both changed at once. *)
+let test_a_reader_has_a_turn_between_two_keepers () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  let base_path = Unix.realpath (Filename.temp_dir "turn-preview-turns-" "") in
+  let config = Workspace.default_config base_path in
+  let keeper_names = [ "alpha"; "beta" ] in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_turn_preview_signal.install ignore_writes;
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      ignore (Workspace.init config ~agent_name:None);
+      List.iter (store_keeper config) keeper_names;
+      let said = ref [] in
+      let sent = Eio.Stream.create max_int in
+      let id = "turn-preview-turns" in
+      Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+        ~callback:(fun (event : Sse.external_event) ->
+          match
+            ( Json_util.assoc_string_opt "type" event.ext_payload
+            , Json_util.assoc_string_opt "name" event.ext_payload )
+          with
+          | Some kind, Some keeper_name
+            when String.equal kind Keeper_turn_preview_signal.changed_event ->
+            said := Sent keeper_name :: !said;
+            Eio.Stream.add sent keeper_name
+          | (Some _ | None), (Some _ | None) -> ())
+        ();
+      Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
+        Eio.Switch.run @@ fun sw ->
+        Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock
+          ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw @@ fun () ->
+        (match Keeper_owner_registry.install_from_store ~sw ~operation_runner:None
+           config with
+         | Ok _ -> ()
+         | Error err -> fail (Keeper_owner_registry.install_error_to_string err));
+        Server_turn_preview_broadcast.install ~sw ~clock;
+        Eio.Fiber.fork_daemon ~sw (fun () ->
+          let rec hear () =
+            let keeper_name = Eio.Stream.take sent in
+            said := Heard keeper_name :: !said;
+            hear ()
+          in
+          hear ());
+        let in_turn = Eio.Stream.create max_int in
+        let told, tell = Eio.Promise.create () in
+        (* Holds the Keeper's Owner slot with a preview of its own, which is
+           what its announcement reads. *)
+        let hold_a_turn keeper_name () =
+          let turn () =
+            let (_ : Keeper_turn_preview.writer) =
+              Keeper_turn_preview.reset ~base_path ~keeper_name ~execution_scope:None
+                ~turn_ref:None ~now:(Unix.gettimeofday ())
+                ~redaction:Keeper_secret_redaction.empty
+            in
+            Eio.Stream.add in_turn ();
+            Eio.Promise.await told
+          in
+          let owner =
+            match Keeper_owner_registry.get ~base_path ~keeper_name with
+            | Ok owner -> owner
+            | Error err -> fail (Keeper_owner_registry.lookup_error_to_string err)
+          in
+          match Keeper_owner.run_maintenance_if_idle owner turn with
+          | Ok (`Ran ()) -> ()
+          | Ok (`Busy _) -> fail "the registered Owner should be idle"
+          | Error err -> fail (Keeper_owner_error.error_to_string err)
+        in
+        let change_both_at_once () =
+          List.iter (fun (_ : string) -> Eio.Stream.take in_turn) keeper_names;
+          Eio.Time.sleep clock quiet_wait_s;
+          said := [];
+          List.iter
+            (fun keeper_name -> Keeper_turn_preview_signal.changed ~base_path ~keeper_name)
+            keeper_names;
+          Eio.Time.sleep clock quiet_wait_s;
+          Eio.Promise.resolve tell ()
+        in
+        Eio.Fiber.all (change_both_at_once :: List.map hold_a_turn keeper_names);
+        match List.rev !said with
+        | [ Sent first; Heard first_heard; Sent second; Heard second_heard ] ->
+          check (list string) "each announcement is heard before the next" [ first; second ]
+            [ first_heard; second_heard ];
+          check (list string) "both Keepers are announced" keeper_names
+            (List.sort String.compare [ first; second ])
+        | said ->
+          failf "the two announcements were: %s"
+            (String.concat ", "
+               (List.map
+                  (function
+                    | Sent name -> "sent " ^ name
+                    | Heard name -> "heard " ^ name)
+                  said))))
+;;
+
 (* A person's Keeper turn tells the account observer stream its progress at
    most once an interval. A change inside the interval waits for a later event
    of the turn, and the text it tells is the end of the answer. A turn that
@@ -265,6 +371,8 @@ let () =
       , [ test_case "only the shown writer reports" `Quick test_only_the_shown_writer_reports
         ; test_case "a burst is sent once after the interval" `Quick
             test_a_burst_is_sent_once_after_the_interval
+        ; test_case "a reader has a turn between two Keepers" `Quick
+            test_a_reader_has_a_turn_between_two_keepers
         ] )
     ; ( "person turn"
       , [ test_case "a person's turn tells its progress once an interval" `Quick

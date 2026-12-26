@@ -259,8 +259,11 @@ let message_events (config : Workspace.config) ~agent_name ~limit :
          | None -> None)
 
 (* A tool call. Two producers write one: the external MCP dispatch path and a
-   Keeper's own turn. Both share the tool_name/success/duration_ms payload. *)
+   Keeper's own turn. Both share the tool_name/success/duration_ms payload.
+   A name that is no Keeper is answered without asking who reads it, so no event
+   holds the words of its call. *)
 let tool_call_event (e : Activity_graph.event) : timeline_event =
+  let e = Tool_execution_row.without_words e in
   let ts = Float.of_int e.ts_ms /. 1000.0 in
   let tool_name =
     Safe_ops.json_string ~default:"unknown" "tool_name" e.payload
@@ -272,7 +275,6 @@ let tool_call_event (e : Activity_graph.event) : timeline_event =
   let duration_ms =
     Safe_ops.json_int ~default:0 "duration_ms" e.payload
   in
-  let error_str = Safe_ops.json_string_opt "error" e.payload in
   let source_str = Safe_ops.json_string_opt "source" e.payload in
   let keeper_turn_id = Safe_ops.json_int_opt "keeper_turn_id" e.payload in
   let agent_core_turn = Safe_ops.json_int_opt "agent_core_turn" e.payload in
@@ -289,7 +291,6 @@ let tool_call_event (e : Activity_graph.event) : timeline_event =
           ("tool_name", `String tool_name);
           ("success", Json_encode.bool_opt success);
           ("duration_ms", `Int duration_ms);
-          ("error", Json_encode.string_opt error_str);
           ("source", Json_encode.string_opt source_str);
           ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
           ("agent_core_turn", Json_encode.int_opt agent_core_turn);

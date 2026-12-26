@@ -67,7 +67,7 @@ it('says which steps go with an account before it is pressed, takes them in one 
   server.saves(at('r2', { services: [], orders: [makeOrder('main', [glm])] }))
   await disconnect(form)
   expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: [{ order: 'main', step: 0 }] }])
-  expect(modelsLine.told.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
+  expect(modelsLine.told.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 제거했습니다.')
 })
 
 it('takes no step that somebody added after the person has seen which ones go', async () => {
@@ -116,7 +116,7 @@ it('names the job that could call nothing any more, instead of asking for the sa
   const form = await opened()
   server.next(nobodyAnswers({ kind: 'job', name: 'librarian_exact', step: null }))
   await disconnect(form)
-  expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('부를 수 있는 모델이 하나도 안 남습니다')
+  expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('호출할 수 있는 모델이 하나도 안 남습니다')
 })
 
 it('says that a key or a login stays only where it is known to', () => {

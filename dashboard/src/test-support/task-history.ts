@@ -3,7 +3,8 @@
 import { act } from '@testing-library/react'
 
 interface HistoryEventFixture {
-  readonly offset: number
+  /** How many of the Task's changes are older. */
+  readonly older: number
   readonly event: unknown
 }
 
@@ -13,38 +14,27 @@ export function taskGid(taskId: string): string {
 }
 
 /** The cursor the server gives an event: passed as `after`, it continues with the older ones. */
-export function taskHistoryCursor(offset: number): string {
-  return `after-${offset}`
+export function taskHistoryCursor(older: number): string {
+  return `after-${older}`
 }
 
 /** `Task.history` with these events, newest first. */
 export function gqlTaskHistoryPage(
   events: readonly HistoryEventFixture[],
-  page: { readonly hasNextPage: boolean } = { hasNextPage: false },
+  page: { readonly hasNextPage?: boolean; readonly unreadableRows?: number } = {},
 ) {
   const last = events.at(-1)
   return {
-    edges: events.map(({ offset, event }) => ({
-      cursor: taskHistoryCursor(offset),
-      node: {
-        __typename: 'TaskHistoryEvent',
-        source: 'ACTIVITY',
-        file: 'activity-events/2026-12/16.jsonl',
-        offset,
-        eventJson: JSON.stringify(event),
-      },
+    edges: events.map(({ older, event }) => ({
+      cursor: taskHistoryCursor(older),
+      node: { __typename: 'TaskHistoryEvent', eventJson: JSON.stringify(event) },
     })),
     pageInfo: {
-      endCursor: last === undefined ? null : taskHistoryCursor(last.offset),
-      hasNextPage: page.hasNextPage,
+      endCursor: last === undefined ? null : taskHistoryCursor(last.older),
+      hasNextPage: page.hasNextPage ?? false,
     },
-    problem: null,
+    unreadableRows: page.unreadableRows ?? 0,
   }
-}
-
-/** `Task.history` when the server stops on a problem: no edges and no further page. */
-export function gqlTaskHistoryProblem(problem: { readonly __typename: string } & Record<string, unknown>) {
-  return { ...gqlTaskHistoryPage([]), problem }
 }
 
 /** Answers `TaskHistorySectionQuery`, which reaches the Task by the id the list shows. */

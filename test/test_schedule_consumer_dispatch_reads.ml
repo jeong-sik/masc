@@ -604,7 +604,7 @@ let test_inbox_failure_settlements () =
 let test_inbox_schedule_store_error () =
   with_workspace @@ fun config ->
   write_file (Filename.concat (Workspace.masc_dir config) "schedules.json") "{invalid";
-  let response = Server_dashboard_schedule_failures.to_json config in
+  let response = failures_for_an_operator config in
   let open Yojson.Safe.Util in
   check string "unreadable store is unknown" "unknown" (member "status" response |> to_string);
   check bool "no successful empty selection" false (member "schedule_store_known" response |> to_bool);

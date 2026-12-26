@@ -452,18 +452,7 @@ let test_is_notification () =
 let test_protocol_version () =
   let params = Some (`Assoc [("protocolVersion", `String "2025-06-18")]) in
   let version = Mcp_transport_protocol.protocol_version_from_params params in
-  Alcotest.(check string) "version extracted" "2025-06-18" version;
-
-  (match Mcp_transport_protocol.validate_protocol_version "2025-06-18" with
-   | Ok version ->
-       Alcotest.(check string) "2025-06-18 is supported" "2025-06-18" version
-   | Error msg -> Alcotest.fail msg);
-
-  match Mcp_transport_protocol.validate_protocol_version "unknown" with
-  | Error msg ->
-      Alcotest.(check bool) "unsupported version rejected" true
-        (String_util.contains_substring msg "Unsupported protocolVersion")
-  | Ok _ -> Alcotest.fail "expected unsupported protocol version to be rejected"
+  Alcotest.(check string) "version extracted" "2025-06-18" version
 
 (* ===== Unit Tests for Response Builders ===== *)
 
@@ -3717,6 +3706,34 @@ let test_handle_request_prompts_list_cursor () =
   Alcotest.(check int) "cursor trims first prompt" 0 (List.length prompts);
   cleanup_dir base_path
 
+(* A script that reads the cursor from a file hands it back with the line end.
+   Every list opens the same page for it, as tools/list does. *)
+let test_handle_request_prompts_list_reads_a_cursor_with_a_line_end () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let page cursor =
+    let request =
+      Yojson.Safe.to_string
+        (`Assoc
+          [
+            ("jsonrpc", `String "2.0");
+            ("id", `Int 211);
+            ("method", `String "prompts/list");
+            ("params", `Assoc [ ("cursor", `String cursor) ]);
+          ])
+    in
+    Mcp_eio.handle_request ~sender:Masc_test_deps.operator_principal ~clock ~sw state (Mcp_request_body.parse request)
+    |> Yojson.Safe.Util.member "result"
+    |> Yojson.Safe.to_string
+  in
+  let cursor = Base64.encode_string "prompts:0" in
+  Alcotest.(check string) "the same page" (page cursor) (page (cursor ^ "\n"));
+  cleanup_dir base_path
+
 let test_handle_request_prompts_get_tool_help () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4031,7 +4048,11 @@ let concrete_uri_of_template uri_template =
 
 let test_listed_resource_uris_have_readers () =
   let check_uri uri =
-    let id, _uri = Mcp.parse_masc_resource_uri uri in
+    let id =
+      match Mcp.parse_masc_resource_uri uri with
+      | Some (id, _) -> id
+      | None -> Alcotest.failf "%s cannot be read" uri
+    in
     Alcotest.(check bool)
       (Printf.sprintf "%s reads as handled id %S" uri id)
       true
@@ -4569,6 +4590,83 @@ let test_handle_request_keeper_memory_access_and_readership () =
       Alcotest.(check int) "newest retained commit (#25) has retained_count=24" 24
         (newest_entry |> member "retained_count" |> to_int))
 
+(* A Direct post that addresses a Keeper opens over MCP to who sees that Keeper,
+   as in the dashboard: a person's Keeper to its owner, an Operator Keeper to an
+   administrator's session. *)
+let test_direct_post_to_a_keeper_opens_to_its_owner_over_mcp () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let was_ready = Eio_guard.is_ready () in
+  Eio_guard.enable ();
+  reset_board_test_globals ();
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      reset_board_test_globals ();
+      if not was_ready then Eio_guard.disable ();
+      cleanup_dir base_path)
+    (fun () ->
+      let state = Mcp_eio.For_testing.create_state ~base_path () in
+      ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
+      let every_name_declared =
+        Masc_board_handlers.Recipient_lookup.make (fun candidate ->
+          Ok
+            (Result.to_option
+               (Masc.Board.Agent_id.parse
+                  (Masc_board_handlers.Recipient_lookup.Candidate.to_string candidate))))
+      in
+      (match
+         Masc.Board_dispatch.init_jsonl ~base_path ~recipient_lookup:every_name_declared ()
+       with
+       | Ok () -> ()
+       | Error _ -> Alcotest.fail "Board_dispatch.init_jsonl failed");
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "fleet-keeper" ]
+      @@ fun fx ->
+      Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+        ~keeper_id:"owned-keeper" ~engine_name:"owned-keeper";
+      let direct_post_to keeper =
+        match
+          Masc.Board_dispatch.create_post ~author:"beta"
+            ~content:("Secret plan for @" ^ keeper)
+            ~post_kind:Masc.Board.Human_post ~visibility:Masc.Board.Direct ()
+        with
+        | Ok post -> Masc.Board.Post_id.to_string post.id
+        | Error e -> Alcotest.fail (Masc.Board.Post_publication_failure.to_string e)
+      in
+      let to_owned = direct_post_to "owned-keeper" in
+      let to_fleet = direct_post_to "fleet-keeper" in
+      let call ~user_id ~role tool arguments =
+        Mcp_eio.handle_request
+          ~sender:(Masc_test_deps.gate_principal ~role (Authz_types.User_id.to_string user_id))
+          ~clock ~sw state
+          (Mcp_request_body.Json
+             (`Assoc
+               [ "jsonrpc", `String "2.0"
+               ; "id", `Int 1
+               ; "method", `String "tools/call"
+               ; "params", `Assoc [ "name", `String tool; "arguments", `Assoc arguments ]
+               ]))
+      in
+      let reads ~user_id ~role post_id =
+        let opened = call ~user_id ~role "masc_board_post_get" [ "post_id", `String post_id ] in
+        let listed = call ~user_id ~role "masc_board_list" [] in
+        ( not Yojson.Safe.Util.(opened |> member "result" |> member "isError" |> to_bool)
+        , String_util.contains_substring (Yojson.Safe.to_string listed) post_id )
+      in
+      let opened_and_listed = Alcotest.(pair bool bool) in
+      let member = reads ~user_id:fx.worker_user_id ~role:Masc_domain.Worker in
+      let admin = reads ~user_id:fx.admin_user_id ~role:Masc_domain.Admin in
+      Alcotest.check opened_and_listed "the owner reads what addresses their Keeper"
+        (true, true) (member to_owned);
+      Alcotest.check opened_and_listed "an administrator does not read it"
+        (false, false) (admin to_owned);
+      Alcotest.check opened_and_listed "an administrator reads what addresses an Operator Keeper"
+        (true, true) (admin to_fleet);
+      Alcotest.check opened_and_listed "a member does not read that"
+        (false, false) (member to_fleet))
+
 let test_handle_request_resources_subscribe_requires_session () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4735,6 +4833,38 @@ let test_trimmed_uri_unsubscribe_clears_subscription () =
              ~session_id:sid ~uri:"masc://status")))
 ;;
 
+(* The uri library raises on this host, and a subscription is read again behind
+   a finished tool call. *)
+let test_a_subscription_that_cannot_be_read_fails_no_call () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run @@ fun sw ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base = Masc_test_deps.setup_test_workspace () in
+    let sid = "unreadable-uri-session" in
+    let uri = "masc://99999999999999999999/x" in
+    Fun.protect
+      ~finally:(fun () ->
+        Masc.Mcp_server_eio_protocol.clear_resource_subscriptions_for_session sid;
+        Masc_test_deps.cleanup_test_workspace base)
+      (fun () ->
+        let state = Masc.Mcp_server_eio.For_testing.create_state ~base_path:base () in
+        let asked meth id =
+          Masc.Mcp_server_eio.handle_request
+            ~sender:Masc_test_deps.operator_principal
+            ~clock:(Eio.Stdenv.clock env)
+            ~sw
+            ~mcp_session_id:sid
+            state
+            (resource_subscription_json ~meth ~id ~uri)
+        in
+        let _ : Yojson.Safe.t = asked "resources/subscribe" 5 in
+        Alcotest.(check unit) "a finished tool call is still answered" ()
+          (Masc.Mcp_server_eio_protocol.maybe_emit_resource_notifications ~success:true
+             ~tool_name:"masc_add_task");
+        Alcotest.(check int) "reading it is the caller's mistake" (-32602)
+          (error_code_exn (asked "resources/read" 6))))
+;;
+
 let test_handle_request_resources_subscribe_roundtrip () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -4883,7 +5013,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   (* Populate World Memory with:
      - a shared workspace fact from keeper-alpha (carrying local source_fact_ids)
      - a private-scoped keeper:alpha fact
-     - a superseded terminal fact *)
+     - two shared peers, one of which will be superseded *)
   let shared_claim = "Shared workspace build invariant" in
   let shared_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:shared_claim in
   ignore
@@ -4946,15 +5076,23 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        ~from_fact_id:shared_id ~to_fact_id:private_id
        ~kind:Refines ~reason:"private-peer-edge-reason"
      |> Result.get_ok);
-  let obsolete_claim = "Obsolete claim to supersede" in
-  let obsolete_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:obsolete_claim in
+  let add_shared_peer ~now claim =
+    let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+    ignore
+      (WM_store.upsert_fact ~base_path ~now ~actor:"librarian:keeper-alpha"
+         ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact
+         ~facets:[ "build" ] ~scope:"workspace"
+         ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
+         ~lifecycle:Working
+       |> Result.get_ok);
+    fact_id
+  in
+  let active_id = add_shared_peer ~now:11.7 "Current workspace build constraint" in
   ignore
-    (WM_store.upsert_fact ~base_path ~now:12.0 ~actor:"librarian:keeper-alpha"
-       ~fact_id:obsolete_id ~claim:obsolete_claim ~category:Masc.Keeper_memory_os_types.Fact
-       ~facets:[ "old" ] ~scope:"workspace"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
-       ~lifecycle:Working
+    (WM_store.add_edge ~base_path ~now:11.8 ~actor:"world_curator"
+       ~from_fact_id:shared_id ~to_fact_id:active_id ~kind:Refines ~reason:"shared refinement"
      |> Result.get_ok);
+  let obsolete_id = add_shared_peer ~now:12.0 "Obsolete claim to supersede" in
   ignore
     (WM_store.transition_fact_lifecycle ~base_path ~now:13.0 ~actor:"world_curator"
        ~fact_id:obsolete_id ~to_lifecycle:Superseded ~reason:"superseded"
@@ -4978,10 +5116,12 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
       resp |> member "result" |> member "contents" |> to_list |> List.hd |> member "text" |> to_string)
   in
 
-  (* 1. A caller who is not an Admin ("keeper-beta"):
+  (* 1. A caller that reads no Keeper (the service "keeper-beta"):
         - blocked (-32007) on world-memory/log and keeper:keeper-alpha fact
-        - sees shared claims with cross-Keeper source_fact_ids scrubbed to [] *)
-  let beta_caller = Masc_test_deps.gate_principal "keeper-beta" in
+        - sees shared claims with every source_fact_ids scrubbed to [] *)
+  let beta_caller =
+    Masc.Request_principal.of_caller (Masc_test_deps.service_caller "keeper-beta")
+  in
   Alcotest.(check int) "non-admin blocked on world-memory/log (-32007)" (-32007)
     (error_code_of (read_direct ~sender:beta_caller 301 "masc://world-memory/log"));
   Alcotest.(check int) "non-admin blocked on sibling private fact scope (-32007)" (-32007)
@@ -4992,14 +5132,6 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   Alcotest.(check int) "non-admin blocked on uppercase PRIVATE: scope (-32007)" (-32007)
     (error_code_of
        (read_direct ~sender:beta_caller 307 ("masc://world-memory/facts/" ^ upper_private_id)));
-  let alpha_caller = Masc_test_deps.gate_principal "keeper-alpha" in
-  let alpha_mixed =
-    Yojson.Safe.from_string
-      (text_of
-         (read_direct ~sender:alpha_caller 308 ("masc://world-memory/facts/" ^ mixed_case_private_id)))
-  in
-  Alcotest.(check string) "owning keeper reads own mixed-case Keeper: fact" mixed_case_private_id
-    Yojson.Safe.Util.(alpha_mixed |> member "fact" |> member "fact_id" |> to_string);
   let beta_claims =
     Yojson.Safe.from_string (text_of (read_direct ~sender:beta_caller 303 "masc://world-memory/claims"))
   in
@@ -5037,47 +5169,17 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   in
   Alcotest.(check int) "cross-Keeper source_fact_ids scrubbed for non-admin reader" 0
     (List.length beta_source_ids);
-  let beta_shared_edges = Yojson.Safe.Util.(beta_shared_fact |> member "edges" |> to_list) in
-  Alcotest.(check bool) "non-admin fact read withholds edge pointing to sibling private fact" false
-    (List.exists
-       (fun e -> String.equal Yojson.Safe.Util.(e |> member "to_fact_id" |> to_string) private_id)
-       beta_shared_edges);
-  Alcotest.(check bool) "non-admin fact read retains workspace-scoped edge" true
-    (List.exists
-       (fun e -> String.equal Yojson.Safe.Util.(e |> member "to_fact_id" |> to_string) obsolete_id)
-       beta_shared_edges);
-
-  (* A fact two Keepers proposed keeps one proposal per Keeper: a reading
-     Keeper sees its own proposal's source ids and none of the other's. *)
-  let joint_claim = "Both Keepers read the same release checklist" in
-  let joint_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:joint_claim in
-  ignore
-    (WM_store.upsert_fact ~base_path ~now:13.5 ~actor:"world_curator"
-       ~fact_id:joint_id ~claim:joint_claim ~category:Masc.Keeper_memory_os_types.Fact
-       ~facets:[ "release" ] ~scope:"workspace"
-       ~provenance:
-         (Proposed_by_keepers
-            [ { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-joint" ] }
-            ; { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:beta-joint" ] }
-            ])
-       ~lifecycle:Canonical
-     |> Result.get_ok);
-  let joint_proposals =
-    Yojson.Safe.from_string
-      (text_of (read_direct ~sender:alpha_caller 309 ("masc://world-memory/facts/" ^ joint_id)))
-    |> Yojson.Safe.Util.(fun json -> json |> member "fact" |> member "provenance" |> member "proposals" |> to_list)
-    |> List.map (fun proposal ->
-      Yojson.Safe.Util.(
-        ( proposal |> member "keeper_id" |> to_string
-        , proposal |> member "source_fact_ids" |> to_list |> List.map to_string )))
+  let beta_peers =
+    Yojson.Safe.Util.(
+      beta_shared_fact |> member "edges" |> to_list
+      |> List.map (fun edge -> edge |> member "to_fact_id" |> to_string))
   in
-  Alcotest.(check (list (pair string (list string))))
-    "a Keeper sees its own proposal's sources and not the other Keeper's"
-    [ "keeper-alpha", [ "sha256:alpha-joint" ]; "keeper-beta", [] ]
-    joint_proposals;
+  Alcotest.(check (list string))
+    "only the active shared peer is reachable, excluding private and superseded peers"
+    [ active_id ] beta_peers;
 
-  (* 2. An Admin sees world-memory/log and full provenance, while Superseded facts
-        remain filtered out by default (-32602). *)
+  (* 2. An administrator sees world-memory/log and the provenance of a Keeper they read,
+        while Superseded facts remain filtered out by default (-32602). *)
   let admin_log =
     Yojson.Safe.from_string
       (text_of (read_direct ~sender:Masc_test_deps.operator_principal 401 "masc://world-memory/log"))
@@ -5130,24 +5232,127 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let msgs_json = Yojson.Safe.from_string (text_of msgs_resp) |> Yojson.Safe.Util.to_list in
   Alcotest.(check int) "messages.json clamps ?limit=1000000000 to 500 and survives corrupt files"
     500 (List.length msgs_json);
-  let events_dir = Filename.concat (Filename.concat base_path ".masc") "events" in
-  Fs_compat.mkdir_p events_dir;
+  let month = Filename.concat base_path ".masc/events/2026-11" in
+  Fs_compat.mkdir_p month;
   let event_lines =
     String.concat "\n" (List.init 510 (fun i -> Printf.sprintf {|{"seq":%d}|} i)) ^ "\n"
   in
-  Fs_compat.save_file (Filename.concat events_dir "events.jsonl") event_lines;
+  Fs_compat.save_file (Filename.concat month "22.jsonl") event_lines;
   let events_resp =
     read_direct ~sender:Masc_test_deps.operator_principal 502 "masc://events.json?limit=1000000000"
   in
   let events_json = Yojson.Safe.from_string (text_of events_resp) |> Yojson.Safe.Util.to_list in
-  Alcotest.(check bool) "events.json clamps ?limit=1000000000 to <= 500" true
-    (List.length events_json <= 500)
+  Alcotest.(check int) "events.json clamps ?limit=1000000000 to 500" 500
+    (List.length events_json)
+
+(* What a Keeper keeps to itself in World Memory is read by those who read that
+   Keeper: its owner, not an administrator and not a service that bears the
+   Keeper's name. *)
+let test_world_memory_of_a_keeper_opens_to_its_readers () =
+  let module WM_types = Masc.World_memory_types in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
+  let remember ~claim ~scope ~provenance =
+    let fact_id =
+      WM_types.fact_id_of_claim ~scope:(Result.get_ok (WM_types.scope_of_string scope)) ~claim
+    in
+    ignore
+      (Masc.World_memory_store.upsert_fact ~base_path ~now:10.0 ~actor:"librarian:keeper-alpha"
+         ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact ~facets:[ "release" ]
+         ~scope ~provenance ~lifecycle:WM_types.Working
+       |> Result.get_ok);
+    fact_id
+  in
+  let private_fact =
+    remember ~claim:"Alpha private working note" ~scope:"Keeper:keeper-alpha"
+      ~provenance:
+        (WM_types.Proposed_by
+           { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-private" ] })
+  in
+  let joint_fact =
+    remember ~claim:"Both Keepers read the same release checklist" ~scope:"workspace"
+      ~provenance:
+        (WM_types.Proposed_by_keepers
+           [ { keeper_id = "keeper-alpha"; source_fact_ids = [ "sha256:alpha-joint" ] }
+           ; { keeper_id = "keeper-beta"; source_fact_ids = [ "sha256:beta-joint" ] }
+           ])
+  in
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"keeper-alpha" ~engine_name:"keeper-alpha";
+  let read sender uri =
+    Mcp_eio.handle_request ~sender ~clock ~sw state
+      (Mcp_request_body.Json
+         (`Assoc
+           [ "jsonrpc", `String "2.0"
+           ; "id", `Int 1
+           ; "method", `String "resources/read"
+           ; "params", `Assoc [ "uri", `String uri ]
+           ]))
+  in
+  let session ~role user_id =
+    Masc_test_deps.gate_principal ~role (Authz_types.User_id.to_string user_id)
+  in
+  let owner = session ~role:Masc_domain.Worker fx.worker_user_id in
+  let admin = session ~role:Masc_domain.Admin fx.admin_user_id in
+  let service =
+    Masc.Request_principal.of_caller (Masc_test_deps.service_caller "keeper-alpha")
+  in
+  let open Yojson.Safe.Util in
+  let document who uri =
+    read who uri |> member "result" |> member "contents" |> to_list |> List.hd |> member "text"
+    |> to_string |> Yojson.Safe.from_string
+  in
+  let fact_uri id = "masc://world-memory/facts/" ^ id in
+  Alcotest.(check string) "the owner reads what their Keeper keeps to itself" private_fact
+    (document owner (fact_uri private_fact) |> member "fact" |> member "fact_id" |> to_string);
+  let refusal who = read who (fact_uri private_fact) |> member "error" |> member "code" |> to_int in
+  Alcotest.(check int) "an administrator does not" (-32007) (refusal admin);
+  Alcotest.(check int) "nor does a service with the Keeper's name" (-32007) (refusal service);
+  let sources who =
+    document who (fact_uri joint_fact) |> member "fact" |> member "provenance"
+    |> member "proposals" |> to_list
+    |> List.map (fun proposal ->
+      ( proposal |> member "keeper_id" |> to_string
+      , proposal |> member "source_fact_ids" |> to_list |> List.map to_string ))
+  in
+  let proposals = Alcotest.(list (pair string (list string))) in
+  Alcotest.check proposals "the owner sees the sources of their Keeper's proposal"
+    [ "keeper-alpha", [ "sha256:alpha-joint" ]; "keeper-beta", [] ]
+    (sources owner);
+  Alcotest.check proposals "an administrator sees the sources of neither"
+    [ "keeper-alpha", []; "keeper-beta", [] ]
+    (sources admin);
+  let claims who =
+    document who "masc://world-memory/claims" |> member "claims" |> to_list
+    |> List.map (fun fact -> fact |> member "fact_id" |> to_string)
+    |> List.sort String.compare
+  in
+  Alcotest.(check (list string)) "the owner's claims hold both facts"
+    (List.sort String.compare [ private_fact; joint_fact ])
+    (claims owner);
+  Alcotest.(check (list string)) "an administrator's claims hold the shared one" [ joint_fact ]
+    (claims admin);
+  let log = document admin "masc://world-memory/log" in
+  Alcotest.(check (list string)) "an administrator's log holds the change of the shared one"
+    [ joint_fact ]
+    (log |> member "committed_changes" |> to_list
+     |> List.map (fun change -> change |> member "target_id" |> to_string));
+  Alcotest.(check int) "and counts the other" 1 (log |> member "withheld_change_count" |> to_int)
 
 let eio_tests = [
   "message resources filter posts before the limit", `Quick,
     test_posted_message_resources;
   "world memory MCP auth, active-only filtering, and limit clamps", `Quick,
     test_world_memory_mcp_auth_active_only_and_limit_clamps;
+  "world memory of a Keeper opens to its readers", `Quick,
+    test_world_memory_of_a_keeper_opens_to_its_readers;
   "handle initialize", `Quick, test_handle_request_initialize;
   "handle initialize counteroffers a legacy version", `Quick,
     test_handle_request_initialize_counteroffers_legacy_version;
@@ -5193,6 +5398,8 @@ let eio_tests = [
     test_handle_request_tools_list_rejects_tier_field;
   "handle prompts/list non-empty", `Quick, test_handle_request_prompts_list_non_empty;
   "handle prompts/list cursor", `Quick, test_handle_request_prompts_list_cursor;
+  "handle prompts/list cursor with a line end", `Quick,
+    test_handle_request_prompts_list_reads_a_cursor_with_a_line_end;
   "handle prompts/list rejects invalid cursor", `Quick,
     test_handle_request_prompts_list_rejects_invalid_cursor;
   "handle prompts/get tool_help", `Quick, test_handle_request_prompts_get_tool_help;
@@ -5212,6 +5419,8 @@ let eio_tests = [
   "handle resources/read matrix", `Quick, test_handle_request_resources_read_matrix;
   "handle resources/read keeper memory readership and health", `Quick,
     test_handle_request_keeper_memory_access_and_readership;
+  "a Direct post to a Keeper opens to its owner over MCP", `Quick,
+    test_direct_post_to_a_keeper_opens_to_its_owner_over_mcp;
   "handle resources/templates/list rejects invalid cursor", `Quick,
     test_handle_request_resources_templates_rejects_invalid_cursor;
   "handle resources/subscribe requires session", `Quick,
@@ -5222,6 +5431,8 @@ let eio_tests = [
     test_http_reap_clears_resource_subscriptions;
   "trimmed URI unsubscribe clears subscription", `Quick,
     test_trimmed_uri_unsubscribe_clears_subscription;
+  "a subscription that cannot be read fails no call", `Quick,
+    test_a_subscription_that_cannot_be_read_fails_no_call;
   "handle tools/list filters requested names", `Quick,
     test_handle_request_tools_list_rejects_nonstandard_names_filter;
   "handle tools/list managed profile", `Quick,

@@ -336,7 +336,6 @@ type captured_tool_identity =
   ; files : (string * string) list
   ; payload : Fs_compat.directory_payload
   ; revision : string
-  ; git_wiring : bool
   }
 
 type docker_tool_projection =
@@ -362,89 +361,153 @@ let yaml_scalar_has_value value =
      || String.equal value "~")
 ;;
 
-(* [gh auth login --insecure-storage] writes a deterministic mapping whose
-   credential authority is an [oauth_token] scalar, either directly below a
-   host or below that host's [users] mapping.  Decode that closed shape instead
-   of treating arbitrary non-empty bytes (notably the post-logout [{}]) as an
-   identity.  Unsupported YAML constructs fail closed rather than being
-   guessed into configured state.
+(* One host gh is logged in to, and the token gh sends there. *)
+type host_login =
+  { host : string
+  ; token : string
+  }
 
-   Returns the (host, token) pairs it decoded rather than a bare "yes". One
-   scanner answers both questions asked of this file -- whether an identity is
-   configured, and what the token for a given host is -- because a second
-   decoder of the same bytes is a second thing to keep in step. *)
-let hosts_yaml_stored_tokens content =
-  let lines = String.split_on_char '\n' content in
-  let meaningful =
-    List.filter_map
-      (fun raw_line ->
-         let line = String.trim raw_line in
-         if String.equal line "" || String.starts_with ~prefix:"#" line
-         then None
-         else Some raw_line)
-      lines
-  in
-  match meaningful with
+(* One line of hosts.yml that says something. *)
+type hosts_yml_entry =
+  { column : int
+  ; key : string
+  ; value : string
+  }
+
+(* gh puts quotes around a scalar only where the bare word would not read as
+   text, as a token made of digits. *)
+let unquoted scalar =
+  match String.split_on_char '"' scalar, String.split_on_char '\'' scalar with
+  | [ ""; text; "" ], _ | _, [ ""; text; "" ] -> text
+  | _ -> scalar
+;;
+
+let hosts_yml_entry line =
+  if String.contains line '\t'
+  then Error "GitHub CLI hosts.yml must not contain tab indentation"
+  else (
+    let indentation, text = String.cut_first_while (Char.equal ' ') line in
+    match String.split_first ~sep:":" text with
+    | None -> Error "GitHub CLI hosts.yml contains a non-mapping entry"
+    | Some (key, value) ->
+      (match String.trim key with
+       | "" -> Error "GitHub CLI hosts.yml contains an empty mapping key"
+       | key ->
+         Ok
+           { column = String.length indentation
+           ; key = unquoted key
+           ; value = String.trim value
+           }))
+;;
+
+(* The keys of a mapping stand in the column of its first line. A line further
+   in belongs to the key above it. *)
+let own_scalar name = function
+  | [] -> None
+  | { column = own_column; _ } :: _ as entries ->
+    List.find_map
+      (fun { column; key; value } ->
+         if Int.equal column own_column
+            && String.equal key name
+            && yaml_scalar_has_value value
+         then Some (unquoted value)
+         else None)
+      entries
+;;
+
+let entries_under name = function
+  | [] -> []
+  | { column = own_column; _ } :: _ as entries ->
+    let further_in { column; _ } = column > own_column in
+    (match
+       List.drop_while
+         (fun entry -> further_in entry || not (String.equal entry.key name))
+         entries
+     with
+     | [] -> []
+     | _ :: rest -> List.take_while further_in rest)
+;;
+
+let token_in_use host_entries =
+  match own_scalar "oauth_token" host_entries with
+  | Some _ as token -> token
+  | None ->
+    Option.bind (own_scalar "user" host_entries) (fun user ->
+      entries_under "users" host_entries |> entries_under user |> own_scalar "oauth_token")
+;;
+
+(* git reads the name back from between quotes, in the gitconfig written from
+   these logins. *)
+let is_host_name name =
+  not
+    (String.equal name ""
+     || String.exists (function ' ' | '"' | '\\' -> true | _ -> false) name)
+;;
+
+let rec logins_of_entries = function
   | [] -> Ok []
+  | { column = 0; key = host; value = "" } :: rest ->
+    let below { column; _ } = column > 0 in
+    let+ logins = logins_of_entries (List.drop_while below rest) in
+    (match token_in_use (List.take_while below rest) with
+     | Some token when is_host_name host -> { host; token } :: logins
+     | Some _ | None -> logins)
+  | { column = 0; _ } :: _ -> Error "GitHub CLI host entry must be a mapping"
+  | _ :: _ -> Error "GitHub CLI hosts.yml contains data outside a host mapping"
+;;
+
+(* Whether a Keeper is logged in, which token its calls send and which hosts
+   its git has a credential helper for are all read from this one list.
+
+   gh keeps every account a host was given under [users], each with its token,
+   names the one in use in [user] and copies its token to the host itself. A
+   login as another account and [gh auth switch] change the name and the copy
+   and leave the accounts listed, so a token found under [users] may be one
+   nobody uses any more. gh sends the copy. For a host without one, as in a
+   file written by hand, it sends the token listed for the account in [user]
+   (measured with gh 2.106.0). When none is listed there, the host is not
+   logged in here, whatever the other accounts have. gh may still hold a token
+   for that account: in the keyring of this machine, which a sandbox does not
+   see, or as one it renews itself ([refreshable_oauth_token]), which masc does
+   not read.
+
+   Read as gh reads it: any indentation, quotes, comments, and a space or a
+   carriage return at the end of a line. A line that is no such mapping is an
+   error and not a guess, and so is one with a tab in it.
+
+   The [yaml] library is not used: its binding (3.2.0) never frees a parser,
+   and this file is read for nearly every command a Keeper runs. *)
+let logins_of_hosts_yml contents =
+  let lines =
+    String.split_on_char '\n' contents
+    |> List.filter (fun line ->
+      let text = String.trim line in
+      not (String.equal text "" || String.starts_with ~prefix:"#" text))
+    |> List.map (fun line ->
+      match String.split_first ~sep:" #" line with
+      | Some (text, _comment) -> text
+      | None -> line)
+  in
+  match lines with
   | [ line ] when String.equal (String.trim line) "{}" -> Ok []
-  | _ ->
-    let rec scan active_host found = function
-      | [] -> Ok (List.rev found)
-      | raw_line :: rest ->
-        if String.contains raw_line '\t'
-        then Error "GitHub CLI hosts.yml must not contain tab indentation"
-        else
-          let indentation =
-            let rec count index =
-              if index < String.length raw_line && raw_line.[index] = ' '
-              then count (index + 1)
-              else index
-            in
-            count 0
-          in
-          let line = String.sub raw_line indentation (String.length raw_line - indentation) in
-          if String.equal line "" || String.starts_with ~prefix:"#" line
-          then scan active_host found rest
-          else
-            (match String.index_opt line ':' with
-             | None -> Error "GitHub CLI hosts.yml contains a non-mapping entry"
-             | Some separator ->
-               let key = String.sub line 0 separator |> String.trim in
-               let value =
-                 String.sub
-                   line
-                   (separator + 1)
-                   (String.length line - separator - 1)
-                 |> String.trim
-               in
-               if String.equal key ""
-               then Error "GitHub CLI hosts.yml contains an empty mapping key"
-               else if indentation = 0
-               then
-                 if not (String.equal value "")
-                 then Error "GitHub CLI host entry must be a mapping"
-                 else scan (Some key) found rest
-               else (
-                 match active_host with
-                 | None ->
-                   Error "GitHub CLI hosts.yml contains data outside a host mapping"
-                 | Some host ->
-                   if String.equal key "oauth_token" && yaml_scalar_has_value value
-                   then scan active_host ((host, value) :: found) rest
-                   else scan active_host found rest))
+  | lines ->
+    let* entries =
+      List.fold_right
+        (fun line entries ->
+           let* entry = hosts_yml_entry line in
+           let+ entries = entries in
+           entry :: entries)
+        lines
+        (Ok [])
     in
-    scan None [] meaningful
+    logins_of_entries entries
 ;;
 
-let hosts_yaml_has_stored_token content =
-  Result.map (fun pairs -> pairs <> []) (hosts_yaml_stored_tokens content)
-;;
-
-let hosts_file_has_stored_token ~config_dir hosts_path =
+let logins_of_hosts_file ~config_dir hosts_path =
   match Fs_compat.load_owned_regular_file ~ownership_root:config_dir hosts_path with
   | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
-  | Ok None -> Ok false
-  | Ok (Some content) -> hosts_yaml_has_stored_token content
+  | Ok None -> Ok []
+  | Ok (Some content) -> logins_of_hosts_yml content
 ;;
 
 (* The token this Keeper's gh CLI already holds for [hostname].
@@ -458,25 +521,25 @@ let hosts_file_has_stored_token ~config_dir hosts_path =
 let stored_token ~config ~keeper_name ~hostname =
   let config_dir = config_dir ~config ~keeper_name in
   let hosts_path = Filename.concat config_dir "hosts.yml" in
-  match Fs_compat.load_owned_regular_file ~ownership_root:config_dir hosts_path with
-  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
-  | Ok None ->
+  (* Not [gh auth login]: typed as it stands, it logs in the person who types
+     it and leaves the Keeper as it was. *)
+  let not_logged_in state =
     Error
       (Printf.sprintf
-         "keeper %S has no GitHub CLI identity; authenticate it via the dashboard Keeper Identity panel or 'gh auth login' first"
-         keeper_name)
+         "keeper %S has %s; log it in with 'masc keeper-github login --keeper %s --hostname %s' or on its dashboard page under Messengers, Services & Secrets"
+         keeper_name
+         state
+         keeper_name
+         hostname)
+  in
+  match Fs_compat.load_owned_regular_file ~ownership_root:config_dir hosts_path with
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+  | Ok None -> not_logged_in "no GitHub CLI identity"
   | Ok (Some content) ->
-    (match hosts_yaml_stored_tokens content with
-     | Error _ as error -> error
-     | Ok pairs ->
-       (match List.assoc_opt hostname pairs with
-        | Some token -> Ok token
-        | None ->
-          Error
-            (Printf.sprintf
-               "keeper %S has a GitHub CLI identity but none for %s"
-               keeper_name
-               hostname)))
+    let* logins = logins_of_hosts_yml content in
+    (match List.find_opt (fun { host; _ } -> String.equal host hostname) logins with
+     | Some { token; _ } -> Ok token
+     | None -> not_logged_in ("a GitHub CLI identity but none for " ^ hostname))
 ;;
 
 let inspect_optional_directory path =
@@ -492,7 +555,9 @@ let inspect_optional_directory path =
          path)
 ;;
 
-let existing_config_dir ~config ~keeper_name =
+(* The config directory with the logins its hosts.yml holds, or [None] when it
+   holds none. *)
+let existing_logins ~config ~keeper_name =
   if not (Result.is_ok (Keeper_id.Keeper_name.of_string keeper_name))
   then Error (Printf.sprintf "invalid keeper name: %s" keeper_name)
   else begin
@@ -519,14 +584,12 @@ let existing_config_dir ~config ~keeper_name =
                 | Error _ as error -> error
                 | Ok None -> Ok None
                 | Ok (Some stats) when stats.Unix.st_kind = Unix.S_REG ->
-                  (match
-                     hosts_file_has_stored_token
-                       ~config_dir:keeper_config_dir
-                       hosts_path
-                   with
-                   | Error _ as error -> error
-                   | Ok true -> Ok (Some keeper_config_dir)
-                   | Ok false -> Ok None)
+                  let+ logins =
+                    logins_of_hosts_file ~config_dir:keeper_config_dir hosts_path
+                  in
+                  (match logins with
+                   | [] -> None
+                   | _ :: _ -> Some (keeper_config_dir, logins))
                 | Ok (Some stats) ->
                   Error
                     (Printf.sprintf
@@ -534,6 +597,11 @@ let existing_config_dir ~config ~keeper_name =
                        (Resource_requirement.kind_name stats.Unix.st_kind)
                        hosts_path)))))
   end
+;;
+
+let existing_config_dir ~config ~keeper_name =
+  let+ existing = existing_logins ~config ~keeper_name in
+  Option.map fst existing
 ;;
 
 let load_optional_config_file config_dir filename =
@@ -611,75 +679,48 @@ let git_credential_config_path ~config_dir =
   Filename.concat config_dir git_credential_config_file_name
 ;;
 
-let git_credential_config_env ~has_git_wiring ~config_dir =
-  if has_git_wiring
-  then [ git_config_global_env_name, git_credential_config_path ~config_dir ]
-  else []
+let git_credential_config_env ~config_dir =
+  [ git_config_global_env_name, git_credential_config_path ~config_dir ]
 ;;
 
-let git_credential_docker_args ~has_git_wiring ~config_dir =
-  git_credential_config_env ~has_git_wiring ~config_dir
-  |> List.concat_map (fun (name, value) -> [ "--env"; name ^ "=" ^ value ])
+let git_credential_config_contents logins =
+  let hosts = List.map (fun { host; _ } -> host) logins in
+  let hosts =
+    if List.exists (String.equal default_hostname) hosts
+       && not (List.exists (String.equal "gist.github.com") hosts)
+    then hosts @ [ "gist.github.com" ] else hosts in
+  String.concat "" (List.map (fun host ->
+    Printf.sprintf
+      "[credential \"https://%s\"]\n\thelper = \n\thelper = !gh auth git-credential\n"
+      host) hosts)
 ;;
 
-(* The hostnames this identity is logged into. hosts.yml is gh-owned and
-   stable in shape: a top-level key is a line that starts at column zero and
-   ends with ':'. Nothing else in the file has that shape. *)
-let hostnames_of_hosts_yml contents =
-  String.split_on_char '\n' contents
-  |> List.filter_map (fun line ->
-    let len = String.length line in
-    if len < 2 || line.[0] = ' ' || line.[0] = '\t' || line.[len - 1] <> ':'
-    then None
-    else (
-      let host = String.trim (String.sub line 0 (len - 1)) in
-      if String.equal host "" || String.contains host ' ' || String.contains host '"'
-      then None
-      else Some host))
-;;
-
-let git_credential_config_contents contents =
-  match hostnames_of_hosts_yml contents with
-  | [] -> None
-  | hosts ->
-    let hosts =
-      if List.exists (String.equal default_hostname) hosts
-         && not (List.exists (String.equal "gist.github.com") hosts)
-      then hosts @ [ "gist.github.com" ] else hosts in
-    Some (String.concat "" (List.map (fun host ->
-      Printf.sprintf
-        "[credential \"https://%s\"]\n\thelper = \n\thelper = !gh auth git-credential\n"
-        host) hosts))
-;;
-
-let make_captured_identity ~kind ~files ~revision ~git_wiring =
+let make_captured_identity ~kind ~files ~revision =
   let payload_files = List.map (fun (leaf, content) ->
     Fs_compat.{ leaf; content; permissions = 0o400 }) files in
   match Fs_compat.directory_payload payload_files with
   | Error error -> Error (Fs_compat.directory_payload_error_to_string error)
-  | Ok payload -> Ok { kind; files; payload; revision; git_wiring }
+  | Ok payload -> Ok { kind; files; payload; revision }
 ;;
 
 let capture_identity_contents ~hosts ~config =
   let unconfigured () = make_captured_identity ~kind:Captured_unconfigured
-    ~files:[] ~revision:unconfigured_tool_identity_revision ~git_wiring:false in
+    ~files:[] ~revision:unconfigured_tool_identity_revision in
   match hosts with
   | None ->
     (match config with
      | None -> unconfigured ()
      | Some _ -> Error "GitHub identity config.yml has no hosts.yml")
   | Some hosts ->
-    (match hosts_yaml_has_stored_token hosts with
-     | Error _ as error -> error
-     | Ok false -> unconfigured ()
-     | Ok true ->
-       let gitconfig = git_credential_config_contents hosts in
+    let* logins = logins_of_hosts_yml hosts in
+    (match logins with
+     | [] -> unconfigured ()
+     | _ :: _ ->
        let files = [ "hosts.yml", hosts ]
          @ (match config with None -> [] | Some content -> [ "config.yml", content ])
-         @ (match gitconfig with None -> [] | Some content -> [ "gitconfig", content ]) in
+         @ [ "gitconfig", git_credential_config_contents logins ] in
        make_captured_identity ~kind:(Captured_configured { source_dir = None }) ~files
-         ~revision:(configured_revision_of_contents ~hosts ~config)
-         ~git_wiring:(Option.is_some gitconfig))
+         ~revision:(configured_revision_of_contents ~hosts ~config))
 ;;
 
 let capture_tool_identity ~config ~keeper_name =
@@ -729,10 +770,16 @@ let captured_tool_identity_of_files files =
 let captured_revision (captured : captured_tool_identity) = captured.revision
 let captured_payload (captured : captured_tool_identity) = captured.payload
 
+let captured_git_credential_env (captured : captured_tool_identity) ~config_dir =
+  match captured.kind with
+  | Captured_unconfigured -> []
+  | Captured_configured _ -> git_credential_config_env ~config_dir
+;;
+
 let captured_environment (captured : captured_tool_identity) ~keeper_name ~container_config_dir =
   Exec_ssh_protocol.keeper_git_author_env ~keeper_name
   @ [ "GH_CONFIG_DIR", container_config_dir ]
-  @ git_credential_config_env ~has_git_wiring:captured.git_wiring ~config_dir:container_config_dir
+  @ captured_git_credential_env captured ~config_dir:container_config_dir
 ;;
 
 let local_snapshot_of_capture (captured : captured_tool_identity) =
@@ -768,23 +815,10 @@ let local_snapshot_of_capture (captured : captured_tool_identity) =
   | exception exn -> cleanup_then_raise exn (Printexc.get_raw_backtrace ())
 ;;
 
-let has_git_credential_wiring ~config ~keeper_name =
-  match existing_config_dir ~config ~keeper_name with
-  | Error _ | Ok None -> false
-  | Ok (Some host_dir) ->
-    (match
-       Fs_compat.load_owned_regular_file
-         ~ownership_root:host_dir
-         (Filename.concat host_dir "hosts.yml")
-     with
-     | Error _ | Ok None -> false
-     | Ok (Some contents) -> hostnames_of_hosts_yml contents <> [])
-;;
-
 let microvm_git_credential_env ~config ~keeper_name ~container_config_dir =
-  git_credential_config_env
-    ~has_git_wiring:(has_git_credential_wiring ~config ~keeper_name)
-    ~config_dir:container_config_dir
+  match existing_config_dir ~config ~keeper_name with
+  | Error _ | Ok None -> []
+  | Ok (Some _) -> git_credential_config_env ~config_dir:container_config_dir
 ;;
 
 let git_credential_config_mode = 0o400
@@ -864,33 +898,23 @@ let inspect_git_credential_config ~snapshot ~target ~content =
    again. A token rotation rewrites hosts.yml but not its hostnames, so the
    derived content stays the same. Replacing it anyway swapped the inode
    under a git that was reading it through the mount (#31874). *)
-let write_git_credential_config ~dir_mode_after ~snapshot =
-  match
-    Fs_compat.load_owned_regular_file
-      ~ownership_root:snapshot
-      (Filename.concat snapshot "hosts.yml")
-  with
-  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
-  | Ok None -> Ok false
-  | Ok (Some contents) ->
-    (match git_credential_config_contents contents with
-     | None -> Ok false
-     | Some content ->
-       let target = Filename.concat snapshot git_credential_config_file_name in
-       (match inspect_git_credential_config ~snapshot ~target ~content with
-        | Error _ as error -> error
-        | Ok Git_credential_config_current -> Ok true
-        | Ok Git_credential_config_stale ->
-          Unix.chmod snapshot 0o700;
-          let result =
-            match Fs_compat.save_file_atomic target content with
-            | Error _ as error -> error
-            | Ok () ->
-              Unix.chmod target git_credential_config_mode;
-              Ok true
-          in
-          Unix.chmod snapshot dir_mode_after;
-          result))
+let write_git_credential_config ~dir_mode_after ~snapshot logins =
+  let content = git_credential_config_contents logins in
+  let target = Filename.concat snapshot git_credential_config_file_name in
+  match inspect_git_credential_config ~snapshot ~target ~content with
+  | Error _ as error -> error
+  | Ok Git_credential_config_current -> Ok ()
+  | Ok Git_credential_config_stale ->
+    Unix.chmod snapshot 0o700;
+    let result =
+      match Fs_compat.save_file_atomic target content with
+      | Error _ as error -> error
+      | Ok () ->
+        Unix.chmod target git_credential_config_mode;
+        Ok ()
+    in
+    Unix.chmod snapshot dir_mode_after;
+    result
 ;;
 
 (* The commit names are not part of the GitHub login: every container a
@@ -918,13 +942,13 @@ let git_author_docker_args ~keeper_name =
    without the mount until the keeper's teardown recreates it. *)
 let docker_args_persistent ~config ~keeper_name ~container_masc_dir =
   let author_args = git_author_docker_args ~keeper_name in
-  match existing_config_dir ~config ~keeper_name with
+  match existing_logins ~config ~keeper_name with
   | Error _ as error -> error
   | Ok None -> Ok author_args
-  | Ok (Some host_dir) ->
-    (match write_git_credential_config ~dir_mode_after:0o700 ~snapshot:host_dir with
+  | Ok (Some (host_dir, logins)) ->
+    (match write_git_credential_config ~dir_mode_after:0o700 ~snapshot:host_dir logins with
      | Error _ as error -> error
-     | Ok _has_git_wiring ->
+     | Ok () ->
        let container_dir = container_config_dir ~container_masc_dir ~keeper_name in
        Ok
          (author_args
@@ -943,10 +967,12 @@ let docker_args_persistent ~config ~keeper_name ~container_masc_dir =
    container is adopted: hosts written by logins that happened while no turn
    was watching get their credential wiring without a container restart. *)
 let refresh_git_credential_config ~config ~keeper_name =
-  match existing_config_dir ~config ~keeper_name with
-  | Error _ as error -> error
-  | Ok None -> Ok false
-  | Ok Some dir -> write_git_credential_config ~dir_mode_after:0o700 ~snapshot:dir
+  let* existing = existing_logins ~config ~keeper_name in
+  match existing with
+  | None -> Ok false
+  | Some (dir, logins) ->
+    let+ () = write_git_credential_config ~dir_mode_after:0o700 ~snapshot:dir logins in
+    true
 ;;
 
 let docker_args_for_tool ~config ~keeper_name ~container_masc_dir =
@@ -960,11 +986,11 @@ let docker_args_for_tool ~config ~keeper_name ~container_masc_dir =
   let container_dir = container_config_dir ~container_masc_dir ~keeper_name in
   let author_env = Exec_ssh_protocol.keeper_git_author_env ~keeper_name in
   let environment = captured_environment captured ~keeper_name ~container_config_dir:container_dir in
+  let env_args = List.concat_map (fun (key, value) -> [ "--env"; key ^ "=" ^ value ]) in
   let args =
-    (author_env @ [ "GH_CONFIG_DIR", container_dir ]
-     |> List.concat_map (fun (key, value) -> [ "--env"; key ^ "=" ^ value ]))
+    env_args (author_env @ [ "GH_CONFIG_DIR", container_dir ])
     @ [ "-v"; snapshot ^ ":" ^ container_dir ^ ":ro" ]
-    @ git_credential_docker_args ~has_git_wiring:captured.git_wiring ~config_dir:container_dir in
+    @ env_args (captured_git_credential_env captured ~config_dir:container_dir) in
   Ok { args; environment; identity_state; host_snapshot_dir = snapshot;
        revision = captured.revision; cleanup }
 ;;

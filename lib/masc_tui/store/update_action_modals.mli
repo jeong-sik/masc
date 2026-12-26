@@ -40,8 +40,13 @@ val open_board_comment_for_selected : Model.t -> Model.t * Cmd.t list
 val open_keeper_lifecycle_modal :
   Model.t -> keeper:string -> default_action:string -> Model.t * Cmd.t list
 
+val open_addon_detach_modal : Model.t -> instance_id:string -> Model.t * Cmd.t list
+val open_selected_addon_removal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+
 val open_addon_attach_modal :
-  ?manifest_path:string -> ?run_id:string -> Model.t -> Model.t * Cmd.t list
+  [ `Manual | `Path of string * string
+  | `Package of Wire_lane_addon_packages.addon_package_preview * Wire_lane_addon_packages.carried_package option ] ->
+  Model.t -> Model.t * Cmd.t list
 
 val open_addon_ask_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

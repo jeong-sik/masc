@@ -42,3 +42,8 @@ val columns : string
 (** Those of a table [tracks t] that {!read} takes, separated by commas. *)
 
 val read : Addon_database.row -> (kept, string) result
+
+val for_history : Addon_database.row -> (kept option, string) result
+(** Read the catalog side of a historical left join. No link for an
+    unrecognised identity. Invalid optional ISRC and year are omitted.
+    Current catalog reads and all writes retain their own checks. *)

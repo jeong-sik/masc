@@ -1,6 +1,7 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { act, fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,7 +38,7 @@ import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { lastInboxRequest, shellToasts, viewportWidth } from '../../shell/shell-state'
+import { lastInboxRequest, recordedAsks, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, type SignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -72,7 +73,6 @@ import {
   gqlTaskHistoryFirstRead,
   gqlTaskHistoryNextRead,
   gqlTaskHistoryPage,
-  gqlTaskHistoryProblem,
   shownTaskHistory,
   taskGid,
   taskHistoryCursor,
@@ -87,9 +87,8 @@ import {
   decodeGoalConfirmation,
   decodeGoalPhaseStrict,
   formatMilliCandles,
-  parseCandleMilli,
   preloadWorkSubroute,
-  validateNewGoalInput,
+  validateGoalInput,
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
@@ -367,11 +366,15 @@ describe('workspaces/work', () => {
 
   beforeEach(() => {
     resetAuthStateForTests()
+    // An answer put down for a question lasts as long as the session does.
+    bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
     lastInboxRequest.value = null
+    // The page remembers the questions it answered, and these tests ask the same one again.
+    recordedAsks.value = new Set()
     // The Goals tab reads the Relay store, so no test starts on another's.
     resetRelayEnvironmentForTest()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
@@ -597,7 +600,7 @@ describe('workspaces/work', () => {
   })
 
   it('Goal creation validation enforces measure and non-empty procedure per constitution.xml', () => {
-    const missingProc = validateNewGoalInput({
+    const missingProc = validateGoalInput({
       title: 'Ship renewal',
       measureKind: 'done_when',
       condition: 'All tests pass',
@@ -611,7 +614,7 @@ describe('workspaces/work', () => {
     })
     expect(missingProc.ok).toBe(false)
 
-    const valid = validateNewGoalInput({
+    const valid = validateGoalInput({
       title: 'Keep DOM under 1200',
       measureKind: 'quantity',
       condition: '',
@@ -658,6 +661,54 @@ describe('workspaces/work', () => {
     expect(checkTaskGoalLinkable(tasks[0]!).ok).toBe(true)
     expect(checkTaskGoalLinkable(tasks[1]!)).toEqual({ ok: false, error: 'Already_assigned' })
     expect(checkTaskGoalLinkable(tasks[4]!)).toEqual({ ok: false, error: 'Task_finished' })
+  })
+
+  it('edits the selected Goal through MCP and reads its stored deadline back', async () => {
+    const item = gqlGoal({ id: 'selected', title: 'Check dispatch', priority: 4 })
+    const writes: unknown[] = []
+    let dueDate: string | null = null
+    const workspace = { base_path: '/ws', masc_root: '/ws/.masc' }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([gqlGoal({ id: 'first', title: 'Other' }), { ...item, dueDate }])
+      }
+      if (url.startsWith('/health')) return jsonResponse({ paths: workspace })
+      if (url === '/mcp') {
+        const rpc: unknown = JSON.parse(String(init?.body))
+        if (!isRecord(rpc) || !isRecord(rpc.params) || !isRecord(rpc.params.arguments)) {
+          throw new Error('expected an MCP tool request')
+        }
+        writes.push(rpc.params)
+        const args = rpc.params.arguments
+        if (typeof args.due_date === 'string') dueDate = args.due_date
+        const text = JSON.stringify({
+          status: 'ok', goal_id: args.id, action: 'updated',
+          goal: { id: args.id, title: item.title, due_date: dueDate },
+        })
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="selected"
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const view = within(container)
+    fireEvent.click(view.getByRole('button', { name: '목표 수정' }))
+    const editor = within(view.getByRole('dialog'))
+    fireEvent.input(editor.getByLabelText(/마감일/), { target: { value: '2028-02-29' } })
+    fireEvent.click(editor.getByRole('button', { name: '목표 저장' }))
+    await flushUi()
+    expect(writes).toEqual([expect.objectContaining({
+      name: 'masc_goal_upsert',
+      arguments: {
+        id: 'selected', expected_workspace: workspace, due_date: '2028-02-29',
+        expected_goal: { criterion_revision: item.criterionRevision, priority: 4, phase: 'executing', due_date: null },
+      },
+    })])
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.getByText(/2028-02-29/)).toBeTruthy()
   })
 
   it('Goals tab decodes nested proof_proven verdict + /health runtime_instance_id, scopes verifications strictly to linkedTasks, and dispatches confirmation via TargetLockedAction', async () => {
@@ -1693,16 +1744,13 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
   })
 
-  it('Tasks tab reads a Task history once it is opened, pages through it, and starts over after the ledger changed', async () => {
-    const step = (n: number) => ({ offset: n * 100, event: { kind: `step-${n}` } })
+  it('Tasks tab reads a Task history once it is opened, pages through it, and starts over when asked', async () => {
+    const step = (n: number) => ({ older: n, event: { type: `step-${n}` } })
     const firstPages = [
       gqlTaskHistoryPage([step(3), step(2)], { hasNextPage: true }),
       gqlTaskHistoryPage([step(4), step(3)], { hasNextPage: true }),
     ]
-    const laterPages = [
-      gqlTaskHistoryPage([step(1)], { hasNextPage: true }),
-      gqlTaskHistoryProblem({ __typename: 'TaskHistorySourceChanged' }),
-    ]
+    const laterPages = [gqlTaskHistoryPage([step(1)])]
     const historyReads: { op: string; vars: Record<string, unknown> }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -1721,6 +1769,7 @@ describe('workspaces/work', () => {
         historyReads.push(asked)
         return jsonResponse(gqlTaskHistoryNextRead('task-99', laterPages.shift()!))
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -1746,24 +1795,17 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(historyReads[1]).toEqual({
       op: 'TaskHistorySectionNextPageQuery',
-      vars: { count: 20, cursor: taskHistoryCursor(200), id: taskGid('task-99') },
+      vars: { count: 20, cursor: taskHistoryCursor(2), id: taskGid('task-99') },
     })
     expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
     expect(loadedCount()).toBe('3')
 
-    // The ledger changed before the third page: the loaded events stay, and
-    // the notice offers to read from the start.
-    historyButton('이전 이력 더 불러오기')[0]!.click()
-    await flushUi()
-    expect(shownTaskHistory(container)).toEqual(['step-3', 'step-2', 'step-1'])
     expect(historyButton('이전 이력 더 불러오기')).toEqual([])
-    const reread = taskHistoryDisclosure(container).querySelector<HTMLButtonElement>('[role="alert"] button')!
 
-    reread.click()
+    historyButton('처음부터 다시 읽기')[0]!.click()
     await flushUi()
-    expect(historyReads[3]).toEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } })
+    expect(historyReads[2]).toEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-99' } })
     expect(shownTaskHistory(container)).toEqual(['step-4', 'step-3'])
-    expect(taskHistoryDisclosure(container).querySelector('[role="alert"]')).toBeNull()
     expect(historyButton('이전 이력 더 불러오기')).toHaveLength(1)
 
     // Another Task starts closed and unread.
@@ -1772,7 +1814,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     expect(taskHistoryDisclosure(container).open).toBe(false)
     expect(shownTaskHistory(container)).toEqual([])
-    expect(historyReads).toHaveLength(4)
+    expect(historyReads).toHaveLength(3)
   })
 
   it('Tasks tab keeps a late history answer out of the Task picked after it', async () => {
@@ -1789,8 +1831,9 @@ describe('workspaces/work', () => {
       if (asked?.op === 'TaskHistorySectionQuery') {
         return asked.vars.taskId === 'task-99'
           ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
-          : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-100' } }])))
+          : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-100' } }])))
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -1809,7 +1852,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(shownTaskHistory(container)).toEqual(['step-100'])
 
-    answerFirstTask(jsonResponse(gqlTaskHistoryFirstRead('task-99', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-99' } }]))))
+    answerFirstTask(jsonResponse(gqlTaskHistoryFirstRead('task-99', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-99' } }]))))
     await flushUi()
     expect(shownTaskHistory(container)).toEqual(['step-100'])
   })
@@ -1935,52 +1978,50 @@ describe('workspaces/work', () => {
   it.each([
     {
       status: 200, receipt: { ask_id: 'ask-receipt', recorded: true },
-      message: '답변을 기록했습니다.', terminal: true,
+      message: '답변을 기록했습니다.', shown: null,
     },
     {
       status: 409, receipt: { ask_id: 'ask-receipt', state: 'answered', recorded: true },
-      message: '이미 답변이 기록된 질문입니다.', terminal: true,
+      message: '이미 답변이 기록된 질문입니다.', shown: { value: 'Keep this answer', disabled: false, readOnly: true },
     },
     {
       status: 409, receipt: { ask_id: 'ask-receipt', state: 'withdrawn', recorded: false },
-      message: '철회된 질문입니다.', terminal: true,
+      message: '철회된 질문입니다.', shown: { value: 'Keep this answer', disabled: false, readOnly: true },
     },
     {
       status: 409, receipt: { error: 'untyped conflict' },
-      message: '질문 상태를 다시 확인합니다.', terminal: false,
+      message: '질문 상태를 다시 확인합니다.',
     },
     {
       status: 200, receipt: { ask_id: 'other-ask', recorded: true },
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: 500, receipt: { ask_id: 'ask-receipt', state: 'recording_unconfirmed', recorded: true },
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: 500, receipt: { error: 'confirmation unavailable' },
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: 500, receipt: { ask_id: 'ask-receipt', recorded: false, error: 'queue unavailable' },
-      message: 'Ask 답변 제출 실패: queue unavailable', terminal: false, noReload: true,
+      message: 'Ask 답변 제출 실패: queue unavailable',
     },
     {
       status: 500,
       receipt: { ask_id: 'ask-receipt', recorded: false, error: 'answer admission failed; nothing recorded: invalid queue snapshot' },
       message: 'Ask 답변 제출 실패: answer admission failed; nothing recorded: invalid queue snapshot',
-      terminal: false,
-      noReload: true,
     },
     {
       status: 200, receipt: '{"ask_id":',
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: null, receipt: null,
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
-  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, terminal, noReload }) => {
+  ])('Inbox uses the Ask receipt to decide whether the question is done ($status, $message)', async ({ status, receipt, message, shown = { value: 'Keep this answer', disabled: false, readOnly: false } }) => {
     const clock = stillClock()
     let submitted = false
     let askReads = 0
@@ -2005,7 +2046,7 @@ describe('workspaces/work', () => {
       }
       if (isKeeperAsksOpenRead(url)) {
         askReads += 1
-        // Return the same snapshot again to verify the draft independently of row removal.
+        // The same snapshot again: a list read before the answer still holds the question.
         return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAskFromRest(ask)]) })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
@@ -2019,7 +2060,7 @@ describe('workspaces/work', () => {
       .find((button) => button.textContent?.includes('Provide a reason'))!
     row.click()
     await flushUi()
-    const input = container.querySelector<HTMLInputElement>('.wk-field input')!
+    const input = container.querySelector<HTMLTextAreaElement>('.wk-field textarea')!
     input.value = 'Keep this answer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
@@ -2031,11 +2072,10 @@ describe('workspaces/work', () => {
     await flushUi()
 
     expect(submitted).toBe(true)
-    if (noReload) expect(askReads).toBe(beforeSubmit)
-    else expect(askReads).toBeGreaterThan(beforeSubmit)
+    expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
-    const retained = container.querySelector<HTMLInputElement>('.wk-field input')
-    expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
+    const box = container.querySelector<HTMLTextAreaElement>('.wk-field textarea')
+    expect(box && { value: box.value, disabled: box.disabled, readOnly: box.readOnly }).toEqual(shown)
   })
 
   it('reads the Channel Gate once on the notices of an approval audit, and not on an approval waits notice', async () => {
@@ -2146,26 +2186,23 @@ describe('workspaces/work', () => {
       expect(posts).toEqual([expect.objectContaining({ id: 'gate-47', decision: 'approve' })])
       event('approval:resolved', { id: 'gate-47', keeper_name: 'reviewer', tool_name: 'Post the report', decision: 'approve' })
       await flushUi()
-      expect(container.querySelector('.md-detail [data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(container.querySelector('.md-detail [data-testid="inbox-over"]')).toBeNull()
       expect(container.textContent).not.toContain('대상 리비전이 변경되었습니다')
       expect(container.textContent).not.toContain('sse-')
-      expect(approve()).toBeUndefined()
+      expect(approve()?.disabled).toBe(true)
 
-      // A list read before the decision brings the row back. It stays decided.
+      // Once its own decision is recorded, the Inbox goes on to the other request. A list read before the decision
+      // still holds the first one, which does not come back.
       settlePost(jsonResponse({ ok: true }))
       await flushUi(12)
-      expect(container.querySelector('.md-detail [data-testid="inbox-gate-decided"]')).not.toBeNull()
-      expect(approve()).toBeUndefined()
-
-      // The other request was not decided.
-      row('Update the schedule').click()
-      await flushUi()
-      expect(container.querySelector('[data-testid="inbox-gate-decided"]')).toBeNull()
+      expect(row('Post the report')).toBeUndefined()
+      expect(container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')).toBe('gate-49')
+      expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
       expect(approve()?.disabled).toBe(false)
 
       event('approval:resolved', { id: 'gate-49', keeper_name: 'reviewer', tool_name: 'Update the schedule', decision: 'reject:not now' })
       await flushUi()
-      expect(container.querySelector('[data-testid="inbox-gate-decided"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="inbox-over"]')).not.toBeNull()
       expect(approve()).toBeUndefined()
     } finally {
       spy.mockRestore()
@@ -2798,7 +2835,7 @@ describe('workspaces/work', () => {
     const clock = stillClock()
     const postCalls: { url: string; body: unknown }[] = []
     let waitForNewEpoch = false
-    let approvalReceipt = { settled: true, remembered: false }
+    let approvalReceipt = { settled: false, remembered: false }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
@@ -2926,24 +2963,20 @@ describe('workspaces/work', () => {
       },
     })
 
-    expect(container.textContent).toContain('승인됨')
+    expect(container.textContent).toContain('결정 접수를 확인하지 못했습니다.')
+    expect(container.textContent).not.toContain('승인됨')
 
-    approvalReceipt = { settled: false, remembered: false }
+    approvalReceipt = { settled: true, remembered: false }
     const retryApproval = [...container.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('승인 (Approve)'),
     )!
     retryApproval.click()
     await flushUi()
-    expect(container.textContent).toContain('결정 접수를 확인하지 못했습니다.')
-    expect(container.textContent).not.toContain('승인됨')
+    expect(container.textContent).toContain('승인됨')
+    expect(container.textContent).not.toContain('결정 접수를 확인하지 못했습니다.')
 
-    // 2. Switch to Keeper Ask and verify clearing free-text & deselecting last multi-choice
-    const askRow = [...container.querySelectorAll('button.wk-row-btn')].find((b) =>
-      b.textContent?.includes('Pick targets'),
-    ) as HTMLButtonElement
-    expect(askRow).toBeDefined()
-    askRow.click()
-    await flushUi(2)
+    // 2. The Keeper Ask has the approval's place: verify clearing free-text & deselecting last multi-choice
+    expect(container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')).toBe('ask-55')
 
     const optBtn = [...container.querySelectorAll('button.wk-chip')].find((b) =>
       b.textContent?.includes('Option A'),
@@ -3079,13 +3112,7 @@ describe('workspaces/work', () => {
     }
   })
 
-  it('Candle parses decimal-string *_milli vs numeric balance_milli, distinguishes absent vs 0, uses native progress gauge, and fires Hold Release', async () => {
-    expect(parseCandleMilli('1234500')).toBe(1234500)
-    expect(parseCandleMilli('0')).toBe(0)
-    expect(parseCandleMilli(5000)).toBe(5000)
-    expect(parseCandleMilli(null)).toBeNull()
-    expect(parseCandleMilli('')).toBeNull()
-
+  it('Candle shows the amounts of the ledger, distinguishes absent vs 0, uses native progress gauge, and fires Hold Release', async () => {
     expect(formatMilliCandles('1234500')).toBe('1,234.500')
     expect(formatMilliCandles('0')).toBe('0.000')
     expect(formatMilliCandles(null)).toBe('없음')
@@ -3104,7 +3131,7 @@ describe('workspaces/work', () => {
       supply: {
         issuedMilli: '50000',
         burnedMilli: '0',
-        circulatingMilli: '42500.5',
+        circulatingMilli: '42501',
         totalSupplyMilli: '50000',
         activeKeepers: 1,
       },
@@ -3112,7 +3139,7 @@ describe('workspaces/work', () => {
         {
           keeper: 'sangsu',
           balanceMilli: '50000',
-          decayedMilli: '42500.5',
+          decayedMilli: '42501',
           lastEventUnix: 1732430000,
           ownedItems: ['crown'],
           equipped: { face: null, neck: null, head: 'crown', hand: null, base: null, back: null },
@@ -3147,9 +3174,6 @@ describe('workspaces/work', () => {
     const decoded = mapRelayCandleTabLedger(samplePayload)
     expect(decoded.ok).toBe(true)
     if (decoded.ok) {
-      expect(decoded.value.supply.circulatingMilli).toBe(42500.5)
-      expect(decoded.value.balances[0]!.balanceMilli).toBe(50000)
-      expect(decoded.value.balances[0]!.decayedMilli).toBe(42500.5)
       const trend = buildCandleTrendSeries(decoded.value)
       expect(trend.timestamps).toEqual([1732400000, 1732430000])
       expect(trend.cumulativeIssued).toEqual([30, 50])
@@ -3837,13 +3861,16 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.wk-toolbar-end .wk-status-pill')?.textContent).toBe('sangsu / tool-a → 승인됨')
   })
 
-  it.each([
+  const waitingPairs = [
     { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인 (Approve)' },
     { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인 (Approve)' },
     { kind: 'goal', first: 'goal-a', next: 'goal-b', button: '목표 완료 최종 확정 (Confirm)' },
-  ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next, button }) => {
-    const clock = stillClock()
+  ] as const
+
+  /** Opens the Inbox on two requests of one kind. */
+  function openWaitingPair({ kind, first, next, button }: (typeof waitingPairs)[number], { isEvidenceHeld = false } = {}) {
     const answered: string[] = []
+    let isReadHeld = false
     const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -3852,6 +3879,7 @@ describe('workspaces/work', () => {
         answered.push(String(body.approval_id ?? body.goal_id ?? body.id))
         return jsonResponse({ ok: true, settled: true })
       }
+      if (isReadHeld) return new Promise<Response>(() => {})
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
           data: keeperToolApprovalsData(waiting('tool').map((id) => ({
@@ -3882,6 +3910,7 @@ describe('workspaces/work', () => {
         })
       }
       if (url.startsWith('/api/v1/goals/confirmation')) {
+        if (isEvidenceHeld) return new Promise<Response>(() => {})
         const goalId = new URL(url, 'http://localhost').searchParams.get('goal_id')!
         return jsonResponse({
           inspection_operator_id: 'operator-1',
@@ -3909,8 +3938,29 @@ describe('workspaces/work', () => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
     })
-    const refusals = () => shellToasts.value.filter((toast) => toast.message.includes('누른 것을 받지 않았습니다')).length
-    const refusalsBefore = refusals()
+    return { answered, decide, ready, holdReads: () => { isReadHeld = true } }
+  }
+
+  it('says nothing of evidence that was still being read once its Goal is over', async () => {
+    const goals = waitingPairs[2]
+    const { answered } = openWaitingPair(goals, { isEvidenceHeld: true })
+    const reading = () => container.querySelector('.md-detail .wk-notice--info[role="status"]')
+    await vi.waitFor(() => expect(reading()).not.toBeNull())
+    // Somebody else confirmed it.
+    answered.push(goals.first)
+    await rereadScreen()
+    expect(container.querySelector('[data-testid="inbox-over"]')).not.toBeNull()
+    expect(reading()).toBeNull()
+  })
+
+  it.each(waitingPairs)('a second press does not answer the $kind request that took the place of the answered one', async (pair) => {
+    const clock = stillClock()
+    const { first, next } = pair
+    const { answered, decide, ready } = openWaitingPair(pair)
+    // The toasts of the rows before are still going away.
+    const toastsBefore = shellToasts.value.map((toast) => toast.id)
+    const refusals = () => shellToasts.value
+      .filter((toast) => !toastsBefore.includes(toast.id) && toast.message.includes('누른 것을 받지 않았습니다')).length
     await ready(first)
     clock.pass(500)
 
@@ -3920,7 +3970,7 @@ describe('workspaces/work', () => {
     decide()!.click()
     await flushUi(5)
     expect(answered).toEqual([first])
-    expect(refusals()).toBe(refusalsBefore + 1)
+    expect(refusals()).toBe(1)
 
     // A held Enter presses the button again and again.
     expect(fireEvent.keyDown(decide()!, { key: 'Enter', repeat: true })).toBe(false)
@@ -3929,6 +3979,17 @@ describe('workspaces/work', () => {
     clock.pass(1)
     decide()!.click()
     await vi.waitFor(() => expect(answered).toEqual([first, next]))
+  })
+
+  it.each(waitingPairs)('takes an answer to a $kind request while its list is read again', async (pair) => {
+    const clock = stillClock()
+    const { answered, decide, ready, holdReads } = openWaitingPair(pair)
+    await ready(pair.first)
+    holdReads()
+    await rereadScreen()
+    clock.pass(500)
+    decide()!.click()
+    await vi.waitFor(() => expect(answered).toEqual([pair.first]))
   })
 
   it('a second press does not send the answer picked for the next question', async () => {
@@ -4016,7 +4077,7 @@ describe('workspaces/work', () => {
       await flushUi()
     }
     const heading = () => container.querySelector('.md-detail .wk-heading')?.textContent ?? null
-    const gone = () => container.querySelector('[data-testid="inbox-request-gone"]')?.textContent ?? null
+    const over = () => container.querySelector('[data-testid="inbox-over"]')
     const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
 
     await open()
@@ -4039,22 +4100,24 @@ describe('workspaces/work', () => {
 
     await open(inboxItemPath('tool_approval', 'tool-c'))
     await reread(['tool-a', 'tool-b'])
-    expect(heading()).toBeNull()
+    expect(heading()).toBe('tool-c')
+    expect(over()).not.toBeNull()
     render(null, { container })
     await open()
-    expect(heading()).toBeNull()
-    expect(gone()).not.toBeNull()
+    expect(heading()).toBe('tool-c')
+    expect(over()).not.toBeNull()
 
     await reread(['tool-a', 'tool-b', 'tool-c'])
+    expect(over()).toBeNull()
     await pick('tool-b')
 
     // Somebody else answers it while it is open.
     await reread(['tool-a', 'tool-c'])
-    expect(heading()).toBeNull()
+    expect(heading()).toBe('tool-b')
     expect(approve()).toBeUndefined()
-    expect(gone()).toContain('다음에 볼 요청을 목록에서 고르세요')
+    expect(over()).not.toBeNull()
     await pick('tool-c')
-    expect(gone()).toBeNull()
+    expect(over()).toBeNull()
     expect(heading()).toBe('tool-c')
 
     // A request answered from a link can return under the same key.
@@ -4066,19 +4129,15 @@ describe('workspaces/work', () => {
     expect(heading()).toBe('tool-c')
     await open()
     expect(heading()).toBe('tool-c')
-    await reread(['tool-a'])
-    expect(heading()).toBeNull()
-    expect(gone()).not.toBeNull()
+    expect(over()).toBeNull()
 
     // The same while the Inbox is closed.
-    await reread(['tool-a', 'tool-c'])
-    expect(heading()).toBe('tool-c')
     render(null, { container })
     waiting = ['tool-a']
     resourceCache.clearAll()
     await open()
-    expect(heading()).toBeNull()
-    expect(gone()).not.toBeNull()
+    expect(heading()).toBe('tool-c')
+    expect(over()).not.toBeNull()
   })
 
   it('lists an ask\'s short choices as rows on a phone and as chips on a wide screen', async () => {
@@ -4910,6 +4969,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -4947,6 +5007,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -5002,6 +5063,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -5270,7 +5332,7 @@ describe('workspaces/work', () => {
         task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: viewer.accountId, priority: 2, goalId: null }),
       }),
       (url) => parseGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
-        ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
+        ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-1' } }]), 'TaskInspectionArchive'))
         : undefined,
     )
     globalThis.fetch = fetchMock as typeof fetch

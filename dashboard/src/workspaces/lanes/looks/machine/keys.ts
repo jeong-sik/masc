@@ -4,10 +4,10 @@ import { el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, fitName, spanOf, tailStart, type Measure } from '../kit/words'
-import { MUCH_BACKLOG, type LanesScene, type SceneKeeper } from '../scene'
+import { directKeeper, MUCH_BACKLOG, type LanesScene, type SceneKeeper } from '../scene'
 import type { Cell, Stud } from './board'
 import type { Plan } from './plan'
-import { LOW_KEY, tagRoom } from './cables'
+import { FIGURE_ROW, LOW_KEY, plugRow, tagRoom } from './cables'
 import { hueOf } from './tints'
 import { clamp, drawn, figureFont, keeperFont, textFont } from './type'
 
@@ -43,13 +43,16 @@ const nameSize = ({ w, h, big }: Cell): number => big ? clamp(18, h * 0.085, 30)
 
 /** How a key of this size is filled. `side`: the dial at the left, words beside it. `stack`: words under it. */
 function dressOf({ cell, plugs, keeper }: Key, measure: Measure): Dress {
-  const { w, h, big } = cell, top = plugs === 0 ? 0 : h < LOW_KEY ? 14 : 21, figures = Math.max(2, String(keeper?.backlog ?? 0).length), name = nameSize(cell)
+  const { w, h, big } = cell, top = plugs === 0 ? 0 : plugRow(h), figures = Math.max(2, String(keeper?.backlog ?? 0).length), name = nameSize(cell)
   // A dial and a separate line of type no longer fit. Keep the cable row
   // free and lay the portrait and waiting count on a single line.
   if (h < top + 24 + name * 1.1 + 6) {
     const count = keeper?.backlog == null ? '–' : keeper.backlog === 0 ? '' : String(keeper.backlog)
-    const room = w - 8 - (count === '' ? 0 : measure(count, figureFont(14)) + 4)
-    return { side: 'compact', dial: Math.max(0, Math.min(h - top - 4, room)), top, discs: 0, flap: 0, two: false, aside: false }
+    const room = w - 4 - (count === '' ? 0 : measure(count, figureFont(FIGURE_ROW)) + 4)
+    const below = Math.min(h - top - 2, room), beside = Math.min(h - 4, room - plugs)
+    const aside = plugs > 0 && beside >= 12 && beside > below, start = aside ? 0 : top
+    const dial = aside ? beside : below
+    return { side: 'compact', dial: dial >= 12 ? dial : 0, top: start, discs: 0, flap: 0, two: false, aside }
   }
   const longer = (room: number) => keeper !== null && tailStart(keeper.name) > 0 && measure(keeper.name, keeperFont(12.5)) > room
   if (big) {
@@ -137,9 +140,13 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
     if (side === 'compact') {
       const row = el('span', 'compact-row')
       row.style.top = `${top}px`
+      if (aside) row.style.left = `${key.plugs}px`
       if (dial > 0) row.append(faces.make(keeper.name, dial))
-      row.append(el('b', 'count'))
-      return [row, ...key.asks ? [el('span', 'asks', '?')] : []]
+      const value = el('b', 'count')
+      value.style.font = figureFont(FIGURE_ROW)
+      value.style.lineHeight = '1'
+      row.append(value)
+      return [row, ...key.asks && !aside ? [el('span', 'asks', '?')] : []]
     }
     const { cell, plugs, asks } = key, works = side !== 'bare', face = el('span', works ? 'dial' : 'still')
     face.style.cssText = `--d:${dial}px;top:${top}px;padding-left:${aside ? plugs + 1 : 0}px`
@@ -230,8 +237,8 @@ export function keysIn(layer: HTMLElement, faces: Faces, measure: Measure): Keys
       const left = new Map<string, Left[]>(), reach = new Map<string, number>()
       for (const { leads } of plan.cables.trunks) for (const l of leads) reach.set(l.keeper, Math.max(reach.get(l.keeper) ?? 0, l.x + l.r + tagRoom(l.tag)))
       for (const flow of scene.flows ?? []) for (const { end, waiting } of flow.receivers) {
-        const [only] = end.keepers
-        if (end.keepers.length === 1 && only !== undefined && waiting !== null && waiting.count > 0) left.set(only, [...left.get(only) ?? [], { tint: flow.tint, count: waiting.count, oldestAt: waiting.oldestAt, taken: waiting.takenBy?.includes(only) === true }])
+        const only = directKeeper(end)
+        if (only !== undefined && waiting !== null && waiting.count > 0) left.set(only, [...left.get(only) ?? [], { tint: flow.tint, count: waiting.count, oldestAt: waiting.oldestAt, taken: waiting.takenBy?.includes(only) === true }])
       }
       caps.sync(plan.board.cells.map((cell, index) => ({ cell, index, keeper: known.get(cell.keeper ?? '') ?? null, plugs: Math.max(0, (reach.get(cell.keeper ?? '') ?? cell.x) - cell.x), left: left.get(cell.keeper ?? '') ?? [], asks: asks.has(cell.keeper ?? '') })))
       studs.sync(plan.board.studs.flatMap((stud) => { const keeper = known.get(stud.keeper); return keeper === undefined ? [] : [{ stud, keeper, asks: asks.has(stud.keeper) }] }))

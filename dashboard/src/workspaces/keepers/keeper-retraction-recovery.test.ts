@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { bumpSessionEpoch } from '../../core/auth'
 import { classifyHttpError } from '../../core/transport'
 import {
-  pendingRecovery, readRetractionRecovery, recoveryRead, requireRecovery, startRetraction, retractionInFlight,
+  pendingRecovery, readCorrectionRecovery, readRetractionRecovery, recoveryRead, requireRecovery, startRetraction,
+  retractionInFlight,
 } from './keeper-retraction-recovery'
 
 const row = {
@@ -34,6 +35,22 @@ describe('Memory retraction recovery', () => {
     expect(decode(uncertain)).toEqual({ kind: 'append_unconfirmed' })
     expect(decode({ ...uncertain, revision: 5 })).toBeNull()
     expect(decode({ ...uncertain, effect_disposition: 'proven_post_effect' })).toBeNull()
+  })
+
+  it('reads the receipt of a correction only for the memory it was sent for', () => {
+    const correction = {
+      ok: false, keeper: 'k', plan_id: 'plan', memory_id: 'fact',
+      code: 'memory_unwritable', what_committed: 'diagnostic',
+      unwritable: 'snapshot_pending', effect_disposition: 'proven_post_effect', commit_seq: 9, revision: 5,
+    }
+    const read = (body: unknown) => readCorrectionRecovery(classifyHttpError(503, body), 'k', 'plan', 'fact')
+    expect(read(correction)).toEqual({ kind: 'snapshot_pending', commitSeq: 9, revision: 5 })
+    for (const changed of [{ memory_id: 'other' }, { plan_id: 'other' }, { retractions: [] }, { revision: 0 }]) {
+      expect(read({ ...correction, ...changed })).toBeNull()
+    }
+    // Neither write's receipt stands for the other.
+    expect(read(row)).toBeNull()
+    expect(decode(correction)).toBeNull()
   })
 
   it('keeps one writer request per Keeper across both forms and late completions', () => {

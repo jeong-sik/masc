@@ -6,196 +6,130 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactElement, useCallback, useEffect, useState } from 'react'
+import { Fragment, type ReactElement, useCallback, useEffect, useState } from 'react'
 import { ShortId } from '../../components/common/short-id'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
+import type { ApiError } from '../../core/transport'
 import { resolveCopy } from '../../lib/copy'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { ROUTE } from '../../routes/paths'
 import { menuPath } from '../../routes/screen-name'
-import { ConfirmEndPanel, EndButton, OtherCredentialRow, PatFacts, SessionRow, tellEnd } from './credential-rows'
+import { ConfirmEnd, EndButton, OtherCredentialRow, PatFacts, SessionRow, tellEnd } from './credential-rows'
 import {
   endSession,
   listStandingCredentials,
   type PersonCredentials,
-  type SessionRecord,
   type StandingCredentials,
 } from './credentials-wire'
-import {
-  formatIdentity,
-  listMembers,
-  revokePat,
-  type MemberRecord,
-  type PatRecord,
-} from './wire'
-import { formatUtcTime, ROLE_WORDS, SUBJECT_WORDS } from './words'
+import { formatIdentity, revokePat } from './wire'
+import { ROLE_WORDS, SUBJECT_WORDS, endPatQuestion, endSessionQuestion, unreadWords } from './words'
 
 type End = `session:${string}` | `pat:${string}`
 
-function personIdentityWords(userId: string, member: MemberRecord | undefined): string {
-  return member ? `${formatIdentity(member.identity)} (${ROLE_WORDS[member.role]})` : userId
-}
-
-function confirmSessionWords(person: string, session: SessionRecord): string {
-  const client = session.lastUse?.client?.trim()
-  if (client) {
-    return `${person}의 「${client}」 로그인을 끝냅니다. 끝낸 로그인은 되살릴 수 없습니다.`
-  }
-  return `${person}의 프로그램 미확인 로그인을 끝냅니다 (${formatUtcTime(session.issuedAtMs)} 시작). 끝낸 로그인은 되살릴 수 없습니다.`
-}
-
-function confirmPatWords(person: string, pat: PatRecord): string {
-  if (pat.name !== null) {
-    return `${person}의 「${pat.name}」 토큰을 끝냅니다. 끝낸 토큰은 되살릴 수 없습니다.`
-  }
-  const client = pat.lastUse?.client?.trim()
-  if (client) {
-    return `${person}의 「${client}」 이름 없는 토큰을 끝냅니다. 끝낸 토큰은 되살릴 수 없습니다.`
-  }
-  return `${person}의 이름 없는 토큰을 끝냅니다 (${pat.id}). 끝낸 토큰은 되살릴 수 없습니다.`
-}
-
 export function CredentialsTab(): ReactElement {
-  const session = authSession.value
-  const myUserId = session.kind === 'signed_in' ? session.accountId : null
-  // Null until the first successful answer.
+  const viewer = authSession.value
+  const myUserId = viewer.kind === 'signed_in' ? viewer.accountId : null
+  // The newest list that could be read, and why the read after it could not be. Null until there is one.
   const [shown, setShown] = useState<StandingCredentials | null>(null)
-  const [membersById, setMembersById] = useState<ReadonlyMap<string, MemberRecord>>(() => new Map())
-  const [readError, setReadError] = useState<string | null>(null)
+  const [unread, setUnread] = useState<ApiError | null>(null)
+  // What waits for the second click. One at a time, as in Account → 구성원.
+  const [asked, setAsked] = useState<End | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState<End | null>(null)
   const { loading, run: read } = useLatestRead()
   const { running, run: write } = useOneWrite<End>()
 
   const reload = useCallback(() => read(async (signal, wanted) => {
-    const [credentialsRes, membersRes] = await Promise.all([
-      listStandingCredentials(signal),
-      listMembers(undefined, signal),
-    ])
+    const res = await listStandingCredentials(signal)
     if (!wanted()) return
-    if (membersRes.ok) {
-      const next = new Map<string, MemberRecord>()
-      for (const member of membersRes.value) next.set(member.userId, member)
-      setMembersById(next)
-    }
-    if (credentialsRes.ok) {
-      setShown(credentialsRes.value)
-      setReadError(null)
-    } else {
-      setReadError(credentialsRes.error.message)
-    }
+    if (res.ok) setShown(res.value)
+    setUnread(res.ok ? null : res.error)
   }), [read])
 
   useEffect(() => { void reload() }, [reload])
   useUnnamedReads(() => { void reload() })
 
-  const end = (what: 'session' | 'pat', id: string, subject: string) => write(`${what}:${id}`, async (wanted) => {
-    const res = await (what === 'session' ? endSession(id) : revokePat(id))
-    if (!wanted()) return
-    const wrong = tellEnd(what, res, subject)
-    setProblem(wrong)
-    if (wrong === null) {
-      setConfirming(null)
-      await reload()
-    }
-  })
+  const ask = (key: End) => setAsked((open) => (open === key ? null : key))
 
-  const toggleConfirm = (target: End) => {
-    setConfirming((prev) => (prev === target ? null : target))
+  const end = (what: 'session' | 'pat', id: string, whose: string) => {
+    // The row says that its end is out. Nothing is asked while one is.
+    setAsked(null)
+    void write(`${what}:${id}`, async (wanted) => {
+      const res = await (what === 'session' ? endSession(id) : revokePat(id))
+      if (!wanted()) return
+      const wrong = tellEnd(what, res, whose)
+      setProblem(wrong)
+      if (wrong === null) await reload()
+    })
   }
+
+  const confirmEnd = (key: End, question: string, client: string | null, onConfirm: () => void) => asked === key && html`
+    <${ConfirmEnd} question=${question} client=${client} onConfirm=${onConfirm} onCancel=${() => setAsked(null)} />
+  `
 
   const count = shown?.people.reduce((sum, { sessions, pats }) => sum + sessions.length + pats.length, 0)
 
-  const personCard = ({ userId, sessions, pats }: PersonCredentials, recordedSinceMs: number | null) => {
-    const member = membersById.get(userId)
-    const person = personIdentityWords(userId, member)
-    const isOther = myUserId === null || userId !== myUserId
-    const requestEnd = (what: 'session' | 'pat', id: string) => {
-      if (isOther) {
-        toggleConfirm(`${what}:${id}`)
-      } else {
-        setConfirming(null)
-        void end(what, id, person)
-      }
-    }
+  const personCard = (
+    { userId, identity, role, sessions, pats }: PersonCredentials,
+    recordedSinceMs: number | null,
+  ) => {
+    const who = formatIdentity(identity)
     return html`
-      <section key=${userId} className="ap-card" aria-label=${`구성원 ${person}`} data-person-id=${userId}>
-        <div className="ap-acct-row-top">
-          <${ShortId} value=${userId} what="구성원 ID" />
-          ${member && html`
-            <span className=${`ap-badge ap-badge--${member.role === 'admin' ? 'brass' : 'muted'}`} data-role=${member.role}>
-              ${ROLE_WORDS[member.role]}
+      <section key=${userId} className="ap-card" aria-label=${`구성원 ${who}`} data-person-id=${userId}>
+        <header>
+          <div className="ap-acct-row-top">
+            <${ShortId} value=${userId} what="구성원 ID" />
+            <span className=${`ap-badge ap-badge--${role === 'admin' ? 'brass' : 'muted'}`} data-role=${role}>
+              ${ROLE_WORDS[role]}
             </span>
-          `}
-          ${!isOther && html`<span className="ap-badge ap-badge--ok">내 계정</span>`}
-        </div>
-        ${member && html`<div className="ap-muted mono" data-person-identity=${userId}>${formatIdentity(member.identity)}</div>`}
+            ${userId === myUserId && html`<span className="ap-badge ap-badge--ok">내 계정</span>`}
+          </div>
+          <div className="ap-muted mono">${who}</div>
+        </header>
         ${sessions.length > 0 && html`
           <h3 className="ap-credential-kind ap-muted">로그인 (${sessions.length})</h3>
           <ul className="ap-acct-list">
-            ${sessions.map((item) => {
-              const target: End = `session:${item.id}`
-              const confirm = isOther && confirming === target
-                ? html`
-                    <${ConfirmEndPanel}
-                      message=${confirmSessionWords(person, item)}
-                      ending=${running === target}
-                      disabled=${running !== null}
-                      onConfirm=${() => { void end('session', item.id, person) }}
-                      onCancel=${() => setConfirming(null)}
-                    />
-                  `
-                : null
-              return html`
+            ${sessions.map((session) => html`
+              <${Fragment} key=${session.id}>
                 <${SessionRow}
-                  key=${item.id}
-                  session=${item}
+                  session=${session}
                   recordedSinceMs=${recordedSinceMs}
-                  ending=${running === target}
+                  ending=${running === `session:${session.id}`}
                   disabled=${running !== null}
-                  onEnd=${() => requestEnd('session', item.id)}
-                  confirm=${confirm}
+                  onEnd=${() => ask(`session:${session.id}`)}
                 />
-              `
-            })}
+                ${confirmEnd(
+                  `session:${session.id}`,
+                  endSessionQuestion(who),
+                  session.lastUse?.client ?? null,
+                  () => end('session', session.id, who),
+                )}
+              <//>
+            `)}
           </ul>
         `}
         ${pats.length > 0 && html`
           <h3 className="ap-credential-kind ap-muted">토큰 (${pats.length})</h3>
           <ul className="ap-acct-list">
-            ${pats.map((pat) => {
-              const target: End = `pat:${pat.id}`
-              const confirm = isOther && confirming === target
-                ? html`
-                    <${ConfirmEndPanel}
-                      message=${confirmPatWords(person, pat)}
-                      ending=${running === target}
-                      disabled=${running !== null}
-                      onConfirm=${() => { void end('pat', pat.id, person) }}
-                      onCancel=${() => setConfirming(null)}
-                    />
-                  `
-                : null
-              const rowContent = html`
-                <${PatFacts} pat=${pat} recordedSinceMs=${recordedSinceMs} />
-                <${EndButton}
-                  ending=${running === target}
-                  disabled=${running !== null}
-                  onEnd=${() => requestEnd('pat', pat.id)}
-                />
-              `
-              return html`
-                <li
-                  key=${pat.id}
-                  className=${confirm !== null ? 'ap-acct-row ap-acct-row--col' : 'ap-acct-row'}
-                  data-pat-id=${pat.id}
-                >
-                  ${confirm !== null ? html`<div className="ap-acct-row-split">${rowContent}</div>${confirm}` : rowContent}
+            ${pats.map((pat) => html`
+              <${Fragment} key=${pat.id}>
+                <li className="ap-acct-row" data-pat-id=${pat.id}>
+                  <${PatFacts} pat=${pat} recordedSinceMs=${recordedSinceMs} />
+                  <${EndButton}
+                    ending=${running === `pat:${pat.id}`}
+                    disabled=${running !== null}
+                    onEnd=${() => ask(`pat:${pat.id}`)}
+                  />
                 </li>
-              `
-            })}
+                ${confirmEnd(
+                  `pat:${pat.id}`,
+                  endPatQuestion(who, pat.name),
+                  pat.lastUse?.client ?? null,
+                  () => end('pat', pat.id, pat.name === null ? who : `${who}, ${pat.name}`),
+                )}
+              <//>
+            `)}
           </ul>
         `}
       </section>
@@ -212,13 +146,13 @@ export function CredentialsTab(): ReactElement {
               관리자 전용 화면입니다. 끝나지 않은 로그인과 토큰을 구성원별로 보여 줍니다. 끝낸 것은 되살릴 수 없습니다.
             </p>
           </div>
-          <${RefreshButton} reading=${loading} onRefresh=${() => { setProblem(null); setReadError(null); return reload() }} />
+          <${RefreshButton} reading=${loading} onRefresh=${() => { setProblem(null); return reload() }} />
         </header>
         ${problem !== null && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${problem}</div>`}
-        ${shown === null && readError === null && html`<p className="ap-muted">로그인과 토큰을 불러오는 중…</p>`}
-        ${readError !== null && html`
+        ${shown === null && unread === null && html`<p className="ap-muted">로그인과 토큰을 불러오는 중…</p>`}
+        ${unread !== null && html`
           <div className="ap-inline-alert ap-inline-alert--err" role="alert">
-            로그인과 토큰을 읽지 못했습니다: ${readError}
+            ${unreadWords('로그인과 토큰', unread, shown !== null)}
           </div>
         `}
       </section>

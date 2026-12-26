@@ -106,7 +106,7 @@ let surface_context_to_instructions (ctx : Yojson.Safe.t) : string option =
            (Yojson.Safe.to_string json))
 
 let resolve_turn_runtime_id (meta : keeper_meta) =
-  let runtime_id = String.trim (Keeper_meta_contract.runtime_id_of_meta meta) in
+  let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
   if runtime_id = "" then
     Error (Printf.sprintf "invalid runtime_id for keeper %s: empty" meta.name)
   else
@@ -457,7 +457,8 @@ let handle_keeper_msg_admitted
            ~execution_scope:(Some (Keeper_repetition_scope.Execution.scope repetition))
            ~turn_ref:(Some turn_ref) ~now:(Time_compat.now ())
            ~redaction:
-             (Keeper_secret_redaction.snapshot ~base_path:config.base_path ~keeper_name:meta.name)
+             (Keeper_secret_redaction.snapshot_waiting ~base_path:config.base_path
+                ~keeper_name:meta.name)
        in
        Keeper_turn_preview.note_work_context ~writer:preview
          { task_id = Keeper_runtime_contract.current_task_id_opt meta; start_reasons = [] };
@@ -479,7 +480,7 @@ let handle_keeper_msg_admitted
        let failure_release_at = ref None in
        let last_checkpoint = ref None in
        let asked_to_start_over = ref false in
-       let operation_start : Keeper_lane_walk.operation_start =
+       let operation_start : Keeper_walk_deferral.operation_start =
          match resume with
          | Admitted_input ->
            From_admitted_input
@@ -564,8 +565,8 @@ let handle_keeper_msg_admitted
              ?model_choice
              ?deferred_runtime_lane:(Keeper_turn_resume.runtime_lane resume)
              ~runtime_retry_deferral:
-               { Keeper_lane_walk.continuation =
-                   Keeper_lane_walk.Resume_operation_checkpoint
+               { Keeper_walk_deferral.continuation =
+                   Keeper_walk_deferral.Resume_operation_checkpoint
                      { operation_id; start = operation_start }
                ; on_deferred = (fun lane -> deferred_lane := Some lane)
                }

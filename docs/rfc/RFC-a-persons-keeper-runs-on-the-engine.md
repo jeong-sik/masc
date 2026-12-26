@@ -140,7 +140,7 @@ related: []
 - 사람이 Keeper 를 만들면 서버는 로그에 기록을 쓴 뒤 정의 파일을 쓴다(`Person_keeper_declaration`). 띄우는 것은 엔진이다. supervisor sweep 이 정의 폴더를 다시 읽고, 로그가 주인을 아는 Keeper 의 실행 기록을 만들어 띄운다. 계정 서버는 엔진의 state 를 알지 않아도 된다.
 - 정의 파일은 Runtime 을 적지 않는다. 배정은 로그가 정한다.
 - 정의 파일을 쓰는 것은 서버뿐이다. 사람이 정하는 값은 둘이다. 지시문과 방식(`on_demand`, `autonomous`)이다. 기본 방식은 `on_demand` 다.
-- 운영자의 설정 화면은 사람의 Keeper 의 정의를 열지 않는다. 설정 편집기(HTTP, GraphQL `configSchema`), 그룹 지정, 설정 내보내기, Keeper 삭제가 `Keeper_access.operator_edits_definition` 에 묻는다. 내보내기는 뺀 이름을 `persons_keepers` 로 알린다. 프리셋은 로그가 운영자 것으로 적은 Keeper 의 지시문만 담고, 되돌릴 때도 그것만 쓴다. 프리셋은 `CanReadState` 를 가진 누구나 읽기 때문이다.
+- 운영자의 설정 화면은 사람의 Keeper 의 정의를 열지 않는다. 설정 편집기(HTTP, GraphQL `configSchema`), 그룹 지정, 설정 내보내기, Keeper 삭제가 `Keeper_access.operator_edits_definition` 에 묻는다. 내보내기는 뺀 이름을 `persons_keepers` 로 알린다. 프리셋은 로그가 운영자 것으로 적은 Keeper 의 지시문만 담고, 되돌릴 때도 그것만 쓴다. 사람의 Keeper 의 지시문은 그 사람의 것이기 때문이다.
 - 나머지 값은 서버가 고정해 쓴다.
   - `tools.native` 는 없음이다. 다른 값은 판정이 거절한다.
   - `tools.masc_enabled` 는 `false` 다. 운영자의 Keeper 가 받는 도구 묶음을 받지 않는다는 뜻이다. Board 읽기 셋은 이 값이 아니라 주인이 사람이라는 사실에서 온다(§3.8).
@@ -276,7 +276,7 @@ related: []
 | 글 | 주인이 자기 credential 로 | 주인의 Keeper 가 |
 |---|---|---|
 | Public, Unlisted, Internal | 읽는다 | 읽는다 |
-| Direct, 이 Keeper 에게 보낸 것 | 대시보드에서 읽는다(`owned_keeper_ids`) | 읽는다 |
+| Direct, 이 Keeper 에게 보낸 것 | 대시보드와 MCP 에서 읽는다(`owned_keeper_ids`) | 읽는다 |
 | Direct, 그 밖의 것 | 자기가 쓰거나 받은 것만 | 읽지 못한다 |
 
 턴을 시킨 요청의 범위도 본다. `read_state` 가 없는 토큰은 스스로 보드를 읽지 못하므로, 그 토큰이 시킨 턴도 도구를 받지 않는다(`Keeper_walk_owner.delivers_masc_tools`).

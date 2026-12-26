@@ -76,10 +76,7 @@ let press_popup ~now (m : Model.t) norm =
         press_menu ~now m menu norm
 
 let paste_image ~now (m : Model.t) =
-  let keeper =
-    Option.value (Model.target_keeper m)
-      ~default:(Drafts.target_keeper_key m.drafts)
-  in
+  let keeper = Model.target_keeper_key m in
   let drafts =
     m.drafts |> Drafts.set_active_keeper keeper |> Drafts.inc_uploading ~keeper
   in

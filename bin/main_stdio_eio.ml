@@ -64,17 +64,25 @@ let run_cmd cli_base_path =
         (Server_startup_takeover.base_path_lock_rejection_to_string rejection);
       exit 1
   in
-  Eio.Switch.on_release sw (fun () ->
-    Server_startup_takeover.release_base_path_lease lease);
   (* This process holds the workspace's writer lease until it exits and runs
      the Keepers under it, so it keeps the facts of the stores only the lease
      holder writes, as the HTTP server does. Without this every read of such
-     a fact reads the store's files. *)
+     a fact reads the store's files. The end of [sw] does not release the
+     lease: the workers of [runtime_sw] still run then, and the next server
+     takes every lock of this one for left behind. *)
   (match Server_startup_takeover.keep_store_facts lease with
    | Server_startup_takeover.Store_facts_kept -> ()
    | Server_startup_takeover.Lease_not_held ->
      Log.Server.warn
        "store facts are read from the files each time: the BasePath lease just taken is not held");
+  (match Server_startup_takeover.begin_writer_tenure lease with
+   | Server_startup_takeover.Writer_tenure_begun -> ()
+   | Server_startup_takeover.Writer_lease_not_held ->
+     Log.Server.warn
+       "a lock that a killed server left is waited for until it expires: the BasePath lease just taken is not held"
+   | Server_startup_takeover.Kernel_boot_unnamed ->
+     Log.Server.warn
+       "a lock that a killed server left is waited for until it expires: this system names no boot of its kernel");
   (* The stdio runtime opens a base path only after the
      same account mode judgment as the HTTP boot, right after the BasePath
      lease. *)

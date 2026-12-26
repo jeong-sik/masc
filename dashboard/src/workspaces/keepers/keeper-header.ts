@@ -10,7 +10,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type SyntheticEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -29,6 +28,7 @@ import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { keeperPortraitUrl, kSigil } from '../../components/keeper-badge'
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -39,6 +39,8 @@ import {
   isOperatorKeeper,
   isPersonKeeper,
 } from './keeper-access'
+import { forgetKeeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
+import { forgetKeeperEdits, keeperEdits } from './keeper-config-edits'
 import {
   bootKeeperAction,
   deleteKeeperAction,
@@ -50,7 +52,6 @@ import {
 import {
   contextPillTone,
   formatContextDetail,
-  isKeeperPathResting,
   needsRosterAttention,
   observeRosterContextPct,
 } from './keeper-roster-view'
@@ -62,7 +63,7 @@ import {
   toolApprovalModeOf,
 } from './keeper-tool-approval-modes'
 import { KEEPER_ACTION } from './keeper-action-words'
-import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
+import { isKeeperPathResting, KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import { keeperPath, keeperToolsPath } from '../../routes/paths'
 import type { KeeperEntityTab, ResolvedRoute } from '../../routes/router'
 import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
@@ -89,7 +90,7 @@ import {
   keeperStatusSentence,
   type KeeperRestartButton,
 } from './keeper-status-sentence'
-import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL } from './keeper-health'
+import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL, parseKeeperPhase } from './keeper-health'
 import { COMMON_COPY, resolveCopy, type BilingualCopy } from '../../lib/copy'
 
 export interface KeeperHeaderProps {
@@ -186,17 +187,29 @@ const HEADER_IDENTITY_SLOTS = 8
 /** How many of the Add-ons the Keeper subscribes to the header draws before it counts the rest. */
 const HEADER_ADDON_SLOTS = 8
 
-const UNBOOTED_PHASES = new Set(['offline', 'stopped', 'crashed'])
-const UNBOOTED_STATUSES = new Set(['unbooted', 'offline', 'stopped', 'crashed', 'dead'])
-const LIVE_PHASES = new Set(['running', 'draining', 'restarting', 'paused'])
-
-export function isKeeperBooted(keeper: KeeperRosterItem): boolean {
-  if (keeper.keepalive_running) return true
-  if (keeper.paused) return true
-  const phase = keeper.phase.trim().toLowerCase()
-  const status = keeper.status.trim().toLowerCase()
-  if (UNBOOTED_PHASES.has(phase) || UNBOOTED_STATUSES.has(status)) return false
-  return LIVE_PHASES.has(phase) || status === 'running' || status === 'active'
+/** The button that changes whether this Keeper runs. The phase decides it: the status and health words say
+ *  "offline" for every phase but running. The server starts or resumes no lane that is still draining or
+ *  restarting, so such a lane offers neither. */
+function keeperLaneButton(
+  { phase, paused, keepalive_running }: Pick<KeeperRosterItem, 'phase' | 'paused' | 'keepalive_running'>,
+): 'boot' | 'resume' | 'pause' | 'none' {
+  switch (parseKeeperPhase(phase)) {
+    case 'running':
+      return paused ? 'resume' : 'pause'
+    case 'draining':
+    case 'restarting':
+      return paused ? 'none' : 'pause'
+    case 'paused':
+      return 'resume'
+    case 'offline':
+    case 'stopped':
+    case 'crashed':
+      return paused ? 'resume' : 'boot'
+    // A row whose record the server could not read carries no phase, only whether the lane runs.
+    case null:
+      if (paused) return 'resume'
+      return keepalive_running ? 'pause' : 'boot'
+  }
 }
 
 export function KeeperHeader(props: KeeperHeaderProps) {
@@ -235,6 +248,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setDeleteConfirmName('')
     setDeleteError(null)
   }
+  const backdrop = useBackdropPress(closeDeleteModal)
 
   useEffect(() => {
     setStatusMessage(null)
@@ -293,8 +307,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const ctxDetail = formatContextDetail(keeper)
   const ctxText = ctxObs.kind === 'value' ? ctxDetail.label : formatObserved(ctxObs, (v) => `${v}%`)
   const failing = needsRosterAttention(keeper)
-  const booted = isKeeperBooted(keeper)
-  const isPaused = keeper.paused || keeper.phase.trim().toLowerCase() === 'paused'
+  const laneButton = keeperLaneButton(keeper)
+  const booted = laneButton !== 'boot'
   const resting = isKeeperPathResting(keeper)
   const idleHealth = keeper.health === 'idle'
   // A fault the next attempt clears says one word; its cause is the
@@ -314,9 +328,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const laneFailures = keeper.runtime_lane_failures ?? []
   const turnBreakdown = keeper.turns_24h_breakdown
   // The lifecycle button this viewer sees below, so the next step can name it.
-  let restartButton: KeeperRestartButton = 'none'
-  if (canAdminLifecycle && !booted) restartButton = 'boot'
-  else if (canAdminLifecycle && isPaused) restartButton = 'resume'
+  const restartButton: KeeperRestartButton = canAdminLifecycle && laneButton !== 'pause' ? laneButton : 'none'
   const status = keeperStatusSentence({ keeper, turnStatus: props.turnStatus, restartButton })
   const statusWarning = approvalModeRestoreError !== null || status.tone === 'bad' || status.tone === 'unknown'
   const waitingParts = waitingUnavailable
@@ -412,6 +424,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setBusyAction('delete')
     setDeleteError(null)
     const res = await deleteKeeperAction(targetKeeper)
+    if (res.ok && isEpochCurrent(startEpoch)) {
+      forgetKeeperChatDraft(keeperChatDraftScope(keeper, cur, startEpoch))
+      forgetKeeperEdits(targetKeeper, keeperEdits(targetKeeper))
+    }
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
     setBusyAction(null)
     if (!res.ok) {
@@ -448,9 +464,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Keeper 영구 삭제 확인"
-      onClick=${(e: ReactMouseEvent) => {
-        if (e.target === e.currentTarget) closeDeleteModal()
-      }}
+      ...${backdrop}
     >
       <div className="kp-modal">
         <div className="kp-card-head">
@@ -741,7 +755,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         ${canAdminLifecycle
           ? html`
               <div className="kp-lifecycle-bar" role="group" aria-label="Keeper 켜고 끄기">
-                ${!booted && html`
+                ${laneButton === 'boot' && html`
                   <button
                     type="button"
                     className="btn-primary"
@@ -751,27 +765,26 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     ${resolveCopy(KEEPER_ACTION.start)}
                   </button>
                 `}
-                ${booted && (isPaused
-                  ? html`
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled=${busyAction !== null}
-                        onClick=${() => void runLifecycle(KEEPER_ACTION.resume, () => resumeKeeperAction(keeper.name))}
-                      >
-                        ${resolveCopy(KEEPER_ACTION.resume)}
-                      </button>
-                    `
-                  : html`
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        disabled=${busyAction !== null}
-                        onClick=${() => void runLifecycle(KEEPER_ACTION.pause, () => pauseKeeperAction(keeper.name))}
-                      >
-                        ${resolveCopy(KEEPER_ACTION.pause)}
-                      </button>
-                    `)}
+                ${laneButton === 'resume' && html`
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled=${busyAction !== null}
+                    onClick=${() => void runLifecycle(KEEPER_ACTION.resume, () => resumeKeeperAction(keeper.name))}
+                  >
+                    ${resolveCopy(KEEPER_ACTION.resume)}
+                  </button>
+                `}
+                ${laneButton === 'pause' && html`
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled=${busyAction !== null}
+                    onClick=${() => void runLifecycle(KEEPER_ACTION.pause, () => pauseKeeperAction(keeper.name))}
+                  >
+                    ${resolveCopy(KEEPER_ACTION.pause)}
+                  </button>
+                `}
                 ${keeper.active_turn !== null && html`
                   <button
                     type="button"

@@ -111,7 +111,11 @@ describe('a second line for the same event', () => {
 
   it('does not stop a line of the group from being moved to one of its members', async () => {
     const { moves, lines, settled } = desk([flow('a', [line('one', DRAFT, TEAM_ALL)])])
-    moves.move('a', 'group:team', 'kim')
+    const end = { kind: 'end', flow: 'a', end: 'group:team' } as const
+    expect(moves.refusal(from('a'), 'kim')).not.toBeNull()
+    expect(moves.refusal({ ...end, end: 'keeper:kim' }, 'kim')).not.toBeNull()
+    expect(moves.refusal(end, 'kim')).toBeNull()
+    moves.move(end.flow, end.end, 'kim')
     await settled()
     expect(lines('a')).toEqual([['one', DRAFT, inbox('kim'), 'NOW']])
   })

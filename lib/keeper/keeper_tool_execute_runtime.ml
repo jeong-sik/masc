@@ -386,11 +386,9 @@ end
 
 (* Typed Execute input projections extracted to
    [Keeper_tool_execute_input] (godfile decomp). *)
-let assoc_upsert = Keeper_tool_execute_input.assoc_upsert
 let typed_input_command_text = Keeper_tool_execute_input.typed_input_command_text
 let typed_input_timeout_sec = Keeper_tool_execute_input.typed_input_timeout_sec
 let typed_input_timeout_budget = Keeper_tool_execute_input.typed_input_timeout_budget
-let typed_validation_error_text = Keeper_tool_execute_input.typed_validation_error_text
 
 (* Backend target helpers for typed Shell IR dispatch. *)
 let guest_sandbox_target = Keeper_sandbox_shell_ir_target.guest_target
@@ -420,9 +418,6 @@ type dispatch_bundle =
        Lazy: resolving it may acquire the guest. *)
   ; cleanup : unit -> unit
   }
-
-let input_with_cwd cwd (input : Keeper_tool_execute_typed_input.execute_input) =
-  { input with Keeper_tool_execute_typed_input.cwd = Some cwd }
 
 (* The free-disk floor of a remote endpoint guards what a call leaves on its
    disk. A call that requests an effect keeps it. An [Auto] call is an
@@ -559,8 +554,7 @@ let handle_tool_execute_typed
         let model_location_fields =
           model_execute_location_fields ~remote_workspace_root ~config ~meta ~args ~cwd
       in
-      let typed_args = assoc_upsert "cwd" (`String cwd) args in
-      match Keeper_tool_execute_typed_input.of_json typed_args with
+      match Keeper_tool_execute_typed_input.of_json args with
       | Error e ->
         Keeper_tool_execution.failure
           ~class_:Tool_result.Policy_rejection
@@ -569,38 +563,28 @@ let handle_tool_execute_typed
              ~fields:
                ([ "typed", `Bool true ] @ model_location_fields)
              e)
+      | Ok input when Keeper_shell_tool_command.requests_named_endpoint_delegation input ->
+        Keeper_tool_execution.failure
+          ~class_:Tool_result.Policy_rejection
+          ~effect_disposition:Tool_result.Proven_pre_effect
+          (error_json
+             ~fields:
+               ([ "typed", `Bool true
+                ; "code", `String "endpoint_does_not_support_delegated_tool"
+                ] @ model_location_fields)
+             "A named SSH endpoint runs a process. Call the Keeper tool directly.")
+      | Ok input when Keeper_shell_tool_command.requests_delegation_with_stdin input ->
+        Keeper_tool_execution.failure
+          ~class_:Tool_result.Policy_rejection
+          ~effect_disposition:Tool_result.Proven_pre_effect
+          (error_json
+             ~fields:
+               ([ "typed", `Bool true
+                ; "code", `String "tool_command_reads_no_stdin"
+                ] @ model_location_fields)
+             "A masc line is a tool call and reads no standard input. Omit stdin_result.")
       | Ok input ->
-        (match Keeper_tool_execute_typed_input.validate input with
-         | Error e ->
-           let fields =
-             [ "typed", `Bool true ] @ model_location_fields
-           in
-           Keeper_tool_execution.failure
-             ~class_:Tool_result.Policy_rejection
-             ~effect_disposition:Tool_result.Proven_pre_effect
-             (error_json ~fields (typed_validation_error_text e))
-         | Ok () when Keeper_shell_tool_command.requests_named_endpoint_delegation input ->
-           Keeper_tool_execution.failure
-             ~class_:Tool_result.Policy_rejection
-             ~effect_disposition:Tool_result.Proven_pre_effect
-             (error_json
-                ~fields:
-                  ([ "typed", `Bool true
-                   ; "code", `String "endpoint_does_not_support_delegated_tool"
-                   ] @ model_location_fields)
-                "A named SSH endpoint runs a process. Call the Keeper tool directly.")
-         | Ok () when Keeper_shell_tool_command.requests_delegation_with_stdin input ->
-           Keeper_tool_execution.failure
-             ~class_:Tool_result.Policy_rejection
-             ~effect_disposition:Tool_result.Proven_pre_effect
-             (error_json
-                ~fields:
-                  ([ "typed", `Bool true
-                   ; "code", `String "tool_command_reads_no_stdin"
-                   ] @ model_location_fields)
-                "A masc line is a tool call and reads no standard input. Omit stdin_result.")
-         | Ok () ->
-        match stored_stdin ~base_path:config.base_path input.stdin_result with
+        (match stored_stdin ~base_path:config.base_path input.stdin_result with
         | Error (class_, code, message) ->
           Keeper_tool_execution.failure
             ~class_
@@ -823,9 +807,9 @@ let handle_tool_execute_typed
         let dispatched_model_location_fields () =
           shim_receipt_fields () @ dispatched_location_fields ()
         in
-        (* Lower the validated typed input exactly once. The resulting Shell IR
-           is the neutral dispatch representation; it carries no product or
-           inferred authorization semantics. *)
+        (* Lower the typed input exactly once. The resulting Shell IR is the
+           neutral dispatch representation; it carries no product or inferred
+           authorization semantics. *)
         (* The one conversion point.  Stages
            whose program is the bare reserved word [masc] become delegated
            tool calls before dispatch.  Every caller supplies a surface, and
@@ -848,7 +832,7 @@ let handle_tool_execute_typed
           let open Result.Syntax in
           let* command_cwd, ir =
             Systhread_host.run ~label:"execute-shell-lowering" (fun () ->
-              let* command_cwd =
+              let+ command_cwd =
                 Keeper_sandbox_shell_ir_target.command_folder
                   ~base_path:config.base_path
                   ~keeper_name:meta.name
@@ -858,14 +842,11 @@ let handle_tool_execute_typed
                   ( Keeper_remote_path.jail_refusal_to_string refusal
                   , Keeper_tool_execute_path.cwd_outside_sandbox_code ))
               in
-              let* ir =
-                Keeper_tool_execute_typed_input.to_shell_ir
+              ( command_cwd
+              , Keeper_tool_execute_typed_input.to_shell_ir
                   ~sandbox:dispatch_sandbox
-                  (input_with_cwd command_cwd input)
-                |> Result.map_error (fun e ->
-                  typed_validation_error_text e, "typed_validation_failed")
-              in
-              Ok (command_cwd, ir))
+                  ~cwd:command_cwd
+                  input ))
           in
           let* rewritten =
             shell_ir_rewrite ir
@@ -928,7 +909,7 @@ let handle_tool_execute_typed
         in
         let gate_input =
           execute_gate_input
-            ~input:typed_args
+            ~input:args
             ~stdin:(Option.map (fun stdin -> stdin.reference) stdin)
             ~cwd
             ~sandbox_profile:sandbox_profile_label

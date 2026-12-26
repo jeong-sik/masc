@@ -1027,6 +1027,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
                     { code
                     ; message
                     ; refusal = Some (Llm_provider.Retry.Signal_hard_quota { retry_after = None; _ })
+                    ; _
                     }) ->
                check string "the host's code" "provider.api_error" code;
                check

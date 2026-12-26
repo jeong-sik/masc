@@ -14,9 +14,10 @@ val upgrade_permission : Masc_domain.permission
     the connections.
 
     The upgrade request is judged again for every message in and every frame
-    out ({!Server_keeper_event_readers.still_admitted}). Once it is no longer
-    admitted, the message is not dispatched, the frame is not sent, and the
-    server closes the socket and stops its language servers. *)
+    out ({!Server_keeper_event_readers.still_admitted}), and once every
+    {!Server_mcp_transport_http_headers.sse_ping_interval_s} by [clock]. Once
+    it is no longer admitted, the message is not dispatched, the frame is not
+    sent, and the server closes the socket and stops its language servers. *)
 val add_routes :
   transport_sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

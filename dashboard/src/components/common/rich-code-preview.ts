@@ -21,12 +21,14 @@
 
 import { formatByteSize } from '../../workspaces/keepers/tool-result-state'
 import { html } from '../../lib/html'
+import { useThemeRevision } from '../../lib/use-theme-revision'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createIsland, type Island } from '../../lib/island'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
 import { copyToClipboard } from './copyable-code'
-import { StructuredChartView, parseChartFenceJson } from './structured-chart'
+import { parseChartFenceJson } from '../../lib/chart-block'
+import { StructuredChartView } from './structured-chart'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
 import diagramFenceTags from '../../lib/diagram-fence-tags.json'
@@ -190,22 +192,6 @@ export function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>
   return svg
 }
 
-function useDocumentThemeRevision(): number {
-  const [rev, setRev] = useState(0)
-  useEffect(() => {
-    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
-    const observer = new MutationObserver(() => {
-      setRev((v) => v + 1)
-    })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
-    })
-    return () => observer.disconnect()
-  }, [])
-  return rev
-}
-
 function triggerSvgDownload(svgText: string, filename: string): void {
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof document === 'undefined') {
     return
@@ -238,7 +224,7 @@ function PeleDiagramView({
   readonly showSourceToggle?: boolean
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const themeRevision = useDocumentThemeRevision()
+  const themeRevision = useThemeRevision()
   const [rawSvg, setRawSvg] = useState<string | null>(null)
   const [diagramType, setDiagramType] = useState<string | null>(null)
   const [renderError, setRenderError] = useState<string | null>(null)
@@ -424,10 +410,10 @@ export function RichCodePreviewCard({
       return html`
         <div className="rich-code-card is-error" data-kind="chart" data-testid="chart-error-card">
           <div className="rich-code-toolbar">
-            <span className="rich-code-badge">CHART · JSON 오류</span>
+            <span className="rich-code-badge">CHART · 형식 오류</span>
           </div>
           <div className="rich-code-error" role="alert">
-            유효한 차트 JSON(<code>series</code> 배열 포함)이 아닙니다. 원본 코드를 표시합니다.
+            차트로 읽을 수 없는 내용입니다. <code>title</code>과 <code>series</code>가 있어야 하고, 계열마다 <code>label</code>과 빠진 값이 없는 숫자 <code>values</code>가 있어야 합니다. <code>type</code>은 line·bar·area·pie 가운데 하나입니다. 원본 코드를 표시합니다.
           </div>
           <pre className="rich-code-source-fallback"><code>${source}</code></pre>
         </div>

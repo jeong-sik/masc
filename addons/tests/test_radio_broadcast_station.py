@@ -58,6 +58,7 @@ from models import (
 from search import TrackSearcher, Videos
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
+from radio_page import PLAYER_SCRIPTS
 from voice import VoiceSynthesizer
 from radio_tools import TOOL_SPECS
 from worker import RadioWorker
@@ -1240,7 +1241,6 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
         script = r"""
 const assert = require("assert");
 const vm = require("vm");
@@ -1362,7 +1362,9 @@ const sandbox = {
 sandbox.window.document = sandbox.document;
 sandbox.window.fetch = sandbox.fetch;
 sandbox.window.performance = sandbox.performance;
-vm.runInNewContext(PLAYER_JS, sandbox);
+for (const script of process.argv.slice(1)) {
+  vm.runInNewContext(require("fs").readFileSync(script, "utf8"), sandbox);
+}
 
 // A pending Promise alone cannot keep Node alive. Require all six sources to finish.
 process.exitCode = 1;
@@ -1477,7 +1479,7 @@ process.exitCode = 1;
 })().catch((err) => { console.error(err); process.exit(1); });
 """
         proc = subprocess.run(
-            [node, "-e", f"const PLAYER_JS = {json.dumps(player_js)};\n" + script],
+            [node, "-e", script, *map(str, PLAYER_SCRIPTS)],
             capture_output=True, text=True, timeout=10, check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=f"Node player test failed:\n{proc.stdout}\n{proc.stderr}")
@@ -2160,7 +2162,7 @@ async function main() {
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   const P = ctx.window.RadioPlayer;
   P.toggleTune();
@@ -2233,7 +2235,7 @@ async function main() {
 main().then(() => console.log("VAULT_OVERLAP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc = subprocess.run(
-            [node, "-e", player_harness, str(RADIO_DIR / "site" / "player.js")],
+            [node, "-e", player_harness, *map(str, PLAYER_SCRIPTS)],
             check=True, capture_output=True, text=True, timeout=15,
         )
         self.assertIn("VAULT_OVERLAP_OK", proc.stdout)
@@ -2565,7 +2567,7 @@ const assert = require("assert");
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   const P = ctx.window.RadioPlayer;
   const da = els.get("direct-audio");
@@ -2602,7 +2604,7 @@ const assert = require("assert");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
             proc_da = subprocess.run(
-                [node, "-e", direct_harness, str(RADIO_DIR / "site" / "player.js")],
+                [node, "-e", direct_harness, *map(str, PLAYER_SCRIPTS)],
                 check=True, capture_output=True, text=True, timeout=15,
             )
             self.assertIn("DIRECT_AUDIO_OK", proc_da.stdout)
@@ -3181,7 +3183,6 @@ frequency = "FM 98.5"
         # 2. Verify player.js playVoice awaits async AudioContext.resume() instead of dropping voice audio!
         node = shutil.which("node")
         if node:
-            player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
             async_resume_script = r"""
 const assert = require("assert");
 const vm = require("vm");
@@ -3230,7 +3231,9 @@ const sandbox = {
 sandbox.window.document = sandbox.document;
 sandbox.window.fetch = sandbox.fetch;
 sandbox.window.performance = sandbox.performance;
-vm.runInNewContext(PLAYER_JS, sandbox);
+for (const script of process.argv.slice(1)) {
+  vm.runInNewContext(require("fs").readFileSync(script, "utf8"), sandbox);
+}
 (async () => {
   const P = sandbox.window.RadioPlayer;
   assert.strictEqual(P.toggleTune(), true);
@@ -3258,7 +3261,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
             proc = subprocess.run(
-                [node, "-e", f"const PLAYER_JS = {json.dumps(player_js)};\n" + async_resume_script],
+                [node, "-e", async_resume_script, *map(str, PLAYER_SCRIPTS)],
                 capture_output=True, text=True, timeout=10, check=False,
             )
             self.assertEqual(proc.returncode, 0, msg=f"Async resume test failed:\n{proc.stdout}\n{proc.stderr}")
@@ -3318,7 +3321,6 @@ vm.runInNewContext(PLAYER_JS, sandbox);
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
         script = r"""
 const assert = require("assert");
 const vm = require("vm");
@@ -3456,7 +3458,9 @@ const sandbox = {
   location: { origin: "https://radio.example.com" },
 };
 sandbox.window = sandbox;
-vm.runInNewContext(PLAYER_JS, sandbox);
+for (const script of process.argv.slice(1)) {
+  vm.runInNewContext(require("fs").readFileSync(script, "utf8"), sandbox);
+}
 
 (async () => {
   const P = sandbox.window.RadioPlayer;
@@ -3603,7 +3607,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
 })().then(() => console.log("FALLBACK_AND_VOICE_OK")).catch((err) => { console.error(err); process.exit(1); });
 """
         proc = subprocess.run(
-            [node, "-e", f"const PLAYER_JS = {json.dumps(player_js)};\n" + script],
+            [node, "-e", script, *map(str, PLAYER_SCRIPTS)],
             capture_output=True, text=True, timeout=15, check=False,
         )
         self.assertEqual(proc.returncode, 0, msg=f"Fallback/voice player test failed:\n{proc.stdout}\n{proc.stderr}")

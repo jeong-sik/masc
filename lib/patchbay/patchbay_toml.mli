@@ -214,8 +214,7 @@ val authorize_write :
     - any caller must set [operator_authority = true] when
       {!needs_operator_authority} [candidate];
     - a patch that wires a Keeper's connector path vouches for that Keeper
-      ({!admission}; RFC connector-requests-and-human-approval
-      §3.2). [receiver] is asked about those Keepers only.
+      ({!admission}). [receiver] is asked about those Keepers only.
     Settling a settled patch again gives the same patch. *)
 
 val authorize_delete :

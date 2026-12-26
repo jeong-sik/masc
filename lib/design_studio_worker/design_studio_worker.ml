@@ -9,11 +9,9 @@ module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
 module Names = Design_studio_names
-module Operator = Design_studio_operator
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report
-module Rounds = Design_studio_rounds
 module State = Design_studio_state
 module Store = Design_studio_store
 module Tools = Design_studio_tools
@@ -75,10 +73,9 @@ let run { state; browser; folder; manifest; guide } env =
           Line_program.with_node ~built_without:"the engine of Design Studio" (Filename.concat package engine) in
         Line_program.start ~sw env ~longest_line [ node; program ] in
       let kit = Kit.create ~sw ~state ~folder ~browser ~start ~now:(fun () -> Eio.Time.now clock)
-          ~chance:(Random.State.int (Random.State.make_self_init ())) ~sleep:(Eio.Time.sleep clock) in
+          ~sleep:(Eio.Time.sleep clock) in
       let worker = State.create kit ~guide ~max_reply_bytes in
-      Server.run ~name:"masc-design-studio" ~version:manifest.revision ~max_reply_bytes
-        ~tools:(Operator.tool :: Tools.all)
+      Server.run ~name:"masc-design-studio" ~version:manifest.revision ~max_reply_bytes ~tools:Tools.all
         (fun ?id name arguments -> State.answer ?id worker name arguments)
         ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env)
                       ~stdout:(Eio.Stdenv.stdout env) ~max_size:max_int ());

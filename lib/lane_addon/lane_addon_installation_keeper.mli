@@ -1,16 +1,36 @@
-(** Which Keeper owns an installation, from its running instance or its saved records. *)
+(** Who may read an installation and which Keeper owns it, from its running
+    instance or its saved records. *)
+
+val installation_visibility
+  :  config:Workspace.config
+  -> installation_id:string
+  -> (Lane_addon_visibility.visibility option, string) result
+(** Resolve who may read a declared Lane Add-on [installation_id] from live
+    entries, current configuration visibility, active retained bindings, and
+    (when no active binding remains) detached retained bindings so detaching an
+    instance does not drop the guard on surviving schedules. Records that
+    differ answer the narrowest: a Keeper's, then the operator's, then
+    everyone's. Returns [Ok None] when nothing names the installation yet;
+    returns [Error] when bindings are unreadable or name conflicting Keeper
+    owners. *)
 
 val installation_keeper_owner
   :  config:Workspace.config
   -> installation_id:string
   -> (string option, string) result
-(** Resolve the [Keeper_only] owner of a declared Lane Add-on [installation_id]
-    from live entries, current configuration visibility, active retained
-    bindings, and (when no active binding remains) detached retained bindings so
-    detaching an instance does not drop the Keeper guard on surviving schedules.
-    Returns [Ok None] when the installation is shared, operator-only, or not yet
-    attached; returns [Error] when bindings are unreadable or name conflicting
-    Keeper owners. *)
+(** The Keeper of a [Keeper_only] {!installation_visibility}. [Ok None] when
+    the installation is shared, operator-only, or not yet attached. *)
+
+val installation_visibility_now
+  :  config:Workspace.config
+  -> installation_id:string
+  -> (Lane_addon_visibility.visibility option, string) result
+(** {!installation_visibility} for a read. A configuration pass holds its lock
+    while a container engine answers, and a list of rows does not wait for that.
+    A read during a pass answers from what stands at that moment: an installation
+    whose worker the pass has stopped and not yet started again has the visibility its
+    declaration gives, as an installation that is turned off has. What changes an
+    installation or its schedules asks {!installation_visibility}. *)
 
 val installation_keeper_owner_for_provision :
   config:Workspace.config -> installation_id:string -> (string option, string) result

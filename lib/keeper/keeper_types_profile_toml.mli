@@ -57,13 +57,22 @@ val keeper_toml_discovery_name : keeper_toml_discovery -> Keeper_id.Keeper_name.
 
 (** The [*.toml] paths directly under a keepers directory, sorted by file
     name. A missing directory, or a path that is not a directory, lists
-    nothing and warns once per process. *)
+    nothing and warns once per process. A directory that cannot be read raises
+    [Sys_error]. *)
 val keeper_toml_paths : string -> string list
 
-(** The paths {!keeper_toml_paths} lists, or [None] when [dir] is missing or
-    not a directory. It warns of nothing. A directory that cannot be listed
-    raises [Sys_error], as it does in {!keeper_toml_paths}. *)
-val keeper_toml_files : string -> string list option
+(** Why the keepers directory gave no list of declarations. Only
+    [Directory_missing] says that it holds none. *)
+type keeper_directory_error =
+  | Directory_missing
+  | Not_a_directory
+  | Directory_unread of string  (** The system's reason, with the path. *)
+
+val keeper_directory_error_to_string : dir:string -> keeper_directory_error -> string
+
+(** The paths {!keeper_toml_paths} lists, or why there is no list. It warns of
+    nothing and raises nothing. *)
+val keeper_toml_files : string -> (string list, keeper_directory_error) result
 
 val keeper_toml_stem : string -> string
 (** The candidate on disk, including spellings the name decoder refuses. *)

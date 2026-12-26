@@ -70,7 +70,7 @@ val initialize_protocol_version : Yojson.Safe.t option -> (string, string) resul
 (** Checks that [params] for the MCP [initialize] method contain
     [protocolVersion : string], [clientInfo : { name; version }], and
     [capabilities] objects, and returns the requested [protocolVersion].
-    Whether that version is supported is {!validate_protocol_version}'s
+    Which revision the session gets is {!negotiate_initialize_version}'s
     question. Returns a human-readable error string on missing or
     wrong-typed fields. *)
 
@@ -255,12 +255,11 @@ val is_stateless_protocol_version : string -> bool
 (** [true] for protocol revisions that do not use the initialize
     handshake or [Mcp-Session-Id] as protocol state. *)
 
-val validate_protocol_version : string -> (string, string) result
-(** [Ok v] if supported, otherwise [Error msg] listing the supported set. *)
-
 val negotiate_initialize_version : string -> string
 (** Return the requested session-based revision when supported, otherwise
-    offer {!default_protocol_version}. *)
+    offer {!default_protocol_version}. Every endpoint that answers
+    [initialize] asks this: MCP has the server answer with a revision it
+    speaks, and the client decides whether to go on with it. *)
 
 val protocol_version_from_params : Yojson.Safe.t option -> string
 (** Extract [protocolVersion] from a JSON-RPC [params] object,

@@ -362,11 +362,11 @@ let test_a_refused_second_request_is_the_size_the_failure_names () =
   match turn.terminal with
   | None -> fail "the walk returned the candidate's refusal without naming it"
   | Some { Keeper_lane_walk.last_composed_request =
-             (Keeper_lane_walk.Not_composed | Keeper_lane_walk.Scope_probe_only); _ } ->
+             (Keeper_composed_request.Not_composed | Keeper_composed_request.Scope_probe_only); _ } ->
     fail "the refused attempt composed its requests, so its size is known"
   | Some
       { Keeper_lane_walk.last_composed_request =
-          Keeper_lane_walk.Composed { transmitted_bytes }
+          Keeper_composed_request.Composed { transmitted_bytes }
       ; origin_attempt
       ; _
       } ->

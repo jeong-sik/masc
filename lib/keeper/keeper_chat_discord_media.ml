@@ -26,11 +26,12 @@ type t =
   ; mutable files : Media.batch
   ; mutable prepared : Media.preparation option
   ; mutable seen : Seen.t
+  ; mutable private_refs : string list
   ; mutable writes_rev : write list }
 
 let create ?destination ?base_url () =
   { destination; base_url; files = Media.empty; prepared = None
-  ; figures = []; seen = Seen.empty; writes_rev = [] }
+  ; figures = []; seen = Seen.empty; private_refs = []; writes_rev = [] }
 
 let refuse coverage reason = Refused (coverage, Discord.Request_refused reason)
 
@@ -41,7 +42,11 @@ let once t key f =
     t.seen <- Seen.add key t.seen;
     f ())
 
+let private_refs t = t.private_refs
+let keep_private t reference = t.private_refs <- reference :: t.private_refs
+
 let resolve_file t ~token load =
+  keep_private t token;
   let resolution = match t.destination with
     | None -> Media.Unavailable "reply attachment store unavailable"
     | Some { base_path; keeper_name } -> load ~base_path ~keeper_name in
@@ -69,6 +74,7 @@ let image t ~url ~caption =
   | None -> remote_image t ~url ~caption
 
 let generated t ~media_type ~media_ref =
+  keep_private t media_ref;
   match Media.extract_local_media_token_from_url ?base_url:t.base_url media_ref with
   | Some attachment_id -> attachment t ~attachment_id ~caption:None
   | None ->

@@ -49,6 +49,17 @@ type machine_view = {
   screen_read : machine_screen_read;
 }
 
+type addon_view = Installations | History | Catalog | Browser | Logs of [ `Current | `History ]
+
+type addon_cursor = {
+  row_key : [ `Declaration of string | `Worker of string | `Record of string | `Issue of string ];
+  screen_row : int;
+}
+
+type addon_detail =
+  | Impact of Wire_addon_impact.target * Wire_addon_impact.t Observed.t
+  | Journal of Wire_addon_impact.log_target * Wire_addon_impact.logs Observed.t
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_account_usage.provider_usage_windows Observed.t;
@@ -132,7 +143,11 @@ type t = {
   machine_view : machine_view option;
   next_machine_view_id : int;
   lane_addon_asks : Wire_lane_addons.lane_addon_ask_row list Observed.t;
-  addon_catalog_mode : bool;
+  addon_view : addon_view;
+  current_cursor : addon_cursor option;
+  history_cursor : addon_cursor option;
+  addon_history : Wire_lane_addons.addon_instance list Observed.t;
+  addon_detail : addon_detail option;
   addon_package_catalog : Wire_lane_addon_packages.addon_package_catalog Observed.t;
   addon_catalog_selected_index : int;
   addon_catalog_scroll_offset : int;
@@ -158,6 +173,11 @@ type t = {
   detail_scroll_offset : int;
   filter_query : string;
 }
+
+let without_logs = function
+  | Logs `Current -> Installations
+  | Logs `History -> History
+  | (Installations | History | Browser | Catalog) as view -> view
 
 let equal_tools_subview a b =
   match a, b with
@@ -283,7 +303,11 @@ let empty =
     machine_view = None;
     next_machine_view_id = 0;
     lane_addon_asks = Observed.unreported;
-    addon_catalog_mode = false;
+    addon_view = Installations;
+    current_cursor = None;
+    history_cursor = None;
+    addon_history = Observed.unreported;
+    addon_detail = None;
     addon_package_catalog = Observed.unreported;
     addon_catalog_selected_index = 0;
     addon_catalog_scroll_offset = 0;
@@ -329,6 +353,10 @@ let set_tab active_tab t =
   {
     t with
     active_tab;
+    addon_view = Installations;
+    current_cursor = None;
+    history_cursor = None;
+    addon_detail = None;
     pending_addon_decl_path = None;
     selected_index = 0;
     scroll_offset = 0;

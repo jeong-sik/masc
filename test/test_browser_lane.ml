@@ -202,10 +202,6 @@ let test_disconnect_releases_waiter () = with_clients (fun sw connect ->
 let test_sources_and_live_policy () = with_clients (fun sw connect ->
   let client = connect Lane.Ego_lite in
   check bool "missing transport UUID rejected" true (Result.is_error (Lane.client_id_of_string ""));
-  (* The ego connection serves page touch since #49295, so a tap reaches the
-     connection as a queued command instead of being refused as an unserved
-     capability. [live_transport] has one constructor and it serves every
-     capability, so no issue path can produce [Transport_unsupported] today. *)
   let tap = Lane.Page_interact {tab_id=2; expected_url=Some "https://example.org";
     action=Lane.Tap_at {point={x=0.5;y=0.5};
       viewport={document_id="observed-page"; width=800.; height=600.; scroll_x=0.; scroll_y=0.}}} in
@@ -213,122 +209,88 @@ let test_sources_and_live_policy () = with_clients (fun sw connect ->
     ~target:(target client.client_id) ~verb:tap ~timeout_sec:0.05) in
   let command = take client in
   (* The tap has to reach the connection as *this* verb, not merely as some
-     command: an admitted capability that arrived as the wrong operation
-     would leave the caller timing out for the same reason. *)
+     command: one that arrived as the wrong operation would leave the caller
+     timing out for the same reason. *)
   check bool "the tap reaches the connection as page.interact" true
     (Yojson.Safe.Util.(member "verb" command.verb_json) = `String "page.interact");
-  check bool "a served tap waits for its answer, then times out unexecuted" true
+  check bool "a tap waits for its answer, then times out unexecuted" true
     (match Eio.Promise.await issued with Ok (Ok Lane.Timed_out) -> true | _ -> false))
 
-(* One live verb for each capability, so a capability added to the lane has
-   to be given a verb here before this file's table checks pass. *)
 let viewport : Lane.Pointer.viewport =
   {document_id="observed-page"; width=800.; height=600.; scroll_x=0.; scroll_y=0.}
 let point : Lane.Pointer.point = {x=0.5;y=0.5}
 let interact action = Lane.Page_interact {tab_id=2; expected_url=Some "https://example.org"; action}
-let verb_asking_for : Lane.live_capability -> Lane.verb = Lane.(function
-  | Tab_listing -> Tabs_list
-  | Text_read -> Page_read {tab_id=Some 2; max_chars=None}
-  | Document_source -> Page_document {tab_id=2}
-  | Element_inventory -> Page_elements {tab_id=Some 2;filter={within=None;selector=None}}
-  | Viewport_capture -> Page_capture {tab_id=2;options=None}
-  | Scene_read -> Page_scene {tab_id=2; max_chars=1000; view=Content; scope=None}
-  | Accessibility_snapshot -> Page_snapshot {tab_id=2; max_chars=1000; scope=Snapshot_viewport}
-  | Native_workflow ->
-      (match Native_workflow.of_json (`Assoc ["tabId",`Int 2;"expectedUrl",`String "https://example.org";
-        "steps",`List [];"maxChars",`Int 1000]) with
-       | Ok request -> Page_native_workflow request | Error detail -> fail detail)
-  | Snapshot_target_input -> interact (Click_target (Target_ref 12))
-  | Dom_interaction -> interact (Click "#button")
-  | Point_click -> interact (Click_at {point;viewport;button=Pointer.Primary})
-  | Point_scroll -> interact (Scroll_at {point;viewport;x=0;y=120})
-  | Trusted_hover -> interact (Hover_at {point;viewport})
-  | Trusted_drag -> interact (Drag_to {source="#source";destination="#destination"})
-  | Trusted_double_click -> interact (Double_click_at {point;viewport})
-  | Trusted_button_click -> interact (Click_at {point;viewport;button=Pointer.Secondary})
-  | Viewport_resize -> interact (Set_viewport (Fit {width=800;height=600}))
-  | Touch_input -> interact (Tap_at {point;viewport})
-  | Trusted_keyboard -> interact (Type_text {document_id=viewport.document_id;text="hello"})
-  | Page_recovery -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Stop_loading})
-  | Tab_history -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Back})
-  | Tab_closing -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Close_tab})
-  | Tab_navigation -> Page_goto {url="https://example.test/next";tab_id=Some 2}
-  | Tab_activation -> interact Activate_tab
-  | Tab_creation -> Page_act (Action.Open_tab "https://example.test/new")
-  | Dialog_read -> Page_context {tab_id=2}
-  | Dialog_answer -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Dismiss_dialog})
-  | Operator_handoff -> Page_act (Action.Control Action.Hand_off)
-    | Page_management -> Page_act (Action.Control (Action.Adopt_tab {tab_id=2;label=None}))
-  | Download_listing -> Page_downloads {tab_id=2}
-  | File_upload -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Upload {target=Action.File_input "#file";paths=["/tmp/note.txt"]}})
-  | Environment_emulation -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}})
-  | Request_blocking -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Block_requests ["ads.example.com"]})
-  | Storage_listing -> Page_cookies {tab_id=2}
-  | Request_listing -> Page_network {tab_id=2}
-  | Console_reading -> Page_console {tab_id=2}
-  | Cookie_writing -> Page_act (Action.On_tab {tab_id=2;interaction=Action.Delete_cookie "session"}))
+let native_workflow = match Lane.Native_workflow.of_json (`Assoc ["tabId",`Int 2;"expectedUrl",`String "https://example.org";
+    "steps",`List [];"maxChars",`Int 1000]) with
+  | Ok request -> Lane.Page_native_workflow request | Error detail -> fail detail
+(* One verb of each kind the live lane carries. *)
+let live_verbs : Lane.verb list = Lane.[
+  Tabs_list;
+  Page_read {tab_id=Some 2; max_chars=None};
+  Page_document {tab_id=2};
+  Page_elements {tab_id=Some 2;filter={within=None;selector=None}};
+  Page_capture {tab_id=2;options=None};
+  Page_scene {tab_id=2; max_chars=1000; view=Content; scope=None};
+  Page_snapshot {tab_id=2; max_chars=1000; scope=Snapshot_viewport};
+  native_workflow;
+  interact (Click_target (Target_ref 12));
+  interact (Click "#button");
+  interact (Click_at {point;viewport;button=Pointer.Primary});
+  interact (Scroll_at {point;viewport;x=0;y=120});
+  interact (Hover_at {point;viewport});
+  interact (Drag_to {source="#source";destination="#destination"});
+  interact (Double_click_at {point;viewport});
+  interact (Click_at {point;viewport;button=Pointer.Secondary});
+  interact (Set_viewport (Fit {width=800;height=600}));
+  interact (Tap_at {point;viewport});
+  interact (Type_text {document_id=viewport.document_id;text="hello"});
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Stop_loading});
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Back});
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Close_tab});
+  Page_goto {url="https://example.test/next";tab_id=Some 2};
+  interact Activate_tab;
+  Page_act (Action.Open_tab "https://example.test/new");
+  Page_context {tab_id=2};
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Dismiss_dialog});
+  Page_act (Action.Control Action.Hand_off);
+  Page_act (Action.Control (Action.Adopt_tab {tab_id=2;label=None}));
+  Page_downloads {tab_id=2};
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Upload {target=Action.File_input "#file";paths=["/tmp/note.txt"]}});
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}});
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Block_requests ["ads.example.com"]});
+  Page_cookies {tab_id=2};
+  Page_network {tab_id=2};
+  Page_console {tab_id=2};
+  Page_act (Action.On_tab {tab_id=2;interaction=Action.Delete_cookie "session"}) ]
 
-let capability = testable
-  (fun ppf value -> Format.pp_print_string ppf (Lane.live_capability_to_wire value)) ( = )
-
-let test_transport_table () =
-  let unserved transport = List.filter (fun capability ->
-    not (Lane.live_transport_serves transport capability)) Lane.all_of_live_capability in
-  check (list capability) "the ego connection serves every listed capability"
-    [] (unserved Lane.Ego_task_space);
-  check bool "native Ego activation uses SDK execution ownership" true
-    (Lane.ego_reply_policy (Lane.Page_interact {tab_id=1;expected_url=Some "https://example.org/";action=Lane.Activate_tab})=Lane.Executor_owned);
-  List.iter (fun capability ->
-    check bool (Lane.live_capability_to_wire capability ^ " is reachable on some connection") true
-      (Lane.live_transports_serving capability <> []);
-    check bool (Lane.live_capability_to_wire capability ^ " is what its verb asks for") true
-      (Lane.live_capability (verb_asking_for capability) = capability))
-    Lane.all_of_live_capability
-
-(* Every transport and capability: served work reaches that connection's
-   queue, and unserved work is answered before anything is queued. *)
-let test_unserved_work_queues_nothing () = with_clients (fun sw connect ->
-  let ego = connect Lane.Ego_lite in
-  List.iter (fun (info : Lane.client_info) ->
-    let selected = target info.client_id in
-    let client = match selected with Lane.Live_client client -> client in
-    List.iter (fun capability ->
-      let verb = verb_asking_for capability in
-      let name = Lane.live_transport_to_string info.transport ^ " " ^ Lane.live_capability_to_wire capability in
-      if Lane.live_transport_serves info.transport capability then begin
-        let result = Eio.Fiber.fork_promise ~sw (fun () ->
-          Lane.issue_for_actor ~actor:None ~target:selected ~verb ~timeout_sec:1.) in
-        let command = take info in
-        check bool (name ^ " reaches the connection") true (command.verb_json = Lane.verb_json verb);
-        (match Lane.live_reply_policy info.transport verb,
-            Lane.live_request_window ~client_id:info.client_id ~id:command.id with
-         | Lane.Reply_window, Lane.Live_waiting_until (deadline,_) ->
-             check bool (name ^ " keeps the issuer's remaining window") true
-               (Monotonic_deadline.remaining_seconds deadline > 0.)
-         | Lane.Executor_owned, Lane.Live_executor_owned _ -> ()
-         | Lane.Reply_window, (Lane.No_live_waiter | Lane.Live_executor_owned _)
-         | Lane.Executor_owned, (Lane.No_live_waiter | Lane.Live_waiting_until _) ->
-             failf "%s lost its reply policy in the queue" name);
-        ignore (Lane.deliver_result ~client_id:info.client_id ~id:command.id ~payload:(payload name));
-        answered result name
-      end else begin
-        check bool (name ^ " is refused as a selection") true
-          (Lane.issue_for_actor ~actor:None ~target:selected ~verb ~timeout_sec:1.
-             = Error (Lane.Transport_unsupported
-                 {client_id=info.client_id; transport=info.transport; capability}));
-        check int (name ^ " left no waiter") 0 (Hashtbl.length client.waiters);
-        check int (name ^ " queued no command") 0 (Eio.Stream.length client.commands)
-      end) Lane.all_of_live_capability)
-    [ego];
-  (* The optional document read asks the same table. ego serves it, so it
-     reaches that connection's queue. *)
-  let ego_target = target ego.client_id in
+(* Every kind of work reaches the connection it was sent to, and waits under
+   the reply policy its verb has. *)
+let test_work_reaches_its_connection () = with_clients (fun sw connect ->
+  let info = connect Lane.Ego_lite in
+  let selected = target info.client_id in
+  List.iter (fun verb ->
+    let name = Lane.activity_name verb in
+    let result = Eio.Fiber.fork_promise ~sw (fun () ->
+      Lane.issue_for_actor ~actor:None ~target:selected ~verb ~timeout_sec:1.) in
+    let command = take info in
+    check bool (name ^ " reaches the connection") true (command.verb_json = Lane.verb_json verb);
+    (match Lane.live_reply_policy info.transport verb,
+        Lane.live_request_window ~client_id:info.client_id ~id:command.id with
+     | Lane.Reply_window, Lane.Live_waiting_until (deadline,_) ->
+         check bool (name ^ " keeps the issuer's remaining window") true
+           (Monotonic_deadline.remaining_seconds deadline > 0.)
+     | Lane.Executor_owned, Lane.Live_executor_owned _ -> ()
+     | Lane.Reply_window, (Lane.No_live_waiter | Lane.Live_executor_owned _)
+     | Lane.Executor_owned, (Lane.No_live_waiter | Lane.Live_waiting_until _) ->
+         failf "%s lost its reply policy in the queue" name);
+    ignore (Lane.deliver_result ~client_id:info.client_id ~id:command.id ~payload:(payload name));
+    answered result name) live_verbs;
   let document = Eio.Fiber.fork_promise ~sw (fun () ->
-    Lane.issue_document_if_idle ~target:ego_target ~tab_id:2 ~timeout_sec:1.) in
-  let command = take ego in
-  check bool "the optional document read reaches the ego connection" true
+    Lane.issue_document_if_idle ~target:selected ~tab_id:2 ~timeout_sec:1.) in
+  let command = take info in
+  check bool "the optional document read reaches the connection" true
     (command.verb_json = Lane.verb_json (Lane.Page_document {tab_id=2}));
-  ignore (Lane.deliver_result ~client_id:ego.client_id ~id:command.id ~payload:(payload "document"));
+  ignore (Lane.deliver_result ~client_id:info.client_id ~id:command.id ~payload:(payload "document"));
   answered document "document")
 
 (* A successful answer states its connection through one function: a live
@@ -376,20 +338,6 @@ let test_answers_state_their_connection () = with_clients (fun sw connect ->
       (List.assoc_opt "data" fields
        = Some (`Assoc (expected ego "ego_task_space" @ ["html", `String "<html></html>"])))
   | _ -> fail "the document read did not answer")
-
-let test_unsupported_message_never_renames_the_refusing_transport () =
-  let client_id = (info Lane.Ego_lite).client_id in
-  (* [live_transport] has one constructor and it serves every capability, so
-     [live_transports_serving] is never empty: no issue path can build
-     [Transport_unsupported] any more. The message still has to read as one
-     sentence for a value the wire can carry: the refusal names the
-     connection that did not serve the capability, so the remedy names the
-     *other* connections that do -- never the reported one again. *)
-  check string "touch on ego leaves no other connection to name"
-    "live_transport_unsupported: this browser is connected over ego_task_space, which does not serve \
-     touch_input; no other connection serves it"
-    (Lane.selection_error_message (Lane.Transport_unsupported
-       {client_id; transport=Ego_task_space; capability=Touch_input}))
 
 let test_optional_document_preserves_existing_work () = with_clients (fun sw connect ->
   let info = connect Lane.Ego_lite in
@@ -567,8 +515,7 @@ let test_native_control_wait_contract () =
   check bool "Space completion retains requested permanent labels" true
     (Lane.Action.parse (Lane.Action.to_json finish)=Ok finish);
   check bool "Space completion uses native execution and explicit live identity" true
-    (Lane.ego_reply_policy (Lane.Page_act finish)=Lane.Executor_owned
-      && Lane.live_capability (Lane.Page_act finish)=Lane.Operator_handoff);
+    (Lane.ego_reply_policy (Lane.Page_act finish)=Lane.Executor_owned);
   check (option int) "completion has Space scope" None (Lane.activity_scope (Lane.Page_act finish));
   check string "completion activity" "finish_space" (Lane.activity_name (Lane.Page_act finish));
   let keep_all=Lane.Action.Control (Lane.Action.Finish_space Lane.Action.Keep_all) in
@@ -592,8 +539,6 @@ let test_native_control_wait_contract () =
   check bool "native wait owns its reply clock" true (Lane.ego_reply_policy verb=Lane.Executor_owned);
   check string "wait activity names the Space operation" "wait_for_control" (Lane.activity_name verb);
   check (option int) "wait has Space scope" None (Lane.activity_scope verb);
-  check bool "the ego connection serves Space waits" true
-    (Lane.live_transport_serves Lane.Ego_task_space Lane.Operator_handoff);
   List.iter (fun fields -> check bool "invalid wait input fails before dispatch" true
     (Result.is_error (parse fields)))
     [ ["tabId",`Int 1];["controlOptions",`Null];
@@ -611,10 +556,7 @@ let test_native_page_management_contract () =
     check bool "Page management retains its exact tab and label" true (Lane.Action.parse encoded=Ok action);
     let verb=Lane.Page_act action in
     check (option int) "activity belongs to the observed tab" (Some 2) (Lane.activity_scope verb);
-    check bool "native SDK owns management execution" true (Lane.ego_reply_policy verb=Lane.Executor_owned);
-    check bool "only Ego serves Page management" true
-      (Lane.live_capability verb=Lane.Page_management
-        && Lane.live_transport_serves Ego_task_space Page_management))
+    check bool "native SDK owns management execution" true (Lane.ego_reply_policy verb=Lane.Executor_owned))
     [Lane.Action.Control (Adopt_tab {tab_id=2;label=None});Control (Adopt_tab {tab_id=2;label=Some "login"});Control (Release_tab 2)];
   List.iter (fun (action,fields) -> check bool "invalid lifecycle input is refused" true
     (Result.is_error (parse action fields)))
@@ -773,10 +715,7 @@ let () = run "browser client routing" ["ownership", [
   test_case "native Space wait keeps SDK ownership and options" `Quick test_native_control_wait_contract;
   test_case "reads retain caller, scope and settled results" `Quick test_read_activity;
   test_case "agent activity follows queue ownership and cleanup" `Quick test_agent_activity;
-  test_case "each live transport serves its part of the table" `Quick test_transport_table;
-  test_case "unserved live work is refused before queue admission" `Quick test_unserved_work_queues_nothing;
-  test_case "an unserved request names only the other connections" `Quick
-    test_unsupported_message_never_renames_the_refusing_transport;
+  test_case "every kind of work reaches its connection" `Quick test_work_reaches_its_connection;
   test_case "optional document preserves existing work" `Quick test_optional_document_preserves_existing_work;
   test_case "colliding tab IDs and spoofed results" `Quick test_colliding_tabs_are_isolated;
   test_case "duplicate result after lost acknowledgement" `Quick test_duplicate_result_after_lost_ack_is_accepted;

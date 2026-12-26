@@ -160,8 +160,8 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                 if not (Rect.is_empty rail_rect) then begin
                   let ry = ref rail_rect.y and rbot = Rect.bottom rail_rect in
                   let headings =
-                    Markdown.headings d.body_markdown
-                    |> List.filter (fun (heading : Markdown.heading) ->
+                    Markdown_source.headings d.body_markdown
+                    |> List.filter (fun (heading : Markdown_source.heading) ->
                            heading.level <= wiki_rail_heading_depth)
                   in
                   if !ry < rbot then begin
@@ -184,7 +184,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                   end
                   else
                     List.iter
-                      (fun ({ level = lvl; text = htxt } : Markdown.heading) ->
+                      (fun ({ level = lvl; text = htxt } : Markdown_source.heading) ->
                         if !ry < rbot then begin
                           let indent = if lvl >= 3 then "  " else if lvl = 2 then " " else "" in
                           ignore
@@ -550,11 +550,6 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
   let lang = model.lang in
   let k = model.knowledge in
   let now_unix = model.freshness.last_wall_unix in
-  let wiki_n =
-    match Observed.to_option k.wiki_index with
-    | Some idx -> idx.pages_total
-    | None -> 0
-  in
   let lint = Knowledge_documents_store.wiki_lint k in
   let frame = Knowledge_panes.wiki ~bp rect model in
   let bar_rect = frame.bar in
@@ -606,10 +601,11 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     [
       {
         H.label =
-          Printf.sprintf "%s (%d)%s"
+          Format_val.title_with_count
             (Say.resolve lang (Say.make ~ko:"Wiki 페이지" ~en:"Wiki Pages"))
-            wiki_n
-            (Option.value ~default:"" wiki_search_label);
+            (Observed.map (fun (idx : Wire_wiki.wiki_index) -> idx.pages_total)
+               k.wiki_index)
+          ^ Option.value ~default:"" wiki_search_label;
         active = true;
         tone = Some Theme.Status_active;
         glyph = Some Glyph.Live_healthy;

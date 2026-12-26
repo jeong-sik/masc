@@ -59,9 +59,8 @@ val generate_id : unit -> string
 (** [delete_request base_path req_id] removes the verification record for
     [req_id]. Compensation: undo a record write whose Task status commit did
     not land. A missing record is success (idempotent).
-    Write/remove attempts drop the listing's exact file key before notifying
-    the typed Dashboard commit hook, including uncertain failed attempts.
-    Removing a record that is not there changes nothing and notifies no one. *)
+    Every write or removal that may have changed the file notifies the typed
+    Dashboard commit hook, uncertain failed attempts included. Removing a record that is not there changes nothing and notifies no one. *)
 val delete_request : string -> string -> (unit, string) result
 
 val load_request : string -> string -> (verification_request, string) result
@@ -77,11 +76,9 @@ val check_shown : verification_request -> (unit, string) result
     unreadable. *)
 
 type 'a listing
-(** The projections one reader keeps from the request files, each for the
-    version of the file (device, inode, size, modification time) it came from,
-    together with the projection that made them. {!create_request} and
-    {!delete_request} drop the entry for the file they write from every
-    listing, however the write ends. *)
+(** The projections one reader keeps from the request files, together with the
+    projection that made them. Each is kept for the version of the file it came
+    from ({!File_version_cache.Strict}). *)
 
 val listing : project:(verification_request -> ('a, string) result) -> unit -> 'a listing
 (** A new, empty listing whose values all come from [project]. A reader makes
@@ -99,20 +96,10 @@ val list_projected : 'a listing -> string -> ('a scan, string) result
     neither list is known. Each unreadable entry increments the
     [persistence_read_drops] counter when it is read.
 
-    A projection is kept in the listing for the version of the file it came
-    from, so a file unchanged since the last pass is stat'ed, not read or
-    parsed. That includes a file that became unreadable without changing (a
-    permission change, a disk error): it keeps its projection until it
-    changes. Deterministic content, schema, id-mismatch, or projection errors
-    on a readable file are likewise kept for that file version and increment
-    [persistence_read_drops] when read; I/O, stat, or permission failures are
-    never kept and are retried on every pass.
-
-    A settled directory snapshot validated against in-process write generations
-    and the directory's version ([dev], [ino], [size], [mtime], [ctime])
-    avoids repeating the directory walk when nothing has changed. Any
-    {!create_request} or {!delete_request} invalidates cached snapshots
-    immediately. Concurrent walks for the same listing and workspace are
+    A file that has not changed is stat'ed, not read or parsed.
+    Deterministic content, schema, id-mismatch or projection errors are kept
+    the same way; a file that could not be opened or read is tried again on
+    every pass. Concurrent walks for the same listing and workspace are
     coalesced before entering the domain pool.
 
     The walk, the reads and the projection run on the domain pool when one is
@@ -154,9 +141,4 @@ module For_testing : sig
   val with_scan_hook : (base_path:string -> unit) -> (unit -> 'a) -> 'a
   (** Observe each full directory walk in {!list_projected} before reading
       request files; restores the previous hook on return or exception. *)
-
-  val with_dir_settle_s : float -> (unit -> 'a) -> 'a
-  (** Override the directory timestamp settle margin used to validate cached
-      directory snapshots; restores the previous value on return or
-      exception. *)
 end

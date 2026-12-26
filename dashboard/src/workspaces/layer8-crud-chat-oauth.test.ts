@@ -338,6 +338,11 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     await flushUi(20)
     expect((container.querySelector('[data-testid="chat-thinking-card"]') as HTMLDetailsElement).open).toBe(true)
 
+    // The side question takes the focus, and the display menu closes once the focus has left it.
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="chat-display-popover"]')).toBeNull())
+    displayMenuBtn.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="chat-display-popover"]')).not.toBeNull())
+
     // Alt+T cycles Thinking: collapsed -> expanded -> hidden
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', altKey: true, bubbles: true }))
     await flushUi(20)
@@ -524,6 +529,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     globalThis.fetch = attach
     startKeeperGithubDeviceFlow({
       keeper: 'sangsu',
+      provider: 'github',
+      hostname: 'github.com',
       fetchImpl: async () => sseResponse([{ event: 'output', data: { stream: 'stdout', text: 'Waiting for login' } }, ...terminal]),
       onUpdate: update,
       onSettled: settled,
@@ -541,6 +548,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const update = vi.fn()
     startKeeperGithubDeviceFlow({
       keeper: 'sangsu',
+      provider: 'github',
+      hostname: 'github.com',
       fetchImpl: async () => sseResponse([{
         event: 'complete', data: { observation: { ok: true, keeper: 'sangsu', stored: { authenticated: true } } },
       }]),
@@ -563,6 +572,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     })
     startKeeperGithubDeviceFlow({
       keeper: 'sangsu',
+      provider: 'github',
+      hostname: 'github.com',
       fetchImpl: async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
       onUpdate: update,
       onSettled: settled,
@@ -748,8 +759,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
           keeper: 'sangsu',
           callback: { url: 'http://127.0.0.1:8935/oauth/callback' },
           providers: [
-            { provider: 'slack', provider_label: 'Slack', attached: attachedSlack, enabled: true, tools: attachedSlack ? ['slack_post'] : [] },
-            { provider: 'github', provider_label: 'GitHub', attached: attachedGithub, enabled: true, tools: attachedGithub ? ['gh_pr_view'] : [] },
+            { provider: 'slack', provider_label: 'Slack', attached: attachedSlack, enabled: true, tools: attachedSlack ? ['slack_post'] : [], login_kept_here: true },
+            { provider: 'github', provider_label: 'GitHub', attached: attachedGithub, enabled: true, tools: attachedGithub ? ['gh_pr_view'] : [], login_kept_here: false, gh_hostname: 'github.com' },
           ],
         })
       }
@@ -779,7 +790,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
           tool_discovery: { kind: 'discovered', count: 1 },
         })
       }
-      if (url === '/api/v1/keepers/sangsu/github-login' && init?.method === 'POST') {
+      if (url === '/api/v1/keepers/sangsu/github-login?hostname=github.com' && init?.method === 'POST') {
         githubStreamCalled = true
         return sseResponse([
           { event: 'output', data: { stream: 'stdout', text: 'Open https://github.com/login/device and enter code GHAB-5678\n' } },
@@ -870,18 +881,21 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
               provider: 'slack',
               provider_label: 'Slack',
               attached: false,
+              login_kept_here: true,
               callback: { kind: 'https', url: httpsCb },
             },
             {
               provider: 'calendly',
               provider_label: 'Calendly',
               attached: false,
+              login_kept_here: true,
               callback: { kind: 'https', problem: missingHttpsProblem },
             },
             {
               provider: 'linear',
               provider_label: 'Linear',
               attached: false,
+              login_kept_here: true,
             },
           ],
         })
@@ -991,17 +1005,19 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
               provider_label: 'Google Calendar',
               client_group: 'google',
               attached: false,
+              login_kept_here: true,
               client_setup: {
                 url: setupPage,
                 steps: [{ look: 'tick', field: 'Use this client for an AI-powered agent', say: '꼭 체크하세요.' }],
                 limits: [],
               },
             },
-            { provider: 'linear', provider_label: 'Linear', attached: false },
+            { provider: 'linear', provider_label: 'Linear', attached: false, login_kept_here: true },
             {
               provider: 'plain',
               provider_label: 'Plain',
               attached: false,
+              login_kept_here: true,
               client_setup: {
                 url: 'http://console.example/app',
                 steps: [{ look: 'press', field: 'Continue', say: '보이면 안 됩니다.' }],
@@ -1070,7 +1086,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', callback: { url: callback }, providers: [{
-          provider: 'gmail', provider_label: 'Gmail', client_group: 'google', attached: false,
+          provider: 'gmail', provider_label: 'Gmail', client_group: 'google', attached: false, login_kept_here: true,
           apps: ['default', 'work', 'home'].map(account => ({ account, app_state: { kind: 'on_file' } })),
         }] })
       }
@@ -1248,6 +1264,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     let ghSettled: boolean | null = null
     startKeeperGithubDeviceFlow({
       keeper: 'sangsu',
+      provider: 'github',
+      hostname: 'github.com',
       fetchImpl: (async () => sseResponse([
         { event: 'output', data: { stream: 'stdout', text: 'Open https://github.com/login/device\n' } },
       ])) as unknown as typeof fetch,

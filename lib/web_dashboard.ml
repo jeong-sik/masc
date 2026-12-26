@@ -530,8 +530,73 @@ let surface_recovery_json = function
       ]
 ;;
 
+(* What the launcher checked of the dashboard it was built with. Without one,
+   health names the same fields and has [null] in each. *)
+let verified_dashboard_fields dashboard =
+  let open Executable_provenance in
+  List.map
+    (fun (name, of_dashboard) -> name, Option.fold ~none:`Null ~some:of_dashboard dashboard)
+    [ "asset_tree_sha256", (fun { tree_sha256; _ } -> `String tree_sha256)
+    ; "asset_file_count", (fun { files; _ } -> `Int (List.length files))
+    ; "build_input_sha256", (fun { build; _ } -> `String build.input_sha256)
+    ; "build_source_commit", (fun { build; _ } -> `String build.source_commit)
+    ; "build_head_tree", (fun { build; _ } -> `String build.head_tree)
+    ; "build_index_tree", (fun { build; _ } -> `String build.index_tree)
+    ; "build_input_file_count", (fun { build; _ } -> `Int build.input_file_count)
+    ; "build_input_matches_head", (fun { build; _ } -> `Bool build.input_matches_head)
+    ; "build_lock_sha256", (fun { build; _ } -> `String build.lock_sha256)
+    ; ( "build_environment_profile_sha256"
+      , fun { build; _ } -> `String build.environment_profile_sha256 )
+    ; ( "build_environment_path_identity_sha256"
+      , fun { build; _ } -> `String build.environment_path_identity_sha256 )
+    ; ( "build_environment_path_executable_sha256"
+      , fun { build; _ } -> `String build.environment_path_executable_sha256 )
+    ; ( "build_environment_path_executable_count"
+      , fun { build; _ } -> `Int build.environment_path_executable_count )
+    ; "build_producer", (fun _ -> `String dashboard_build_producer)
+    ; ( "build_runtime"
+      , fun { build; _ } ->
+          `Assoc
+            [ "node", `String build.node_version
+            ; "node_platform", `String build.node_platform
+            ; "node_arch", `String build.node_arch
+            ; ( "package_manager_kind"
+              , `String (package_manager_to_string build.package_manager) )
+            ; "pnpm", `String build.pnpm_version
+            ; "vite", `String build.vite_version
+            ; ( "installed_graph_metadata_sha256"
+              , `String build.installed_graph_metadata_sha256 )
+            ; "installed_graph_metadata_count", `Int build.installed_graph_metadata_count
+            ; "mode", `String dashboard_build_mode
+            ] )
+    ]
+;;
+
 (** Source identity and asset availability remain separate in health. *)
-let surface_status_json_for_selection
+type surface_files =
+  { surface_assets_root : string option
+  ; surface_dashboard_root : string option
+  ; surface_stamp : string option
+  }
+
+let surface_files = function
+  | Installed_dashboard.Bound binding ->
+    let root = Installed_dashboard.assets_root binding in
+    { surface_assets_root = Some root
+    ; surface_dashboard_root = Some (Filename.concat root "dashboard")
+    ; surface_stamp = Installed_dashboard.asset_path binding ".build-stamp"
+    }
+  | Installed_dashboard.Unavailable _ ->
+    { surface_assets_root = None; surface_dashboard_root = None; surface_stamp = None }
+  | Installed_dashboard.Not_installed ->
+    { surface_assets_root = assets_root ()
+    ; surface_dashboard_root = dashboard_asset_root ()
+    ; surface_stamp = build_stamp_path ()
+    }
+;;
+
+(* The status, and the health section that carries it. *)
+let surface_status_for_selection
       ?binary_source
       installed =
   let binary_source =
@@ -605,16 +670,10 @@ let surface_status_json_for_selection
        | Error e -> "unavailable", Repair_exact_artifacts_and_restart Exact_read_failed,
            Installed_dashboard.evidence (Installed_dashboard.Unavailable e))
   in
-  let surface_assets_root, surface_dashboard_root, surface_stamp_path =
-    match installed with
-    | Installed_dashboard.Bound binding ->
-      let root = Installed_dashboard.assets_root binding in
-      Some root, Some (Filename.concat root "dashboard"),
-      Installed_dashboard.asset_path binding ".build-stamp"
-    | Installed_dashboard.Unavailable _ -> None, None, None
-    | Installed_dashboard.Not_installed ->
-      assets_root (), dashboard_asset_root (), build_stamp_path ()
+  let { surface_assets_root; surface_dashboard_root; surface_stamp } =
+    surface_files installed
   in
+  status,
   `Assoc
     ([ ("schema", `String "masc.dashboard_surface.v1")
      ; ("installed_release", installed_evidence)
@@ -642,109 +701,46 @@ let surface_status_json_for_selection
      ; ( "dashboard_manifest_root"
        , Json_encode.string_opt
            (Option.map
-              (fun (manifest : Build_identity.dashboard_assets_provenance) ->
-                manifest.snapshot_root)
+              (fun (dashboard : Executable_provenance.dashboard) ->
+                dashboard.snapshot.path)
               manifest_identity) )
-     ; ("build_stamp_path", Json_encode.string_opt surface_stamp_path)
+     ; ("build_stamp_path", Json_encode.string_opt surface_stamp)
      ; ( "index_sha256"
        , Json_encode.string_opt
            (match loaded_index with
             | Ok body -> Some (Agent_core_sha256.hex body)
             | Error _ -> None) )
-     ; ( "asset_tree_sha256"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.tree_sha256
-          | _ -> `Null) )
-     ; ( "asset_file_count"
-       , (match manifest_identity with
-          | Some manifest -> `Int (List.length manifest.files)
-          | _ -> `Null) )
-     ; ( "build_input_sha256"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_input_sha256
-          | _ -> `Null) )
-     ; ( "build_source_commit"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_source_commit
-          | _ -> `Null) )
-     ; ( "build_head_tree"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_head_tree
-          | _ -> `Null) )
-     ; ( "build_index_tree"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_index_tree
-          | _ -> `Null) )
-     ; ( "build_input_file_count"
-       , (match manifest_identity with
-          | Some manifest -> `Int manifest.build_input_file_count
-          | _ -> `Null) )
-     ; ( "build_input_matches_head"
-       , (match manifest_identity with
-          | Some manifest -> `Bool manifest.build_input_matches_head
-          | _ -> `Null) )
-     ; ( "build_lock_sha256"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_lock_sha256
-          | _ -> `Null) )
-     ; ( "build_environment_profile_sha256"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_environment_profile_sha256
-          | _ -> `Null) )
-     ; ( "build_environment_path_identity_sha256"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_environment_path_identity_sha256
-          | _ -> `Null) )
-     ; ( "build_environment_path_executable_sha256"
-       , (match manifest_identity with
-          | Some manifest -> `String manifest.build_environment_path_executable_sha256
-          | _ -> `Null) )
-     ; ( "build_environment_path_executable_count"
-       , (match manifest_identity with
-          | Some manifest -> `Int manifest.build_environment_path_executable_count
-          | _ -> `Null) )
-     ; ( "build_producer"
-       , (match manifest_identity with
-          | Some _ -> `String Build_identity.dashboard_build_producer
-          | _ -> `Null) )
-     ; ( "build_runtime"
-       , (match manifest_identity with
-          | Some manifest ->
-            `Assoc
-              [ "node", `String manifest.build_node_version
-              ; "node_platform", `String manifest.build_node_platform
-              ; "node_arch", `String manifest.build_node_arch
-              ; ( "package_manager_kind"
-                , `String
-                    (Build_identity.package_manager_kind_to_string
-                       manifest.build_package_manager_kind) )
-              ; "pnpm", `String manifest.build_pnpm_version
-              ; "vite", `String manifest.build_vite_version
-              ; "installed_graph_metadata_sha256", `String manifest.build_installed_graph_metadata_sha256
-              ; "installed_graph_metadata_count", `Int manifest.build_installed_graph_metadata_count
-              ; "mode", `String Build_identity.dashboard_build_mode
-              ]
-          | _ -> `Null) )
-     ; ("recovery", surface_recovery_json recovery)
      ]
+     @ verified_dashboard_fields manifest_identity
+     @ [ ("recovery", surface_recovery_json recovery) ]
      @ freshness_fields)
 
-let surface_status_json () =
-  surface_status_json_for_selection (installed_selection ())
+let kept_surface : (string list, Yojson.Safe.t) File_version_cache.Strict.Paths.t =
+  File_version_cache.Strict.Paths.create ~max_entries:4 ()
 
-let is_safe_asset_relative_path rel =
-  String.length rel > 0
-  && Filename.is_relative rel
-  && not (String.contains rel '\\')
-  && not (String.contains rel '\000')
-  &&
-  let segments = String.split_on_char '/' rel in
-  List.for_all
-    (fun seg ->
-      String.length seg > 0
-      && seg <> "."
-      && seg <> "..")
-    segments
+(* Every health probe asks, and an answer hashes the index. Only an [ok] is
+   kept: any other status may come from a read that failed once. *)
+let surface_status_json () =
+  let installed = installed_selection () in
+  let files = surface_files installed in
+  let identity =
+    match installed with
+    | Installed_dashboard.Bound binding -> Installed_dashboard.identity_paths binding
+    | Installed_dashboard.Not_installed | Installed_dashboard.Unavailable _ -> []
+  in
+  let index =
+    Option.map (fun root -> Filename.concat root "index.html") files.surface_dashboard_root
+  in
+  let paths = List.filter_map Fun.id [ index; files.surface_stamp ] @ identity in
+  match
+    File_version_cache.Strict.Paths.load kept_surface paths
+      ~paths:(fun () -> Some paths)
+      ~decode:(fun () ->
+        match surface_status_for_selection installed with
+        | "ok", json -> Ok json
+        | _, json -> Error json)
+  with
+  | Ok json | Error json -> json
 
 let public_asset_component component =
   let folded = Buffer.create (String.length component) in
@@ -764,7 +760,7 @@ let public_asset_component component =
   add 0
 
 let is_public_asset_relative_path rel =
-  is_safe_asset_relative_path rel
+  Executable_provenance.is_asset_path rel
   && match String.split_on_char '/' rel with
      | first :: _ -> public_asset_component first
      | [] -> false
@@ -780,7 +776,7 @@ module For_testing = struct
       | Some None -> None
       | Some (Some raw) -> Source_identity.of_string raw
     in
-    surface_status_json_for_selection ~binary_source installed
+    snd (surface_status_for_selection ~binary_source installed)
   let select_installed_authority = select_installed_authority
   let surface_recovery = surface_recovery
   let surface_recovery_json = surface_recovery_json

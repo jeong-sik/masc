@@ -34,9 +34,24 @@ Resuming a verifying Goal explicitly wakes the verifier, which reconciles a
 retained verdict or continues the existing pending request. Successful proof
 still requires human confirmation. A paused Goal cannot be confirmed.
 
-Editing the title, metric or target while suspended preserves Pause/Block but
+Editing the title, measure or procedure while suspended preserves Pause/Block but
 changes the restore state to executing. The new criterion revision invalidates
 old proof bindings. Editing due date or priority does not reset the restore state.
+
+## Edit a Goal in the dashboard
+
+In **Work → Goals**, use **새 목표** to create a Goal or select the Goal
+and choose **목표 수정**. The optional deadline is a UTC calendar day. It
+falls due at 23:59:59 UTC. Clear the date input to remove the deadline.
+
+The editor submits only changed fields. It includes the observed criterion
+revision, priority, deadline and phase in `expected_goal`. For a suspended
+Goal this includes the phase it would resume. The server checks those values
+under the write lock. If they changed, the form keeps your input and shows
+what changed. You can also load the latest Goal with **목표 다시 읽기**.
+Review the new values and choose which edits to keep where both versions
+changed. The measure, including its unit and target, stays together.
+Reviewing updates the form. Use **목표 저장** to submit it.
 
 Goal JSON retains a string `phase`. A suspended row additionally requires a
 `resume_phase` naming one of the three live states; live/terminal rows omit it.
@@ -47,3 +62,26 @@ them using a version that supports suspension before rolling back.
 
 This implements the [D4 decision in #41014](https://github.com/jeong-sik/masc/issues/41014).
 Creation-time criterion feasibility appraisal (D3) remains separate work.
+
+## Submitting evidence from the dashboard
+
+Open an executing Goal under Work → Goals. Expand **검증 근거 선택** to
+enter Board post IDs and Task IDs, one per line in the respective fields.
+Public, Unlisted and Internal posts are eligible. A Direct post or an
+unavailable source prevents submission of the whole selection.
+You can also pick a linked Task. Review the list, then choose
+**완료 검증 요청**. The verifier gets the post and comments or the
+Task record as they were when the server accepted the request. A Task
+record does not establish external acceptance.
+
+On another request for the same criterion, use **이전 근거 확인** to
+see the references saved with that request. Opening the list does not
+resubmit the IDs. Leaving the selection empty keeps the previous
+snapshot if one exists. Selecting sources replaces it. Choose
+**이번에는 이전 근거 제외** to submit without that earlier evidence.
+If the Goal criterion or previous request changes, check the updated
+Goal before selecting evidence again. When the server cannot read a
+source, the error identifies the submitted ID when the server can
+attribute the failure to it. Return to the same Goal in this tab to
+correct the selection and submit again. A submitted request
+still requires a verdict and final operator confirmation.

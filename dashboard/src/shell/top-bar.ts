@@ -4,7 +4,7 @@
  * Left:   Vercel-style Account & Workspace Switcher (`[Avatar · @principal (role) / Workspace ▾]`)
  *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
  * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs).
- * Right:  `[⌘K]` and `[알림 (N)]` stay. The rest shows only while it has something to say: low disk, a server that
+ * Right:  Theme, `[⌘K]` and `[알림 (N)]` stay. The rest shows only while it has something to say: low disk, a server that
  *         starts, a lost stream or two different builds (with a connection and build popover), `[승인·질문 (N)]`,
  *         `[장애 기록 (N)]`. Without a sign the palette opens the same places.
  */
@@ -68,6 +68,7 @@ import { LaneAddonCategoryTitled } from './lane-addon-category-glyph'
 import { laneAddonMenu } from './lane-addon-menu'
 import { ServerBootPill } from './server-boot-view'
 import { ShellIcon } from './icons'
+import { ThemePicker } from './theme-picker'
 import {
   activeOverlay,
   buildConnectionInfo,
@@ -89,6 +90,7 @@ import {
   toggleNotificationsOverlay,
   unreadIncidentCount,
 } from './shell-state'
+import { keepScreenForSignIn } from './sign-in-return'
 import { formatNotificationBadge } from './notifications/model'
 import { unreadNotificationCount } from './notifications/store'
 
@@ -297,7 +299,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
 
             ${session.kind === 'signed_out' && (session.authMethods.google || session.authMethods.github) && html`
               <div className="ap-switcher-oauth">
-                <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link">
+                <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link" onClick=${keepScreenForSignIn}>
                   Sign In (${[
                     session.authMethods.google ? 'Google' : '',
                     session.authMethods.github ? 'GitHub' : '',
@@ -312,7 +314,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   type="button"
                   className="btn-ghost ap-w-full"
                   data-testid="switcher-local-login-btn"
-                  onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
+                  onClick=${() => { setOpen(false); keepScreenForSignIn(); navigate(ROUTE.account) }}
                 >
                   Local Operator Sign-In →
                 </button>
@@ -368,7 +370,11 @@ function AccountWorkspaceSwitcher(): ReactElement {
               <button
                 type="button"
                 className="ap-popover-item ap-popover-foot-action"
-                onClick=${() => { setOpen(false); navigate(ROUTE.account) }}
+                onClick=${() => {
+                  setOpen(false)
+                  if (session.kind === 'signed_out') keepScreenForSignIn()
+                  navigate(ROUTE.account)
+                }}
               >
                 ${session.kind === 'signed_out'
                   ? 'Open Sign-In Gate →'
@@ -713,6 +719,7 @@ export function TopBar(): ReactElement {
       `}
 
       <div className="ap-topbar-right">
+        <${ThemePicker} />
         <button
           ref=${paletteRef}
           type="button"

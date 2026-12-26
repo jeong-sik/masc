@@ -1,5 +1,4 @@
-(** What publishes to the patchbay: one constructor per kind of event
-    ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.2).
+(** Each constructor names a kind of event published to the patchbay.
 
     An observer names what happened with a constructor of {!t}, and
     {!envelope} builds the envelope the engine routes. {!produces} reads the

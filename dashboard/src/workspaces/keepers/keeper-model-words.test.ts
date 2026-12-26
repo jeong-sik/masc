@@ -108,7 +108,7 @@ it('says in the header what is called now, by which order, and who answers next 
   const view = headerOf(keeper('planner', { active_turn: inTurn }))
   expect(view.getByTestId('keeper-model-now').textContent).toBe('지금 부르는 모델sol high · Codex 「work」')
   expect(view.getByTestId('keeper-goes-by').textContent).toBe('모델 순서「main」 순서')
-  expect((await view.findByText(/계정을 씁니다/)).textContent).toContain('다음 턴은 sol medium 모델을 부릅니다. Codex 「work」 계정을 씁니다.')
+  expect((await view.findByText(/계정을 씁니다/)).textContent).toContain('다음 턴은 sol medium 모델을 호출합니다. Codex 「work」 계정을 씁니다.')
 })
 
 it('gives the account of the next turn with its login, and none where nobody is ready', async () => {

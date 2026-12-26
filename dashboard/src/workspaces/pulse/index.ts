@@ -18,7 +18,7 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
-import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, keeperOperatorAction } from '../../api/keeper-diagnostics'
+import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, isKeeperPathResting, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
@@ -95,7 +95,6 @@ import {
   formatCompactCount,
   isKeeperActive,
   isKeeperFailing,
-  isKeeperPathResting,
   attentionEntryRows,
   groupAttentionRows,
   observeKeeperContextPct,
@@ -142,10 +141,6 @@ const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
     fillAlpha: 0.16,
   },
 ]
-
-function isPulseKeeperRow(v: unknown): v is PulseKeeperRow {
-  return typeof v === 'object' && v !== null && typeof (v as { name?: unknown }).name === 'string'
-}
 
 function formatLastFailureTime(atUnix: number): { readonly label: string; readonly title: string } {
   if (!Number.isFinite(atUnix)) {
@@ -622,21 +617,20 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           type="button"
           className="btn-ghost"
           onClick=${() => {
-            const row = item.raw
-            if (item.kind === 'keeper_failure' && isPulseKeeperRow(row)) {
+            if (item.kind === 'keeper_failure') {
               props.onInspect({
                 title: item.title,
                 subtitle: item.keeper ?? undefined,
                 kind: item.kind,
-                data: row,
-                render: () => renderPulseKeeperErrorDetail(row),
+                data: item.raw,
+                render: () => renderPulseKeeperErrorDetail(item.raw),
               })
             } else {
               props.onInspect({
                 title: item.title,
                 subtitle: item.keeper ?? undefined,
                 kind: item.kind,
-                data: row,
+                data: item.raw,
               })
             }
           }}

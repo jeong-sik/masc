@@ -57,7 +57,7 @@ let test_no_destination_comes_from_the_caller () =
       (`Assoc [ "kind", `String "macos_say"; field, `String "caller-supplied" ]) in
     Alcotest.(check bool) "destination override is explicitly refused" true
       (Astring.String.is_infix ~affix:field (refusal_of body)))
-    [ "base_url"; "mcp_url"; "command"; "health_url" ]
+    [ "base_url"; "mcp_url"; "command" ]
 
 let test_unknown_fields_cannot_select_the_default_account () =
   List.iter (fun kind ->

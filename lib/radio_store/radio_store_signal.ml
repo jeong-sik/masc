@@ -63,6 +63,14 @@ let stop_of_string text =
   else Laws.Closed
 
 let cue = "cue"
+let requests = "requests"
+
+let presenter_line ~outputs what host =
+  let+ own = match host with
+    | None -> Ok None
+    | Some name -> Result.map Option.some (Radio_station.Text.port "mic" name) in
+  let wired line = List.is_empty outputs || List.mem line outputs in
+  Laws.presenter_line wired what own requests cue
 
 (* -- A payload. -- *)
 

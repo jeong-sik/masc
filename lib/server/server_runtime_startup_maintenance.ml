@@ -317,9 +317,9 @@ let startup_count_superseded_lanes (state : Mcp_server.server_state) =
    it at one of its own. *)
 let declared_keeper_names ~keepers_dir =
   match Keeper_types_profile_toml.keeper_toml_files keepers_dir with
-  | exception Sys_error detail -> Error detail
-  | None -> Error (keepers_dir ^ ": missing or not a directory")
-  | Some paths ->
+  | Error error ->
+    Error (Keeper_types_profile_toml.keeper_directory_error_to_string ~dir:keepers_dir error)
+  | Ok paths ->
     Ok
       (List.filter_map
          (fun path ->

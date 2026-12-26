@@ -308,6 +308,28 @@ let test_resolve_workspace_follows_masc exe () = with_workspace (fun root ->
     let output = passes "a named workspace" (resolve [ "--base-path"; workspace ]) in
     reports output "source=explicit_cli"))
 
+(* The sweep deletes a kept image once two runs in a row found it named nowhere.
+   Given the [.masc] folder, it has to look where the workspace keeps the names. *)
+let test_image_sweep_reads_the_named_workspace exe () = with_workspace (fun root ->
+  let image = String.make 64 'a' in
+  let kept = Filename.concat root ".masc/config/keepers/sample.vision" in
+  let messages = Filename.concat root ".masc/messages" in
+  List.iter Fs_compat.mkdir_p [ kept; messages ];
+  write (Filename.concat kept image) "image bytes";
+  write (Filename.concat messages "turn.json") (Printf.sprintf {|{"artifact":"%s"}|} image);
+  let sweep label =
+    let (_ : string) =
+      passes label
+        (run_exe exe root
+           [ "vision-kept-maintenance"; "--base-path"; Filename.concat root ".masc" ])
+    in
+    ()
+  in
+  sweep "the first sweep runs";
+  sweep "the second sweep runs";
+  check bool "the image a message names stays" true
+    (Sys.file_exists (Filename.concat kept image)))
+
 (* A deployment command that a signal ends makes the helper exit the way a
    shell reports it: 128 plus the host signal number (#52223). [$$] is the
    command itself. [$PPID] is the helper, which forwards the signal to the
@@ -496,6 +518,9 @@ let () =
         (test_empty_bootstrap_follows_boot exe);
       test_case "resolve-workspace follows masc's order" `Quick
         (test_resolve_workspace_follows_masc exe)];
+     "maintenance",
+     [test_case "the image sweep reads the workspace a .masc path names" `Quick
+        (test_image_sweep_reads_the_named_workspace exe)];
      "kernel lease owner verification",
      [test_case "the real holder wins over advisory PID bytes and free files stay unchanged" `Quick
         (test_lease_owner_uses_kernel exe);

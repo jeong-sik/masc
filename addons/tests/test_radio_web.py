@@ -34,6 +34,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
 
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, PlaybackMode, ReplyDecision, RequestStatus, SegmentKind, TrackSource
+from radio_page import PLAYER_SCRIPTS
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -776,23 +777,14 @@ class InstallerAndCliTests(unittest.TestCase):
     def test_site_assets_and_js_player_behavior(self):
         css = (RADIO_DIR / "site" / "dial.css").read_text(encoding="utf-8")
         html = (RADIO_DIR / "site" / "index.html").read_text(encoding="utf-8")
-        js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
         self.assertIn("[hidden]", css)
         self.assertIn("display: none !important", css)
         self.assertIn('id="vu-meter"', html)
         self.assertIn('id="channels"', html)
-        self.assertIn("createAnalyser", js)
-        self.assertIn("decodeAudioData", js)
-        self.assertIn("origin: window.location.origin", js)
 
         node = shutil.which("node")
         if node is None:
             return
-        # Syntax check both JS bundles
-        subprocess.run(
-            [node, "--check", str(RADIO_DIR / "site" / "player.js"), str(RADIO_DIR / "site" / "app.js")],
-            check=True, capture_output=True, text=True,
-        )
         # Executable state-machine verification for P1 #3, P2 #3, P2 #4, P2 #5
         harness = r"""
 const fs = require("fs");
@@ -893,7 +885,7 @@ function runPlayerTest() {
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   return (async () => {
     const P = ctx.window.RadioPlayer;
@@ -962,7 +954,7 @@ function runPlayerTest() {
 runPlayerTest().then(() => console.log("PLAYER_JS_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc = subprocess.run(
-            [node, "-e", harness, str(RADIO_DIR / "site" / "player.js")],
+            [node, "-e", harness, *map(str, PLAYER_SCRIPTS)],
             check=True, capture_output=True, text=True, timeout=15,
         )
         self.assertIn("PLAYER_JS_OK", proc.stdout)
@@ -1011,6 +1003,7 @@ async function runAppTest() {
   let resolvePoll1 = null;
   let unavailable = false;
   let song = null;
+  let cabinet = null;
 
   const makeOnAir = (segId, title) => ({
     channel: { id: "main", name: "Main", frequency: "FM 91.9" },
@@ -1047,6 +1040,7 @@ async function runAppTest() {
     setTimeout,
     clearTimeout,
     setInterval: (fn, ms) => { if (ms === 3000) onAirIntervalFn = fn; return 1; },
+    RadioNacre: { create: () => ({ show(seen) { cabinet = seen; }, progress() {} }), stamp: () => null },
     RadioPlayer: {
       setOnTrackEnded(fn) { this.ended = fn; },
       setOnProviderRetry(fn) { this.retry = fn; },
@@ -1245,10 +1239,18 @@ async function runAppTest() {
   await onAirIntervalFn();
   assert.strictEqual(stopCalls, stopsBefore + 1, "consecutive /on-air failures must stop playback");
   assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a lost station is not on air in the cabinet");
 
   // Recovery forces live resync
   await onAirIntervalFn();
   assert.strictEqual(syncCalls[syncCalls.length - 1].opts && syncCalls[syncCalls.length - 1].opts.force, true);
+  assert.deepStrictEqual([cabinet.live, cabinet.now], [true, 0]);
+
+  // In a station break the receiver answers "live" for its own music.
+  song = { ...makeOnAir("bridge", "Interval"), continuity: true };
+  await onAirIntervalFn();
+  assert.strictEqual(els.get("live-state").textContent, "ON AIR");
+  assert.deepStrictEqual([cabinet.live, cabinet.now], [false, -1], "a break names no programme on air");
 
   // A single stale snapshot leaves the deck running. Reopening it would interrupt the same song.
   song = makeOnAir("song-C", "On air");
@@ -1307,9 +1309,17 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
         if node is None:
             self.skipTest("node is not installed")
         subprocess.run(
-            [node, "--test", str(TESTS_DIR / "radio_player.test.cjs"), str(TESTS_DIR / "radio_report.test.cjs")],
+            [node, "--test", *map(str, sorted((TESTS_DIR / "radio_player").glob("*.test.cjs"))),
+             str(TESTS_DIR / "radio_report.test.cjs")],
             check=True, timeout=15,
         )
+
+    def test_cabinet_and_past_programmes(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        subprocess.run([node, "--test", str(TESTS_DIR / "radio_nacre.test.cjs"),
+                        str(TESTS_DIR / "radio_replay.test.cjs")], check=True, timeout=15)
 
     def test_voice_onset_catchup_track_ended_and_off_schedule_ui(self):
         node = shutil.which("node")
@@ -1425,7 +1435,7 @@ async function run() {
     location: { origin: "https://radio.example.org" },
   };
   ctx.window = ctx;
-  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  for (const script of process.argv.slice(1)) vm.runInNewContext(fs.readFileSync(script, "utf8"), ctx);
 
   const P = ctx.window.RadioPlayer;
   let endedCount = 0;
@@ -1491,7 +1501,7 @@ async function run() {
 run().then(() => console.log("ONSET_PLAYER_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_p = subprocess.run(
-            [node, "-e", player_harness, str(RADIO_DIR / "site" / "player.js")],
+            [node, "-e", player_harness, *map(str, PLAYER_SCRIPTS)],
             check=True, capture_output=True, text=True, timeout=15,
         )
         self.assertIn("ONSET_PLAYER_OK", proc_p.stdout)
@@ -1895,7 +1905,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("buffer_key", await (await self.client.get("/on-air?ch=main")).text())
 
     async def test_guest_interjection_is_only_downloadable_during_the_consented_host_question(self):
-        from test_radio_addon import FakeVoice as DialogueVoice
+        from radio_fixture import FakeVoice as DialogueVoice
         self.air.prepare_panel = True
         self.air.wired_outputs.add("panel-guest-c")
         self.air.dialogue_voice = DialogueVoice(self.store.audio_dir)
@@ -2829,6 +2839,64 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(last["next_before_id"])
         self.assertEqual((await self.client.get("/scripts?before_id=b")).status, 400)
 
+    async def test_a_past_programme_plays_only_finished_public_speech(self):
+        from models import NewsroomKind, NewsroomStatus, SegmentStatus, ShiftStatus
+        slot = int(self.now) - 2 * 3600
+        self.store.upsert_shift(channel="main", slot_start=slot, slot_end=slot + 7200, show_title="The title it aired under",
+                                host="host-a", status=ShiftStatus.COMMITTED, now=slot)
+
+        def aired(words, at, *, programme="a" * 64, kind=SegmentKind.VOICE, status=SegmentStatus.FINISHED):
+            name = f"replay_{words.replace(' ', '_')}.mp3"
+            voice = kind is SegmentKind.VOICE
+            seg = self.store.enqueue_segment(
+                channel="main", kind=kind, duration=5.0, speaker="host-a", speaker_name="Host Alpha", text=words,
+                title=words, audio_file=name if voice else None, track_id=None if voice else self.track["id"],
+                programme_key=programme, now=at,
+            )
+            self.store.start_segment(seg["id"], at)
+            self.store.finish_segment(seg["id"], status, at + 5)
+            if voice:
+                (self.store.audio_dir / name).write_bytes(b"ID3" + words.encode())
+            return seg["id"]
+
+        hello = aired("hello there", slot + 10)
+        song = aired("the song", slot + 20, kind=SegmentKind.TRACK)
+        cut = aired("cut short", slot + 30, status=SegmentStatus.SKIPPED)
+        news = aired("news of the hour", slot + 40)
+        self.store.create_newsroom_item(
+            kind=NewsroomKind.SPOT, author="producer", title="News", body="news of the hour",
+            status=NewsroomStatus.AIRED, aired_segment_id=news, now=slot + 40,
+        )
+        taken_back = aired("taken back", slot + 50)
+        self.store.db.execute("UPDATE segments SET text=NULL WHERE id=?", (taken_back,))
+        bye = aired("good bye", slot + 60)
+        too_old = aired("last week", self.now - 8 * 86400, programme="b" * 64)
+
+        listed = await (await self.client.get("/replays?ch=main")).json()
+        self.assertEqual(listed["programmes"], [
+            {"id": "a" * 64, "title": "The title it aired under", "started_at": slot + 10, "seconds": 10},
+        ])
+        page = await (await self.client.get(f"/replays/{'a' * 64}?ch=main")).json()
+        self.assertEqual([item["id"] for item in page["items"]], [hello, song, bye])
+        self.assertEqual(page["items"][1]["track"]["video"], self.track["id"])
+        self.assertNotIn("audio_file", json.dumps(page))
+        self.assertEqual((await self.client.get(f"/replays/{'b' * 64}?ch=main")).status, 404)
+
+        url = page["items"][0]["audio_url"]
+        whole = await self.client.get(url)
+        self.assertEqual((whole.status, await whole.read()), (200, b"ID3hello there"))
+        self._assert_security_headers(whole)
+        part = await self.client.get(url, headers={"Range": "bytes=3-7"})
+        self.assertEqual((part.status, await part.read()), (206, b"hello"))
+        for refused in (song, cut, news, taken_back, too_old):
+            self.assertEqual((await self.client.get(f"/replays/voice/{refused}.mp3")).status, 404)
+
+        # A line retracted later is gone from an open page too.
+        self.store.db.execute("UPDATE segments SET text=NULL WHERE id=?", (hello,))
+        self.assertEqual((await self.client.get(url)).status, 404)
+        # The live route still opens nothing that is off the air.
+        self.assertEqual((await self.client.get("/voice/replay_good_bye.mp3")).status, 404)
+
     async def test_station_reports_country_and_on_air_apple_song_validation(self):
         r_st = await self.client.get("/station?ch=main")
         self.assertEqual(r_st.status, 200)
@@ -3245,23 +3313,23 @@ run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.err
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("SCRIPT_HISTORY_UI_OK", proc.stdout)
 
+    @unittest.skipIf(radio_web is None, "aiohttp is not installed")
     def test_csp_with_apple_allows_musickit_mse_and_workers(self):
-        from web import CSP_WITH_APPLE
-        self.assertIn("connect-src 'self' https://*.apple.com https://*.mzstatic.com", CSP_WITH_APPLE)
-        self.assertIn("worker-src 'self' blob:", CSP_WITH_APPLE)
+        self.assertIn("connect-src 'self' https://*.apple.com https://*.mzstatic.com", radio_web.CSP_WITH_APPLE)
+        self.assertIn("worker-src 'self' blob:", radio_web.CSP_WITH_APPLE)
 
+    @unittest.skipIf(radio_web is None, "aiohttp is not installed")
     def test_static_files_have_no_inline_styles_or_scripts(self):
         import re
-        from web import SITE_DIR, STATIC_FILES
         inline_style = re.compile(r"\bstyle\s*=", re.IGNORECASE)
         style_tag = re.compile(r"<\s*style\b", re.IGNORECASE)
         inline_script = re.compile(r"<\s*script\b(?![^>]*\bsrc=)", re.IGNORECASE)
         seen: set[str] = set()
-        for fname, _ctype in STATIC_FILES.values():
+        for fname, _ctype in radio_web.STATIC_FILES.values():
             if fname in seen or fname.endswith(".svg"):
                 continue
             seen.add(fname)
-            content = (SITE_DIR / fname).read_text(encoding="utf-8")
+            content = (radio_web.SITE_DIR / fname).read_text(encoding="utf-8")
             self.assertIsNone(inline_style.search(content), f"inline style= found in {fname}")
             self.assertIsNone(style_tag.search(content), f"<style> tag found in {fname}")
             if fname.endswith(".html"):

@@ -24,7 +24,7 @@ presentation = '''{
   "description": "이 컴퓨터에서 미리보기를 열고 직접 허용하세요. 카메라 영상은 브라우저 안에서만 보입니다.",
   "readings": [
     {"lane_id":"camera/status","path":["state"],"label":"연결 상태","format":"text"},
-    {"lane_id":"camera/status","path":["preview_url"],"label":"이 기기에서 열기","format":"text"},
+    {"lane_id":"camera/status","path":["preview_url"],"label":"이 기기에서 열기","format":"url"},
     {"lane_id":"camera/status","path":["revision"],"label":"변경 순서","format":"number"}
   ],
   "actions": [

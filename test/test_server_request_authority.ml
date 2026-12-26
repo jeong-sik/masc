@@ -27,6 +27,9 @@ let () =
 
 let trust_policy ?(bind_host = "127.0.0.1") ?(bind_port = 8935) ?https_port
     ?explicit_base_url () =
+  let explicit_base_url =
+    Option.map (fun text -> Result.get_ok (Public_base_url.parse text)) explicit_base_url
+  in
   match
     Authority.make_trust_policy ~bind_host ~bind_port ~https_port ~explicit_base_url
   with
@@ -488,7 +491,7 @@ let test_tls_listener_identity_keeps_explicit_precedence () =
     trust_policy
       ~bind_host:"0.0.0.0"
       ~https_port:8938
-      ~explicit_base_url:"https://masc.example.test:9443/root"
+      ~explicit_base_url:"https://masc.example.test:9443"
       ()
   in
   let public = admitted_http1 ~policy [ "host", "masc.example.test:9443" ] in
@@ -526,7 +529,7 @@ let test_tls_listener_port_is_validated () =
   with
   | Ok _ -> fail "a TLS port above 65535 was accepted"
   | Error Authority.Malformed_tls_authority -> ()
-  | Error (Authority.Malformed_bind_authority | Authority.Malformed_explicit_base_url) ->
+  | Error Authority.Malformed_bind_authority ->
     fail "the TLS port was blamed on another identity"
 ;;
 
@@ -569,6 +572,26 @@ let test_ipv6_listener_base_url_is_its_own_trusted_identity () =
        (admitted_http1 ~policy:global_policy [ "Host", "[fd00::1]:18977" ]))
 ;;
 
+(* A name that starts with an address, as a LAN server is often opened from a
+   phone. A URI parser reads the address alone as its host and no port. *)
+let test_a_base_url_that_starts_with_an_address_is_its_whole_name () =
+  let policy =
+    trust_policy
+      ~bind_host:"0.0.0.0"
+      ~explicit_base_url:"http://192.168.0.10.nip.io:8935"
+      ()
+  in
+  check_trust
+    "the configured address"
+    Authority.Explicit_trusted_host
+    (admitted_http1 ~policy [ "host", "192.168.0.10.nip.io:8935" ]);
+  check_classification
+    `Untrusted
+    (Authority.classify_http1_request
+       ~trust_policy:policy
+       (http1_request ~headers:[ "host", "192.168.0.10" ] "/"))
+;;
+
 let test_request_context_preserves_scheme_and_trust () =
   let local = admitted_http1 [ "host", "localhost:8935" ] in
   check_scheme "local scheme" Authority.Http local;
@@ -576,7 +599,7 @@ let test_request_context_preserves_scheme_and_trust () =
   let external_policy =
     trust_policy
       ~bind_host:"0.0.0.0"
-      ~explicit_base_url:"https://masc.example.test:9443/root"
+      ~explicit_base_url:"https://masc.example.test:9443"
       ()
   in
   let external_authority =
@@ -600,16 +623,6 @@ let test_request_context_preserves_scheme_and_trust () =
 ;;
 
 let test_trust_policy_has_no_permissive_default () =
-  (match
-     Authority.make_trust_policy
-       ~bind_host:"0.0.0.0"
-       ~bind_port:8935 ~https_port:None
-       ~explicit_base_url:(Some "ftp://attacker.example")
-   with
-   | Error Authority.Malformed_explicit_base_url -> ()
-   | Error (Authority.Malformed_bind_authority | Authority.Malformed_tls_authority)
-   | Ok _ ->
-     fail "malformed explicit trusted host did not fail closed");
   let wildcard_only = trust_policy ~bind_host:"0.0.0.0" () in
   check_classification
     `Untrusted
@@ -714,7 +727,7 @@ let test_custom_trusted_https_origin () =
   let policy =
     trust_policy
       ~bind_host:"0.0.0.0"
-      ~explicit_base_url:"https://masc.example.test:9443/root"
+      ~explicit_base_url:"https://masc.example.test:9443"
       ()
   in
   let request_authority =
@@ -1132,6 +1145,10 @@ let () =
             "scheme and trust provenance"
             `Quick
             test_request_context_preserves_scheme_and_trust
+        ; test_case
+            "a base URL that starts with an address is its whole name"
+            `Quick
+            test_a_base_url_that_starts_with_an_address_is_its_whole_name
         ; test_case "fiber binding has no fallback" `Quick test_fiber_binding_has_no_fallback
         ; test_case
             "deferred read_body callbacks preserve admitted authority"

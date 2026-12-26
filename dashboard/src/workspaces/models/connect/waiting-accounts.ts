@@ -60,13 +60,13 @@ export function AccountAgain({ flow, service, account, connectable }: {
     case 'key_of_program':
       return html`
         <${ProgramKey} />
-        <div className="mdl-form-acts"><${Press} look="primary" onPress=${() => { void flow.ask(row, name) }}>${say('다시 불러 보기', 'Try it again')}<//></div>
+        <div className="mdl-form-acts"><${Press} look="primary" onPress=${() => { void flow.ask(row, name) }}>${say('다시 테스트', 'Test again')}<//></div>
         <${OutcomeLines} outcome=${outcome} />
       `
     case 'key':
       return html`<${KeyForm}
         label=${say('새 키', 'New key')} outcome=${outcome} isWaiting=${phase.kind === 'busy'} page=${connectable?.page ?? null}
-        press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => flow.replaceKey(row, name, key)}
+        press=${say('키 교체', 'Replace the key')} waits=${say('교체하는 중', 'Replacing')} onKey=${(key: string) => flow.replaceKey(row, name, key)}
       />`
   }
 }

@@ -1,0 +1,188 @@
+open Alcotest
+
+module World = Masc.World_memory_types
+module Store = Masc.World_memory_store
+module Ledger = Masc.Workspace_memory_ledger
+module Reader = Masc.Keeper_workspace_memory_read
+module Json = Yojson.Safe.Util
+
+let with_workspace f =
+  let base_path = Filename.temp_dir "keeper-shared-memory" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
+;;
+
+let require = function Ok value -> value | Error detail -> fail detail
+let world result = Result.map_error Store.error_to_string result |> require
+let keeper_name = "reader"
+
+let publish base_path ?(scope = "workspace") ?(lifecycle = World.Working) owner now claim =
+  let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
+  let provenance = World.Proposed_by { keeper_id = owner; source_fact_ids = [owner ^ "-source"] } in
+  let fact =
+    Store.upsert_fact ~base_path ~now ~actor:owner ~fact_id ~scope ~claim
+      ~category:Fact ~facets:[] ~provenance ~lifecycle |> world
+  in
+  fact.fact_id
+;;
+
+let link base_path now from_fact_id kind to_fact_id =
+  Store.add_edge ~base_path ~now ~actor:keeper_name ~from_fact_id ~to_fact_id
+    ~kind ~reason:"compare the schedules" |> world |> ignore
+;;
+
+let retire base_path now fact_id to_lifecycle =
+  Store.transition_fact_lifecycle ~base_path ~now ~actor:keeper_name ~fact_id
+    ~to_lifecycle ~reason:"old schedule" |> world |> ignore
+;;
+
+let inventory = `Assoc []
+let index = `Assoc ["view", `String "index"]
+let detail id = `Assoc ["id", `String id]
+
+let read base_path args =
+  let result = Reader.handle ~keeper_name ~base_path ~args in
+  match result.disposition, result.data with
+  | Tool_result.Completed (), Some json -> Json.member "workspace_memory" json
+  | Tool_result.Completed (), None -> fail "missing workspace memory result"
+  | (Tool_result.Deferred () | Tool_result.Failed _), _ -> fail result.raw_output
+;;
+
+let items key json = Json.member key json |> Json.to_list
+let field key json = Json.member key json |> Json.to_string
+let endpoints row = field "from_fact_id" row, field "to_fact_id" row
+let pairs = list (pair string string)
+
+let check_conflicts base_path expected =
+  let counts = read base_path inventory in
+  check int "inventory count" (List.length expected) Json.(counts |> member "conflict_count" |> to_int);
+  check bool "inventory omits conflict details" false (List.mem_assoc "conflicts" (Json.to_assoc counts));
+  let rows = read base_path index |> items "conflicts" in
+  check pairs "the index names both shared, active endpoints" expected (List.map endpoints rows)
+;;
+
+let test_open_both_sides () =
+  with_workspace @@ fun base_path ->
+  let mine = publish base_path keeper_name 1. "Shop opens at nine" in
+  let other = publish base_path ~lifecycle:World.Canonical "writer" 2. "Shop opens at noon" in
+  let hidden = publish base_path ~scope:"keeper:reader" keeper_name 3. "Personal note" in
+  link base_path 4. hidden World.Contradicts mine;
+  link base_path 5. other World.Contradicts hidden;
+  check_conflicts base_path [];
+  link base_path 6. mine World.Contradicts other;
+  let counts = read base_path inventory in
+  check int "shared facts" 2 Json.(counts |> member "fact_count" |> to_int);
+  check int "canonical facts" 1 Json.(counts |> member "canonical_count" |> to_int);
+  check int "one public contradiction" 1 Json.(counts |> member "conflict_count" |> to_int);
+  let listing = read base_path index in
+  let sources fact =
+    Json.member "provenance" fact |> items "source_fact_ids" |> List.map Json.to_string
+  in
+  let mine_sources = ["reader-source"] in
+  let claims = items "claims" listing |> List.map (fun fact -> field "fact_id" fact, sources fact) in
+  check (list (pair string (list string))) "only the reader's own sources survive"
+    (List.sort compare [mine, mine_sources; other, []]) (List.sort compare claims);
+  let from_id, to_id =
+    match items "conflicts" listing with
+    | [row] ->
+      check bool "a World conflict has no separate ID" false (List.mem_assoc "id" (Json.to_assoc row));
+      endpoints row
+    | _ -> fail "expected just the public pair"
+  in
+  let open_fact id expected_id expected_sources =
+    let result = read base_path (detail id) in
+    check bool "listed endpoint opens" true Json.(result |> member "found" |> to_bool);
+    let fact = Json.member "fact" result in
+    check string "the selected fact" expected_id (field "fact_id" fact);
+    check (list string) "same source visibility as the index" expected_sources (sources fact);
+    check pairs "both directions withhold the private peer" [mine, other]
+      (items "edges" result |> List.map endpoints)
+  in
+  open_fact from_id mine mine_sources;
+  open_fact to_id other [];
+  check bool "even the reader's private fact stays outside shared memory" false
+    Json.(read base_path (detail hidden) |> member "found" |> to_bool)
+;;
+
+let test_retired_peers () =
+  with_workspace @@ fun base_path ->
+  let first = publish base_path keeper_name 1. "Open on Monday" in
+  let middle = publish base_path keeper_name 2. "Closed on Monday" in
+  let last = publish base_path keeper_name 3. "Open every day" in
+  link base_path 4. first World.Refines middle;
+  link base_path 5. middle World.Supersedes last;
+  check_conflicts base_path [];
+  link base_path 6. first World.Contradicts middle;
+  link base_path 7. middle World.Contradicts last;
+  check_conflicts base_path [first, middle; middle, last];
+  retire base_path 8. first World.Superseded;
+  check_conflicts base_path [middle, last];
+  let remaining = read base_path (detail middle) |> items "edges" in
+  check (list (pair (pair string string) string)) "only links to the active peer remain"
+    [ (middle, last), World.edge_kind_to_string World.Supersedes
+    ; (middle, last), World.edge_kind_to_string World.Contradicts ]
+    (List.map (fun edge -> endpoints edge, field "kind" edge) remaining);
+  retire base_path 9. last World.Molted;
+  check_conflicts base_path [];
+  List.iter (fun id ->
+    check bool "a retired ID no longer opens" false
+      Json.(read base_path (detail id) |> member "found" |> to_bool)) [first; last];
+  let current = read base_path (detail middle) in
+  check bool "the remaining endpoint still opens" true Json.(current |> member "found" |> to_bool);
+  check pairs "active detail omits connections to both retired peers" []
+    (items "edges" current |> List.map endpoints);
+  (match Store.read_fact_with_edges ~base_path ~fact_id:middle () |> world with
+   | Some (_, []) -> ()
+   | Some (_, _ :: _) | None -> fail "an unscoped active read disagrees about retired peers");
+  match Store.read_fact_with_edges ~base_path ~fact_id:middle ~include_inactive:true () |> world with
+  | Some (_, edges) -> check int "historical reads retain all four edges" 4 (List.length edges)
+  | None -> fail "historical read lost the fact"
+;;
+
+let test_curator_and_corrupt_world () =
+  with_workspace @@ fun base_path ->
+  let selected : Ledger.pending_fact list =
+    List.map (fun claim ->
+      { Ledger.fact = Ledger.Ordinary { keeper_id = keeper_name;
+          claim_sha256 = Agent_core_sha256.hex claim }; claim })
+      ["Open on Fridays"; "Closed on Fridays"]
+  in
+  let assignments : Ledger.assignment list =
+    List.map (fun (row : Ledger.pending_fact) ->
+      { Ledger.fact = row.fact; decision = Ledger.Create_conflict "Friday opening hours" }) selected
+  in
+  Ledger.apply Ledger.empty ~selected assignments
+  |> Result.map_error Ledger.apply_error_to_string |> require |> Ledger.save ~base_path |> require;
+  let counts = read base_path inventory in
+  check int "one Curator group" 1 Json.(counts |> member "conflict_count" |> to_int);
+  let curator_id =
+    match read base_path index |> items "conflicts" with
+    | [group] -> field "id" group
+    | _ -> fail "expected the Curator group"
+  in
+  let group = read base_path (detail curator_id) in
+  check string "Curator IDs still open a group" "conflict" (field "kind" group);
+  check int "both Curator members" 2 (items "members" group |> List.length);
+  let a = publish base_path keeper_name 1. "Open at nine" in
+  let b = publish base_path keeper_name 2. "Open at noon" in
+  check_conflicts base_path [];
+  link base_path 3. a World.Contradicts b;
+  let module Sqlite = Masc_sqlite3.Sqlite3 in
+  let db = Sqlite.db_open (Store.db_path ~base_path) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+    let rc = Sqlite.exec db "UPDATE world_edges SET kind = 'invalid'" in
+    if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db));
+  List.iter (fun args ->
+    let result = Reader.handle ~keeper_name ~base_path ~args in
+    check bool "a corrupt relation fails the read even with a usable Curator ledger" true
+      (result.disposition = Tool_result.Failed Tool_result.Dependency_unavailable))
+    [inventory; index; detail a]
+;;
+
+let () =
+  run "Keeper shared memory reads"
+    [ "conflicts",
+      [ test_case "open both facts from the index" `Quick test_open_both_sides
+      ; test_case "retired endpoints leave active reads" `Quick test_retired_peers
+      ; test_case "Curator groups and unreadable World edges" `Quick test_curator_and_corrupt_world
+      ] ]
+;;

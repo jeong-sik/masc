@@ -8,7 +8,7 @@ import { area } from './eyes/palette.ts'
 import { boundOf, type Measure, type Keep, sortOf } from './foundation.ts'
 import { nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
-import { inParts, type Share, toNumber } from './share.ts'
+import { onItsSide, type Share, toNumber } from './share.ts'
 import type { Settled, Values } from './values.ts'
 
 /** How fine each measure is. The others are counted. */
@@ -19,11 +19,11 @@ const colourOf = (settled: Settled | undefined, dark: boolean) => {
   return value?.kind === 'colour' ? value.colour : undefined
 }
 
-function read({ measure, of }: Keep, values: Values, seen: Seen): Share | undefined {
+function read({ measure, of, low, high }: Keep, values: Values, seen: Seen): Share | undefined {
   const [first, second] = of.map(name => colourOf(values.get(name), seen.frame.dark))
   if (measure === 'area') return first && area(seen.tally, toRgb(first))
   const value = measure === 'contrast' ? (first && second ? contrast(first, second) : null) : measured(seen.counts, measure)
-  return value === null ? undefined : inParts(value, FINE[measure] ?? 1)
+  return value === null ? undefined : onItsSide(value, FINE[measure] ?? 1, low, high)
 }
 
 const past = (value: number, low: number, high: number) => Math.max(low - value, value - high)
@@ -33,7 +33,7 @@ const told = (value: number, low: number, high: number) => String((value < low ?
 export const hold = (promises: readonly Keep[], values: Values, seen: readonly Seen[]): Bound[] => promises.map(promise => {
   const { measure, low, high, unit, text } = promise, scale = measure === 'area' ? 100 : 1
   const readings = seen.flatMap(one => {
-    const value = read(promise, values, one), number = value && toNumber([value[0] * scale, value[1]])
+    const value = read(promise, values, one), number = value && toNumber(value) * scale
     return value && number !== undefined ? [{ number, reading: { value, say: `${told(number, low, high)}${unit} at ${nameOf(one.frame)}` } satisfies Reading }] : []
   })
   return {

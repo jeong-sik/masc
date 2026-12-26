@@ -99,6 +99,42 @@ let test_normalize_request_url_rejects_non_http () =
   | Ok value ->
       failf "expected non-http URL to be rejected, got %s" value
 
+(* The uri library raises on a host that starts with more digits than an int
+   holds. One such link in a request failed the previews of all of them, and
+   one in a page failed the preview of that page. *)
+let test_unreadable_link_is_one_missing_value () =
+  let unreadable = "https://99999999999999999999.example.com/cover.png" in
+  (match Server_dashboard_http_link_preview.normalize_request_url unreadable with
+   | Error _ -> ()
+   | Ok value -> failf "expected the link to be refused, got %s" value);
+  let preview =
+    Server_dashboard_http_link_preview.extract_html_preview_fields
+      ~url:"https://example.com/post"
+      (Printf.sprintf
+         {|<head><title>Post</title><meta property="og:image" content="%s"></head>|}
+         unreadable)
+  in
+  check (option string) "the page keeps its title" (Some "Post") preview.title;
+  check (option string) "and has no picture" None preview.image_url
+
+(* The uri library ends this host after its fourth number. The preview would be
+   of a server the link does not name. *)
+let test_a_preview_is_of_the_server_the_link_names () =
+  let link = "https://192.0.2.7.example.org/cover.png" in
+  (match Server_dashboard_http_link_preview.normalize_request_url link with
+   | Error _ -> ()
+   | Ok value -> failf "expected the link to be refused, got %s" value);
+  let preview =
+    Server_dashboard_http_link_preview.extract_html_preview_fields
+      ~url:"https://example.com/post"
+      (Printf.sprintf
+         {|<head><meta property="og:image" content="%s"><link rel="canonical" href="//www.example.org/post"></head>|}
+         link)
+  in
+  check (option string) "the page has no picture" None preview.image_url;
+  check (option string) "an address without a scheme takes that of the page"
+    (Some "https://www.example.org/post") preview.canonical_url
+
 let test_extract_html_preview_fields_utf8_truncation () =
   let prefix =
     "<html><head><title>UTF8 Truncation Title</title></head><body>"
@@ -128,5 +164,9 @@ let () =
             test_extract_html_preview_fields_multibyte_boundary;
           test_case "normalize rejects non-http" `Quick
             test_normalize_request_url_rejects_non_http;
+          test_case "a link that cannot be read is one missing value" `Quick
+            test_unreadable_link_is_one_missing_value;
+          test_case "a preview is of the server the link names" `Quick
+            test_a_preview_is_of_the_server_the_link_names;
         ] );
     ]

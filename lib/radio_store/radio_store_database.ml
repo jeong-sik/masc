@@ -114,6 +114,8 @@ let open_ ~state =
     | Ok () -> Ok db
     | Error _ as error -> close db; error)
 
+let snapshot db act = Db.caught (fun () -> Db.within db "BEGIN" act)
+
 let transaction db act =
   let writing = { file = db; over = false } in
   Fun.protect ~finally:(fun () -> writing.over <- true) (fun () ->

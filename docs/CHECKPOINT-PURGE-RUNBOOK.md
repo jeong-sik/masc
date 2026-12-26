@@ -76,8 +76,9 @@ purge again.
 2. **Dry-run first.** Always. The keeper's meta names the trace; pass
    `--trace <trace-id>` only to have the tool refuse when the keeper is on
    another trace. The checkpoint's own `agent_name` is the agent's runtime
-   id, not the keeper, so the tool never reads it. The report shows per-rule counts and the byte
-   delta; a second dry-run after an apply must show all zeros (fixpoint).
+   id, not the keeper, so the tool never reads it. The report names the workspace and shows
+   per-rule counts and the byte delta; a second dry-run after an apply must show all zeros
+   (fixpoint).
 
    ```sh
    masc-checkpoint-purge --keeper <keeper-name> --base <base-path>

@@ -95,7 +95,7 @@ export type ScheduleDefinition =
 /** Mirrors `Schedule_contract_values.actor_kind_to_string`. */
 export type ScheduleActorKind = 'human_operator' | 'automated_actor' | 'system'
 
-function parseActorKind(raw: unknown): ScheduleActorKind | null {
+export function parseActorKind(raw: unknown): ScheduleActorKind | null {
   switch (raw) {
     case 'human_operator':
     case 'automated_actor':

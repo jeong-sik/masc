@@ -202,13 +202,7 @@ let observation ~(config : Workspace.config) ~run_id ~installation_id
           unreadable
             (Result.bind (field ports output_id) Types.output_selection_of_json)
         in
-        let* resources = unreadable (object_field package "resources") in
-        let* max_bytes =
-          match field resources "max_reply_bytes" with
-          | Ok (`Int bytes) when bytes > 0 -> Ok bytes
-          | Ok _ | Error _ ->
-              Error (Unreadable "the Lane binding names no reply byte limit")
-        in
+        let* max_bytes = unreadable (Store.binding_reply_limit fields) in
         let* output =
           unreadable (Store.read_observation ~instance_id ~seq ~max_bytes store)
         in

@@ -64,81 +64,6 @@ let help_max_scroll (m : Model.t) =
     in
     max 0 (total - content_h)
 
-let queue_context_max_scroll (m : Model.t) tab =
-  let modal_h = min (max 0 (m.viewport.rows - 4)) 24 in
-  let inner_h = if modal_h >= 2 then modal_h - 2 else 0 in
-  let body_h = max 1 (inner_h - 2) in
-  let keeper =
-    match Model.target_keeper m with
-    | Some k -> k
-    | None -> Drafts.target_keeper_key m.drafts
-  in
-  let total_rows =
-    match tab with
-    | Nav.Drawer_queue ->
-        let queue, txs = Model.drawer_queue ~keeper m in
-        let server_rows = List.length queue.operations in
-        let local_rows = List.length txs in
-        let others = Drafts.other_keepers_draft_count m.drafts in
-        let running_rows = if Option.is_some queue.running_batch then 1 else 0 in
-        let draft_rows =
-          if String.equal (String.trim (Drafts.draft_for ~keeper m.drafts).text) ""
-          then 0
-          else 3
-        in
-        Chat_submit.queue_intro_rows m ~keeper + running_rows + 1 + server_rows
-        + (if txs = [] then 0 else 1 + local_rows)
-        + draft_rows + (if others > 0 then 1 else 0)
-    | Nav.Drawer_schedules -> List.length (Work_store.schedules_list m.work)
-    | Nav.Drawer_context ->
-        let keeper_opt = Fleet_state.find_keeper ~name:keeper m.fleet in
-        let ctx_st =
-          Keeper_context_store.get_keeper ~keeper m.keeper_context
-        in
-        let eff_row =
-          match Observed.to_option m.runtime.efficiency with
-          | None -> None
-          | Some eff ->
-              List.find_opt
-                (fun (r : Wire_keeper_efficiency.keeper_efficiency_row) ->
-                  String.equal r.keeper keeper)
-                eff.keepers
-        in
-        let turn_entry = Keeper_context_store.selected_turn_entry ctx_st in
-        let r = ref 0 in
-        (match Observed.to_option ctx_st.turn_records, turn_entry with
-        | Some _, Some _ -> r := !r + 1
-        | _ -> ());
-        (* Ratio gauge + spacer *)
-        r := !r + 3;
-        (* Cache bar / fallback turn composition *)
-        (match eff_row with
-        | Some _ -> r := !r + 4
-        | None -> r := !r + (if Option.is_some turn_entry then 3 else 1));
-        if Option.is_some keeper_opt then r := !r + 1;
-        if Option.is_some eff_row && Option.is_some turn_entry then r := !r + 3;
-        if Option.is_some (Keeper_context_store.cache_outcome_for_selected_turn ctx_st)
-        then r := !r + 1;
-        if Option.is_some (Observed.to_option ctx_st.next_request) then
-          r := !r + 1;
-        (* Spacer + turn history section *)
-        r := !r + 1;
-        (match Fleet_transcript_view.turn_records_for ~keeper m.fleet with
-        | Observed.Value { data; _ } ->
-            let measured =
-              List.filter_map Wire_turn_context_fill.turn_record_context_fill data.rows
-            in
-            r := !r + 1 + (if measured = [] then 1 else 2)
-            + if data.skipped_rows > 0 then 1 else 0
-        | Observed.Loading _ | Observed.Failed _ | Observed.Absent
-        | Observed.Unreported ->
-            r := !r + 1);
-        (* Spacer + compaction facts *)
-        r := !r + 2;
-        !r
-  in
-  max 0 (total_rows - body_h)
-
 let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
   let content_w, content_h =
     Chat_transcript.keeper_content_rect_size ~embedded ~model:m
@@ -273,17 +198,29 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
             (Keeper_cadence.keeper_schedules ~name (Work_store.schedules_list m.work))
         in
         let n_posts =
-          List.length
-            (List.filter
-               (fun (p : Wire_board.board_post) -> String.equal p.author name)
-               (Knowledge_board_store.filtered_posts m.knowledge))
+          List.length (Knowledge_board_store.posts_by ~author:name m.knowledge)
         in
-        (* Fixed rows besides the cadence block: three section hairlines
-           (tasks, schedules, posts) and three blank spacers separating them. *)
+        let judging_rows =
+          List.length
+            (Keeper_board_judging.rows
+               (Runtime_tools_store.keeper_board_attention_status_for ~keeper:name
+                  m.runtime))
+        in
+        (* Under the schedules, a line says that later pages were not read. *)
+        let unread_pages_rows =
+          match Observed.to_option m.work.schedules with
+          | Some ((_ : Wire_schedules.schedule_row list), Some (_ : string))
+            when n_scheds > 0 -> 1
+          | Some (_, (Some _ | None)) | None -> 0
+        in
+        (* Fixed rows besides the cadence block: four section hairlines
+           (judging, tasks, schedules, posts) and three blank spacers before
+           the last three. *)
         let total_rows =
           Keeper_cadence.block_rows (Fleet_turns.turn_pulse m.fleet name)
-          + 6
-          + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
+          + 7
+          + judging_rows + max 1 n_tasks + max 1 n_scheds + unread_pages_rows
+          + max 1 n_posts
         in
         max 0 (total_rows - max 1 left_h)
     | Nav.Keeper_chat

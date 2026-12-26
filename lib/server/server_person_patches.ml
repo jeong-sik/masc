@@ -292,11 +292,11 @@ let refused_addon_json (refused : Offered.refused_addon) =
 
 let jacks ~base_path who ~module_ =
   let config = Workspace.default_config base_path in
-  let access = Patchbay_caller.read_access who in
+  let reader = Lane_addon_visibility.reader_of_request who in
   (* The reading GraphQL [patchbay] makes for the same caller. *)
   let offer () =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Offered.load ~config ~access ~reader:(Keeper_access.Caller who))
+        Offered.load ~config ~reader)
   in
   match module_ with
   | None ->
@@ -318,7 +318,10 @@ let jacks ~base_path who ~module_ =
                refused_group_json
                (Offered.refused_groups ~config_root:(Store.config_root_of config) offer.Offered.group_scan)) )
       ; ( "refused_addons"
-        , `List (List.map refused_addon_json (Offered.refused_addons ~access offer.Offered.addon_config)) )
+        , `List
+            (List.map
+               refused_addon_json
+               (Offered.refused_addons ~access:reader.access offer.Offered.addon_config)) )
       ]
   | Some raw ->
     (match Patchbay_first_class.parse_module_addr raw with

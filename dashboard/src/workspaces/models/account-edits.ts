@@ -51,11 +51,11 @@ export function moveAccount(service: ModelService, account: ModelAccount, to: nu
     service,
     {
       says: {
-        ko: `${service.label} 서비스에서 「${account.label}」 계정을 ${to + 1}번으로 옮겼습니다.`,
+        ko: `${service.label} 제공자에서 「${account.label}」 계정을 ${to + 1}번으로 옮겼습니다.`,
         en: `Moved “${account.label}” to number ${to + 1} in ${service.label}.`,
       },
       deed: {
-        ko: `${service.label} 서비스에서 「${account.label}」 계정을 ${to + 1}번으로 옮긴 것`,
+        ko: `${service.label} 제공자에서 「${account.label}」 계정을 ${to + 1}번으로 옮긴 것`,
         en: `moving “${account.label}” to number ${to + 1} in ${service.label}`,
       },
     },
@@ -86,12 +86,12 @@ export function setAside(service: ModelService, account: ModelAccount, aside: bo
     service,
     aside
       ? {
-          says: { ko: `「${account.label}」 계정을 빼 두었습니다. 이 계정을 직접 고른 칸에서만 부릅니다.`, en: `Put “${account.label}” aside. Only steps that name it call it.` },
-          deed: { ko: `「${account.label}」 계정을 빼 둔 것`, en: `putting “${account.label}” aside` },
+          says: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외했습니다. 이 계정을 직접 고른 단계에서만 호출합니다.`, en: `Excluded “${account.label}” from the ${service.label} account order. Only steps that name it call it.` },
+          deed: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외한 것`, en: `excluding “${account.label}” from the ${service.label} account order` },
         }
       : {
-          says: { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣었습니다.`, en: `Put “${account.label}” in the ${service.label} order.` },
-          deed: { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣은 것`, en: `putting “${account.label}” in the ${service.label} order` },
+          says: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에 포함했습니다.`, en: `Included “${account.label}” in the ${service.label} account order.` },
+          deed: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에 포함한 것`, en: `including “${account.label}” in the ${service.label} account order` },
         },
     (before) => {
       if (!before.accounts.some((entry) => entry.name === account.name)) return null
@@ -106,8 +106,8 @@ export function setStart(service: ModelService, start: 'FIRST' | 'BY_KEEPER'): E
     service,
     start === 'FIRST'
       ? {
-          says: { ko: `${service.label} 서비스는 1번 계정부터 부릅니다.`, en: `${service.label} is now called from account 1.` },
-          deed: { ko: `${service.label} 서비스를 1번 계정부터 부르게 한 것`, en: `calling ${service.label} from account 1` },
+          says: { ko: `${service.label} 제공자는 1번 계정부터 호출합니다.`, en: `${service.label} is now called from account 1.` },
+          deed: { ko: `${service.label} 제공자를 1번 계정부터 호출하게 한 것`, en: `calling ${service.label} from account 1` },
         }
       : {
           says: { ko: `Keeper를 ${service.label} 계정들에 나눠 둡니다.`, en: `Keepers are now spread over the ${service.label} accounts.` },
@@ -148,7 +148,7 @@ const STEPS_NAMED = 3
 /** What was taken out, by what called it. */
 function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
   if (places.length > STEPS_NAMED) {
-    return [{ ko: `이 계정만 부르던 칸 ${places.length}개를 뺐습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
+    return [{ ko: `이 계정만 호출하던 단계 ${places.length}개를 제거했습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
   }
   return places.flatMap(({ in: at }, index) => {
     const spot = callerSpot(at)
@@ -156,7 +156,7 @@ function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
     if (places.findIndex((place) => callerSpot(place.in) === spot) !== index) return []
     const [caller, models] = [callerWords(at), here.map(({ step }) => modelWords(step))]
     return [{
-      ko: `${caller.ko}에서 ${models.map(({ ko }) => ko).join(', ')} 모델을 뺐습니다.`,
+      ko: `${caller.ko}에서 ${models.map(({ ko }) => ko).join(', ')} 모델을 제거했습니다.`,
       en: `Took ${models.map(({ en }) => en).join(', ')} out of ${caller.en}.`,
     }]
   })
@@ -212,16 +212,16 @@ function accountSettingParts(account: ModelAccount, setting: AccountSetting): Pi
     case 'label':
       return {
         title: { ko: `「${account.label}」 계정의 새 이름 「${setting.label}」`, en: `Rename “${account.label}” to “${setting.label}”` },
-        says: { ko: `계정 이름을 바꿨습니다. 새 이름은 「${setting.label}」 입니다.`, en: `Renamed the account to “${setting.label}”.` },
+        says: { ko: `계정 이름을 바꿨습니다. 새 이름은 「${setting.label}」입니다.`, en: `Renamed the account to “${setting.label}”.` },
         deed: { ko: `「${account.label}」 계정의 이름을 바꾼 것`, en: `renaming “${account.label}”` },
         drawn: { label: setting.label },
         body: { label: setting.label },
       }
     case 'max_concurrent':
       return {
-        title: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
-        says: { ko: `「${account.label}」 계정은 동시에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
-        deed: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
+        title: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 호출하기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
+        says: { ko: `「${account.label}」 계정은 동시에 ${setting.max}개까지 호출합니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
+        deed: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 호출하게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
         drawn: { maxConcurrent: setting.max },
         body: { max_concurrent: setting.max },
       }

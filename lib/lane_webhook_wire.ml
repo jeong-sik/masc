@@ -38,6 +38,8 @@ let first_auth_header names headers =
   in
   find names
 
+(* Never a space. A name that Lane_webhook_event_key makes has one, so no
+   sender can give an ID that is such a name. *)
 let valid_id id =
   id <> "" && String.for_all (fun c -> c >= '!' && c <= '~') id
 

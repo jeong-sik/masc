@@ -58,39 +58,41 @@ val preview_response : t -> Keeper_chat_events.text_response option
 
 type delivery = private
   { projection : Keeper_chat_blocks.connector_projection option
+        (** What the run came to: the server's projection of the reply that
+            {!settle} named. Without one, text that the server wrote itself
+            ([Server_text]) and that is still open is the reply: the server
+            writes such text only as a terminal message, as when a run ends
+            needing reconciliation. Otherwise [None]: the run ended without an
+            answer, such as a cancelled stream. *)
+  ; shown : Keeper_chat_blocks.connector_projection option
+        (** What the channel is given of it. A reviewer releases answers, so
+            in a [reviewed] reply only a [projection] with an [answer_turn] is
+            shown: a status, what the Keeper said before it stopped for an
+            approval and text the server wrote stay with the operator. *)
   ; selected_response : Keeper_chat_events.text_response option
+        (** The owner of the streamed text that became the reply. The terminal
+            scope picks the open provider response, including its generation.
+            [None] for a status, a silent turn or a reply with no matching
+            stream. *)
   ; prefix_response : Keeper_chat_events.text_response option
+        (** The same, and also the open provider response pinned at an unscoped
+            settlement, while it is still current. An append-only surface
+            compares the exact wire prefix before it reuses that text. This
+            never authorizes a different response or a partial server
+            replay. *)
   ; answer_turn : Ids.Turn_ref.t option
+        (** The turn whose answer text [projection] is. [None] for a status,
+            for what the Keeper said before it stopped for an approval, for a
+            turn without an answer, and for text the server wrote without
+            {!settle}. *)
   ; media : Connector_laws.media_disposition
   }
 
-val delivery : t -> delivery
-(** Materialize the complete decision at [Run_finished]. An unsettled
-    server reply carries no files and no turn rating. A settled checkpoint
-    or approval wait includes files produced by that run. Restarting retires them. Only nonblank text
-    can own a response. [prefix_response] also permits the open provider
-    response pinned at an unscoped settlement, while it is still current.
-    An append-only surface must compare the exact wire prefix before reuse.
-    This never authorizes a different response or a partial server replay. *)
-
-val selected_response : t -> Keeper_chat_events.text_response option
-(** Owner of streamed text selected by {!final}. The terminal scope picks
-    the open provider response, including its generation. [None] for a
-    status, a silent turn or a reply with no matching stream. *)
-
-val final : t -> Keeper_chat_blocks.connector_projection option
-(** What the channel keeps when the run finishes.
-
-    After {!settle}, the server's projection of that reply. Before it, text
-    the server wrote itself ([Server_text]) that is still open is
-    the reply: the server writes such text only as a terminal message, as
-    when a run ends needing reconciliation. Otherwise [None]: the run ended
-    without an answer, such as a cancelled stream. *)
-
-val answer_turn : t -> Ids.Turn_ref.t option
-(** The turn whose answer text {!final} leaves. [None] for a status, for what
-    the Keeper said before it stopped for an approval, for a turn without an
-    answer, and for text the server wrote without {!settle}. *)
+val delivery : reviewed:bool -> t -> delivery
+(** The complete decision at [Run_finished]. An unsettled server reply carries
+    no files and no turn rating. A settled checkpoint or approval wait includes
+    the files that the run produced, and a restart retires them. Only nonblank
+    text can own a response. *)
 
 (** One stream's write budget. Clock readings and provider instructions
     enter at the edge. A local batching interval can only skip previews. *)

@@ -18,6 +18,21 @@ include module type of struct
   include Tool_local_runtime_core
 end
 
+(** {1 The address curl is given} *)
+
+(** An [http] or [https] URL that names a host and holds no space or control
+    character. What a caller checks before a request is the reading of the
+    text curl gets. *)
+module Http_url : sig
+  type t = private
+    { text : string  (** The URL as written, without the spaces around it. *)
+    ; uri : Uri.t  (** [text], read. *)
+    ; host : string  (** The host of [uri], as {!Uri.host} returns it. *)
+    }
+
+  val of_string : string -> t option
+end
+
 (** {1 GET helpers} *)
 
 type http_get_response =
@@ -55,7 +70,7 @@ val transport_failure_cause : transport_failure -> string
     reported by number; a signal is reported without its number. *)
 
 type pinned_resolution =
-  { host : string  (** The URL's host exactly as {!Uri.host} returns it. *)
+  { host : string  (** The URL's {!Http_url.host}. *)
   ; port : int
   ; first_address : Ipaddr.t
   ; other_addresses : Ipaddr.t list
@@ -71,7 +86,7 @@ val http_get_text_response_with_headers :
   ?compressed:bool ->
   ?max_response_bytes:int ->
   ?pinned_resolution:pinned_resolution ->
-  string ->
+  Http_url.t ->
   (http_get_response, transport_failure) Result.t
 (** [http_get_text_response_with_headers ?timeout_sec ?headers url] issues a
     [GET url] via curl and returns both body text and curl write-out metadata.
@@ -107,7 +122,8 @@ val http_get_text_with_status_with_headers :
     [compressed] enables curl's transparent compression handling.
     [max_response_bytes], when set, asks curl to cap the response.
 
-    Errors include curl exit code, signals, and stop reasons. *)
+    A [url] that {!Http_url.of_string} does not read is refused before curl
+    starts. Errors include curl exit code, signals, and stop reasons. *)
 
 val curl_get_argv_for_test :
   ?timeout_sec:int ->

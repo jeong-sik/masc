@@ -33,6 +33,12 @@ let provider () =
   | None -> Alcotest.failf "no provider is declared as %s" provider_id
 ;;
 
+let https url =
+  match Https_address.of_string url with
+  | Some address -> address
+  | None -> Alcotest.failf "%s is not an https address" url
+;;
+
 let with_base_path f =
   let base_path = Filename.temp_dir "masc-shared-login-" "" in
   Fun.protect
@@ -122,10 +128,10 @@ let discover ~mcp_url:_ =
   Ok
     { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
     ; issuer = "https://auth.example.com"
-    ; authorize_url = "https://auth.example.com/authorize"
-    ; token_url = "https://auth.example.com/oauth/token"
-    ; registration_url = None
-    ; revocation_endpoint = None
+    ; authorize_url = https "https://auth.example.com/authorize"
+    ; token_url = https "https://auth.example.com/oauth/token"
+    ; registration_url = Not_offered
+    ; revocation_endpoint = Not_offered
     ; scopes_supported = []
     ; token_endpoint_auth_methods_supported = []
     ; iss_parameter_supported = false

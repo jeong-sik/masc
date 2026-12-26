@@ -26,6 +26,7 @@
   masc.result_list
   masc.sqlite_file
   masc.storage_locking
+  masc.url_text
   masc.voice_runtime_overlay
   unix
   uri

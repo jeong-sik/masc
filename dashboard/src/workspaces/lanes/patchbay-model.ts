@@ -6,12 +6,8 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
-import {
-  normalizeLaneCover,
-  parseLaneArchetype,
-  type LaneArchetype,
-} from './lane-identity'
-import { writerFilterLabel } from './patchbay-channel-writers'
+import type { LaneArchetype } from './lane-identity'
+import { writerFilterLabel } from '../../lib/patchbay-channel-writers'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
@@ -19,7 +15,6 @@ import {
   isBlank,
   moduleAddrKey,
   parseModuleAddr,
-  PATCH_SLUG_MAX_LEN,
   splitInJack,
   splitOutJack,
   type ParsedModuleAddr,
@@ -27,6 +22,7 @@ import {
 } from './patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
+import { PATCH_SLUG_MAX_LEN } from '../../lib/patchbay-slug'
 import { COMMON_COPY } from '../../lib/copy'
 import { formatDurationCompound } from '../../lib/format-time'
 
@@ -1502,8 +1498,8 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     ...(patch.clearedJudges && patch.judges?.length === 0 && (stored?.judges?.length ?? 0) > 0 ? ['judges = []'] : []),
   ]
   const effectiveAuthority = patchRequiresOperatorAuthority(patch)
-  const archetype = parseLaneArchetype(patch.archetype ?? null)
-  const cover = normalizeLaneCover(patch.cover ?? null)
+  const archetype = patch.archetype ?? null
+  const cover = patch.cover ?? null
   const lines: string[] = [
     ...(cleared.length > 0 ? [...cleared, ''] : []),
     '[patch]',

@@ -13,7 +13,8 @@ val resolve_tool_execute_cwd :
   write_enabled:bool ->
   args:Yojson.Safe.t ->
   (string, string) result
-(** Resolve typed Execute cwd. A write-enabled Execute materializes the
+(** Resolve typed Execute cwd. A cwd that is not a string, or holds a NUL, is
+    refused. A write-enabled Execute materializes the
     keeper's sandbox root and defaults an omitted cwd to it; read-only
     Execute creates nothing and defaults to the no-create playground root.
     The requested cwd itself is never created, and repo/worktree state is

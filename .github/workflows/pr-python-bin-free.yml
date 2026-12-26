@@ -13,24 +13,14 @@ name: PR python assertions (binary-free)
 # twelve seconds in total. `test/test_setup_cli.py` is deliberately not here:
 # it requires `--binary` and `--announcer`, so it cannot run before a build.
 #
-# No path filter: a filtered workflow produces no check context for pull
-# requests outside the filter, and that absence has already kept a check from
-# becoming required once (see the header of pr-type-check.yml). The whole run
-# costs about as much as one checkout, so it runs on every pull request and
-# always reports a real conclusion.
+# PR type-check calls this once for the affected tree. Keep the standalone
+# dispatch for checking a branch without a pull request.
 on:
   workflow_dispatch: {}
-  pull_request: {}
+  workflow_call: {}
 
 permissions:
   contents: read
-
-# No `concurrency` group, for the reason pr-type-check.yml gives (#59255): a
-# restack starts two `synchronize` runs for one head, and a per-pull-request
-# group cancelled one of them, leaving a cancelled check run on that head.
-# This check is not required, so the cancelled run did not block a merge; it
-# turned the head's status rollup red. Cost: a new head no longer cancels the
-# previous head's run, which runs to the end.
 
 jobs:
   binary-free:
@@ -68,6 +58,7 @@ jobs:
             scripts/ci/tests/test_pr_first_run.py \
             scripts/ci/tests/test_pr_source_changes.py \
             scripts/ci/tests/test_pr_targeted_suites.py \
+            scripts/ci/tests/test_release_publication.py \
             scripts/ci/tests/test_rocq_composition.py \
             scripts/ci/tests/test_rocq_inventory.py \
             scripts/ci/tests/test_rocq_report.py \

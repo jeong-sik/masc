@@ -174,6 +174,7 @@
 (include stanzas/test_keeper_patch_walk_run.inc)
 (include stanzas/test_keeper_patch_walk_tools.inc)
 (include stanzas/test_keeper_gate_cable.inc)
+(include stanzas/test_keeper_call_destination.inc)
 (include stanzas/test_patchbay_judgment.inc)
 (include stanzas/test_patchbay_walk_host.inc)
 (include stanzas/test_server_slack_sender_gate.inc)
@@ -265,6 +266,20 @@
  (name test_keeper_transcript_tail_recovery)
  (modules test_keeper_transcript_tail_recovery)
  (libraries alcotest masc masc_test_deps eio_main unix))
+
+; A server test publishes its own process access. Only the writer child
+; links masc_test_deps and its test account.
+(library
+ (name autonomous_result_fixture)
+ (modules autonomous_result_fixture)
+ (libraries alcotest eio eio.unix eio_main masc masc.agent_core
+  masc.agent_core.base masc.agent_core.llm_provider unix yojson))
+
+(test
+ (name test_keeper_autonomous_result_recovery)
+ (modules test_keeper_autonomous_result_recovery)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries masc_test_deps exact_output_fixture autonomous_result_fixture eio_main unix))
 
 (test
  (name test_typesafeai_destinations)
@@ -372,7 +387,7 @@
 (test
  (name test_keeper_efficiency)
  (modules test_keeper_efficiency)
- (libraries masc_test_deps masc.agent_core.os_mutex eio_posix))
+ (libraries masc_test_deps masc.agent_core.os_mutex eio_posix threads.posix))
 
 (test
  (name test_keeper_verdict_readership)
@@ -669,11 +684,9 @@
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
-  test_timeout_origin
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
-  test_keeper_noop_backoff
   test_keeper_chat_store
   test_keeper_chat_blocks
   test_keeper_chat_event_log
@@ -697,7 +710,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
   test_server_ide_lsp_proxy
@@ -783,7 +795,6 @@
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
   test_keeper_runtime_schemas_toml_parity
-  test_taskboard_tool_toml_parity
   test_keeper_artifact_read_request
   test_tool_result_wire_ceiling
   test_setting_registry_default_parity
@@ -1035,12 +1046,19 @@
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
-  test_timeout_origin
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
-  test_keeper_noop_backoff
   test_keeper_chat_store
+  test_keeper_chat_store_approvals
+  test_keeper_chat_store_delivery
+  test_keeper_chat_store_failures
+  test_keeper_chat_store_fixture
+  test_keeper_chat_store_history_json
+  test_keeper_chat_store_passive
+  test_keeper_chat_store_redaction
+  test_keeper_chat_store_row_contract
+  test_keeper_chat_store_window
   test_keeper_chat_blocks
   test_keeper_chat_event_log
   test_keeper_chat_public_errors
@@ -1068,7 +1086,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
   test_server_ide_lsp_proxy
@@ -1105,6 +1122,13 @@
   test_keeper_cycle_failed_runtime_attribution
   test_keeper_degraded_retry_applied
   test_keeper_surface_post
+  test_keeper_surface_post_args
+  test_keeper_surface_post_conversation
+  test_keeper_surface_post_files
+  test_keeper_surface_post_fixture
+  test_keeper_surface_post_mentions
+  test_keeper_surface_post_replay
+  test_keeper_surface_post_target
   test_keeper_chat_store_append_result
   test_keeper_chat_store_approval_summary
   test_fact_retention_reachability
@@ -1158,7 +1182,6 @@
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
   test_keeper_runtime_schemas_toml_parity
-  test_taskboard_tool_toml_parity
   test_keeper_artifact_read_request
   test_tool_result_wire_ceiling
   test_setting_registry_default_parity
@@ -1345,7 +1368,14 @@
 
 (test
  (name test_keeper_event_queue_state_v2)
- (modules test_keeper_event_queue_state_v2)
+ (modules
+   test_keeper_event_queue_state_v2
+   test_keeper_event_queue_state_v2_durability
+   test_keeper_event_queue_state_v2_fixture
+   test_keeper_event_queue_state_v2_outbox
+   test_keeper_event_queue_state_v2_reads
+   test_keeper_event_queue_state_v2_state
+   test_keeper_event_queue_state_v2_turns)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries alcotest masc_test_deps))
 
@@ -1872,7 +1902,6 @@
   test_with_process_coverage
   test_process_eio_detached
   test_voice_runtime_overlay
-  test_voice_bridge_error
   test_voice_capture_thresholds
   test_voice_pcm
   test_voice_capture_phases
@@ -1884,7 +1913,7 @@
   test_keeper_tool_call_view
   test_keeper_activity_summary
   test_runtime_probe_view
-  test_task_status_label_10421  test_task_cache_invariant_13397
+  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
   test_keeper_delegate_completion_wake
@@ -1926,7 +1955,6 @@
   test_verification
   test_pulse
   test_transport_metrics
-  test_adaptive_cache_ttl
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -1941,7 +1969,6 @@
   test_tool_result
   test_sse_external_sub
   test_ws_transport
-  test_transport_integration
   test_tool_metrics
   test_tool_metrics_persist
   test_model_inference_metrics
@@ -2004,7 +2031,6 @@
   test_with_process_coverage
   test_process_eio_detached
   test_voice_runtime_overlay
-  test_voice_bridge_error
   test_voice_capture_thresholds
   test_voice_pcm
   test_voice_capture_phases
@@ -2016,7 +2042,7 @@
   test_keeper_tool_call_view
   test_keeper_activity_summary
   test_runtime_probe_view
-  test_task_status_label_10421  test_task_cache_invariant_13397
+  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
   test_keeper_delegate_completion_wake
@@ -2066,7 +2092,6 @@
   test_verification_wire
   test_pulse
   test_transport_metrics
-  test_adaptive_cache_ttl
   test_runtime_event_bus
   test_trajectory
   test_trajectory_durability
@@ -2081,7 +2106,6 @@
   test_tool_result
   test_sse_external_sub
   test_ws_transport
-  test_transport_integration
   test_tool_metrics
   test_tool_metrics_persist
   test_model_inference_metrics
@@ -2251,7 +2275,7 @@
 (test
  (name test_keeper_tool_bundle_classifiable)
  (modules test_keeper_tool_bundle_classifiable)
- (libraries masc_test_deps exact_output_fixture mcp_protocol
+ (libraries masc_test_deps exact_output_fixture mcp_protocol goal_measure_fixture masc.goal_measure
   masc.keeper_identity masc.skill_config masc.skill_reference masc.mcp_client))
 
 ; Real local exact-output fixture shared by exact-output lane tests.
@@ -2649,7 +2673,6 @@
 (include stanzas/test_keeper_microvm_boot_plan.inc)
 (include stanzas/test_keeper_microvm_agent_socket.inc)
 (include stanzas/test_keeper_microvm_github_identity.inc)
-(include stanzas/test_keeper_paste_delivery.inc)
 (include stanzas/test_keeper_registry_admission_no_suspend.inc)
 
 (include stanzas/test_exec_policy_shell_ir_paths.inc)
@@ -2941,7 +2964,6 @@
 
 (include stanzas/test_env_config_sandbox.inc)
 
-(include stanzas/test_env_config_voice_bridge_timeouts.inc)
 
 (include stanzas/test_event_kind.inc)
 
@@ -3113,7 +3135,6 @@
 (include stanzas/test_keeper_chat_operation_http.inc)
 (include stanzas/test_keeper_chat_stream_keepalive_http.inc)
 
-(include stanzas/test_keeper_meta_current_keyset.inc)
 
 (include stanzas/test_pause_authority_agrees.inc)
 
@@ -3259,6 +3280,7 @@
 (include stanzas/test_masc_error_is_retryable.inc)
 (include stanzas/test_workspace_keyed_lock_wait.inc)
 (include stanzas/test_workspace_lease_acquisition.inc)
+(include stanzas/test_start_after_a_killed_server.inc)
 (include stanzas/test_task_version_conflict_response.inc)
 
 (include stanzas/test_runtime_unused_account_homes.inc)
@@ -3659,13 +3681,6 @@
  (modules test_keeper_unified_turn_event_bus)
  (libraries masc_test_deps masc.runtime masc.event_bus_slots))
 
-; Adversarial-review follow-ups: ref -> Atomic conversions (S5-S7).
-
-(test
- (name test_keeper_misc_mutable_refs)
- (modules test_keeper_misc_mutable_refs)
- (libraries masc_test_deps masc.runtime))
-
 ; Remaining unprotected keeper-wide shared callback refs and caches (PR #21487).
 
 (test
@@ -3720,12 +3735,6 @@
  (name test_keeper_sandbox_mount_warrant)
  (modules test_keeper_sandbox_mount_warrant)
  (libraries alcotest masc_test_deps))
-
-(test
- (name test_keeper_sandbox_image_contract)
- (modules test_keeper_sandbox_image_contract)
- (deps %{workspace_root}/sandbox-images/ocaml/Dockerfile)
- (libraries alcotest))
 
 (test
  (name test_install_script)
@@ -3822,7 +3831,14 @@
 (test
  (name test_egress_lane_config_pinning)
  (modules test_egress_lane_config_pinning)
- (libraries alcotest masc masc.config_dir_resolver masc.egress_host masc.fs_compat unix))
+ (libraries
+  alcotest
+  masc
+  masc.config
+  masc.config_dir_resolver
+  masc.egress_host
+  masc.fs_compat
+  unix))
 
 (test
  (name test_egress_allowlist_toml)
@@ -4338,6 +4354,8 @@
 
 (include stanzas/test_process_eio_stdio.inc)
 (include stanzas/test_keeper_sandbox_remote_stdio.inc)
+(include stanzas/test_keeper_ssh_connection.inc)
+(include stanzas/test_keeper_ssh_connection_plan.inc)
 (include stanzas/test_keeper_lsp_sandbox_session.inc)
 (include stanzas/test_keeper_code_query_in_sandbox.inc)
 
@@ -4812,6 +4830,11 @@
  (name test_keeper_workspace_memory_observation_metrics)
  (modules test_keeper_workspace_memory_observation_metrics)
  (libraries alcotest masc masc.keeper_metrics))
+
+(test
+ (name test_keeper_workspace_memory_read)
+ (modules test_keeper_workspace_memory_read)
+ (libraries alcotest masc masc.agent_core.digest masc.tool_types masc.fs_compat masc.sqlite_file yojson))
 
 (test
  (name test_workspace_memory_request)
@@ -5540,6 +5563,7 @@
 (include stanzas/test_authz_browser_session.inc)
 (include stanzas/test_authz_browser_request.inc)
 (include stanzas/test_authz_credential_token.inc)
+(include stanzas/test_committed_secret_check.inc)
 (include stanzas/test_authz_scope_body.inc)
 (include stanzas/test_authz_pat_event.inc)
 (include stanzas/test_authz_permission_set_event.inc)
@@ -5598,7 +5622,6 @@
 
 (include stanzas/test_forked_map.inc)
 
-(include stanzas/test_task_history_page_cursor.inc)
 
 (include stanzas/test_list_util.inc)
 
@@ -5736,7 +5759,8 @@
 (test
  (name test_patchbay_dock)
  (modules test_patchbay_dock)
- (libraries alcotest masc.patchbay masc.patchbay_stage))
+ (libraries alcotest masc.patchbay masc.patchbay_stage masc.patch_walk_laws
+  masc.outside_text_laws masc.tool_cable_laws))
 
 (test
  (name test_patchbay_example_patches)
@@ -5748,7 +5772,15 @@
 
 (test
  (name test_patchbay_runtime)
- (modules test_patchbay_runtime)
+ (modules
+   test_patchbay_runtime
+   test_patchbay_runtime_fixture
+   test_patchbay_runtime_fusion
+   test_patchbay_runtime_kept_rows
+   test_patchbay_runtime_passage
+   test_patchbay_runtime_routing
+   test_patchbay_runtime_tasks
+   test_patchbay_runtime_unread)
  (libraries
   masc_test_deps
   masc.failure_progress_laws
@@ -5780,8 +5812,7 @@
  (modules test_external_activity)
  (libraries masc_test_deps))
 
-; Walk receipt and answer store (RFC-a-patch-cable-runs-a-named-keeper-walk
-; §3.5). Links only the standalone store and its deps.
+; The walk receipt and answer test links only the store and its dependencies.
 (test
  (name test_patch_walk_store)
  (modules
@@ -5824,8 +5855,6 @@
 (include stanzas/test_design_studio_engine.inc)
 (include stanzas/test_design_studio_drawings.inc)
 (include stanzas/test_design_studio_calls.inc)
-(include stanzas/test_design_studio_rounds.inc)
-(include stanzas/test_design_studio_board.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

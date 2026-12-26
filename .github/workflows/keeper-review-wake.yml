@@ -22,7 +22,9 @@ permissions: {}
 jobs:
   wake:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
-    runs-on: ubuntu-24.04
+    # macOS, because the Linux queue is the one the pull request checks fill:
+    # on 2026-12-26 this 4-second job waited 33 minutes there (median, 56 jobs).
+    runs-on: macos-26
     timeout-minutes: 5
     environment:
       name: keeper-review-wake

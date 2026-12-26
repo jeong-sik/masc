@@ -10,6 +10,7 @@ let resolve_missing_cwd cwd =
        (Keeper_alerting_path.Missing_cwd { cwd; read_hint = None }))
 
 type execute_cwd_resolution_error =
+  | Cwd_malformed of string
   | Cwd_missing of { cwd : string }
   | Cwd_not_directory of { cwd : string }
   | Cwd_rejected of Keeper_path_rejection.keeper_path_rejection
@@ -18,7 +19,7 @@ type execute_cwd_resolution_error =
 
 let execute_cwd_resolution_error_class = function
   | Cwd_namespace_unavailable _ -> Tool_result.Dependency_unavailable
-  | Cwd_missing _ | Cwd_not_directory _ | Cwd_rejected _
+  | Cwd_malformed _ | Cwd_missing _ | Cwd_not_directory _ | Cwd_rejected _
   | Cwd_root_verification_failed _ -> Tool_result.Policy_rejection
 
 let cwd_outside_sandbox_code = "cwd_outside_sandbox"
@@ -29,6 +30,7 @@ let execute_cwd_resolution_error_code = function
   | Cwd_not_directory _ -> "cwd_not_directory"
   | Cwd_rejected (Outside_sandbox _) -> cwd_outside_sandbox_code
   | Cwd_root_verification_failed _ -> "cwd_root_verification_failed"
+  | Cwd_malformed _
   | Cwd_rejected
       ( Path_required
       | Invalid_lexical_endpoint
@@ -37,7 +39,7 @@ let execute_cwd_resolution_error_code = function
     "cwd_invalid"
 
 let execute_cwd_resolution_error_public_message = function
-  | Cwd_namespace_unavailable detail -> detail
+  | Cwd_namespace_unavailable detail | Cwd_malformed detail -> detail
   | Cwd_missing _ -> "Requested cwd does not exist in the Keeper-visible workspace."
   | Cwd_not_directory _ -> "Requested cwd is not a directory."
   | Cwd_rejected (Outside_sandbox _) -> "Requested cwd is outside the Keeper sandbox."
@@ -51,7 +53,7 @@ let execute_cwd_resolution_error_public_message = function
     "Requested cwd is invalid."
 
 let execute_cwd_resolution_error_private_message = function
-  | Cwd_namespace_unavailable detail -> detail
+  | Cwd_namespace_unavailable detail | Cwd_malformed detail -> detail
   | Cwd_missing { cwd } ->
     Printf.sprintf "cwd_not_directory: %s (directory does not exist)" cwd
   | Cwd_not_directory { cwd } ->
@@ -110,7 +112,11 @@ let requested_tool_execute_cwd ~config ~meta ~write_enabled ~args =
    into it inside its own jail and answers ENOENT itself. *)
 let resolve_tool_execute_cwd_typed ~remote_workspace_root ~config ~meta ~write_enabled ~args =
   let open Result.Syntax in
-  let caller_cwd = Safe_ops.json_string ~default:"" "cwd" args |> String.trim in
+  let* requested =
+    Keeper_tool_execute_typed_input.requested_cwd args
+    |> Result.map_error (fun detail -> Cwd_malformed detail)
+  in
+  let caller_cwd = Option.fold ~none:"" ~some:String.trim requested in
   let raw_path = requested_tool_execute_cwd ~config ~meta ~write_enabled ~args in
   let* raw_path = match remote_workspace_root with
     | Some remote_workspace_root ->

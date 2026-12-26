@@ -328,6 +328,17 @@ let parse_dotted_key raw =
     dotted [] (skip_blank 0))
 ;;
 
+(* A text that is one key path from its first character to its last. A header
+   or an assignment built around the text would read less than all of it: the
+   header takes a closing bracket followed by a comment, the assignment ends
+   the key at the first [=]. *)
+let key_path_of_string text =
+  let control ch = (Char.code ch < 32 && ch <> '\t') || Char.code ch = 127 in
+  if String.exists control text || not (String.is_valid_utf_8 text)
+  then None
+  else parse_dotted_key text
+;;
+
 (* The assignment separator is the first [=] outside a quoted key segment:
    a key like ["a=b"] carries its own [=] and must not end the search. *)
 let find_assignment_eq line =
@@ -834,15 +845,6 @@ let split_value ~opening rest =
   | None -> [], rest
 ;;
 
-let boolean_assignment ~key line =
-  match Otoml_strings.parse (String.trim line) with
-  | Ok (Otoml.TomlTable [(name, Otoml.TomlBoolean _)]) -> String.equal name key
-  | Ok (Otoml.TomlString _) | Error _ | Ok (Otoml.TomlInteger _) | Ok (Otoml.TomlFloat _)
-  | Ok (Otoml.TomlBoolean _) | Ok (Otoml.TomlOffsetDateTime _) | Ok (Otoml.TomlLocalDateTime _)
-  | Ok (Otoml.TomlLocalDate _) | Ok (Otoml.TomlLocalTime _) | Ok (Otoml.TomlArray _)
-  | Ok (Otoml.TomlTable _) | Ok (Otoml.TomlInlineTable _) | Ok (Otoml.TomlTableArray _) -> false
-;;
-
 let complete_assignment text =
   match Otoml_strings.parse (String.trim text) with
   | Ok (Otoml.TomlTable [ _ ]) -> true
@@ -876,25 +878,6 @@ let trailing_comment_of_span ~opening ~extra_lines =
       in
       let index = start at in
       String.sub closing index (String.length closing - index)
-    | Some at -> comment (at + 1)
-  in
-  comment 0
-;;
-
-let boolean_trailing_comment ~key opening =
-  (* A # in a quoted key is data. Only a prefix that the grammar reads as
-     the complete boolean assignment can end the value. *)
-  let rec comment from =
-    match String.index_from_opt opening from '#' with
-    | None -> if String.ends_with ~suffix:"\r" opening then "\r" else ""
-    | Some at when boolean_assignment ~key (String.sub opening 0 at) ->
-      let rec start index =
-        if index > 0 && (opening.[index - 1] = ' ' || opening.[index - 1] = '\t')
-        then start (index - 1)
-        else index
-      in
-      let index = start at in
-      String.sub opening index (String.length opening - index)
     | Some at -> comment (at + 1)
   in
   comment 0
@@ -1022,25 +1005,6 @@ let edit_table_int content ~path ~key ~value =
 
 let edit_table_bool content ~path ~key ~value =
   edit_table_value content ~path ~key ~value:(Some (Bool value))
-;;
-
-let edit_root_bool content ~key ~value =
-  let* lines, trailing_newline = readable_lines content in
-  let root, rest = match find_structural_index is_table_header lines with
-    | None -> lines, [] | Some index -> split_at index lines in
-  let line = value_line ~key ~value:(Bool value) in
-  let* root = match find_structural_index (boolean_assignment ~key) root with
-    | None ->
-        if holds_as_table ~table:[] ~headers:rest ~key root
-        then Error (held_as_table ~table:[] ~key)
-        else Ok (line :: root)
-    | Some index ->
-        let before, found = split_at index root in
-        match found with
-        | [] -> Ok (line :: root)
-        | opening :: after ->
-            Ok (before @ ((line ^ boolean_trailing_comment ~key opening) :: after)) in
-  Ok (join_lines (root @ rest) ~trailing_newline)
 ;;
 
 type nested_edit_error =
@@ -1410,14 +1374,7 @@ let edit_nested_values content edits =
 let edit_nested_scalar content ~path ~key ~value = edit_nested_values content [ path, key, value ]
 
 let edit_fields_in_table content ~table fields =
-  let path_of field =
-    (* A key path must consume the full input. A synthetic header alone
-       would also accept a closing bracket followed by a comment. *)
-    let control ch = (Char.code ch < 32 && ch <> '\t') || Char.code ch = 127 in
-    if String.exists control field || not (String.is_valid_utf_8 field)
-    then Error Unreachable_table
-    else Option.to_result ~none:Unreachable_table (parse_dotted_key field)
-  in
+  let path_of field = Option.to_result ~none:Unreachable_table (key_path_of_string field) in
   let rec collect base acc = function
     | [] -> edit_nested_fields content ~required:(Some base) (List.rev acc)
     | (field, value) :: rest ->

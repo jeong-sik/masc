@@ -50,9 +50,8 @@ let operator_turn ~keeper_name ~chat_writer opening =
   | Cadence | Woken _ -> fleet_turn
   | Message { person_caller = Some _; dashboard_sender = _ } ->
     refuse (Runtime_account_access.No_operator_keeper keeper_name)
-  (* The writer the chat names, judged when the turn opened (RFC
-     connector-requests-and-human-approval §3.4). A guest's turn is an operator
-     turn too; only its speaker differs. *)
+  (* On an operator Keeper, a guest opens an operator turn too.
+     The chat writer at turn opening determines who spoke. *)
   | Message { person_caller = None; dashboard_sender = _ } ->
     (match Slack_turn_admission_laws.judge_operator (Lazy.force chat_writer) with
      | Slack_turn_admission_laws.Run () | Slack_turn_admission_laws.Run_guest_turn -> fleet_turn

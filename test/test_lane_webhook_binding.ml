@@ -113,6 +113,8 @@ let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_pat
   check bool "duplicate binding refuses" true (Result.is_error (C.parse (`List [raw;raw])));
   check bool "URL credentials refuse" true (Result.is_error (Lane_addon_config.load_source ~packages
       ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:(source ~destination:"https://secret@receiver.example/events" ())));
+  check bool "a port no server has refuses" true (Result.is_error (Lane_addon_config.load_source ~packages
+      ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:(source ~destination:"https://receiver.example:99999/events" ())));
   let installation = load (source ~identity:"{kind=\"installation\"}" ()) in
   let seen = ref [] in
   let reader ~ownership_root:_ ~path = seen := path::!seen; Ok (Some "dedicated-fixture-key") in
@@ -153,6 +155,78 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
      "repeated pointer", inbound_raw, `Assoc ["/a",`String "x";"/a",`String "y"];
      "not a string", inbound_raw, `Assoc ["/draft",`Bool false];
      "outbound", outbound_raw, review])
+
+let test_event_key () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let inbound_raw, outbound_raw = match List.map C.to_json d.webhooks with
+    | [inbound; outbound] -> inbound, outbound | _ -> fail "one connection each way" in
+  let declare ?(protocol="hmac_sha256_v1") ?(raw=inbound_raw) fields = match raw with
+    | `Assoc held ->
+        C.parse (`List [`Assoc (("protocol",`String protocol)::fields @ List.remove_assoc "protocol" held)])
+    | _ -> fail "object" in
+  let pointers names = `List (List.map (fun name -> `String name) names) in
+  let key names = ["event_key",pointers names] in
+  let declared = declare (key ["/orderId";"/status"]) |> ok in
+  check bool "the declaration keeps the fields as written" true
+    (Yojson.Safe.Util.member "event_key" (C.to_json (List.hd declared)) = pointers ["/orderId";"/status"]);
+  check bool "no key writes no field" false
+    (List.mem_assoc "event_key" (Yojson.Safe.Util.to_assoc inbound_raw));
+  let resolve webhooks = input ~base_path {d with webhooks} |> bound in
+  check bool "a connection without a key has none" true (Option.is_none (B.event_key (resolve d.webhooks)));
+  let name_under webhooks text =
+    let key = match B.event_key (resolve webhooks) with
+      | Some key -> key | None -> fail "the declared key is missing" in
+    Lane_webhook_event_key.name key (Yojson.Safe.from_string text) in
+  let name = name_under declared in
+  let paid = match name {|{"orderId":42,"status":"paid","sentAt":1}|} with
+    | Some paid -> paid | None -> fail "both fields hold a value" in
+  List.iter (fun (label, same) -> check (option string) label (Some paid) same)
+    ["the rest of the payload does not count", name {|{"sentAt":2,"status":"paid","orderId":42}|};
+     "nor does the order of the fields in the declaration",
+       name_under (declare (key ["/status";"/orderId"]) |> ok) {|{"orderId":42,"status":"paid"}|}];
+  let differ label a b =
+    check bool label true (Option.is_some a && Option.is_some b && a <> b) in
+  differ "another value is another event" (Some paid) (name {|{"orderId":42,"status":"refunded"}|});
+  differ "a number is not its text" (Some paid) (name {|{"orderId":"42","status":"paid"}|});
+  differ "a value belongs to its field" (name {|{"orderId":"a","status":"b"}|}) (name {|{"orderId":"b","status":"a"}|});
+  differ "a long integer keeps every digit" (name {|{"orderId":123456789012345678901,"status":"paid"}|})
+    (name {|{"orderId":123456789012345678902,"status":"paid"}|});
+  List.iter (fun (label, text) -> check (option string) label None (name text))
+    ["a missing field makes no name", {|{"orderId":42}|};
+     "nor does null", {|{"orderId":42,"status":null}|};
+     "nor a blank text", {|{"orderId":42,"status":" "}|};
+     "nor a number with a fraction", {|{"orderId":42.5,"status":"paid"}|};
+     "nor true or false", {|{"orderId":42,"status":true}|};
+     "nor an object", {|{"orderId":42,"status":{"name":"paid"}}|};
+     "nor a list", {|{"orderId":[42],"status":"paid"}|};
+     "nor a payload without fields", {|"paid"|}];
+  let body = {|{"orderId":42,"status":"paid"}|} in
+  (match Lane_webhook_wire.authenticate ~inbound:(resolve declared) ~now:0. ~body
+           ~headers:["X-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:"fixture-secret" body));
+                     "X-Delivery-Id",paid] with
+   | Ok accepted -> check bool "a sender cannot give such a name as its ID" true
+       (accepted.delivery = Lane_webhook_wire.Unnamed)
+   | Error _ -> fail "the signed delivery was refused");
+  let condition = "deliver_when",`Assoc ["/status",`String "paid"] in
+  check bool "a key may hold more than the condition reads" true
+    (Result.is_ok (declare (condition :: key ["/orderId";"/status"])));
+  check bool "the outbound connection is good without a key" true (Result.is_ok (declare ~raw:outbound_raw []));
+  List.iter (fun (label, refused) -> check bool label true (Result.is_error refused))
+    ["an empty key", declare (key []);
+     "a text instead of a list", declare ["event_key",`String "/orderId"];
+     "an item that is no text", declare ["event_key",`List [`Int 1]];
+     "a field that is no pointer", declare (key ["orderId"]);
+     "a bad escape", declare (key ["/a~2"]);
+     "a field named twice", declare (key ["/orderId";"/orderId"]);
+     "a key without a field that the condition reads", declare (condition :: key ["/orderId"]);
+     "an outbound connection", declare ~raw:outbound_raw (key ["/orderId"])];
+  let tolerance = ["timestamp_tolerance_seconds",`Int 300] in
+  List.iter (fun (protocol, fields) ->
+    check bool (protocol ^ " is a connection without a key") true (Result.is_ok (declare ~protocol fields));
+    check bool (protocol ^ " takes no key") true
+      (Result.is_error (declare ~protocol (key ["/orderId"] @ fields))))
+    ["masc_v1",[]; "github_v1",[]; "linear_v1",[]; "vercel_v1",[]; "cloudevents_v1",[]; "cloudevents_hmac_v1",[];
+     "standard_v1",tolerance; "stripe_v1",tolerance; "slack_v1",tolerance];
+  check bool "bearer_v1 takes one" true (Result.is_ok (declare ~protocol:"bearer_v1" (key ["/orderId"]))))
 
 let test_credential_files () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ _ ->
   let root = Filename.concat base_path "private-keys" in Unix.mkdir root 0o700;
@@ -535,7 +609,8 @@ let attach ~config ~directory installation_id =
   if not (List.mem installation_id (live_installations config)) then
     failf "%s has no attached run; reconcile issues: %s" installation_id
       (Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-         ~access:Lane_addon_sources.Operator_configuration
+         ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+           keeper_caller = Keeper_access.Unresolved_turn }
        |> Yojson.Safe.Util.member "issues" |> Yojson.Safe.to_string)
 (* Removes the declarations and waits until their runs are gone, so the test's switch can end. *)
 let detach_all ~clock ~config ~directory =
@@ -745,6 +820,78 @@ let test_installation_http_provision_and_inventory () =
                           "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:"gh-secret" delivery))]
                       ~body:delivery in
                   check int "a sender reaches the installation at its address" 202 delivery_status;
+                  detach_all ~clock ~config ~directory))))))))
+
+(* A connection with a Keeper's identity makes the installation private to that
+   Keeper. Its owner is a person, not the Keeper, and may act on it by id. *)
+let test_a_person_is_shown_the_installations_of_their_own_keeper () =
+  with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
+    Eio_main.run (fun env ->
+      Masc_test_deps.with_server_eio_ready @@ fun () ->
+      Masc_test_deps.init_eio_clock env;
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
+        Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+          ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:["mailer"] (fun accounts ->
+            Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+              ~keeper_id:"own" ~engine_name:"maker";
+            let config = Workspace.default_config base_path in
+            let directory = Lane_addon_config.directory ~config_root:(Filename.concat base_path ".masc/config") in
+            Fs_compat.mkdir_p directory;
+            let declare id keeper =
+              let source_text = source ~identity:(Printf.sprintf "{kind=\"keeper\",keeper=%S}" keeper) ()
+                |> String.split_on_char '\n'
+                |> List.map (fun line ->
+                  if String.equal line {|id="installation"|} then Printf.sprintf "id=%S" id
+                  else if String.starts_with ~prefix:"manifest_path=" line then
+                    Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml")
+                  else line)
+                |> String.concat "\n" in
+              let path = Filename.concat directory (id ^ ".toml") in
+              write path source_text;
+              let declaration = Lane_addon_config.load_source ~packages
+                ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
+              List.iter (fun binding_id ->
+                Lane_webhook_grant.provision ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper)
+                  ~keeper ~declaration ~binding_id ~expected_source_revision:declaration.source_revision
+                  ~key:"synthetic-list-key"
+                |> Result.map_error Lane_webhook_grant.error_to_string |> ok) ["receive";"send"] in
+            declare "of-the-member" "maker";
+            declare "of-the-operator" "mailer";
+            Masc_test_deps.with_workspace base_path (fun () ->
+                let previous = Server_auth.For_testing.snapshot_server_state () in
+                Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+                  Server_auth.For_testing.restore_server_state
+                    (Some (Mcp_server.For_testing.create_state ~base_path));
+                  Masc_test_deps.with_server_state_ready @@ fun () ->
+                  Lane_addon_runtime.For_testing.reset ();
+                  Lane_addon_runtime.For_testing.with_backend idle_worker_backend @@ fun () ->
+                  attach ~config ~directory "of-the-member";
+                  attach ~config ~directory "of-the-operator";
+                  let router = Server_routes_http_routes_lane_addons.add_routes ~sw ~clock
+                    (Http_server_eio.Router.create ()) in
+                  let get headers query =
+                    http_request router ~meth:"GET" ~path:("/api/v1/lane-addons" ^ query) ~headers ~body:"" in
+                  let listed headers =
+                    let status, response = get headers "" in
+                    check int "the list answers" 200 status;
+                    let open Yojson.Safe.Util in
+                    Yojson.Safe.from_string (response_body response) |> member "instances" |> to_list
+                    |> List.map (fun instance ->
+                      instance |> member "configuration" |> member "id" |> to_string,
+                      instance |> member "instance_id" |> to_string)
+                    |> List.sort compare in
+                  let member_headers = Masc_test_rbac_fixture.worker_headers accounts in
+                  let all = listed (Masc_test_rbac_fixture.admin_headers accounts) in
+                  check (list string) "an administrator is shown both" ["of-the-member"; "of-the-operator"]
+                    (List.map fst all);
+                  check (list string) "the member is shown their own Keeper's" ["of-the-member"]
+                    (List.map fst (listed member_headers));
+                  List.iter (fun (label, path) ->
+                    check (list int) label [200; 400]
+                      (List.map (fun (_, id) -> fst (get member_headers (path ^ "?instance_id=" ^ id))) all))
+                    ["and opens only that one by its id", ""; "and only its lanes", "/slice"];
                   detach_all ~clock ~config ~directory))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =
@@ -997,10 +1144,13 @@ let () = run "lane webhook binding" [
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
   test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
+  test_case "the declared fields name an event" `Quick test_event_key;
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
   test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;
   test_case "installation HTTP inventory and provision" `Quick test_installation_http_provision_and_inventory;
+  test_case "a person is shown the installations of their own Keeper" `Quick
+    test_a_person_is_shown_the_installations_of_their_own_keeper;
   test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;

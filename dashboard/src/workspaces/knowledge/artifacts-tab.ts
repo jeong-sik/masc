@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useThemeRevision } from '../../lib/use-theme-revision'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
   useCallback,
@@ -208,22 +209,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [doc, setDoc] = useState<ArtifactDocumentData | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
-  const [themeRevision, setThemeRevision] = useState(0)
-
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined
-    const root = document.documentElement
-    const observer = new MutationObserver(() => {
-      setThemeRevision((rev) => rev + 1)
-    })
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'data-theme-preset', 'data-contrast', 'data-accent', 'style'],
-    })
-    return () => {
-      observer.disconnect()
-    }
-  }, [])
+  const themeRevision = useThemeRevision('document')
 
   const foundationTheme = useMemo(() => {
     void themeRevision

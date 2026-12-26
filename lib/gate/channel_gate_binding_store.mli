@@ -63,8 +63,14 @@ type audit_append_error =
     }
   | Audit_io_failed of string
 
+type refusal =
+  | Invalid_binding of string  (** An id or a name in the request. *)
+  | Binding_missing
+  | Binding_owner_changed
+      (** The row belongs to another Keeper than the caller expected. *)
+
 type mutation_error =
-  | Mutation_rejected of string
+  | Mutation_refused of refusal  (** Nothing was written. *)
   | Mutation_superseded  (** The document is not the one [still] asked for. *)
   | Mutation_read_failed of binding_store_error
   | Mutation_write_failed of string
@@ -114,19 +120,13 @@ val mutate_document :
   decode:(Yojson.Safe.t -> ('document, binding_decode_error) result) ->
   empty:'document ->
   encode:('document -> Yojson.Safe.t) ->
-  decide:('document -> ('document * Yojson.Safe.t * 'a, string) result) ->
+  decide:('document -> ('document * Yojson.Safe.t * 'a, refusal) result) ->
   ('a, mutation_error) result
 (** The durable change every store makes: read under the lock, write the
     decided document atomically, append the decided audit row, and restore the
     previous document if the audit append fails. With [still], a document it
     answers [false] for is {!Mutation_superseded}: it is asked under the lock,
     before [decide], and nothing is written. *)
-
-val mutate_bindings :
-  ?still:(binding list -> bool) ->
-  t ->
-  decide:(binding list -> (binding list * audit_event * 'a, string) result) ->
-  ('a, mutation_error) result
 
 val bind :
   ?still:(binding option -> bool) ->
@@ -159,5 +159,4 @@ val read_recent_audit : t -> limit:int -> Yojson.Safe.t list
 (** Newest-first valid JSON rows, skipping blank and malformed lines. A
     nonpositive limit or a missing path returns no rows. The complete binary
     file, including an unterminated final line, is read under the canonical
-    append mutex; parsing then stops after [limit] valid rows outside the
-    mutex. Other file errors propagate. *)
+    append mutex and parsed outside it. Other file errors propagate. *)

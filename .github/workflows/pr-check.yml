@@ -3,6 +3,11 @@ name: Minimal manual checks
 on:
   workflow_dispatch:
     inputs:
+      dashboard-relay-source-sha:
+        description: Optional dashboard commit for a Relay patch (full lowercase commit SHA)
+        required: false
+        default: ''
+        type: string
       native-tui-source-sha:
         description: Optional exact source SHA for a macOS arm64 TUI artifact and focused behavior tests
         required: false
@@ -49,3 +54,57 @@ jobs:
     with:
       source-sha: ${{ inputs.native-tui-source-sha }}
       scenario: ${{ inputs.native-tui-scenario }}
+
+  dashboard-relay:
+    if: inputs.dashboard-relay-source-sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: ${{ inputs.dashboard-relay-source-sha }}
+    steps:
+      - name: Require a commit, never a moving branch
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Use a full lowercase source SHA' >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.dashboard-relay-source-sha }}
+          persist-credentials: false
+      - name: Check the selected source
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Generate and validate with the dashboard lockfile
+        working-directory: dashboard
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare "$(node -p "require('./package.json').packageManager")" --activate
+          pnpm install --frozen-lockfile
+          pnpm relay
+          pnpm relay:check
+      - name: Reapply only Relay outputs to the source index
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          out="$RUNNER_TEMP/relay-output"
+          mkdir "$out"
+          printf '%s\n' "$SOURCE_SHA" > "$out/source.sha"
+          printf '%s\n' "$WORKFLOW_SHA" > "$out/workflow.sha"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/relay.index"
+          git read-tree "$SOURCE_SHA"
+          git add -- ':(glob)dashboard/src/__generated__/*.graphql.ts' dashboard/src/__generated__/persisted-documents.json
+          git diff --cached --binary --full-index --no-renames "$SOURCE_SHA" > "$out/relay.patch"
+          generated=$(git write-tree)
+          git read-tree "$SOURCE_SHA"
+          git apply --cached --allow-empty "$out/relay.patch"
+          test "$(git write-tree)" = "$generated"
+          git diff --cached --stat "$SOURCE_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-relay-${{ inputs.dashboard-relay-source-sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay-output/
+          if-no-files-found: error
+          retention-days: 7

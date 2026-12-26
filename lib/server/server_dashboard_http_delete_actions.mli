@@ -1,5 +1,5 @@
-(** Server_dashboard_http_delete_actions — POST handlers for
-    dashboard delete/sweep endpoints.
+(** Server_dashboard_http_delete_actions — handlers for dashboard
+    delete/sweep endpoints and the records they leave.
 
     Extracted from {!Server_routes_http_routes_dashboard}. Registers
     admin-only routes:
@@ -12,6 +12,8 @@
       returns 409 before looking up or starting a purge, and malformed values
       return 400. Omitting the field preserves existing client behavior. A
       person's Keeper is refused with 403.
+    - GET [/api/v1/dashboard/keepers/deletions] — the Keeper deletions on
+      record: who asked for each, where its files lay and what failed.
     - [/api/v1/dashboard/keepers/deletions/retry] and
       [/api/v1/dashboard/keepers/configuration-deletions/retry] — retry a
       pending Keeper deletion operation, validating optional

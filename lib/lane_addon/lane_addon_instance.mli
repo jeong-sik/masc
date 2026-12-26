@@ -353,6 +353,17 @@ val name_installation :
 
 val installation_name : entry -> string
 
+val log_details :
+  configuration:Lane_addon_retained_binding.configuration_owner option ->
+  instance_id:string -> package_id:string -> run_id:string ->
+  event:string -> outcome:string -> Yojson.Safe.t
+(** Identity fields for a worker event, including one from retained cleanup.
+    Manual workers use their instance id as their installation name. *)
+
+val log_event : entry -> Log.level -> event:string -> outcome:string -> string -> unit
+(** Emit an event for a live entry. Use a fixed description and keep private
+    worker diagnostics in the instance's own inspection result. *)
+
 val unready_of : entry -> Lane_addon_unready.reason -> Lane_addon_unready.t
 
 val unready_message : entry -> Lane_addon_unready.reason -> string
@@ -373,8 +384,6 @@ val machine_view_change :
   [ `Screen | `Screen_and_seats | `Unchanged ]
 
 val announce_machines : manager -> unit
-
-val installation_field : Lane_addon_retained_binding.configuration_owner option -> Yojson.Safe.t
 
 val storage_identity : entry -> Keeper_storage.lane option
 

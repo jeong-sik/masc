@@ -72,11 +72,11 @@ let draw ~(model : Model.t) ~cache
          ~hotkey:
            (Say.resolve lang
               (Say.make
-                 ~ko:"[Space] 전환 · [c] 조작 · [O] 씬 · [W] 캡처 · [o] 열기"
-                 ~en:"[Space] Switch · [c] Act · [O] Scene · [W] Shot · [o] Open"))
+                 ~ko:"[t] 탭 조회 · [Space] 전환 · [c] 조작 · [O] 씬 · [W] 캡처 · [o] 열기"
+                 ~en:"[t] Read tabs · [Space] Switch · [c] Act · [O] Scene · [W] Shot · [o] Open"))
          (Say.resolve lang
-            (Say.make ~ko:"브라우저 레인 클라이언트 · 탭"
-               ~en:"Browser Clients & Open Tabs")))
+            (Say.make ~ko:"작업공간 브라우저 · 탭"
+               ~en:"Workspace Browser Clients & Tabs")))
   in
   if not (Rect.is_empty right_inner) then begin
     let {
@@ -195,9 +195,12 @@ let draw ~(model : Model.t) ~cache
       let sel_cl_label =
         match Runtime_browser_store.selected_browser_client rt with
         | Some cl ->
-            Printf.sprintf "%s (%d) · %s"
-              (Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs"))
-              (List.length tabs)
+            Printf.sprintf "%s · %s"
+              (Format_val.title_with_count
+                 (Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs"))
+                 (Observed.map
+                    (fun _ -> List.length tabs)
+                    (Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id rt)))
               (H.short_hash ~len:10 cl.client_id)
         | None -> Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs")
       in

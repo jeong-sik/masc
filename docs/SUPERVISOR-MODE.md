@@ -117,7 +117,9 @@ retry.
 
 Every action is staged first. `masc_operator_action` returns a preview and a
 `confirm_token`, and the action runs when `masc_operator_confirm` is called with
-that token.
+that token. The preview shows the payload that will run. A payload with a field
+the action does not take, or without one it needs, is refused and nothing is
+staged.
 
 | Action | Use when |
 |---|---|

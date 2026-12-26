@@ -128,6 +128,21 @@ val append : t -> Yojson.Safe.t -> unit
     JSON strings are ordinary data. Writer failures carry the original
     evidence in [Fs_compat.Append_io_error]. *)
 
+type row
+(** One row made ready for an append: its text, and what the store's facts
+    are told of it. *)
+
+val row : Yojson.Safe.t -> row
+(** Writes out [json] and reads it back. It touches no store and takes no
+    lock, so a caller that builds a long row in a pool job makes the row in
+    that job too, and its append only writes. The appends that take the JSON
+    itself do this work where they are called: a caller may hold a lock there
+    that a pool job waits for, so they never ask the pool for it.
+    Raises [Invalid_argument] as {!append} does. *)
+
+val append_row : t -> row -> unit
+(** {!append} of a row made before. *)
+
 val append_at : t -> ts:float -> Yojson.Safe.t -> unit
 (** As {!append}, using the UTC day of a timestamp already recorded by the
     owner. Readers can open that same day without scanning other days. *)
@@ -185,6 +200,11 @@ val append_rotating :
     including when the append rotated the file. It never runs for a skipped
     append. A failure after the callback leaves the row committed, as with
     {!append_notifying_commit}. *)
+
+val append_rotating_row :
+  ?on_committed:(unit -> unit) ->
+  t -> max_current_file_bytes:int -> row -> append_outcome
+(** {!append_rotating} of a row made before. *)
 
 val set_append_guard : ((unit -> unit) -> unit) -> unit
 (** [set_append_guard guard] installs a process-wide wrapper around
@@ -272,6 +292,12 @@ val read_recent_result :
     returned explicitly. In the store's own directory it passes over the
     entries the store declares as side files ({!Store.is_side_file}).
     Results are chronological (oldest first). *)
+
+val paths : t -> string list option
+(** Every path a read of the store's rows depends on, for
+    {!File_version_cache.Strict.Paths}: its directory, the month directories
+    and their day files. [None] when the strict listing rules refuse the
+    store. *)
 
 val find_latest_entry_result :
   t -> (recent_entry -> 'a option) -> ('a option, read_error) result
@@ -432,7 +458,7 @@ val directory_listing_unchanged : directory_listing -> bool
     about the contents of a named file. *)
 
 val observe_day_file_paths :
-  ?refresh:bool -> t -> dates:string list ->
+  t -> dates:string list ->
   (string list list * directory_listing, read_error) result
 (** One list of files per requested date, in input order. Within a day
     the oldest segment comes first. Read the root once and visit only
@@ -440,13 +466,11 @@ val observe_day_file_paths :
     An invalid date fails the request before any file is opened. *)
 
 val range_day_file_paths_result :
-  ?refresh:bool -> t -> since:string -> until:string -> (string list, read_error) result
+  t -> since:string -> until:string -> (string list, read_error) result
 (** Enumerate the complete selected dated paths, oldest first. A missing
     store is empty; invalid ranges and failures to inspect or list the store
     or a selected month are errors. Foreign names are ignored, as with
-    {!iter_range_entries_result}. Day files are not opened. [refresh:true]
-    reads the selected directories again even when their cached stat matches.
-    It does not invalidate other stores or the writer registry. *)
+    {!iter_range_entries_result}. Day files are not opened. *)
 
 val range_day_file_paths : t -> since:string -> until:string -> string list
 (** The day files the inclusive [[since, until]] range covers, oldest first,
@@ -732,9 +756,6 @@ module For_testing : sig
 
   val in_registry : Store.location -> bool
   (** Whether the registry holds an entry for the store. *)
-
-  val strict_dir_cache_hits : unit -> int
-  (** Cumulative settled-stat cache hits served by strict [list_directory_result]. *)
 
   val after_row :
     ?base_dir:string ->

@@ -350,7 +350,7 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
            (read_as_keeper ~base_path:root reference)) [record_bytes; source_bytes]
    | _ -> fail "invalid published artifact manifest");
   check bool "external URI was never imported" false
-    (List.mem (Agent_core_sha256.hex external_bytes) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
+    (List.mem (Agent_core_sha256.hex external_bytes) (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))))
 (* RFC "The DOS and MSX viewers play the sound each move made" §6: a Keeper
    is given no sound. A record that names a machine's WAV crosses with its
    other retained sources; the WAV itself stays in the Lane store. *)
@@ -383,7 +383,7 @@ let a_keeper_is_given_no_machine_sound () = with_store (fun root store ->
       check bool "its other source crosses" true (List.mem screen.uri lane_uris);
       check bool "the WAV does not" false (List.mem sound.uri lane_uris);
       check bool "nor do its bytes reach the Keeper store" false
-        (List.mem (Agent_core_sha256.hex wav) (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root)))
+        (List.mem (Agent_core_sha256.hex wav) (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path:root))))
   | _ -> fail "invalid published artifact manifest")
 let corrupted_source_is_not_delivered () = with_store (fun root store ->
   let source = unwrap (Store.write_blob store "original source bytes") in

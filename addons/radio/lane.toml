@@ -64,7 +64,7 @@ lanes = ["radio/requests"]
 max_reply_bytes = 524288
 
 [interface]
-presentation = '''{"description":"Multi-channel live multimedia broadcast station with video/image/audio vault and panel conversations","readings":[
+presentation = '''{"description":"여러 채널의 방송 편성과 출연자, 송출 상태를 확인합니다.","readings":[
   {"lane_id":"radio/air","path":["mode"],"label":"Mode","format":"text"},
   {"lane_id":"radio/air","path":["channels_active"],"label":"Active channels","format":"number"},
   {"lane_id":"radio/air","path":["playing_segments"],"label":"On air","format":"number"},

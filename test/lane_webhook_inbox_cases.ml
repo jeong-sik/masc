@@ -1,5 +1,6 @@
-(* The webhook inbox keeps a sender's delivery ID and nothing masc makes up.
-   Who named an arrival decides whether it can be a retry, what its receipt
+(* The webhook inbox keeps the name of an arrival: the ID its sender gave, or
+   the one its connection's event_key made. It makes no name up for the others.
+   What named an arrival decides whether it can be a repeat, what its receipt
    says, and whether a stored row still reads as what was retained. *)
 open Alcotest
 open Masc
@@ -24,8 +25,8 @@ let origin ?(protocol = C.Hmac_sha256_v1) () : S.origin =
     configuration_revision = "configuration" }
 
 let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"ready"}|})
-    ?(observed_at = 1_700_000_000.) ?(handoff = S.Offer) config source =
-  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~context ~handoff ~body
+    ?(observed_at = 1_700_000_000.) ?(handoff = S.Offer) ?(repeat = S.Same_bytes) config source =
+  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~repeat ~context ~handoff ~body
 
 let read config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
@@ -101,6 +102,32 @@ let named_deliveries_are_retried_once () = with_inbox (fun ~base_path:_ config -
   let _, d = stored (admit config (S.Sender Unnamed)) in
   check bool "a look-alike sender ID and an unnamed arrival are both new" true
     (c = S.Retained && d = S.Retained))
+
+(* A name from [event_key] stands for the declared fields, so the sender's next
+   try may carry another body. *)
+let repeats_by_name_may_have_other_bytes () = with_inbox (fun ~base_path config ->
+  let named = S.Sender (Named "event_key of one event") in
+  let arrive config sent =
+    stored (admit ~repeat:S.Same_name ~body:(Printf.sprintf {|{"sent":%d}|} sent) config named) in
+  let first, a = arrive config 1 in
+  (* As after a restart, only the file knows the name. *)
+  let again, b = arrive (Workspace.default_config base_path) 2 in
+  check bool "the second arrival is the first event" true
+    (a = S.Retained && b = S.Already_retained && String.equal first.event_id again.event_id);
+  check int "it is an attempt of that event" 2
+    (List.length (S.recent_attempts ~config ~row:first ~limit:10 |> ok));
+  check string "the event keeps its first body" {|{"sent":1}|} (snd (read config first.event_id));
+  let offered = ref [] in
+  S.drain ~config ~accept:(fun row -> offered := row.S.event_id :: !offered; Ok ()) |> ok;
+  check (list string) "and is offered once" [first.event_id] !offered;
+  List.iter (fun (label, origin) ->
+    check bool label true
+      (match S.admit ~config ~origin ~observed_at:1_700_000_000. ~source:named ~repeat:S.Same_name
+               ~context:Lane_webhook_wire.Plain ~handoff:S.Offer ~body:{|{"sent":3}|} with
+       | Error S.Conflicting_delivery -> true
+       | Ok _ | Error (S.Other_format _ | Storage_error _) -> false))
+    [ "the name does not reach another output", { (origin ()) with S.output_id = "other" };
+      "nor another owner", { (origin ()) with S.principal_fingerprint = "other" } ])
 
 (* The previous inbox has been discarded as required, but Activity retains
    a link for installation / receive / sender-42. A retry in the new inbox
@@ -320,6 +347,8 @@ let arrivals_wait_for_one_another_outside_sqlite () = with_inbox (fun ~base_path
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
   test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
+  test_case "a repeat by the declared fields may have other bytes" `Quick
+    repeats_by_name_may_have_other_bytes;
   test_case "a delivery its connection does not ask for is kept and never offered" `Quick
     kept_deliveries_are_retained_and_never_offered;
   test_case "an earlier inbox receipt stays retired" `Quick retry_after_inbox_cut;

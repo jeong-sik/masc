@@ -55,7 +55,7 @@ export type AuthSession =
   | {
       readonly kind: 'account_changed'
       readonly previousAccountId: string | null
-      readonly nextAccountId: string | null
+      readonly nextAccountId: string
       readonly authMethods: AuthMethods
     }
   | {
@@ -65,7 +65,7 @@ export type AuthSession =
 
 const ACCOUNT_MARKER_STORAGE_KEY = 'masc.core.account_marker'
 const DEFAULT_BOOTSTRAP_TIMEOUT_MS = 12_000
-const FORBIDDEN_RECHECK_COOLDOWN_MS = 5_000
+const RECHECK_COOLDOWN_MS = 5_000
 const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
   google: false,
   github: false,
@@ -74,8 +74,8 @@ const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
 
 // Volatile in-memory CSRF secret — wiped on pagehide / sign-out / epoch change.
 let activeCsrfToken: string | null = null
-let lastForbiddenRecheckAt = 0
-let forbiddenRecheckInFlight: Promise<void> | null = null
+let lastRecheckAt = 0
+let recheckInFlight: Promise<void> | null = null
 
 export const authSession = signal<AuthSession>({ kind: 'probing' })
 export const sessionEpoch = signal<number>(1)
@@ -320,28 +320,26 @@ async function withBootstrapTimeout<T>(
     return run()
   }
   const controller = new AbortController()
-  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   const onCancel = () => controller.abort()
   if (cancelSignal) {
     if (cancelSignal.aborted) controller.abort()
     else cancelSignal.addEventListener('abort', onCancel, { once: true })
   }
-  const timer = timeoutMs > 0
-    ? setTimeout(() => {
-      timedOut = true
-      controller.abort()
-    }, timeoutMs)
-    : null
   try {
-    return await run(controller.signal)
-  } catch (error) {
-    if (timedOut) {
-      const secs = Math.max(1, Math.round(timeoutMs / 1000))
-      throw new Error(`서버 응답 시간 초과 (${secs}초) — 서버가 일시적으로 바쁘거나 read_pool이 포화 상태일 수 있습니다.`)
-    }
-    throw error
+    const pending = run(controller.signal)
+    if (timeoutMs <= 0) return await pending
+    // A body reader may outlive the abort. Its late answer must never reach the session.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const secs = Math.max(1, Math.round(timeoutMs / 1000))
+        reject(new Error(`서버 응답 시간 초과 (${secs}초) — 서버가 일시적으로 바쁘거나 read_pool이 포화 상태일 수 있습니다.`))
+        controller.abort()
+      }, timeoutMs)
+    })
+    return await Promise.race([pending, deadline])
   } finally {
-    if (timer !== null) clearTimeout(timer)
+    if (timer !== undefined) clearTimeout(timer)
     if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel)
   }
 }
@@ -360,6 +358,27 @@ function fetchWithBootstrapTimeout(
   )
 }
 
+type SessionProbe = Pick<Response, 'ok' | 'status' | 'headers'> & { readonly payload: unknown }
+
+/** A refusal needs only its status. A successful probe needs its body within the same deadline. */
+function readSessionProbe(
+  fetchImpl: typeof fetch,
+  path: '/auth/session' | '/api/v1/auth/whoami',
+  timeoutMs: number,
+  cancelSignal?: AbortSignal,
+): Promise<SessionProbe> {
+  return withBootstrapTimeout(async (signal) => {
+    const response = await fetchImpl(path, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      signal,
+    })
+    const payload: unknown = response.ok ? await response.json().catch(() => null) : null
+    return { ok: response.ok, status: response.status, headers: response.headers, payload }
+  }, timeoutMs, cancelSignal)
+}
+
 async function readBrowserSession(
   fetchImpl: typeof fetch,
   authMethods: AuthMethods,
@@ -367,9 +386,9 @@ async function readBrowserSession(
   timeoutMs: number = DEFAULT_BOOTSTRAP_TIMEOUT_MS,
   isCurrent: () => boolean = () => true,
   prefetched?: {
-    readonly sessionPromise: Promise<Response>
-    readonly whoamiPromise?: Promise<Response>
-    readonly startWhoami?: () => Promise<Response>
+    readonly sessionPromise: Promise<SessionProbe>
+    readonly whoamiPromise?: Promise<SessionProbe>
+    readonly startWhoami?: () => Promise<SessionProbe>
     readonly cancelWhoami?: () => void
   },
 ): Promise<AuthSession> {
@@ -382,19 +401,8 @@ async function readBrowserSession(
   // so an expired or switched session never sends an extra /whoami probe.
   // A bootstrap that did not prefetch /whoami sends it through `startWhoami`
   // after /auth/session, so it keeps the answer it commits.
-  const sessionPromise =
-    prefetched?.sessionPromise
-    ?? fetchWithBootstrapTimeout(
-      fetchImpl,
-      '/auth/session',
-      {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      },
-      timeoutMs,
-    )
-  let whoamiPromise: Promise<Response> | null = prefetched?.whoamiPromise ?? null
+  const sessionPromise = prefetched?.sessionPromise ?? readSessionProbe(fetchImpl, '/auth/session', timeoutMs)
+  let whoamiPromise = prefetched?.whoamiPromise ?? null
   // Prevent unhandled rejections if session fails before whoami is awaited.
   if (whoamiPromise) void whoamiPromise.catch(() => undefined)
   const cancelUnusedWhoami = () => {
@@ -408,21 +416,12 @@ async function readBrowserSession(
     if (res.status === 401 || res.status === 403) {
       activeCsrfToken = null
       writeAccountMarker(null)
-      if (previousAccountId !== null) {
-        return {
-          kind: 'account_changed',
-          previousAccountId,
-          nextAccountId: null,
-          authMethods,
-        }
-      }
       return { kind: 'signed_out', authMethods }
     }
     if (!res.ok) {
       return { kind: 'unavailable', reason: `GET /auth/session failed (${res.status})` }
     }
-    const sessionBody = (await res.json().catch(() => null)) as AuthSessionWirePayload | null
-    if (!isCurrent()) return authSession.peek()
+    const sessionBody = res.payload as AuthSessionWirePayload | null
     const userId = asNonEmptyString(sessionBody?.user_id)
     const csrfToken = asNonEmptyString(sessionBody?.csrf_token)
     const rawShared = sessionBody?.reads_shared_source
@@ -450,16 +449,7 @@ async function readBrowserSession(
       whoamiPromise = prefetched.startWhoami()
     }
     if (whoamiPromise === null) {
-      whoamiPromise = fetchWithBootstrapTimeout(
-        fetchImpl,
-        '/api/v1/auth/whoami',
-        {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        },
-        timeoutMs,
-      )
+      whoamiPromise = readSessionProbe(fetchImpl, '/api/v1/auth/whoami', timeoutMs)
     }
     whoamiConsumed = true
     const whoRes = await whoamiPromise
@@ -467,22 +457,13 @@ async function readBrowserSession(
     if (whoRes.status === 401 || whoRes.status === 403) {
       activeCsrfToken = null
       writeAccountMarker(null)
-      if (previousAccountId !== null) {
-        return {
-          kind: 'account_changed',
-          previousAccountId,
-          nextAccountId: null,
-          authMethods,
-        }
-      }
       return { kind: 'signed_out', authMethods }
     }
     if (!whoRes.ok) {
       activeCsrfToken = null
       return { kind: 'unavailable', reason: `GET /api/v1/auth/whoami failed (${whoRes.status})` }
     }
-    const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
-    if (!isCurrent()) return authSession.peek()
+    const whoBody = whoRes.payload as AuthWhoamiWirePayload | null
     if (whoBody === null) {
       activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned malformed payload' }
@@ -660,31 +641,11 @@ async function bootstrapAuthSessionInternal(
       timeoutMs,
     )
     const healthPromise = requestHealth('same-origin')
-    const sessionPromise = fetchWithBootstrapTimeout(
-      fetchImpl,
-      '/auth/session',
-      {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      },
-      timeoutMs,
-      sessionCancel?.signal,
-    )
-    const requestWhoami = () => fetchWithBootstrapTimeout(
-      fetchImpl,
-      '/api/v1/auth/whoami',
-      {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      },
-      timeoutMs,
-      whoamiCancel?.signal,
-    )
+    const sessionPromise = readSessionProbe(fetchImpl, '/auth/session', timeoutMs, sessionCancel?.signal)
+    const requestWhoami = () => readSessionProbe(fetchImpl, '/api/v1/auth/whoami', timeoutMs, whoamiCancel?.signal)
     // The /whoami answer this bootstrap commits, prefetched or sent after
     // /auth/session, so the observer position beside it can be read.
-    let whoamiPromise: Promise<Response> | undefined = prefetchWhoami ? requestWhoami() : undefined
+    let whoamiPromise = prefetchWhoami ? requestWhoami() : undefined
     void sessionPromise.catch(() => undefined)
     if (whoamiPromise) void whoamiPromise.catch(() => undefined)
 
@@ -845,14 +806,28 @@ export async function refreshSessionCsrf(
   return next.kind === 'signed_in' ? next.csrfToken : null
 }
 
+/** The browser is signed in as another account now, or as nobody. */
+function leaveSession(
+  { accountId, authMethods }: Extract<AuthSession, { readonly kind: 'signed_in' }>,
+  nextAccountId: string | null,
+): void {
+  activeCsrfToken = null
+  batch(() => {
+    bumpSessionEpoch()
+    authSession.value = nextAccountId === null
+      ? { kind: 'signed_out', authMethods }
+      : { kind: 'account_changed', previousAccountId: accountId, nextAccountId, authMethods }
+  })
+}
+
 /**
  * Reconciles an already-fetched `/api/v1/auth/whoami` observation against the
  * active `signed_in` session (fenced by `expectedEpoch`).
  *
- * - Account switch (`observedAccountId !== cur.accountId`) or lost session
- *   (`observedAccountId === null`) wipes transient CSRF state, updates the
+ * - Account switch (`observedAccountId !== cur.accountId`) or a login that has
+ *   ended (`observedAccountId === null`) wipes transient CSRF state, updates the
  *   cross-tab account marker, bumps `sessionEpoch`, and transitions
- *   `authSession` to `account_changed`.
+ *   `authSession` to `account_changed` or `signed_out`.
  * - Same-account privilege change (`observedRole` differs from `cur.role`)
  *   updates `authSession` and bumps `sessionEpoch` immediately.
  *
@@ -868,18 +843,9 @@ export function reconcileSessionWhoami(
   const cur = authSession.peek()
   if (cur.kind !== 'signed_in') return false
 
-  if (observedAccountId === null || observedAccountId !== cur.accountId) {
-    activeCsrfToken = null
+  if (observedAccountId !== cur.accountId) {
     writeAccountMarker(observedAccountId)
-    batch(() => {
-      bumpSessionEpoch()
-      authSession.value = {
-        kind: 'account_changed',
-        previousAccountId: cur.accountId,
-        nextAccountId: observedAccountId,
-        authMethods: cur.authMethods,
-      }
-    })
+    leaveSession(cur, observedAccountId)
     return false
   }
 
@@ -906,86 +872,30 @@ export function reconcileSessionWhoami(
 }
 
 /**
- * Triggers a throttled background `GET /api/v1/auth/whoami` recheck after a non-CSRF
- * HTTP 403 in `signed_in` state so freshly demoted admins transition promptly and bump
- * `sessionEpoch` without touching `/auth/session`.
+ * Asks the server who is signed in once it refused a request, at most every few seconds. A login that has ended and a
+ * role that was taken away show at once, and not only when the tab is looked at again.
  */
-export function scheduleForbiddenRoleRecheck(
-  fetchImpl: typeof fetch = globalThis.fetch,
-): void {
-  const cur = authSession.peek()
-  if (cur.kind !== 'signed_in') return
+export function recheckSession(fetchImpl: typeof fetch = globalThis.fetch): void {
+  if (authSession.peek().kind !== 'signed_in') return
   const now = Date.now()
-  if (forbiddenRecheckInFlight !== null || now - lastForbiddenRecheckAt < FORBIDDEN_RECHECK_COOLDOWN_MS) {
-    return
-  }
-  lastForbiddenRecheckAt = now
+  if (recheckInFlight !== null || now - lastRecheckAt < RECHECK_COOLDOWN_MS) return
+  lastRecheckAt = now
   const startEpoch = currentSessionEpoch()
-  forbiddenRecheckInFlight = fetchWithBootstrapTimeout(
-    fetchImpl,
-    '/api/v1/auth/whoami',
-    {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    },
-    DEFAULT_BOOTSTRAP_TIMEOUT_MS,
-  ).then(async (whoRes) => {
-    if (!isEpochCurrent(startEpoch)) return
+  recheckInFlight = readSessionProbe(fetchImpl, '/api/v1/auth/whoami', DEFAULT_BOOTSTRAP_TIMEOUT_MS).then((whoRes) => {
     if (whoRes.status === 401) {
-      activeCsrfToken = null
-      writeAccountMarker(null)
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'signed_out',
-          authMethods: cur.authMethods,
-        }
-      })
+      reconcileSessionWhoami(startEpoch, null)
       return
     }
     if (!whoRes.ok) return
-    const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
-    if (!isEpochCurrent(startEpoch) || whoBody === null) return
-    const principalKind = whoBody.principal?.kind
-    const principalId = asNonEmptyString(whoBody.principal?.id)
-    if (principalKind !== 'human' || principalId === null) return
-    if (principalId !== cur.accountId) {
-      activeCsrfToken = null
-      writeAccountMarker(principalId)
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'account_changed',
-          previousAccountId: cur.accountId,
-          nextAccountId: principalId,
-          authMethods: cur.authMethods,
-        }
-      })
-      return
-    }
-    const nextRole = parseRole(whoBody.role)
-    if (nextRole === null) {
-      activeCsrfToken = null
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'unavailable',
-          reason: 'GET /api/v1/auth/whoami returned unsupported role',
-        }
-      })
-      return
-    }
-    if (nextRole !== cur.role) {
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = { ...cur, role: nextRole }
-      })
-    }
+    const whoBody = whoRes.payload as AuthWhoamiWirePayload | null
+    if (whoBody?.principal?.kind !== 'human') return
+    const principalId = asNonEmptyString(whoBody.principal.id)
+    if (principalId === null) return
+    reconcileSessionWhoami(startEpoch, principalId, parseRole(whoBody.role) ?? 'unrecognised')
   }).catch(() => {
-    // Transient network error while probing role; keep current session state.
+    // The server could not be asked. The session stays as it is.
   }).finally(() => {
-    forbiddenRecheckInFlight = null
+    recheckInFlight = null
   })
 }
 
@@ -1008,19 +918,7 @@ export function installAuthLifecycleGuards(
     if (event.key !== ACCOUNT_MARKER_STORAGE_KEY) return
     const cur = authSession.peek()
     if (cur.kind !== 'signed_in') return
-    const nextAccountId = event.newValue
-    if (nextAccountId !== cur.accountId) {
-      activeCsrfToken = null
-      batch(() => {
-        bumpSessionEpoch()
-        authSession.value = {
-          kind: 'account_changed',
-          previousAccountId: cur.accountId,
-          nextAccountId,
-          authMethods: cur.authMethods,
-        }
-      })
-    }
+    if (event.newValue !== cur.accountId) leaveSession(cur, event.newValue)
   }
 
   const onVisibilityChange = () => {
@@ -1056,8 +954,8 @@ export function installAuthLifecycleGuards(
 export function resetAuthStateForTests(): void {
   clearBootstrapHandoffs()
   wipeTransientSecrets()
-  lastForbiddenRecheckAt = 0
-  forbiddenRecheckInFlight = null
+  lastRecheckAt = 0
+  recheckInFlight = null
   batch(() => {
     authSession.value = { kind: 'probing' }
     sessionEpoch.value = 1

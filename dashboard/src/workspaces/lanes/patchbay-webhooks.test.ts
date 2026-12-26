@@ -55,6 +55,7 @@ const multiPortWebhookDecl: WebhookDeclarationInventory = {
       secretName: 'gh_key',
       timestampToleranceSeconds: null,
       deliverWhen: {},
+      eventKey: [],
       credentialStatus: 'ready',
       canProvision: true,
     },
@@ -70,6 +71,7 @@ const multiPortWebhookDecl: WebhookDeclarationInventory = {
       secretName: 'slack_key',
       timestampToleranceSeconds: null,
       deliverWhen: {},
+      eventKey: [],
       credentialStatus: 'missing',
       canProvision: true,
     },
@@ -132,7 +134,7 @@ function savedUdpInventory(revision: string, port = 'udp') {
       id: 'udp-in', direction: 'inbound', port, identity: { kind: 'installation' },
       protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/webhook/udp-in',
       patchbay_jack: 'addon:ops/webhook.out.' + port, secret_name: 'udp-in_key',
-      timestamp_tolerance_seconds: null, deliver_when: {}, credential_status: 'ready', can_provision: true,
+      timestamp_tolerance_seconds: null, deliver_when: {}, event_key: [], credential_status: 'ready', can_provision: true,
     }],
   }] })
 }
@@ -346,6 +348,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           secretName: 'audio_freq_key',
           timestampToleranceSeconds: null,
           deliverWhen: {},
+          eventKey: [],
           credentialStatus: 'ready',
           canProvision: true,
         },
@@ -770,6 +773,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const choice = WIZARD_TRIGGER_CHOICES.find((c) => c.id === 'wh-apps-script')!
     expect(choice.defaultProtocol).toBe('bearer_v1')
     expect(choice.example).toBe('apps_script')
+  })
+
+  it('finds the Google Forms sender by what a person wants to receive', () => {
+    for (const query of ['신청서', '구글 폼', '설문', '접수']) {
+      expect(filterWizardTriggers(query, 'popular').map((c) => c.id)).toContain('wh-google-forms')
+    }
   })
 
   it.each(['saved', 'rollback', 'deleted', 'draft'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
@@ -3440,7 +3449,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }
   })
 
-  it('ends a quick Apps Script connection with code to paste, holding the new token only when asked', async () => {
+  it.each([
+    { choice: 'wh-apps-script', bindingId: 'google-apps-script', handler: 'function checkNewMail()' },
+    { choice: 'wh-google-forms', bindingId: 'google-forms', handler: 'function onFormAnswered(e)' },
+  ])('ends a quick $choice connection with its own code to paste, holding the new token only when asked', async ({ choice, bindingId, handler }) => {
     const provisionedKeys: string[] = []
     const baseDoc = {
       file_name: 'webhook.toml',
@@ -3491,13 +3503,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         onActivatePatch=${vi.fn()}
       />
     `)
-    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-apps-script')) })
+    await act(async () => { fireEvent.click(view.getByTestId(`pb-wiz-quick-${choice}`)) })
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     expect(provisionedKeys).toHaveLength(1)
     const code = () => view.getByTestId('pb-wiz-command').textContent ?? ''
     expect(view.getByText('Apps Script 에 붙여 넣을 코드')).not.toBeNull()
-    expect(code()).toContain('function installTriggers()')
-    expect(code()).toContain('/api/v1/lane-webhooks/webhook/google-apps-script')
+    expect(code()).toContain(handler)
+    expect(code()).toContain(`/api/v1/lane-webhooks/webhook/${bindingId}`)
     expect(code()).toContain('<저장한-토큰>')
     expect(code()).not.toContain(provisionedKeys[0])
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-fill-secret')) })

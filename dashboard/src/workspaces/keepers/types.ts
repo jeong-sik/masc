@@ -410,6 +410,12 @@ export interface ChatTranscriptEntry {
   readonly deliveryState?: ChatDeliveryState
   readonly cutStream?: boolean
   readonly errorDetail?: string
+  /** A person stopped the turn, which is no failure. `content` is what it had said by then, when this screen has it. */
+  readonly stoppedTurn?: boolean
+  /** The row ends a request without an answer, and `content` is what the turn had said by then. */
+  readonly hasLastWords?: boolean
+  /** Nothing more can be read of what the turn had said: this screen heard it to its end, or asked the journal. */
+  readonly areWordsSettled?: boolean
   /** The runtime attempt now streaming this reply, from
    *  KEEPER_RUNTIME_ATTEMPT_STARTED. */
   readonly runtimeAttempt?: ChatRuntimeAttempt
@@ -458,9 +464,18 @@ export type ChatJournalEvent =
   | { readonly kind: 'error'; readonly detail: string }
   | { readonly kind: 'other' }
 
+/** An attempt of a model that the journal has. Each one starts the reply over. */
+export interface ChatJournalAttempt extends ChatRuntimeAttempt {
+  readonly seq: number
+}
+
 export interface ChatJournalPage {
   readonly operationId: string
   readonly events: readonly ChatJournalEvent[]
+  /** The position of the last event read, on this page or an earlier one. Null for a journal without events. */
+  readonly lastSeq: number | null
+  /** The last attempt that began on this page. */
+  readonly attempt: ChatJournalAttempt | null
   readonly next: ChatJournalCursor | null
 }
 
@@ -469,6 +484,13 @@ export interface QueuedChatOperation {
   readonly sequence: string
   readonly createdAt: number
   readonly message: string
+  /** What its writer wrote. It is empty for files alone, where the server's `message` names the files. */
+  readonly written: string
+  /** Asked beside the conversation, with `/btw`. */
+  readonly isSideQuestion: boolean
+  readonly attachments: readonly AttachmentRef[]
+  /** The account that wrote it on a dashboard. Null for a message from elsewhere. */
+  readonly writer: string | null
   readonly state: string
 }
 
@@ -606,7 +628,7 @@ export type { PortraitSlot }
 
 export interface CandleBalanceRow {
   readonly keeper: string
-  readonly balance_milli: string | null
+  readonly balance_milli: string
   readonly decayed_milli: string
   readonly last_event_unix: number | null
   readonly owned_items: readonly string[]
@@ -742,8 +764,13 @@ export interface KeeperAttachedProvider {
   readonly registration_client_names?: readonly string[]
   /** Whether the service keeps logins under several account names apart; a gh login is one account. */
   readonly several_accounts: boolean
-  /** Whether masc made the login in the browser and keeps its tokens. A `gh` login and an operator's own token are not. */
+  /**
+   * Whether masc makes the login in the browser and keeps its tokens. A `gh` login and an operator's own token are
+   * not. Only a login made here uses an OAuth app.
+   */
   readonly login_kept_here: boolean
+  /** The host of the Keeper's `gh` login that the service uses. Absent for a service that signs in another way. */
+  readonly gh_hostname?: string
   /** The logins of the service that Keepers share. */
   readonly shared_logins: readonly SharedLogin[]
   /** Why the shared logins could not be listed. */

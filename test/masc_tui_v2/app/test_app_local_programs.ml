@@ -229,21 +229,18 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
       Fs_compat.mkdir_p fake_home;
       Fs_compat.mkdir_p fake_base;
       let env_with_home = function "HOME" -> Some fake_home | _ -> None in
-      let dir_fallback =
-        Desktop_handoff.resolve_artifact_export_dir ~getenv:env_with_home
-          ~base_path:fake_base ()
+      let in_workspace =
+        Filename.concat (Common.masc_dir_from_base_path ~base_path:fake_base) "exports"
       in
-      Alcotest.(check bool) "falls back to <base>/.masc/exports when Downloads absent"
-        true
-        (contains_substring ~needle:".masc/exports" dir_fallback);
+      Alcotest.(check (list string)) "only the workspace's exports without Downloads"
+        [ in_workspace ]
+        (Desktop_handoff.artifact_export_dirs ~getenv:env_with_home
+           ~base_path:(Some fake_base) ());
       Fs_compat.mkdir_p (Filename.concat fake_home "Downloads");
-      let dir_dl =
-        Desktop_handoff.resolve_artifact_export_dir ~getenv:env_with_home
-          ~base_path:fake_base ()
-      in
-      Alcotest.(check bool) "uses $HOME/Downloads/masc-artifacts when Downloads exists"
-        true
-        (contains_substring ~needle:"Downloads/masc-artifacts" dir_dl);
+      Alcotest.(check (list string)) "Downloads comes before the workspace's exports"
+        [ Filename.concat fake_home "Downloads/masc-artifacts"; in_workspace ]
+        (Desktop_handoff.artifact_export_dirs ~getenv:env_with_home
+           ~base_path:(Some fake_base) ());
       (* 3. Filename sanitization + distinct artifact-<32hex> suffixes + local export safety *)
       let fname =
         Desktop_handoff.build_artifact_export_filename ~filename_stem:"../evil report/v2"
@@ -295,7 +292,7 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
           scheme = "http";
           host = "127.0.0.1";
           port = 8935;
-          base_path = fake_base;
+          base_path = Ok fake_base;
           workspace = "test";
           theme = Theme.Midnight;
           themes_dir = None;
@@ -644,7 +641,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
              scheme = "http";
              host = "127.0.0.1";
              port;
-             base_path = "/tmp/masc-tui-async-wiki-test";
+             base_path = Ok "/tmp/masc-tui-async-wiki-test";
              workspace = "test";
              theme = Theme.Midnight;
              themes_dir = None;

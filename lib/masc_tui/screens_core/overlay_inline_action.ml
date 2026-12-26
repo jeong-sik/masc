@@ -149,11 +149,14 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
            ~en:("Purge Keeper · @" ^ keeper))
   | Nav.Addon_attach_form ->
       Say.resolve lang
-        (Say.make ~ko:"Lane Add-on 연결" ~en:"Attach Lane Add-on")
-  | Nav.Addon_detach_confirm { title; _ } ->
+        (Say.make ~ko:"수동 실행 · 등록 파일을 만들지 않습니다" ~en:"Manual run · no declaration will be created")
+  | Nav.Addon_detach_confirm { target = Nav.Remove_inactive _; title } ->
       Say.resolve lang
-        (Say.make ~ko:("Add-on 분리 확인 · " ^ title)
-           ~en:("Detach Lane Add-on · " ^ title))
+        (Say.make ~ko:("등록 해제 확인 · " ^ title) ~en:("Unregister · " ^ title))
+  | Nav.Addon_detach_confirm { target = Nav.Detach_worker _; title } ->
+      Say.resolve lang
+        (Say.make ~ko:("실행 분리 및 등록 해제 확인 · " ^ title)
+           ~en:("Detach and unregister · " ^ title))
   | Nav.Addon_invoke_action { instance_id; _ } ->
       Say.resolve lang
         (Say.make ~ko:("Add-on 액션 호출 · " ^ instance_id)
@@ -352,6 +355,51 @@ let discord_reply_rows (model : Model.t) kind (modal : Model.inline_modal_state)
         else if List.is_empty modal.fields then []
         else discord_file_rows model kind
 
+let detach_rows (model : Model.t) removal =
+  let say ko en = Say.resolve model.lang (Say.make ~ko ~en) in
+  let incomplete = [ `Warning, say "연결에 미치는 영향을 모두 확인하지 못했습니다."
+                                    "The affected connections could not all be checked." ] in
+  let summary (d : Wire_lane_addons.addon_declaration) =
+    match model.runtime.addon_detail with
+    | Some (Impact (target, slot))
+      when Wire_addon_impact.equal_target target (Wire_addon_impact.target d) ->
+      (match Runtime_addon_detail.display slot with
+      | Checking -> [ `Hint, say "연결을 다시 확인하는 중입니다." "Reading current connections." ]
+      | Outdated | Unavailable _ | Not_read -> incomplete
+      | Current data ->
+        let count change = List.fold_left (fun n (row : Wire_addon_impact.item) ->
+          if row.change = change then n + 1 else n) 0 data.items in
+        let provided = count Provided and dependent = count Dependent and kept = count Retained in
+        [ `Hint, Printf.sprintf "%s %d · %s %d · %s %d"
+            (say "사라짐" "Removed") provided (say "연결 끊김" "Disconnected") dependent
+            (say "남음" "Kept") kept ]
+        @ (if data.complete then [] else incomplete))
+    | Some (Impact _ | Journal _) | None -> incomplete
+  in
+  match removal, Runtime_addon_rows.selected model.runtime with
+  | Nav.Remove_inactive file, Some (Installation (d, None))
+    when Option.exists (fun (target, _) -> target = removal)
+           (Result.to_option (Addon_inspector_reads.selected_removal model.runtime)) ->
+      [ `Warning, say "꺼진 설치의 등록 파일을 삭제합니다. 연결된 설정과 지난 기록은 남습니다."
+                      "Deletes this disabled installation's file. Connections and history remain.";
+        `Hint, file.source_path ]
+      @ summary d
+  | Nav.Remove_inactive _, _ ->
+      [ `Warning, say "선택한 설치가 바뀌었습니다. 닫고 다시 선택하세요."
+                      "The selected installation changed. Close and select it again." ]
+  | Nav.Detach_worker instance_id, Some (Installation (d, Some inst)) when String.equal inst.instance_id instance_id ->
+      [ `Warning, say "실행을 멈추고 다음 등록 파일을 삭제합니다."
+                      "This stops the worker and deletes its declaration.";
+        `Hint, d.source_path ]
+      @ summary d
+  | Nav.Detach_worker instance_id, Some (Worker inst) when String.equal inst.instance_id instance_id
+                            && Option.is_none inst.config_declaration_id ->
+      [ `Hint, say "수동 실행만 멈춥니다. 등록 파일이 없습니다."
+                   "This stops a manual run. It has no declaration file." ]
+  | Nav.Detach_worker _, (Some (Installation _ | Worker _ | Record _ | Issue _) | None) ->
+      [ `Warning, say "이 실행이 등록 파일을 소유하면 파일도 삭제합니다."
+                      "If this worker owns a declaration, detach deletes that file." ] @ incomplete
+
 let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~kind =
   let lang = model.lang in
@@ -364,7 +412,11 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     Discord_reply_draft.discord_reply_attempt model kind
     |> Option.map Discord_reply_store.status
   in
-  let discord_rows = discord_reply_rows model kind modal in
+  let review_rows =
+    (match kind with
+     | Nav.Addon_detach_confirm { target; _ } -> detach_rows model target
+     | _ -> discord_reply_rows model kind modal) [@warning "-4"]
+  in
   let focused_field = List.nth_opt modal.fields modal.active_field in
   let has_focused_help =
     match focused_field with
@@ -445,7 +497,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let h =
     Int.min
       (Int.max 0 (rect.h - 2))
-      (desired_h + extra_text_rows + List.length discord_rows)
+      (desired_h + extra_text_rows + List.length review_rows)
   in
   let x = rect.x + ((rect.w - w) / 2) in
   let y = Int.max rect.y (Rect.bottom rect - h - 1) in
@@ -751,9 +803,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match modal.kind with
             | Nav.Code_finder_form ->
                 Int.max 0 (Int.min 7 (inner.h - status_rows - 4))
-            | Nav.Discord_reply_form _ ->
+            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ ->
                 Int.max 0
-                  (Int.min (List.length discord_rows)
+                  (Int.min (List.length review_rows)
                      (inner.h - status_rows - 4))
             | Nav.Connector_form
                 | Nav.Task_create_form
@@ -801,7 +853,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Keeper_lifecycle_form _
                 | Nav.Keeper_purge_confirm _
                 | Nav.Addon_attach_form
-                | Nav.Addon_detach_confirm _
                 | Nav.Setup_login_input_form _
                 | Nav.Ma_provider_login_form
                 | Nav.Ma_provider_key_add_form
@@ -982,7 +1033,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
                      ~style:(if chips <> [] then acc_st else whisper_st)
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
-            | Nav.Discord_reply_form _ ->
+            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ ->
                 List.iteri
                   (fun idx (tone, line) ->
                     if idx < extra_rows then
@@ -1002,7 +1053,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Cell_grid.put_text ~clip:er grid ~x:er.x
                            ~y:(er.y + idx) ~style
                            (Grapheme.truncate_to_width ~max_width:er.w line)))
-                  discord_rows
+                  review_rows
             | Nav.Skill_create_form -> (
                 match Observed.to_option model.runtime.skill_editor_preview with
                 | None -> ()
@@ -1068,7 +1119,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Keeper_lifecycle_form _
                 | Nav.Keeper_purge_confirm _
                 | Nav.Addon_attach_form
-                | Nav.Addon_detach_confirm _
                 | Nav.Setup_login_input_form _
                 | Nav.Ma_provider_login_form
                 | Nav.Ma_provider_key_add_form

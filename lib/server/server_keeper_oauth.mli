@@ -24,10 +24,9 @@ val client_metadata_json : unit -> Yojson.Safe.t option
 val callback_json :
   ?request_authority:Server_request_authority.authority -> unit -> Yojson.Safe.t
 (** The callback a login started now would name for a provider without a
-    callback of its own: [{url}], or [{problem}] when this server does not
-    know its own base URL. When [request_authority] is given, it follows the
-    authority the request arrived on so local loopback requests stay local even
-    when [transport.http_base_url] names a public host; otherwise it follows
+    callback of its own: [{url}]. When [request_authority] is given, it follows
+    the authority the request arrived on so local loopback requests stay local
+    even when [transport.http_base_url] names a public host; otherwise it follows
     [transport.http_base_url], or the address the server bound when that is unset. A
     provider declared [callback = "loopback"] or [callback = "https"] carries
     its own in each row. *)
@@ -85,6 +84,10 @@ val set_client :
     account name can have one app per client group for this install.
     {!start} uses the filed app unless the operator explicitly chooses a
     dynamic registration name for this login.
+
+    Only an {!Keeper_oauth_provider.Oauth_exchange} login reads an app. For a
+    provider that signs in another way the answer is an [Error] that names it,
+    and nothing is written.
 
     The answer says whether a secret is on file and never what it is. It does
     say the scopes, which are not a credential and are the thing an operator
@@ -212,9 +215,16 @@ val attached_tools_json :
     [shared_logins_problem]), every login of the service that Keepers can
     share with the Keepers that use it, and [several_accounts], whether the
     service keeps logins under several account names apart
-    ({!Keeper_oauth_provider.takes_several_accounts}). A provider declared
-    [callback = "loopback"] or [callback = "https"] carries its own
-    [callback: {kind: "loopback" | "https", url | problem}]. *)
+    ({!Keeper_oauth_provider.takes_several_accounts}).
+
+    Two fields say how the service signs in, so a screen need not know any
+    service by its id. [login_kept_here] is true where masc makes the login in
+    the browser and keeps its tokens, and only there does {!set_client} take
+    an app. [gh_hostname] is there only for a service that uses the Keeper's
+    [gh] login, and is the host of that login.
+
+    A provider declared [callback = "loopback"] or [callback = "https"]
+    carries its own [callback: {kind: "loopback" | "https", url | problem}]. *)
 
 val redirect_uri_for :
   ?request_authority:Server_request_authority.authority ->

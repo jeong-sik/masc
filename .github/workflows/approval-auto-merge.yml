@@ -33,7 +33,12 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        github.event.workflow_run.conclusion == 'success')
-    runs-on: ubuntu-24.04
+    # macOS, because the Linux queue is the one the pull request checks fill:
+    # on 2026-12-26 this 24-second job waited 44 minutes there (median, 76
+    # jobs), after its request had waited in the same queue. The half-hourly
+    # sweep (approval-merge-sweep.yml) stays on Linux, so an approved pull
+    # request still merges when no macOS runner is free.
+    runs-on: macos-26
     # One run can sleep an hour until a quota resets and follow an accepted
     # merge request for ten minutes. Everything else is short calls.
     timeout-minutes: 90

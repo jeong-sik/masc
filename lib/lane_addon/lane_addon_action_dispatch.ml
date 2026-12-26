@@ -55,7 +55,15 @@ let install_action_settled_observer observer = action_settled_observer := observ
 (* Called with no mutex held, after the terminal receipt is on disk. The
    worker's run loop calls it, so an observer that raises must not end the
    worker. *)
-let notify_action_settled m (receipt : Lane_addon_action.receipt) =
+let notify_action_settled m e (receipt : Lane_addon_action.receipt) =
+  (* An action, its result, and even the caller's request id can contain
+     private data. Report only the state the host has committed. *)
+  let level = match receipt.state with
+    | Confirmed -> Log.Info
+    | Failed_before_effect | Outcome_unknown -> Log.Warn
+    | Queued | Running -> Log.Error in
+  let outcome = Lane_addon_action.state_name receipt.state in
+  Lane_addon_instance.log_event e level ~event:"action" ~outcome ("action " ^ outcome);
   try !action_settled_observer ~base_path:m.Lane_addon_instance.base_path ~instance_id:receipt.instance_id
     ~request_id:receipt.request_id ~requester:receipt.requester
   with
@@ -77,8 +85,11 @@ let finalize_actions m e =
     Log.Misc.error "Lane action finalization: the receipt table has no move for request %s; receipt left as it is"
       receipt.request_id in
   let finish receipt = function
-    | Ok () -> notify_action_settled m receipt
-    | Error message -> Log.Misc.error "Lane action finalization persistence: %s" message in
+    | Ok () -> notify_action_settled m e receipt
+    | Error message ->
+        Lane_addon_instance.log_event e Log.Error ~event:"action" ~outcome:"persistence_failed"
+          "action receipt could not be saved";
+        Log.Misc.error "Lane action finalization persistence: %s" message in
   (match e.Lane_addon_instance.current_action with
    | None -> ()
    | Some current ->
@@ -121,7 +132,7 @@ let perform_action m e (c : Lane_addon_instance.connection) ({Lane_addon_instanc
   let settle_unasked place event detail =
     let receipt = {(after ~saved:queued.state place event queued) with detail = Some detail} in
     match save_action m receipt with
-    | Ok () -> e.Lane_addon_instance.current_action <- None; notify_action_settled m receipt
+    | Ok () -> e.Lane_addon_instance.current_action <- None; notify_action_settled m e receipt
     | Error error -> raise (Action_persistence_failed error) in
   let executor = match host_action with None -> Some c.Lane_addon_instance.resource | Some _ -> None in
   let running = {(after ~saved:queued.state "the dispatch record"
@@ -215,7 +226,7 @@ let perform_action m e (c : Lane_addon_instance.connection) ({Lane_addon_instanc
             uncertain (Printexc.to_string exn);
             Printexc.raise_with_backtrace exn backtrace) in
       (match saved with
-       | Ok () -> notify_action_settled m finished
+       | Ok () -> notify_action_settled m e finished
        | Error message -> raise (Action_persistence_failed ("action result persistence: " ^ message)))
 
 let retained_action_unlocked m ~instance_id ~request_id =
@@ -451,6 +462,7 @@ let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~executor 
 type scheduled_act_refusal =
   | Given_up of Lane_action_laws.ending
   | Request_id_reused
+  | Scheduler_not_allowed of string
   | Action_refused of string
 type scheduled_act_error =
   | Scheduled_act_refused of scheduled_act_refusal
@@ -463,6 +475,7 @@ let scheduled_act_refusal_label = function
   | Given_up Lane_action_laws.Declaration_off -> "declaration_disabled"
   | Given_up Lane_action_laws.Start_not_recorded -> "start_not_recorded"
   | Request_id_reused -> "request_id_reused"
+  | Scheduler_not_allowed _ -> "scheduler_not_allowed"
   | Action_refused _ -> "action_refused"
 let scheduled_installation m ~declaration_id =
   match m.Lane_addon_instance.configuration_status with
@@ -528,7 +541,7 @@ let scheduled_act_may_have_started ~config ~request_id =
 (* The answer is [Lane_action_laws.due_act_of] over the receipts. One hold of
    [action_mutex] covers the receipts, the answer and the hand-over: no receipt
    is written without that mutex. *)
-let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action =
+let scheduled_act ~config ~access ~keeper_caller ~requester ~declaration_id ~request_id ~action =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
     let refused reason = Error (Scheduled_act_refused reason) in
@@ -550,8 +563,12 @@ let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action
           | Lane_action_laws.Wait wait -> Ok (Act_waits wait)
           | Lane_action_laws.Give_up ending -> refused (Given_up ending)
           | Lane_action_laws.Give_to e ->
-            match Lane_addon_visibility.require_read access e.Lane_addon_instance.visibility with
-            | Error detail -> refused (Action_refused detail)
+            match Lane_addon_visibility.require_visibility_for_caller ~access ~keeper_caller
+                    ~scope:Keeper_access_scope.Private_mutate e.Lane_addon_instance.visibility with
+            | Error (Lane_addon_operation.Request_rejected detail | Lane_addon_operation.Policy_rejected detail) -> refused (Scheduler_not_allowed detail)
+            (* [Authorization_unread]: who may act is not known now, which
+               refuses nobody. The occurrence is asked for again. *)
+            | Error (Lane_addon_operation.Runtime_failed detail | Lane_addon_operation.Authorization_unread detail) -> Error (Scheduled_act_failed detail)
             | Ok () ->
               let args = [ "instance_id", `String e.Lane_addon_instance.instance_id; "expected_incarnation", `String e.Lane_addon_instance.instance_id
                          ; "request_id", `String request_id; "action", action ] in

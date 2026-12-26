@@ -56,12 +56,9 @@ signed-source shape. Ubuntu 24.04 ships nodejs 18.19, while
 `dashboard/package.json` declares `"engines": {"node": "^22.18.0 || ^24.0.0 ||
 >=26.0.0"}` and `"packageManager": "pnpm@12.26.0"`. Measured 2026-08-26: pnpm
 installed on top of apt's node 18 is on PATH and unusable -- `pnpm --version`
-answers "requires at least Node.js v22.13". The contract test cannot run the
-image, so it checks that the `node_24.x` source and the `pnpm@12.26.0` pin are
-both there.
-
-pnpm is pinned to the version the repository declares, so the image tracks the
-project rather than the registry's "latest".
+answers "requires at least Node.js v22.13". When updating these packages,
+run `node --version` and `pnpm --version` as the Keeper user in the built image
+and compare both with `dashboard/package.json`.
 
 ## System packages
 
@@ -95,9 +92,7 @@ The command list follows what Keepers actually invoke.
   read-only, so nothing lands in the image at run time.
 - `gtimeout` and `fd` are symlinks for the names Keepers type.
 
-The commands left out on purpose, with their reasons, stay in the Dockerfile
-next to the package list; `test/test_keeper_sandbox_image_contract.ml` reads
-them from there.
+The Dockerfile explains the omitted commands next to the package list.
 
 ## Language servers
 

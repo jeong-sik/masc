@@ -6,6 +6,12 @@
 open Alcotest
 open Masc
 
+module Channels = Keeper_slack_channel_names
+
+let with_app keeper_name team_id f =
+  let book = Channels.open_app ~keeper_name ~team_id in
+  Fun.protect ~finally:(fun () -> Channels.close book) (fun () -> f book)
+
 let ok_page ~channels ~next_cursor =
   Yojson.Safe.to_string
     (`Assoc
@@ -40,6 +46,8 @@ let render ~keeper_name text =
 
 let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
   Eio_main.run @@ fun _env ->
+  with_app sangsu "T1" @@ fun first ->
+  with_app luna "T1" @@ fun other ->
   let asked = ref [] in
   let fetch_page ~types ~cursor =
     asked := (type_name types, cursor) :: !asked;
@@ -54,7 +62,7 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
     in
     Slack_rest_client.parse_users_conversations_response ~status:200 ~body
   in
-  Keeper_slack_channel_names.learn ~keeper_name:sangsu ~fetch_page;
+  Channels.learn first ~fetch_page;
   let _, _, private_after_cursor =
     Slack_rest_client.build_users_conversations_request ~token:"xoxb-test"
       ~types:Slack_rest_client.Private_channel ~cursor:(Some "dGVhbTpDMkRFVg==")
@@ -78,10 +86,11 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
     (render ~keeper_name:sangsu "<#C1GENERAL|> 와 <#C3DEV>, <#C2RANDOM|old-name>, <#G9SECRET>");
   check string "another Keeper's app does not read them" "<#C1GENERAL>"
     (render ~keeper_name:luna "<#C1GENERAL>");
-  Keeper_slack_channel_names.remember ~keeper_name:luna ~channel_id:"C1GENERAL" ~name:"general";
+  Channels.remember other ~channel_id:"C1GENERAL" ~name:"general";
   check string "until a message reaches that app's bot from the channel" "#general"
     (render ~keeper_name:luna "<#C1GENERAL>");
-  Keeper_slack_channel_names.learn ~keeper_name:sangsu ~fetch_page:(fun ~types:_ ~cursor:_ ->
+  with_app sangsu "T1" @@ fun reopened ->
+  Channels.learn reopened ~fetch_page:(fun ~types:_ ~cursor:_ ->
     Slack_rest_client.parse_users_conversations_response ~status:200
       ~body:(ok_page ~channels:[ ("C3DEV", "dev") ] ~next_cursor:""));
   check (list (option string)) "a reopened app keeps only what its token reads now"
@@ -90,10 +99,69 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
        (fun channel_id -> Keeper_slack_channel_names.recall ~keeper_name:sangsu ~channel_id)
        [ "C1GENERAL"; "C3DEV" ])
 
+let test_late_page_cannot_repopulate_a_replaced_app () =
+  Eio_main.run @@ fun _env ->
+  let keeper_name = luna in
+  let channel_id = "C0SHARED" in
+  let old = Channels.open_app ~keeper_name ~team_id:"T1" in
+  let replacement = ref None in
+  Fun.protect
+    ~finally:(fun () -> Channels.close old; Option.iter Channels.close !replacement)
+  @@ fun () ->
+  Channels.remember old ~channel_id ~name:"old";
+  Channels.learn old ~fetch_page:(fun ~types ~cursor:_ ->
+    (match types with
+     | Slack_rest_client.Public_channel ->
+       let next = Channels.open_app ~keeper_name ~team_id:"T2" in
+       replacement := Some next;
+       check (list (pair string string)) "replacement starts empty" []
+         (Channels.channels ~keeper_name);
+       Channels.remember next ~channel_id ~name:"current"
+     | Slack_rest_client.Private_channel -> ());
+    Ok { Slack_rest_client.channels = [ channel_id, "late"; "C0PRIVATE", "private" ]
+       ; next_cursor = None });
+  Channels.close old;
+  check bool "no directory for the old workspace" true
+    (Option.is_none (Channels.for_app ~keeper_name ~team_id:"T1"));
+  check (list (pair string string)) "old writes and a late close leave the new list intact"
+    [ channel_id, "current" ] (Channels.channels ~keeper_name);
+  let current = Option.get (Channels.for_app ~keeper_name ~team_id:"T2") in
+  Channels.close current;
+  Channels.remember current ~channel_id ~name:"after-close";
+  check (option string) "a closed app has no mention lookup" None
+    (Channels.recall ~keeper_name ~channel_id);
+  check (list (pair string string)) "a closed app has no channels" []
+    (Channels.channels ~keeper_name)
+
+let test_a_cursor_cycle_ends_only_its_own_list () =
+  Eio_main.run @@ fun _env ->
+  with_app luna "T1" @@ fun book ->
+  let requests = ref [] in
+  Channels.learn book ~fetch_page:(fun ~types ~cursor ->
+    let key = type_name types, cursor in
+    if List.mem key !requests then fail "the same page was requested twice";
+    requests := key :: !requests;
+    let channels, next_cursor =
+      match types, cursor with
+      | Slack_rest_client.Public_channel, None -> [ "CA", "alpha" ], Some "first"
+      | Slack_rest_client.Public_channel, Some "first" -> [], Some "second"
+      | Slack_rest_client.Public_channel, Some "second" -> [ "CB", "beta" ], Some "first"
+      | Slack_rest_client.Private_channel, None -> [], Some "first"
+      | Slack_rest_client.Private_channel, Some "first" -> [ "CG", "gamma" ], None
+      | _ -> fail "unexpected cursor"
+    in
+    Ok { Slack_rest_client.channels; next_cursor });
+  check (list (pair string string)) "keeps the last page and reads private channels"
+    [ "CA", "alpha"; "CB", "beta"; "CG", "gamma" ] (Channels.channels ~keeper_name:luna)
+
 let () =
   run "keeper_slack_channel_names"
     [ ( "learn"
       , [ test_case "an app learns its channel names and only it reads them" `Quick
             test_an_app_learns_its_channel_names_and_only_it_reads_them
+        ; test_case "old pages and close cannot affect a replacement" `Quick
+            test_late_page_cannot_repopulate_a_replaced_app
+        ; test_case "a cursor cycle stops only that channel type" `Quick
+            test_a_cursor_cycle_ends_only_its_own_list
         ] )
     ]

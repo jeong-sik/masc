@@ -3,26 +3,35 @@
     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D3, D4,
     D5).
 
-    Each Keeper's app keeps its own names, in memory, and only that Keeper
-    reads them. Nothing is written to the connector name store that the
-    dashboard reads. An app reads all its names again each time it opens, so
-    nothing needs to outlive the process. *)
+    The app's complete list is in memory for its own Keeper and the admin
+    picker. Learning a page never exports it to the connector name store. *)
+
+type directory
+
+val open_app : keeper_name:string -> team_id:string -> directory
+(** Start with an empty list for this opening of the verified app. *)
+
+val close : directory -> unit
+(** Detach this opening only, including when the socket cannot start. *)
+
+val for_app : keeper_name:string -> team_id:string -> directory option
+(** Capture the current opening in the receiving workspace before a lookup. *)
 
 val learn :
-  keeper_name:string ->
+  directory ->
   fetch_page:
     (types:Slack_rest_client.conversation_type ->
     cursor:string option ->
     (Slack_rest_client.users_conversations_ok, Slack_rest_client.error) result) ->
   unit
-(** Drops the app's names, then reads public channels and private channels,
-    each to its last page, keeping each page's names as it comes. A type whose
-    read fails stops there with one warning, and the other type is still
-    read: a token without [groups:read] still learns its public channels.
-    Dropping first means a new token never shows the old token's channels. *)
+(** Read public then private channels, keeping each page's names as it
+    comes. A failure or repeated cursor stops only the affected type. *)
 
-val remember : keeper_name:string -> channel_id:string -> name:string -> unit
+val remember : directory -> channel_id:string -> name:string -> unit
 (** A channel the Keeper's app passed it a message from. *)
+
+val lookup : directory -> channel_id:string -> string option
+(** The channel's name in this opening of the app. *)
 
 val recall : keeper_name:string -> channel_id:string -> string option
 (** The name of a channel the Keeper's app is in, as this process learned

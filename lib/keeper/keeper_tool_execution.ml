@@ -171,6 +171,22 @@ let failure_data
   }
 ;;
 
+let session_record_unwritten ~tool_name ~effect_disposition detail =
+  let data =
+    `Assoc
+      [ "ok", `Bool false
+      ; "error", `String "session_record_unwritten"
+      ; "tool", `String tool_name
+      ; "detail", `String detail
+      ]
+  in
+  failure_data
+    ~class_:Tool_result.Runtime_failure
+    ~effect_disposition
+    ~message:(Yojson.Safe.to_string data)
+    data
+;;
+
 let with_gate_authorization authorization result =
   match result.disposition with
   | Tool_result.Completed () | Tool_result.Deferred () ->

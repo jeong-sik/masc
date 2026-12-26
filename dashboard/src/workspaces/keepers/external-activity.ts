@@ -144,8 +144,9 @@ export interface WebhookDelivery {
   readonly githubEvent?: string | null
 }
 
-/** Who named the arrival: the sender, by its delivery ID; the sender, without
- * one; or the Dashboard's test signal, which has none. */
+/** What named the arrival: the sender's delivery ID, or the name that the
+ * connection's `event_key` made; nothing; or the Dashboard's test signal, which
+ * has none. */
 export type WebhookReceiptSource =
   | { readonly kind: 'sender'; readonly deliveryId: string }
   | { readonly kind: 'unnamed' }

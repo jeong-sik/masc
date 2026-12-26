@@ -28,6 +28,7 @@ const order = field('runtime.assignments', 'runtime', { type: 'runtime_target', 
 const instructions = field('keeper', 'instructions', { type: 'text' }, '')
 const profile = field('keeper', 'sandbox_profile', { type: 'enum', values: ['docker', 'microvm', 'remote_ssh'] }, null)
 const image = field('keeper', 'sandbox_image', { type: 'enum', values: ['base', 'ocaml'] }, null)
+const mode = field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous')
 const role = '변경 내용을 읽고\n  "위험"과 이유를 알려 주세요.'
 const set = (f: ConfigFieldSpec, value: string) =>
   ({ op: 'set_string', table: f.table, key: f.key, full_key: f.full_key, value })
@@ -80,7 +81,7 @@ describe('Keeper creation asks for a name and a role', () => {
     schema([
       field('keeper', 'name', { type: 'string' }, null),
       instructions, profile, image, order,
-      field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous'),
+      mode,
       field('keeper', 'max_context_override', { type: 'integer', unit: 'tokens', range: { min: null, min_exclusive: false, max: null, max_exclusive: false } }, 32768),
     ])
     const { view, create, onCreated, chooseDocker, enterRole } = form()
@@ -89,7 +90,8 @@ describe('Keeper creation asks for a name and a role', () => {
     enterRole()
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
-    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: [withRole, ...docker] }))
+    const byDefault = [withRole, ...docker, set(mode, 'autonomous')]
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: byDefault }))
 
     fireEvent.click(view.getByRole('button', { name: '다른 순서로 바꾸기' }))
     fireEvent.click(view.getByText('review'))
@@ -99,8 +101,34 @@ describe('Keeper creation asks for a name and a role', () => {
     expect(onCreated).toHaveBeenLastCalledWith('keeper-alpha')
     expect(postConfigPatchApi).toHaveBeenLastCalledWith({
       target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
-      changes: [set(order, 'review'), withRole, ...docker],
+      changes: [set(order, 'review'), ...byDefault],
     })
+  })
+
+  it('asks when the Keeper works, starting from the default of the server, and sends the answer', async () => {
+    schema([instructions, profile, image, mode])
+    const { view, chooseDocker, enterRole, create, onCreated } = form()
+    await chooseDocker()
+    enterRole()
+    const picker = view.getByRole('combobox', { name: '언제 일하나' }) as HTMLSelectElement
+    expect(picker.value).toBe('autonomous')
+    fireEvent.change(picker, { target: { value: 'on_demand' } })
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({
+      changes: [withRole, ...docker, set(mode, 'on_demand')],
+    }))
+  })
+
+  it('creates the Keeper without asking when it works if the server does not offer the setting', async () => {
+    schema([instructions, profile, image, { ...mode, writable: false }])
+    const { view, chooseDocker, enterRole, create, onCreated } = form()
+    await chooseDocker()
+    enterRole()
+    expect(view.queryByRole('combobox', { name: '언제 일하나' })).toBeNull()
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ changes: [withRole, ...docker] }))
   })
 
   it('keeps the chosen environment while the operator supplies missing instructions', async () => {
@@ -172,6 +200,18 @@ describe('Keeper creation asks for a name and a role', () => {
     fireEvent.click(view.getByRole('button', { name: '순서 고르기' }))
     fireEvent.click(view.getByText('main'))
     expect(view.getByRole('group', { name: '모델 순서' }).textContent).toContain('main')
+  })
+
+  it('gives the reason of the server when no order can be chosen, and creates the Keeper without one', async () => {
+    const problem = 'the reason of the server'
+    schema([instructions, profile, image, { ...order, writable: false, problem }])
+    const { view, create, onCreated, chooseDocker, enterRole } = form()
+    expect(await view.findByText(problem, { exact: false })).toBeTruthy()
+    await chooseDocker()
+    enterRole()
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ changes: [withRole, ...docker] }))
   })
 
   it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {

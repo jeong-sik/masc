@@ -10,10 +10,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { sheetFile } from '../src/carry/sheet.ts'
-import { compose } from '../src/compose.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
+import { sealPage, STANDALONE_CSP } from '../src/studio.ts'
 import { browser, drawing, start } from './program.ts'
 
 const run = promisify(execFile), PLENTY = 1 << 28
@@ -88,10 +87,25 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
     const [frame] = made.frames, texts = await Promise.all([made.page, frame!.outline, frame!.facts].map(async name => (await drawn.get(name))!.toString('utf8')))
     assert.ok(![...texts, JSON.stringify(made)].some(text => text.includes(WORD)), `a word of the files came through ${at}`)
     assert.ok(!texts[0]!.includes('<title>ran'), `a script ran for ${at}`)
+    assert.ok(texts[0]!.includes(`<meta http-equiv="Content-Security-Policy" content="${STANDALONE_CSP}">`), 'the page that leaves carries its policy')
+    assert.ok(made.notes.some(n => /scripts and event handlers/.test(n)), 'its author hears that nothing runs')
     // The files are red all over, and nothing else on the page is.
     assert.ok(!/#f00000|#ff0000|\bred\b/i.test(made.bounds.map(b => b.readings.map(r => r.say).join()).join()), `red was drawn through ${at}`)
   }
   assert.equal(ear.calls(), 0)
+})
+
+test('reads inline styles from MathML and forms with a control named style', drawing, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const page = await draw(eyes, '<!doctype html><math style="font-size: 23px"><mi>x</mi></math><form style="font-size: 19px"><input name="style"></form>')
+  try {
+    const styles = await page.styles()
+    assert.ok(styles.some(s => s.at === 'math[style]' && s.property === 'font-size' && s.value === '23px'))
+    assert.ok(styles.some(s => s.at === 'form[style]' && s.property === 'font-size' && s.value === '19px'))
+  } finally {
+    await page.close()
+  }
 })
 
 test('no frame of a page runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
@@ -107,11 +121,8 @@ test('no frame of a page runs a script or calls anybody, and none ends the brows
 test('whoever opens a page that left sees it run nothing and ask for nothing', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!), at = 'http://127.0.0.1:9'
   t.after(() => eyes.close())
-  const html = `<title>느린빵</title>${ways(at)}${framed(calling(9))}`, sealed = compose({ html, lang: 'ko', css: '', parts: [], assets: new Map() }).leaving('')
-  assert.deepEqual(await opened(eyes, sealed), { title: '느린빵', asked: [] })
-  // The page of a release that has its files beside it asks for those alone, and here it has none.
-  const { page: beside } = sheetFile({ sheet: html, lang: 'ko', parts: [], components: new Map(), styles: [], scripts: [], address: () => undefined })
-  assert.deepEqual(await opened(eyes, beside), { title: '느린빵', asked: [] })
+  const html = `<title>느린빵</title>${ways(at)}${framed(calling(9))}`, seen = await opened(eyes, sealPage(html))
+  assert.deepEqual(seen, { title: '느린빵', asked: [] })
   // The same page asks and runs without its rule, so this would show.
   const { title, asked } = await opened(eyes, html)
   assert.equal(title, 'ran')

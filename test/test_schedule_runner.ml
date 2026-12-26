@@ -1651,14 +1651,22 @@ let test_tick_refuses_stale_mirror_after_terminal_primary () =
           ~reason:"cancel before wake" ~withdraw_queued_wakes:(fun _ _ -> Ok ()) with
         | Ok _ -> ()
         | Error error -> fail (service_error_to_string error));
-      let authoritative = Workspace_core.read_text config primary_path in
+      let broken_path =
+        match cause with
+        | Schedule_store.Primary_missing | Schedule_store.Primary_unusable -> primary_path
+        | Schedule_store.Finished_unusable ->
+          Filename.concat (Workspace_utils.masc_dir config)
+            Schedule_store.finished_schedules_filename
+      in
+      let authoritative = Workspace_core.read_text config broken_path in
       let signal_count = List.length (read_recent_signal_rows config 10) in
       calls := [];
       Workspace_core.write_text config mirror_path stale_mirror;
-      let broken = "{broken primary" in
+      let broken = "{broken file" in
       (match cause with
-       | Schedule_store.Primary_missing -> Workspace_core.delete_path config primary_path
-       | Schedule_store.Primary_unusable -> Workspace_core.write_text config primary_path broken);
+       | Schedule_store.Primary_missing -> Workspace_core.delete_path config broken_path
+       | Schedule_store.Primary_unusable | Schedule_store.Finished_unusable ->
+         Workspace_core.write_text config broken_path broken);
       (match tick config ~consumer:(accepting_consumer calls) ~pending_settlements:[]
                ~now:202.0 ~retention_days:Schedule_store.terminal_schedule_retention_days with
        | Error { error = Service_error (Store_error
@@ -1673,13 +1681,17 @@ let test_tick_refuses_stale_mirror_after_terminal_primary () =
         (Workspace_core.read_text config mirror_path);
       (match cause with
        | Schedule_store.Primary_missing -> check bool "primary stays absent" false
-           (Workspace_utils.path_exists config primary_path)
-       | Schedule_store.Primary_unusable -> check string "broken primary preserved" broken
-           (Workspace_core.read_text config primary_path));
-      Workspace_core.write_text config primary_path authoritative;
+           (Workspace_utils.path_exists config broken_path)
+       | Schedule_store.Primary_unusable | Schedule_store.Finished_unusable ->
+         check string "broken file preserved" broken
+           (Workspace_core.read_text config broken_path));
+      Workspace_core.write_text config broken_path authoritative;
       ignore (tick_ok config ~now:203.0 ~consumer:(accepting_consumer calls));
       check (list string) "restored terminal authority still prevents another execution" [] !calls)
-      [Schedule_store.Primary_missing; Schedule_store.Primary_unusable])
+      [ Schedule_store.Primary_missing
+      ; Schedule_store.Primary_unusable
+      ; Schedule_store.Finished_unusable
+      ])
     [false; true]
 ;;
 

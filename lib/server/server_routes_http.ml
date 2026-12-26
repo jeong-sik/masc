@@ -51,7 +51,7 @@ let add_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock router =
   |> Server_dashboard_http_wiki.add_routes
   |> Server_dashboard_http_infra_sandboxes.add_routes ~sw
   |> Server_dashboard_http_memory_v2.add_routes
-  |> Server_dashboard_http_candle_config.add_routes
+  |> Server_dashboard_http_candle_config.add_routes ~sw ~clock
   |> Server_routes_http_routes_corp_farm.add_routes
 
 let make_routes_with_transport ~port ~host ~sw ~transport_sw ~clock =

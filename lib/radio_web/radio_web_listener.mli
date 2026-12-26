@@ -1,0 +1,22 @@
+(** What a listener does on the station's page: looks for a song, asks for one,
+    presses a button, and says that the page plays. *)
+
+type station = {
+  records : Radio_store.Database.t;
+  services : Radio_search.Services.t;
+  config : unit -> Radio_station.Config.t;
+  outputs : unit -> string list;  (** The lines to the presenters that Patchbay has. None: it has not said yet. *)
+  wake : unit -> unit;  (** A signal waits to be sent. *)
+  now : unit -> float;
+  warn : string -> unit;
+}
+
+type t
+
+val create : mono:_ Eio.Time.Mono.t -> station -> Radio_web_live.t -> t
+(** The limits count by [mono]. *)
+
+val page : t -> string list -> Radio_web_server.page
+(** [/playlist], [/scripts], [/discover], [/request], [/react] and [/listening]. A request is written
+    together with the signal that tells the presenter of it. The last page is
+    there only while the station counts its listeners. *)

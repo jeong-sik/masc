@@ -166,6 +166,10 @@ let apply_host_disk_invalidation (m : Model.t) =
   let infra = Infra_store.invalidate_sandbox_list m.infra in
   ({ m with infra }, sandbox_list_read m infra)
 
+let shows_personal_keepers (m : Model.t) =
+  Nav.equal_workspace m.nav.workspace Nav.Keepers
+  && Model.is_personal_keepers_mode m
+
 (* The server announces [provider_accounts] after a write that can change
    the provider account list of a person. Two views draw the list: the
    account overlay and the Keepers of a personal session. *)
@@ -175,9 +179,7 @@ let shows_provider_accounts (m : Model.t) =
   | Some
       ( Nav.System_gate _ | Nav.Palette | Nav.Settings _ | Nav.Incidents
       | Nav.Queue_context _ | Nav.Inline_action _ | Nav.Ask_answer | Nav.Help )
-  | None ->
-      Nav.equal_workspace m.nav.workspace Nav.Keepers
-      && Model.is_personal_keepers_mode m
+  | None -> shows_personal_keepers m
 
 let reread_provider_accounts (m : Model.t) =
   let account =
@@ -189,6 +191,18 @@ let reread_provider_accounts (m : Model.t) =
   let next = { m with account } in
   ( next,
     if shows_provider_accounts next then View_fetches.provider_accounts_fetch next
+    else [] )
+
+(* The server announces [personal_keepers] after a person made a Keeper, gave
+   it a Runtime or set who reads it, on any screen or over MCP. *)
+let reread_personal_keepers (m : Model.t) =
+  let personal_keepers =
+    { m.personal_keepers with
+      keepers = Observed.invalidate m.personal_keepers.keepers }
+  in
+  let next = { m with personal_keepers } in
+  ( next,
+    if shows_personal_keepers next then View_fetches.personal_keepers_fetch next
     else [] )
 
 (* A read of each pending login an announcement or a reconnect may have
@@ -442,7 +456,7 @@ let reread_scheduled_automation (m : Model.t) =
     Work_store.invalidate_schedule_observations
       { m.work with schedules = Observed.invalidate m.work.schedules }
   in
-  let next = { m with work } in
+  let next = { m with work; runtime = Runtime_addons_store.invalidate_impact m.runtime } in
   let cmds =
     if Nav.equal_workspace m.nav.workspace Nav.Work
        && Nav.equal_work_tab work.active_tab Nav.Work_schedules
@@ -560,6 +574,7 @@ let reread_lane_addons (m : Model.t) =
     {
       m.runtime with
       lane_addons = Observed.invalidate m.runtime.lane_addons;
+      addon_history = Observed.invalidate m.runtime.addon_history;
       lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
       browser_lane = Observed.invalidate m.runtime.browser_lane;
     }
@@ -567,11 +582,21 @@ let reread_lane_addons (m : Model.t) =
   let cmds =
     match ws with
     | Nav.Runtime ->
-        [
-          get_cmd e Cmd.Get_lane_addons;
-          get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false });
-          get_cmd e Cmd.Get_browser_lane;
-        ]
+        let browser =
+          match runtime.active_tab with
+          | Nav.Runtime_connectors -> true
+          | Nav.Runtime_addons_browser -> runtime.addon_view = Browser
+          | Nav.Runtime_models | Nav.Runtime_job_runs | Nav.Runtime_tools_usage
+          | Nav.Runtime_efficiency_spend -> false
+        in
+        let addons =
+          if Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_addons_browser
+             && Runtime_state.without_logs runtime.addon_view <> History && runtime.addon_view <> Catalog
+          then [ get_cmd e Cmd.Get_lane_addons;
+                 get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
+          else []
+        in
+        if browser then get_cmd e Cmd.Get_browser_lane :: addons else addons
     | Nav.Pulse ->
         [ get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
     | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
@@ -731,6 +756,7 @@ let apply_dataset_notice (m : Model.t)
   | `Candle_ledger -> reread_candle_ledger m
   | `Candle_shop_receipts -> reread_candle_shop_receipts m
   | `Lane_addons | `Lane_addon_declarations | `Browser_observation -> reread_lane_addons m
+  | `Patchbay -> ({ m with runtime = Runtime_addons_store.invalidate_impact m.runtime }, [])
   | `Keeper_oauth_attempts -> (m, read_oauth_attempts ?keeper m)
   | `Repositories -> reread_repositories m
   | `Harness_verdicts -> reread_harness_verdicts m
@@ -742,11 +768,11 @@ let apply_dataset_notice (m : Model.t)
      model_metrics and a telemetry observation from every such notice, and
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
-     takes its frames from its own stream. The two Play notices, the patchbay
-     notice, the runtime alerts notice and the runtime probe notice name data
+     takes its frames from its own stream. The two Play notices,
+     the runtime alerts notice and the runtime probe notice name data
      this client draws on no screen. *)
   | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
-  | `Patchbay | `Runtime_alerts | `Runtime_probe ->
+  | `Runtime_alerts | `Runtime_probe ->
       (m, [])
 
 let apply_tui_dataset (m : Model.t) = function
@@ -866,6 +892,7 @@ let apply_observation_changed ~now (m : Model.t)
       | `Artifact _ -> (m, []))
   | `Host_disk -> apply_host_disk_invalidation m
   | `Provider_accounts -> reread_provider_accounts m
+  | `Personal_keepers -> reread_personal_keepers m
   | `Keeper_memory_health -> reread_memory_health m
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> View_fetches.tool_metrics_changed m

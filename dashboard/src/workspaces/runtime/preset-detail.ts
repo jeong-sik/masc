@@ -7,7 +7,8 @@
  *   not hold is listed as one the restore clears. Until the catalog is read
  *   it says it cannot tell what the restore clears.
  * - Keeper instructions, runtime assignments and internal jobs are listed as
- *   the preset would write them.
+ *   the preset would write them. Whoever may not read a Keeper sees its row
+ *   without the instructions.
  * - Restore and delete ask once more inline before sending. Restore names the
  *   `_autosave` preset it overwrites, and says what restoring `_autosave`
  *   does not undo (`Prompt_preset.restore`): keeper instructions are written
@@ -235,7 +236,7 @@ export function mapPresetDetailResult(
           instructions: result.preset.instructions.map((ins) => ({
             keeper_file: ins.keeperFile,
             bytes: ins.bytes,
-            text: ins.text,
+            text: ins.text ?? null,
           })),
           assignments: result.preset.assignments.map((a) => ({
             keeper: a.keeper,
@@ -350,7 +351,7 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Promp
 
 /** A step on one line: the model and how hard it thinks, then who answers and what goes along with a call. */
 function stepWords(step: PresetStep): string {
-  const thinking = step.thinking === undefined ? null : step.thinking ? '생각 켬' : '생각 끔'
+  const thinking = step.thinking === undefined ? null : step.thinking ? '사고 켬' : '사고 끔'
   return [
     [step.model, step.effort, thinking].filter(Boolean).join(' '),
     step.service,
@@ -367,7 +368,9 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
       ${preset.instructions.map(i => html`
         <details key=${i.keeper_file}>
           <summary style=${{ cursor: 'pointer' }}><span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${i.keeper_file}</span> <span style=${noteStyle}>${i.bytes} bytes</span></summary>
-          <pre className="mono" style=${preStyle}>${i.text}</pre>
+          ${i.text === null
+            ? html`<div style=${noteStyle}>볼 권한이 없거나 이 서버에 등록되지 않은 Keeper라서 내용이 보이지 않습니다.</div>`
+            : html`<pre className="mono" style=${preStyle}>${i.text}</pre>`}
         </details>
       `)}
     </${Section}>
@@ -384,7 +387,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="mono">${l.job}</span>
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
-            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">답 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
+            ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">출력 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
           </div>
           ${l.steps === null
             ? html`<div style=${noteStyle}>기본 순서를 따릅니다.</div>`
@@ -400,7 +403,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
 }
 
 const LACK_WORDS: Record<NonNullable<JobBackToDefault['lacks']>, string> = {
-  OUTPUT_LIMIT: '답 길이 한도가 없어 돌지 않습니다.',
+  OUTPUT_LIMIT: '출력 길이 한도가 없어 돌지 않습니다.',
   MODEL: '따를 기본 순서가 없어 돌지 않습니다.',
   ABLE_ACCOUNT: '기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
 }

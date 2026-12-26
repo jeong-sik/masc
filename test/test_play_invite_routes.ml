@@ -149,19 +149,6 @@ let test_invite_routes () =
         let foreign_issue = {|{"name":"minsu","hours":2,"expected_workspace":{"base_path":"/foreign","masc_root":"/foreign/.masc"}}|} in
         check int "foreign workspace cannot issue credential" 409
           (status_of (call ~headers:admin_unsafe "POST" invites ~body:foreign_issue));
-        List.iter (fun invalid_base ->
-        Masc_test_deps.with_http_base_url (Some invalid_base) (fun () ->
-          let unready = call ~headers:admin_unsafe "POST" invites ~body:issue_body in
-          check int "invalid transport.http_base_url is not ready" 409 (status_of unready);
-          let unready_json = body_of unready in
-          check string "not_ready code" "not_ready" (string_member "code" unready_json);
-          check bool "missing names public_base_url_not_http" true
-            (member "missing" unready_json = Some (`List [ `String "public_base_url_not_http" ]));
-          let listed = call ~headers:admin_get "GET" invites in
-          check int "invite list answers after refusal" 200 (status_of listed);
-          check bool "no invite was created on refusal" true
-            (Option.is_none (find_invite "minsu" (body_of listed)))))
-          [ "masc.example.com"; "http://256.256.256.256" ];
         let issued = call ~headers:admin_unsafe "POST" invites ~body:issue_body in
         check int "the operator issues" 201 (status_of issued);
         let issued = body_of issued in

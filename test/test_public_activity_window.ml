@@ -83,6 +83,61 @@ let test_activity_events_revalidate_public_parents () =
   | Ok window -> Alcotest.failf "%d events from a store that does not read" (count window)
 ;;
 
+(* The log holds rows written with a call's arguments or its error in them, and
+   a Keeper's own calls can end with an outcome that quotes the call or name a
+   Task by words instead of its id. *)
+let test_activity_events_leave_out_the_words_of_a_call () =
+  Masc_test_deps.ensure_rng_initialized ();
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Filename.temp_dir "tool-activity-words" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None : string);
+  let words = "meant for one person" in
+  let logged kind field =
+    ignore (Activity_graph.emit config ~kind
+      ~payload:(`Assoc [ "tool_name", `String "logged"; field ]) () : Activity_graph.event)
+  in
+  List.iter (logged "tool.called")
+    [ "message", `String words; "error", `String words; "tool_args_preview", `String words ];
+  List.iter (logged "keeper.tool_exec")
+    [ "typed_outcome", Keeper_tool_outcome.to_json (Keeper_tool_outcome.Error { reason = words })
+    ; "task_id", `String words ];
+  let meta =
+    Result.get_ok
+      (Masc_test_deps.meta_of_json_fixture
+         (`Assoc [ "name", `String "worker"; "trace_id", `String "trace-worker" ]))
+  in
+  List.iter (fun (tool_name, task_id, outcome) ->
+    Keeper_tool_activity.emit_tool_exec ~config ~meta ~tool_name ~success:false ~duration_ms:1
+      ~typed_outcome:(Some outcome) ~provider:"in_process" ~keeper_turn_id:(Some 7)
+      ~agent_core_turn:2 ~task_id:(Some task_id) ())
+    [ "failed", "task-007", Keeper_tool_outcome.Error { reason = words }
+    ; "blocked", "task-007", Keeper_tool_outcome.No_progress
+        { reason = Keeper_tool_outcome.Resource_conflict { resource = words } }
+    ; "idle", words, Keeper_tool_outcome.No_progress { reason = Keeper_tool_outcome.No_work_available }
+    ; "worked", "task-007", Keeper_tool_outcome.Progress ];
+  let events =
+    match Public_activity_window.read config with
+    | Ok window -> window.events
+    | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  in
+  List.iter
+    (fun event ->
+       let row = Yojson.Safe.to_string (Activity_graph.event_to_yojson event) in
+       if String_util.contains_substring row words
+       then Alcotest.failf "a row holds the words of a call: %s" row)
+    events;
+  Alcotest.(check (list string)) "the Keeper's calls are still shown"
+    [ "failed"; "blocked"; "idle"; "worked" ]
+    (List.map
+       (fun (event : Activity_graph.event) ->
+          Yojson.Safe.Util.(event.payload |> member "tool_name" |> to_string))
+       events)
+;;
+
 let () = Alcotest.run "Public_activity_window" [
   "window", [
-    Alcotest.test_case "Public parents are revalidated" `Quick test_activity_events_revalidate_public_parents]]
+    Alcotest.test_case "Public parents are revalidated" `Quick test_activity_events_revalidate_public_parents;
+    Alcotest.test_case "the words of a call are left out" `Quick test_activity_events_leave_out_the_words_of_a_call]]

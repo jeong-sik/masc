@@ -261,6 +261,133 @@ let test_late_claim_rechecks_the_same_ask () =
     (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name ~args () = Some Registry.Deny)
 ;;
 
+let test_a_superseded_wait_cannot_be_answered_during_claim () =
+  with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
+  let store = make () and tool_name = "Edit" in
+  let tool_call_id = "same-call" and approval_id = "same-question" in
+  let first = edit_input "lib/a.ml" and second = edit_input "lib/b.ml" in
+  let note args =
+    Late.note_timed_out store ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+      ~tool_name ~args ()
+  in
+  let answer store claim decision =
+    Late.remember_late store ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+      ~claim ~actor:"operator" decision ()
+  in
+  note first;
+  check remember_outcome "the old wait is no longer current" Late.No_matching_ask
+    (answer store (fun () -> note second; true) Registry.Approve);
+  check remember_outcome "the replacement survives restart" (Late.Remembered { tool_name })
+    (answer (make ()) (fun () -> true) Registry.Deny);
+  let take args =
+    Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name ~args ()
+  in
+  check bool "nothing was approved" true (take first = None);
+  check bool "only the new wait was answered" true (take second = Some Registry.Deny)
+;;
+
+let test_restored_slack_answers_must_close_their_question () =
+  with_journal @@ fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
+  with_slack_owner @@ fun ~bot:_ ~registration ~reviewer ->
+  let store = make () and tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let tool_call_id = "call" and approval_id = Random_id.uuid_v7 () in
+  let scope = `String "conversation" in
+  let take store =
+    Late.take_reviewed store ~base_path ~keeper_name:keeper ~tool_name ~args ~scope
+      ~slack_registration:registration ()
+  in
+  Late.note_timed_out store ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+    ~tool_name ~args ~scope ~slack_registration:registration ~slack_owner_registration:registration ();
+  check remember_outcome "an authorized late answer" (Late.Remembered { tool_name })
+    (Late.remember_late store ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+       ~reviewer ~actor:"operator" Registry.Approve ());
+  check bool "original approval is delivered once" true
+    (take (make ()) = Some (Registry.Approve, Some reviewer));
+  let read () = In_channel.with_open_bin journal In_channel.input_all in
+  let rows =
+    read () |> String.split_on_char '\n' |> List.filter (fun line -> line <> "")
+    |> List.map (fun line -> Yojson.Safe.from_string line)
+  in
+  let note, fields, consume, spent =
+    match rows with
+    | note :: `Assoc fields :: (consume :: _ as spent) -> note, fields, consume, spent
+    | _ -> fail "the store did not record a timed-out question, answer and consume"
+  in
+  let answer = `Assoc fields in
+  let replace k value = `Assoc ((k, `String value) :: List.remove_assoc k fields) in
+  let write rows =
+    Out_channel.with_open_bin journal (fun out ->
+      List.iter (fun row -> output_string out (Yojson.Safe.to_string row ^ "\n")) rows)
+  in
+  let exercise label rows =
+    write rows;
+    let bytes = read () in
+    let recovered = make () in
+    check bool (label ^ " is a damaged current-schema journal") true
+      (match Late.journal_error recovered with
+       | Some (Late.Corrupt_journal _) -> true
+       | Some (Late.Journal_unavailable _) | None -> false);
+    check bool "no remembered action" true (take recovered = None);
+    check bool "the failure is visible to the operator" true
+      (Result.is_error (Late.uncertain_attempts recovered ~base_path));
+    check string "restore and retry preserve the evidence" bytes (read ())
+  in
+  exercise "answer without the timeout" [ answer ];
+  exercise "answer before the timeout" [ answer; note ];
+  let change_time offset =
+    let at = Yojson.Safe.Util.to_number (List.assoc "at" fields) in
+    let noted = Yojson.Safe.Util.to_assoc note in
+    `Assoc (("at", `Float (at +. offset)) :: List.remove_assoc "at" noted)
+  in
+  let check_interval label shifted =
+    let set field value row =
+      `Assoc ((field, `String value) :: List.remove_assoc field (Yojson.Safe.Util.to_assoc row))
+    in
+    let pair id =
+      List.map (set "approval_id" id) [note; answer]
+    in
+    (* One consume lost its delivery. A second answer still stands for the
+       same retry key. A different tool has its own pending approval. *)
+    write (pair "spent" @ [consume; `Assoc ["schema", `String "masc.late_approval.v2"]]
+           @ pair "superseded" @ List.map (set "tool" "Read") (pair "unrelated")
+           @ [shifted; answer]);
+    let before = read () in
+    let since_seq = (Log.Ring.bounds ()).total - 1 in
+    let restored = make () in
+    check bool (label ^ " leaves the journal usable") true (Late.journal_error restored = None);
+    let reported =
+      Log.Ring.recent ~since_seq ()
+      |> List.filter_map (fun (entry : Log.Ring.entry) ->
+        match entry.details with
+        | `Assoc ["late_approval_journal_line", `Int n] when n > 0 ->
+          List.nth_opt (String.split_on_char '\n' before) (n - 1)
+          |> Option.map (fun line -> Yojson.Safe.from_string line)
+        | _ -> None)
+    in
+    check bool "the warning locates the exact answer among unrelated and skipped rows" true
+      (reported = [answer]);
+    check bool "neither the old nor the untimely answer applies" true (take restored = None);
+    check remember_outcome "the question remains closed" Late.No_matching_ask
+      (Late.remember_late restored ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+         ~reviewer ~actor:"operator" Registry.Approve ());
+    check string "the original history is preserved" before (read ());
+    check bool "an independent question can still authorize one retry" true
+      (Late.take_reviewed restored ~base_path ~keeper_name:keeper ~tool_name:"Read" ~args ~scope
+         ~slack_registration:registration () = Some (Registry.Approve, Some reviewer));
+    let again = make () in
+    check bool "still superseded on a second restore" true (take again = None);
+    check int "the uncertain attempt is still visible" 1 (Late.journal_uncertain again)
+  in
+  check_interval "answer predating its question" (change_time 1.);
+  check_interval "new answer to an expired question" (change_time (-. Late.ttl_sec -. 1.));
+  exercise "answer after consumption" ([ note; answer ] @ spent @ [ answer ]);
+  exercise "Slack answer without a reviewer" [ note; `Assoc (List.remove_assoc "reviewer" fields) ];
+  List.iter (fun (key, value) -> exercise key [ note; replace key value ])
+    [ "base_path", "/other"; "keeper", "desk"; "tool_call_id", "other-call"
+    ; "approval_id", "other-ask"; "scope", "plain"; "tool", "Read"
+    ; "fingerprint", "another-input" ]
+;;
+
 let test_slack_answer_requires_the_original_registration_after_restart () =
   with_journal @@ fun ~clock ~journal ~make ~remove:_ ~base_path ->
   let events = Events.create () and input = edit_input "lib/a.ml" in
@@ -624,17 +751,63 @@ let test_a_remembered_answer_does_not_cross_keepers () =
 
 (* ── staleness ────────────────────────────────────────────────────── *)
 
+let test_each_lifetime_starts_when_its_record_is_made () =
+  with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
+  let tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let tool_call_id = "call" and approval_id = "question" in
+  let noted = 1. in
+  let answered = noted +. Late.ttl_sec in
+  let last_retry = answered +. Late.ttl_sec in
+  let store = make () in
+  Late.note_timed_out store ~now:noted ~base_path ~keeper_name:keeper
+    ~tool_call_id ~approval_id ~tool_name ~args ();
+  let claimed = ref false in
+  let answer now =
+    Late.remember_late store ~now ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+      ~actor:"operator" ~claim:(fun () -> claimed := true; true) Registry.Approve ()
+  in
+  check remember_outcome "an earlier click cannot claim the question" Late.No_matching_ask
+    (answer (Float.pred noted));
+  check bool "the button has not been retired" false !claimed;
+  check remember_outcome "the last instant of the question is included" (Late.Remembered { tool_name })
+    (answer answered);
+  let recover now =
+    let recovered = Late.create () in
+    Late.bind_to_journal ~now ~base_path recovered;
+    check bool "a timely answer is valid history" true (Late.journal_error recovered = None);
+    recovered
+  in
+  let take store now =
+    Late.take store ~now ~base_path ~keeper_name:keeper ~tool_name ~args ()
+  in
+  let early = Float.pred answered in
+  let restarted = recover early in
+  check bool "an earlier retry cannot spend the answer" true (take restarted early = None);
+  let after = Float.succ last_retry in
+  check bool "the next instant is too late after restart" true (take (recover after) after = None);
+  check bool "the last instant can still consume the saved answer" true
+    (take restarted last_retry = Some Registry.Approve);
+  check bool "recovery cannot spend the same decision again" true
+    (take (recover last_retry) last_retry = None)
+;;
+
+(* Age the question together with the answer. Backdating just the answer
+   would now test a clock rollback instead of staleness at the retry. *)
+let remembered_edit_at late now =
+  let approval_id = Random_id.uuid_v7 () in
+  let tool_call_id = "call-1" and tool_name = "Edit" in
+  Late.note_timed_out late ~now ~approval_id ~base_path:workspace ~keeper_name:keeper
+    ~tool_call_id ~tool_name ~args:(edit_input "lib/a.ml") ();
+  check remember_outcome "the question was answered" (Late.Remembered { tool_name })
+    (Late.remember_late late ~approval_id ~now ~base_path:workspace ~keeper_name:keeper
+       ~tool_call_id ~actor:"mode-operator" Registry.Approve ())
+;;
+
 let test_a_fresh_remembered_answer_applies () =
   (* The settle-once test above is this with the store's own clock; here the
      remembered entry's age is pinned explicitly just under the bound. *)
-  with_gate (fun ~clock ~late ~events ~gate ->
-      let approval_id = time_out gate ~events ~tool_call_id:"call-1" ~tool_name:"Edit"
-        ~input:(edit_input "lib/a.ml") in
-      ignore
-        (Late.remember_late late ~approval_id
-           ~now:(Eio.Time.now clock -. 1.0)
-           ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call-1"
-           ~actor:"mode-operator" Registry.Approve ());
+  with_gate (fun ~clock ~late ~events:_ ~gate ->
+      remembered_edit_at late (Eio.Time.now clock -. 1.0);
       let retry =
         gate.Gate.tool_approval
           (request ~tool_call_id:"call-2" ~tool_name:"Edit"
@@ -645,17 +818,10 @@ let test_a_fresh_remembered_answer_applies () =
 
 let test_a_remembered_answer_past_its_moment_is_asked_about_again () =
   with_gate (fun ~clock ~late ~events ~gate ->
-      let approval_id = time_out gate ~events ~tool_call_id:"call-1" ~tool_name:"Edit"
-        ~input:(edit_input "lib/a.ml") in
       (* The answer arrived, but longer ago than one operator moment spans:
          by the time the identical call returns it is a new occurrence, not
          the retry the operator answered. *)
-      ignore
-        (Late.remember_late late ~approval_id
-           ~now:(Eio.Time.now clock -. Late.ttl_sec -. 1.0)
-           ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call-1"
-           ~actor:"mode-operator" Registry.Approve ());
-      ignore (drain events []);
+      remembered_edit_at late (Eio.Time.now clock -. Late.ttl_sec -. 1.0);
       let retry =
         gate.Gate.tool_approval
           (request ~tool_call_id:"call-2" ~tool_name:"Edit"
@@ -1310,6 +1476,10 @@ let () =
             test_unverified_late_review_cannot_claim_the_question
         ; test_case "a claim can yield without overwriting a competing decision" `Quick
             test_late_claim_rechecks_the_same_ask
+        ; test_case "a replacement while claiming leaves the new wait alone" `Quick
+            test_a_superseded_wait_cannot_be_answered_during_claim
+        ; test_case "a restored Slack decision must close its own open question" `Quick
+            test_restored_slack_answers_must_close_their_question
         ; test_case "late Slack decisions stay with their original registration across restart" `Quick
             test_slack_answer_requires_the_original_registration_after_restart
         ; test_case "v3 structured scope and Slack owner contract" `Quick
@@ -1366,7 +1536,9 @@ let () =
             test_a_remembered_answer_does_not_cross_keepers
         ] )
     ; ( "staleness"
-      , [ test_case "a fresh remembered answer applies" `Quick
+      , [ test_case "the question and the answer have separate inclusive lifetimes" `Quick
+            test_each_lifetime_starts_when_its_record_is_made
+        ; test_case "a fresh remembered answer applies" `Quick
             test_a_fresh_remembered_answer_applies
         ; test_case "a remembered answer past its moment is asked about again"
             `Quick test_a_remembered_answer_past_its_moment_is_asked_about_again

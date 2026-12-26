@@ -5,12 +5,13 @@ type fs_write_mode = Keeper_tool_write_mode.t =
   | Append
   | Patch
 
-type prepared_edit = Keeper_prepared_file.t
-type prepared_write = Keeper_prepared_file.Write.t
+type prepared_file =
+  | Prepared_edit of Keeper_prepared_file.t
+  | Prepared_write of Keeper_prepared_file.Write.t
 
-type edit_preparation_error =
-  | Edit_path_refused of Keeper_alerting_path.path_refusal
-  | Edit_resource_unavailable of string
+type file_preparation_error =
+  | File_path_refused of Keeper_alerting_path.path_refusal
+  | File_unavailable of string
 
 let fs_write_mode_to_string = Keeper_tool_write_mode.to_string
 

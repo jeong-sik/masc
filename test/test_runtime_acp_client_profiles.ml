@@ -188,11 +188,13 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 args = ["acp"]
+credentials = { type = "file", path = "/fixture/unused-kimi.json" }
 
 [providers.vibe_test]
 protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
+credentials = { type = "file", path = "/fixture/unused-vibe.json" }
 strip-env = ["MISTRAL_API_KEY"]
 mode = "auto-approve"
 
@@ -239,6 +241,8 @@ max-context = 262144
   check bool "kimi driver" true (Runtime_acp_driver.equal_driver Kimi_code kimi.driver);
   let vibe = find_acp "vibe_test.mistral-medium-3.5" in
   check bool "vibe driver" true (Runtime_acp_driver.equal_driver Mistral_vibe vibe.driver);
+  check (option string) "Kimi uses the client login" None kimi.oauth_source;
+  check (option string) "Vibe uses the client login" None vibe.oauth_source;
   check (list string) "vibe strip_env" [ "MISTRAL_API_KEY" ] vibe.strip_env;
   check (option string) "vibe mode" (Some "auto-approve") vibe.mode
 ;;
@@ -366,36 +370,6 @@ let test_muse_profile () =
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
   check bool "muse takes effort when its process starts" true
     (muse.effort_channel = Runtime_acp_driver.Effort_at_start)
-;;
-
-let test_muse_refuses_unsupported_config_before_spawn () =
-  let cwd = Filename.temp_dir "masc-muse-native-none-" "" in
-  Fun.protect ~finally:(fun () -> Unix.rmdir cwd) (fun () ->
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock env in
-        let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
-        let config =
-          { (Runtime_acp_protocol.default_config ~driver:Muse_code ~cwd) with
-            cli_path = Filename.concat cwd "missing-executable"
-          }
-        in
-        let error =
-          testable
-            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_error.error_to_string e))
-            ( = )
-        in
-        let start ~config ~native_posture =
-          Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
-            ~native_posture () |> Result.map Runtime_acp_connection.close
-        in
-        check
-          (result unit error)
-          "rejects an explicit credential file before falling back to host sign-in"
-          (Error (Runtime_acp_error.Invalid_config
-                    "ACP driver muse_code requires host sign-in with the credential file binding unset"))
-          (start ~config:{ config with oauth_source = Some (Filename.concat cwd "missing-credential") }
-             ~native_posture:Runtime_native_tools.Native_read))))
 ;;
 
 let test_only_muse_takes_a_compaction_point () =
@@ -918,6 +892,71 @@ max-context = 1007997
   | _ -> fail "expected a single materialized muse_code runtime"
 ;;
 
+(* A client that keeps its own login reads no file, and its usage must not be
+   booked under one: the account beside it is on the same login. *)
+let test_only_antigravity_takes_a_credential_file () =
+  let file = "/nowhere/login" in
+  let login ~ignored_file driver credentials =
+    let source =
+      Printf.sprintf
+        {|[providers.p]
+protocol = "acp"
+driver = %S
+command = "cli"
+credentials = { %s }
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = %S, model = "m" }]
+[runtime.services.%s.models.m]
+max-context = 1000
+|} driver credentials driver driver
+    in
+    match Runtime_toml.parse_string source with
+    | Error errs ->
+      failf "%s: %s" driver
+        (String.concat "; "
+           (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
+    | Ok cfg ->
+      (match Runtime_schema.provider_of_id cfg "p" with
+       | None -> failf "%s: missing provider p" driver
+       | Some provider ->
+         check bool (driver ^ " warns only when a declared file is ignored") ignored_file
+           (Runtime_adapter.ignored_acp_file_credential provider));
+      (match Runtime_instance.partition_bindings cfg cfg.bindings with
+       | [ ({ execution = Runtime_execution.Acp exec; _ } as runtime) ], [] ->
+         if Option.is_none exec.oauth_source then
+           check bool (driver ^ " charges the client's quota") true
+             (Runtime_quota_window.scope_equal
+                (Runtime_instance.quota_scope_of_runtime runtime)
+                (Runtime_quota_window.scope_of_acp_client
+                   ~driver:exec.driver ~strip_env:exec.strip_env));
+         Some exec.oauth_source
+       | [], [ _ ] -> None
+       | _, _ -> failf "%s: expected one account" driver)
+  in
+  let from_file path = Printf.sprintf {|type = "file", path = %S|} path in
+  List.iter
+    (fun (driver, expected) ->
+       let check_login label expected credentials =
+         let ignored_file =
+           match expected with Some None -> true | None | Some (Some _) -> false
+         in
+         check (option (option string)) (driver ^ " " ^ label) expected
+           (login ~ignored_file driver credentials)
+       in
+       check_login "absolute file" expected (from_file file);
+       check_login "relative file" None (from_file "relative/login");
+       check_login "environment" None {|type = "env", key = "UNUSED_ACP_KEY"|};
+       check_login "inline" None {|type = "inline", value = "unused"|})
+    [ "antigravity", Some (Some file)
+    ; "kimi_code", Some None
+    ; "mistral_vibe", Some None
+    ; "muse_code", None
+    ; "grok_build", None
+    ]
+;;
+
 (* The host starts at the effort of the step that calls it. *)
 let test_muse_starts_at_the_effort_of_its_step () =
   let parse effort =
@@ -1118,35 +1157,6 @@ let test_kimi_none_session_digest_carries_the_profile () =
   check string "the same profile gives the same digest"
     (digest Runtime_acp_driver.Kimi_code Native_none)
     (digest Runtime_acp_driver.Kimi_code Native_none)
-;;
-
-let test_grok_refuses_a_credential_file () =
-  let cwd = Filename.temp_dir "masc-grok-credential-" "" in
-  Fun.protect ~finally:(fun () -> Unix.rmdir cwd) (fun () ->
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        let clock = Eio.Stdenv.clock env in
-        let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
-        let config =
-          { (Runtime_acp_protocol.default_config ~driver:Grok_build ~cwd) with
-            cli_path = Filename.concat cwd "missing-executable"
-          ; oauth_source = Some (Filename.concat cwd "missing-credential")
-          }
-        in
-        let error =
-          testable
-            (fun fmt e -> Format.pp_print_string fmt (Runtime_acp_error.error_to_string e))
-            ( = )
-        in
-        check
-          (result unit error)
-          "a credential file binding is refused, not ignored"
-          (Error
-             (Runtime_acp_error.Invalid_config
-                "ACP driver grok_build signs in through the operator's grok login; unset the credential file binding"))
-          (Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
-             ~native_posture:Runtime_native_tools.Native_read ()
-           |> Result.map Runtime_acp_connection.close))))
 ;;
 
 let keeper_turn posture = Runtime_grok_home.Keeper_turn (Some posture)
@@ -1375,6 +1385,79 @@ let test_muse_hosts_share_what_muse_unpacks () =
        check bool "without the plugins link" true (absent (plugins home));
        check bool "and without the skills link" true (absent (skills home)))
     [ fourth; fifth ]
+;;
+
+let test_muse_home_keeps_only_the_named_sessions () =
+  let root = Filename.temp_dir "masc-muse-named-sessions-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let home = Filename.concat root "keeper-home" in
+  let data = Filename.concat home ".local/share/muse" in
+  let named = "01a2113e-b6c0-7f71-bab2-c29018711194"
+  and other = "01a20c17-4e5a-7d02-9b11-5a1f0c3d7e21"
+  and older = "01a0f3d8-92cd-7a64-8c35-0e9b7a64d1f3" in
+  let stays =
+    [ Printf.sprintf "sessions/2026/12/24/%s/session.jsonl" named
+    ; "sessions/2026/12/24/no-session/session.jsonl"
+    ; "sessions/.msp-maintenance-owner.lock"
+    ; "skills/bundled/SKILL.md"
+    ]
+  and goes =
+    [ Printf.sprintf "sessions/2026/12/24/%s/session.jsonl" other
+    ; Printf.sprintf "sessions/2026/11/02/%s/session.jsonl" older
+    ; Printf.sprintf "sessions/.msp-view-g20/%s/view" other
+    ; "session-index.db"
+    ; "session-index.db-wal"
+    ; "rewind-progress-v2/6b1d7c52-0f0e-4c86-9f5e-8f5b0e6d2a10.log"
+    ]
+  in
+  List.iter
+    (fun file ->
+       let path = Filename.concat data file in
+       Fs_compat.mkdir_p (Filename.dirname path);
+       Out_channel.with_open_bin path ignore)
+    (stays @ goes);
+  let left files = List.filter (fun file -> Sys.file_exists (Filename.concat data file)) files in
+  let cleanup ~named ~resumed_session =
+    Runtime_muse_home.remove_unnamed_sessions ~home ~named ~resumed_session
+  in
+  let expect_counts expected = function
+    | Runtime_muse_home.Cleaned { removed; kept; failures = [] } ->
+      check (pair int int) "removed and kept session folders" expected (removed, kept)
+    | Cleaned _ | Listing_failed _ | Resume_folder_missing -> fail "cleanup did not finish"
+  in
+  let missing = "01a2113e-b6c0-7f71-bab2-c29018711195" in
+  (match cleanup ~named:[ named; missing ] ~resumed_session:(Some missing) with
+   | Runtime_muse_home.Resume_folder_missing -> ()
+   | Listing_failed _ | Cleaned _ -> fail "another binding cannot prove the resume folder");
+  check (list string) "all folders and views stay" (stays @ goes) (left (stays @ goes));
+  expect_counts (0, 3) (cleanup ~named:[ named; other; older ] ~resumed_session:(Some named));
+  check (list string) "with every session named, what muse made from them stays too" goes
+    (left goes);
+  expect_counts (2, 1) (cleanup ~named:[ named; missing ] ~resumed_session:None);
+  check (list string) "the others go, and what muse made from the sessions" [] (left goes);
+  check (list string) "the named one stays, and so does all that is no session" stays (left stays)
+;;
+
+(* A link in the HOME can lead to the operator's own sessions. *)
+let test_muse_sessions_behind_a_link_stay () =
+  let root = Filename.temp_dir "masc-muse-linked-sessions-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let operator = Filename.concat root "operator" in
+  let day = ".local/share/muse/sessions/2026/12/24" in
+  let session = Filename.concat day "01a20c17-4e5a-7d02-9b11-5a1f0c3d7e21" in
+  Fs_compat.mkdir_p (Filename.concat operator session);
+  List.iter
+    (fun linked ->
+       let home = Filename.concat root ("home-of-" ^ Filename.basename linked) in
+       let link = Filename.concat home linked in
+       Fs_compat.mkdir_p (Filename.dirname link);
+       Unix.symlink (Filename.concat operator linked) link;
+       (match Runtime_muse_home.remove_unnamed_sessions ~home ~named:[] ~resumed_session:None with
+        | Cleaned { removed = 0; kept = 0; failures = [] } -> ()
+        | Cleaned _ | Listing_failed _ | Resume_folder_missing -> failf "unexpected cleanup: %s" linked);
+       check bool ("the session behind " ^ linked ^ " stays") true
+         (Sys.file_exists (Filename.concat operator session)))
+    [ ".local"; ".local/share/muse/sessions"; day; session ]
 ;;
 
 let test_muse_host_environment () =
@@ -1674,8 +1757,6 @@ let suites =
   [ ( "profiles"
     , [ test_case "closed driver profiles" `Quick test_driver_profiles
       ; test_case "muse profile" `Quick test_muse_profile
-      ; test_case "muse rejects unsupported config before spawn" `Quick
-            test_muse_refuses_unsupported_config_before_spawn
       ; test_case "Muse session effort is the one the host started with" `Quick
             test_muse_session_effort_is_the_one_the_host_started_with
       ] )
@@ -1726,6 +1807,10 @@ let suites =
             test_muse_home_links_to_the_operator_sign_in
       ; test_case "Muse hosts share what muse unpacks" `Quick
             test_muse_hosts_share_what_muse_unpacks
+      ; test_case "a Muse HOME keeps only the named sessions" `Quick
+            test_muse_home_keeps_only_the_named_sessions
+      ; test_case "Muse sessions behind a link stay" `Quick
+            test_muse_sessions_behind_a_link_stay
       ; test_case "Muse host environment" `Quick test_muse_host_environment
       ; test_case "Muse host starts in the HOME it is given" `Quick
             test_muse_host_starts_in_the_home_it_is_given
@@ -1742,7 +1827,8 @@ let suites =
       ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
       ; test_case "Grok Build HOME files" `Quick test_grok_home_files
       ; test_case "Grok Build profile tools by posture" `Quick test_grok_profile_tools_by_posture
-      ; test_case "Grok Build refuses a credential file" `Quick test_grok_refuses_a_credential_file
+      ; test_case "only Antigravity takes a credential file" `Quick
+            test_only_antigravity_takes_a_credential_file
       ; test_case "Grok Build agent argv" `Quick test_grok_agent_args
       ] )
   ]

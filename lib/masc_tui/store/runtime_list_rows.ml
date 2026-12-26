@@ -34,20 +34,16 @@ let addons_browser ~pane (rt : Runtime_state.t) (m : Model.t) =
   let bp = Surface_frame.ui_bp m in
   let panes = Runtime_panes.addons ~bp (Surface_frame.ui_body_rect m) m in
   let rows = Surface_frame.table_rows ~bp in
-  if rt.addon_catalog_mode then
-    rows
-      (Surface_frame.ui_card_inner panes.list)
-      Runtime_table_columns.addon_packages
-  else if pane = 0 then
-    let list, _ =
-      Runtime_panes.addon_instances (Surface_frame.ui_card_inner panes.list) rt
-    in
-    rows list Runtime_table_columns.addon_instances
-  else
-    let inside = Runtime_panes.browser (Surface_frame.ui_card_inner panes.detail) rt in
-    match rt.browser_right_focus with
-    | `Clients -> rows inside.clients Runtime_table_columns.browser_clients
-    | `Tabs -> rows inside.tabs Runtime_table_columns.browser_tabs
+  match rt.addon_view with
+  | Catalog -> rows (Surface_frame.ui_card_inner panes.list) Runtime_table_columns.addon_packages
+  | Browser when pane = 1 ->
+      let inside = Runtime_panes.browser (Surface_frame.ui_card_inner panes.detail) rt in
+      (match rt.browser_right_focus with
+       | `Clients -> rows inside.clients Runtime_table_columns.browser_clients
+       | `Tabs -> rows inside.tabs Runtime_table_columns.browser_tabs)
+  | Installations | Logs _ | History | Browser ->
+      if pane = 0 then rows (Surface_frame.ui_card_inner panes.list) Runtime_table_columns.addon_instances
+      else (card_content ~bp ~pane panes).h
 
 let tools_usage ~pane (rt : Runtime_state.t) (m : Model.t) =
   let bp = Surface_frame.ui_bp m in

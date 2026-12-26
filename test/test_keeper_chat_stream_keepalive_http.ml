@@ -160,7 +160,7 @@ type queue_runner =
   | No_runner
   | Unready_server_runner
 
-let with_server ?(queue_runner = No_runner) f =
+let with_server ?(queue_runner = No_runner) ?(installed = true) f =
   let base_path = Filename.temp_dir "keeper-chat-keepalive-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -170,14 +170,16 @@ let with_server ?(queue_runner = No_runner) f =
       Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
-      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ] @@ fun fx ->
+      let operator_keepers = if installed then [ keeper_name ] else [] in
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers @@ fun fx ->
       Eio.Switch.run @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let config = Mcp_server.workspace_config state in
       ignore (Workspace.init config ~agent_name:None);
-      let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
-        (`Assoc [ "name", `String keeper_name; "trace_id", `String "keepalive-http-trace" ])) in
-      require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
+      if installed then (
+        let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
+          (`Assoc [ "name", `String keeper_name; "trace_id", `String "keepalive-http-trace" ])) in
+        require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta));
       let clock =
         { Counted_clock.mock = Eio_mock.Clock.make (); sleeps = 0
         ; changed = Eio.Condition.create () }
@@ -203,8 +205,12 @@ let with_server ?(queue_runner = No_runner) f =
       let router =
         Server_routes_http_routes_dashboard.add_routes ~sw ~clock:stream_clock
           (Http.Router.create ())
+        |> Server_dashboard_http_candle_config.add_routes ~sw ~clock:stream_clock
       in
-      f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~headers)
+      let run () = f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~headers in
+      if installed then run ()
+      else Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+             ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw run)
 ;;
 
 (* Waits in wall time until [ready], woken by each write, close and sleep. *)
@@ -220,40 +226,45 @@ let await_on ~real_clock clock what ready =
   | Error `Timeout -> failf "%s did not happen" what
 ;;
 
-(* Posts the chat request on a fresh connection and waits for the response
-   head, which must accept the operation queued. *)
-let open_queued_stream ~real_clock ~sw ~clock ~router ~headers =
+let post ~sw ~clock ~router ~headers ~path ~accept body =
   let wire = { bytes = Buffer.create 1024; ended = false; sleeps_at_last_write = 0 } in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
       Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
   in
   Eio.Fiber.fork ~sw (fun () -> read_writes clock connection wire);
-  let body =
-    Yojson.Safe.to_string
-      (`Assoc [ "request_id", `String request_id; "name", `String keeper_name
-              ; "message", `String "hello" ])
-  in
+  let body = Yojson.Safe.to_string body in
   let extra_headers =
     List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
     |> String.concat ""
   in
   let raw_request =
     Printf.sprintf
-      "POST /api/v1/keepers/chat/stream HTTP/1.1\r\n\
+      "POST %s HTTP/1.1\r\n\
        Host: 127.0.0.1:8935\r\n\
        %s\
-       Accept: text/event-stream\r\n\
+       Accept: %s\r\n\
        Content-Type: application/json\r\n\
        Content-Length: %d\r\n\
        \r\n\
        %s"
-      extra_headers (String.length body) body
+      path extra_headers accept (String.length body) body
   in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(Bigstringaf.length input)
             : int));
+  wire
+;;
+
+(* Posts the chat request on a fresh connection and waits for the response
+   head, which must accept the operation queued. *)
+let open_queued_stream ~real_clock ~sw ~clock ~router ~headers =
+  let wire =
+    post ~sw ~clock ~router ~headers ~path:"/api/v1/keepers/chat/stream" ~accept:"text/event-stream"
+      (`Assoc [ "request_id", `String request_id; "name", `String keeper_name
+              ; "message", `String "hello" ])
+  in
   let accepted () = List.find_map accepted_state (frames wire) in
   await_on ~real_clock clock "the acceptance" (fun () -> Option.is_some (accepted ()));
   check (option string) "the operation is accepted queued" (Some "Queued") (accepted ());
@@ -387,6 +398,92 @@ let test_a_queue_cancel_ends_the_open_stream_at_once () =
        | written -> failf "one frame after the cancel, got %d" (List.length written))
 ;;
 
+(* HTTP is ready but the periodic supervisor has not even started. Only the
+   create can prepare a Keeper in this workspace. *)
+let with_ready_runtime ~base_path f =
+  let startup = Server_startup_state.snapshot () in
+  let availability = Runtime_startup_state.get () in
+  let runtime = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_runtime.stop_keepalive ~base_path keeper_name;
+      Keeper_runtime.reset_test_state base_path;
+      Server_startup_state.For_testing.restore startup;
+      Runtime_config_commit.For_testing.restore runtime;
+      Runtime_startup_state.set availability)
+  @@ fun () ->
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun oc -> output_string oc {|
+[runtime]
+default = "main"
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "test-model" }]
+[runtime.services.fixture.models.test-model]
+max-context = 8192
+tools-support = true
+|});
+  require_ok Fun.id (Runtime.init_default ~config_path:path);
+  Masc_test_deps.write_sandbox_image_catalog ~base_path
+    [ "base", Masc_test_deps.live_sandbox_image_tag ];
+  require_ok Server_startup_state.state_ready_error_to_string (Server_startup_state.mark_state_ready ());
+  Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "true") f
+;;
+
+let test_first_chat_after_create () =
+  with_server ~installed:false ~queue_runner:Unready_server_runner
+    (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
+       Masc_test_deps.with_workspace base_path @@ fun () ->
+       with_ready_runtime ~base_path @@ fun () ->
+       let role = "Compare both receipts.\nKeep their sources." in
+       let create ~name ~mode ~dry_run =
+         let set key value = `Assoc
+             [ "op", `String "set_string"; "table", `String "keeper"
+             ; "key", `String key; "value", `String value ] in
+         let wire = post ~sw ~clock ~router ~headers:(("Connection", "close") :: headers)
+             ~path:"/api/v1/config/patch" ~accept:"application/json"
+             (`Assoc [ "target", `String "keeper_create"; "keeper_name", `String name
+                     ; "dry_run", `Bool dry_run
+                     ; "changes", `List [set "instructions" role; set "activation_mode" mode;
+                                         set "sandbox_profile" "docker"; set "sandbox_image" "base"] ]) in
+         await_on ~real_clock clock "the create response" (fun () -> wire.ended);
+         let status = Scanf.sscanf (Buffer.contents wire.bytes) "HTTP/1.1 %d" Fun.id in
+         check int "the config endpoint accepted the declaration" 200 status
+       in
+       let no_owner name =
+         match Keeper_owner_registry.get ~base_path ~keeper_name:name with
+         | Error (Owner_not_found _) -> ()
+         | Error error -> fail (Keeper_owner_registry.lookup_error_to_string error)
+         | Ok _ -> fail ("unexpected Owner for " ^ name)
+       in
+       create ~name:keeper_name ~mode:"on_demand" ~dry_run:true;
+       no_owner keeper_name;
+       let manual = "manual-only" in
+       create ~name:manual ~mode:"manual" ~dry_run:false;
+       no_owner manual;
+       let disabled = "startup-disabled" in
+       Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "false") (fun () ->
+         create ~name:disabled ~mode:"on_demand" ~dry_run:false);
+       no_owner disabled;
+       create ~name:keeper_name ~mode:"on_demand" ~dry_run:false;
+       let open_chat () = open_queued_stream ~real_clock ~sw ~clock ~router ~headers in
+       let first = open_chat () in
+       let replay = open_chat () in
+       let inventory = require_ok Keeper_owner_registry.lookup_error_to_string
+           (Keeper_owner_registry.operation_projection ~base_path ~keeper_name) in
+       check int "the same first message was accepted just once" 1 inventory.queued_count;
+       (match Keeper_registry.get ~base_path keeper_name with
+        | Some entry -> check string "first turn has the saved instructions" role entry.meta.instructions
+        | None -> fail "accepted a message without a running Keeper");
+       cancel_queued ~base_path;
+       await_on ~real_clock clock "both responses to the cancellation" (fun () -> first.ended && replay.ended);
+       no_owner manual;
+       no_owner disabled)
+;;
+
 let () =
   run "keeper chat stream keepalive HTTP"
     [ ( "actual router"
@@ -394,6 +491,8 @@ let () =
             test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles
         ; test_case "a queue cancel ends the open stream at once" `Quick
             test_a_queue_cancel_ends_the_open_stream_at_once
+        ; test_case "dashboard create accepts the first chat before the first supervisor sweep" `Quick
+            test_first_chat_after_create
         ] )
     ]
 ;;

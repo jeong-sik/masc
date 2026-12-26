@@ -385,7 +385,7 @@ export function startKeeperOAuthPopupFlow(params: {
       return
     }
 
-    // Immediate attachment (e.g., github_cli already authenticated)
+    // Attached at once: a service with no sign-in, or one whose token the operator filed.
     if (res.value.attached === true && !res.value.authorize_url) {
       const msg = typeof res.value.message === 'string'
         ? res.value.message
@@ -563,9 +563,14 @@ export function startKeeperOAuthPopupFlow(params: {
 /**
  * Streams `POST /api/v1/keepers/:k/github-login` SSE device flow, consuming
  * server-emitted `auth_url` / `device_code` events and opening the verification tab once.
+ * It then attaches the service that uses this `gh` login.
  */
 export function startKeeperGithubDeviceFlow(params: {
   readonly keeper: string
+  /** The service to attach once `gh` is signed in. */
+  readonly provider: string
+  /** The host that `gh` signs in to. */
+  readonly hostname: string
   readonly providerLabel?: string
   readonly fetchImpl?: typeof fetch
   readonly onUpdate: (state: ActiveKeeperOAuthFlow) => void
@@ -579,7 +584,7 @@ export function startKeeperGithubDeviceFlow(params: {
 
   let state: ActiveKeeperOAuthFlow = {
     keeper: params.keeper,
-    provider: 'github',
+    provider: params.provider,
     providerLabel: params.providerLabel ?? 'GitHub',
     mode: 'github_device',
     phase: 'starting',
@@ -614,7 +619,9 @@ export function startKeeperGithubDeviceFlow(params: {
     let sawComplete = false
     try {
       const res = await fetchImpl(
-        resolveWorkspaceUrl(`/api/v1/keepers/${encodeURIComponent(params.keeper)}/github-login`),
+        resolveWorkspaceUrl(
+          `/api/v1/keepers/${encodeURIComponent(params.keeper)}/github-login?hostname=${encodeURIComponent(params.hostname)}`,
+        ),
         {
           method: 'POST',
           credentials: 'same-origin',
@@ -750,8 +757,8 @@ export function startKeeperGithubDeviceFlow(params: {
         return
       }
 
-      // Server requires POST /api/v1/keepers/:k/oauth-login { provider: 'github' }
-      // after CLI device auth completes to attach GitHub MCP tools (server_keeper_oauth.ml:235-252).
+      // The gh login attaches nothing by itself. Asked for the login now, the server
+      // attaches the service with it (Server_keeper_oauth.start).
       emit({
         phase: 'completing',
         message: 'GitHub CLI 인증 완료 — GitHub MCP 도구를 연결하는 중…',
@@ -759,13 +766,13 @@ export function startKeeperGithubDeviceFlow(params: {
       const attachRes = await apiMutate<Record<string, unknown>>(
         'POST',
         `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
-        { provider: 'github' },
+        { provider: params.provider },
       )
       // An attachment the server made stands whether or not this flow is still watched.
       if (attachRes.ok && attachRes.value.attached === true) keeperIdentityChanged()
       if (disposed || !isEpochCurrent(startEpoch)) return
       if (!attachRes.ok || attachRes.value.attached !== true || attachRes.value.keeper !== params.keeper
-          || attachRes.value.provider !== 'github') {
+          || attachRes.value.provider !== params.provider) {
         const detail = attachRes.ok ? '이 Keeper에 대한 연결 확인을 받지 못했습니다.' : attachRes.error.message
         emit({ phase: 'failed', message: `GitHub CLI 인증은 완료되었으나 MCP 도구 연결 실패: ${detail}` })
         params.onSettled(false)

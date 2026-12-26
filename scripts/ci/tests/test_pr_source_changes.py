@@ -90,8 +90,12 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/test_radio_station_in_ocaml.py",
             "addons/tests/test_radio_store_in_ocaml.py",
             "addons/tests/test_radio_catalog_in_ocaml.py",
-            "addons/tests/radio_player.test.cjs",
+            "addons/tests/radio_page.py",
+            "addons/tests/radio_player/fixture.cjs",
+            "addons/tests/radio_player/video.test.cjs",
             "addons/tests/radio_report.test.cjs",
+            "addons/tests/radio_nacre.test.cjs",
+            "addons/tests/radio_replay.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
             "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",
@@ -195,8 +199,8 @@ class GraphqlSchemaInputs(unittest.TestCase):
         self.assertFalse(SOURCES.needs_graphql_schema_check([]))
 
 
-class RocqAnswer(unittest.TestCase):
-    """The command line answer, read from a real two-commit repository."""
+class PullRequestChecks(unittest.TestCase):
+    """Select work from real commits, including changes below a stack top."""
 
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
@@ -208,6 +212,7 @@ class RocqAnswer(unittest.TestCase):
         self.env["GIT_CONFIG_GLOBAL"] = os.devnull
         self.env["GIT_CONFIG_NOSYSTEM"] = "1"
         self.run_git("init", "-q")
+        self.paths = Path(self.git) / ".git" / "pr-paths"
         self.run_git("config", "user.email", "test@example.invalid")
         self.run_git("config", "user.name", "test")
         self.commit("README.md", "base\n")
@@ -229,66 +234,169 @@ class RocqAnswer(unittest.TestCase):
         self.run_git("commit", "-q", "-m", path)
         return self.run_git("rev-parse", "HEAD")
 
-    def answer(self, merge: str, stack: str = "", answer: str = "rocq-proofs") -> str:
+    def decision(self, merge: str, stack: str = "") -> dict[str, bool | str | None]:
         env = dict(self.env, STACK_JSON=stack)
         done = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--git-dir", self.git, "--remote", "origin",
-             "--merge", merge, "--answer", answer],
+             "--merge", merge, "--paths-out", str(self.paths)],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
-        return done.stdout.strip()
+        return json.loads(done.stdout)
+
+    def selected_suites(self) -> list[str]:
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("pr_targeted_suites.py")), "--repo-root", self.git],
+            input=self.paths.read_bytes(), check=True, capture_output=True, env=self.env,
+        )
+        suites = done.stdout.decode().strip()
+        return suites.split(",") if suites else []
+
+    def test_fetch_failure_does_not_skip_checks(self) -> None:
+        merge = self.commit("lib/x.ml", "let x = 1\n")
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": "b" * 40}})
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(merge, stack)
+
+    def test_a_doc_change_selects_no_suites_or_python_job(self) -> None:
+        merge = self.commit("docs/guide.md", "guide\n")
+        plan = self.decision(merge)
+        self.assertEqual(self.selected_suites(), [])
+        self.assertIs(plan["binary_free"], False)
+
+    def test_an_empty_diff_needs_no_selection(self) -> None:
+        self.run_git("commit", "--allow-empty", "-q", "-m", "unchanged")
+        plan = self.decision(self.run_git("rev-parse", "HEAD"))
+        self.assertIsNone(plan["suite_since"])
+        self.assertEqual(self.paths.read_bytes(), b"")
+
+    def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
+        base = self.commit("test/dune", "(test (name keeper))\n")
+        merge = self.commit("test/keeper.ml", "let x = 1\n")
+        plan = self.decision(merge)
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.selected_suites(), ["keeper"])
+        self.assertIs(plan["binary_free"], False)
+        self.assertIs(plan["src"], True)
+
+    def test_installer_change_reaches_both_selectors(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        merge = self.commit("scripts/install-runtime-setup.py", "value = 1\n")
+        plan = self.decision(merge)
+        self.assertIs(plan["binary_free"], True)
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(), b"scripts/install-runtime-setup.py\0")
+
+    def test_editing_or_removing_only_a_script_selects_its_dune_suite(self) -> None:
+        self.commit("test/dune", """
+(rule (alias runtest-page_client)
+ (deps client.cjs) (action (run node client.cjs)))
+(alias (name runtest) (deps (alias runtest-page_client)))
+""")
+        base = self.commit("test/client.cjs", "original\n")
+        edited = self.commit("test/client.cjs", "edited\n")
+        self.assertEqual(self.decision(edited)["suite_since"], base)
+        self.assertEqual(self.selected_suites(), ["page_client"])
+        self.run_git("rm", "-q", "test/client.cjs")
+        self.run_git("commit", "-q", "-m", "remove client")
+        deleted = self.run_git("rev-parse", "HEAD")
+        self.assertEqual(self.decision(deleted)["suite_since"], edited)
+        self.assertEqual(self.selected_suites(), ["page_client"])
+
+    def test_a_doc_at_the_stack_top_selects_a_script_from_the_lower_layer(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.commit("test/dune", "(test (name page) (deps (glob_files *.mjs)))\n")
+        lower = self.commit("test/render.mjs", "export const title = 'home'\n")
+        top = self.commit("docs/guide.md", "example\n")
+        stack = {"number": 1, "size": 2, "base": {"sha": base}}
+        self.assertIsNone(self.decision(lower, json.dumps({**stack, "position": 1}))["suite_since"])
+        self.assertEqual(self.decision(top, json.dumps({**stack, "position": 2}))["suite_since"], base)
+        self.assertEqual(self.selected_suites(), ["page"])
+        self.assertEqual(self.decision(top)["suite_since"], lower)
+        self.assertEqual(self.selected_suites(), [])
+
+    def test_a_rename_preserves_both_names_and_embedded_line_breaks(self) -> None:
+        base = self.commit("before\r\n.cjs", "original\n")
+        self.run_git("mv", "before\r\n.cjs", "now\n.cjs")
+        self.run_git("commit", "-q", "-m", "rename client")
+        plan = self.decision(self.run_git("rev-parse", "HEAD"))
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(), b"before\r\n.cjs\0now\n.cjs\0")
+
+    def test_a_stack_checks_lower_changes_only_at_the_top(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.run_git("rev-parse", "HEAD")
+        lower = self.commit("lib/masc_tui/protocol/notes_graphql_query.mli", "val note : string\n")
+        top = self.commit("dashboard/src/note.ts", "export const note = 1\n")
+        stack = {"number": 1, "size": 2, "base": {"sha": base}}
+        bottom = self.decision(lower, json.dumps({**stack, "position": 1}))
+        self.assertIsNone(bottom["suite_since"])
+        self.assertEqual(self.paths.read_bytes(), b"")
+        self.assertIs(bottom["binary_free"], False)
+        plan = self.decision(top, json.dumps({**stack, "position": 2}))
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(),
+                         b"dashboard/src/note.ts\0lib/masc_tui/protocol/notes_graphql_query.mli\0")
+        self.assertEqual(plan["dashboard_since"], base)
+        self.assertIs(plan["binary_free"], True)
+        self.assertIs(plan["src"], True)
+        self.assertEqual(self.decision(top)["suite_since"], lower)
+        self.assertEqual(self.paths.read_bytes(), b"dashboard/src/note.ts\0")
+
+    def test_a_malformed_stack_still_checks_the_pull_request(self) -> None:
+        merge = self.commit("test/test_installer.py", "value = 2\n")
+        self.assertIs(self.decision(merge, "invalid")["binary_free"], True)
 
     def test_a_proof_change_answers_true(self) -> None:
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
-        self.assertEqual(self.answer(merge), "true")
+        self.assertIs(self.decision(merge)["rocq"], True)
 
     def test_an_ordinary_source_change_answers_false(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
-        self.assertEqual(self.answer(merge), "false")
+        self.assertIs(self.decision(merge)["rocq"], False)
 
     def test_a_lower_stack_layer_answers_false(self) -> None:
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertEqual(self.answer(merge, stack), "false")
+        self.assertIs(self.decision(merge, stack)["rocq"], False)
 
     def test_a_radio_change_answers_true_for_radio_web_only(self) -> None:
         merge = self.commit("addons/radio/web.py", "x = 1\n")
-        self.assertEqual(self.answer(merge, answer="radio-web"), "true")
-        self.assertEqual(self.answer(merge), "false")
+        self.assertIs(self.decision(merge)["radio_web"], True)
+        self.assertIs(self.decision(merge)["rocq"], False)
 
     def test_an_ordinary_source_change_answers_false_for_radio_web(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
-        self.assertEqual(self.answer(merge, answer="radio-web"), "false")
+        self.assertIs(self.decision(merge)["radio_web"], False)
 
     def test_a_lower_stack_layer_answers_false_for_radio_web(self) -> None:
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertEqual(self.answer(merge, stack, answer="radio-web"), "false")
+        self.assertIs(self.decision(merge, stack)["radio_web"], False)
 
     def test_a_schema_change_answers_true_for_graphql_schema_only(self) -> None:
         merge = self.commit("schema.graphql", "type Query { ping: String }\n")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
-        self.assertEqual(self.answer(merge), "false")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
+        self.assertIs(self.decision(merge)["rocq"], False)
 
     def test_an_ordinary_source_change_answers_false_for_graphql_schema(self) -> None:
         merge = self.commit("lib/graphql_api.ml", "let x = 1\n")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "false")
+        self.assertIs(self.decision(merge)["graphql_schema"], False)
 
     def test_a_lower_stack_layer_answers_false_for_graphql_schema(self) -> None:
         merge = self.commit("schema.graphql", "type Query { ping: String }\n")
         stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "false")
+        self.assertIs(self.decision(merge, stack)["graphql_schema"], False)
 
     def test_a_hive_cli_bump_answers_true_for_graphql_schema(self) -> None:
         merge = self.commit("scripts/ci/hive-cli/package.json", "{}\n")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
 
     def test_deleting_the_schema_answers_true_for_graphql_schema(self) -> None:
         self.commit("schema.graphql", "type Query { ping: String }\n")
         self.run_git("rm", "-q", "schema.graphql")
         self.run_git("commit", "-q", "-m", "rm schema.graphql")
         merge = self.run_git("rev-parse", "HEAD")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
 
     def test_moving_the_schema_answers_true_for_graphql_schema(self) -> None:
         # The script lists a move under both names (--no-renames).
@@ -296,7 +404,7 @@ class RocqAnswer(unittest.TestCase):
         self.run_git("mv", "schema.graphql", "api.graphql")
         self.run_git("commit", "-q", "-m", "mv schema.graphql")
         merge = self.run_git("rev-parse", "HEAD")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "true")
+        self.assertIs(self.decision(merge)["graphql_schema"], True)
 
     def test_a_top_stack_layer_reads_the_schema_change_of_a_lower_layer(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
@@ -304,15 +412,15 @@ class RocqAnswer(unittest.TestCase):
         self.commit("schema.graphql", "type Query { ping: String }\n")
         merge = self.commit("lib/x.ml", "let x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
-        self.assertEqual(self.answer(merge, stack, answer="graphql-schema"), "true")
-        self.assertEqual(self.answer(merge, answer="graphql-schema"), "false")
+        self.assertIs(self.decision(merge, stack)["graphql_schema"], True)
+        self.assertIs(self.decision(merge)["graphql_schema"], False)
 
     def test_a_top_stack_layer_answers_true_for_radio_web(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
         base = self.run_git("rev-parse", "HEAD")
         merge = self.commit("addons/radio/web.py", "x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
-        self.assertEqual(self.answer(merge, stack, answer="radio-web"), "true")
+        self.assertIs(self.decision(merge, stack)["radio_web"], True)
 
 
 if __name__ == "__main__":

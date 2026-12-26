@@ -314,6 +314,7 @@ let test_host_recorded_failure_is_a_provider_error () =
       { code = "provider.api_error"
       ; message = "You've reached your weekly (7-day) usage limit."
       ; refusal
+      ; answer_or_tool_began = false
       }
   in
   let rate_limited =
@@ -537,7 +538,8 @@ for line in sys.stdin:
       ~data:overflow_data
   in
   let host_failed refusal =
-    Runtime_acp_error.Host_turn_failed { code = "provider.api_error"; message = page; refusal }
+    Runtime_acp_error.Host_turn_failed
+      { code = "provider.api_error"; message = page; refusal; answer_or_tool_began = false }
   in
   let host_overflow =
     host_failed
@@ -1022,9 +1024,8 @@ let test_a_message_agy_would_cut_is_refused_before_prompt () =
        (Llm_provider.Retry.InvalidRequest { reason = Llm_provider.Retry.Attempt_rejected; _ }) -> ()
    | other -> fail ("expected Attempt_rejected, got " ^ Agent_core.Error.to_string other));
   check bool "the lane walk moves to the next candidate" true
-    (Keeper_turn_driver.For_testing.lane_should_retry
-       ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-       ~is_last:false ~allow_retry:true ~allow_accept_no_progress_retry:true core);
+    (Keeper_lane_walk.another_may_serve
+       ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch core);
   check string "the walk records no dispatch" "rejected_before_dispatch"
     (Keeper_attempt_dispatch.to_string
        (Masc.Keeper_official_client_attempt.dispatch_of_client_result

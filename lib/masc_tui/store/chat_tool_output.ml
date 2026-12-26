@@ -267,7 +267,7 @@ let tool_output_display_lines_uncached ~(theme : Theme.t) ~tools_mode ~width raw
     in
     let literal text =
       let text = String.concat "    " (String.split_on_char '\t' text) in
-      Markdown.render_literal ~width:body_w ~base_style:style text
+      Markdown_line.literal ~width:body_w ~base_style:style text
     in
     let artifact_lines (artifact : Tool_output.artifact_ref) =
       let preview = Chat_secrets.scrub_secrets_in_text artifact.preview in

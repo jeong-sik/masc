@@ -773,3 +773,29 @@ Proof.
   apply Nat.leb_le in Hs. apply Nat.leb_le in Hc.
   exists t. split; [reflexivity |]. split; assumption.
 Qed.
+
+(** A saved booking takes precedence over a newsroom association. The
+    introduction and its song belong to the same relief presenter. *)
+Inductive duty := Regular | Newsroom | Relief.
+
+Definition duty_of (news stood_in : bool) : duty :=
+  if stood_in then Relief else if news then Newsroom else Regular.
+
+Definition standalone (p : piece) (role : duty) (intro response invitation : bool) : bool :=
+  match role with
+  | Regular => voice p && negb (intro || response || invitation)
+  | Newsroom | Relief => false
+  end.
+
+Theorem a_relief_presenter_keeps_the_credit :
+  forall news, duty_of news true = Relief.
+Proof. reflexivity. Qed.
+
+Theorem only_unattached_words_stand_alone :
+  forall p news relief intro response invitation,
+    standalone p (duty_of news relief) intro response invitation = true <->
+    voice p = true /\ news = false /\ relief = false /\ intro = false /\ response = false /\ invitation = false.
+Proof.
+  intros. unfold standalone. destruct news, relief; cbn [duty_of]; try solve [intuition discriminate].
+  rewrite andb_true_iff, negb_true_iff, !orb_false_iff. intuition.
+Qed.

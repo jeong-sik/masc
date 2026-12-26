@@ -22,8 +22,6 @@ val make : Store.db -> Names.t -> t -> (made, string) result
 (** A design without a draft. The name is not in the records yet, and is free
     again when this is undone before a number was given out under it. *)
 
-val find : Store.db -> string -> (t option, string) result
-
 type door =
   | Open of t
   | Closed of t  (** It belongs to somebody else. *)

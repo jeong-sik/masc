@@ -1,8 +1,6 @@
 open Alcotest
 open Test_keeper_chat_slack_fixture
 
-module S = Masc.Keeper_chat_slack.For_testing
-
 (* RFC §8 step 4 + Layer 5 live streaming: pre-tool narration streams live
    while open and is discarded (stop + delete) the moment each tool call
    starts, carrying completed cards onto the replacement plan stream so zero
@@ -91,7 +89,7 @@ let posted_answer answer =
     run_adapter [reply_details answer; run_finished]
       ~send_plain:(fun ~content:_ -> fail "expected a block post")
       ~send_blocks:(fun ~content ~blocks ->
-        let wire = S.build_message_body ~channel:"C1" ~content ~blocks () in
+        let wire = Masc.Keeper_chat_slack_post.build_message_body ~channel:"C1" ~content ~blocks () in
         bodies := Yojson.Safe.from_string wire :: !bodies;
         Ok ())
   in
@@ -130,14 +128,14 @@ let test_chart_note_never_displaces_an_answer () =
   let markdown, fallback = posted_answer near_limit in
   check bool "the note still fits the Markdown block" true (contains markdown "Slack did not draw");
   check bool "only the optional note is omitted from the full notification" true
-    (fallback = S.escape_mrkdwn_text near_limit)
+    (fallback = Masc.Keeper_chat_slack_text.escape_mrkdwn_text near_limit)
 
 let test_post_escapes_do_not_displace_an_answer () =
   let answer = String.make 8_001 '&' ^ "The last sentence." in
   let markdown, fallback = posted_answer answer in
   check bool "all pages preserve the original Markdown" true (markdown = answer);
   check bool "all pages preserve the complete accessible answer" true
-    (fallback = S.escape_mrkdwn_text answer)
+    (fallback = Masc.Keeper_chat_slack_text.escape_mrkdwn_text answer)
 
 let test_generated_point_labels_do_not_displace_an_answer () =
   let chart =
@@ -152,7 +150,7 @@ let test_generated_point_labels_do_not_displace_an_answer () =
   check bool "all chart labels survive" true (contains fallback "#19, #20");
   check bool "the prose follows the drawing" true (String.ends_with ~suffix:paragraph markdown);
   check bool "its entire accessible paragraph follows the labels" true
-    (String.ends_with ~suffix:(S.escape_mrkdwn_text paragraph) fallback)
+    (String.ends_with ~suffix:(Masc.Keeper_chat_slack_text.escape_mrkdwn_text paragraph) fallback)
 
 let test_long_tables_reach_the_post_body_intact () =
   let open Yojson.Safe.Util in
@@ -165,7 +163,7 @@ let test_long_tables_reach_the_post_body_intact () =
         ; run_finished ]
         ~send_plain:(fun ~content:_ -> fail "a table needs blocks")
         ~send_blocks:(fun ~content ~blocks ->
-          let wire = S.build_message_body ~channel:"C-table" ~content ~blocks () in
+          let wire = Masc.Keeper_chat_slack_post.build_message_body ~channel:"C-table" ~content ~blocks () in
           bodies := Yojson.Safe.from_string wire :: !bodies;
           Ok ())
     in
@@ -173,7 +171,7 @@ let test_long_tables_reach_the_post_body_intact () =
     check int "one post per table page" (List.length expected_pages) (List.length !bodies);
     List.iter2 (fun rows body ->
       check string "every value is in the accessible fallback"
-        (S.escape_mrkdwn_text (table_of_values rows)) (body |> member "text" |> to_string);
+        (Masc.Keeper_chat_slack_text.escape_mrkdwn_text (table_of_values rows)) (body |> member "text" |> to_string);
       let blocks = body |> member "blocks" |> to_list in
       let kind b = b |> member "type" |> to_string in
       check bool "no rows leaked as Markdown" false (List.exists (fun b -> kind b = "markdown") blocks);
@@ -619,7 +617,7 @@ let test_interrupted_stream_receipt () =
       (* Interrupt the post after this start. Let the protected close finish. *)
       let ready = ref (not replacement) and interrupt_next = ref false in
       let stream_transport =
-        { S.start_stream = (fun ~chunks:_ ->
+        { Masc.Keeper_chat_slack_stream.start_stream = (fun ~chunks:_ ->
             if !ready then (interrupt_next := true; start) else Ok "draft")
         ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
         ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> Ok ())
@@ -632,7 +630,7 @@ let test_interrupted_stream_receipt () =
           interrupt_post stage ~notify on_post)
         else on_post Slack_rest_client.In_flight
       in
-      S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+      run_turn ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
         ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
         ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected completed post")
         ~on_visible_reply ()) expected

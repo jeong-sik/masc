@@ -97,7 +97,7 @@ let test_elevenlabs_arrives_with_what_is_the_same_everywhere () =
     Voice_wizard.blank ~section:Voice_setup.Tts ~provider:Voice_wizard.Elevenlabs
   in
   Alcotest.(check string) "the address every workstation uses"
-    Voice_config.default_elevenlabs_base_url draft.Voice_wizard.address;
+    (Voice_address.elevenlabs :> string) draft.Voice_wizard.address;
   Alcotest.(check string) "and the variable every workstation names"
     "ELEVENLABS_API_KEY" draft.Voice_wizard.credential_variable;
   Alcotest.(check string) "nothing local is guessed" "" draft.Voice_wizard.endpoint_id
@@ -118,6 +118,23 @@ let test_a_local_endpoint_may_go_without_a_credential () =
   match Voice_wizard.changes draft ~alongside:[] with
   | Error _ -> Alcotest.fail "a local endpoint without a credential is complete"
   | Ok _ -> ()
+
+(* The loader refuses such an address, so a draft with it is not complete. *)
+let test_an_address_without_a_scheme_is_a_gap () =
+  let draft =
+    { (Voice_wizard.blank ~section:Voice_setup.Stt
+         ~provider:Voice_wizard.Openai_compatible)
+      with
+      Voice_wizard.endpoint_id = "whisper-local"
+    ; Voice_wizard.address = "127.0.0.1:2022/v1"
+    ; Voice_wizard.model = "scribe_v2"
+    }
+  in
+  match Voice_wizard.changes draft ~alongside:[] with
+  | Ok _ -> Alcotest.fail "the draft was complete without an address to dial"
+  | Error gaps ->
+    Alcotest.(check bool) "the address is what it names" true
+      (gaps = [ Voice_wizard.Address_is_unusable ])
 
 let test_elevenlabs_without_its_credential_is_incomplete () =
   let draft =
@@ -174,9 +191,9 @@ let test_a_tool_endpoint_carries_its_url_as_mcp_url () =
      | None -> Alcotest.fail "the changes should carry an endpoint"
      | Some endpoint ->
        Alcotest.(check (option string)) "the address went to mcp_url"
-         (Some "http://127.0.0.1:9000/mcp") endpoint.Voice_config.mcp_url;
+         (Some "http://127.0.0.1:9000/mcp") (endpoint.Voice_config.mcp_url :> string option);
        Alcotest.(check (option string)) "and not to base_url" None
-         endpoint.Voice_config.base_url)
+         (endpoint.Voice_config.base_url :> string option))
 
 (* say starts with nothing prefilled, unlike ElevenLabs, and needs nothing
    beyond a name and the voice speech out always asks for. An address or a key
@@ -406,9 +423,9 @@ let test_a_command_endpoint_is_written_with_nothing_to_reach () =
             Alcotest.(check (option string)) "the file it loads, on the endpoint"
               (Some "/opt/models/ggml-large-v3.bin") endpoint.Voice_config.model;
             Alcotest.(check (option string)) "no address" None
-              endpoint.Voice_config.base_url;
+              (endpoint.Voice_config.base_url :> string option);
             Alcotest.(check (option string)) "no tool url" None
-              endpoint.Voice_config.mcp_url;
+              (endpoint.Voice_config.mcp_url :> string option);
             Alcotest.(check (option string)) "no key to send" None
               endpoint.Voice_config.api_key_env;
             Alcotest.(check (option string)) "and the name it is installed under" None
@@ -478,6 +495,8 @@ let () =
     ; ( "when a draft is complete"
       , [ Alcotest.test_case "a local endpoint may go without a credential" `Quick
             test_a_local_endpoint_may_go_without_a_credential
+        ; Alcotest.test_case "an address without a scheme is a gap" `Quick
+            test_an_address_without_a_scheme_is_a_gap
         ; Alcotest.test_case "elevenlabs without its credential is incomplete" `Quick
             test_elevenlabs_without_its_credential_is_incomplete
         ; Alcotest.test_case "speech out needs a voice" `Quick test_speech_out_needs_a_voice

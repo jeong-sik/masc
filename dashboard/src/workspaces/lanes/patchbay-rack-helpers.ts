@@ -3,7 +3,7 @@
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { LaneHeadTile, type LaneHeadSize } from './lane-head-tile'
-import { LANE_ARCHETYPE_META, parseLaneArchetype, resolvePatchIdentity } from './lane-identity'
+import { LANE_ARCHETYPE_META, resolvePatchIdentity } from './lane-identity'
 import { moduleAddrKey, splitOutJack } from './patchbay-address'
 import {
   APPROVAL_CLEAR_LABEL,
@@ -129,7 +129,7 @@ export function templateTile(patch: PatchbayPatch, size: LaneHeadSize) {
 
 /** The kind the template names; nothing when it names none. */
 export function archetypeBadge(patch: PatchbayPatch) {
-  const archetype = parseLaneArchetype(patch.archetype ?? null)
+  const archetype = patch.archetype ?? null
   return archetype === null
     ? null
     : html`<span className="pb-pop-badge" data-archetype=${archetype}>${LANE_ARCHETYPE_META[archetype].label}</span>`

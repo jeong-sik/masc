@@ -993,12 +993,12 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Poll_account_login ~key_display:"L"
         ~hint_label:(Say.make ~ko:"로그인 확인" ~en:"Check Login")
-        ~help_desc:(Say.make ~ko:"Keeper 수명주기 모달 / 진행 중인 OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight OAuth login status")
+        ~help_desc:(Say.make ~ko:"Keeper 수명주기 모달 / OAuth 로그인 상태 / Add-on 설치별 로그" ~en:"Keeper lifecycle / OAuth login status / Add-on installation logs")
         ~footer_priority:0 (bare_char 'L');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Copy_hash ~key_display:"H"
         ~hint_label:(Say.make ~ko:"SHA 복사" ~en:"Copy SHA")
-        ~help_desc:(Say.make ~ko:"산출물 SHA-256 / 하네스 판정 notes_hash 복사" ~en:"Copy artifact SHA-256 digest or Harness notes_hash")
+        ~help_desc:(Say.make ~ko:"산출물 SHA-256 / 하네스 판정 notes_hash 복사 / Add-on 지난 실행" ~en:"Copy artifact SHA-256 or Harness notes_hash / Add-on history")
         ~footer_priority:0 (bare_char 'H');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Dismiss_errors ~key_display:"X"
@@ -1070,7 +1070,7 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh_browser_tabs ~key_display:"t"
         ~hint_label:(Say.make ~ko:"탭 새로고침" ~en:"Tabs")
-        ~help_desc:(Say.make ~ko:"[Add-on·브라우저] 브라우저 탭 목록 새로고침" ~en:"[Add-ons & Browser] Refresh browser tabs")
+        ~help_desc:(Say.make ~ko:"[Add-on] 브라우저 열기 / 선택한 클라이언트의 탭 조회" ~en:"[Add-ons] Open Browser / read tabs of the selected client")
         ~footer_priority:0 (bare_char 't');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Open_memory_recovery ~key_display:"A"
@@ -1592,8 +1592,8 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[Add-on·브라우저] Add-on 관측 트리거 / 브라우저 장면 조회"
-             ~en:"[Add-ons & Browser] Trigger Add-on observe / fetch browser scene");
+             ~ko:"[Add-on] 관측 실행 / 브라우저 장면 조회"
+             ~en:"[Add-ons] Observe / fetch browser scene");
       slash_twin = None;
       action = Context_primary_action;
     };

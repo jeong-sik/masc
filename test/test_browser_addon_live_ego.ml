@@ -813,14 +813,6 @@ let scenario mode =
         check bool "native activation crosses the worker boundary with its observed window" true
           Yojson.Safe.Util.(member "active" activation_data = `Bool true
             && member "stateAfter" (member "window" activation_data) = `String "normal");
-        (* #49295 gave this connection tap_at/swipe, so Touch_input is served
-           (lib/browser_lane/browser_lane.ml:642-648) and a tap reaches ego as
-           page.touch instead of being refused as an unserved capability.
-           [live_transport] has one constructor and it serves every
-           capability, so no issue path builds Transport_unsupported today;
-           test_browser_lane.ml:205-208 says the same. What this line holds is
-           the other half of the old claim: touch now does reach ego, and the
-           answer says the snapshot refs are gone. *)
         let tapped = answered (issue (B.Page_interact {tab_id=1;expected_url=Some "https://fixture.test/";action=B.Tap_at {point={x=0.5;y=0.5};viewport={document_id="d1";width=800.;height=600.;scroll_x=0.;scroll_y=0.}}})) in
         check string "a tap reaches ego as its touch step" "page.touch"
           (read (Filename.concat root "touched"));

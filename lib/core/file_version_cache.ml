@@ -214,10 +214,27 @@ module Strict = struct
     | exception Unix.Unix_error _ -> None
   ;;
 
+  let lstat_directory path =
+    match Unix.lstat path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_DIR) ->
+      Some (version_of_stats stats)
+    | _stats -> None
+    | exception Unix.Unix_error _ -> None
+  ;;
+
   let lstat_any path =
     match Unix.lstat path with
     | stats -> Some (version_of_stats stats)
     | exception Unix.Unix_error _ -> None
+  ;;
+
+  (* Wider than one step of the file clocks in use: APFS writes nanoseconds,
+     ext4 steps by up to 4 ms. A disk that writes whole seconds, such as HFS+,
+     is not supported. *)
+  let settle_window_s = 0.05
+
+  let settled ~now version =
+    now -. version.mtime >= settle_window_s && now -. version.ctime >= settle_window_s
   ;;
 
   let same_version left right =
@@ -245,7 +262,7 @@ module Strict = struct
   ;;
 
   type 'a slot =
-    { version : version option
+    { version : version
     ; mutable value : 'a option
     ; mutable readers : int
     }
@@ -294,7 +311,7 @@ module Strict = struct
       else
         let slot =
           match attached with
-          | Some slot when Option.equal same_version slot.version current -> slot
+          | Some slot when same_version slot.version current -> slot
           | Some _ | None ->
             let slot = { version = current; value = None; readers = 0 } in
             insert_slot_locked t path slot;
@@ -335,55 +352,81 @@ module Strict = struct
       Hashtbl.clear t.slots)
   ;;
 
-  let rec load_slow ~inspect t path ~decode =
-    let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
-    let current = inspect path in
-    match lookup t path ~seen current with
-    | None -> load_slow ~inspect t path ~decode
-    | Some (Kept value) -> Ok value
-    | Some (Decode slot) ->
-      let completion = ref Leave_unfilled in
-      Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
-        let decoded = decode () in
-        (match decoded, current with
-         | Ok value, Some before ->
-           completion :=
-             (match inspect path with
-              | Some after when same_version before after -> Publish value
-              | Some _ | None -> File_changed)
-         | Ok _, None | Error _, (Some _ | None) -> ());
-        decoded)
+  let keep_written t path value =
+    let written = stat_regular path in
+    Mutex.protect t.mutex (fun () ->
+      match written with
+      | Some version ->
+        insert_slot_locked t path { version; value = Some value; readers = 0 }
+      | None -> Hashtbl.remove t.slots path)
   ;;
 
-  let load_with ~stat_fn ~inspect t path ~decode =
+  let rec load_slow ~inspect ~on_hit t path ~decode =
+    let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
+    let now = Unix.gettimeofday () in
+    match inspect path with
+    | None ->
+      (* Nothing here to keep, so nothing kept makes room for it. *)
+      Mutex.protect t.mutex (fun () -> Hashtbl.remove t.slots path);
+      decode ()
+    | Some current ->
+      (match lookup t path ~seen current with
+       | None -> load_slow ~inspect ~on_hit t path ~decode
+       | Some (Kept value) -> on_hit (); Ok value
+       | Some (Decode slot) ->
+         let completion = ref Leave_unfilled in
+         Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
+           let decoded = decode () in
+           (match decoded with
+            | Ok value ->
+              completion :=
+                (match inspect path with
+                 | Some after when same_version current after ->
+                   if settled ~now current then Publish value else Leave_unfilled
+                 | Some _ | None -> File_changed)
+            | Error _ -> ());
+           decoded))
+  ;;
+
+  let load_with ~stat_fn ~kind ~inspect ~on_hit t path ~decode =
     match stat_fn path with
-    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag kind) ->
       Mutex.lock t.mutex;
       (match Hashtbl.find t.slots path with
-       | { version = Some cached; value = Some value; readers = _ }
-         when same_stats_version stats cached ->
+       | { version; value = Some value; readers = _ }
+         when same_stats_version stats version ->
          Mutex.unlock t.mutex;
+         on_hit ();
          Ok value
-       | { version = Some _ | None; value = Some _ | None; readers = _ } ->
+       | { version = _; value = Some _ | None; readers = _ } ->
          Mutex.unlock t.mutex;
-         load_slow ~inspect t path ~decode
+         load_slow ~inspect ~on_hit t path ~decode
        | exception Not_found ->
          Mutex.unlock t.mutex;
-         load_slow ~inspect t path ~decode
+         load_slow ~inspect ~on_hit t path ~decode
        | exception exn ->
          let bt = Printexc.get_raw_backtrace () in
          Mutex.unlock t.mutex;
          Printexc.raise_with_backtrace exn bt)
-    | _stats -> load_slow ~inspect t path ~decode
-    | exception Unix.Unix_error _ -> load_slow ~inspect t path ~decode
+    | _stats -> load_slow ~inspect ~on_hit t path ~decode
+    | exception Unix.Unix_error _ -> load_slow ~inspect ~on_hit t path ~decode
   ;;
 
   let load_regular t path ~decode =
-    load_with ~stat_fn:Unix.stat ~inspect:stat_regular t path ~decode
+    load_with ~stat_fn:Unix.stat ~kind:Unix.S_REG ~inspect:stat_regular ~on_hit:ignore t path ~decode
   ;;
 
-  let load_lstat_regular t path ~decode =
-    load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular t path ~decode
+  let load_lstat_regular ?(force = false) ?(on_hit = ignore) t path ~decode =
+    if force then (
+      forget t path;
+      decode ())
+    else
+      load_with ~stat_fn:Unix.lstat ~kind:Unix.S_REG ~inspect:lstat_regular ~on_hit t path ~decode
+  ;;
+
+  let load_directory t path ~decode =
+    load_with
+      ~stat_fn:Unix.lstat ~kind:Unix.S_DIR ~inspect:lstat_directory ~on_hit:ignore t path ~decode
   ;;
 
   let find_regular t path =
@@ -391,11 +434,11 @@ module Strict = struct
     | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
       Mutex.lock t.mutex;
       (match Hashtbl.find t.slots path with
-       | { version = Some cached; value = Some value; readers = _ }
-         when same_stats_version stats cached ->
+       | { version; value = Some value; readers = _ }
+         when same_stats_version stats version ->
          Mutex.unlock t.mutex;
          Some value
-       | { version = Some _ | None; value = Some _ | None; readers = _ } ->
+       | { version = _; value = Some _ | None; readers = _ } ->
          Mutex.unlock t.mutex;
          None
        | exception Not_found ->
@@ -411,9 +454,11 @@ module Strict = struct
 
   let stamp_regular t path =
     let stamp_forget_gen = Atomic.get t.forget_gen in
-    Option.map
-      (fun stamp_version -> { stamp_version; stamp_forget_gen })
-      (stat_regular path)
+    let now = Unix.gettimeofday () in
+    match stat_regular path with
+    | Some stamp_version when settled ~now stamp_version ->
+      Some { stamp_version; stamp_forget_gen }
+    | Some _ | None -> None
   ;;
 
   let remember_regular t path stamp value =
@@ -425,7 +470,85 @@ module Strict = struct
           insert_slot_locked
             t
             path
-            { version = Some after; value = Some value; readers = 0 })
+            { version = after; value = Some value; readers = 0 })
     | Some _ | None -> ()
   ;;
+
+  module Paths = struct
+    type state =
+      | Missing
+      | There of version
+
+    type seen = (string * state) list
+
+    (* [None] for what cannot stand for a value: a link says nothing of what
+       it points at, and a path that cannot be examined may be anything. *)
+    let state_of path =
+      match Unix.lstat path with
+      | { Unix.st_kind = Unix.S_REG | Unix.S_DIR; _ } as stats ->
+        Some (There (version_of_stats stats))
+      | { Unix.st_kind =
+            Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+        ; _
+        } -> None
+      | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some Missing
+      | exception Unix.Unix_error _ -> None
+    ;;
+
+    let see ~started paths =
+      let rec go seen = function
+        | [] -> Some (List.rev seen)
+        | path :: rest ->
+          (match state_of path with
+           | Some Missing -> go ((path, Missing) :: seen) rest
+           | Some (There version) when settled ~now:started version ->
+             go ((path, There version) :: seen) rest
+           | Some (There _) | None -> None)
+      in
+      go [] paths
+    ;;
+
+    let unchanged seen =
+      List.for_all
+        (fun (path, before) ->
+           match before, state_of path with
+           | Missing, Some Missing -> true
+           | There before, Some (There now) -> same_version before now
+           | Missing, (Some (There _) | None) | There _, (Some Missing | None) -> false)
+        seen
+    ;;
+
+    type ('key, 'a) t =
+      { kept : ('key, seen * 'a) Hashtbl.t
+      ; mutex : Mutex.t
+      ; max_entries : int
+      }
+
+    let create ?(max_entries = 256) () =
+      let max_entries = max 1 max_entries in
+      { kept = Hashtbl.create (min max_entries 32); mutex = Mutex.create (); max_entries }
+    ;;
+
+    let forget t key = Mutex.protect t.mutex (fun () -> Hashtbl.remove t.kept key)
+
+    let keep t key entry =
+      Mutex.protect t.mutex (fun () ->
+        if (not (Hashtbl.mem t.kept key)) && Hashtbl.length t.kept >= t.max_entries
+        then Hashtbl.clear t.kept;
+        Hashtbl.replace t.kept key entry)
+    ;;
+
+    let load t key ~paths ~decode =
+      match Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.kept key) with
+      | Some (seen, value) when unchanged seen -> Ok value
+      | Some _ | None ->
+        let started = Unix.gettimeofday () in
+        let seen = Option.bind (paths ()) (see ~started) in
+        let decoded = decode () in
+        (match decoded, seen with
+         | Ok value, Some seen when unchanged seen -> keep t key (seen, value)
+         | (Ok _ | Error _), (Some _ | None) -> forget t key);
+        decoded
+    ;;
+  end
 end

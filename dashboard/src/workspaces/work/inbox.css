@@ -5,6 +5,13 @@
   display: none;
 }
 
+/* It tells of the whole item, so it stays in view wherever the reader is in it. */
+.wk-over {
+  position: sticky;
+  top: var(--sp-2);
+  z-index: 1;
+}
+
 .wk-detail-pad > .wk-status-pill {
   align-self: flex-start;
   max-width: 100%;

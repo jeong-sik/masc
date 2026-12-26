@@ -49,6 +49,10 @@ val write_request : Yojson.Safe.t -> (write_request, error) result
     ({!Lane_addon_config.load_file}). *)
 val read : packages:string -> workspace:string -> directory:string -> source_path:string -> (document, error) result
 val write : packages:string -> workspace:string -> directory:string -> write_request -> (receipt, error) result
+val log_detach_removal : installation_id:string -> instance_id:string -> unit
+(** Record a declaration removed by Detach after its own staged-file check.
+    [write] records the changes it publishes itself. *)
+
 val document_to_json : document -> Yojson.Safe.t
 val receipt_to_json : receipt -> Yojson.Safe.t
 val error_to_json : error -> Yojson.Safe.t

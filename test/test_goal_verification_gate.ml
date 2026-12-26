@@ -1228,6 +1228,25 @@ let test_request_complete_enters_verifying_with_proof_pending () =
    | _ -> fail "ledger must hold the durable proof request")
 ;;
 
+let test_proof_source_refusal_keeps_typed_error_envelope () =
+  with_workspace @@ fun config ->
+  let ctx = workspace_ctx config in
+  let goal_id = create_goal ctx "Missing proof source" in
+  let error =
+    dispatch ctx ~name:"masc_goal_transition"
+      [ "goal_id", `String goal_id
+      ; "action", `String "request_complete"
+      ; "evidence_refs", `List [ `String "task:missing-proof-source" ] ]
+    |> must_fail "missing proof source"
+  in
+  check string "typed error status" "error" (json_state error [ "status" ]);
+  check string "typed error code" "not_found" (json_state error [ "error_code" ]);
+  let detail = Yojson.Safe.from_string (json_state error [ "message" ]) in
+  check string "source error inside the message" "verification_source_unavailable"
+    (json_state detail [ "code" ]);
+  check string "refused proof leaves goal executing" "executing" (stored_phase config goal_id)
+;;
+
 let test_blank_public_criterion_edits_preserve_pending_proof () =
   with_workspace @@ fun config ->
   let ctx = workspace_ctx config in
@@ -2808,6 +2827,8 @@ let () =
             test_reopen_reset_refuses_a_recovered_verification_ledger
         ; test_case "request_complete enters verifying with proof pending" `Quick
             test_request_complete_enters_verifying_with_proof_pending
+        ; test_case "proof source refusal carries the typed error envelope" `Quick
+            test_proof_source_refusal_keeps_typed_error_envelope
         ; test_case "proof proven completes with authority and evidence" `Quick
             test_proof_proven_completes_with_authority_and_evidence
         ; test_case "proof refuted returns to executing with reason" `Quick

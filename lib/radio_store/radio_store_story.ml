@@ -154,10 +154,17 @@ let on_piece db piece = first (found db "n.aired_segment_id = ?" [ Db.text piece
 
 let is_verified source = Option.is_some source.verified_at
 
-let heard_source db piece =
+(* Read the credits for a page at once. An association alone is enough
+   for the newsroom credit, but cannot publish an unverified source. *)
+let on_pieces db pieces =
   let heard { state; source; _ } = if Laws.aired state then Option.to_list source else [] in
-  let* stories = found db "n.aired_segment_id = ?" [ Db.text piece ] in
-  Ok (List.find_opt is_verified (List.concat_map heard stories))
+  let* ids = Column.texts pieces in
+  let+ stories = found db "n.aired_segment_id IN (SELECT value FROM json_each(?))" [ ids ] in
+  List.filter_map (fun story ->
+    Option.map (fun piece -> piece, List.find_opt is_verified (heard story)) story.piece) stories
+
+let heard_source db piece =
+  Result.map (List.find_map snd) (on_pieces db [ piece ])
 
 let feeds_of feeds channel = Option.map (fun all -> Option.value (List.assoc_opt channel all) ~default:[]) feeds
 let lasts = Instant.parts 7200.

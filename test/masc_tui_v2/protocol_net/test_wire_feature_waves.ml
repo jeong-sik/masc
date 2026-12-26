@@ -1025,6 +1025,7 @@ let test_feature_wave1_wire_decoders () =
                 "declarations": [
                   {
                     "id": "browser-ego",
+                    "title": "Browser Ego",
                     "source_path": ".masc/config/addons/browser-ego.toml",
                     "enabled": true,
                     "source_revision": "r1",
@@ -1141,12 +1142,7 @@ let test_wave3_live_wire_codecs () =
           {
             generated_at = 1795254000.0;
             scope_note = "last 7d";
-            overview =
-              {
-                evaluator_status = HEALTHY;
-                fallback_ratio = Some 0.05;
-                last_signal_at = Some 1795253900.0;
-              };
+            overview = { last_signal_at = Some 1795253900.0 };
             calibration =
               {
                 total_verdicts = 20;
@@ -1156,11 +1152,9 @@ let test_wave3_live_wire_codecs () =
                 false_positive_count = 1;
                 false_negative_count = 0;
                 agreement_rate = Some 0.90;
-                fallback_count = 1;
                 distinct_runtime_count = 2;
                 verdicts_with_generator_runtime = 18;
                 distinct_runtime_rate = Some 0.85;
-                recent_fallback_reasons = [ "timeout" ];
                 unreadable_record_count = 0;
               };
             recent_verdicts =
@@ -1170,11 +1164,9 @@ let test_wave3_live_wire_codecs () =
                   task_id = "task-1";
                   task_title = "Ship Wave 3";
                   agent_name = "alpha";
-                  gate = STRUCTURED_TOOL;
                   decision = APPROVE;
                   reason = "";
                   evaluator_runtime = "opus";
-                  fallback_reason = None;
                   notes_hash = valid_hash;
                 };
               ];
@@ -1192,9 +1184,8 @@ let test_wave3_live_wire_codecs () =
                   (Harness_health_graphql_j.string_of_query_root hh_root) );
             ]))
   in
-  Alcotest.(check string) "harness evaluator_status" "healthy" hh.evaluator_status;
-  Alcotest.(check string) "harness gate" "structured_tool"
-    (List.hd hh.recent_verdicts).gate;
+  Alcotest.(check (option (float 0.001))) "harness last verdict"
+    (Some 1795253900.0) hh.last_signal_at;
   Alcotest.(check bool) "harness decision approve" true
     (match (List.hd hh.recent_verdicts).decision with
      | Wire_verification.Harness_approve -> true
@@ -1591,6 +1582,38 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "provider_label": "Slack", "attached": true, "app_state": { "kind": "on_file" }, "enabled": true, "tools": ["slack_post"] }] }|}))
   in
   Alcotest.(check int) "1 attached provider" 1 (List.length oa.providers);
+  let switch_of fields =
+    let row =
+      `Assoc
+        ([ ("provider", `String "slack"); ("app_state", `Assoc [ ("kind", `String "on_file") ]) ]
+         @ fields)
+    in
+    let snap =
+      expect_ok "decode_oauth_attached_tools (switch)"
+        (Wire_keeper_oauth.decode_oauth_attached_tools
+           (`Assoc [ ("keeper", `String "alpha"); ("providers", `List [ row ]) ]))
+    in
+    List.map
+      (fun (p : Wire_keeper_oauth.oauth_attached_provider) -> p.switch)
+      snap.providers
+  in
+  Alcotest.(check bool) "a switch that was not read is neither on nor off" true
+    (switch_of [ ("enabled", `Bool true) ] = [ Wire_keeper_oauth.Switch_on ]
+    && switch_of [ ("enabled", `Bool false) ] = [ Wire_keeper_oauth.Switch_off ]
+    && switch_of [ ("switch_problem", `String "not a list") ]
+       = [ Wire_keeper_oauth.Switch_unreadable "not a list" ]
+    && switch_of [ ("attached", `Bool false) ] = [ Wire_keeper_oauth.Switch_not_connected ]
+    && switch_of [] = [ Wire_keeper_oauth.Switch_unreported ]);
+  let unread =
+    expect_ok "decode_oauth_attached_tools (a service that does not read)"
+      (Wire_keeper_oauth.decode_oauth_attached_tools
+         (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "problem": "the declaration does not read" }] }|}))
+  in
+  Alcotest.(check (list (option bool))) "a service that does not read is not unattached"
+    [ None ]
+    (List.map
+       (fun (p : Wire_keeper_oauth.oauth_attached_provider) -> p.attached)
+       unread.providers);
   let oa_accounts =
     expect_ok "decode_oauth_attached_tools (accounts)"
       (Wire_keeper_oauth.decode_oauth_attached_tools
@@ -1691,7 +1714,7 @@ let test_wave3_live_wire_codecs () =
   let aprev =
     expect_ok "decode_addon_package_preview (live observe/derive/act)"
       (Wire_lane_addon_packages.decode_addon_package_preview
-         (parse_json {|{ "manifest_path": "addons/browser/lane.toml", "package": { "id": "browser", "revision": "1.2.0", "title": "Browser Lane", "ui_category": "browser", "exported_tools": ["browser_open"], "contributions": ["observe", "derive", "act"] }, "execution": { "kind": "host_process" } }|}))
+         (parse_json {|{ "manifest_path": "addons/browser/lane.toml", "execution_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "impact": { "items": [], "complete": true }, "package": { "id": "browser", "revision": "1.2.0", "title": "Browser Lane", "ui_category": "browser", "exported_tools": ["browser_open"], "contributions": ["observe", "derive", "act"] }, "execution": { "kind": "host_process" } }|}))
   in
   Alcotest.(check string) "addon preview id" "browser" aprev.id;
   let cnames =

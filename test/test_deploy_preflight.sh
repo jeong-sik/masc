@@ -82,3 +82,46 @@ if [ -e "$FIXTURE_DIR/prefix" ]; then
 fi
 
 echo "local install refuses runtime.toml before replacing binaries"
+
+# The full gate. This helper accepts every store, and its lease makes .masc, as
+# the real one does.
+cat > "$FIXTURE_DIR/gate-helper" <<'HELPER'
+#!/usr/bin/env bash
+case "$1" in
+    build-commit) echo fixture-commit ;;
+    resolve-workspace)
+        printf 'workspace=resolved\nroot=%s\nsource=explicit_cli\n' "$(cd "$3" && pwd -P)"
+        ;;
+    lease-run)
+        mkdir -p "$3/.masc"
+        shift 4
+        exec env MASC_DEPLOYMENT_LEASE_OWNER_PID=$$ "$@"
+        ;;
+    verify-lease-owner | validate-stores | validate-runtime-config) ;;
+    *) echo "unexpected helper call: $*" >&2; exit 2 ;;
+esac
+HELPER
+chmod +x "$FIXTURE_DIR/gate-helper"
+gate() {
+    MASC_DEPLOYMENT_PREFLIGHT_HELPER="$FIXTURE_DIR/gate-helper" \
+        "$FIXTURE_DIR/repo/scripts/check-runtime-deployment-preflight.sh" "$@"
+}
+
+mkdir "$FIXTURE_DIR/mistyped"
+for run in first second; do
+    if gate --base-path "$FIXTURE_DIR/mistyped" >/dev/null 2>&1; then
+        echo "the $run run of the gate accepted a folder that is no workspace" >&2
+        exit 1
+    fi
+done
+if [ -n "$(ls -A "$FIXTURE_DIR/mistyped")" ]; then
+    echo "the refused gate left files in a folder that is no workspace" >&2
+    exit 1
+fi
+gate --base-path "$FIXTURE_DIR/mistyped" --allow-empty-workspace >/dev/null
+
+mkdir -p "$FIXTURE_DIR/workspace/.masc/config"
+ln -s "$FIXTURE_DIR/workspace" "$FIXTURE_DIR/workspace-link"
+gate --base-path "$FIXTURE_DIR/workspace-link" >/dev/null
+
+echo "the gate refuses a folder that is no workspace on every run and follows a link to one"

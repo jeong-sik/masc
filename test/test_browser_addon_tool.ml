@@ -171,9 +171,9 @@ let scenario () = Eio_main.run (fun env ->
       (match result.structured_content with
        | Some (`Assoc fields) -> not (List.mem_assoc "browserSelection" fields || List.mem_assoc "browserConnection" fields)
        | None|Some _ -> false);
-    let binding=Masc.Browser_binding.of_browser
+    let binding=Masc.Browser_binding.of_client
       {Masc.Browser_selection.route=B.Live_route (Some client_id);reason=Masc.Browser_selection.Explicit_browser}
-      (Masc.Browser_selection.Connected client) in
+      client in
     let projected=Masc.Browser_binding.annotate binding (`Assoc [
       "clientId",`String "forged";"clientId",`String "forged-again";
       "transport",`String "carrier_pigeon";"lane",`String "forged"]) in

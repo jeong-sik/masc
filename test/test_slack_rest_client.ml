@@ -475,6 +475,57 @@ let test_parse_conversations_info_of_a_direct_message () =
     check (option bool) "is_im" (Some true) is_im
   | Error e -> failf "unexpected error: %a" R.pp_error e
 
+(* Who can see a conversation is told to a judge. A field that Slack leaves out,
+   as it does for a direct message, is not a no. *)
+let test_an_answer_says_who_can_see_a_conversation () =
+  let read channel =
+    match
+      R.parse_conversation_audience_response ~status:200
+        ~body:
+          (Yojson.Safe.to_string
+             (`Assoc
+                [ "ok", `Bool true; "channel", `Assoc (("id", `String "C012AB3CD") :: channel) ]))
+    with
+    | Ok audience -> audience
+    | Error e -> failf "unexpected error: %a" R.pp_error e
+  in
+  check bool "a channel" true
+    (read
+       [ "name", `String "general"
+       ; "is_im", `Bool false
+       ; "is_mpim", `Bool false
+       ; "is_private", `Bool true
+       ; "is_ext_shared", `Bool true
+       ; "is_pending_ext_shared", `Bool false
+       ; "num_members", `Int 23
+       ]
+     = { R.conversation_name = Some "general"
+       ; im = Some false
+       ; mpim = Some false
+       ; private_ = Some true
+       ; ext_shared = Some true
+       ; pending_ext_shared = Some false
+       ; im_user_id = None
+       ; num_members = Some 23
+       });
+  check bool "a direct message" true
+    (read [ "is_im", `Bool true; "is_org_shared", `Bool false; "user", `String "U27FFLNF4" ]
+     = { R.conversation_name = None
+       ; im = Some true
+       ; mpim = None
+       ; private_ = None
+       ; ext_shared = None
+       ; pending_ext_shared = None
+       ; im_user_id = Some "U27FFLNF4"
+       ; num_members = None
+       });
+  match
+    R.parse_conversation_audience_response ~status:200
+      ~body:{|{"ok":false,"error":"channel_not_found"}|}
+  with
+  | Error _ -> ()
+  | Ok _ -> fail "a refusal says nothing about a conversation"
+
 let test_build_conversations_members_request () =
   let url, _headers, first =
     R.build_conversations_members_request ~token:"xoxb-secret" ~channel_id:"C1" ~cursor:None
@@ -716,6 +767,8 @@ let test_validate_slack_file_url_ssrf_guard () =
     ; "https://.slack.com/a.png"
     ; "https://files..slack.com/a.png"
     ; "https://files.slack.com./a.png"
+      (* The uri library raises on this host. *)
+    ; "https://99999999999999999999.slack.com/files/a.png"
     ; "https://files.slack.com/a b.png"
     ]
   in
@@ -1353,6 +1406,8 @@ let () =
             test_build_conversations_replies_request_omits_unset_optionals;
           test_case "conversations.info of a direct message" `Quick
             test_parse_conversations_info_of_a_direct_message;
+          test_case "an answer says who can see a conversation" `Quick
+            test_an_answer_says_who_can_see_a_conversation;
           test_case "conversations.members request" `Quick
             test_build_conversations_members_request;
           test_case "conversations.members response" `Quick

@@ -27,7 +27,7 @@ let programme (show : Config.programme Laws.show) =
 
 let for_a_presenter (station : Config.t) (show : Config.programme Laws.show) ~first ~past =
   let about = show.sh_about in
-  let credit name = Option.value (List.assoc_opt name station.credits) ~default:name in
+  let credit = Config.credit station in
   let credited = match about.credit with
     | Some credit -> Some credit
     | None -> Option.map credit show.sh_host in

@@ -117,12 +117,6 @@ val recent_actions_json : Workspace.config -> Yojson.Safe.t
     is missing.  Pinned for the same runtime-include
     reason as {!snapshot_json}. *)
 
-val get_payload : Yojson.Safe.t -> Yojson.Safe.t
-(** Extracts the [payload] field from a JSON args object,
-    returning [`Null] when the field is missing or not an
-    [`Assoc].  Pinned for the same runtime-include
-    consumer reason as {!iso_of_unix}. *)
-
 (** {1 Keeper slot helper (PR-C2)} *)
 
 val with_keeper_slot :

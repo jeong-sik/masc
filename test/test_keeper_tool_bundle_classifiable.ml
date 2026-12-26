@@ -999,6 +999,114 @@ let decode_tool_json ~base_path content =
     else stored
 ;;
 
+let task_batch_name = "masc_batch_add_tasks"
+let task_create_name = "keeper_task_create"
+
+let with_task_batch ~tool_deny f =
+  let cell = ref None in
+  with_bundle_tools ~agent_core:true ~install_eio_context:true ~agent_cell:cell ~tool_deny
+    ~check_bundle:(fun _ bundle _ _ ->
+      let visible name =
+        List.exists (fun (tool : Agent_core.Tool.t) -> tool.schema.name = name) bundle.tools
+      in
+      check bool "fixed tools respect the creation policy"
+        (not (List.mem task_create_name tool_deny)) (visible task_create_name);
+      check bool "fixed tools offer the batch only when creation and batching are allowed"
+        (tool_deny = []) (visible task_batch_name))
+  @@ fun config meta _ () surface _ ->
+  let agent = match !cell with Some agent -> agent | None -> fail "no running agent" in
+  let find name = Agent_core.Tool_set.find name (Agent_core.Agent.tools agent) in
+  check bool "batch schema is deferred on a new turn" true (Option.is_none (find task_batch_name));
+  let loader = match find Keeper_identity_tool_search.tool_name with
+    | Some tool -> tool | None -> fail "missing loader" in
+  let invocation = tool_invocation ~tool_use_id:"load-task-batch" loader in
+  let loaded = Agent_core.Tool.execute ~invocation loader
+      (`Assoc ["names", `List [`String task_batch_name]]) in
+  match tool_deny, find task_batch_name with
+  | [], Some tool -> f config meta tool
+  | [], None ->
+    (match loaded with
+     | Error error -> fail error.Agent_core.Types.message
+     | Ok _ -> fail "agent could not load the task batch")
+  | _ :: _, Some _ -> fail "search installed a denied batch operation"
+  | _ :: _, None ->
+    check bool "the inventory explains the refusal" true
+      (Keeper_capability_surface.tool_row_availability_for_name surface task_batch_name
+       = Some Keeper_capability_surface.Denied_by_profile)
+;;
+
+let test_batch_creation_respects_the_profile () =
+  List.iter (fun name ->
+    with_task_batch ~tool_deny:[name] (fun _ _ _ -> fail "unexpected batch access"))
+    [task_create_name; task_batch_name];
+  let snapshot, catalog = skill_snapshot_and_catalog () in
+  List.iter (fun masc_tools ->
+    let surface = Keeper_capability_surface.create_with_policy ~masc_tools
+        ~tool_deny:[] ~skill_names:None ~global_skill_catalog:catalog
+        ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
+    check bool "restricted Keepers cannot batch-create tasks" true
+      (Keeper_capability_surface.tool_row_availability_for_name surface task_batch_name
+       = Some Keeper_capability_surface.Denied_by_profile))
+    Keeper_masc_tools.[Board_reads; No_tools]
+;;
+
+let test_batch_creation_from_the_loaded_tool () =
+  with_task_batch ~tool_deny:[] @@ fun config meta tool ->
+  ignore (Workspace.init config ~agent_name:(Some meta.name));
+  let goal_id =
+    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "operator")
+            ~title:"Inspect every warehouse" ~measure:Goal_measure_fixture.measure
+            ~procedure:"Record one inspection per warehouse" () with
+    | Ok (goal, _, _) -> goal.id
+    | Error error -> fail (Goal_store.write_error_to_string error)
+  in
+  let submit id items =
+    let invocation = tool_invocation ~tool_use_id:id tool in
+    Agent_core.Tool.execute ~invocation tool (`Assoc ["tasks", `List items])
+  in
+  let backlog () = match Workspace_backlog.read_backlog_r config with
+    | Ok backlog -> backlog | Error detail -> fail detail in
+  let links () = match Workspace_goal_index.read_goal_task_links_authoritative_r config with
+    | Ok links -> links | Error detail -> fail detail in
+  let item title =
+    `Assoc ["title", `String title; "priority", `Int 2; "goal_id", `String goal_id] in
+  let limit = 20 in
+  let titles = List.init limit (fun i -> Printf.sprintf "Inspect warehouse %d" i) in
+  let receipt = match submit "create-checklist" (List.map item titles) with
+    | Error error -> fail error.Agent_core.Types.message
+    | Ok output -> decode_tool_json ~base_path:config.base_path output.Agent_core.Types.content in
+  let ids = Yojson.Safe.Util.(member "task_ids" receipt |> to_list |> List.map to_string) in
+  let saved = backlog () in
+  let saved_links = links () in
+  check int "receipt count" limit Yojson.Safe.Util.(member "count" receipt |> to_int);
+  check int "each item has a different ID" limit (List.length (List.sort_uniq String.compare ids));
+  check (list string) "the goal links exactly the returned IDs"
+    (List.sort String.compare ids)
+    (match List.assoc_opt goal_id saved_links with
+     | Some attached -> List.sort String.compare attached
+     | None -> fail "goal has no links to its new tasks");
+  check (list string) "IDs match the saved rows in request order" ids
+    (List.map (fun (task : Masc_domain.task) -> task.id) saved.tasks);
+  check (list string) "all titles saved" titles
+    (List.map (fun (task : Masc_domain.task) -> task.title) saved.tasks);
+  List.iter (fun (task : Masc_domain.task) ->
+      check (option string) "Keeper is the author" (Some meta.name) task.created_by;
+      check int "item priority" 2 task.priority) saved.tasks;
+  let reject id items =
+    (match submit id items with Error _ -> () | Ok _ -> failf "%s accepted" id);
+    let after = backlog () in
+    check int "refusal does not advance the backlog" saved.version after.version;
+    check bool "refusal leaves existing tasks intact" true (saved.tasks = after.tasks);
+    check bool "refusal leaves goal links intact" true (saved_links = links ())
+  in
+  let first = item "Would have been the first task" in
+  reject "invalid-title" [first; item "  "];
+  reject "forged-author"
+    [first; `Assoc ["title", `String "Forged"; "created_by", `String "somebody-else"]];
+  reject "missing-goal" [first; `Assoc ["title", `String "Bad link"; "goal_id", `String "missing-goal"]];
+  reject "too-many" (first :: List.map item titles)
+;;
+
 let test_tools_list_reads_the_supplied_capability_surface () =
   with_bundle_tools
   @@ fun config _meta _snapshot _composition_plan_index capability_surface tools ->
@@ -1419,6 +1527,10 @@ let () =
     [ ( "the bundle"
       , [ test_case "Addon exports defer and load into the running agent" `Quick
             test_addon_exports_load_into_the_running_agent
+        ; test_case "deferred batch creation commits or rejects all tasks" `Quick
+            test_batch_creation_from_the_loaded_tool
+        ; test_case "a creation denial also removes batch creation" `Quick
+            test_batch_creation_respects_the_profile
         ; test_case "materialized image admission bounds each candidate tool view" `Quick
             test_per_candidate_image_projection
         ; test_case "an image account without its key is offered and says why" `Quick

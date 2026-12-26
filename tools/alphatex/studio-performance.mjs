@@ -1,6 +1,7 @@
 // What a Studio project plays. The page makes its sound from these functions and
 // the host exports the same MIDI from them, so nothing here needs Node or a package.
-import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, midiSourcePattern, tempoEvent } from './midi-source.mjs'
+import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, tempoEvent } from './midi-source.mjs'
+import { scoredPerformance } from './studio-clock.mjs'
 
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
@@ -93,7 +94,8 @@ function trackId(kind, index, channel) {
 }
 
 export function describePerformance(doc, source, sounds = {}) {
-  const info = midiSourceInfo(source), performance = midiSourcePattern(source)
+  const info = midiSourceInfo(source), performance = scoredPerformance(source, doc.sheet)
+  const releases = new Map()
   const tracks = new Map(), tempos = [], meters = [], ports = new Map(), programs = new Map(), started = new Set()
   const addTrack = (index, channel) => {
     const id = trackId(doc.kind, index, channel)
@@ -115,6 +117,10 @@ export function describePerformance(doc, source, sounds = {}) {
     }
     if (event.kind === 'channel') {
       const [status, value, velocity] = event.bytes, type = status & 0xf0, track = addTrack(event.track, status & 15)
+      // An inserted fragment defaults to note-off at velocity zero. Keep
+      // other releases with the note when a bar creates a second attack.
+      if (type === 0x80 && velocity) releases.set(event.id, { kind: 'note-off', velocity })
+      if (type === 0x90 && velocity === 0) releases.set(event.id, { kind: 'note-on-zero' })
       // Any track can set a channel's instrument. A track without notes has the first of its own.
       if (type === 0xc0) {
         programs.set(routeOf(event), value)
@@ -127,8 +133,9 @@ export function describePerformance(doc, source, sounds = {}) {
   }
   for (const note of performance.notes) {
     const track = addTrack(note.track, note.channel)
-    track.notes.push({ id: note.id, track: note.track, tick: note.start, duration: note.duration,
-      port: note.port, channel: note.channel, pitch: note.pitch, velocity: note.velocity })
+    track.notes.push({ id: note.id, off: note.off, track: note.track, tick: note.start, duration: note.duration,
+      port: note.port, channel: note.channel, pitch: note.pitch, velocity: note.velocity,
+      ...(releases.has(note.off) && { release: releases.get(note.off) }) })
   }
   for (const track of tracks.values()) {
     if (ports.has(track.index)) track.ports = ports.get(track.index)
@@ -136,7 +143,8 @@ export function describePerformance(doc, source, sounds = {}) {
   if (Object.keys(sounds).some(id => !tracks.has(id))) throw new Error('Choose a track of the project for a sound')
   if (!tempos.length || tempos[0].tick > 0) tempos.unshift({ tick: 0, bpm: 120 })
   if (!meters.length || meters[0].tick > 0) meters.unshift({ tick: 0, numerator: 4, denominator: 4 })
-  return { ...(doc.warnings ? { warnings: doc.warnings } : {}), ppq: info.timing.ppq, ticks: performance.ticks, tempos, meters, tracks: [...tracks.values()], bars: doc.bars ?? [] }
+  const ticks = Math.max(performance.ticks, doc.sheet?.endTick ?? 0)
+  return { ...(doc.warnings ? { warnings: doc.warnings } : {}), ppq: info.timing.ppq, ticks, tempos, meters, tracks: [...tracks.values()], bars: doc.bars ?? [] }
 }
 
 // Notes of one pitch that share a lane sound on one key, where a release ends
@@ -270,9 +278,9 @@ const settingOf = ([status, controller]) => (status & 0xf0) === 0xc0 ? 'program'
   : (status & 0xf0) !== 0xb0 ? undefined : controller === volumeController ? 'level' : controller === panController ? 'pan' : undefined
 
 // What a file sets for each of its channels, in the order it plays.
-export function fileSounds(source) {
+export function fileSounds(source, sheet) {
   const settings = new Map()
-  for (const event of midiSourcePattern(source).events) {
+  for (const event of scoredPerformance(source, sheet).events) {
     const field = event.kind === 'channel' ? settingOf(event.bytes) : undefined
     if (!field) continue
     if (!settings.has(routeOf(event))) settings.set(routeOf(event), [])
@@ -309,11 +317,12 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   }
   // Existing GP projects store score track names separately from their generated backing.mid.
   const fallbackTrackNames = doc.kind === 'gp' ? doc.trackNames : undefined
-  const performance = midiSourcePattern(source)
+  const performance = scoredPerformance(source, doc.sheet)
+  lasts = Math.max(lasts, doc.sheet?.endTick ?? 0)
   const { left, copies, instruments, settings, partRoutes } = channelPlan(doc.kind, performance, parts, sounds)
   const resets = [...new Set(performance.events.filter(endsExclusive).map(({ tick }) => tick))]
   const partTrack = part => partEvents(part, partRoutes.get(part.id), resets)
-  if (audibleTracks === undefined && !settings.size && !partRoutes.size && !lasts) {
+  if (audibleTracks === undefined && !settings.size && !partRoutes.size && !lasts && !doc.sheet?.clock) {
     return exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partTrack) })
   }
   const audible = audibleTracks && new Set(audibleTracks)

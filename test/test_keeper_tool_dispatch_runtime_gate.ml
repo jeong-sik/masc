@@ -555,7 +555,7 @@ tools-support = false
          check bool "prior applied effect remains in original scope" true
            (List.map (fun (observation : Keeper_repetition_snapshot.observation) ->
               observation.tool_name) prior = ["Write"]);
-         let prepared_prompt = "Finish the original research\n\n[Retained paste correction]\nExact pasted context remains in this turn." in
+         let prepared_prompt = "Finish the original research\n\nContext added to this turn stays in it." in
          let model = Masc.Keeper_gate_replay.compose_model_message ~base_path
            ~user_message:prepared_prompt
            ~inputs:[ resolution_input_exn (Gate.resolution admission) !native_replay_delivery ] in

@@ -103,11 +103,16 @@ jobs:
   # A job of its own, because its token can cancel and start workflow runs.
   # `changes` runs scripts out of the pull request's merge commit, and those must
   # not get that token. This job runs nothing from the pull request.
+  #
+  # It runs on macOS because the older runs it stops hold the Linux runners it
+  # would wait for. Among 2126 jobs started 2026-12-26 07:07-09:31 UTC it
+  # waited 20 minutes (median) for a Linux runner; macOS jobs waited under two.
+  # The work is a few API calls with gh and jq, which both images have.
   stop-older-heads:
     if: >-
       github.event.action == 'synchronize'
       && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
     timeout-minutes: 5
     permissions:
       actions: write
@@ -142,17 +147,29 @@ jobs:
 
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Leave the original five minutes for required checks, plus time for
+    # checkout and selection. A stalled optional step ends on its own.
+    timeout-minutes: 9
     permissions:
       contents: read
+      # Look up an earlier test job only when this diff selects suites.
+      actions: read
     outputs:
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
       rocq: ${{ steps.filter.outputs.rocq }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
+      binary_free: ${{ steps.filter.outputs.binary_free }}
+      suite_since: ${{ steps.filter.outputs.suite_since }}
+      suites: ${{ steps.select.outcome == 'success' && steps.select.outputs.suites || '' }}
+      # A failed selection must fail the optional test job. A successful
+      # selection with no suites (including reuse) starts no runner.
+      run_targeted: >-
+        ${{ steps.filter.outputs.suite_since != '' &&
+            (steps.select.outcome != 'success' || steps.select.outputs.suites != '') }}
     steps:
-      # No checkout and no REST call. The file list is the difference between
+      # The filter needs no checkout or REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
       # lower stack layers included), read with a blobless two-commit fetch:
       # about one second and one megabyte. A native stack is checked once, at
@@ -191,6 +208,8 @@ jobs:
             # The Hive check groups its result under the pull request number
             # (--contextId), which a dispatch does not have.
             echo "graphql_schema=false" >> "$GITHUB_OUTPUT"
+            echo "binary_free=false" >> "$GITHUB_OUTPUT"
+            echo "suite_since=" >> "$GITHUB_OUTPUT"
             case "${DISPATCH_DASHBOARD_SINCE:-}" in
               "") ;;
               *)
@@ -222,38 +241,25 @@ jobs:
           mkdir -p "$decider"
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
-          src="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA")"
-          case "$src" in
-            true|false) ;;
-            *) echo "unexpected answer from the decision script: $src" >&2; exit 1 ;;
-          esac
-          echo "src=$src" >> "$GITHUB_OUTPUT"
-          rocq="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer rocq-proofs)"
-          case "$rocq" in
-            true|false) ;;
-            *) echo "unexpected rocq-proofs answer from the decision script: $rocq" >&2; exit 1 ;;
-          esac
-          echo "rocq=$rocq" >> "$GITHUB_OUTPUT"
-          radio_web="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer radio-web)"
-          case "$radio_web" in
-            true|false) ;;
-            *) echo "unexpected radio-web answer from the decision script: $radio_web" >&2; exit 1 ;;
-          esac
-          echo "radio_web=$radio_web" >> "$GITHUB_OUTPUT"
-          graphql_schema="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer graphql-schema)"
-          case "$graphql_schema" in
-            true|false) ;;
-            *) echo "unexpected graphql-schema answer from the decision script: $graphql_schema" >&2; exit 1 ;;
-          esac
-          echo "graphql_schema=$graphql_schema" >> "$GITHUB_OUTPUT"
-          since="$(python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" --answer dashboard-since)"
-          if [ "$since" = none ]; then
-            since=""
-          elif ! printf '%s' "$since" | grep -Eqx '[0-9a-f]{40}'; then
-            echo "unexpected dashboard answer from the decision script: $since" >&2
-            exit 1
-          fi
-          echo "dashboard_since=$since" >> "$GITHUB_OUTPUT"
+          # Fetch and diff a stack base once. An incomplete decision must
+          # fail this required job, since skipped checks satisfy the ruleset.
+          python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" \
+            --paths-out "$RUNNER_TEMP/pr-paths" |
+            jq -ers '
+              def flag: if type == "boolean" then tostring else error("invalid check flag") end;
+              def base: if . == null then ""
+                        elif type == "string" and test("^[0-9a-f]{40}\\z") then .
+                        else error("invalid diff base") end;
+              if length == 1 then .[0] else error("expected one check plan") end |
+              if has("suite_since") and has("dashboard_since") then . else error("missing diff base") end |
+              "src=\(.src|flag)",
+              "rocq=\(.rocq|flag)",
+              "radio_web=\(.radio_web|flag)",
+              "graphql_schema=\(.graphql_schema|flag)",
+              "binary_free=\(.binary_free|flag)",
+              "dashboard_since=\(.dashboard_since|base)",
+              "suite_since=\(.suite_since|base)"
+            ' >> "$GITHUB_OUTPUT"
 
       # The second thing this required job answers: if this pull request chooses
       # to add or edit optional changelog fragments under changelog.d/, are they
@@ -353,14 +359,14 @@ jobs:
       # test skips, except the one named below: it needs ffmpeg, which the
       # runner image does not carry. A failure fails `changes`, and
       # `type-check` is then skipped until a push fixes it.
-      - name: Check out the radio add-on and its scripts
-        if: steps.filter.outputs.radio_web == 'true'
+      - name: Check out the merge tree for suite selection and the radio tests
+        id: source
+        if: steps.filter.outputs.suite_since != '' || steps.filter.outputs.radio_web == 'true'
+        continue-on-error: ${{ steps.filter.outputs.radio_web != 'true' }}
+        timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: |
-            addons
-            scripts
 
       # Wheels only, each pinned by hash, nothing resolved on the runner.
       - name: Install the radio add-on's Python packages
@@ -382,55 +388,33 @@ jobs:
             --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
           "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
 
-  # `targeted-ocaml` is not required and can take over an hour, and a restack
-  # starts two runs for one head (see the note above `jobs`). The second of the
-  # two leaves the suites to the first (task-5834): this job then selects
-  # nothing and names the first run in its summary. It does so only when the
-  # first run checks out the same merge commit and has not ended or ended in
-  # success (scripts/ci/pr_first_run.py). The required jobs run in every run.
-  #
-  # The decision is made once, when this job runs. If the first run fails or is
-  # cancelled after that, the second does not start the tests: the failed or
-  # cancelled check stays on the head. Re-run the first run's failed jobs, or
-  # all jobs of the second run: a re-run selects its suites without looking for
-  # another run.
-  select-ocaml-suites:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      # Lists this workflow's runs of the same head.
-      actions: read
-    outputs:
-      suites: ${{ steps.select.outputs.suites }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Select OCaml suites affected by the pull request
+      # Suite selection and execution are optional. Leave the required
+      # checks independent of selection errors, including checkout failure
+      # when the radio tests did not need the source tree.
+      - name: Select Dune suites from the same paths as the required checks
         id: select
+        if: steps.filter.outputs.suite_since != '' && steps.source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SINCE: ${{ steps.filter.outputs.suite_since }}
         shell: bash
         run: |
           set -euo pipefail
-          # The merge commit's first parent is this PR's base, including for
-          # a stack member. Select against the same tree the test job runs.
-          suites="$(git diff --name-only --no-renames -z HEAD^1 HEAD \
-            | python3 scripts/ci/pr_targeted_suites.py)"
-          # Leave the suites to the first run of this merge commit, if it stands
-          # (see the note above this job). A list that cannot be read is no
-          # reason to skip a test, so this run then tests too.
+          suites="$(env -u GH_TOKEN python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+          # A restack can start two runs for one head. Reuse only an active
+          # or successful test job for the same merge commit and diff base.
+          # A rerun always selects its own tests.
           if [ -n "$suites" ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
             runs="$RUNNER_TEMP/runs-of-this-head.json"
             if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" > "$runs" \
-              && first="$(python3 scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" < "$runs")"; then
+              && first="$(python3 scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" --since "$SINCE" < "$runs")"; then
               if [ -n "$first" ]; then
                 echo "::notice title=OCaml suites run in another run::$first tests the same merge commit $GITHUB_SHA"
-                printf 'The OCaml suites of merge commit `%s` run in %s, not here.\n' "$GITHUB_SHA" "$first" >> "$GITHUB_STEP_SUMMARY"
+                printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$first" >> "$GITHUB_STEP_SUMMARY"
                 suites=""
               fi
             else
@@ -439,12 +423,19 @@ jobs:
           fi
           printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
 
+  binary-free:
+    needs: changes
+    if: needs.changes.outputs.binary_free == 'true'
+    uses: ./.github/workflows/pr-python-bin-free.yml
+
   targeted-ocaml:
-    needs: [select-ocaml-suites]
-    if: needs.select-ocaml-suites.outputs.suites != ''
+    # The earlier-run lookup matches this name and the called test suite.
+    name: targeted-ocaml ${{ needs.changes.outputs.suite_since }}
+    needs: changes
+    if: needs.changes.outputs.run_targeted == 'true'
     uses: ./.github/workflows/test.yml
     with:
-      suite: ${{ needs.select-ocaml-suites.outputs.suites }}
+      suite: ${{ needs.changes.outputs.suites }}
 
   type-check:
     needs: [changes]

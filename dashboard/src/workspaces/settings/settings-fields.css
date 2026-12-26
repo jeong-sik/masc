@@ -16,6 +16,7 @@
 }
 
 .set-page-head h2 {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   color: var(--fg-1);
   font-size: var(--fs-16);
@@ -101,6 +102,7 @@
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
 }
 
 .set-section-head {
@@ -340,135 +342,6 @@
   gap: var(--chip-gap);
 }
 
-/* A control under the save bar counts as out of view, so focus scrolls it
-   above the bar (WCAG 2.2 SC 2.4.11). The bar sits in the main scroller; the
-   room is the bar's height and a gap. A sticky drawer ends above it too. */
-.ap-main:has(.set-save-dock:not(:empty)) {
-  --set-save-bar-base-room: 4.5rem;
-  --set-save-bar-room: var(--set-save-bar-base-room);
-  scroll-padding-bottom: var(--set-save-bar-room);
-}
-
-/* On a narrow phone the bar's words take their own rows above the buttons. */
-@media (max-width: 30rem) {
-  .ap-main:has(.set-save-dock:not(:empty)) { --set-save-bar-base-room: 7rem; }
-}
-
-/* The save bar and what came of a save stay at the bottom of the page, in view wherever it is scrolled. */
-.set-save-dock {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.set-save-dock:empty {
-  display: none;
-}
-
-.set-save-dock > .ap-error,
-.set-save-dock > .set-receipt {
-  background-color: var(--bg-2);
-}
-
-.set-dry-run {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-  max-height: 50vh;
-  overflow-y: auto;
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
-  background: var(--bg-1);
-  box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
-}
-
-.set-dry-run h3 {
-  margin: 0;
-  font-weight: 600;
-  font-size: var(--fs-14);
-}
-
-.set-save-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-2);
-  box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
-}
-
-.set-save-bar[data-edited] {
-  border-color: var(--warn-border);
-}
-
-.set-save-bar-text {
-  color: var(--fg-2);
-  font-size: var(--fs-13);
-}
-
-/* At rest the words may wrap beside the one button. */
-.set-save-bar:not([data-edited]) .set-save-bar-text {
-  flex: 1 1 14rem;
-}
-
-.set-save-bar[data-edited] .set-save-bar-text {
-  color: var(--warn-fg);
-  font-weight: 600;
-}
-
-.set-save-bar-actions {
-  display: flex;
-  margin-left: auto;
-  gap: var(--sp-2);
-}
-
-.ap-main:has(.set-dry-run) {
-  --set-save-bar-room: calc(var(--set-save-bar-base-room) + var(--sp-2) + 50vh);
-}
-
-/* What to know about a waiting edit stands on its own row under the bar. The list scrolls past its height, so the room grows by that
-   height and one gap whatever the bar's first row does. */
-.ap-main:has(.set-save-bar-notices) {
-  --set-save-bar-notices-height: 3.5rem;
-  --set-save-bar-room: calc(var(--set-save-bar-base-room) + var(--sp-2) + var(--set-save-bar-notices-height));
-}
-
-.set-save-bar-notices {
-  order: 1;
-  display: flex;
-  flex-basis: 100%;
-  flex-direction: column;
-  gap: var(--sp-1);
-  max-height: var(--set-save-bar-notices-height);
-  overflow-y: auto;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--fg-2);
-  font-size: var(--fs-12);
-}
-
-.set-save-bar-notices li {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-/* A long value breaks instead of widening the bar. */
-.set-save-bar-notices strong,
-.set-save-bar-notices span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 /* One card per changed field: the value now, the value after a save. */
 .set-change-cards {
   display: flex;
@@ -533,12 +406,6 @@
   grid-column: 1 / -1;
   margin: 0;
   color: var(--warn-fg);
-  font-size: var(--fs-12);
-}
-
-.set-diff-details > summary {
-  cursor: pointer;
-  color: var(--fg-2);
   font-size: var(--fs-12);
 }
 

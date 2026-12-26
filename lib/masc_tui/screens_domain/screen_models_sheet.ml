@@ -45,8 +45,8 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
       | None when Option.is_none keeper.order ->
           T.text Bad (say view ~ko:"아직 모델이 없습니다" ~en:"No model yet")
       | None when Option.is_some (Models_rows.halt view.settings) ->
-          T.text Bad (say view ~ko:"답하지 않습니다" ~en:"Does not answer")
-      | None -> T.text Bad (say view ~ko:"답할 수 없습니다" ~en:"Cannot answer")
+          T.text Bad (say view ~ko:"응답하지 않습니다" ~en:"Does not answer")
+      | None -> T.text Bad (say view ~ko:"응답할 수 없습니다" ~en:"Cannot answer")
       | Some { order; step; _ } ->
           let step =
             Option.bind
@@ -242,8 +242,8 @@ let value view (value : Models_value.t) text =
     foot = note;
   }
 
-let window view store : Models_panel.t -> Screen_models_window.t = function
-  | Model choice -> Screen_models_choice.window view choice
+let window ~rows view store : Models_panel.t -> Screen_models_window.t = function
+  | Model choice -> Screen_models_choice.window ~rows view choice
   | Keepers finder -> keepers view finder
   | Orders finder -> orders view finder
   | Find finder -> find view finder

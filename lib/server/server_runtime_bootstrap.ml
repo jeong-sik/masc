@@ -974,6 +974,25 @@ let fixed_domains () =
   + (if Env_config.Transport.serving_domain_enabled () then 1 else 0)
 ;;
 
+(* One budget for every domain of this process. The execution codec is
+   needed as early as boot recovery: an open Keeper checkpoint can name
+   its request journal. Its workers outlive the session switch. *)
+let start_execution_codec ~runtime_sw ~domain_mgr =
+  let budget =
+    match
+      Domain_budget.plan ~recommended:(Domain.recommended_domain_count ())
+        ~fixed:(fixed_domains ()) ~override:(Env_config.Executor.domain_count_override ())
+    with
+    | Ok budget -> budget
+    | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))
+  in
+  match Runtime_agent_execution_runtime.initialize ~sw:runtime_sw ~domain_mgr
+          ~domain_count:budget.Domain_budget.execution_codec with
+  | Ok () -> budget
+  | Error error ->
+    raise (Owner_initialization_failed (Native_execution_runtime_failed error))
+;;
+
 let initialize_owner_state_blocking
       ~sw
       ~runtime_sw
@@ -1184,7 +1203,7 @@ let initialize_owner_state_blocking
      a-persons-keeper-runs-on-the-engine, S1). *)
   let fresh_root = Server_bootstrap_maintenance.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
-  let state, t1, failed_operations, prepared_keeper_persistence =
+  let state, t1, failed_operations, prepared_keeper_persistence, budget =
     match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
       (fun ~runtime_config_path:locked_runtime_config_path ->
   (* Keep constructor configuration reads, runtime publication and owner
@@ -1289,6 +1308,7 @@ let initialize_owner_state_blocking
     Keeper_failed_operation_retry.of_installed_owners
       ~base_path:(Mcp_server.workspace_config state).base_path
   in
+  let budget = start_execution_codec ~runtime_sw ~domain_mgr in
   let prepared_keeper_persistence =
     match
       Server_bootstrap_loops.prepare_keeper_persistence
@@ -1303,7 +1323,7 @@ let initialize_owner_state_blocking
         (Owner_initialization_failed
            (Keeper_persistence_preparation_failed error))
   in
-  (state, t1, failed_operations, prepared_keeper_persistence)) with
+  (state, t1, failed_operations, prepared_keeper_persistence, budget)) with
     | Ok initialized -> initialized
     | Error detail ->
       raise (Owner_initialization_failed (Runtime_config_read_failed detail))
@@ -1343,22 +1363,13 @@ let initialize_owner_state_blocking
    | Ok () -> ()
    | Error rejections ->
      raise (Owner_initialization_failed (Message_rows_rejected rejections)));
-  (* One budget for every domain of the process. *)
-  let budget =
-    match
-      Domain_budget.plan ~recommended:(Domain.recommended_domain_count ())
-        ~fixed:(fixed_domains ()) ~override:(Env_config.Executor.domain_count_override ())
-    with
-    | Ok budget -> budget
-    | Error error -> raise (Owner_initialization_failed (Domain_budget_exceeded error))
-  in
   (* What refuses a start for a setting or a stored record is above this line, and
      what can write a Lane record is below it. *)
   Startup_progress.enter Startup_progress.Removing_unnamed_evidence;
   Server_lane_evidence_sweep.finish evidence_sweep;
   Startup_progress.enter Startup_progress.Starting_executors;
-  (* The pools belong to the outer runtime switch, like the codec runtime
-     below. Graceful shutdown fails the session switch [sw]. A cancelled
+  (* The pools belong to the outer runtime switch, like the codec runtime.
+     Graceful shutdown fails the session switch [sw]. A cancelled
      service may still submit pool work from a [Cancel.protect] cleanup (a
      cancelled completion review rereads its verifier records through
      [Lane_addon_tool_request_owner.load_chain]). Workers on [sw] would be
@@ -1372,15 +1383,9 @@ let initialize_owner_state_blocking
   install_domain_pool_references ~read:read_pool domain_pool;
   Server_pending_confirm_expiry.start ~sw ~clock ~mono_clock ~state;
   Systhread_host.start ~minor_heap ();
-  (match Runtime_agent_execution_runtime.initialize ~sw:runtime_sw ~domain_mgr
-      ~domain_count:budget.Domain_budget.execution_codec with
-   | Ok () -> ()
-   | Error error ->
-     raise (Owner_initialization_failed (Native_execution_runtime_failed error)));
   (* Owners are registered and shutdown fences restored, but no Keeper loop
-     has been claimed or started. Canonical journal projection now has its
-     application-owned runtime; its Eio reads run outside registry locks and
-     operation Store transactions. *)
+     has been claimed or started. Direct operations can now be settled
+     outside registry locks and operation Store transactions. *)
   let runtime = match Runtime_agent_execution_runtime.get () with
     | Some runtime -> runtime
     | None -> raise (Owner_initialization_failed Native_execution_runtime_unavailable) in
@@ -2157,40 +2162,6 @@ let boot_stage_recorder () =
     record ()
 ;;
 
-(* The first read of a Task's history builds the page index ([Task.history])
-   and the events index ([masc_task_history]) from the whole journal, hundreds
-   of megabytes in a long-lived workspace. Building both at boot keeps that
-   wait away from the person who asks first. *)
-let warm_task_history config =
-  let started = Time_compat.now () in
-  let read () =
-    let page = Task.History_page.read ~config ~task_id:"__prewarm__" ~max_events:1 () in
-    ignore
-      (Task.Tool.task_history_events_json config ~task_id:"__prewarm__" ~limit:1
-       : Yojson.Safe.t);
-    page
-  in
-  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
-  | Ok _ ->
-    Log.Server.info "task history indexes built in %.0fms"
-      ((Time_compat.now () -. started) *. 1000.0)
-  | Error error ->
-    let detail =
-      match error with
-      | Task.History_page.Invalid_request -> "invalid history request"
-      | Invalid_cursor -> "invalid history cursor"
-      | Source_changed -> "the history changed while it was read"
-      | Invalid_event { file; offset } ->
-        Printf.sprintf "invalid history event file=%S offset=%d" file offset
-      | Invalid_layout { entry } -> Printf.sprintf "invalid history layout entry=%S" entry
-      | Source_unavailable -> "the history is unavailable"
-    in
-    Log.Server.warn "task history indexes were not built: %s" detail
-  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-  | exception exn ->
-    Log.Server.warn "task history indexes were not built: %s" (Printexc.to_string exn)
-;;
-
 let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~failed_operations ~boot_stage
     ~ready_notification ~startup_banner state =
   let failures =
@@ -2252,9 +2223,6 @@ let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~failed_operations ~boot_
           Server_telegram_in_process_gateway.start ~sw ~env ~state;
           boot_stage "telegram_gateway.end")
       ; startup_banner
-      ; task_history_prewarm = (fun () ->
-          let config = Mcp_server.workspace_config state in
-          Eio.Fiber.fork ~sw (fun () -> warm_task_history config))
       }
   in
   match failures with

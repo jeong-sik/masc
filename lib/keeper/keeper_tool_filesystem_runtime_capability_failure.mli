@@ -13,8 +13,7 @@
     [observe_capability_recovery_failure],
     [observe_capability_write_primary_failure] and
     [observe_capability_write_cleanup_failure] are the log lines they are
-    built from; each starts with [WRITE_AUDIT].
-    [Keeper_tool_filesystem_runtime] includes this module. *)
+    built from; each starts with [WRITE_AUDIT]. *)
 
 val capability_write_failure_json :
   Fs_compat.capability_write_failure ->

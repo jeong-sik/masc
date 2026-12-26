@@ -18,7 +18,10 @@ let search_limit = 5
 let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)
 
 let handle_mvcc ~keeper_name ~base_path selection =
-  let scrub_fact = World_memory_types.(scrub_fact ~reader:(Keeper_reader keeper_name)) in
+  let fact_json fact =
+    World_memory_types.scrub_fact ~reads_keeper:(String.equal keeper_name) fact
+    |> World_memory_types.world_fact_to_json
+  in
   let ok_data json =
     Keeper_tool_execution.success_data
       (`Assoc [ "ok", `Bool true; "backend", `String "sqlite_wal_mvcc"; "workspace_memory", json ])
@@ -26,48 +29,40 @@ let handle_mvcc ~keeper_name ~base_path selection =
   let err_of e =
     failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_store.error_to_string e)
   in
+  let with_snapshot project =
+    match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
+    | Ok snapshot -> ok_data (project snapshot)
+    | Error e -> err_of e
+  in
   match selection with
   | Inventory ->
-    (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
-     | Ok { facts; entries; digest = digest_opt; _ } ->
-       let shared_facts =
-         List.filter
-           (fun (f : World_memory_types.world_fact) ->
-              not (World_memory_types.is_private_scope f.scope))
-           facts
-       in
-       let canonical_count =
-         List.length
-           (List.filter
-              (fun (f : World_memory_types.world_fact) -> f.lifecycle = Canonical)
-              shared_facts)
-       in
-       ok_data
-         (`Assoc
-            [ "status", `String "available"
-            ; "fact_count", `Int (List.length shared_facts)
-            ; "canonical_count", `Int canonical_count
-            ; "index_count", `Int (List.length entries)
-            ; ( "digest"
-              , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json digest_opt )
-            ])
-     | Error e -> err_of e)
+    with_snapshot (fun snapshot ->
+      let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count snapshot in
+      let canonical_count =
+        List.fold_left
+          (fun n (f : World_memory_types.world_fact) -> if f.lifecycle = Canonical then n + 1 else n)
+          0 facts
+      in
+      `Assoc
+        [ "status", `String "available"
+        ; "fact_count", `Int (List.length facts)
+        ; "canonical_count", `Int canonical_count
+        ; "conflict_count", `Int conflict_count
+        ; "index_count", `Int (List.length snapshot.entries)
+        ; "digest", Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json snapshot.digest
+        ])
   | Index ->
-    (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
-     | Ok { facts; entries; _ } ->
-       let shared_facts =
-         facts
-         |> List.filter (fun (f : World_memory_types.world_fact) ->
-              is_shared_workspace_scope f.scope)
-         |> List.map scrub_fact
-       in
-       ok_data
-         (`Assoc
-            [ "status", `String "available"
-            ; "claims", `List (List.map World_memory_types.world_fact_to_json shared_facts)
-            ; "index", `List (List.map World_memory_types.index_entry_to_json entries)
-            ])
-     | Error e -> err_of e)
+    with_snapshot (fun snapshot ->
+      let facts, conflicts = World_memory_view.shared_facts_and_conflict_endpoints snapshot in
+      let endpoints (from_fact_id, to_fact_id) =
+        `Assoc [ "from_fact_id", `String from_fact_id; "to_fact_id", `String to_fact_id ]
+      in
+      `Assoc
+        [ "status", `String "available"
+        ; "claims", `List (List.map fact_json facts)
+        ; "conflicts", `List (List.map endpoints conflicts)
+        ; "index", `List (List.map World_memory_types.index_entry_to_json snapshot.entries)
+        ])
   | Briefing ->
     (match World_memory_store.latest_digest ~base_path with
      | Ok None -> ok_data (`Assoc [ "status", `String "pending"; "briefing", `Null ])
@@ -98,11 +93,10 @@ let handle_mvcc ~keeper_name ~base_path selection =
      | Ok (Some (fact, _edges)) when not (is_shared_workspace_scope fact.scope) ->
        ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
-       let scrubbed = scrub_fact fact in
        ok_data
          (`Assoc
             [ "found", `Bool true
-            ; "fact", World_memory_types.world_fact_to_json scrubbed
+            ; "fact", fact_json fact
             ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
             ])
      | Error e -> err_of e)

@@ -20,6 +20,7 @@
   masc_config
   masc_core
   masc.media_format
+  masc.result_list
   masc_process
   fs_compat
   unix

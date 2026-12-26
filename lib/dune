@@ -47,6 +47,11 @@
   keeper_tool_filesystem_runtime_capability_failure
   keeper_tool_filesystem_runtime_created_directory_report
   keeper_tool_filesystem_runtime_publication
+  keeper_host_write_place
+  keeper_host_write_gate
+  keeper_host_write_commit
+  keeper_host_write_content
+  keeper_host_write_edit
   keeper_unified_prompt_event_fields
   keeper_wake_reply_delivery
   keeper_msg_async_types
@@ -137,6 +142,7 @@
   keeper_chat_store_paths
   keeper_chat_store_redaction
   keeper_chat_store_row_codec
+  keeper_chat_store_row_fields
   keeper_chat_store_delivery_rules
   keeper_chat_store_provenance_index
   keeper_chat_store_index_sidecar
@@ -221,6 +227,7 @@
   masc.agent_core.digest
   masc.agent_core.large_array
   masc.dashboard_link
+  masc.url_text
   h2
   eio
   eio.unix
@@ -272,6 +279,7 @@
   masc.voice_runtime_overlay
   masc.voice_bridge_core
   masc.exec_policy
+  masc.executable_provenance
   masc.keeper_registry
   masc.keeper_tool_name
   masc.keeper_checkpoint_ref
@@ -285,7 +293,6 @@
   masc.keeper_portrait
   masc.keeper_metrics
   masc.keeper_failure_taxonomy
-  masc.keeper_paste_naming
   masc.keeper_types
   masc.keeper_types_profile_sandbox
   masc.keeper_heartbeat_laws
@@ -440,6 +447,7 @@
   masc.patch_walk_store
   ; Graphql_patch_edits names the tool-cable law that a save broke.
   masc.tool_cable_laws
+  masc.slack_audience_laws
   ; Keeper_check_verdict keeps a failure's steps in its [items], and
   ; Keeper_check_chain asks it whether a failure shrank.
   masc.failure_progress_laws

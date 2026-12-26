@@ -38,3 +38,8 @@ Print Assumptions who_accepts_presents.
 Print Assumptions only_an_invitation_is_declined.
 Print Assumptions a_presenter_stays_until_the_end.
 Print Assumptions the_past_keeps_its_presenters.
+Print Assumptions a_presenter_has_one_microphone.
+Print Assumptions a_shift_reserves_its_microphone.
+Print Assumptions a_substitute_needs_an_accepted_shift.
+Print Assumptions relief_cannot_displace_the_presenter.
+Print Assumptions a_newsroom_badge_alone_gives_no_microphone.

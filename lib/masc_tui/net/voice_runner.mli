@@ -105,7 +105,9 @@ val http_and_local_backend :
     paths) in a systhread with [/dev/null] stdio redirection and
     [SIGINT -> SIGTERM -> SIGKILL] child reaping, reading raw WAV bytes and
     posting them to [POST /api/v1/voice/transcribe] ([Content-Type: audio/wav])
-    on {!Io_domain}, and unlinking temporary audio files on every exit path. *)
+    on {!Io_domain}, and unlinking temporary audio files on every exit path.
+    The server gives each speech endpoint its own time and may ask several, so
+    the wait for the transcript ends with its answer or with {!Cancel_ptt}. *)
 
 type t
 

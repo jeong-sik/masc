@@ -285,7 +285,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         ; "/api/v1/operator/digest"
         ];
       (* Commit a Keeper owned by a_member to test ownership-scoped memory diff,
-         sandbox telemetry, board_reader_of, and SSE event visibility filtering. *)
+         sandbox telemetry, board_reader, and SSE event visibility filtering. *)
       let member_uid = user_of t a_member in
       (match
          Z.commit
@@ -411,7 +411,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
               [ admin, admin_csrf, "non-owner Admin", "member-owned-keeper"
               ; a_member, member_csrf, "non-owner Worker", "other-keeper"
               ]));
-      (* Direct unit checks: authorize, board_reader_of, observer_event_visible_to,
+      (* Direct unit checks: authorize, board_reader, observer_event_visible_to,
          strip_single_user_auth_headers, and live revocation on principal disable. *)
       let trusted =
         match Z.read t.routes.R.zone with
@@ -453,7 +453,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         | Ok auth -> auth
       in
       (match
-         Server_account_dashboard_bridge.board_reader_of
+         Masc.Keeper_access.board_reader
            ~state:admin_auth.Server_account_dashboard_bridge.state
            admin_auth.Server_account_dashboard_bridge.caller
        with
@@ -468,7 +468,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
        | Masc_board_handlers.Board_access.Operator ->
          Alcotest.fail "multi-account Admin must never get Operator board access");
       (match
-         Server_account_dashboard_bridge.board_reader_of
+         Masc.Keeper_access.board_reader
            ~state:member_auth.Server_account_dashboard_bridge.state
            member_auth.Server_account_dashboard_bridge.caller
        with
@@ -638,7 +638,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
            ; "visibility", `Assoc [ "kind", `String "keeper"; "keeper", `String "member-owned-keeper" ]
            ]);
       (* Register an Operator Keeper and check dual-ownership (#55931 / D4) across memory,
-         sandbox, board_reader_of, lane_addons, and private SSE events. *)
+         sandbox, board_reader, lane_addons, and private SSE events. *)
       let op_engine =
         match Engine_name.of_string "op-fleet-keeper" with
         | Ok name -> name
@@ -732,7 +732,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
                  ~about:(keeper_about "op-fleet-keeper")
                  (`Assoc [ "type", `String "keeper_chat_appended"; "name", `String "op-fleet-keeper" ])));
       (match
-         Server_account_dashboard_bridge.board_reader_of
+         Masc.Keeper_access.board_reader
            ~state:state_with_op
            admin_auth.Server_account_dashboard_bridge.caller
        with
@@ -804,7 +804,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
               ; "visibility", `Assoc [ "kind", `String "operator" ]
               ]));
       (match
-         Server_account_dashboard_bridge.board_reader_of
+         Masc.Keeper_access.board_reader
            ~state:state_with_op
            admin_pat_auth.Server_account_dashboard_bridge.caller
        with
@@ -1023,7 +1023,7 @@ let dashboard_bridge_live_engine_regressions () =
          /api/v1/operator/confirm WITHOUT X-Masc-Agent or Bearer must NOT fail with
          "operator request actor is required". *)
       List.iter
-        (fun path ->
+        (fun (path, body) ->
           let reply =
             send
               admin
@@ -1031,13 +1031,15 @@ let dashboard_bridge_live_engine_regressions () =
               ~meth:"POST"
               ~path
               ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-              ~body:{|{}|}
+              ~body
           in
           Alcotest.(check bool)
             (path ^ " does not reject cookie-Admin for missing single-user actor header: " ^ reply.body)
             false
             (contains ~sub:"operator request actor is required" reply.body))
-        [ "/api/v1/operator/action"; "/api/v1/operator/confirm" ];
+        [ "/api/v1/operator/action", {|{"action_type":"broadcast","payload":{"message":"hello"}}|}
+        ; "/api/v1/operator/confirm", {|{"confirm_token":"nobody-was-given-this"}|}
+        ];
       (* GET /api/v1/operator/digest binds the Auth_gate Admin principal, not a
          spoofed X-Masc-Agent or ?actor=, and never consults single-user Server_auth. *)
       let digest =
@@ -1065,6 +1067,60 @@ let dashboard_bridge_live_engine_regressions () =
            ~path:Server_account_dashboard_bridge.observer_events_path
            ~headers:[ "Last-Event-ID", "not-an-int" ])
           .status)))
+;;
+
+(* An Admin who types a capital letter gave a name, so the answer says which
+   rule it breaks. A percent-encoded letter is that letter: the handler reads
+   the Keeper the door judged. *)
+let a_keeper_path_names_its_keeper_or_says_why_not () =
+  with_installation (fun t ->
+    Eio.Switch.run (fun sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
+      with_unified_router ~t ~sw ~state (fun router ->
+      let admin = fresh_browser () in
+      Alcotest.(check int)
+        "Admin signs in"
+        200
+        (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
+      let csrf = csrf_of t admin in
+      let post path =
+        send
+          admin
+          router
+          ~meth:"POST"
+          ~path
+          ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+          ~body:{|{}|}
+      in
+      let refused = post "/api/v1/keepers/Foo/up" in
+      Alcotest.(check (pair int (option string)))
+        "the Admin is told which rule the name breaks"
+        (400, Some (Masc.Keeper_config.invalid_name_error "Foo"))
+        ( refused.status
+        , match member "error" refused with
+          | Some (`String reason) -> Some reason
+          | Some _ | None -> None );
+      (match
+         Authz_keeper.register_operator
+           t.routes.R.zone
+           ~author:Authz_records.Author.Local_operator
+           (get_ok (Engine_name.of_string "alice"))
+       with
+       | Ok () -> ()
+       | Error error -> Alcotest.fail (Authz_keeper.error_detail error));
+      let config_answer name =
+        let answer = post ("/api/v1/keepers/" ^ name ^ "/config") in
+        answer.status, answer.body
+      in
+      let alice = config_answer "alice" in
+      Alcotest.(check int)
+        "the Admin reaches the handler, which finds no saved Keeper"
+        404
+        (fst alice);
+      Alcotest.(check (pair int string))
+        "an encoded letter names the same Keeper"
+        alice
+        (config_answer "al%69ce"))))
 ;;
 
 (* Unified L3 RBAC matrix covering D1, D2, D3, D4, and #55931 Keeper subpath privacy:
@@ -1541,6 +1597,10 @@ let suites =
             "dashboard bridge live engine regressions"
             `Quick
             dashboard_bridge_live_engine_regressions
+      ; Alcotest.test_case
+            "a Keeper path names its Keeper or says why not"
+            `Quick
+            a_keeper_path_names_its_keeper_or_says_why_not
       ; Alcotest.test_case
             "unified RBAC D1/D2/D3/D4 and #55931 Keeper subpath privacy matrix"
             `Quick

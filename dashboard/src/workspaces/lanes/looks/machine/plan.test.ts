@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { MUCH_BACKLOG, type LanesScene, type SceneEnd } from '../scene'
 import { NOW, end, flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
-import { freshLines, lineOf, NO_LINES } from './cables'
+import { FIGURE_ROW, freshLines, lineOf, NO_LINES, plugRow } from './cables'
 import { reachedBy } from './display'
 import { boxOf, groundOf, planOf, type Held } from './plan'
 import type { Rect } from './type'
@@ -20,8 +20,7 @@ function crowd(working_: number, fed: number, idle: number, flows: number): Lane
   return scene([...at, ...gets, ...rests], Array.from({ length: flows }, (_, i) => flow(`f${i}`, i, names.filter((_n, j) => j % flows === i).map((name, j) => [name, 400 - i * 9 - j]))))
 }
 
-const hand = { point: () => {}, open: () => {}, connect: () => {}, move: () => {}, refusal: () => null, switchFlow: () => {} }
-const pressed = (made: ReturnType<typeof plan>['plan'], facts: LanesScene) => groundOf(made, facts, { work: [], rest: [], ended: new Map(), day: false }, hand)
+const pressed = (made: ReturnType<typeof plan>['plan'], facts: LanesScene) => groundOf(made, facts, { work: [], rest: [], ended: new Map(), day: false })
 const apart = (a: Rect, b: Rect): boolean => a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01
 const inside = (a: Rect, b: Rect): boolean => a.x >= b.x - 0.01 && a.y >= b.y - 0.01 && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01
 
@@ -29,10 +28,23 @@ describe('the places of the machine', () => {
   it('keeps each flow and its own switch usable when the large meters no longer fit', () => {
     const facts = sample(140, 45), first = plan(facts)
     const { plan: made } = plan(facts, { width: 1040, height: 504 }, first.held)
-    const switched: [string, boolean][] = []
-    const hit = groundOf(made, facts, { work: [], rest: [], ended: new Map(), day: false }, {
-      ...hand, switchFlow: (id, on) => { switched.push([id, on]) },
-    })
+    const hit = pressed(made, facts)
+    const leads = made.cables.trunks.flatMap(t => t.leads)
+    let multiple = false
+    for (const key of made.board.cells) {
+      if (key.keeper === null) continue
+      expect(key.h).toBeGreaterThanOrEqual(24)
+      expect(hit.keeperAt(key.x + key.w / 2, key.y + key.h / 2)).toBe(key.keeper)
+      expect(hit.keeperAt(key.x + key.w / 2, key.y + 0.1)).toBe(key.keeper)
+      expect(hit.keeperAt(key.x + key.w / 2, key.y + key.h - 0.1)).toBe(key.keeper)
+      const plugs = leads.filter(l => l.keeper === key.keeper)
+      if (plugs.length > 1) multiple = true
+      for (const plug of plugs) {
+        expect(plug.y + plug.r).toBeLessThanOrEqual(key.y + plugRow(key.h))
+        expect(key.h - plugRow(key.h)).toBeGreaterThanOrEqual(FIGURE_ROW)
+      }
+    }
+    expect(multiple).toBe(true)
     for (const f of facts.flows ?? []) {
       const module = made.rack.modules.find(m => m.flow.id === f.id)
       if (module === undefined) throw new Error('flow missing from rack')
@@ -40,9 +52,8 @@ describe('the places of the machine', () => {
       expect(inside(module, made.rack)).toBe(true)
       expect(h).toBeGreaterThanOrEqual(24)
       expect(hit.thingAt(x + w / 2, y + h / 2)).toEqual({ kind: 'flow', id: f.id })
-      expect(hit.pressAt?.(x + w / 2, y + h / 2)).toBeNull()
-      hit.pressAt?.(lever.x + lever.w / 2, lever.y + lever.h / 2)?.()
-      expect(switched.splice(0)).toEqual(f.canChange ? [[f.id, !f.on]] : [])
+      expect(hit.switchAt?.(x + w / 2, y + h / 2)).toBeNull()
+      expect(hit.switchAt?.(lever.x + lever.w / 2, lever.y + lever.h / 2)).toEqual(f.canChange ? { id: f.id, on: !f.on } : null)
     }
   })
 
@@ -118,7 +129,7 @@ describe('the places of the machine', () => {
       const ground = pressed(all, facts), [module] = all.rack.modules, [plug] = all.cables.trunks[0]?.leads ?? []
       if (module === undefined || plug === undefined) throw new Error('no flow')
       const { lever, x, y } = module
-      return [ground.gripAt(x + 4, y + 4)?.kind, ground.gripAt(plug.x, plug.y)?.kind, ground.pressAt?.(lever.x + 2, lever.y + 2) != null]
+      return [ground.gripAt(x + 4, y + 4)?.kind, ground.gripAt(plug.x, plug.y)?.kind, ground.switchAt?.(lever.x + 2, lever.y + 2) != null]
     }
     expect(made(true)).toEqual(['flow', 'end', true])
     expect(made(false)).toEqual([undefined, undefined, false])

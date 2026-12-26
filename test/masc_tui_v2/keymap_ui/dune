@@ -17,6 +17,11 @@
  (libraries masc_tui_core masc_tui_term masc_tui_ui alcotest))
 
 (test
+ (name test_alphatex)
+ (modules test_alphatex)
+ (libraries masc_tui_ui alcotest))
+
+(test
  (name test_memory_lineage)
  (modules test_memory_lineage)
  (libraries masc_tui_core masc_tui_term masc_tui_ui yojson alcotest))

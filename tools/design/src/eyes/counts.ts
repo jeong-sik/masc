@@ -1,8 +1,6 @@
 // How much of everything a drawing uses. A promise of the foundation is held
 // against these.
 import type { Measure } from '../foundation.ts'
-import { lengthOf } from '../frames.ts'
-import type { Frame } from './look.ts'
 import type { Facts } from './page.ts'
 import type { Patch } from './palette.ts'
 
@@ -14,7 +12,7 @@ export interface Counts {
   readonly hues: readonly number[]
   readonly radius: number
   readonly shadows: number
-  readonly smallest: number
+  readonly smallest: number | null
   /** Characters in a line of running text; null when there is none. */
   readonly line: number | null
   readonly lead: number | null
@@ -24,6 +22,9 @@ export interface Counts {
   readonly motion: number
   /** The height of the page, in screens. */
   readonly screens: number
+  /** The size that most characters are set in, and the largest one. */
+  readonly body: number
+  readonly title: number
 }
 
 const middle = (list: readonly number[]): number | null => (list.length ? list.toSorted((a, b) => a - b)[list.length >> 1]! : null)
@@ -41,9 +42,10 @@ const FRAME_W = 120, FRAME_H = 48
 const isFrame = (b: Facts['boxes'][number]): boolean =>
   b.w > FRAME_W && b.h > FRAME_H && (b.shadow || b.border.filter(Boolean).length >= 3 || (b.fill !== null && b.radius > 0))
 
-export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'boxes' | 'moves'>, palette: readonly Patch[], frame: Pick<Frame, 'height' | 'fixed'>): Counts {
+export function countsOf(facts: Facts, palette: readonly Patch[], screens: number): Counts {
   const lines = facts.lines.filter(l => l.chars > 1)
   const running = facts.blocks.filter(b => b.rows.length >= RUNNING_ROWS && !b.vertical && b.rows.reduce((n, r) => n + r.chars, 0) >= RUNNING_CHARS)
+  const sizes = heaviest(lines.map(l => [Math.round(l.size * 2) / 2, l.chars] as const))
 
   const hues: { at: number; weight: number }[] = []
   for (const { colour, share } of palette) {
@@ -64,20 +66,22 @@ export function countsOf(facts: Pick<Facts, 'height' | 'lines' | 'blocks' | 'box
   const frames = facts.boxes.filter(isFrame)
   const corners = facts.boxes.filter(b => !(Math.abs(b.w - b.h) < 2 && b.radius >= b.w / 2 - 1)).map(b => b.radius)
   return {
-    sizes: [...new Set(lines.map(l => Math.round(l.size * 2) / 2))].sort((a, b) => b - a),
+    sizes: sizes.map(([size]) => size).sort((a, b) => b - a),
     weights: [...new Set(lines.map(l => l.weight))].sort((a, b) => a - b),
     faces: heaviest(lines.map(l => [l.family, l.chars] as const)).map(([family]) => family),
     hues: hues.sort((a, b) => b.weight - a.weight).map(h => Math.round(h.at)),
     radius: Math.max(0, ...corners),
     shadows: facts.boxes.filter(b => b.shadow).length,
-    smallest: lines.length ? Math.min(...lines.map(l => l.size)) : 0,
+    smallest: lines.length ? Math.min(...lines.map(l => l.size)) : null,
     line: middle(running.map(b => { const full = b.rows.slice(0, -1); return Math.round(full.reduce((n, r) => n + r.chars, 0) / full.length) })),
     lead: middle(running.flatMap(b => (b.lead === null ? [] : [b.lead]))),
     edges: edges.sort((a, b) => a - b),
     boxes: frames.length,
     nest: Math.max(0, ...frames.map(b => b.depth + 1)),
     motion: Math.max(0, ...facts.moves),
-    screens: Math.round((lengthOf(frame, facts.height) / frame.height) * 100) / 100,
+    screens: Math.round(screens * 100) / 100,
+    body: sizes[0]?.[0] ?? 0,
+    title: Math.max(0, ...lines.map(l => l.size)),
   }
 }
 

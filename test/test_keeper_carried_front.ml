@@ -61,7 +61,7 @@ let test_the_composer_is_read_from_the_execution_kind () =
        (Runtime_execution.Claude_code { cli_path = "claude"; account_home = Masc_test_deps.claude_account (); model = None; timeout_s = 1. }));
   check composer_t "codex hands over its own list" Front.Hands_over_its_own_list
     (Front.composer_of_execution
-       (Runtime_execution.Codex_app_server { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1. }));
+       (Runtime_execution.Codex_app_server { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 1. }));
   check composer_t "not in the catalog" Front.Not_materialized (Front.composer_of_runtime None)
 ;;
 

@@ -52,7 +52,7 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
   | Order_in_use { order; references } ->
       let keeper : Text.route_reference -> string option = function
         | Keeper_assignment keeper -> Some keeper
-        | Default_runtime | Spare_lane | Fusion_seat _ -> None
+        | Default_runtime | Spare_lane -> None
       in
       Order_in_use
         {
@@ -60,7 +60,6 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
           keepers = List.filter_map keeper references;
           default = List.mem Text.Default_runtime references;
           spare = List.mem Text.Spare_lane references;
-          fusion_seats = Text.fusion_seats references;
         }
   | Model_in_use { service; model; places = called } ->
       Model_in_use { service = name service; model; places = places called }
@@ -130,13 +129,7 @@ let refusals : Edit.refusal list =
     Order_in_use
       {
         order = "main";
-        references =
-          [
-            Keeper_assignment "triage";
-            Default_runtime;
-            Spare_lane;
-            Fusion_seat { preset = "trio"; seat = Judge };
-          ];
+        references = [ Keeper_assignment "triage"; Default_runtime; Spare_lane ];
       };
     Order_in_use { order = "main"; references = [] };
     Model_in_use

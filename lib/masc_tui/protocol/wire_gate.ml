@@ -128,6 +128,11 @@ let gql_gate_nonblank_opt raw =
   let trimmed = String.trim raw in
   if String.equal trimmed "" then None else Some trimmed
 
+(* A review that holds another tool's call is stored under a name of its own.
+   A person looks for the tool. *)
+let gql_gate_called_tool ~held_tool ~tool_name =
+  Option.value (Option.bind held_tool gql_gate_nonblank_opt) ~default:tool_name
+
 let gql_gate_require_nonblank ~field raw =
   match gql_gate_nonblank_opt raw with
   | Some v -> Ok v
@@ -290,7 +295,7 @@ let decode_gql_gate_pending
     {
       id;
       keeper;
-      tool_name;
+      tool_name = gql_gate_called_tool ~held_tool:p.pending_held_tool ~tool_name;
       input_json = p.input_json;
       waiting_s = Some waiting_sec;
       phase = gate_phase_of_gql p.phase;
@@ -415,7 +420,7 @@ let decode_gql_gate_resolved
       id;
       event;
       keeper;
-      tool;
+      tool = gql_gate_called_tool ~held_tool:r.resolved_held_tool ~tool_name:tool;
       decision = r.decision;
       decision_kind;
       decision_reason = Option.bind r.decision_reason gql_gate_nonblank_opt;

@@ -81,6 +81,7 @@ let test_round2_wire_regressions () =
                      "approvalId": "gate-42",
                      "keeperName": "wkbl-growth",
                      "toolName": "masc_shell",
+                     "heldTool": null,
                      "inputHash": "h42",
                      "sequence": 1,
                      "waitingSec": 14.5,

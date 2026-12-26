@@ -19,6 +19,7 @@ type gate_pending = {
   id : string;
   keeper : string;
   tool_name : string;
+  (** The tool the request asks to run, also when a review holds its call. *)
   input_json : string;
   (** The whole input of the call, with its secret values masked by the server. *)
   waiting_s : float option;
@@ -84,7 +85,7 @@ type gate_resolved_row = {
   id : string;
   event : string;
   keeper : string;
-  tool : string;
+  tool : string;  (** As [tool_name] of {!gate_pending}. *)
   decision : string;
   decision_kind : string option;
   decision_reason : string option;

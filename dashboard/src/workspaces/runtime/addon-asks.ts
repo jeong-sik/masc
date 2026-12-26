@@ -4,12 +4,13 @@ import { html } from '../../lib/html'
 import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
 import { currentQuestion, progressOf, putAnswer, sendRound } from './study-session'
 import { AskQuestionEditor } from '../work/ask-question-editor'
-import type { LaneAddonAskRow } from './types'
+import type { AskPlace, LaneAddonAskRow } from './types'
 
 /** The installation and the dialog share one draft and one in-flight submission. */
-export function AddonAskCard({ ask, canAnswer, onRecorded }: {
+export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded }: {
   ask: LaneAddonAskRow
   canAnswer: boolean
+  ownScreen?: AskPlace
   onRecorded?: (notice: string | null) => void
 }) {
   const { draft, sending, error } = progressOf(ask)

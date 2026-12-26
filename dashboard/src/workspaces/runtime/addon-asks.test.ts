@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { inboxPendingCount, pendingAddonAsks, resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
@@ -198,6 +198,25 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
   await view.findByText(/Add-on 질문 응답 실패/)
   expect(controls().some((control) => control.disabled)).toBe(false)
   expect([pressed(), words().value, answered.length]).toEqual(['true', 'Run', 1])
+})
+
+it('reads a question once across the rack and shell and drops it from the queue after recording', async () => {
+  asks = [ask('table', 'The gate', [question('act')])]
+  const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input) === '/api/v1/lane-addons/asks')
+  const view = openTab()
+  const host = render(html`<${StudyHost} />`)
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(await within(host.container).findByRole('button', { name: '답하기' })).toBeTruthy()
+  expect(reads()).toHaveLength(1)
+  expect(inboxPendingCount.value).toBe(1)
+  expect(pendingAddonAsks.value[0]?.declaration_id).toBe('table')
+  fireEvent.input(card.getByRole('textbox'), { target: { value: 'Leave' } })
+  fireEvent.click(card.getByRole('button', { name: '질문 응답 제출' }))
+  await waitFor(() => expect(inboxPendingCount.value).toBe(0))
+  expect(reads()).toHaveLength(2)
+  expect(pendingAddonAsks.value).toHaveLength(0)
+  expect(view.queryByTestId('lane-addon-ask')).toBeNull()
+  expect(within(host.container).queryByRole('button')).toBeNull()
 })
 
 it('shares a draft and one submission with the dialog even when the account changes mid-request', async () => {

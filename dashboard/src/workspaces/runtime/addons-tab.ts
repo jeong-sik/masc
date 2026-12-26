@@ -42,7 +42,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { addonAsks, addonAskKey, loadAddonAsks, watchAddonAsks } from '../../api/addon-asks'
+import { addonAsks, addonAskKey, readLaneAddonAsks, watchAddonAsks } from './addon-asks-read'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
@@ -65,6 +65,7 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
+import { boardOfAsk, designStudioAt } from '../design-board/design-studio'
 import { AddonAskCard } from './addon-asks'
 import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields, type StudyInstall } from './study-install'
 import { StudyControl, studyInstallation } from './study-control'
@@ -325,7 +326,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
-      loadAddonAsks(reason),
+      readLaneAddonAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -1541,25 +1542,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <//>
     `}
   `
-  const asksPanel = shownAsks.length > 0 && html`
+  const asksPanel = asksObs.kind === 'value' && shownAsks.length > 0 && html`
     <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
       <div className="wka-h">
         <h2>열린 Add-on 질문 (${shownAsks.length})</h2>
       </div>
+      ${!isAdmin && html`
+        <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">공유된 질문을 읽을 수 있습니다. 답은 운영자만 보낼 수 있습니다.</div>
+      `}
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
+        if (ask.study) return html`
+          <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
+        `
         return html`
           <${AddonAskCard}
             key=${key}
             ask=${ask}
-            draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
-            isAdmin=${isAdmin}
             canAnswer=${canAdminAddons}
-            sending=${sendingAsks.has(key)}
             ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
-            onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
-              setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
-            onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+            onRecorded=${(notice: string | null) => {
+              if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })
+            }}
           />
         `
       })}
@@ -2030,37 +2034,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             studySchedule=${study.schedule} onChanged=${refreshImpact} />
         </div>
       `}
-      ${!isAdmin && html`
-        <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">공유된 질문을 읽을 수 있습니다. 답은 운영자만 보낼 수 있습니다.</div>
-      `}
-      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
-        <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
-          <div className="wka-h">
-            <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
-          </div>
-          ${scopedAsks.visible.map((ask) => {
-            const key = addonAskKey(ask)
-            if (ask.study) return html`
-              <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
-            `
-            return html`
-              <${AddonAskCard}
-                key=${key}
-                ask=${ask}
-                canAnswer=${canAdminAddons}
-                onRecorded=${(notice: string | null) => {
-                  if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })
-                }}
-              />
-            `
-          })}
-          ${scopedAsks.otherCount > 0 && html`
-            <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
-            </div>
-          `}
-        </div>
-      `}
+      ${selectionMatches && asksPanel}
 
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>

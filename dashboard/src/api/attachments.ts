@@ -501,7 +501,7 @@ export async function uploadAttachment(
         kind: 'network',
         status: null,
         code: 'network_error',
-        message: cause instanceof Error ? cause.message : '네트워크 오류로 업로드에 실패했습니다.',
+        message: '네트워크 오류로 업로드에 실패했습니다.',
         retryable: true,
         cause,
       })
@@ -602,6 +602,8 @@ type AttachmentPlayback = AttachmentBytes | { readonly playbackUrl: string; read
 
 // Keep the session subscription until the decoder finishes. A buffered
 // response can still complete after its fetch signal was cancelled.
+// The browser gives no reason for a lost connection, only a few words of its
+// own language, so the message says how far the read came.
 async function readAttachment<T>(
   path: string,
   kind: AttachmentByteKind | 'text' | Playable,
@@ -613,6 +615,7 @@ async function readAttachment<T>(
     return err({ kind: 'validation', status: null, code: 'cross_origin', message: '외부 출처 첨부는 불러올 수 없습니다.', retryable: false })
   }
   const transfer = attachmentTransfer(opts.signal, 'read')
+  let answered = false
   try {
     const cancelled = transfer.interruption()
     if (cancelled) return err(cancelled)
@@ -630,6 +633,7 @@ async function readAttachment<T>(
       ...(probe ? { cache: 'no-store' as const } : {}),
       signal: transfer.signal,
     })
+    answered = true
     const afterHeaders = transfer.interruption()
     if (afterHeaders) {
       await response.body?.cancel().catch(() => {})
@@ -652,7 +656,7 @@ async function readAttachment<T>(
     if (stopped) return err({ ...stopped, cause })
     return err({
       kind: 'network', status: null, code: 'network_error', retryable: true, cause,
-      message: cause instanceof Error ? cause.message : '첨부 조회에 실패했습니다.',
+      message: answered ? '파일을 끝까지 받지 못했습니다.' : '서버에 닿지 못했습니다.',
     })
   } finally {
     transfer.release()
@@ -1130,7 +1134,7 @@ export async function fetchDocumentRendition(
       kind: 'network',
       status: null,
       code: 'network_error',
-      message: cause instanceof Error ? cause.message : '문서 변환 정보를 불러오지 못했습니다.',
+      message: '문서 변환 정보를 불러오지 못했습니다.',
       retryable: true,
       cause,
     })

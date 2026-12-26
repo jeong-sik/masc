@@ -221,7 +221,7 @@
 
 (test
  (name test_study)
- (modules test_study)
+ (modules test_study test_study_fixture test_study_practice)
  (libraries masc.sse_event masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store alcotest))
 
 (test

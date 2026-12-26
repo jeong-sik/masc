@@ -96,12 +96,17 @@ let card_lines lang ~hidden (card : Wire_study.card) =
   let answer =
     if hidden then
       List.map (fun text -> Text, "• " ^ text) card.choices
-      @ [ Heading, say lang "기억을 떠올린 뒤 Space로 확인하세요." "Recall it, then press Space to check." ]
+      @ [ Caption, say lang "답을 먼저 떠올려 보세요." "Try recalling the answer first." ]
     else solution lang card
   in
   heading @ [ Prompt, card.prompt; Caption, "" ] @ answer
 
-let contents lang (session : Study_session.t) =
+let practice_progress lang session review =
+  let n = Study_session.completed session and total = List.length review in
+  Heading, say lang (Printf.sprintf "연습 %d/%d 완료 · 누적 점수 유지" n total)
+                    (Printf.sprintf "%d/%d done · Score unchanged" n total)
+
+let contents lang (session : Study_session.t) (position : Study_session.position option) =
   match session.page with
   | Dormant -> []
   | Loading ->
@@ -121,20 +126,35 @@ let contents lang (session : Study_session.t) =
         | Some stats -> Heading, summary lang stats
         | None -> Caption, say lang "통계 대기" "Waiting for scores"
       in
-      match Study_session.current session, session.section with
+      match position, session.section with
       | None, Round ->
           [Caption, say lang "답을 제출했어요. 풀이가 나오면 여기에 표시해요."
                        "Answer recorded. Results will appear here when published."]
+      | None, Review when Study_session.finished session ->
+          [practice_progress lang session report.review;
+           Status Theme.Status_ok, say lang "이번 연습을 마쳤어요." "Practice complete.";
+           Caption, say lang "Enter를 누르면 처음부터 다시 봅니다." "Press Enter to practice again."]
       | None, Review when Option.is_none report.measures ->
           [Caption, say lang "아직 복습 기록을 받지 못했어요." "Waiting for a study observation."]
       | None, Review ->
           [banner; Caption, say lang "복습할 문제가 없어요." "No missed questions to review."]
-      | Some pos, section ->
-          let hidden = match section with Round -> false | Review -> not session.revealed in
-          [banner; Caption, ""] @ card_lines lang ~hidden pos.card
+      | Some pos, Round -> [banner; Caption, ""] @ card_lines lang ~hidden:false pos.card
+      | Some pos, Review ->
+          practice_progress lang session report.review
+          :: card_lines lang ~hidden:(not session.revealed) pos.card
+
+let review_hint lang session position =
+  match position with
+  | None when Study_session.finished session ->
+      say lang "Enter 다시 시작  Tab 풀이" "Enter Restart  Tab Round"
+  | None -> say lang "Tab 풀이  r 갱신" "Tab Round  r Reload"
+  | Some _ when session.revealed ->
+      say lang "Enter 기억났어요  → 한 번 더" "Enter Got it  → Again"
+  | Some _ -> say lang "Space 답 보기  → 다음  Tab 풀이" "Space Flip  → Next  Tab Round"
 
 let layout ~modal_rect (m : Model.t) =
   let session = m.runtime.study_session in
+  let position = Study_session.current session in
   let lang = m.lang in
   let content = Card.content_rect ~pad_x:1 modal_rect in
   let title, hint =
@@ -142,9 +162,7 @@ let layout ~modal_rect (m : Model.t) =
     | Study_session.Round ->
         say lang "이번 풀이" "Round", say lang "Tab 복습  ←→ 문제  ↑↓ 읽기  r 갱신"
                                              "Tab Review  ←→ Cards  ↑↓ Scroll  r Reload"
-    | Review ->
-        say lang "오답 복습" "Review", say lang "Space 뒤집기  ←→ 문제  Tab 풀이  ↑↓ 읽기"
-                                              "Space Flip  ←→ Cards  Tab Round  ↑↓ Scroll"
+    | Review -> say lang "오답 복습" "Review", review_hint lang session position
   in
   let title =
     match session.request.query with
@@ -152,13 +170,16 @@ let layout ~modal_rect (m : Model.t) =
     | Snapshot target -> title ^ "  ·  " ^ target.title
   in
   let badge = Option.map (fun (p : Study_session.position) ->
-      Printf.sprintf "%d/%d" (p.index + 1) p.count) (Study_session.current session) in
+      match session.section with
+      | Round -> Printf.sprintf "%d/%d" (p.index + 1) p.count
+      | Review -> say lang (Printf.sprintf "남은 %d" p.count) (Printf.sprintf "%d left" p.count))
+      position in
   let wrap (kind, text) =
     Chat_secrets.scrub_secrets_in_text text |> String.split_on_char '\n'
     |> List.concat_map (Grapheme.wrap_line ~width:content.w)
     |> List.map (fun line -> kind, line)
   in
-  let lines = List.concat_map wrap (contents lang session) in
+  let lines = List.concat_map wrap (contents lang session position) in
   let max_scroll = Int.max 0 (List.length lines - content.h) in
   let offset = Int.min max_scroll session.scroll in
   let visible = List.take content.h (List.drop offset lines) in

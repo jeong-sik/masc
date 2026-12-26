@@ -333,43 +333,15 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
   Runtime_codex_turn.emit_stream_event on_stream_event (Runtime_codex_turn.Turn_started { turn_id; model });
   let tool_call_count = ref 0 in
   let tool_effect_attempted = ref false in
-  let model_context_window = ref None in
-  let terminal_tools_closed = ref false in
-  let streamed_texts =
-    { Runtime_codex_turn_stream.buffers = Hashtbl.create 8
-    ; reasoning_buffers = Hashtbl.create 8
-    ; completed_texts = Hashtbl.create 8
-    ; completed_reasoning = Hashtbl.create 8
-    ; completed_reasoning_items = Hashtbl.create 8
-    ; native_items = Hashtbl.create 8
-    ; declared_phases = Hashtbl.create 8
-    ; current_item = None
-    ; unfinished_messages = []
-    ; assistant_message_completed = false
-    ; seen_media_item_ids = Hashtbl.create 4
-    ; next_synth_media_idx = 0
-    ; media_outputs_rev = []
-    }
-  in
-  let* text, turn_usage =
-    Runtime_codex_tool_calls.with_turn_dispatch io ~terminal_tools_closed
+  let* { Runtime_codex_turn_stream.text; media_outputs; usage; model_context_window } =
+    Runtime_codex_tool_calls.with_turn_dispatch io
       ~tools:dynamic_tools ~tool_call_count ~tool_effect_attempted ~on_stream_event
       ~on_undelivered_tool_result ~on_tool_response_confirmed ~on_terminal_http_failure
       ~thread_id ~turn_id (fun io ->
-    Runtime_codex_turn_stream.await_turn_terminal
-      io ~terminal_tools_closed
-      ~tools:dynamic_tools
-      ~tool_call_count ~tool_effect_attempted ~model_context_window
-      ~thread_id
-      ~turn_id
-      ~model
-      ~seen_final:None
-      ~seen_fallback:None
-      ~seen_usage:None
-      ~streamed_texts
-      ~on_stream_event)
+        Runtime_codex_turn_stream.follow io
+          ~turn:{ Runtime_codex_notification.thread_id; turn_id }
+          ~model ~tool_call_count ~tool_effect_attempted ~on_stream_event)
   in
-  let media_outputs = List.rev streamed_texts.Runtime_codex_turn_stream.media_outputs_rev in
   Runtime_codex_turn.emit_stream_event on_stream_event (Runtime_codex_turn.Turn_finished { text });
   Ok
     { thread_id
@@ -381,8 +353,8 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     ; subscription
     ; user_agent
     ; resumed
-    ; Runtime_codex_turn.usage = turn_usage
-    ; Runtime_codex_turn.model_context_window = !model_context_window
+    ; usage
+    ; model_context_window
     }
 ;;
 

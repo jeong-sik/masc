@@ -72,8 +72,8 @@ let terminate_spawned_process ~sw ~clock proc stdin_w =
 ;;
 
 (* A Codex sub-agent is a separate thread. Its item frames reach this
-   connection under another threadId, and [active_turn_item] ends the turn on
-   the first one. In the 12 rollouts of 2026-09-30 that hold a sub-agent spawn
+   connection under another threadId, and [Runtime_codex_turn_stream] ends the
+   turn on the first one. In the 12 rollouts of 2026-09-30 that hold a sub-agent spawn
    matched to a failed turn, the turn ended that way within 20 seconds. MASC
    records none of the child's frames, tool calls or token use, so no client
    this module spawns may create one, whatever the posture.

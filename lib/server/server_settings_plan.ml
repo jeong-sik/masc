@@ -258,9 +258,8 @@ let patch_submission ~id text =
     none_of "outside_text" patch.outside_text ^ none_of "judges" patch.judges ^ text)
 ;;
 
-(* The patch by itself, as if it were off. When it is on, its own save also
-   asks for the Keepers, the peers and the Fusion presets it works with. Those
-   can be in the same file and are written before it, so the save answers that. *)
+(* Plan the patch as if it were off. An enabled patch checks its Keepers,
+   peers and model orders on save, after the import writes those settings. *)
 let check_patch context ~here ~id patch =
   let* toml =
     patch_submission ~id (Patchbay_toml.to_toml_string { patch with Patchbay_toml.enabled = false })

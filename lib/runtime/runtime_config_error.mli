@@ -212,10 +212,9 @@ type load_failure =
           exact-output registry leaves those slots out. *)
   | Accounts_unusable of (string * Runtime_account_fault.t) list
       (** By their provider ids, the accounts at fault that a save would have
-          called ({!Runtime_account_admission.added}), and the ones a strict load
-          finds that nothing can call and that more than a seat of Fusion names.
-          A server that comes up goes past them
-          ({!Runtime.accounts_passed_over}). *)
+          called ({!Runtime_account_admission.added}), and those a strict load
+          found unreadable among accounts in use. A server that comes up
+          goes past them ({!Runtime.accounts_passed_over}). *)
   | Names_differ_only_in_case of Runtime_name_case.t list
       (** The names a save would add ({!Runtime_name_case.added}). A load takes
           them. *)

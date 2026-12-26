@@ -135,12 +135,11 @@ export function scoreCoach(host, bridge) {
     try {
       const names = await projectKeepers(bridge.access, project, controller.signal)
       if (!live()) return
-      ui.keeper.replaceChildren(...Array.from(names, name => new Option(name, name)))
-      if (keeper && names.has(keeper)) ui.keeper.value = keeper
-      else if (names.size && (keeper || names.size > 1)) {
-        ui.keeper.prepend(new Option('선택하세요', ''))
-        ui.keeper.value = ''
-      }
+      const options = Array.from(names, name => new Option(name, name))
+      const recipient = names.has(keeper) ? keeper : !keeper && options.length === 1 ? options[0].value : ''
+      if (options.length && !recipient) options.unshift(new Option('선택하세요', ''))
+      ui.keeper.replaceChildren(...options)
+      ui.keeper.value = recipient
     } catch (error) {
       if (!live()) return
       rosterError = error.message

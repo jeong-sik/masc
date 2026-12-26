@@ -218,7 +218,8 @@ export function arrangementView(root, ruler, palette, actions) {
       canvas.dataset.range = ''
       canvas.tabIndex = 0
       canvas.removeAttribute('aria-hidden')
-      canvas.setAttribute('aria-label', track.name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택, Enter로 편곡 요청.')
+      canvas.setAttribute('aria-label', track.name + ' 구간 선택. 방향키로 마디 이동, Shift+방향키로 선택.' +
+        (actions.rangeMenu ? ' Enter로 편곡 요청.' : ''))
       canvas.onpointermove = event => {
         if (drag?.id === event.pointerId && movedPointer(drag.x, drag.y, event.clientX, event.clientY))
           actions.range(track.id, drag.tick, locate(event, canvas))
@@ -230,14 +231,16 @@ export function arrangementView(root, ruler, palette, actions) {
       }
       canvas.onpointercancel = canvas.onlostpointercapture = () => { drag = null }
       canvas.onkeydown = event => {
-        if (!['ArrowLeft', 'ArrowRight', 'Enter', 'ContextMenu'].includes(event.key)) return
-        event.preventDefault()
-        if (event.key === 'Enter' || event.key === 'ContextMenu') actions.rangeMenu(track.id)
-        else actions.rangeKey(track.id, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault()
+          actions.rangeKey(track.id, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
+        } else if ((event.key === 'Enter' || event.key === 'ContextMenu') && actions.rangeMenu?.(track.id)) {
+          event.preventDefault()
+        }
       }
-      row.oncontextmenu = event => {
-        event.preventDefault()
-        actions.rangeMenu(track.id, event.target === canvas ? locate(event, canvas) : undefined)
+      if (actions.rangeMenu) row.oncontextmenu = event => {
+        const tick = event.target === canvas ? locate(event, canvas) : undefined
+        if (actions.rangeMenu(track.id, tick)) event.preventDefault()
       }
     }
     canvas.onpointerdown = (e) => {

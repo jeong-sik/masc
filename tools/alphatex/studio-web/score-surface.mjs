@@ -227,9 +227,7 @@ export function scoreSurface(host, actions) {
   on('contextmenu', e => {
     if (!actions.openRange || !state || state.busy) return
     const at = point(e)
-    if (!at) return
-    e.preventDefault()
-    actions.openRange(at.tick)
+    if (at && actions.openRange(at.tick)) e.preventDefault()
   })
   on('blur', () => { if (drawing) cancel() })
 

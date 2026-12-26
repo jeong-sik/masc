@@ -503,7 +503,7 @@ export function mountStudio(host, bridge) {
     choose: chooseTrack,
     seek,
     range: (id, start, end) => { if (!busy) selectRange(id, start, end) },
-    rangeMenu: openRangeMenu,
+    rangeMenu: proposals && openRangeMenu,
     rangeKey(id, direction, extend) {
       if (busy) return
       if (selectedTrack !== id) chooseTrack(id)
@@ -571,7 +571,7 @@ export function mountStudio(host, bridge) {
   const notation = scoreWorkspace(ui, { ...bridge, arrangements, active }, {
     message,
     command(name) { ui[name].click() },
-    openRange: at => openRangeMenu(selectedTrack, at),
+    openRange: proposals && (at => openRangeMenu(selectedTrack, at)),
     arrange: (text, invited) => proposals?.open(text, invited),
     selectRange: (from, to) => {
       picked = []
@@ -1100,13 +1100,13 @@ export function mountStudio(host, bridge) {
     drawNotation()
   }
   function openRangeMenu(id, at) {
-    if (busy || !song) return
+    if (busy || !song || !proposals) return false
     if (selectedTrack !== id) chooseTrack(id)
     if (!range || (at != null && (at < range.startTick || at >= range.endTick))) selectRange(id, at ?? tick, at ?? tick)
-    if (range && proposals) {
-      proposals.open()
-      diagnostic('context_menu', 'ok', 'arrangement_selection')
-    }
+    if (!range) return false
+    proposals.open()
+    diagnostic('context_menu', 'ok', 'arrangement_selection')
+    return true
   }
   function chooseTrack(id) {
     if (selectedTrack !== id) {
@@ -1372,10 +1372,7 @@ export function mountStudio(host, bridge) {
   }
   if (proposals) ui.score.oncontextmenu = event => {
     const bar = scoreBarAt(event)
-    if (bar) {
-      event.preventDefault()
-      openRangeMenu(selectedTrack, bar.tick)
-    }
+    if (bar && openRangeMenu(selectedTrack, bar.tick)) event.preventDefault()
   }
   ui.score.onclick = event => {
     const bar = scoreBarAt(event)

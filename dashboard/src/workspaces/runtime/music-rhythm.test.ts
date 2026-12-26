@@ -653,7 +653,6 @@ it('keeps an unfinished question when a prompt is declined and separates drafts 
   const { field } = await editor({ ...source, ticks: 3840 }, undefined, { question }, undefined, access)
   const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
   chat.open = true
-  chat.dispatchEvent(new Event('toggle'))
   const picker = chat.querySelector('select')!
   const input = chat.querySelector('textarea')!
   const choose = (keeper: string) => {
@@ -694,19 +693,24 @@ it('asks about the selected measures and transfers the answer to a separate, uns
   const tools = field('scoreTools')
   const jump = tools.querySelector<HTMLDetailsElement>('[data-tool=jump]')!
   jump.open = true
-  jump.dispatchEvent(new Event('toggle'))
   tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = '2'
   tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = '3'
   tools.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
 
   const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
   chat.open = true
-  chat.dispatchEvent(new Event('toggle'))
+  const recipient = chat.querySelector('select')!
+  const status = () => chat.querySelector('[data-coach=status]')!.textContent ?? ''
+  await vi.waitFor(() => {
+    expect(access.list).toHaveBeenCalledWith(song.id, 0, expect.anything())
+    expect(recipient.value, status()).toBe('music-sensei')
+    expect(recipient.disabled).toBe(false)
+  })
   const input = chat.querySelector('textarea')!
   const send = chat.querySelector<HTMLButtonElement>('[data-coach=send]')!
   input.value = '이 두 마디를 어떻게 마무리할까요?'
-  input.dispatchEvent(new Event('input'))
-  await vi.waitFor(() => expect(send.disabled).toBe(false))
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(send.disabled, status()).toBe(false)
   const submit = () => chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   submit()
   await vi.waitFor(() => expect(question).toHaveBeenCalledWith(expect.objectContaining({

@@ -7,7 +7,13 @@ let cleanup_writer_key : cleanup_writer Eio.Fiber.key = Eio.Fiber.create_key ()
 let default_cleanup_writer ~store ~instance_id = function
   | None -> Lane_addon_store.remove_binding store ~instance_id
   | Some json -> Lane_addon_store.save_binding store ~instance_id json
-let publish_cleanup m ~id ~writer publication =
+let log_retained ~installation_id ~id level ~event ~outcome message =
+  Log.LaneAddon.emit level
+    ~details:(`Assoc ["event", `String event; "outcome", `String outcome;
+                     "installation_id", `String installation_id; "instance_id", `String id])
+    (Printf.sprintf "instance %s: %s" id message)
+
+let publish_cleanup m ~id ~writer ~attempt publication =
   Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Publishing_cleanup publication);
   let persisted =
     try Lane_addon_instance.offload (fun () -> writer ~store:m.Lane_addon_instance.store ~instance_id:id publication.Lane_addon_instance.terminal) with
@@ -24,7 +30,12 @@ let publish_cleanup m ~id ~writer publication =
       (* Keep the owner even after rename/unlink. The next maintenance beat
          retries only publication: successful resource release is not replayed. *)
       Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,message));
-      Log.Misc.error "Lane recovered cleanup persistence: %s" message
+      (* A failed write remains the same obligation on each maintenance beat. *)
+      (match attempt with
+       | `Retry -> ()
+       | `Initial installation_id ->
+           log_retained ~installation_id ~id Log.Error ~event:"cleanup" ~outcome:"persistence_failed"
+             "the recovered cleanup result could not be saved")
 let fork_recovery ~sw m ~id ~on_failure work =
   (* Cancellation can occur while scheduling, before the child starts. Keep
      the same retry obligation as a cancellation inside its work. *)
@@ -58,7 +69,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
   | Some (Lane_addon_instance.Cleanup_commit_failed (publication,_)) ->
       Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Publishing_cleanup publication);
       run_recovery ~sw ~wait m ~id ~on_failure:(fun detail -> Lane_addon_instance.Cleanup_commit_failed (publication,detail))
-        (fun () -> publish_cleanup m ~id ~writer publication);
+        (fun () -> publish_cleanup m ~id ~writer ~attempt:`Retry publication);
       Ok (Lane_addon_retained_binding.replace_state fields (Lifecycle.Detaching (Lane_addon_retained_binding.failed_in fields)),
           if wait then Finished publication.Lane_addon_instance.terminal_state else Started)
   | None when Lane_addon_instance.is_detached previous -> Ok (`Assoc fields, Already_detached)
@@ -71,6 +82,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
     let* package_id = Lane_addon_json.text package "id" in
     let* package_revision = Lane_addon_json.text package "revision" in
     let configuration = binding.Lane_addon_retained_binding.binding_owner in
+    let installation_id = Lane_addon_instance.name_installation ~instance_id:id configuration in
     let* state_storage = match List.assoc_opt "state_storage" package with
       | None | Some (`String "ephemeral") -> Ok Ephemeral
       | Some (`String "persistent") -> Ok Persistent
@@ -81,8 +93,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
       | None,_ -> Ok ()
       | Some (Lifecycle.Container_authority owned),Some runtime when owned.runtime=runtime -> Ok ()
       | Some (Lifecycle.Native_admission owned),None ->
-          let expected = match configuration with Some owner -> owner.Lane_addon_retained_binding.id | None -> id in
-          if owned.installation_id=expected then Ok () else Error "native installation authority mismatch"
+          if owned.installation_id=installation_id then Ok () else Error "native installation authority mismatch"
       | Some (Lifecycle.Container_authority _ | Lifecycle.Native_admission _),(None | Some _) ->
           Error "retained execution authority differs from package runtime" in
     let detaching = Lane_addon_retained_binding.replace_state fields (Lifecycle.Detaching (Lane_addon_retained_binding.failed_in fields)) in
@@ -120,9 +131,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
       (try
          (* A log call that raises is a publication failure like the rest of
             this block: the obligation is kept and the next beat retries it. *)
-         (match result with
-          | Ok _ -> Lane_addon_instance_run.log_detached ~configuration ~package_id ~run_id ~instance_id:id
-          | Error failure -> Lane_addon_instance_run.log_cleanup_failure id package_id resource failure);
+         Lane_addon_instance_run.log_cleanup ~configuration ~package_id ~run_id ~instance_id:id result;
          Lane_addon_resource_events.publish
            (match result with
             | Ok _ -> Lane_addon_resource_events.Release_confirmed
@@ -130,7 +139,7 @@ let historical_detach ~sw ?(wait = false) m (binding : Lane_addon_retained_bindi
            { instance_id = id; run_id; package_id; package_revision;
              resource;
              detail = (match result with Ok _ -> None | Error failure -> Some (Lifecycle.failure_detail failure)) };
-         publish_cleanup m ~id ~writer publication
+         publish_cleanup m ~id ~writer ~attempt:(`Initial installation_id) publication
        with
        | Eio.Cancel.Cancelled _ as exn ->
            Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,"result publication cancelled"));
@@ -161,8 +170,8 @@ let retain_unconfirmed m args =
     let* binding = Lane_addon_inventory.persisted_binding m id in
     let fields = binding.Lane_addon_retained_binding.binding_fields in
     let* state = Lane_addon_operation.runtime_result (Lane_addon_retained_binding.lifecycle_of_fields fields) in
-    let* failed = match state with
-      | Lifecycle.Failed ({cause = Lifecycle.Cleanup_unconfirmed _; _} as failed) -> Ok failed
+    let* () = match state with
+      | Lifecycle.Failed {cause = Lifecycle.Cleanup_unconfirmed _; _} -> Ok ()
       | Lifecycle.Failed {cause = (Lifecycle.Engine_unreachable _ | Engine_mismatch _ | Slot_foreign _
           | Slot_predecessor_unremovable _ | Worker_failed _ | Persistence_failed _ | Previous_process
           | Effect_outcome_unknown _); _}
@@ -173,7 +182,8 @@ let retain_unconfirmed m args =
       | Some (Lifecycle.Native_admission {installation_id}) -> Ok installation_id
       | None | Some (Lifecycle.Container_authority _) ->
           refused "only a native instance can be retained; a container's engine confirms its absence" in
-    let expected = match binding.Lane_addon_retained_binding.binding_owner with Some owner -> owner.Lane_addon_retained_binding.id | None -> id in
+    let expected = Lane_addon_instance.name_installation ~instance_id:id
+        binding.Lane_addon_retained_binding.binding_owner in
     let* () = if installation_id = expected then Ok ()
       else Error (Lane_addon_operation.Runtime_failed "native installation authority mismatch") in
     (* Checked before anything is written: [native_retain] answers with this
@@ -213,14 +223,14 @@ let retain_unconfirmed m args =
            call is a publication failure: the next maintenance beat retries
            only the publication. *)
         (try
-           (match release with
-            | Lifecycle.Native_retained _ ->
-                Log.Misc.warn "Lane Add-on instance %s was retained by the operator; resources not confirmed released stay in place (%s)"
-                  id (Lifecycle.failed_to_string failed)
-            | Lifecycle.Native_released _ | Lifecycle.Never_created | Lifecycle.Released _ ->
-                Log.Misc.info "Lane Add-on instance %s asked to be retained was found released (%s)"
-                  id (Lifecycle.failed_to_string failed));
-           publish_cleanup m ~id ~writer publication
+           let level, outcome, message = match release with
+             | Lifecycle.Native_retained _ ->
+                 Log.Warn, "retained", "the operator kept the remaining resources"
+             | Lifecycle.Native_released _ | Lifecycle.Never_created | Lifecycle.Released _ ->
+                 Log.Info, "released", "the requested resources were already released"
+           in
+           log_retained ~installation_id ~id level ~event:"retain" ~outcome message;
+           publish_cleanup m ~id ~writer ~attempt:(`Initial installation_id) publication
          with
          | Eio.Cancel.Cancelled _ as exn ->
              Hashtbl.replace m.Lane_addon_instance.recovering id (Lane_addon_instance.Cleanup_commit_failed (publication,"retain publication cancelled"));

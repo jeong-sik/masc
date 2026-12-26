@@ -79,7 +79,10 @@ val follow_declaration
   -> answer_schemas:Librarian_memory_lane.answer_schemas
   -> Librarian_writers.t
   -> unit
-(** Sends the table the [librarian_memory] lane value now, and again after
+(** When [memory_os.librarian] is off or invalid at startup, the table has
+    no lane. Direct reads and writes still work. Unread turns stay unread.
+
+    When enabled, sends the table the [librarian_memory] lane value now, and again after
     every publication of the runtime table or of the lane in the
     Exact-output registry (§9.5). One fiber on [sw] waits for both signals:
     each sees a change the other does not.

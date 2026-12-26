@@ -202,6 +202,7 @@ function isRuntimeAlertsRead(url: string): boolean {
 const accountAlert = {
   kind: 'account_needs_person',
   scope_id: 'scope-a',
+  accounts: ['Own A'],
   runtime_ids: ['own_a.model'],
   cause: 'credential_rejected',
 }
@@ -245,7 +246,7 @@ it('reads the runtime alerts again when the server says the list moved, inside t
   resourceCache.invalidateTopics(['runtime_alerts'])
   await refreshNotifications('sse', { feeds: ['runtime'] })
   expect(reads).toBe(2)
-  expect(shellNotifications.value.map((item) => item.title)).toEqual(['계정 확인 필요 · own_a.model'])
+  expect(shellNotifications.value.map((item) => item.title)).toEqual(['계정 확인 필요 · Own A'])
 })
 
 it('never reads the runtime alerts for a session that is not Admin', async () => {

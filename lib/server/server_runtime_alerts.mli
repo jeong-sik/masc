@@ -31,10 +31,10 @@ type account_cause =
 type alert =
   | Account_needs_person of
       { scope_id : string
-      ; runtime_ids : string list
-            (** The runtimes that use the account, as the operator named
-                them, sorted: [scope_id] is opaque, so these say which
-                account. *)
+      ; accounts : string list
+            (** The account by the name a person gave it, sorted: more than one
+                when several share its key or its login. *)
+      ; runtime_ids : string list  (** The runtimes that use the account, sorted. *)
       ; cause : account_cause
       }
       (** One per account scope, however many runtimes share it. *)
@@ -58,13 +58,13 @@ type alert =
           at admission, resting/exhausted, or holding an unreadable/refused
           account, or the most recent review walk exhausted every attempted
           slot without a reply. *)
-  | Outside_mac_login of { runtime_ids : string list }
+  | Outside_mac_login of { accounts : string list; runtime_ids : string list }
       (** Official clients that keep their sign-in in the keychain report that
           they are not signed in while no open Mac login holds the server
           ({!Mac_login_session}), so what they report says nothing about their
           accounts. One alert for all of them, in place of an
-          [Account_needs_person] each. [runtime_ids] are the runtimes that use
-          those accounts, sorted. *)
+          [Account_needs_person] each. [accounts] are their names, and
+          [runtime_ids] the runtimes that use them, each sorted. *)
 
 (** The list cannot be read: the authorization zone cannot say which running
     Keepers are the operator's, so which assignments their walks hold is
@@ -110,7 +110,9 @@ val equal : alert -> alert -> bool
 val to_json : instance_id:string -> alert list -> Yojson.Safe.t
 (** [{"instance_id": ..., "alerts": [...]}]. [instance_id] tells a reader
     which server and workspace the list is about, so a reader that sees a new
-    one reads the list as new. *)
+    one reads the list as new. Beside its runtime id, a model that is back
+    first or that a job calls goes by its own name and the one of its
+    account. Accounts can share a name, ids cannot. *)
 
 (** What the operator's desktop is told. An alert is named by its subject,
     the account scope or the assignment: one whose cause, release time or
@@ -132,9 +134,8 @@ val changes : before:alert list -> after:alert list -> change list
 
 val tell_operator : change -> unit
 (** Post the change as a desktop notice through {!Notify.notify_operator}.
-    It names the fact and the runtimes that use the account or the
-    assignment, with the Keepers and the release for an assignment, and
-    carries no provider text. [Cleared] names the subject alone: the read
+    It names the fact and the account or the assignment, with the Keepers
+    and the release for an assignment, and carries no provider text. [Cleared] names the subject alone: the read
     does not say what cleared it. A subject's notices share one slot, so
     its [Cleared] takes the place of the notice that told it. A click opens
     the Models screen. *)

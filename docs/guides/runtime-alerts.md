@@ -42,7 +42,7 @@ holds four kinds of alert.
   outside the login too. Sign in again only to an account that is
   still refused after that. Codex keeps its sign-in in a file, so its refusal
   stays an `account_needs_person`. While this alert is open, another account
-  that is refused joins `runtime_ids` and one that recovers leaves it, with no
+  that is refused joins `accounts` and one that recovers leaves it, with no
   notice of its own.
 
 A spent limit raises no `account_needs_person` when the service states no end
@@ -81,6 +81,7 @@ server sees them again. The list does not report them as cleared.
     {
       "kind": "account_needs_person",
       "scope_id": "…",
+      "accounts": ["…"],
       "runtime_ids": ["…"],
       "cause": "credential_rejected"
     },
@@ -89,17 +90,21 @@ server sees them again. The list does not report them as cleared.
       "assignment_id": "…",
       "release_at": 1797000000.0,
       "release_runtime_id": "…",
+      "release_model": "…",
       "keepers": ["…"]
     },
     {
       "kind": "verifier_lane_blocked",
       "lane_id": "verifier_exact",
       "slot_ids": ["…"],
+      "models": ["…"],
       "release_at": null,
-      "release_runtime_id": null
+      "release_runtime_id": null,
+      "release_model": null
     },
     {
       "kind": "outside_mac_login",
+      "accounts": ["…"],
       "runtime_ids": ["…"]
     }
   ]
@@ -107,13 +112,21 @@ server sees them again. The list does not report them as cleared.
 ```
 
 - `cause` is one of the five listed above under `account_needs_person`.
+- Names are for people, and two accounts can share one. Tell alerts, accounts
+  and models apart by their ids.
+- `accounts` are the names of the accounts as the **Models** screen shows them.
+  There are several when more than one uses the same key or login. `scope_id`
+  is an opaque id.
 - A runtime id names an account and what a step asks of it:
   `<account>.<model>`, followed by the effort and the other values of the step.
   `runtime_ids` lists the ones that call the account, and `slot_ids` the ones of
-  the job. `scope_id` is an opaque id.
+  the job.
+- `models` are the models of the job, each with the name of its account:
+  `gpt-6.2-sol (Codex A)`. Two efforts of one model are one name.
 - `assignment_id` is the name of the order.
 - `release_at` is Unix seconds: the earliest release a service stated.
-  `release_runtime_id` is what can be called again then. Both are `null` for a
+  `release_runtime_id` is what can be called again then, and `release_model` is
+  its model with the name of its account. All three are `null` for a
   job that no stated time brings back.
 - An alert is named by its subject: `scope_id`, `assignment_id` or `lane_id`.
   When the cause, the release, the Keepers or the steps change, it is still the same
@@ -173,13 +186,13 @@ jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
            elif .kind == "outside_mac_login" then "mac_login"
            else "unknown:" + (.kind // "none") end;
   def line: if .kind == "account_needs_person"
-            then "account \(.runtime_ids | join(", ")): \(.cause)"
+            then "account \(.accounts | join(", ")): \(.cause)"
             elif .kind == "no_callable_candidate"
             then "order \(.assignment_id): nobody can answer \(.keepers | join(", "))"
             elif .kind == "verifier_lane_blocked"
             then "job \(.lane_id): nobody can do it"
             elif .kind == "outside_mac_login"
-            then "restart MASC from a new terminal on the Mac itself: it cannot read the sign-ins of \(.runtime_ids | join(", "))"
+            then "restart MASC from a new terminal on the Mac itself: it cannot read the sign-ins of \(.accounts | join(", "))"
             else "\(.kind // "unknown"): \(tojson)" end;
   $seen[0] as $before | $read[0] as $after |
   if $before.instance_id != $after.instance_id then

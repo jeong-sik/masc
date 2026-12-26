@@ -10,6 +10,7 @@
   runtime_list_rows
   work_list_rows
   keeper_context_scroll_limits
+  chat_stream_step
   update_nav_move_overlay
   update_nav_move_keepers
   update_nav_move_work

@@ -414,14 +414,6 @@ let first_git_line ~budget ~cwd args =
   | Ok [] -> Error (Printf.sprintf "git %s returned no output" (String.concat " " args))
   | Error _ as error -> error
 
-let dirty_state ~budget ~local_path =
-  match
-    with_inspection_budget budget (fun timeout_sec ->
-      Repo_git.status_summary ~timeout_sec ~local_path ())
-  with
-  | Ok summary -> Ok (summary.Repo_git.changed_files > 0, summary.changed_files)
-  | Error _ as error -> error
-
 (* Three nominal five-minute repository sync intervals allow normal scheduler
    jitter while refusing an older local observation. Both probe paths use
    the same threshold even if a repository's sync interval is reconfigured. *)
@@ -578,8 +570,7 @@ type checkout_inspection = {
   freshness : checkout_freshness;
 }
 
-(* The origin lookup and catalog match every inspection of a checkout starts
-   from. *)
+(* The origin lookup and catalog match a checkout's identity row starts from. *)
 let resolve_checkout ~budget ~catalog (checkout : Keeper_playground_checkouts.checkout) =
   let origin =
     match Repo_git.Inspection_budget.remaining_timeout budget with
@@ -603,20 +594,6 @@ let resolve_checkout ~budget ~catalog (checkout : Keeper_playground_checkouts.ch
     Origin_unavailable (Repo_git.origin_lookup_error_to_string error)
   | Error (`Budget error) -> Origin_unavailable error
 ;;
-
-let inspect_checkout ~budget ~catalog (checkout : Keeper_playground_checkouts.checkout) =
-  let checkout_abs = checkout.absolute_path in
-  let catalog_resolution = resolve_checkout ~budget ~catalog checkout in
-  let branch =
-    with_inspection_budget budget (fun timeout_sec ->
-      Repo_git.current_branch ~timeout_sec ~local_path:checkout_abs ())
-  in
-  let head = first_git_line ~budget ~cwd:checkout_abs [ "rev-parse"; "HEAD" ] in
-  let dirty = dirty_state ~budget ~local_path:checkout_abs in
-  (* Freshness stays the last probe so the budget drains in the same order as
-     the pre-split [checkout_json] did. *)
-  let freshness = freshness_of_catalog ~budget ~local_path:checkout_abs catalog_resolution in
-  { inspected = checkout; catalog_resolution; branch; head; dirty; freshness }
 
 let checkout_json (inspection : checkout_inspection) =
   let checkout = inspection.inspected in
@@ -700,74 +677,29 @@ let checkout_inspection_of_remote ~catalog (ic : Keeper_sandbox_remote_checkouts
   }
 ;;
 
-let repository_checkouts_json_with_budget_impl
-    ~before_git_inspection
-    ~inspection_budget_sec
-    ~(config : Workspace.config)
-    ~(meta : keeper_meta)
-  =
-  let observed_at_unix = Time_compat.now () in
-  let catalog = Repo_store.load_all ~base_path:config.base_path in
-  match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile with
-  | Shared_mount ->
-    let sandbox_abs =
-      Keeper_sandbox.host_root_abs_of_meta ~config meta
-      |> normalize_path
-    in
-    let scan = Keeper_playground_checkouts.discover ~root:sandbox_abs in
-    before_git_inspection ();
-    (* The budget bounds the per-checkout Git inspections below, so it starts
-       after [load_all] and [discover]. Opening it first let a large catalog or a
-       slow filesystem walk exhaust it before any Git subprocess ran, and every
-       checkout then reported branch/head/status as unavailable. *)
-    let inspection_budget =
-      Repo_git.Inspection_budget.create ~timeout_sec:inspection_budget_sec ()
-    in
-    let entries =
-      match scan with
-      | Ok discovery ->
-        Keeper_playground_checkouts.found discovery
-        |> List.map (fun checkout ->
-          checkout_json (inspect_checkout ~budget:inspection_budget ~catalog checkout))
-      | Error _ -> []
-    in
-    `Assoc
-      [ ( "state"
-        , `String
-            (match catalog, scan with
-             | Ok _, Ok _ when Repo_git.Inspection_budget.is_exhausted inspection_budget ->
-               "inspection_budget_exhausted"
-             | Ok _, Ok _ -> "available"
-             | Error _, _ -> "catalog_unavailable"
-             (* A failed scan and an empty playground used to be the same empty
-                list. They are different answers and now say so. *)
-             | Ok _, Error _ -> "filesystem_unavailable") )
-      ; "scan", Keeper_playground_checkouts.scan_json scan
-      ; "observed_at", `String (Masc_domain.iso8601_of_unix_seconds observed_at_unix)
-      ; "observed_at_unix", `Float observed_at_unix
-      ; "entries", `List entries
-      ; "error", (match catalog with Ok _ -> `Null | Error error -> `String error)
-      ]
-  | Endpoint_owned ->
-    let remote_result =
-      Keeper_sandbox_remote_checkouts.discover_and_inspect
-        ~timeout_sec:inspection_budget_sec
-        ~config
-        ~meta
-        ~catalog
-        ()
-    in
-    before_git_inspection ();
+let repository_checkouts_json ~include_repository_checkouts
+    ~(config : Workspace.config) ~(meta : keeper_meta) =
+  if not include_repository_checkouts then
+    `Assoc [ "state", `String "not_inspected"; "entries", `List [] ]
+  else
+    let observed_at_unix = Time_compat.now () in
+    let catalog = Repo_store.load_all ~base_path:config.base_path in
     let scan, entries =
-      match remote_result with
-      | Ok (scan_res, remote_inspections) ->
-        let inspections =
-          List.map (checkout_inspection_of_remote ~catalog) remote_inspections
-        in
-        let entries = List.map checkout_json inspections in
-        (scan_res, entries)
-      | Error scan_err ->
-        (Error scan_err, [])
+      match
+        Keeper_sandbox_remote_checkouts.discover_and_inspect
+          ~timeout_sec:Keeper_sandbox_remote_checkouts.probe_budget_sec
+          ~config
+          ~meta
+          ~catalog
+          ()
+      with
+      | Ok (scan, inspections) ->
+        ( scan
+        , List.map
+            (fun inspection ->
+              checkout_json (checkout_inspection_of_remote ~catalog inspection))
+            inspections )
+      | Error scan_error -> Error scan_error, []
     in
     `Assoc
       [ ( "state"
@@ -782,6 +714,8 @@ let repository_checkouts_json_with_budget_impl
                      { limit = Entry_budget_exhausted _ | Directory_unreadable _; _ }) )
                -> "available"
              | Error _, _ -> "catalog_unavailable"
+             (* A failed scan and an empty playground used to be the same empty
+                list. They are different answers and now say so. *)
              | Ok _, Error _ -> "filesystem_unavailable") )
       ; "scan", Keeper_playground_checkouts.scan_json scan
       ; "observed_at", `String (Masc_domain.iso8601_of_unix_seconds observed_at_unix)
@@ -789,34 +723,6 @@ let repository_checkouts_json_with_budget_impl
       ; "entries", `List entries
       ; "error", (match catalog with Ok _ -> `Null | Error error -> `String error)
       ]
-;;
-
-let repository_checkouts_json_with_budget ~inspection_budget_sec ~config ~meta =
-  repository_checkouts_json_with_budget_impl
-    ~before_git_inspection:(fun () -> ())
-    ~inspection_budget_sec
-    ~config
-    ~meta
-;;
-
-(* A host tree is read by git subprocesses on this host. An endpoint tree is
-   read by one probe that has to reach the endpoint, walk the workspace and
-   run git in every checkout it finds, so it gets its own budget. *)
-let inspection_budget_sec : Keeper_types_profile_sandbox.tree_location -> float = function
-  | Shared_mount -> Repo_git.inspection_timeout_sec
-  | Endpoint_owned -> Keeper_sandbox_remote_checkouts.probe_budget_sec
-;;
-
-let repository_checkouts_json ~include_repository_checkouts ~config ~(meta : keeper_meta) =
-  if include_repository_checkouts then
-    repository_checkouts_json_with_budget
-      ~inspection_budget_sec:
-        (inspection_budget_sec
-           (Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile))
-      ~config
-      ~meta
-  else
-    `Assoc [ "state", `String "not_inspected"; "entries", `List [] ]
 ;;
 
 (* What a reader of a checkout's files needs to know about the commit it is
@@ -884,24 +790,6 @@ let checkout_identity_rows ~(config : Workspace.config) checkouts =
   in
   List.map (inspect_checkout_identity ~budget ~catalog) checkouts
 ;;
-
-module For_testing = struct
-  let inspection_budget_sec = inspection_budget_sec
-  let repository_checkouts_json_with_budget = repository_checkouts_json_with_budget
-
-  let repository_checkouts_json_with_budget_after_discovery
-      ~before_git_inspection
-      ~inspection_budget_sec
-      ~config
-      ~meta
-    =
-    repository_checkouts_json_with_budget_impl
-      ~before_git_inspection
-      ~inspection_budget_sec
-      ~config
-      ~meta
-  ;;
-end
 
 let preflight_status ~image ~timeout_sec () =
   Keeper_sandbox_runtime.docker_preflight ~image ~timeout_sec ()

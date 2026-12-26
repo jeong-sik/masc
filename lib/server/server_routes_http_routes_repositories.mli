@@ -18,7 +18,8 @@ val repository_json :
 
 val validate_http_local_path : base_path:string -> string -> (string, string) result
 (** A checkout path as a request may give it: below [base_path], also after
-    its links are followed. *)
+    its links are followed, and where {!Repo_store.validate_local_path} allows
+    a repository. *)
 
 val add_routes :
   Http_server_eio.Router.t -> Http_server_eio.Router.t

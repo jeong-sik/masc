@@ -28,7 +28,8 @@ val sync_repository :
     the checked-out default branch to [origin/<default_branch>]
     (work-preserving; see {!advance_outcome}). Status becomes [Active] on
     fetch success and [Error msg] on fetch/clone failure, unless it was
-    changed during the sync ({!Repo_store.end_sync}). Advance-stage
+    changed during the sync ({!Repo_store.end_sync}), and [Error msg] where git
+    must not work in the folder ({!Repo_store.git_folder}). Advance-stage
     skips and refusals are typed outcomes, not errors, because the refs are
     current after a successful fetch. *)
 

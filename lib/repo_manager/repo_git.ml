@@ -31,7 +31,12 @@ let non_interactive_git_env =
     ("GCM_INTERACTIVE", "Never");
   ]
 
-let read_only_git_env = ("GIT_OPTIONAL_LOCKS", "0") :: non_interactive_git_env
+(* With no protocol in this list git starts no transport, whatever the
+   repository's configuration allows. *)
+let no_transport = ("GIT_ALLOW_PROTOCOL", "")
+
+let read_only_git_env =
+  ("GIT_OPTIONAL_LOCKS", "0") :: no_transport :: non_interactive_git_env
 
 (* A remote that accepts the connection and then sends nothing holds a fetch or
    clone forever, because git sets no deadline of its own. Over HTTP(S), curl
@@ -86,8 +91,6 @@ module Inspection_budget = struct
     then Stdlib.Error "git inspection request budget exhausted"
     else Stdlib.Ok (min inspection_timeout_sec remaining)
   ;;
-
-  let is_exhausted budget = Result.is_error (remaining_timeout budget)
 end
 
 let split_lines text =
@@ -209,24 +212,44 @@ let status_summary_of_porcelain_lines lines =
      blame; [--no-textconv] and [--no-ext-diff] stop them.
    - [core.pager] did not run: git pages only a terminal, and [--no-pager]
      says so outright.
+   - A promisor remote's transport ran for rev-list and reflog when a commit
+     was missing; [no_transport] stops it.
+   - The programs named by the configuration of a submodule's own folder ran
+     for status and diff, which look for changes in there, and for fetch when
+     a new commit moved the submodule; [--ignore-submodules=dirty] and
+     [-c fetch.recurseSubmodules=false] keep git out of that folder. Fetch gets
+     the setting and not its option: with several remotes it starts a fetch for
+     each, which reads the setting too, and before 2.41.0 git did not hand the
+     option on. A submodule on another commit still shows as changed. The
+     workspace's repository can record a folder of a Keeper as one, by a
+     careless add or a pulled commit.
    - A [filter.<driver>.clean]/[.process] named by attributes ran for every
      command that reads a work-tree file to compare it (diff, blame), with
      every option above. No option turns all drivers off.
    ls-files, grep, for-each-ref, worktree list and log ran nothing once
-   [core.fsmonitor] was off. A repository can still reach further (a
-   promisor remote's transport, alternates, a gitfile pointing elsewhere), so
-   these options protect the operator's own repositories; the workspace
-   routes do not run git over a Keeper's playground at all. *)
-let no_repository_programs = [ "--no-pager"; "-c"; "core.fsmonitor=false" ]
+   [core.fsmonitor] was off. A repository can still reach further (alternates,
+   a gitfile pointing elsewhere), so these options protect the operator's own
+   repositories; the workspace routes do not run git over a Keeper's
+   playground at all, and a Keeper's work tree is compared only inside its
+   sandbox ([Keeper_sandbox_remote_checkouts]). Two reads still run on this
+   host in a Docker Keeper's checkout,
+   [Keeper_sandbox_control.checkout_identity_rows] and
+   [Keeper_write_attribution.resolve]: they take refs, objects and
+   configuration, and compare no file. *)
+let no_repository_programs =
+  [ "--no-pager"; "-c"; "core.fsmonitor=false"; "-c"; "fetch.recurseSubmodules=false" ]
 
 (* A partial clone fetches a missing object on demand from its promisor
    remote, through whatever transport the configuration names, from inside a
-   read. GIT_NO_LAZY_FETCH=1 refuses that (git 2.44 and later; an older git
-   ignores the variable). An explicit fetch is not affected. *)
+   read. [no_transport] refuses that in every git, and only [clone] and [fetch]
+   go without it. GIT_NO_LAZY_FETCH=1 keeps git from trying; it is read from
+   git 2.45.0 on, and in the security releases of May 2024 for older lines
+   (2.39.4, 2.43.4, 2.44.1). *)
 let git_env env = merge_env (("GIT_NO_LAZY_FETCH", "1") :: env)
 
 let subcommand_options = function
-  | "diff" -> [ "--no-ext-diff"; "--no-textconv" ]
+  | "diff" -> [ "--no-ext-diff"; "--no-textconv"; "--ignore-submodules=dirty" ]
+  | "status" -> [ "--ignore-submodules=dirty" ]
   | "show" | "log" -> [ "--no-ext-diff"; "--no-textconv"; "--no-show-signature" ]
   | "blame" -> [ "--no-textconv" ]
   | "grep" -> [ "--no-recurse-submodules" ]
@@ -254,7 +277,7 @@ let whole_stdout args = function
       (Printf.sprintf "git %s printed more than one process capture keeps"
          (String.concat " " args))
 
-let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
+let run_git_raw ~cwd ?(env = [ no_transport ]) ?timeout_sec args : (string, string) result =
   let argv = git_argv ~cwd args in
   let envp = git_env env in
   let status, stdout, stderr =
@@ -266,7 +289,7 @@ let run_git_raw ~cwd ?(env = []) ?timeout_sec args : (string, string) result =
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
     Error (git_failure_detail args status ~stderr)
 
-let run_git ~cwd ?(env = []) ?timeout_sec args : (string list, string) result =
+let run_git ~cwd ?(env = [ no_transport ]) ?timeout_sec args : (string list, string) result =
   Result.map split_lines (run_git_raw ~cwd ~env ?timeout_sec args)
 
 type bounded_read_error =
@@ -319,7 +342,7 @@ let run_git_yes_or_no ~cwd args =
 
 (* A command run for its effect. What it prints is not read, so a long print is
    no failure: a fast-forward prints a line for every file it changed. *)
-let run_git_effect ~cwd ?(env = []) args =
+let run_git_effect ~cwd ?(env = [ no_transport ]) args =
   let status, _stdout, stderr =
     Process_eio.run_argv_with_status_split ~env:(git_env env) (git_argv ~cwd args)
   in

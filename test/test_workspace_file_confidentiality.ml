@@ -1238,6 +1238,74 @@ let test_failed_git_reads_answer_a_fixed_500 () =
             (logged (lines ()) detail)))
       failures)
 
+(* A row of a diff does not say which file it is from, so a folder or a pattern
+   as the path would show the lines of files the file reader refuses. *)
+let test_a_diff_is_of_the_asked_file_alone () =
+  with_workspace_read_routes (fun ~base_path ~get ->
+    let write ~notes ~secret =
+      write_file (Filename.concat base_path "notes.txt") notes;
+      write_file (Filename.concat base_path "config/.env") secret
+    in
+    let commit message =
+      catalog_git ~cwd:base_path [ "add"; "-f"; "--"; "notes.txt"; "config/.env" ];
+      commit_git ~cwd:base_path message
+    in
+    catalog_git ~cwd:base_path [ "init"; "-b"; "main" ];
+    write ~notes:"one\n" ~secret:"first\n";
+    commit "base";
+    write ~notes:"two\n" ~secret:"second\n";
+    commit "change";
+    let object_name revision =
+      match Repo_git.run_git ~cwd:base_path [ "rev-parse"; revision ] with
+      | Ok [ name ] -> name
+      | Ok _ -> fail "one object name expected"
+      | Error detail -> fail detail
+    in
+    let change = object_name "HEAD" in
+    write ~notes:"three\n" ~secret:"third\n";
+    let changed_lines body =
+      Yojson.Safe.Util.(
+        member "unified" body |> to_list
+        |> List.filter_map (fun row ->
+          Option.map
+            (fun text -> to_string (member "kind" row) ^ " " ^ text)
+            (to_string_option (member "text" row))))
+    in
+    List.iter
+      (fun (comparison, params, expected) ->
+        let diff path = get "/api/v1/git/diff" (("path", path) :: params) in
+        let status, body = diff "notes.txt" in
+        check_workspace_http_status comparison 200 status body;
+        check (list string) comparison expected (changed_lines body);
+        List.iter
+          (fun folder ->
+            let status, body = diff folder in
+            check_workspace_http_status (comparison ^ ", folder " ^ folder) 400 status body)
+          [ "config"; "config/" ];
+        List.iter
+          (fun pattern ->
+            let label = comparison ^ ", pattern " ^ pattern in
+            let status, body = diff pattern in
+            check_workspace_http_status label 200 status body;
+            check (list string) label [] (changed_lines body))
+          [ "*"; ":/"; "[n]otes.txt" ])
+      [ "the working tree", [], [ "delete two"; "add three" ]
+      ; "the working tree since a revision", [ ("base_ref", "HEAD~1") ], [ "delete one"; "add three" ]
+      ; "one commit", [ ("commit", change) ], [ "delete one"; "add two" ]
+      ];
+    (* What another path was committed with is no side of the comparison. *)
+    let folder = object_name "HEAD:config" in
+    List.iter
+      (fun (label, base_ref) ->
+        let status, body =
+          get "/api/v1/git/diff" [ ("path", "notes.txt"); ("base_ref", base_ref) ]
+        in
+        check_workspace_http_status label 400 status body)
+      [ "another file's contents", object_name "HEAD:config/.env"
+      ; "a folder", folder
+      ; "a range from a folder", folder ^ "..HEAD"
+      ])
+
 (* A tab opened before [Repository.id] became the GraphQL id sends that id as
    [repo_id]. It names no repository, and the project's status must not answer
    in its place. *)
@@ -1265,6 +1333,37 @@ let test_git_status_refuses_a_graphql_id () =
     read "the repository id is read" 200 "masc";
     read "its GraphQL id is refused" 404
       Masc.Graphql_node_ref.(encode (Repository "masc")))
+
+(* A stored row can name a Keeper's folder, which its sandbox writes: git does
+   not work there on this host, and the tree is not the repository's to show. *)
+let test_a_repository_in_a_keepers_folder_is_not_opened () =
+  with_workspace_read_routes (fun ~base_path ~get ->
+    let checkout = Filename.concat base_path ".masc/playground/docker/analyst/repos/masc" in
+    mkdir_p checkout;
+    catalog_git ~cwd:checkout [ "init"; "-b"; "main" ];
+    write_file (Filename.concat checkout "notes.txt") "one\n";
+    let repository : Repo_manager_types.repository =
+      { id = "masc"; name = "masc"
+      ; url =
+          Result.get_ok
+            (Repo_manager_types.Git_url.of_string "https://github.com/example/masc.git")
+      ; local_path = checkout; aliases = []
+      ; default_branch = Repo_manager_types.Branch.main; keepers = []
+      ; status = Repo_manager_types.Active; auto_sync = false
+      ; sync_interval = Repo_manager_types.Sync_interval.zero
+      ; created_at = 0L; updated_at = 0L }
+    in
+    (match Repo_store.save_all ~base_path [ repository ] with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    List.iter
+      (fun (route, params) ->
+        let status, body = get route (("repo_id", "masc") :: params) in
+        check_workspace_http_status route 404 status body)
+      [ "/api/v1/git/status", []
+      ; "/api/v1/workspace/files", [ ("path", "") ]
+      ; "/api/v1/workspace/file", [ ("path", "notes.txt") ]
+      ])
 
 (* A search git abandons midway, the way the inspection deadline stops it,
    exits with nothing on standard error; what it had printed is the rows it
@@ -1731,9 +1830,15 @@ let () =
         ; test_case "a search stopped midway keeps found lines out" `Quick
             test_search_stopped_midway_keeps_found_lines_out
         ] )
+    ; ( "git diff"
+      , [ test_case "is of the asked file alone" `Quick
+            test_a_diff_is_of_the_asked_file_alone
+        ] )
     ; ( "git status scope"
       , [ test_case "a repository's GraphQL id names no repository" `Quick
             test_git_status_refuses_a_graphql_id
+        ; test_case "a repository in a Keeper's folder is not opened" `Quick
+            test_a_repository_in_a_keepers_folder_is_not_opened
         ] )
     ; ( "Keeper files"
       , [ test_case "open only to who may open the Keeper" `Quick

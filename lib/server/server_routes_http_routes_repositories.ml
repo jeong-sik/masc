@@ -34,8 +34,10 @@ let status_json status =
   , Repo_manager_types.status_error_message status )
 
 let git_status_json ~base_path (repo : Repo_manager_types.repository) =
-  let local_path = Repo_store.local_path ~base_path repo in
-  match Repo_git.status_summary ~local_path () with
+  match
+    Result.bind (Repo_store.git_folder ~base_path repo) (fun local_path ->
+      Repo_git.status_summary ~local_path ())
+  with
   | Ok summary ->
       `Assoc
         [
@@ -61,9 +63,11 @@ let git_status_json ~base_path (repo : Repo_manager_types.repository) =
    diff, blame) are looking at an out-of-date working tree — surfaced here so
    the dashboard can render staleness instead of implying "no changes". *)
 let sync_currency_json ~base_path (repo : Repo_manager_types.repository) =
-  let local_path = Repo_store.local_path ~base_path repo in
   let target_ref = Repo_git.origin_ref repo.default_branch in
-  match Repo_git.ahead_behind ~local_path ~branch:repo.default_branch () with
+  match
+    Result.bind (Repo_store.git_folder ~base_path repo) (fun local_path ->
+      Repo_git.ahead_behind ~local_path ~branch:repo.default_branch ())
+  with
   | Ok (behind, ahead) ->
       `Assoc
         [
@@ -332,8 +336,10 @@ let handle_list_repository_changes state id req reqd =
   match Repo_store.find ~base_path id with
   | Error msg -> json_response ~status:`Not_found req reqd (json_error msg)
   | Ok repo ->
-      let local_path = Repo_store.local_path ~base_path repo in
-      (match Repo_git.status_snapshot_at ~local_path () with
+      (match
+         Result.bind (Repo_store.git_folder ~base_path repo) (fun local_path ->
+           Repo_git.status_snapshot_at ~local_path ())
+       with
        | Error msg ->
            json_response ~status:`Internal_server_error req reqd
              (json_error msg)
@@ -410,7 +416,7 @@ let validate_http_local_path ~base_path raw_local_path =
     then
       Error "field local_path must resolve within the workspace base_path"
     else
-      Ok trimmed
+      Result.map (fun () -> trimmed) (Repo_store.validate_local_path ~base_path trimmed)
 
 let parse_updatable_status = function
   | "active" -> Ok Repo_manager_types.Active
@@ -449,6 +455,8 @@ let apply_repository_update_json ~base_path ~(existing : Repo_manager_types.repo
       let* local_path =
         match raw_local_path with
         | None -> Ok existing.local_path
+        | Some p when String.equal (String.trim p) existing.local_path ->
+          Ok existing.local_path
         | Some p -> validate_http_local_path ~base_path p
       in
       let* default_branch =

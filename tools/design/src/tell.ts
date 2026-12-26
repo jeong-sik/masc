@@ -19,9 +19,11 @@ const some = (lines: readonly string[], most = MOST_OF_A_KIND) => [...lines.slic
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
-export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }: Made): string[] {
+export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'refused'>): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
   const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
+  /** What is wrong in the text of a part is told by its place there, as `day-row/e2`, and once, however often the part is used. */
+  const where = (mark: string) => mark.replace(/^(.*)\//, (_, place: string) => `${parts.built.places[place]!.part}/`), once = (lines: readonly string[]) => some([...new Set(lines)])
   return [
     ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
     ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
@@ -29,8 +31,12 @@ export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }
     ...parts.unknown.map(name => `there is no part named ${name}: send it in parts`),
     ...parts.circular.map(name => `the part ${name} contains itself`),
     ...parts.inDrawing.map(name => `the part ${name} is not drawn inside an svg; repeat a shape there with symbol and use`),
-    ...some(parts.unplaced.map(({ at, part, slot }) => `what is written in ${at} is not drawn: the part ${part} has no slot${slot && ` named ${slot}`}`)),
-    ...some(misplaced.map(({ at, tag, holder }) => `${at}, a ${tag}, cannot stand in ${holder ? `${holder.at}, a ${holder.tag}` : 'the page itself'}; a browser takes it out`)),
+    ...once(parts.unplaced.map(({ at, part, slot }) => `what is written in ${where(at)} is not drawn: the part ${part} has no slot${slot && ` named ${slot}`}`)),
+    ...once(misplaced.map(({ at, tag, holder }) => {
+      // The outermost element of a part has the mark of its place, which is another one each time that the part is used.
+      const around = !holder ? 'the page itself' : at.startsWith(`${holder.at}/`) ? `the ${holder.tag} around it` : `${where(holder.at)}, a ${holder.tag}`
+      return `${where(at)}, a ${tag}, cannot stand in ${around}; a browser takes it out`
+    })),
     ...some(refused.filter(address => !told.has(address) && !files.has(address)).map(address => `nothing outside the page is loaded: ${quoted(address, MOST_OF_AN_ADDRESS)}`)),
   ]
 }

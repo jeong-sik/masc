@@ -59,13 +59,18 @@ export function face({ family, weight, italic, stretch, level, data }: Cut, pack
 /** Whoever opens the page that leaves sees what was drawn: nothing runs there, and nothing comes from outside. */
 const SEALED = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'"
 
-/** What holds each marked element, by its mark. */
-function holdersIn(page: Tree.Document) {
-  const found = new Map<string, { readonly tag: string; readonly holder: Holder | undefined }>(), left: { readonly node: Tree.Node; readonly holder: Holder | undefined }[] = [{ node: page, holder: undefined }]
+interface Marked extends Holder { readonly key: string; readonly holder: Marked | undefined }
+/** The marked elements, and what holds each. The outermost ones of a part have one mark, so they are told apart by their tags, and then by their order. */
+function markedIn(page: Tree.Document): ReadonlyMap<string, Marked> {
+  const found = new Map<string, Marked>(), times = new Map<string, number>(), left: { readonly node: Tree.Node; readonly holder: Marked | undefined }[] = [{ node: page, holder: undefined }]
   for (let next = left.pop(); next; next = left.pop()) {
     const { node } = next, at = isElement(node) ? attributeOf(node, MARK) : undefined
     let { holder } = next
-    if (at !== undefined && isElement(node) && !found.has(at)) { found.set(at, { tag: node.tagName, holder }); holder = { at, tag: node.tagName } }
+    if (at !== undefined && isElement(node)) {
+      const tag = node.tagName, one = `${at} ${tag}`, before = times.get(one) ?? 0, key = `${one} ${before}`
+      times.set(one, before + 1)
+      found.set(key, holder = { key, at, tag, holder })
+    }
     if ('childNodes' in node) for (let i = node.childNodes.length; i--;) left.push({ node: node.childNodes[i]!, holder })
   }
   return found
@@ -73,9 +78,9 @@ function holdersIn(page: Tree.Document) {
 
 /** What a browser takes out of the element that holds it. What follows the first one there goes with it, and so does what is inside it. */
 function misplacedIn(page: Tree.Document): Misplaced[] {
-  const read = holdersIn(pageOf(written(page))), all = [...holdersIn(page)].map(([at, one]) => ({ at, ...one }))
-  const out = all.filter(({ at, tag, holder }) => { const now = read.get(at); return now?.tag !== tag || now.holder?.at !== holder?.at }), gone = new Set(out.map(o => o.at))
-  return [...Map.groupBy(out.filter(({ holder }) => !holder || !gone.has(holder.at)), o => o.holder?.at).values()].map(([first]) => first!)
+  const read = markedIn(pageOf(written(page))), out = [...markedIn(page).values()].filter(({ key, holder }) => { const now = read.get(key); return !now || now.holder?.key !== holder?.key }), gone = new Set(out.map(o => o.key))
+  const plain = ({ at, tag }: Marked): Holder => ({ at, tag })
+  return [...Map.groupBy(out.filter(({ holder }) => !holder || !gone.has(holder.key)), o => o.holder?.key).values()].map(([first]) => ({ ...plain(first!), holder: first!.holder && plain(first!.holder) }))
 }
 
 export const ASSET = /asset:([\w-][\w./-]*)/g

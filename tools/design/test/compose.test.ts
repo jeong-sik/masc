@@ -62,6 +62,8 @@ test('what a part draws is marked by its place, and what is given to it keeps it
 test('what a browser would move, and what is drawn nowhere, is told with its place', () => {
   const parts = { 'day-box': '<div>블록</div>', 'day-row': '<tr><td>칸</td></tr>' }, { misplaced, parts: told } = made('<p>글 <day-box></day-box> <b>뒤</b></p><div><day-row>글</day-row></div><svg><day-box/></svg><my-map></my-map>', parts)
   assert.deepEqual(misplaced, [{ at: 'e2', tag: 'div', holder: { at: 'e1', tag: 'p' } }, { at: 'e5', tag: 'tr', holder: { at: 'e4', tag: 'div' } }])
+  // Every outermost element of a part is looked at, not only its first.
+  assert.deepEqual(made('<p><two-tops></two-tops></p>', { 'two-tops': '<b>굵게</b><div>블록</div>' }).misplaced, [{ at: 'e2', tag: 'div', holder: { at: 'e1', tag: 'p' } }])
   assert.deepEqual(told.unplaced, [{ at: 'e5', part: 'day-row', slot: '' }])
   assert.deepEqual([told.inDrawing, told.unknown], [['day-box'], ['my-map']])
 })

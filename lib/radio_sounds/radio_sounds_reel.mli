@@ -13,6 +13,8 @@ type clip = private {
   file : Radio_sounds_voice.t;
   sha256 : string;
   seconds : float;
+  (** Measured audio duration. Prefer the verified gapless duration
+      when it matches the published length. *)
   music_after : float option;
   original : string option;
   checked : Fs_compat.owned_regular_file_snapshot;

@@ -2,7 +2,10 @@ open Result.Syntax
 
 type version = Mpeg_1 | Mpeg_2 | Mpeg_2_5
 
-type frame = { version : version; mono : bool; checked : bool; size : int; seconds : float }
+type frame = {
+  version : version; mono : bool; checked : bool;
+  size : int; samples : int; rate : int; seconds : float;
+}
 
 let header_bytes = 4
 let id3v2_bytes = 10
@@ -48,7 +51,7 @@ let frame ~live audio at =
       if live && not (kbits = live_kbits && hertz = live_hertz) then Error "a frame is not 44.1 kHz at 128 kbit/s"
       else
         Ok { version; mono = byte audio (at + 3) lsr 6 = 3; checked = second land 1 = 0;
-             size = (samples / 8 * 1000 * kbits / hertz) + padding;
+             size = (samples / 8 * 1000 * kbits / hertz) + padding; samples; rate = hertz;
              seconds = float_of_int samples /. float_of_int hertz }
     | Some _ | None -> Error "a frame has an unknown version, rate or speed"
 
@@ -63,7 +66,20 @@ let start audio =
       let footer = if byte audio 3 = 4 && byte audio 5 land 0x10 <> 0 then id3v2_bytes else 0 in
       Ok (List.fold_left (fun size part -> (size lsl 7) lor part) 0 sizes + id3v2_bytes + footer)
 
-type declared = { frames : int option; bytes : int option }
+type declared = { frames : int option; bytes : int option; padding : int option }
+
+(* The encoder extension follows the fields selected by the four Xing
+   flags. Its bytes 21..23 contain two 12-bit sample counts. The MP3
+   demuxer in FFmpeg 8 recognises these three encoders. Never look past
+   the info frame or interpret another encoder's private fields. *)
+let padding audio ~last ~flags ~next =
+  let after_toc = if flags land 4 <> 0 then next + 100 else next in
+  let tag = if flags land 8 <> 0 then after_toc + 4 else after_toc in
+  if flags land (lnot 15) <> 0 || tag + 24 > last
+     || not (List.exists (fun name -> has name audio tag) [ "LAME"; "Lavf"; "Lavc" ]) then None
+  else
+    let pair = (byte audio (tag + 21) lsl 16) lor String.get_uint16_be audio (tag + 22) in
+    Some ((pair lsr 12) + (pair land 0xfff))
 
 (* Some encoders say in the first frame, which then has no sound, how much follows. *)
 let declared audio at first =
@@ -84,30 +100,46 @@ let declared audio at first =
     let* frames = if flags land 1 = 0 then Ok None else Result.map Option.some (word (info + 8)) in
     let next = if Option.is_none frames then info + 8 else info + 12 in
     let+ bytes = if flags land 2 = 0 then Ok None else Result.map Option.some (word next) in
+    let next = if Option.is_none bytes then next else next + 4 in
     let meant = function Some 0 | None -> None | Some count -> Some count in
-    Some { frames = meant frames; bytes = meant bytes }
+    Some { frames = meant frames; bytes = meant bytes; padding = padding audio ~last ~flags ~next }
 
-let seconds ~live audio =
+type durations = { encoded : float; gapless : float option }
+
+let durations ~live audio =
   let length = String.length audio in
   let* start = start audio in
   let* first = frame ~live audio start in
-  let rec rest at frames seconds =
+  let rec rest at frames seconds uniform =
     if at > length then Error "the last frame is cut off"
-    else if at = length || (length - at = id3v1_bytes && has "TAG" audio at) then Ok (at - start, frames, seconds)
+    else if at = length || (length - at = id3v1_bytes && has "TAG" audio at) then
+      Ok (at - start, frames, seconds, uniform)
     else
       let* next = frame ~live audio at in
-      rest (at + next.size) (frames + 1) (seconds +. next.seconds) in
+      rest (at + next.size) (frames + 1) (seconds +. next.seconds)
+        (uniform && next.rate = first.rate && next.samples = first.samples) in
   let after = start + first.size in
   if after > length then Error "the last frame is cut off"
   else
     let* declared = declared audio start first in
-    let* bytes, frames, seconds = match declared with
-      | None -> rest after 1 first.seconds
-      | Some _ -> rest after 0 0. in
+    let* bytes, frames, encoded, uniform = match declared with
+      | None -> rest after 1 first.seconds true
+      | Some _ -> rest after 0 0. true in
     let agrees said counted = Option.fold ~none:true ~some:(Int.equal counted) said in
-    let said = Option.value declared ~default:{ frames = None; bytes = None } in
-    if frames > 0 && agrees said.frames frames && agrees said.bytes bytes then Ok seconds
-    else Error "the file has not what it says"
+    let said = Option.value declared ~default:{ frames = None; bytes = None; padding = None } in
+    if frames = 0 || not (agrees said.frames frames && agrees said.bytes bytes) then
+      Error "the file has not what it says"
+    else
+      let samples = frames * first.samples in
+      let gapless = match said.frames, said.padding with
+        | Some _, Some skip when uniform && skip < samples ->
+          Some (float_of_int (samples - skip) /. float_of_int first.rate)
+        | _ -> None in
+      Ok { encoded; gapless }
+
+let seconds ~live audio =
+  let+ lengths = durations ~live audio in
+  lengths.encoded
 
 let fewest_frames = 2
 

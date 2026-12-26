@@ -70,6 +70,13 @@ let range first last key value =
 
 let instant key value =
   let* date = Fields.as_text key value in
+  (* The publisher retains ISO 8601 local times given to the minute.
+     Ptime still checks the entire date, time and required offset. *)
+  let date =
+    if String.length date > 16 && date.[13] = ':'
+       && (match date.[16] with '+' | '-' | 'Z' | 'z' -> true | _ -> false) then
+      String.sub date 0 16 ^ ":00" ^ String.sub date 16 (String.length date - 16)
+    else date in
   match Ptime.of_rfc3339 date with
   | Ok (time, _, _) -> Ok (Ptime.to_float_s time)
   | Error _ -> Error (key ^ " needs a timestamp with a UTC offset")
@@ -105,17 +112,23 @@ let unrestricted clip =
   let targeted = not (List.is_empty rule.months && List.is_empty rule.channels) in
   Laws.evergreen clip.kind dated targeted
 
-(* [station-breaks.json] uses the same 50 ms tolerance as the publishing
-   tool. Only the length of the MP3 frames goes into the broadcast clock. *)
+(* [probe_audio_duration] publishes ffprobe's duration. Since FFmpeg 8
+   that omits the padding in an encoder tag. Older lists can instead
+   match the full frames. Keep the 50 ms agreement check for both and
+   give the clock a measurement of the checked bytes. *)
 let measure sound declared music_after =
-  let* measured = Mp3.seconds ~live:false sound in
-  if not (Float.is_finite declared && declared > 0. && measured >= 0.2 && measured <= 600.
-          && Float.abs (declared -. measured) <= 0.05) then
-    Error "the declared length differs from the recording"
-  else if Option.fold ~none:false
-      ~some:(fun offset -> not (offset > 0. && offset < declared && offset < measured)) music_after then
+  let* lengths = Mp3.durations ~live:false sound in
+  let agrees measured =
+    measured >= 0.2 && measured <= 600. && Float.abs (declared -. measured) <= 0.05 in
+  let inside seconds = Option.fold ~none:true
+      ~some:(fun offset -> offset > 0. && offset < seconds) music_after in
+  if not (Float.is_finite declared && declared > 0.) then Error "invalid declared length"
+  else if not (inside declared) then
     Error "station music needs an introduction within the recording"
-  else Ok measured
+  else match lengths.gapless with
+    | Some measured when agrees measured && inside measured -> Ok measured
+    | _ when agrees lengths.encoded && inside lengths.encoded -> Ok lengths.encoded
+    | _ -> Error "the declared length or introduction differs from the recording"
 
 let description t version minutes fields =
   let* () = Fields.only (if version = 1 then common else common @ dated) fields in

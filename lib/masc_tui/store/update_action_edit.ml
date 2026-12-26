@@ -99,11 +99,11 @@ let in_keepers (m : Model.t) =
 
 let in_addons ~now (m : Model.t) =
   if m.runtime.addon_view = Catalog then
-    if m.nav.pane_index = 0 && not (Model.is_zoomed_active m) then
-      Nav_forms.open_inline_modal m
-        (Nav.Addon_decl_form
-           { file_name = "addon.toml"; mode = `Create; expected_source_revision = None })
-    else (m, [])
+    match Runtime_addons_store.selected_catalog_preview m.runtime with
+    | Some (preview, carried) -> Addon_declaration_draft.create m preview ~carried
+    | None ->
+        ( info ~now (Say.make ~ko:"[Enter]로 패키지를 먼저 확인하세요"
+            ~en:"Press [Enter] to preview this package first") m, [] )
   else
     match Runtime_addons_store.selected_addon_instance m.runtime with
     | Some { instance_id; action_names; _ } ->

@@ -23,6 +23,10 @@ let () =
     | Some (Ok cap) -> cap
     | Some (Error message) -> raise (Arg.Bad ("--max-saved-slots: " ^ message))
     | None -> raise (Arg.Bad "--max-saved-slots must name how many named slots the worker keeps") in
+  (* A player waits for the machine at every press, so this process gets the
+     server's priority. Before any thread: only threads started after this get
+     it. *)
+  Server_thread_priority.log_outcome (Server_thread_priority.raise_all ());
   Eio_main.run (fun env ->
     Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
     Fun.protect ~finally:(fun () -> Dos_lane.install_activity_observer None) (fun () ->

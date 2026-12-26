@@ -21,6 +21,10 @@ let () =
   (* The boundary logs the raise site of an escaped exception; without this the
      backtrace is empty. *)
   Printexc.record_backtrace true;
+  (* A player waits for the machine at every press, so this process gets the
+     server's priority. Before any thread: only threads started after this get
+     it. *)
+  Server_thread_priority.log_outcome (Server_thread_priority.raise_all ());
   Eio_main.run (fun env ->
     Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
     Fun.protect ~finally:(fun () -> Msx_lane.install_activity_observer None) (fun () ->

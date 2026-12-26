@@ -8,6 +8,7 @@ import type { Frame } from './look.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Meeting, Writing } from './page.ts'
 import type { Figured } from './figures.ts'
+import type { Placed } from './nodes.ts'
 
 interface Limit { readonly kind: string; readonly text: string; readonly low?: Share; readonly high?: Share }
 export type Check = keyof typeof data.checks
@@ -42,6 +43,8 @@ export interface Sight {
   readonly typed: readonly (Writing & Read)[]
   readonly meetings: readonly Meeting[]
   readonly figures: readonly Figured[]
+  /** Where each element lies that has a mark, in the order in which they are written. */
+  readonly nodes: readonly Placed[]
   /** The picture has one colour, and no words stand on it. */
   readonly blank: boolean
   readonly frame: Pick<Frame, 'height' | 'fixed'>

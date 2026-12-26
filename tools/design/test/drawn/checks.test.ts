@@ -183,6 +183,17 @@ test('a word that stands on several lines is told once, with the room that it ha
   } finally { await browser.close() }
 })
 
+test('what hides a text is named, and a text in the colour of what is behind it is not told as hidden', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { measured } = await see(browser, `<p style="position:relative;width:max-content">Sixty loaves<b style="position:absolute;left:1em;top:0;width:3em;height:100%;background:#b5532a"></b></p>
+      <div style="position:relative;padding:20px;height:120px;background:#b5532a;font:700 24px/1 sans-serif">Bread for sale<b style="position:absolute;left:40px;top:4px;writing-mode:vertical-rl;color:#fff;font:60px/1 sans-serif">██</b></div>
+      <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 is when the oven goes on</p></div>`)
+    const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6']])
+  } finally { await browser.close() }
+})
+
 test('a page that is too wide names the text that makes it so, and not code that can be scrolled', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {

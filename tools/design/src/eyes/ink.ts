@@ -25,6 +25,9 @@ export interface Thrice {
   readonly scale: number
 }
 
+/** A place on the page, the colour that is seen there, and whether a letter lies on top. */
+export interface Blot { readonly at: Point; readonly colour: string; readonly inked: boolean }
+
 /** What the pictures tell of words. */
 export interface Read {
   /** The colour behind their letters, where they are hardest to read. */
@@ -41,6 +44,10 @@ export interface Read {
   readonly covered: number | null
   /** The same for the two letters that are worst off. In a long line a whole word is only a small part. */
   readonly hidden: number | null
+  /** A place where something lies over them: the middle one, where they are worst off. */
+  readonly over: Blot | undefined
+  /** One where they lie on top, but in the colour of what is behind them, and how much of them does. */
+  readonly sunk: (Blot & { readonly part: number }) | undefined
   /** The letters come out much weaker than they are written, or in another colour, as under a veil or a filter. */
   readonly veiled: boolean
 }
@@ -104,12 +111,14 @@ const letterIn = ({ painted, bare }: Thrice): Is => s => apart(colourAt(painted,
 /** A stroke can be thinner than a pixel of the picture, and then lies in one of two. */
 const around = ({ bare }: Thrice, is: Is): Is => ([x, y]) => ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const).some(([a, b]) => isOn([x + a, y + b], bare) && is([x + a, y + b]))
 
+/** Of several colours, a shadow or an emoji nobody knows what a point of a letter comes out in. */
+const isOneInk = (line: Writing) => line.tints.length === 1 && !line.cast && !EMOJI.test(line.text)
+
 /** Tells where a letter of this line stands. What changes the picture towards another colour than that of the line is a
  *  letter of another one that lies over it. In the colour of its ground a letter changes nothing, and `unseen` is the answer. */
 function ownOf(line: Writing, drawn: Thrice, unseen: boolean): Is {
   const isLetter = letterIn(drawn), { shot, bare, painted } = drawn, [{ colour, strength }] = line.tints
-  // Of these nobody knows what they come out in.
-  if (line.tints.length > 1 || line.cast || EMOJI.test(line.text)) return isLetter
+  if (!isOneInk(line)) return isLetter
   const ink = toRgb(fromHex(colour)!), loud = toRgb(fromHex(drawn.loud)!)
   return s => {
     if (!isLetter(s)) return false
@@ -132,11 +141,12 @@ export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: rea
   return show(lines[upper], ofUpper) && show(lines[lower], ofLower)
 }
 
+const UNKNOWN = { covered: null, hidden: null, over: undefined, sunk: undefined }
 export function letters<W extends Writing>(line: W, drawn: Thrice): W & Read {
   const box = pixelsIn(line.view, drawn)
-  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, plain: true, shown: false, absent: false, covered: null, hidden: null, veiled: false }
+  if (!line.within || !box.length) return { ...line, ...UNKNOWN, under: line.colour, shows: line.colour, plain: true, shown: false, absent: false, veiled: false }
   const along = line.ink.w >= line.ink.h ? 0 : 1, wide = line.size * STRETCH * drawn.scale
-  const { seen, gone, covered, hidden } = coverOf(line, drawn, along, wide), whole = spotsOf(line.points, drawn).length === line.points.length
+  const { seen, gone, covered, hidden, over, sunk } = coverOf(line, drawn, along, wide), whole = spotsOf(line.points, drawn).length === line.points.length
   // An outline changes the picture too, beside the letters that were counted.
   const turned = gone === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? undefined : comesOut(line, seen, gone, covered === null, drawn)
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
@@ -145,7 +155,9 @@ export function letters<W extends Writing>(line: W, drawn: Thrice): W & Read {
   const read = on(drawn.bare) ?? { under: line.colour, shows: line.colour, plain: true }, shaded = line.cast && drawn.shade ? on(drawn.shade) : undefined
   // A dark shadow lifts white letters off a bright picture. One that does not help is only beside them.
   const best = shaded && ratio(shaded.shows, shaded.under) > ratio(read.shows, read.under) ? shaded : read
-  return { ...line, ...best, shown: true, absent: !inked.length, covered, hidden, veiled: !!turned }
+  // As much as may not lie under something may not go down in its ground either.
+  const worst = sunk && sunk.part > HIDDEN ? { under: sunk.colour, shows: laidOn(line.tints[0], sunk.colour) } : undefined
+  return { ...line, ...best, ...worst, shown: true, absent: !inked.length, covered, hidden, over, sunk, veiled: !!turned }
 }
 
 /** The stretches of a line that are so wide and hold enough of its letters to tell something, from its first letter to its last. */
@@ -166,13 +178,13 @@ function missing(line: Writing, drawn: Thrice, along: 0 | 1): (points: number, f
   return (points, from = -Infinity, to = Infinity) => Math.max(0, 1 - inks.reduce((sum, { at, ink }) => (at >= from && at <= to ? sum + ink : sum), 0) / (each * points))
 }
 
-interface Cover extends Pick<Read, 'covered' | 'hidden'> { readonly seen: readonly Spot[]; readonly gone: number | null }
+interface Cover extends Pick<Read, 'covered' | 'hidden' | 'over' | 'sunk'> { readonly seen: readonly Spot[]; readonly gone: number | null }
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
  *  much, unless the line is drawn in another colour than it is written in, or beside its points: then nobody knows. */
 function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cover {
   const isLetter = letterIn(drawn), isOwn = ownOf(line, drawn, true), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
-  if (line.rolls || own.length < FEWEST) return { seen: inked, gone: null, covered: null, hidden: null }
+  if (line.rolls || own.length < FEWEST) return { ...UNKNOWN, seen: inked, gone: null }
   // What cannot be told apart from another line is as its surroundings are.
   const away = (some: readonly Spot[], [x, y]: Spot) => Math.min(...some.map(([a, b]) => Math.hypot(a - x, b - y)))
   const share = (seen: readonly Spot[]) => {
@@ -181,8 +193,9 @@ function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cove
   }
   // Under letters that cannot be set again, a line can be left with next to nothing of its colour.
   const ours = inked.filter(around(drawn, isOwn))
-  if (ours.length < (line.crossed ? FEWEST : own.length * STRANGE) && inked.length * 2 > own.length) return { seen: inked, gone: share(inked), covered: null, hidden: null }
-  const there = new Set(ours), parts = stretches(own.map(s => ({ at: s[along], lost: !there.has(s) })), wide).map(here => ({ here, lost: here.filter(s => s.lost).length / here.length }))
+  if (ours.length < (line.crossed ? FEWEST : own.length * STRANGE) && inked.length * 2 > own.length) return { ...UNKNOWN, seen: inked, gone: share(inked) }
+  const there = new Set(ours), all = own.map(spot => ({ at: spot[along], spot, lost: !there.has(spot) }))
+  const parts = stretches(all, wide).map(here => ({ here, lost: here.filter(s => s.lost).length / here.length }))
   let covered = share(ours), hidden = Math.max(0, ...parts.map(p => p.lost))
   if (covered > HIDDEN || hidden > LOST_WORD) {
     // A page can set letters a little beside these points. Then points are lost, and the ink is not.
@@ -191,8 +204,14 @@ function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cove
     hidden = Math.max(0, ...parts.map(({ here, lost }) => Math.min(lost, lacks(here.length, here[0]!.at, here.at(-1)!.at))))
   }
   const isAstray = between.filter(line.crossed ? isOwn : isLetter).length > between.length * ASTRAY
-  if (isAstray && (line.crossed || covered > HIDDEN || hidden > LOST_WORD)) return { seen: inked, gone: null, covered: null, hidden: null }
-  return { seen: ours, gone: covered, covered, hidden }
+  if (isAstray && (line.crossed || covered > HIDDEN || hidden > LOST_WORD)) return { ...UNKNOWN, seen: inked, gone: null }
+  const middle = (some: readonly Spot[]): Blot | undefined => {
+    const spot = some.toSorted((a, b) => a[along] - b[along])[some.length >> 1]
+    return spot && { at: [spot[0] / drawn.scale, spot[1] / drawn.scale], colour: toHex(fromRgb(colourAt(drawn.shot, spot))), inked: isLetter(spot) }
+  }
+  const [{ colour, strength }] = line.tints, ink = toRgb(fromHex(colour)!), isSunk = (s: Spot) => Math.hypot(...minus(ink, colourAt(drawn.bare, s))) * strength < UNSURE
+  const down = isOneInk(line) ? ours.filter(isSunk) : [], sunk = middle(down), { here } = parts.reduce((a, b) => (b.lost > a.lost ? b : a), { here: all, lost: 0 })
+  return { seen: ours, gone: covered, covered, hidden, over: middle(here.filter(s => s.lost).map(s => s.spot)), sunk: sunk && { ...sunk, part: down.length / own.length } }
 }
 
 /** What letters come out in, where that is not what they are written in. No style tells what a veil or a filter makes of

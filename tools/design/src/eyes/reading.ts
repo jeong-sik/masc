@@ -1,10 +1,11 @@
 // What can keep somebody from reading the words of a drawing.
-import { distance, fromHex, type Rgb, toRgb } from '../colour.ts'
+import { fromHex, type Rgb, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
 import type { Broken } from './breaks.ts'
 import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Line, Writing } from './page.ts'
+import { alike, thingOver, thingUnder } from './whose.ts'
 
 const luminance = ([r, g, b]: Rgb) => {
   const one = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
@@ -30,8 +31,6 @@ const TENTH = 0.1       // Lengths come in tenths of a pixel.
 const FAINTEST = 0.05
 /** Whether its letters have an ink of their own to read. */
 export const isInked = ({ tints }: Writing): boolean => tints.some(t => t.strength > FAINTEST)
-const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
-const alike = (one: string, other: string) => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
 const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
 /** Nothing but emoji, which bring colours of their own. */
 const EMOJI = /^(?:\p{Emoji_Presentation}|\p{Emoji}\ufe0f|\p{Emoji_Modifier}|[\u200d\u20e3\ufe0f\s])+$/u
@@ -68,8 +67,8 @@ const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((
 /** The page ends before this line, and cannot be scrolled down to it. */
 export const isBelow = (l: Line, { end }: Pick<Facts, 'end'>): boolean => end !== null && l.lost > 0 && l.lost <= l.ink.y + l.ink.h - end + TENTH
 
-export function measureWords({ facts, lines, typed, meetings }: Sight, note: Notes): void {
-  const { blocks } = facts, at = (l: Writing) => l.at, fields = typed.filter(t => !t.drawn)
+export function measureWords(sight: Sight, note: Notes): void {
+  const { facts, lines, typed, meetings } = sight, { blocks } = facts, at = (l: Writing) => l.at, fields = typed.filter(t => !t.drawn)
   /** Each element by its worst line, and all those where the number is 0 in one. A line that was not measured is in neither. */
   const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number, here: readonly Lettered[]) => string) => {
     let well = false
@@ -87,8 +86,8 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     return `${cut > 1 ? `${cut} of the ${count(lines.filter(one => at(one) === at(l)))} lines of ${at(l)} are cut off by up to ${by}px` : `${by}px of "${l.text}" at ${at(l)} cannot be seen`}: its box or the page ends there`
   })
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
-  each('covered', seen, l => l.covered, MILLIONTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.ceil(by * 100)}% of it`)
-  each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, MILLIONTHS, l => `something lies over a word in "${l.text}" at ${at(l)}`)
+  each('covered', seen, l => l.covered, MILLIONTHS, (l, by) => `${thingOver(l, sight)} lies over ${at(l)} "${l.text}" and hides ${Math.ceil(by * 100)}% of it`)
+  each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, MILLIONTHS, l => `${thingOver(l, sight)} lies over a word in ${at(l)} "${l.text}"`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, MILLIONTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 
   // Letters of two elements that lie on each other, and lines of one element that are set too tight.
@@ -128,9 +127,11 @@ export function measureWords({ facts, lines, typed, meetings }: Sight, note: Not
     const l = most(same.map(s => s.l), room), have = reads(l), check = isLarge(l) ? 'contrast.large' : 'contrast'
     const others = same.flatMap(s => s.all).filter(one => reads(one) < boundOf(check)).length - 1, more = others > 0 ? ` and ${others} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter changes it)` : l.shows
-    const say = `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
+    // Told as letters under something, these would be put on top, where they are.
+    const sunk = l.plain || !alike(l.shows, l.under) ? undefined : l.sunk
+    const why = sunk ? `${Math.ceil(sunk.part * 100)}% of "${l.text}" at ${at(l)} lies on ${thingUnder(sunk, sight)} in the same colour` : `${ink} on ${l.under}, "${l.text}" at ${at(l)}`
     // Such a ground is another one at another width.
-    note(check, inParts(have, MILLIONTHS), say, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by)
+    note(check, inParts(have, MILLIONTHS), `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${why}${more}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by)
   }
 
   // A word that is wider than its line is told where it stands. Those that would fit have one cause, and are told together.

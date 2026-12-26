@@ -1,7 +1,8 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { apiGet } from '../../core/transport'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { decodeStudyLanes, loadAddonAsks } from '../../api/addon-asks'
+import { decodeStudyLanes } from '../../api/addon-asks'
+import { readLaneAddonAsks } from './addon-asks-read'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
@@ -143,7 +144,7 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
   useEffect(() => {
     if (attempt?.answer.kind === 'started') {
       reload.current()
-      void loadAddonAsks('manual')
+      void readLaneAddonAsks('manual')
     }
   }, [attempt])
 

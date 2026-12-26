@@ -1,5 +1,6 @@
 import { batch, signal } from '@preact/signals-react'
-import { addonAsks, addonAskKey, findStudyAddress, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
+import { answerLaneAddonAsk, findStudyAddress } from '../../api/addon-asks'
+import { addonAsks, addonAskKey, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { holdUnsaved } from '../../core/unsaved'
 import { accessLost } from '../../core/transport'
@@ -162,12 +163,12 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
   const complete = answersOf(current.questions, now.draft)
   if (complete.kind !== 'complete') return
   change(ask, { sending: true, error: null })
-  const reply = await submitAddonAnswers(current, complete.answers)
+  const reply = await answerLaneAddonAsk(current, complete.answers)
   if (!isEpochCurrent(epoch)) return
   if (!reply.ok) {
     change(ask, { error: reply.error.message })
     if (!viewing(ask)) pushShellToast(reply.error.message, 'error')
-    const fresh = await loadAddonAsks('manual')
+    const fresh = await readLaneAddonAsks('manual')
     if (!isEpochCurrent(epoch)) return
     change(ask, { sending: false })
     // One unreadable installation can break the global list. The scoped
@@ -181,7 +182,7 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
   }
   batch(() => {
     forgetDraft(ask)
-    const notice = reply.value === null ? null
+    const notice = reply.value === null || reply.value.delivered ? null
       : `답을 기록했지만 Keeper ${reply.value.keeper}에게 전하지 못했습니다. ${reply.value.detail}`
     onRecorded?.(notice)
     if (notice !== null) pushShellToast(notice, 'error')
@@ -190,8 +191,8 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
       showRecorded(current, current.study)
     } else {
       if (viewing(ask)) closeStudy()
-      if (reply.value === null) pushShellToast('답을 기록했습니다.', 'success')
+      if (notice === null) pushShellToast('답을 기록했습니다.', 'success')
     }
-    void loadAddonAsks('manual')
+    void readLaneAddonAsks('manual')
   })
 }

@@ -415,7 +415,6 @@ export interface StudyAddress extends StudyLanes {
 }
 
 export interface LaneAddonAskRow {
-  readonly asked_at: number
   readonly study?: StudyAddress
   readonly declaration_id: string
   /** The title of the Add-on's package, which names who asks. */

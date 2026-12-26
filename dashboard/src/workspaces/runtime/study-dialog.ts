@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react'
-import { addonAsks, addonAskKey, loadAddonAsks } from '../../api/addon-asks'
+import { addonAsks, addonAskKey, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { resourceCache, RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -56,7 +56,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
       ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
       ${ask.study && (settled || (read.kind === 'failed' && !accessLost(read.error))) && html`<button type="button" className="btn-primary"
         onClick=${() => void checkClosedRound(ask)}>저장된 풀이 확인</button>`}
-      <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
+      <button type="button" className="btn-ghost" onClick=${() => void readLaneAddonAsks('manual')}>다시 읽기</button>
     </div>`}
     ${!ask.study ? html`<${AddonAskCard} ask=${ask}
       canAnswer=${!editingLocked || sending} />` : html`

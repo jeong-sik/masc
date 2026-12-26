@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
-import { addonAsks, decodeLaneAddonAsksResponse, loadAddonAsks } from '../../api/addon-asks'
+import { decodeLaneAddonAsksResponse } from '../../api/addon-asks'
+import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
@@ -291,7 +292,7 @@ describe('an operator in another workspace tab', () => {
     const send = round.getByRole<HTMLButtonElement>('button', { name: '제출하고 풀이 보기' })
     let finish!: (response: Response) => void
     nextList = new Promise<Response>((resolve) => { finish = resolve })
-    act(() => { void loadAddonAsks('manual') })
+    act(() => { void readLaneAddonAsks('manual') })
     expect(send.disabled).toBe(true)
     expect(text.disabled).toBe(false)
     expect(document.activeElement).toBe(text)
@@ -303,7 +304,7 @@ describe('an operator in another workspace tab', () => {
     expect(document.activeElement).toBe(text)
     nextList = null
     open = [other]
-    await act(async () => { await loadAddonAsks('manual') })
+    await act(async () => { await readLaneAddonAsks('manual') })
     expect(text.readOnly).toBe(true)
     expect(canLeave()).toBe(true)
     expect(document.activeElement).toBe(text)

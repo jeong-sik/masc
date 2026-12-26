@@ -104,8 +104,7 @@ val interrupted_tool_result_content : string
 (** The body of a closer this module writes when it repairs a history. A call
     that Agent Core settles itself carries Agent Core's own text. States that the call was issued,
     that its result was unavailable, and that whether it took effect is unknown.
-    It names no
-    cause: a process death, a person's stop and a cancelled lane leave the
+    It names no cause: a process death, a person's stop and a cancelled lane leave the
     same open call. *)
 
 type tail_closure =

@@ -347,13 +347,8 @@ let validate_provider_transcript messages =
          { tool_use_ids = unresolved_tool_use_ids protected_suffix })
 ;;
 
-(* The content of a synthesized closer.  It states what is known (the call was
-   issued, no result was recorded) and what is not (whether the call took
-   effect), because masc has no durable per-tool-call effect receipt: the
-   decision log's [tool_exec] record is written after execution and is lost
-   with the unflushed buffer at exactly the crash this recovers from.  Claiming
-   the tool failed would be a fabrication; claiming it succeeded would be
-   worse.
+(* The content of a synthesized closer. Without a matching settlement the
+   effect is unknown. A decision log entry cannot establish its result.
 
    It names no cause.  A process death, a person's stop and a cancelled lane
    all leave the same open call, and the closer cannot tell them apart.  It

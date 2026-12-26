@@ -17,6 +17,14 @@ let target = "target"
 let fresh = "fresh"
 let exit_code = 86
 let child_flag = "--crash-after-result"
+let prompt = "Record the work."
+type boundary = Completed | Deferred | Reused_id | Failed | In_batch
+type fault = Available | Missing | Broken
+
+let cuts =
+  [ "deferred", Deferred; "reuse", Reused_id; "failed", Failed; "batch", In_batch ]
+
+let () = ignore (Server_startup_state.mark_state_ready ())
 
 let with_runtime f =
   Eio_main.run @@ fun env ->
@@ -69,21 +77,26 @@ let effect_path root = Filename.concat root "effects"
 let effect_count root = (Unix.stat (effect_path root)).st_size
 ;;
 
-let runtime root base_url =
+let runtime ?(boundary=Completed) root base_url =
   let provider_cfg = Llm_provider.Provider_config.make
       ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"fixture"
       ~model_id ~base_url ~request_path:"/v1/chat/completions" () in
   let schema = Agent_core.Types.tool_schema_of_input_schema ~name:tool_name
       ~description:"Record the invocation"
       ~input_schema:(`Assoc ["type",`String "object";"properties",`Assoc []]) () |> get in
-  let tool = Agent_core.Tool.of_schema schema (fun _ _ ->
+  let descriptor = Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Serial in
+  let tool = Agent_core.Tool.of_schema ~descriptor schema (fun _ _ ->
     Out_channel.with_open_gen [ Open_wronly; Open_append; Open_creat; Open_binary ] 0o600
       (effect_path root) (fun ch -> output_char ch 'x');
-    let content = Printf.sprintf "effect-%d" (effect_count root) in
-    Ok { Agent_core.Types.content; content_blocks = None; _meta = None })
+    let count = effect_count root in
+    let content = Printf.sprintf "effect-%d" count in
+    if count = 2 && boundary = In_batch then Unix._exit exit_code;
+    if count = 2 && boundary = Failed
+    then Error { Agent_core.Types.message = content; recoverable = true; error_class = None }
+    else Ok { Agent_core.Types.content; content_blocks = None; _meta = None })
   in
   Runtime_agent.default_config ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
-    ~name:keeper_name ~provider_cfg ~system_prompt:"Record the work." ~tools:[tool]
+    ~name:keeper_name ~provider_cfg ~system_prompt:prompt ~tools:[tool]
 ;;
 
 let ask ~sw ~net ?agent_core_checkpoint config =
@@ -98,7 +111,7 @@ let load session_dir =
   |> Result.map_error Keeper_checkpoint_store.checkpoint_load_error_to_string |> get
 ;;
 
-let begin_run ~crash root =
+let begin_run boundary root =
   with_runtime @@ fun env sw ->
   let config = Workspace.default_config root in
   ignore (Workspace.init config ~agent_name:None);
@@ -110,11 +123,16 @@ let begin_run ~crash root =
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun index body ->
          match index with
-         | 0 -> `OK, reply [call first]
+         | 0 when boundary = In_batch -> `OK, reply [call first; call target]
+         | 0 -> `OK, reply [call (if boundary = Reused_id then target else first)]
          | 1 -> `OK, reply [call target]
          | 2 ->
-           check (list string) "the original model read the result" ["effect-2"] (results body target);
-           if crash then Unix._exit exit_code;
+           let seen = results body target in
+           check int "the original model read the result"
+             (if boundary = Reused_id then 2 else 1) (List.length seen);
+           Out_channel.with_open_bin (Filename.concat root "original") (fun ch ->
+             output_string ch body);
+           if boundary <> Completed then Unix._exit exit_code;
            `OK, reply []
          | _ -> fail "unexpected request before restart"))
   in
@@ -126,13 +144,20 @@ let begin_run ~crash root =
   Keeper_turn_log_turn.around ~place ~turn_ref ~runtime:model_id
     ~task:Keeper_turn_log.No_task ~stimuli:[] ~succeeded:(fun () -> true)
     (fun turn_log ->
-      let seed = Keeper_context_core.create ~eio:true ~system_prompt:"Record the work."
+      let seed = Keeper_context_core.create ~eio:true ~system_prompt:prompt
         |> Keeper_context_core.resume_checkpoint_of_context in
       let checkpoints = Checkpoints.create ~base_path:root ~keeper_name ~session_dir
           ~trace_id:meta.runtime.trace_id ~turn_id:1 ~turn_log ~source:(Checkpoints.Keeper_checkpoint None)
           ~history:(Keeper_turn_history.Full seed) ~working_context:None () in
-      let config = runtime root server.base_url in
-      let config = { config with checkpoint_sink = Some (Checkpoints.sink checkpoints)
+      let config = runtime ~boundary root server.base_url in
+      let sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
+        let saved = Checkpoints.sink checkpoints snapshot in
+        if snapshot.stage = After_tool_results_appended && snapshot.turn = 2 then
+          check int "one result checkpoint for both quick calls" 1
+            (Keeper_checkpoint_progress.tool_result_saves (Checkpoints.progress checkpoints));
+        saved
+      in
+      let config = { config with checkpoint_sink = Some sink
         ; hooks = Some (Checkpoints.observe_stop_reason checkpoints Agent_core.Hooks.empty) } in
       let journal, config = Journal.prepare ~history_trace_id:session_id ~first_message:0
           ~base_path:root ~keeper_name ~config () |> get in
@@ -142,22 +167,25 @@ let begin_run ~crash root =
       |> Result.map_error Agent_core.Error.to_string |> get)
 ;;
 
-let interrupted root =
+let interrupted root boundary =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  let child = Eio.Process.spawn ~sw env#process_mgr [Sys.executable_name; child_flag; root] in
+  let cut = List.find_map (fun (cut, phase) -> if phase = boundary then Some cut else None) cuts
+    |> Option.to_result ~none:"not a crash boundary" |> get in
+  let child = Eio.Process.spawn ~sw env#process_mgr [Sys.executable_name; child_flag; cut; root] in
   match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Process.await child) with
-  | `Exited status -> check int "died after the second result reached the model" exit_code status
+  | `Exited status -> check int "died at the requested boundary" exit_code status
   | `Signaled signal -> failf "signal %d" signal
 ;;
 
-let test_restart ~crash () =
+let test_restart ?(fault=Available) boundary () =
   let root = Filename.temp_dir "autonomous-results-" "" in
   Fun.protect ~finally:(fun () ->
     Eio_main.run (fun env -> Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root)))
   @@ fun () ->
-  if crash then interrupted root else begin_run ~crash:false root;
+  let crash = boundary <> Completed in
+  if crash then interrupted root boundary else begin_run Completed root;
   with_runtime @@ fun env sw ->
   let config = Workspace.default_config root in
   let session_dir = Keeper_fs.keeper_session_dir config session_id in
@@ -167,29 +195,66 @@ let test_restart ~crash () =
   let module Projection = Agent_core.Agent.Execution_projection in
   let settled = Projection.settled_tool_invocations projection
     |> Result.map_error Projection.error_to_string |> get in
-  check int "both effects are durably settled" 2 (List.length settled);
-  let messages = (load session_dir).messages in
-  check bool "only process death leaves the second result deferred" crash
-    (match Keeper_transcript_unit.validate_provider_transcript messages with
-     | Ok () -> false
-     | Error (Unresolved_tool_results {tool_use_ids}) -> tool_use_ids = [target]
+  check int "settlements before recovery" (if boundary = In_batch then 1 else 2)
+    (List.length settled);
+  let pending = match boundary with
+    | In_batch -> [first; target]
+    | Completed -> []
+    | Deferred | Failed | Reused_id -> [target] in
+  let checkpoint = load session_dir in
+  let linked checkpoint = Option.is_some (Keeper_native_result_link.read checkpoint |> get) in
+  check bool "only an open tool round names its journal" crash (linked checkpoint);
+  let live = Keeper_context_core.context_of_agent_core_checkpoint checkpoint
+    |> Keeper_context_core.resume_checkpoint_of_context in
+  check bool "the live agent never sees the journal reference" false (linked live);
+  check (list string) "requests still open on disk" pending
+    (match Keeper_transcript_unit.validate_provider_transcript checkpoint.messages with
+     | Ok () -> []
+     | Error (Unresolved_tool_results {tool_use_ids}) -> tool_use_ids
      | Error (Invalid_transcript_structure error) ->
        fail (Keeper_transcript_unit.show_structural_error error));
+  let locator =
+    List.fold_left Filename.concat (Workspace.keepers_runtime_dir config)
+      [ keeper_name; "request-executions"; call_id; "locator.json" ] in
+  (match fault with
+   | Available -> ()
+   | Missing -> Unix.rename locator (locator ^ ".removed")
+   | Broken -> Out_channel.with_open_bin locator (fun ch -> output_string ch "{"));
   let report = Recovery.recover_open_tails config in
-  check int "no recovery failures" 0 report.failed;
-  check int "the missing result is appended once" (if crash then 1 else 0) report.tool_results_appended;
+  check int "inaccessible evidence is reported" (if fault = Available then 0 else 1) report.failed;
+  check int "each missing result is appended once" (List.length pending) report.tool_results_appended;
   check int "a second boot changes nothing" 0 (Recovery.recover_open_tails config).closed;
   check int "boot never ran a tool" 2 (effect_count root);
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun index _ ->
         `OK, reply (if index = 0 then [call fresh] else []))) in
   let config = runtime root server.base_url in
-  ask ~sw ~net:env#net ~agent_core_checkpoint:(load session_dir) config
+  let recovered = load session_dir in
+  check bool "the closed checkpoint no longer names the journal" false (linked recovered);
+  let unknown = fault <> Available || boundary = In_batch in
+  let open Agent_core.Types in
+  let outcomes = List.concat_map (fun (message : message) ->
+    List.filter_map (function
+      | ToolResult {tool_use_id; outcome; _} when String.equal tool_use_id target -> Some outcome
+      | _ -> None) message.content) recovered.messages in
+  (match List.rev outcomes with
+   | Tool_failed {failure_kind=Unattributed_tool_error; error_class=Some Unknown} :: _ ->
+     check bool "only unconfirmed effects are unknown" true unknown
+   | Tool_failed _ :: _ -> check bool "a settled failure stays a failure" true (boundary = Failed)
+   | Tool_succeeded :: _ -> check bool "a settled success stays successful" true
+       (not unknown && boundary <> Failed)
+   | [] -> fail "result missing after recovery");
+  ask ~sw ~net:env#net ~agent_core_checkpoint:recovered config
   |> Result.map_error Agent_core.Error.to_string |> get;
   match Exact_output_fixture.request_bodies server with
   | [before; after] ->
-    check (list string) "the previous result is unchanged" ["effect-1"] (results before first);
-    check (list string) "the model reads the actual deferred result" ["effect-2"] (results before target);
+    if boundary <> Reused_id then
+      check (list string) "the first result is unchanged" ["effect-1"] (results before first);
+    if unknown then check int "one answer to the uncertain call" 1 (List.length (results before target))
+    else (
+      let original = In_channel.with_open_bin (Filename.concat root "original") In_channel.input_all in
+      check (list string) "the model reads exactly the results it received before"
+        (results original target) (results before target));
     check (list string) "a new ID runs the same arguments" ["effect-3"] (results after fresh);
     check int "only the new request ran" 3 (effect_count root)
   | _ -> fail "expected one new call and a final answer"
@@ -197,9 +262,17 @@ let test_restart ~crash () =
 
 let () =
   match Array.to_list Sys.argv with
-  | [_; flag; root] when String.equal flag child_flag -> begin_run ~crash:true root
+  | [_; flag; cut; root] when String.equal flag child_flag ->
+    (match List.assoc_opt cut cuts with
+     | Some boundary -> begin_run boundary root
+     | None -> fail "unknown crash boundary")
   | _ -> run "Keeper autonomous tool results"
       [ "restart",
-        [ test_case "normal completion keeps both results" `Quick (test_restart ~crash:false)
-        ; test_case "hard exit after the second result" `Quick (test_restart ~crash:true)
+        [ test_case "normal completion keeps both results" `Quick (test_restart Completed)
+        ; test_case "hard exit after the second result" `Quick (test_restart Deferred)
+        ; test_case "same ID in two rounds" `Quick (test_restart Reused_id)
+        ; test_case "a settled tool error" `Quick (test_restart Failed)
+        ; test_case "a batch interrupted inside its second effect" `Quick (test_restart In_batch)
+        ; test_case "missing locator" `Quick (test_restart ~fault:Missing Deferred)
+        ; test_case "corrupt locator" `Quick (test_restart ~fault:Broken Deferred)
         ] ]

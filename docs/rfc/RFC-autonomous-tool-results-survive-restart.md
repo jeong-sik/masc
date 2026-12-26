@@ -1,7 +1,7 @@
 ---
 rfc: "autonomous-tool-results-survive-restart"
 title: "서버를 다시 켜면 자율 Keeper가 이미 끝낸 도구 결과를 읽는다"
-status: Draft
+status: Active
 created: 2026-12-26
 updated: 2026-12-26
 author: codex
@@ -18,7 +18,9 @@ related: ["restart-resumes-running-chat-operations", "retained-tool-results-wait
 실행 기록에는 원문이 있는데 다음 모델 입력에는 결과를 모른다고 적힌다.
 이때 모델이 같은 일을 다시 요청할지는 별개다.
 
-아래는 `8bcae5403f48`에서 확인한 경로다. 강제 종료 시험은 5절에 제안한다.
+아래는 `8bcae5403f48`에서 확인한 경로다.
+[강제 종료 시험](../../test/test_keeper_autonomous_result_recovery.ml)은
+다음 요청에 실린 결과와 실제 실행 횟수를 확인한다.
 
 1. [자율 턴](../../lib/keeper/keeper_unified_turn_execution.ml)은
    `Admitted_input`으로 시작한다. [실행 시도](../../lib/keeper/keeper_attempt_run.ml)의

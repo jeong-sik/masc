@@ -2153,6 +2153,19 @@ let test_schedule_create_roundtrip () =
   check_wake "morning on the New York winter clock"
     (Daily { hour = 9; minute = 0; second = 0; timezone = "America/New_York" })
     None "2026-12-25T14:00:00Z";
+  let morning timezone = Daily { hour = 9; minute = 0; second = 0; timezone } in
+  let body =
+    request (morning "Missing/Zone") None
+    |> Result.map_error (Say.resolve Say.Lang_en) |> ok |> encode_schedule_create
+  in
+  let args = match validate body with
+    | Ok args -> args
+    | Error rejection -> Alcotest.fail rejection.Masc.Tool_input_validation.message
+  in
+  Alcotest.(check bool) "the server decides which region files are available" true
+    (Result.is_error (Masc.Tool_schedule.recurrence_of_arg args));
+  Alcotest.(check bool) "the client refuses non-region keys" true
+    (Result.is_error (request (morning "right/America/New_York") None));
   let weekdays = Cron { expression = "0 9 * * 1-5"; timezone = "KST" } in
   check_wake "weekdays" weekdays None "2026-12-28T00:00:00Z";
   check_wake "explicit first delay" weekdays (Some 90) "2026-12-25T00:01:30Z"

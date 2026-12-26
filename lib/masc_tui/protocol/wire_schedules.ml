@@ -804,7 +804,7 @@ let recurrence_error_say =
 
 let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
   let* repeat =
-    Schedule_recurrence.check_recurrence repeat |> Result.map_error recurrence_error_say
+    Schedule_recurrence.check_recurrence_shape repeat |> Result.map_error recurrence_error_say
   in
   let* () =
     match first_due_in_sec with

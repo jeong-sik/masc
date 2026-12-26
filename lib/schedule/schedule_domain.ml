@@ -374,7 +374,7 @@ let checked_recurrence check recurrence =
 ;;
 
 let validate_recurrence = checked_recurrence check_recurrence
-let stored_recurrence = checked_recurrence check_stored_recurrence
+let stored_recurrence = checked_recurrence check_recurrence_shape
 
 let recurrence_to_yojson recurrence =
   let kind = recurrence_kind_to_string recurrence in

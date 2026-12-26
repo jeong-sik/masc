@@ -52,7 +52,9 @@ type ('a, 'e) filled =
    cell follows the changes of the process it lives in and no other's. *)
 let keeping = Atomic.make false
 let keep_in_this_process () = Atomic.set keeping true
-let kept_in_this_process () = Atomic.get keeping
+let others_write = Atomic.make false
+let another_process_writes () = Atomic.set others_write true
+let kept_in_this_process () = Atomic.get keeping && not (Atomic.get others_write)
 
 let fill cell ~read =
   let seen = Atomic.get cell in

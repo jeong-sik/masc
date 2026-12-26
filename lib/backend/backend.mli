@@ -35,6 +35,13 @@ module FileSystem : sig
     t
   val validate_key : string -> (string, error) Stdlib.result
 
+  exception Written_elsewhere of string
+
+  val write_elsewhere : except:(string -> bool) -> unit
+  (** Said once by a process that is not the writer of these stores: from here
+      on a write, a delete and a lock of a key that [except] does not hold
+      raise {!Written_elsewhere}, on every backend value. Reads go on. *)
+
   (** Core operations *)
   val get : t -> string -> string result
 

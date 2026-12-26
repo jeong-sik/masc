@@ -182,8 +182,10 @@ type facts =
   | Read_from_the_files
 
 (* Who changes a store's files. [Kept_by_the_lease_holder] says that every
-   change is made by the process that holds the workspace's writer lease, and
-   is written here once the store's writers have been gone through. A store
+   change is made by the process that holds the workspace's writer lease, or by
+   the process of a Keeper it started
+   ([Fact_cell.another_process_writes]), and is written here once the store's
+   writers have been gone through. A store
    nobody has gone through is read from the files, and so is one that
    another process is known to write. *)
 let root_facts = function
@@ -192,7 +194,8 @@ let root_facts = function
   | Root.Costs -> Read_from_the_files
   (* One writer, [Keeper_tool_call_log], and only in a process where the
      server's start has opened the ledger ([Server_bootstrap_maintenance]),
-     which holds the lease; anywhere else a logged call writes nothing. The
+     which holds the lease, or in a Keeper's own process; anywhere else a logged
+     call writes nothing. The
      read index keeps its own files beside the months and changes no day
      file. Day files go by the prune pass, in that process. *)
   | Root.Tool_calls -> Kept_by_the_lease_holder
@@ -213,17 +216,20 @@ let root_facts = function
 
 let keeper_facts = function
   (* One writer, [Keeper_turn_record_writer], called from the Keeper's turn.
-     A turn runs only in a process that holds the lease. Day files go by the
+     A turn runs only in a process that holds the lease, or in the
+     Keeper's own. Day files go by the
      prune pass and by the Keeper's purge, both in that process. *)
   | Keeper.Turn_records -> Kept_by_the_lease_holder
   (* One writer, [Keeper_execution_receipt.append], called when a Keeper's
-     run ends; a run is in a process that holds the lease. Day files go by
+     run ends; a run is in a process that holds the lease or in the Keeper's
+     own. Day files go by
      the prune pass and by the Keeper's purge, both in that process. Boot
      reconcile does not move this store. *)
   | Keeper.Execution_receipts -> Kept_by_the_lease_holder
   (* One writer, [Keeper_types_support.append_keeper_metrics], with two
      callers: the row a Keeper's turn ends with and the row of its heartbeat
-     loop. Both run only in a process that holds the lease. The append
+     loop. Both run only in a process that holds the lease or in the Keeper's
+     own. The append
      rotates the day file by size and prunes to the store's byte budget
      itself. Day files also go by the prune pass and by the Keeper's purge,
      both in that process. No command line tool appends to this store. *)

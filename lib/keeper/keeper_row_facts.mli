@@ -16,8 +16,8 @@
 
     Who changes the file: [Keeper_types_support.append_decision_record]
     appends its rows and rotates it, from a Keeper's turn, and the Keeper's
-    purge removes it. A turn and a purge run only in the process that holds
-    the workspace's writer lease. So a value is kept only in a process that
+    purge removes it. A purge runs only in the process that holds the
+    workspace's writer lease, and a turn there or in the Keeper's own process. So a value is kept only in a process that
     said {!Fact_cell.keep_in_this_process}; any other process reads the file
     every time. *)
 

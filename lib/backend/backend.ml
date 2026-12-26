@@ -155,6 +155,22 @@ module FileSystem = struct
 
   let validate_key = validate Write
 
+  exception Written_elsewhere of string
+
+  let () =
+    Printexc.register_printer (function
+      | Written_elsewhere key ->
+        Some (Printf.sprintf "%s is written by the masc server, not by this process" key)
+      | _ -> None)
+  ;;
+
+  let writes_here = Atomic.make (fun (_ : string) -> true)
+  let write_elsewhere ~except = Atomic.set writes_here except
+
+  let require_write_here key =
+    if not ((Atomic.get writes_here) key) then raise (Written_elsewhere key)
+  ;;
+
   let key_to_path ?(access = Write) t key =
     let* key = validate access key in
     Ok Eio.Path.(t.fs / Key.relative_path key)
@@ -423,6 +439,7 @@ module FileSystem = struct
         Eio.Path.open_dir ~sw parent
 
   let with_destination ~access ~mode t key f =
+    require_write_here key;
     let* path = key_to_path ~access t key in
     try
       (* A positive lookup avoids setup. Only the no-replace operation
@@ -460,6 +477,7 @@ module FileSystem = struct
 
   (** Delete key *)
   let delete t key =
+    require_write_here key;
     with_observed_mutex ~op:"delete" ~key t (fun () ->
       let* path = key_to_path t key in
       try
@@ -616,6 +634,7 @@ module FileSystem = struct
     Ok fence_path
 
   let with_lease_fence t ~key f =
+    require_write_here key;
     let* lock_path, fence_path = lease_fence_paths t ~key in
     _ensure_parent_dir ~log_errors:true lock_path;
     match File_lock_eio.with_durable_lock_observed ~lock_path:fence_path f with

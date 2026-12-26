@@ -26,12 +26,17 @@ val keep_in_this_process : unit -> unit
 
     Said once: by the server, through
     [Server_startup_takeover.keep_store_facts], and by a test executable that
-    stands for it. It is not taken back. *)
+    stands for it. *)
+
+val another_process_writes : unit -> unit
+(** Say that a process without the lease appends to these files from now on: a
+    Keeper runs in a process of its own. Every fact is read from its file after
+    this, in the lease holder too. It is not taken back. *)
 
 val kept_in_this_process : unit -> bool
-(** Whether {!keep_in_this_process} was said. A reader in a process that has
-    not said it (the TUI, a command line tool) reads the file every time and
-    fills no cell. *)
+(** Whether {!keep_in_this_process} was said and {!another_process_writes} was
+    not. Anywhere else (the TUI, a command line tool) a reader reads the file
+    every time and fills no cell. *)
 
 type 'a slot =
   | Unfilled

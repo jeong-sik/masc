@@ -24,7 +24,7 @@ let recent_coverage_gap_count = 32
 let read ~masc_root ~keeper_name ~window_hours =
   let now = Time_compat.now () in
   let cutoff hours = now -. (float_of_int hours *. Masc_time_constants.hour) in
-  let { Trajectory_tool_activity.tools; timeline; latest_ts } =
+  let { Trajectory_tool_activity.tools; timeline; latest_ts; partial_read } =
     Trajectory_tool_activity.read
       ~masc_root
       ~keeper_name
@@ -57,7 +57,8 @@ let read ~masc_root ~keeper_name ~window_hours =
     | gap :: _ -> Some gap
   in
   let health, stale_reason =
-    Keeper_status_runtime.keeper_tool_call_source_health
+    if partial_read then "coverage_gap", "trajectory_read_incomplete"
+    else Keeper_status_runtime.keeper_tool_call_source_health
       ~gap:
         (Option.map
            (fun gap ->

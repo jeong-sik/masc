@@ -50,6 +50,15 @@ let test_a_call_is_read_back_as_it_was_written () =
     ; call "tool_execute" ~error:"exit 1"
     ]
 
+let test_a_row_keeps_the_rollback_fields () =
+  let open Yojson.Safe.Util in
+  let row = Trajectory.entry_to_json (call "tool_execute" ~error:"exit 1") in
+  Alcotest.(check int) "legacy round" 0 (row |> member "round" |> to_int);
+  Alcotest.(check string) "legacy gate" "pass"
+    (row |> member "gate" |> member "status" |> to_string);
+  Alcotest.(check string) "failure still has its error" "exit 1"
+    (row |> member "error" |> to_string)
+
 let test_a_row_carries_its_contract_and_radius () =
   let runtime_contract =
     Keeper_runtime_contract.runtime_observability_contract_json_from_fields
@@ -288,6 +297,21 @@ let test_counts_follow_the_files () =
     Unix.unlink path;
     check "no file left" ~since:3600. ~retain_since:3600. (0, None))
 
+let test_unread_trace_reports_partial_counts () =
+  with_tmpdir (fun masc_root ->
+    let good = prepare_path ~masc_root "readable" in
+    let unread = prepare_path ~masc_root "unreadable" in
+    write good (lines [ row (call "t" ~ts:7200.) ]);
+    let read () = Activity.read ~masc_root ~keeper_name ~since:0. ~retain_since:0. in
+    Alcotest.(check bool) "first scan is complete" false (read ()).partial_read;
+    Unix.mkdir unread 0o700;
+    let partial = read () in
+    Alcotest.(check bool) "read failure marks even a cached answer" true partial.partial_read;
+    Alcotest.(check (option (float 0.))) "the readable file still counts" (Some 7200.)
+      partial.latest_ts;
+    Unix.rmdir unread;
+    Alcotest.(check bool) "a successful scan clears the flag" false (read ()).partial_read)
+
 (* {1 Reasoning entries} *)
 
 let test_dedupe_thinking_lines_uses_structural_key () =
@@ -338,6 +362,7 @@ let () =
   Alcotest.run "Trajectory"
     [ ( "rows"
       , [ case "a call is read back as it was written" test_a_call_is_read_back_as_it_was_written
+        ; case "a row keeps the rollback fields" test_a_row_keeps_the_rollback_fields
         ; case "a row carries its contract and radius" test_a_row_carries_its_contract_and_radius
         ; case "a row without a written member is no call"
             test_a_row_without_a_written_member_is_no_call
@@ -357,6 +382,7 @@ let () =
         ; case "hours" test_hours
         ; case "the window moves over files that stay" test_the_window_moves_over_files_that_stay
         ; case "counts follow the files" test_counts_follow_the_files
+        ; case "an unread trace reports partial counts" test_unread_trace_reports_partial_counts
         ] )
     ; ( "reasoning"
       , [ case "a repeated block is dropped" test_dedupe_thinking_lines_uses_structural_key

@@ -97,6 +97,9 @@ let entry_to_json ?runtime_contract ?action_radius (e : tool_call_entry) : Yojso
        ("ts", `Float e.ts);
        ("ts_iso", `String e.ts_iso);
        ("turn", `Int e.turn);
+       (* Keep the wire fields expected by 0.91 when reading after rollback. *)
+       ("round", `Int 0);
+       ("gate", `Assoc [ "status", `String "pass" ]);
        ("tool_name", `String e.tool_name);
        ("args", e.args);
        ( "result",

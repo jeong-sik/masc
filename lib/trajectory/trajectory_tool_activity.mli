@@ -22,6 +22,7 @@ type t = {
   tools : tool_stat list;  (** Most calls first. *)
   timeline : hourly_bucket list;  (** Oldest hour first. *)
   latest_ts : float option;
+  partial_read : bool;  (** A trace file could not be read during this scan. *)
 }
 
 val read :

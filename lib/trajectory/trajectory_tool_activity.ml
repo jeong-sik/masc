@@ -23,6 +23,7 @@ type t = {
   tools : tool_stat list;
   timeline : hourly_bucket list;
   latest_ts : float option;
+  partial_read : bool;
 }
 
 let tool_stat_to_json (s : tool_stat) : Yojson.Safe.t =
@@ -149,7 +150,7 @@ let rec read_file ~retain_since path kept =
   match usable with
   | Some file
     when retain_since -. file.since <= prune_after_s
-         && Dated_jsonl.append_cursor_unchanged file.cursor -> file.calls, kept
+         && Dated_jsonl.append_cursor_unchanged file.cursor -> file.calls, kept, false
   | Some _ | None ->
     let add calls = function
       | Dated_jsonl.Parsed json ->
@@ -161,8 +162,8 @@ let rec read_file ~retain_since path kept =
     let unread detail =
       Log.Keeper.warn "tool activity: %s was not read: %s" path detail;
       match usable with
-      | Some file -> file.calls, usable
-      | None -> [], None
+      | Some file -> file.calls, usable, true
+      | None -> [], None, true
     in
     (match
        Dated_jsonl.fold_private_file_appended_entries_result path
@@ -172,7 +173,7 @@ let rec read_file ~retain_since path kept =
      with
      | Ok (Dated_jsonl.Appended ((calls, last_row), cursor)) ->
        Option.fold ~none:calls ~some:(add calls) last_row
-       , Some { cursor; since = retain_since; calls }
+       , Some { cursor; since = retain_since; calls }, false
      | Ok Dated_jsonl.Cursor_invalidated ->
        (match usable with
         | Some _ -> read_file ~retain_since path None
@@ -233,6 +234,7 @@ let answer_of_calls ~since ~retained_since files calls =
       { tools = tools_of_calls counted
       ; timeline = timeline_of_calls counted
       ; latest_ts = (match counted with [] -> None | _ :: _ -> Some (newest counted))
+      ; partial_read = false
       }
   }
 
@@ -242,17 +244,20 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
   match trace_files dir with
   | [] ->
     Mutex.protect kept_keepers_mu (fun () -> Hashtbl.remove kept_keepers dir);
-    { tools = []; timeline = []; latest_ts = None }
+    { tools = []; timeline = []; latest_ts = None; partial_read = false }
   | paths ->
     let keeper = kept_keeper ~retain_since dir in
     let previous = Atomic.get keeper.files in
-    let files, calls =
+    let files, calls, partial_read =
       List.fold_left
-        (fun (files, calls) path ->
-          let read, kept = read_file ~retain_since path (String_map.find_opt path previous) in
+        (fun (files, calls, partial_read) path ->
+          let read, kept, unread =
+            read_file ~retain_since path (String_map.find_opt path previous)
+          in
           ( Option.fold ~none:files ~some:(fun file -> String_map.add path file files) kept
-          , read :: calls ))
-        (String_map.empty, []) paths
+          , read :: calls
+          , partial_read || unread ))
+        (String_map.empty, [], false) paths
     in
     let files =
       if String_map.equal ( == ) previous files then previous
@@ -266,7 +271,8 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
       answer.files == files && since > answer.after && since <= answer.upto
     in
     let answers = Atomic.get keeper.answers in
-    (match List.find_opt stands answers with
+    let activity =
+      match List.find_opt stands answers with
      | Some answer -> answer.activity
      | None ->
        let retained_since =
@@ -278,4 +284,6 @@ let read ~masc_root ~keeper_name ~since ~retain_since =
          (Atomic.compare_and_set keeper.answers answers
             (answer :: List.take (answers_max - 1) same_files)
           : bool);
-       answer.activity)
+       answer.activity
+    in
+    if partial_read then { activity with partial_read = true } else activity

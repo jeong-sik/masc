@@ -161,7 +161,7 @@ let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Mode
   {
     ask;
     Model.lane_addon_declaration_id = None;
-    study = None;
+    opens_study = false;
     Model.question_idx = 0;
     cursor;
     Model.prompt_scroll = 0;
@@ -211,7 +211,7 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
   in
   { (ask_modal_for ask) with
     Model.lane_addon_declaration_id = Some row.declaration_id;
-    study = row.study }
+    opens_study = Option.is_some row.study }
 
 let with_current_ask_draft f (modal : Model.ask_modal) : Model.ask_modal =
   match ask_modal_current_question modal with

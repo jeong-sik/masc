@@ -118,7 +118,7 @@ let test_notice () =
     Alcotest.(check bool) "the footer's key opens the pending question in place" true
       (Nav.equal_workspace next.nav.workspace workspace
        && match next.ask_modal with
-          | Some { lane_addon_declaration_id = Some "learning"; _ } -> true
+          | Some { lane_addon_declaration_id = Some "learning"; opens_study = true; _ } -> true
           | _ -> false))
     Nav.all_workspaces;
   let base = session Nav.Keepers in

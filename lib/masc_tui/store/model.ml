@@ -210,7 +210,7 @@ type ask_live_status =
 type ask_modal = {
   ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
-  study : Wire_lane_addons.study option;
+  opens_study : bool;
   question_idx : int;
   cursor : int;
   prompt_scroll : int;

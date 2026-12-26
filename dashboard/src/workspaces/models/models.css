@@ -29,6 +29,8 @@
 .mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
 .mdl-headline [data-tone="rest"] { color: var(--warn-fg); font-weight: 600; }
 .mdl-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
+.mdl-asks { display: flex; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); }
+.mdl-asks b { color: var(--fg-1); }
 .mdl-leads, .mdl-jumps { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
 .mdl-leads .mdl-link { color: var(--fg-2); text-decoration: none; }
 .mdl-leads .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }

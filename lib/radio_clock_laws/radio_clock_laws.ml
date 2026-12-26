@@ -1076,8 +1076,8 @@ let running now p =
 let format_of p =
   if p.pr_reading then SL_reading else if p.pr_host then SL_hosted else SL_hostless
 
-type requests = { rq_pending : bool; rq_recording : bool; rq_holds : bool;
-                  rq_reserved : bool }
+type requests = { rq_pending : bool; rq_recording : bool; rq_holds : 
+                  bool; rq_reserved : bool }
 
 (** val listener_turn : programme -> requests -> bool **)
 

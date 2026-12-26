@@ -143,6 +143,8 @@ let active ctx ~now ~classify =
 
 let floor db ctx ~hold ~live_question (available : _ available) =
   let channel = ctx.place.channel.id in
+  (* This is the settled queue. A previous programme's withdrawn item
+     cannot bar the opening, and a private question is still a head. *)
   let front (line : _ front) =
     let+ kept = queued db ~channel line.id in
     let own = Radio_panel_laws.both_named kept.piece.pc_speaker ctx.place.presenter in

@@ -60,7 +60,11 @@ val read :
     channels and timetables are read in this transaction. The callbacks read
     the same programme and time without mutating the station.
 
-    [first] is what remains at the head after removing ineligible items.
+    [first] is the queue head after expiry and withdrawals, including a
+    private question still awaiting its recording. Use this same head for
+    the opening and the following sound (radio RFC #60381, section 3.5).
+    The shadow worker observes the queue before removal and cannot supply
+    this input directly.
     The first id and the channel's playing row are read in this transaction.
     [classify] identifies the recording of a still active row.
     [recording_request] names the programme and request being recorded.

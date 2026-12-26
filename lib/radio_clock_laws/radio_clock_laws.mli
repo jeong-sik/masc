@@ -208,8 +208,8 @@ val running : int -> programme -> regime
 
 val format_of : programme -> slot
 
-type requests = { rq_pending : bool; rq_recording : bool; rq_holds : bool;
-                  rq_reserved : bool }
+type requests = { rq_pending : bool; rq_recording : bool; rq_holds : 
+                  bool; rq_reserved : bool }
 
 val listener_turn : programme -> requests -> bool
 

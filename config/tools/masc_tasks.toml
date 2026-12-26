@@ -13,8 +13,7 @@ defer_loading = true
 [[params]]
 name = "status"
 type = "string"
-# Kept identical to Masc_domain.valid_task_status_strings, the values the tool
-# accepts. test_task_tool_toml_parity pins this list against that value.
+# test_task_status_vocabulary checks both list tools against the Task parser.
 enum = ["todo", "claimed", "in_progress", "awaiting_verification", "done", "cancelled"]
 description = "Optional status filter"
 

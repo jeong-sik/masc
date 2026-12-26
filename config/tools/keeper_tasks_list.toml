@@ -54,10 +54,7 @@ description = "Non-blank literal substring in title or description, ASCII case-i
 [[params]]
 name = "status"
 type = "string"
-# Kept identical to Masc_domain.valid_task_status_strings, which derives from
-# the task_status variant. test_taskboard_tool_toml_parity pins this list
-# against that value, so adding a constructor fails the suite here rather than
-# publishing a schema that has quietly stopped naming every status.
+# test_task_status_vocabulary checks both list tools against the Task parser.
 enum = ["todo", "claimed", "in_progress", "awaiting_verification", "done", "cancelled"]
 description = "Filter by task status"
 

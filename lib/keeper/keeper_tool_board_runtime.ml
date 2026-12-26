@@ -110,6 +110,35 @@ let bind_board_identity ~keeper_name board_name args =
     (Board_tool_registry.identity_fields_for_board_name board_name)
 ;;
 
+type on_board =
+  meta:keeper_meta ->
+  turn_ref:Ids.Turn_ref.t option ->
+  result_projection:Tool_output.model_projection ->
+  Tool_name.Board_name.t ->
+  Yojson.Safe.t ->
+  Tool_result.result
+
+let run_on_board ~(meta : keeper_meta) ~turn_ref ~result_projection board_name args =
+  let name = Tool_name.Board_name.to_string board_name in
+  let post_origin =
+    match board_name with
+    | Tool_name.Board_name.Board_post ->
+      Some (Board.keeper_authored_origin ?turn_ref ~source:name ())
+    | Tool_name.Board_name.Board_post_get | Board_list | Board_post_update | Board_comment
+    | Board_vote | Board_stats | Board_search | Board_comment_vote | Board_reaction
+    | Board_hearths | Board_delete | Board_cleanup | Board_close | Board_reopen
+    | Board_sub_board_create | Board_sub_board_list | Board_sub_board_get
+    | Board_sub_board_update | Board_sub_board_delete -> None
+  in
+  Board_tool_dispatch.handle_tool ?post_origin
+    ~reader:(Keeper_board_audience.reader_for_keeper meta)
+    ~result_boundary:(Tool_output.Projected_for_model result_projection)
+    name args
+;;
+
+let on_board : on_board Atomic.t = Atomic.make run_on_board
+let set_on_board run = Atomic.set on_board run
+
 let handle_board_name_with_outcome
       ~(meta : keeper_meta)
       ~turn_ref
@@ -117,16 +146,11 @@ let handle_board_name_with_outcome
       ~(board_name : Tool_name.Board_name.t)
       ~(args : Yojson.Safe.t)
   =
-  let result_boundary = Tool_output.Projected_for_model result_projection in
-  let reader = Keeper_board_audience.reader_for_keeper meta in
-  let dispatch tool_name tool_args =
-    Keeper_tool_execution.of_tool_result
-      (Board_tool_dispatch.handle_tool ~reader ~result_boundary tool_name tool_args)
+  let run tool tool_args =
+    (Atomic.get on_board) ~meta ~turn_ref ~result_projection tool tool_args
   in
-  (* PR-S1: the board runtime speaks the domain name type [Board_name.t]
-     directly rather than routing through the MASC god-enum. *)
-  let dispatch_board (tool : Tool_name.Board_name.t) tool_args =
-    dispatch (Tool_name.Board_name.to_string tool) tool_args
+  let dispatch_board tool tool_args =
+    Keeper_tool_execution.of_tool_result (run tool tool_args)
   in
   let dispatch_board_list args =
     match Snapshot_protocol.if_revision args with
@@ -176,12 +200,7 @@ let handle_board_name_with_outcome
            args)
     in
     Log.Keeper.debug "board_args: %s" (Yojson.Safe.pretty_to_string board_args);
-    let post_origin = Board.keeper_authored_origin ?turn_ref ~source:keeper_source () in
-    let result =
-      Board_tool_dispatch.handle_tool ~post_origin ~reader
-        ~result_boundary keeper_source
-        board_args
-    in
+    let result = run Tool_name.Board_name.Board_post board_args in
     let disposition = Tool_result.string_of_disposition result in
     let msg = Tool_result.message result in
     Log.Keeper.info

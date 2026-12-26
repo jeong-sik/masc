@@ -319,6 +319,18 @@ val create_state_eio :
     this API therefore promises asynchronous state publication, not a bounded
     scheduler slice for arbitrarily large directories. *)
 
+val runtime_state :
+  sw:Eio.Switch.t ->
+  proc_mgr:Eio_unix.Process.mgr_ty Eio.Resource.t ->
+  fs:Eio.Fs.dir_ty Eio.Path.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  mono_clock:Eio.Time.Mono.ty Eio.Resource.t ->
+  net:Eio_context.eio_net ->
+  config:Workspace.config ->
+  server_state
+(** The state alone, for a process that runs one Keeper and holds neither the
+    Board nor the patchbay: {!create_state_eio} after both are bound. *)
+
 (** {1 SSE broadcast} *)
 
 val set_sse_callback :

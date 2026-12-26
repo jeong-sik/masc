@@ -19,8 +19,9 @@ import stitch from './stitch/small.webp'
 import najeon from './najeon/small.webp'
 import city from './city/small.webp'
 import samguk from './samguk/small.webp'
-import { paper } from './kit/ambient-colours'
+import { evening, paper } from './kit/ambient-colours'
 import quiet from './quiet/small.webp'
+import dusk from './dusk/small.webp'
 
 export type { LookId }
 
@@ -130,5 +131,11 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     ...paper,
     small: quiet,
     load: () => import('./quiet/index'),
+  },
+  dusk: {
+    name: '잔광',
+    ...evening,
+    small: dusk,
+    load: () => import('./dusk/index'),
   },
 }

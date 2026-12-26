@@ -58,9 +58,10 @@ scripts/release-evidence.sh _build/default/bin/main_eio.exe artifacts/release-ev
 
 ## One-commit candidate verification
 
-[Release freeze](guides/RELEASE-FREEZE.md)에 따라 포함 범위와 후보를 먼저 고정합니다.
-고정 후에는 출시 차단 결함만 선별 수리하며, main 갱신을 이유로 후보에 병합하지 않습니다.
-후보 수리와 다음 버전의 기능·CI 개선은 별도 스택으로 진행합니다.
+[릴리스 절차](guides/RELEASE-FREEZE.md)에 따라 검토한 main 커밋에서
+`release/vX.Y.Z`를 만듭니다. 그 브랜치에서 버전과 변경 기록을 정하고 후보 SHA를 고정합니다.
+그 뒤에는 출시를 막는 결함만 후보에서 고칩니다. main은 평소처럼 병합합니다.
+릴리스 범위를 맞추려고 작업 PR을 Draft로 돌리거나 Ready 전환·리뷰·승인·병합을 미루지 않습니다.
 
 후보를 고정하기 전에 포함 수리, 테스트 변경, 릴리스 노트와 본문을 대조합니다.
 후보 원장은 source SHA·ref·포함 변경·소스 리뷰 범위·run ID/attempt·산출물 identity를
@@ -69,7 +70,9 @@ scripts/release-evidence.sh _build/default/bin/main_eio.exe artifacts/release-ev
 세거나 취소 금지·추가 승인 절차를 만들지 않습니다.
 
 태그를 만들기 전 검증할 release 브랜치의 한 커밋을 선택합니다. 아래 이름은 실제
-release 브랜치로 치환합니다. 현재 workflow는 `release/v*` 브랜치 또는 `v*` 태그만 받습니다.
+release 브랜치로 바꿉니다. 같은 버전의 `release/vX.Y.Z-rcN`도 쓸 수 있습니다.
+검증을 시작할 때 브랜치의 버전과 프로젝트 파일을 한 번 대조합니다.
+이름이나 버전이 맞지 않으면 빌드와 설치 검증을 시작하지 않습니다.
 
 ```bash
 gh workflow run release-candidate.yml --ref release/vX.Y.Z
@@ -88,8 +91,13 @@ gh workflow run release-candidate.yml --ref release/vX.Y.Z
 해당 커밋의 최신 성공 Full RC를 지정하는 `rc_run_id`가 필요합니다.
 게시 단계는 최신 RC attempt의 검증 receipt와 같은 run의 성공한 배포 묶음을 내려받아 SHA-256을 확인하고,
 검증된 파일과 RC에서 길이·날짜를 검사한 릴리즈 본문을 그대로 게시합니다. 빌드와 테스트를 반복하지 않습니다. 새 커밋을 태그할 때는
-그 커밋으로 다시 실행해야 합니다. 과거 freeze 브랜치의 초록 결과를
-현재 main의 증거로 재사용하지 않습니다.
+그 커밋으로 다시 실행해야 합니다.
+
+브랜치에서 검증했다면 발행 직전까지 브랜치 끝, 태그, RC의 커밋이 같아야 합니다.
+검증 기록에 적힌 ref도 실행한 브랜치와 대조합니다.
+버전 태그에서 직접 RC를 실행한 경우에만 태그 커밋이 main에 들어 있어야 합니다.
+발행한 뒤에는 최신 main에 버전과 변경 기록, 릴리스 전용 수정을 별도 PR로 가져옵니다.
+그 사이 main에 새로 생긴 변경 기록 조각은 보존합니다.
 
 ## Workflow Contract
 

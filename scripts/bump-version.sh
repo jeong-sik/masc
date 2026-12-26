@@ -17,7 +17,8 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
-TODAY="$(date +%Y-%m-%d)"
+# The release body uses the UTC committer date of the candidate.
+TODAY="$(date -u +%Y-%m-%d)"
 
 # Cross-platform sed -i: macOS uses sed -i '', GNU uses sed -i
 sedi() {

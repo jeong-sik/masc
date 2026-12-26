@@ -1,83 +1,59 @@
-# Release candidate scope freeze (not a `main` merge freeze)
+# Cut a release from a reviewed commit
 
-MASC uses trunk-based development: **`main` stays continuously open for reviewed
-merges.** Release preparation freezes a **candidate snapshot** (its version, SHA,
-and included range) for complete verification — it never freezes `main`.
+Keep `main` open throughout preparation, verification and publication. A release
+selects a version and a commit on a release branch. Work that misses that
+commit can merge immediately and ship in a later version.
 
-## Trunk-based contract: milestone cut, never freeze `main`
+## Ordinary pull requests
 
-- **Never freeze `main` for release prep, RC verification, or publish waiting.**
-  Commits landing on `main` after a cut (`ahead_by > 0`) are normal next-version
-  work, not release drift. Do not chase `ahead == gap` equality checks, regenerate
-  notes to chase moving `main`, or re-freeze `main` while waiting for approval.
-- **Control version scope with milestones and cut timing.** When a specific feature
-  or fix must ship in `vX.Y.0`, wait to cut until those milestone PRs land on
-  `main`. Keep incomplete multi-PR work behind opt-in configuration or feature
-  flags so `main` stays shippable.
-- **Authoritative release-note scope.** Release notes describe the exact range
-  from the previous version tag through the selected candidate SHA (`vPREV...vNEXT`).
-  A tag commit does not need to match `main` tip; `scripts/ci/prepare-release-publication.py`
-  only requires `behind_by == 0` (the tagged commit is an ancestor of `origin/main`).
-- **`MASC_RELEASE_FREEZE` is an operator-explicit emergency brake, not a release step.**
-  Keepers and release leaders must not enable `MASC_RELEASE_FREEZE=1` for routine
-  release cuts or publication waits. Only an explicit operator incident decision
-  may set it (recording incident cause, scope, and lift condition), and it gates
-  the automated submissions in `approval-auto-merge` and `approval-merge-sweep`.
-  The worker also handles requests recorded by `approval-merge-request`. Manual
-  merges remain subject to the repository's usual branch protection rules.
+Authors can mark work ready for review at any point in the release cycle.
+Review the current head independently, including large refactors. Apply the
+usual defect, change-request and required-check rules. Do not request a return
+to Draft, a comment-only verdict or a delay in approval or merge to keep a PR
+out of a release. If an approved PR merges before the cut, choose a reviewed
+base that has the desired scope. If a milestone depends on a PR, delay the
+cut until that work lands.
 
-## Freeze the candidate snapshot
+Only the operator can explicitly authorize `MASC_RELEASE_FREEZE` for an
+incident. Record its cause, scope and lift condition. It controls automated
+merge submissions by `approval-auto-merge` and `approval-merge-sweep`.
+It does not control Draft or Ready, source review, RC verification or
+publication. Release preparation does not use the switch or an exemption.
 
-The release owner records the version, RC ref (`release/vX.Y.Z-rcN`), initial
-candidate SHA, included range, and known blockers in the release ledger/PR.
-Select one `main`-ancestor candidate SHA for verification. **Main advancing is
-not a reason to change this candidate or halt other PRs.**
+## Prepare the candidate on the release branch
 
-The release ledger owns the selected SHA, admitted repairs, run, and result.
-Read that record before preparing a repair or assessing evidence; this runbook
-does not carry a second current-candidate identity. An initial cut, a
-replacement candidate, and a successful verification are separate entries; none
-is inferred from the others.
-
-Historical note: during v0.49.0 preparation, the operator once explicitly
-stopped `main` inflow (`1123d7bebf45983f6222caeb171896e8469335a6`, RC
-[37136996120](https://github.com/jeong-sik/masc/actions/runs/37136996120));
-that was a one-off operator decision, not the standing release workflow.
-
-## Repair blockers and roll forward cleanly (`0.x` policy)
-
-A blocker repair must identify a failing candidate scenario, build/type/installation
-failure, security defect, or publication defect and explain why it prevents
-this version from shipping. Include the exact failing SHA/run or reproduction,
-the smallest repair, and its verification target in the PR. A stale fixture may
-be corrected only against the intended product contract; preserve its useful
-behavior assertions. Do not weaken an assertion, skip a failing suite, or raise
-a timeout simply to obtain green CI.
-
-Under the current `0.x` roll-forward policy (matching `check_tag_ancestor`'s
-`behind_by == 0` invariant below):
-1. Land the reviewed blocker fix on `main` first (trunk-first).
-2. Cut a replacement candidate from `main` (creating the new version/changelog
-   cut commit on `main` if needed), record old SHA, new SHA, included delta
-   (including any already-reviewed commits that landed on `main` in between),
-   reason, and old run outcome, and run full RC verification on the new SHA.
-3. Do not cherry-pick onto an unmerged side branch to tag directly — tags must
-   name a `main` ancestor. Track non-blocking findings for the next version.
-   (If a future long-lived maintenance line requires isolated release branches
-   with selective `git cherry-pick -x` backports, extend `check_tag_ancestor`
-   and this guide deliberately in a dedicated PR.)
+1. Choose a reviewed commit on `main`. Record the previous published version,
+   the selected commit and the scope in the release ledger. Review changes
+   against the previous tag's tree. Squash backports can leave that tag
+   outside the ancestry of `main`, so use the published version and a direct
+   diff, such as `git diff vPREV HEAD`, instead of inferring the previous
+   version from the nearest ancestor tag.
+2. Create `release/vX.Y.Z` at that commit. Set the version on that branch
+   with `scripts/bump-version.sh X.Y.Z`. Review the version in `dune-project`,
+   `masc.opam`, the release notes and the folded fragments. The release
+   heading must use the candidate commit's UTC date. Do not merge a version
+   bump to `main` to start the release.
+3. Record the exact candidate SHA and ref. Dispatch `release-candidate.yml`
+   on the branch. A numbered ref such as `release/vX.Y.Z-rc2` also identifies
+   a candidate of that version. Leave the selected ref at that SHA through
+   publication. A change to `main` has no effect on this ref or its verification.
+4. Compare the candidate's changes and notes with the ledger. Record its
+   independent review, the RC run ID, attempt, outcome and artifact identities.
+   Keep one release owner. Other contributors can prepare and review repairs
+   without assembling a competing candidate.
 
 ## Replace a candidate deliberately
 
-Keep one owner for the release branch. Other agents prepare repair PRs and
-report findings; they do not concurrently assemble or push new candidates.
-Collect the current run's complete failure inventory, separate product,
-fixture and environment failures, then assemble the reviewed blocker repairs.
-Do not cancel a useful run just because main advanced. When a concrete blocker
-requires a replacement, record old/new SHA, admitted fixes, reason and old run
-outcome, then dispatch verification for the new SHA. A manual same-SHA retry is
-appropriate for an evidenced infrastructure failure; source changes require
-new verification. No retry count or elapsed time can substitute for success.
+Collect the failures of the candidate run. Identify the failing scenario,
+installation or publication step and the exact SHA. Admit only reviewed
+release blockers. Cherry-pick a needed repair from `main` or fix it on the
+release branch. Keep unrelated commits on `main`. Never change an assertion,
+skip a suite or raise a timeout just to turn a failure green.
+
+Record the old and new SHAs, the reason for the replacement, the changes
+and the old run outcome. Repeat full verification and independent review on
+the new candidate. Retry the same commit for an evidenced infrastructure
+failure. Keep the ledger as the single record of the candidate and its runs.
 
 ## Verify behavior as well as compilation
 
@@ -120,17 +96,23 @@ Published versions/tags/assets are not replaced to repair a release: issue a
 patch version. A failed unpublished candidate keeps the same version available.
 Public artifact publication and production deployment have separate evidence.
 
-## References
+## Match the tag and backport the release
 
-The repository constitution owns development authority; this guide supplies the
-release procedure. [Release evidence](../RELEASE-EVIDENCE.md) owns the existing
-artifact and publication contract.
+After operator approval, tag the verified SHA. For a branch RC,
+`scripts/ci/prepare-release-publication.py` matches the version, the current
+release branch tip, the RC head and the tag target. The receipt must name
+the same ref and attempt. Staging and the final check both read the tag,
+branch and latest RC again. The branch commit can be published before it
+reaches `main`. A separate RC dispatched directly on a version tag has no
+verified release branch, so that path still requires the commit in `main`.
 
-Selective backporting follows [GitLab's cherry-pick documentation](https://docs.gitlab.com/topics/git/cherry_pick/).
-Published artifact integrity follows [GitHub's immutable release model](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases);
-repository immutability settings are not asserted or changed by this document.
-Sources checked 2026-10-04 KST; confidence High.
+After publication, open a separate PR from the latest `main`. Bring back
+the version bump, release notes, removal of the folded fragments and any
+release-only fixes. Check which repairs already landed on `main` before
+applying them. Preserve new fragments and other work added after the cut.
+Review the resulting diff and run `scripts/check-version-truth.sh`. Record
+the backport PR and its integration separately from the published tag.
 
-## A release tag must name a main ancestor
-
-Tag only a commit `origin/main` already contains, and make the version bump commit on main (a merged PR), never on a side branch that is not merged back. `scripts/ci/prepare-release-publication.py` refuses a tag whose commit is not an ancestor of `main` (`git merge-base --is-ancestor <tag-target> origin/main` exits 1), because v0.77.0 was tagged on a bump that reached main as a different commit (#54183).
+See [release evidence](../RELEASE-EVIDENCE.md) for the commands and the
+[GitHub comparison guide](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests)
+for comparing the two published trees.

@@ -126,18 +126,19 @@ export interface VolumeGcCounts {
   readonly reclaimFailed: number | null
 }
 
-/** The volumes Keepers of this workspace left. Another workspace may still use
- *  one, so `masc_sandbox_old_volumes` says which can be deleted. */
+export interface ObservedVolumes {
+  readonly count: number
+  /** Leaves out the volumes counted in `sizeUnknown`. */
+  readonly sizeBytes: number
+  readonly sizeUnknown: number
+}
+
+/** Only the records the server could read contribute to the observed count.
+ * Another workspace may still use a volume, so only `masc_sandbox_old_volumes`
+ * can say which can be deleted. */
 export type LeftVolumes =
-  | {
-      readonly kind: 'counted'
-      readonly count: number
-      /** Leaves out the volumes counted in `sizeUnknown`. */
-      readonly sizeBytes: number
-      readonly sizeUnknown: number
-      /** Keepers whose record was not read, so what they left is not counted. */
-      readonly recordsNotRead: number
-    }
+  | { readonly kind: 'counted'; readonly observed: ObservedVolumes }
+  | { readonly kind: 'partial'; readonly recordsNotRead: number; readonly observed: ObservedVolumes | null }
   | { readonly kind: 'not_read'; readonly reason: string }
 
 export interface VolumeGcReport {
@@ -393,7 +394,9 @@ function decodeLeftVolumes(raw: Record<string, unknown> | null): LeftVolumes | n
   const sizeUnknown = asFiniteNumber(raw.size_unknown)
   const recordsNotRead = asFiniteNumber(raw.records_not_read)
   if (count === null || sizeBytes === null || sizeUnknown === null || recordsNotRead === null) return null
-  return { kind: 'counted', count, sizeBytes, sizeUnknown, recordsNotRead }
+  const observed = { count, sizeBytes, sizeUnknown }
+  if (recordsNotRead > 0) return { kind: 'partial', recordsNotRead, observed: count === 0 ? null : observed }
+  return count === 0 ? null : { kind: 'counted', observed }
 }
 
 function decodeVolumeGc(raw: Record<string, unknown>): VolumeGcReport {

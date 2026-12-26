@@ -56,6 +56,24 @@ function keyboardTimeline(initial: TimelineRow[], columns: 'stream' | 'service')
   return { view, update, press }
 }
 
+// jsdom has no layout. Record the actual target of a scroll request,
+// including when a new conversation header replaces its DOM node.
+function recordScrolls(run: (scrolls: HTMLElement[]) => void) {
+  const prototype = HTMLElement.prototype
+  const original = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView')
+  const scrolls: HTMLElement[] = []
+  Object.defineProperty(prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement) { scrolls.push(this) },
+  })
+  try {
+    run(scrolls)
+  } finally {
+    if (original) Object.defineProperty(prototype, 'scrollIntoView', original)
+    else Reflect.deleteProperty(prototype, 'scrollIntoView')
+  }
+}
+
 describe('ConnectorTimeline spatial & keyboard UX', () => {
   const prevWidth = viewportWidth.value
 
@@ -90,6 +108,79 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     press('Home')
     press('Enter')
     expect(view.getByRole('cell').textContent).toBe(arriving.receipt.id)
+  })
+
+  it.each(['stream', 'service'] as const)('keeps the selected receipt across a full page boundary in %s', columns => {
+    const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
+    const { view, update, press } = keyboardTimeline(calls, columns)
+    const page = view.container.querySelectorAll('[data-ct-nav-index]').length
+    const tail = message('slack', 'tail', 120)
+    const initial = [...calls.slice(0, page - 1), tail]
+    // End must have nothing to prefetch yet.
+    update(initial)
+    press('End')
+    const newer = [message('discord', 'newest', 601), message('slack', 'newer', 600)]
+    recordScrolls(scrolls => {
+      update([newer[1]!, ...initial])
+      update([...newer, ...initial])
+      expect(scrolls).toEqual([])
+      press('Enter')
+      const cursor = () => view.container.querySelector('[data-kbd-cursor="true"]')
+      expect(cursor()?.contains(view.getByRole('cell'))).toBe(true)
+      expect(view.getByRole('cell').textContent).toBe(tail.receipt.id)
+      press('ArrowUp')
+      press('ArrowDown')
+      expect(cursor()?.contains(view.getByRole('cell'))).toBe(true)
+      update([...newer, ...initial.slice(0, -1)])
+      expect(cursor()).toBeNull()
+      expect(view.container.querySelectorAll('[data-ct-nav-index]')).toHaveLength(page)
+      update([...newer, ...initial])
+      press('Enter')
+      expect(cursor()).toBeNull()
+      expect(view.queryByRole('table')).toBeNull()
+      press('End')
+      expect(view.queryByRole('table')).toBeNull()
+    })
+  })
+
+  it('drops only the temporary rows on Home and retains pages the reader requested', () => {
+    const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
+    const { view, update, press } = keyboardTimeline(calls, 'stream')
+    const size = () => view.container.querySelectorAll('[data-ct-nav-index]').length
+    const page = size()
+    let rows: TimelineRow[] = calls.slice(0, page)
+    update(rows)
+    press('End')
+    for (const arrival of ['one', 'two', 'three']) {
+      rows = [message('slack', arrival, 600 + rows.length), ...rows]
+      update(rows)
+      expect(size()).toBe(rows.length)
+    }
+    press('Home')
+    expect(size()).toBe(page)
+    press('End')
+    press('Home')
+    expect(size()).toBe(rows.length)
+  })
+
+  it('restores a table that left the page while the reader was on another receipt', () => {
+    const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
+    const { view, update, press } = keyboardTimeline(calls, 'stream')
+    const page = view.container.querySelectorAll('[data-ct-nav-index]').length
+    const selected = message('slack', 'kept-open', 120)
+    const rows = [...calls.slice(0, page - 1), selected]
+    update(rows)
+    press('End')
+    press('Enter')
+    press('Home')
+    const arrival = message('discord', 'front', 600)
+    update([arrival, ...rows])
+    press('End')
+    expect(view.getByRole('cell').textContent).toBe(selected.receipt.id)
+    press('Home')
+    update([arrival, ...rows.slice(0, -1)])
+    update([arrival, ...rows])
+    expect(view.queryByRole('table')).toBeNull()
   })
 
   it('keeps a thread apart from a newly arrived thread with the same name on another service', () => {
@@ -132,16 +223,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     const selected = [message('slack', 's2', 120, channel), message('slack', 's1', 110, channel)]
     const expanded = [message('slack', 's3', 130, channel), ...selected]
     const { view, update, press } = keyboardTimeline(selected, 'stream')
-    // jsdom has no layout. Record the actual target of a scroll request,
-    // including when a new conversation header replaces its DOM node.
-    const prototype = HTMLElement.prototype
-    const original = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView')
-    const scrolls: HTMLElement[] = []
-    Object.defineProperty(prototype, 'scrollIntoView', {
-      configurable: true,
-      value(this: HTMLElement) { scrolls.push(this) },
-    })
-    try {
+    recordScrolls(scrolls => {
       press('Home')
       expect(scrolls.pop()?.contains(view.getByText('s2'))).toBe(true)
       update(expanded)
@@ -168,10 +250,7 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
       update([message('slack', 's5', 160, channel), ...expanded])
       fireEvent.change(view.getByLabelText('시간축 단위'), { target: { value: 'minute' } })
       expect(scrolls).toEqual([])
-    } finally {
-      if (original) Object.defineProperty(prototype, 'scrollIntoView', original)
-      else Reflect.deleteProperty(prototype, 'scrollIntoView')
-    }
+    })
   })
 
   it.each(['thread', 'conversation'] as const)('opens the selected %s when End loads the rest of it', kind => {

@@ -6,6 +6,7 @@
     "below": { "kind": "spill", "text": "a poster, card or slide ends inside its frame, and a page that cannot be scrolled inside the screen", "high": [1, 1], "why": "a pixel comes of rounding" },
     "clipped": { "kind": "clipped", "text": "no box hides a part of its words", "high": [2, 1], "why": "ours: two pixels of the tallest letters come of rounding" },
     "covered": { "kind": "covered", "text": "nothing lies over words", "high": [15, 100], "why": "ours: a stroke that is thinner than a pixel can miss up to 4% of its points" },
+    "covered.word": { "kind": "covered", "text": "nothing lies over two letters that follow each other", "high": [50, 100], "why": "ours: with half of two letters gone the word is lost, however long its line is" },
     "outside": { "kind": "outside", "text": "words stay inside their box", "high": [15, 100], "why": "ours: in em; less is the overhang of a letter" },
     "overlap": { "kind": "overlap", "text": "words do not lie on other words", "high": [1, 100], "why": "ours: strokes may touch, and more than that cannot be read" },
     "tight": { "kind": "tight", "text": "the lines of a text do not run into each other", "high": [1, 100], "why": "ours: strokes may touch, and more than that cannot be read" },

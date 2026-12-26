@@ -79,6 +79,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
   each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
+  each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, HUNDREDTHS, l => `something lies over a word in "${l.text}" at ${at(l)}`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 
   // Letters of two elements that lie on each other, and lines of one element that are set too tight.

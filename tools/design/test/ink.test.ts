@@ -36,6 +36,12 @@ test('letters of another colour that lie over a third of a line cover that third
   assert.equal(read('#141414', '#f5f5f5', picture('#f5f5f5', ['#141414', REST])).covered, LEFT.length / STROKES.length)
 })
 
+test('two letters that are hidden count however long their line is', () => {
+  // The words are 8px high, so 16px of them are looked at together.
+  const two = STROKES.filter(([x]) => x >= 26 && x < 42), others = STROKES.filter(s => !two.includes(s))
+  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', others], ['#f5f5f5', two])).hidden, 1)
+})
+
 test('a line that comes out in another colour from end to end is not said to be free or covered', () => {
   assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#2040ff', STROKES])).covered, null)
 })

@@ -30,6 +30,8 @@ export interface Lettered extends Line {
   readonly shown: boolean
   /** How much of its letters lies under something, from 0 to 1. Null where that cannot be told. */
   readonly covered: number | null
+  /** The same for the two letters of it that are worst off. In a long line a whole word is only a small part. */
+  readonly hidden: number | null
   /** Its letters come out much weaker than they are written, as under a veil or a filter. */
   readonly veiled: boolean
 }
@@ -118,23 +120,35 @@ export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: rea
 
 export function letters(line: Line, drawn: Thrice): Lettered {
   const box = pixelsIn(line.view, drawn)
-  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null, veiled: false }
-  const { seen, gone, covered } = coverOf(line, drawn), whole = spotsOf(line.points, drawn).length === line.points.length
+  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null, hidden: null, veiled: false }
+  const along = line.ink.w >= line.ink.h ? 0 : 1, wide = line.size * STRETCH * drawn.scale
+  const { seen, gone, covered, hidden } = coverOf(line, drawn, along, wide), whole = spotsOf(line.points, drawn).length === line.points.length
   // An outline changes the picture too, beside the letters that were counted.
   const part = gone === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? 1 : comesOut(line, seen, gone, drawn), veiled = part < VEILED
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
   const inked = () => { const spots = box.filter(letterIn(drawn)); return spots.length >= FEWEST ? spots : box }
-  const along = line.ink.w >= line.ink.h ? 0 : 1, tints = veiled ? line.tints.map(({ colour, strength }) => ({ colour, strength: strength * part })) : line.tints
-  const read = hardest(tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, line.size * STRETCH * drawn.scale) ?? { under: line.colour, shows: line.colour }
-  return { ...line, ...read, shown: true, covered, veiled }
+  const tints = veiled ? line.tints.map(({ colour, strength }) => ({ colour, strength: strength * part })) : line.tints
+  const read = hardest(tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, wide) ?? { under: line.colour, shows: line.colour }
+  return { ...line, ...read, shown: true, covered, hidden, veiled }
+}
+
+/** The stretches of a line that are so wide and hold enough of its letters to tell something, from its first letter to its last. */
+function stretches<T extends { readonly at: number }>(all: readonly T[], wide: number): T[][] {
+  const down = all.toSorted((a, b) => a.at - b.at), first = down[0]?.at ?? 0, last = down.at(-1)?.at ?? 0
+  const least = Math.max(FEWEST, (down.length * wide * SPARSE) / (last - first + 1)), end = Math.max(first, last - wide + 1), found: T[][] = []
+  for (let from = first; ; from = Math.min(end, from + Math.max(1, wide / 4))) {
+    const here = down.filter(s => s.at >= from && s.at < from + wide)
+    if (here.length >= least) found.push(here)
+    if (from >= end) return found
+  }
 }
 
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
  *  much, unless the line is not drawn in the colour that it is written in: then nobody knows. */
-function coverOf(line: Line, drawn: Thrice): { readonly seen: readonly Spot[]; readonly gone: number | null; readonly covered: number | null } {
+function coverOf(line: Line, drawn: Thrice, along: 0 | 1, wide: number): { readonly seen: readonly Spot[]; readonly gone: number | null; readonly covered: number | null; readonly hidden: number | null } {
   const isLetter = letterIn(drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
-  if (line.rolls || own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null }
+  if (line.rolls || own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null, hidden: null }
   // What cannot be told apart from another line is as its surroundings are.
   const away = (some: readonly Spot[], [x, y]: Spot) => Math.min(...some.map(([a, b]) => Math.hypot(a - x, b - y)))
   const share = (seen: readonly Spot[]) => {
@@ -142,9 +156,9 @@ function coverOf(line: Line, drawn: Thrice): { readonly seen: readonly Spot[]; r
     return (lost.length + under.length) / (own.length + mixed.length)
   }
   const ours = inked.filter(around(drawn, ownOf(line, drawn)))
-  if (ours.length < own.length * STRANGE && inked.length * 2 > own.length) return { seen: inked, gone: share(inked), covered: null }
-  const covered = share(ours)
-  return { seen: ours, gone: covered, covered }
+  if (ours.length < own.length * STRANGE && inked.length * 2 > own.length) return { seen: inked, gone: share(inked), covered: null, hidden: null }
+  const covered = share(ours), there = new Set(ours), all = own.map(s => ({ at: s[along], lost: !there.has(s) }))
+  return { seen: ours, gone: covered, covered, hidden: Math.max(0, ...stretches(all, wide).map(here => here.filter(s => s.lost).length / here.length)) }
 }
 
 /** How much of the colour that a line is written in comes out. No style tells what a veil over it takes away. The
@@ -170,16 +184,8 @@ function hardest(tints: readonly Tint[], spots: readonly Spot[], bare: Pixels, a
     }
     return is
   }
-  const all = spots.map(s => ({ at: s[along], ...behind(s) })).sort((a, b) => a.at - b.at), first = all[0], last = all.at(-1)
-  if (!first || !last) return undefined
+  const all = spots.map(s => ({ at: s[along], ...behind(s) }))
+  if (!all.length) return undefined
   const weak = (some: typeof all) => some.toSorted((a, b) => a.reads - b.reads)[Math.floor(some.length * LOST)]!
-  const least = Math.max(FEWEST, (all.length * wide * SPARSE) / (last.at - first.at + 1))
-  let worst = weak(all)
-  for (let from = first.at; from <= last.at - wide / 2; from += Math.max(1, wide / 4)) {
-    const here = all.filter(s => s.at >= from && s.at < from + wide)
-    if (here.length < least) continue
-    const one = weak(here)
-    if (one.reads < worst.reads) worst = one
-  }
-  return worst
+  return [all, ...stretches(all, wide)].map(weak).reduce((a, b) => (b.reads < a.reads ? b : a))
 }

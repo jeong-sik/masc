@@ -164,8 +164,9 @@ let apply_beside ~keeper ~operation_id ~take (step : Chat_stream_step.t) b t =
   | Bind { member_id; execution_id } ->
       let updated = Buffer.note_batch_member ~member_id ~execution_id b in
       if updated == b then t else put_stream ~keeper updated t
-  | Move { run = Starting; _ } when not (Buffer.is_batch_sibling ~operation_id b) -> take t
-  | Move _ | Note _ | Nothing -> t
+  | Move { run = Starting; _ } ->
+      if Buffer.is_batch_sibling ~operation_id b then t else take t
+  | Move { run = Queued | Under_way | Over; _ } | Note _ | Nothing -> t
 
 (* The end of a run that nobody saw begin has nothing to show. *)
 let apply_unopened ~take (step : Chat_stream_step.t) t =

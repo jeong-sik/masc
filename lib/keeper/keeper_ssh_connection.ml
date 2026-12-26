@@ -171,15 +171,28 @@ let spawned t ~sw ~phase ~on_stderr_chunk argv talk =
     ~env:t.env ~clock:t.clock ~on_stderr_chunk ~on_stdout_tail:ignore argv talk
 ;;
 
+(* Asks the kernel, so it is true before the last output has been read here. *)
+let exited phase =
+  match !phase with
+  | Eio_process_capture.Running { all_exited } -> all_exited ()
+  | Eio_process_capture.Spawning | Eio_process_capture.Launching _ -> false
+;;
+
 (* Returns when the time is up. A server that was held up past it sees the
    timer before it sees that the ssh has ended, so an ssh that is gone by then
    gets the usual moment for its last output to be read. *)
 let sleep_out t phase seconds =
   Eio.Time.sleep t.clock seconds;
-  match !phase with
-  | Eio_process_capture.Running { all_exited } ->
-    if all_exited () then Eio.Time.sleep t.clock Eio_process_capture.child_exit_grace_seconds
-  | Eio_process_capture.Spawning | Eio_process_capture.Launching _ -> ()
+  if exited phase then Eio.Time.sleep t.clock Eio_process_capture.child_exit_grace_seconds
+;;
+
+(* [None] when the time was up first. *)
+let within t phase seconds work =
+  Watched_work.run
+    ~watcher:(fun () ->
+      sleep_out t phase seconds;
+      None)
+    (fun () -> Some (work ()))
 ;;
 
 (* As much as a pipe holds. *)
@@ -236,11 +249,10 @@ let settle t connection cause ~said =
 (* From the shim's answer on. Returns only when the connection has to end. *)
 let serve t connection ~socket ~answer =
   match
-    Eio.Time.with_timeout t.clock t.limits.opens_within_sec (fun () ->
-      Ok (Eio.Promise.await answer))
+    within t connection.phase t.limits.opens_within_sec (fun () -> Eio.Promise.await answer)
   with
-  | Error `Timeout -> No_answer
-  | Ok line ->
+  | None -> No_answer
+  | Some line ->
     (match Exec_ssh_protocol.parse_probe line with
      | Error _ -> Not_a_shim (Exec_policy.truncate_for_log line)
      | Ok probe ->
@@ -406,11 +418,7 @@ let failed_in_ssh = function
 let end_notice_sec = 1.
 
 let connection_end t connection =
-  Watched_work.run
-    ~watcher:(fun () ->
-      sleep_out t connection.phase end_notice_sec;
-      None)
-    (fun () -> Some (Eio.Promise.await connection.over))
+  within t connection.phase end_notice_sec (fun () -> Eio.Promise.await connection.over)
 ;;
 
 let output_buffer () =
@@ -440,20 +448,18 @@ let converse { owner = t; connection; socket } ~phase ~command ~ready_line ~requ
      input closed, for too long. A caller that leaves does not put off the
      first of the two. *)
   let silence () =
-    let answers_within_sec = t.limits.answers_within_sec in
-    let in_time =
-      Eio.Fiber.first
-        (fun () ->
-          Eio.Promise.await answered;
-          true)
-        (fun () ->
-          sleep_out t phase answers_within_sec;
-          false)
-    in
-    if in_time
-    then (
+    let limit = t.limits.answers_within_sec in
+    match within t phase limit (fun () -> Eio.Promise.await answered) with
+    | None -> ()
+    | Some () ->
       Eio.Promise.await closing;
-      sleep_out t phase answers_within_sec)
+      sleep_out t phase limit;
+      (* An ssh that has ended owes nothing. What it wrote waits for a caller
+         that is slow to take it. *)
+      if exited phase
+      then (
+        Eio.Promise.await gone;
+        sleep_out t phase limit)
   in
   (* From the ready line until the output has ended or the caller is gone. *)
   let exchange ~input ~output =
@@ -586,13 +592,7 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
       | Step step -> step
     in
     let rec follow ~within_sec ~late =
-      match
-        Watched_work.run
-          ~watcher:(fun () ->
-            sleep_out t phase within_sec;
-            None)
-          (fun () -> Some (next_step ()))
-      with
+      match within t phase within_sec next_step with
       | None -> late ()
       | Some (Over outcome) ->
         outcome ~stdout:(Exec_buffer.render stdout) ~stderr:(Exec_buffer.render stderr)

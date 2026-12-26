@@ -110,7 +110,7 @@ type outcome =
   | Timed_out of
       { stdout : string
       ; stderr : string
-      }  (** The request was written and [timeout_sec] ran out. *)
+      }  (** [timeout_sec] ran out. The request may have been written. *)
   | Broken of
       { reason : string
       ; stdout : string
@@ -134,16 +134,19 @@ val run :
     returned. The input then stays open until the command has ended.
     [timeout_sec] counts from the ready line.
 
-    These three callbacks run in the caller's fiber, so none of them is left
+    Every callback but [on_ended] runs in the caller's fiber, and none is left
     running. No more output is read while one runs. An exception out of a
-    chunk callback is logged.
+    chunk callback is logged, unless it is a cancellation.
 
     Cancelling the caller, and either time limit, close the input and leave
     the rest to the server: it drops what the command still prints, for at
-    most [answers_within_sec]. A request that was not written yet never is.
-    The machine keeps a session busy until then, so [on_ended] is called
-    once, in a fiber of the server, when the [ssh -S] is gone. That can be
-    after this returned. An exception out of it is logged. *)
+    most [answers_within_sec]. A caller that goes before [on_request_write]
+    has returned has sent nothing.
+
+    The machine keeps a session busy until the [ssh -S] is gone, or a moment
+    longer. [on_ended] is called once then, which can be after this returned.
+    It runs in the caller's fiber or in one of the server's, so it must not
+    wait for the caller. An exception out of it is logged. *)
 
 val cut : t -> unit
 (** End the connections with every command on them, and open none again.

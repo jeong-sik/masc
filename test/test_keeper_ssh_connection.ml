@@ -568,10 +568,13 @@ let test_long_stop () =
 (* ── Commands that are given up ────────────────────────────────────────── *)
 
 (* For a machine that takes one command at a time: the next one runs only when
-   the place of the last one is free by the time its end is told. *)
+   the place of the last one is free. sshd frees it when it has read that the
+   session is closed, a moment after the ssh has ended. An end that was told
+   too early shows with a command that takes the two seconds the shim gives. *)
 let expect_place_free server command =
   Eio.Promise.await command.ended;
-  check string "the next command runs at once" "exit 0: next\n" (sh server "echo next");
+  Eio.Time.sleep server.clock 0.5;
+  check string "the next command runs" "exit 0: next\n" (sh server "echo next");
   check int "its end was told once" 1 !(command.ends);
   expect_changes server [ "opened" ]
 
@@ -660,6 +663,16 @@ let test_never_ends () =
   check string "the next command gets another connection" "exit 0: next\n"
     (sh server "echo next");
   expect_changes server [ "opened"; "opened"; "ended with 0 commands: silent" ]
+
+(* The command has ended long before its caller takes the rest of what it wrote. *)
+let test_slow_listener () =
+  with_machine @@ fun machine ->
+  with_server machine ~limits:short_answers @@ fun server ->
+  let listen _ = Eio.Time.sleep server.clock 8. in
+  let command = start server "echo hi; sleep 1; exit 3" ~listen in
+  check string "it still gets the exit code" "exit 3: hi\n"
+    (Eio.Promise.await command.outcome);
+  expect_changes server [ "opened" ]
 
 (* Its caller has to hear something although this ssh never ends. *)
 let test_ssh_outlives_its_output () =
@@ -761,7 +774,7 @@ let test_refused_once_for_all () =
 
 let test_first_caller_leaves () =
   with_machine @@ fun machine ->
-  with_server machine ~open_command:(fun machine -> "sleep 1; " ^ answer_and_stay machine)
+  with_server machine ~open_command:(fun machine -> "sleep 2; " ^ answer_and_stay machine)
   @@ fun server ->
   let first = start server run_marker in
   until server "the first caller has it opened" (fun () -> !(server.sockets) <> []);
@@ -904,6 +917,7 @@ let () =
       ; ( "a silent connection"
         , [ case "sends no ready line" test_never_ready
           ; case "does not end a command" test_never_ends
+          ; case "is not blamed for a slow caller" test_slow_listener
           ; case "leaves its ssh behind" test_ssh_outlives_its_output
           ] )
       ; ( "letting go"

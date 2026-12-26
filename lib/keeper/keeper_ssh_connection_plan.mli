@@ -24,7 +24,8 @@ type let_go =
   | Silent  (** It is up, and one command's end of it said nothing for too long. *)
   | Session_refused
       (** It is up, and could not run one more command: the machine refused
-          the session, or the socket is gone. *)
+          the session, or the socket is gone. A login shell that a signal
+          killed looks the same. *)
 
 type 'c held = private
   { connection : 'c

@@ -11,6 +11,8 @@ type row =
 
 val rows : Runtime_state.t -> row list
 val selected : Runtime_state.t -> row option
+val cursor : Runtime_state.t -> Runtime_state.addon_cursor option
+val restore : Runtime_state.addon_cursor option -> Runtime_state.t -> Runtime_state.t
 val selection_after : before:Runtime_state.t -> Runtime_state.t -> Runtime_state.t
 val worker : row -> Wire_lane_addons.addon_instance option
 val id : row -> string

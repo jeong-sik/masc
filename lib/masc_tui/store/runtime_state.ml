@@ -51,6 +51,11 @@ type machine_view = {
 
 type addon_view = Installations | History | Catalog | Browser | Logs of [ `Current | `History ]
 
+type addon_cursor = {
+  row_key : [ `Declaration of string | `Worker of string | `Record of string | `Issue of string ];
+  screen_row : int;
+}
+
 type addon_detail =
   | Impact of Wire_addon_impact.target * Wire_addon_impact.t Observed.t
   | Journal of Wire_addon_impact.log_target * Wire_addon_impact.logs Observed.t
@@ -139,6 +144,8 @@ type t = {
   next_machine_view_id : int;
   lane_addon_asks : Wire_lane_addons.lane_addon_ask_row list Observed.t;
   addon_view : addon_view;
+  current_cursor : addon_cursor option;
+  history_cursor : addon_cursor option;
   addon_history : Wire_lane_addons.addon_instance list Observed.t;
   addon_detail : addon_detail option;
   addon_package_catalog : Wire_lane_addon_packages.addon_package_catalog Observed.t;
@@ -297,6 +304,8 @@ let empty =
     next_machine_view_id = 0;
     lane_addon_asks = Observed.unreported;
     addon_view = Installations;
+    current_cursor = None;
+    history_cursor = None;
     addon_history = Observed.unreported;
     addon_detail = None;
     addon_package_catalog = Observed.unreported;
@@ -345,6 +354,8 @@ let set_tab active_tab t =
     t with
     active_tab;
     addon_view = Installations;
+    current_cursor = None;
+    history_cursor = None;
     addon_detail = None;
     pending_addon_decl_path = None;
     selected_index = 0;

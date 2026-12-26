@@ -95,25 +95,29 @@ let log_target t : Wire_addon_impact.log_target option =
        | None -> Some (Manual inst.instance_id))
   | Some (Issue _) | None -> None
 
-let same_row a b =
-  match a, b with
-  | Installation _, Installation _ | Worker _, Worker _ | Record _, Record _ | Issue _, Issue _ ->
-      String.equal (id a) (id b)
-  | Installation _, (Worker _ | Record _ | Issue _)
-  | Worker _, (Installation _ | Record _ | Issue _)
-  | Record _, (Installation _ | Worker _ | Issue _)
-  | Issue _, (Installation _ | Worker _ | Record _) -> false
+let key = function
+  | Installation (d, _) -> `Declaration d.id
+  | Worker inst -> `Worker inst.instance_id
+  | Record inst -> `Record inst.instance_id
+  | Issue issue -> `Issue issue.source_path
 
-let selection_after ~before next =
-  match selected before with
+let cursor (t : Runtime_state.t) =
+  Option.map (fun row ->
+      { Runtime_state.row_key = key row;
+        screen_row = t.addon_selected_index - t.addon_scroll_offset })
+    (selected t)
+
+let restore cursor (next : Runtime_state.t) =
+  match cursor with
   | None -> next
-  | Some previous ->
+  | Some (saved : Runtime_state.addon_cursor) ->
       (* On removal wait for the next move. A neighbour must not take
          the user's next action just because the list got shorter. *)
-      let index = List.find_index (same_row previous) (rows next) |> Option.value ~default:(-1) in
-      if index = before.addon_selected_index then next
-      else
-        { next with
-          addon_selected_index = index;
-          addon_scroll_offset = max 0 (before.addon_scroll_offset + index - before.addon_selected_index);
-          detail_scroll_offset = if index < 0 then 0 else before.detail_scroll_offset }
+      let index = List.find_index (fun row -> key row = saved.row_key) (rows next)
+          |> Option.value ~default:(-1) in
+      { next with
+        addon_selected_index = index;
+        addon_scroll_offset = max 0 (index - saved.screen_row);
+        detail_scroll_offset = if index < 0 then 0 else next.detail_scroll_offset }
+
+let selection_after ~before next = restore (cursor before) next

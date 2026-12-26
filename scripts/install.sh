@@ -268,9 +268,10 @@ die()  { printf '%serror:%s %s\n' "$c_red" "$c_off" "$*" >&2; exit 1; }
 
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
+# A value that begins with `-` is the next option: `--base-path --dry-run` would
+# do for real what it was asked to list.
 require_flag_value() {
-  local flag="$1" value="${2:-}"
-  [ -n "$value" ] || die "$flag requires a value"
+  case "${2:-}" in ''|-*) die "$1 requires a value" ;; esac
 }
 
 configure_shell_path() {
@@ -432,28 +433,30 @@ done
 
 # The system's own `realpath` comes first: on macOS it answers the letter case
 # that is on the disk, as masc reads it, while a GNU one found in PATH and
-# bash's `pwd -P` keep what was typed. Preserve trailing newlines so a folder
-# whose name ends in a newline never collapses onto a neighbor's name.
+# bash's `pwd -P` keep what was typed. There is no answer for a folder that is
+# not there, where GNU's gives one, and none for a name that ends in a blank or
+# holds a newline: masc drops a blank there and `$(...)` a newline, and what is
+# left is the name of the folder beside it.
 real_path() {
   local realpath=/bin/realpath out nl=$'\n'
+  [ -e "$1" ] || return 1
   [ -x "$realpath" ] || realpath=realpath
   out=$("$realpath" "$1" 2>/dev/null && printf x) || return 1
-  out="${out%x}"
-  out="${out%"$nl"}"
-  case "$out" in
-    *"$nl"*) return 1 ;;
-  esac
+  out="${out%"$nl"x}"
+  case "$out" in *"$nl"*|*[$' \t\r\f']) return 1 ;; esac
   printf '%s' "$out"
 }
+
+# macOS shows a folder of its data volume under a second, longer name. masc goes
+# by the short one (lib/config/workspace_root.ml).
+readonly DATA_VOLUME=/System/Volumes/Data
 
 canonical_path() {
   local canonical short
   canonical=$(real_path "$1") || return 1
-  # macOS shows a folder of its data volume under a second, longer name. masc
-  # goes by the short one (lib/config/workspace_root.ml).
   case "$canonical" in
-    /System/Volumes/Data/*)
-      short="${canonical#/System/Volumes/Data}"
+    "$DATA_VOLUME"/*)
+      short="${canonical#"$DATA_VOLUME"}"
       if [ "$short" -ef "$canonical" ] && [ "$(real_path "$short")" = "$short" ]; then
         canonical="$short"
       fi
@@ -462,116 +465,30 @@ canonical_path() {
   printf '%s' "$canonical"
 }
 
-has_dotdot_segment() {
-  case "/$1/" in
-    */../*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# Lexical normalization matching Env_config_core.normalize_path_lexically for
-# an absolute path: collapses empty, `.` and `..` segments without following
-# symbolic links.
-normalize_path_lexically() {
-  local rest="${1#/}" seg depth=0 i=0 out=""
-  local parts=()
+# An absolute path without its empty, `.` and `..` segments. They go out of the
+# text and no link is followed, as masc reads a path (normalize_path_lexically
+# in lib/config/env_config_core.ml).
+lexical_path() {
+  local rest="${1#/}/" segment out=""
   while [ -n "$rest" ]; do
-    case "$rest" in
-      */*) seg="${rest%%/*}"; rest="${rest#*/}" ;;
-      *)   seg="$rest"; rest="" ;;
-    esac
-    case "$seg" in
-      ''|'.') ;;
-      '..')
-        if [ "$depth" -gt 0 ]; then
-          depth=$((depth - 1))
-        fi
-        ;;
-      *)
-        parts[depth]="$seg"
-        depth=$((depth + 1))
-        ;;
+    segment="${rest%%/*}"; rest="${rest#*/}"
+    case "$segment" in
+      ''|.) ;;
+      ..) out="${out%/*}" ;;
+      *) out="$out/$segment" ;;
     esac
   done
-  if [ "$depth" -eq 0 ]; then
-    printf '/'
-  else
-    while [ "$i" -lt "$depth" ]; do
-      out="$out/${parts[i]}"
-      i=$((i + 1))
-    done
-    printf '%s' "$out"
-  fi
+  printf '%s' "${out:-/}"
 }
 
-# Resolve an absolute path by canonicalizing its nearest existing ancestor and
-# lexically normalizing any trailing segments that do not exist yet. Fails if
-# an unresolvable symbolic link (dangling link or loop) sits on the path.
-canonical_path_lenient() {
-  local cur="$1" suffix="" base resolved
-  while :; do
-    while [ "${#cur}" -gt 1 ] && [ "${cur%/}" != "$cur" ]; do
-      cur="${cur%/}"
-    done
-    if resolved=$(canonical_path "$cur"); then
-      if [ -n "$suffix" ]; then
-        normalize_path_lexically "$resolved/$suffix"
-      else
-        printf '%s' "$resolved"
-      fi
-      return 0
-    fi
-    [ ! -L "$cur" ] || return 1
-    [ "$cur" != "/" ] || return 1
-    base="${cur##*/}"
-    cur="${cur%/*}"
-    [ -n "$cur" ] || cur="/"
-    if [ -n "$suffix" ]; then
-      suffix="$base/$suffix"
-    else
-      suffix="$base"
-    fi
-  done
-}
-
-# Refuse `--base-path` with `..` when physical symlink resolution (used by
-# rm/realpath) disagrees with lexical resolution (used by masc's
-# Env_config_core.normalize_path_lexically). macOS aliases such as /var ->
-# /private/var, /tmp -> /private/tmp and /System/Volumes/Data still match once
-# canonicalized unless `..` crosses a symbolic link.
-check_dotdot_base_path() {
-  local raw="$1" lex phys_real="" lex_real="" phys_ok=0 lex_ok=0 phys_lenient="" lex_lenient=""
-  lex=$(normalize_path_lexically "$raw")
-  if phys_real=$(canonical_path "$raw"); then phys_ok=1; fi
-  if lex_real=$(canonical_path "$lex"); then lex_ok=1; fi
-  if [ "$phys_ok" -ne "$lex_ok" ]; then
-    die "--base-path $raw uses '..' where physical and lexical paths disagree (lexical: $lex); pass the real workspace path without '..'"
-  fi
-  if [ "$phys_ok" -eq 1 ]; then
-    if [ "$phys_real" != "$lex_real" ]; then
-      die "--base-path $raw resolves physically to $phys_real but lexically to $lex_real; pass the real workspace path without '..'"
-    fi
-  else
-    if ! phys_lenient=$(canonical_path_lenient "$raw") ||
-       ! lex_lenient=$(canonical_path_lenient "$lex") ||
-       [ "$phys_lenient" != "$lex_lenient" ]; then
-      die "--base-path $raw uses '..' where physical and lexical paths disagree (lexical: $lex); pass the real workspace path without '..'"
-    fi
-  fi
-}
-
-# The SHA-256 of a folder's real path. masc names what it keeps for a workspace
-# outside that workspace after it: 16 digits in lib/auth/authz_install_record.ml,
-# all 64 in lib/keeper/keeper_native_cwd.ml. Fails rather than print anything but
-# a whole digest, so no name is built from a part.
-workspace_digest() {
-  local canonical digest
-  [ -d "$1" ] || return 1
-  canonical=$(canonical_path "$1") || return 1
+# Fails rather than print anything but a whole digest, so no name is built from
+# a part.
+sha256_hex() {
+  local digest
   if command -v sha256sum >/dev/null 2>&1; then
-    digest=$(printf '%s' "$canonical" | sha256sum) || return 1
+    digest=$(printf '%s' "$1" | sha256sum) || return 1
   else
-    digest=$(printf '%s' "$canonical" | shasum -a 256 2>/dev/null) || return 1
+    digest=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) || return 1
   fi
   digest="${digest%% *}"
   [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
@@ -586,12 +503,12 @@ uninstall_masc() {
   if [ "$PURGE_DATA" -eq 1 ] && [ "$BASE_PATH_EXPLICIT" -ne 1 ]; then
     die "--purge-data requires an explicit --base-path"
   fi
-  local uninstall_prefix="$PREFIX" uninstall_base="$BASE_PATH" target name record recorded_base config_dir digest real nl=$'\n' kept_for_link=0
-  if [ "$BASE_PATH_EXPLICIT" -eq 1 ]; then
-    case "$uninstall_base" in
-      *"$nl"*) die "--base-path cannot contain a newline" ;;
-    esac
-  fi
+  # masc drops a blank at either end of a workspace path, so to it this would be
+  # another folder.
+  case "$BASE_PATH" in
+    [$' \t\r\f']*|*[$' \t\r\f']|*$'\n'*) die "--base-path begins or ends with a blank, or holds a newline: '$BASE_PATH'" ;;
+  esac
+  local uninstall_prefix="$PREFIX" uninstall_base="$BASE_PATH" target name record recorded_base config_dir digest real lexical
   case "$uninstall_prefix" in '~') uninstall_prefix="$HOME" ;; '~/'*) uninstall_prefix="$HOME/${uninstall_prefix#\~/}" ;; esac
   case "$uninstall_base" in '~') uninstall_base="$HOME" ;; '~/'*) uninstall_base="$HOME/${uninstall_base#\~/}" ;; esac
   case "$uninstall_prefix" in /*) ;; *) uninstall_prefix="$PWD/$uninstall_prefix" ;; esac
@@ -630,24 +547,37 @@ uninstall_masc() {
     log "left in place, not an installed Dashboard: $target"
   fi
   if [ "$PURGE_DATA" -eq 1 ]; then
-    case "$uninstall_base" in /*) ;; *) uninstall_base="$PWD/$uninstall_base" ;; esac
+    # A relative path starts at the real path of the current folder, as masc and
+    # the install read it. $PWD can be a link to that folder, and `..` leads
+    # elsewhere from there.
     case "$uninstall_base" in
-      *"$nl"*) die "--base-path cannot contain a newline" ;;
+      /*) ;;
+      *)
+        { cd -P . && [ "$PWD" != . ]; } ||
+          die "--base-path $uninstall_base starts at the current folder, and that folder is gone"
+        uninstall_base="$PWD/$uninstall_base"
+        ;;
     esac
-    if has_dotdot_segment "$uninstall_base"; then
-      check_dotdot_base_path "$uninstall_base"
-      uninstall_base=$(normalize_path_lexically "$uninstall_base")
-    fi
+    # masc takes `..` out of the text, and the system follows a link first. Where
+    # the two lead to different folders, the path names neither of them.
+    case "$uninstall_base/" in
+      */../*)
+        lexical=$(lexical_path "$uninstall_base")
+        [ "$lexical" -ef "$uninstall_base" ] ||
+          die "--base-path $uninstall_base is $lexical once '..' is taken out of it, and the two are not one folder; give the path without '..'"
+        uninstall_base="$lexical"
+        ;;
+    esac
     # Given the `.masc` folder itself, or a link that leads to one, masc works in
     # the folder that holds it (lib/config/workspace_root.ml). The purge names the
     # same workspace.
     while :; do
       case "$uninstall_base" in
+        */.masc) uninstall_base="${uninstall_base%.masc}" ;;
         ?*/) uninstall_base="${uninstall_base%/}" ;;
-        ?*/.masc) uninstall_base="${uninstall_base%/.masc}" ;;
         *)
-          real=$(real_path "$uninstall_base") || break
-          case "$real" in ?*/.masc) uninstall_base="$real" ;; *) break ;; esac
+          real=$(canonical_path "$uninstall_base") || real=""
+          case "$real" in */.masc) uninstall_base="$real" ;; *) break ;; esac
           ;;
       esac
     done
@@ -672,29 +602,38 @@ uninstall_masc() {
     # masc keeps the install record and the authorization store of a workspace
     # outside it, so that an older copy of `.masc` cannot pass for the present
     # one. Left behind, they would make a new workspace in this folder look like
-    # such a copy, and it would never start. A linked `.masc` loses only the
-    # link: its data stays, and so does what belongs to that data.
-    if digest=$(workspace_digest "$uninstall_base"); then
-      record="$config_dir/authz-install-${digest:0:16}.json"
-      [ -e "$record" ] || log "no install record of $uninstall_base in $config_dir; if its server ran as another user or with another XDG_CONFIG_HOME, run this command the same way"
-      kept_for_link=0
-      for target in "$record" \
-        "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl" \
-        "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl.lock" \
-        "$config_dir/official-clients/$digest"; do
-        if [ ! -e "$target" ] && [ ! -L "$target" ]; then continue; fi
-        if [ -L "$uninstall_base/.masc" ]; then
-          log "left in place for the data behind the link $uninstall_base/.masc; the same command removes it once the link is gone: $target"
-          kept_for_link=1
-        else
-          targets+=("$target")
-        fi
+    # such a copy, and it would never start. They are named after the SHA-256 of
+    # the folder's real path: 16 digits in lib/auth/authz_install_record.ml, all
+    # 64 in lib/keeper/keeper_native_cwd.ml. A workspace that was set up under the
+    # longer macOS name has them under that one.
+    if [ -n "$real" ]; then
+      local kept=()
+      for name in "$real" "$DATA_VOLUME$real"; do
+        [ "$name" -ef "$real" ] || continue
+        digest=$(sha256_hex "$name") ||
+          die "nothing was removed: it takes sha256sum or shasum to find what masc keeps for $uninstall_base in $config_dir"
+        for target in "$config_dir/authz-install-${digest:0:16}.json" \
+          "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl" \
+          "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl.lock" \
+          "$config_dir/official-clients/$digest"; do
+          if [ -e "$target" ] || [ -L "$target" ]; then kept+=("$target"); fi
+        done
       done
-      if [ "$kept_for_link" -eq 1 ]; then
-        log "warning: running this command again after the link $uninstall_base/.masc is gone removes those files, and masc can no longer start on the remaining data behind the link"
+      if [ "${#kept[@]}" -eq 0 ]; then
+        log "nothing of $uninstall_base in $config_dir; if its server ran as another user or with another XDG_CONFIG_HOME, run this command the same way"
+      elif [ -L "$uninstall_base/.masc" ]; then
+        # Only the link goes. Its data stays, and so does what belongs to that data.
+        for target in "${kept[@]}"; do
+          log "left in place for the data behind the link $uninstall_base/.masc: $target"
+        done
+        log "once the link is gone, this command removes those too; masc does not start on that data any more then"
+      else
+        targets+=("${kept[@]}")
       fi
+    elif [ -e "$uninstall_base" ]; then
+      die "nothing was removed: masc names what it keeps for $uninstall_base in $config_dir after the real path of that folder, and this command cannot tell it. It takes realpath, and a folder whose name ends in no blank and holds no newline"
     else
-      warn "the install record, authorization store and client folders of $uninstall_base stay in $config_dir: masc names them after the real path of the folder, and to work that out takes the folder, realpath, and sha256sum or shasum. If the folder is gone, make an empty one at the same path and run this command again"
+      warn "there is no folder $uninstall_base. If there was one, its install record, authorization store and client folders are still in $config_dir: make an empty folder at the same path and run this command again"
     fi
     [ ! -d "$config_dir/credentials" ] || log "API keys saved in setup stay in $config_dir/credentials; another workspace may use them"
   fi

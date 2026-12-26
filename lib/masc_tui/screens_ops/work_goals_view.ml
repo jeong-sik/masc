@@ -275,7 +275,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
                   | _ when rem <= 0 -> List.rev acc
                   | (tk : Wire_tasks.task) :: rest -> (
                       match tk.goal_link with
-                      | Wire_tasks.Unlinked when Ops_common.task_is_active tk.status ->
+                      | Wire_tasks.Unlinked when Wire_tasks.is_active tk.status ->
                           take_active (rem - 1) (tk :: acc) rest
                       | Wire_tasks.Unlinked | Wire_tasks.Linked _ ->
                           take_active rem acc rest)
@@ -296,7 +296,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
                   if !y < body_bot - verif_reserve then begin
                     let tg, ttok, _ = Ops_common.task_badge tk in
                     let who =
-                      match Ops_common.task_assignee_opt tk.status with
+                      match Wire_tasks.assignee tk.status with
                       | Some a -> "@" ^ a
                       | None -> ""
                     in
@@ -360,7 +360,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
                     | None -> None
                   in
                   let who =
-                    match Ops_common.task_assignee_opt tk.status with
+                    match Wire_tasks.assignee tk.status with
                     | Some a -> "@" ^ a
                     | None -> ""
                   in
@@ -475,7 +475,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     in
     let sel_goal = Option.map (Array.unsafe_get goals_arr) sel_goal_idx in
     if zoomed then
-      Work_goal_zoomed_view.render_goal_zoomed ~sel_goal ~model ~cache ~rect ~theme grid
+      Work_goal_zoomed_view.render_goal_zoomed ~model ~cache ~rect ~theme grid
     else
     let panes = Work_panes.goals ~bp rect model in
     let total_tasks = List.length (Work_store.tasks model.work) in
@@ -737,14 +737,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let r_inner = Card.draw ~cache grid ~rect:panes.detail ~theme r_spec in
           if not (Rect.is_empty r_inner) then
             if model.infra.show_raw_json then
-              let scrubbed = Ops_common.scrub_json_secrets (Work_dive_content.json_of_goal g) in
-              let lines =
-                Json_tree.flatten ~max_depth:4 ~redact_secrets:true scrubbed
-              in
-              let pad_x = Ops_common.pad_x_for ~model r_inner in
-              ignore
-                (Json_tree.draw grid ~rect:(Card.pad_inner ~pad_x r_inner) ~theme
-                   ~scroll:model.nav.json_scroll_offset lines)
+              Work_json_card.draw_in grid ~inner:r_inner ~theme ~model (Goal g)
             else
               Goal_detail_layout.of_goal ~bp
                 ~warn_links:(Rect.is_empty panes.linked)

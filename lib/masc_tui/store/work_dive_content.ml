@@ -7,6 +7,8 @@ let rejection_diff_row_count ~lang v =
 let evidence_checklist_row_count v =
   List.length (Work_store.verification_evidence_rows v)
 
+let raw_json_depth = 4
+
 let json_of_goal (g : Wire_goals.goal) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let crit =
@@ -99,7 +101,7 @@ let json_of_task (tk : Wire_tasks.task) : Yojson.Safe.t =
       ("description", opt_s tk.description);
     ]
 
-let json_of_verification_store (v : Wire_verification.verification_request) :
+let json_of_verification (v : Wire_verification.verification_request) :
     Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let obs_json =
@@ -108,7 +110,7 @@ let json_of_verification_store (v : Wire_verification.verification_request) :
     | Some obs ->
         `Assoc
           [
-            ("state", `String "observed");
+            ("state", `String (Wire_verification.review_state_name obs.state));
             ("actor", `String obs.actor);
             ("detail", `String obs.detail);
           ]

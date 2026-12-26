@@ -571,39 +571,6 @@ let task_badge (tk : Wire_tasks.task) =
       , Say.make ~ko:"반려됨" ~en:"Rejected" )
   | None -> task_status_badge tk.status
 
-let task_assignee_opt = function
-  | Wire_tasks.Todo -> None
-  | Wire_tasks.Claimed { assignee; _ }
-  | Wire_tasks.InProgress { assignee; _ }
-  | Wire_tasks.AwaitingVerification { assignee; _ }
-  | Wire_tasks.Done { assignee; _ } ->
-      Some assignee
-  | Wire_tasks.Cancelled { cancelled_by; _ } -> Some cancelled_by
-
-let task_started_at_opt = function
-  | Wire_tasks.InProgress { started_at; _ }
-  | Wire_tasks.AwaitingVerification { started_at; _ } ->
-      Some started_at
-  | Wire_tasks.Todo
-  | Wire_tasks.Claimed _
-  | Wire_tasks.Done _
-  | Wire_tasks.Cancelled _ ->
-      None
-
-let task_is_active = function
-  | Wire_tasks.Claimed _ | Wire_tasks.InProgress _ | Wire_tasks.AwaitingVerification _ ->
-      true
-  | Wire_tasks.Todo | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> false
-
-let task_is_done = function
-  | Wire_tasks.Done _ -> true
-  | Wire_tasks.Todo
-  | Wire_tasks.Claimed _
-  | Wire_tasks.InProgress _
-  | Wire_tasks.AwaitingVerification _
-  | Wire_tasks.Cancelled _ ->
-      false
-
 let review_state_badge = function
   | Wire_verification.Review_unobserved ->
       (Glyph.Missing_unreported, Theme.Status_historical, Say.make ~ko:"미관측" ~en:"Unobserved")

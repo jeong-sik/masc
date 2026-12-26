@@ -19,6 +19,9 @@ type styled_line = {
 
 val extract_embedded_json : string -> (string option * Yojson.Safe.t) option
 
+val rows_max_scroll : Rect.t -> int -> int
+(** How far that many rows scroll in the rect; 0 when it is empty. *)
+
 val markdown_max_scroll :
   theme:Theme.t -> width:int -> height:int ->
   ?embeds:Masc_tui_ui.Markdown.embed list -> string -> int
@@ -27,13 +30,6 @@ val markdown_max_scroll :
 
 val ops_pad_content : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Rect.t
 (** {!ui_pad_content} with no vertical padding. *)
-
-val split_dive_with_json_store :
-  bp:Masc_tui_ui.Layout.breakpoint -> model:Model.t -> show_raw_json:bool ->
-  Rect.t -> Rect.t * Rect.t
-(** The left and right rects of a dive that can show raw JSON beside its
-    content: both when [show_raw_json] and the rect is at least 88 wide, only
-    the right one when it is narrower, only the left one without raw JSON. *)
 
 val approval_lines :
   key:string -> width:int -> string -> Masc_tui_ui.Json_tree.line list

@@ -2,19 +2,6 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-let json_card_max_scroll ~bp ~max_depth (json_card_rect : Rect.t)
-    (json : Yojson.Safe.t) =
-  let inner = Surface_frame.ui_card_inner json_card_rect in
-  if Rect.is_empty inner then 0
-  else
-    let content = Detail_text.ops_pad_content ~bp inner in
-    if Rect.is_empty content then 0
-    else
-      let lines =
-        Masc_tui_ui.Json_tree.flatten ~max_depth ~redact_secrets:true json
-      in
-      max 0 (List.length lines - content.h)
-
 let help_max_scroll (m : Model.t) =
   let modal_w = min (max 0 (m.viewport.cols - 4)) 128 in
   let modal_h = min (max 0 (m.viewport.rows - 4)) 28 in
@@ -277,15 +264,8 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
           List.length
             (List.filter
                (fun (tk : Wire_tasks.task) ->
-                 match tk.status with
-                 | Wire_tasks.Claimed { assignee; _ }
-                 | Wire_tasks.InProgress { assignee; _ }
-                 | Wire_tasks.AwaitingVerification { assignee; _ }
-                 | Wire_tasks.Done { assignee; _ } ->
-                     String.equal assignee name
-                 | Wire_tasks.Cancelled { cancelled_by; _ } ->
-                     String.equal cancelled_by name
-                 | Wire_tasks.Todo -> false)
+                 Option.equal String.equal (Wire_tasks.assignee tk.status)
+                   (Some name))
                (Work_store.tasks m.work))
         in
         let n_scheds =
@@ -390,122 +370,49 @@ let memory_diagram_max_scroll (m : Model.t) =
         max 0 (total - body_rect.h)
   | (Some _ | None), (Some _ | None) -> 0
 
-let dive_max_scroll (m : Model.t) active =
+(* The lines of an inspector have the whole body for their card. *)
+let inspector_content m =
+  Surface_frame.ui_pad_content ~bp:(Surface_frame.ui_bp m)
+    (Surface_frame.ui_card_inner (Surface_frame.ui_body_rect m))
+
+let tool_inspector_max_scroll ~tool_name (m : Model.t) =
   let bp = Surface_frame.ui_bp m in
-  let br = Surface_frame.ui_body_rect m in
-  let theme = Theme.of_preset m.theme_preset in
-  match active with
-  | Nav.Tool_inspector tool_name ->
-      let meta_rect, _ = Runtime_panes.inspected_tool ~bp br in
-      let mc = Surface_frame.ui_card_inner meta_rect |> Surface_frame.ui_pad_content ~bp in
-      if Rect.is_empty mc then 0
+  let card, _ = Runtime_panes.inspected_tool ~bp (Surface_frame.ui_body_rect m) in
+  let content = Surface_frame.ui_pad_content ~bp (Surface_frame.ui_card_inner card) in
+  Detail_text.rows_max_scroll content
+    (List.length
+       (Inspector_lines.tool_inspector_lines ~width:content.w
+          ~theme:(Theme.of_preset m.theme_preset)
+          m ~tool_name))
+
+let skill_inspector_max_scroll ~reference m =
+  let content = inspector_content m in
+  Detail_text.rows_max_scroll content
+    (List.length (Inspector_lines.skill_inspector_lines ~width:content.w m ~reference))
+
+let exact_run_inspector_max_scroll ~run_id m =
+  let content = inspector_content m in
+  Detail_text.rows_max_scroll content
+    (List.length (Inspector_lines.exact_run_inspector_lines ~width:content.w m ~run_id))
+
+let file_inspector_max_scroll (peek : Nav.file_peek) (m : Model.t) =
+  let content = inspector_content m in
+  match Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path m.infra with
+  | Some c ->
+      if Model.equal_fold_mode m.nav.inspector_fold Model.Fold_expanded
+         && Masc_tui_ui.File_peek_mode.can_wrap_source
+              (Masc_tui_ui.File_peek_mode.classify ~line:peek.line
+                 ~path:peek.path ~content:c.content)
+      then
+        let rows = Inspector_lines.file_peek_display_lines ~width:content.w ~wrapped:true c.content in
+        max 0 (List.length rows - max 1 (content.h - 1))
       else
-        let lines = Inspector_lines.tool_inspector_lines ~width:mc.w ~theme m ~tool_name in
-        max 0 (List.length lines - max 1 mc.h)
-  | Nav.Skill_inspector ref_s ->
-      let content = Surface_frame.ui_card_inner br |> Surface_frame.ui_pad_content ~bp in
-      if Rect.is_empty content then 0
-      else
-        let lines = Inspector_lines.skill_inspector_lines ~width:content.w m ~reference:ref_s in
-        max 0 (List.length lines - max 1 content.h)
-  | Nav.Exact_run_inspector run_id ->
-      let content = Surface_frame.ui_card_inner br |> Surface_frame.ui_pad_content ~bp in
-      if Rect.is_empty content then 0
-      else
-        let lines = Inspector_lines.exact_run_inspector_lines ~width:content.w m ~run_id in
-        max 0 (List.length lines - max 1 content.h)
-  | Nav.File_inspector peek -> (
-      let content = Surface_frame.ui_card_inner br |> Surface_frame.ui_pad_content ~bp in
-      match
-        Infra_store.file_peek_content ~keeper:peek.keeper ~path:peek.path m.infra
-      with
-      | Some c ->
-          if Model.equal_fold_mode m.nav.inspector_fold Model.Fold_expanded
-             && Masc_tui_ui.File_peek_mode.can_wrap_source
-                  (Masc_tui_ui.File_peek_mode.classify ~line:peek.line
-                     ~path:peek.path ~content:c.content)
-          then
-            let rows = Inspector_lines.file_peek_display_lines ~width:content.w ~wrapped:true c.content in
-            max 0 (List.length rows - max 1 (content.h - 1))
-          else
-            (* One header row above the peek body; measure rendered rows for the active mode. *)
-            Masc_tui_ui.File_peek_mode.max_scroll ~theme ~width:content.w
-              ~height:(max 0 (content.h - 1))
-              ~path:peek.path ~line:peek.line ~content:c.content
-      (* Nothing to measure until the body arrives. Bounding by the current
-         offset keeps the target line [o] chose. *)
-      | None -> m.nav.inspector_scroll_offset)
-  | Nav.Verification_inspector req_id -> (
-      match
-        List.find_opt
-          (fun (v : Wire_verification.verification_request) ->
-            String.equal v.request_id req_id)
-          (Work_store.verifications_list m.work)
-      with
-      | None -> 0
-      | Some v ->
-          let main_card_rect, json_card_rect =
-            Detail_text.split_dive_with_json_store ~bp ~model:m
-              ~show_raw_json:m.infra.show_raw_json br
-          in
-          let main_max =
-            let inner = Surface_frame.ui_card_inner main_card_rect in
-            let notices = Work_store.verification_notice_rows ~max_rows:(Int.min 3 inner.h) m.work in
-            let inner = { inner with y = inner.y + notices; h = inner.h - notices } in
-            if Rect.is_empty inner then 0
-            else
-              let content = Detail_text.ops_pad_content ~bp inner in
-              let y = ref inner.y in
-              let bot = Rect.bottom inner in
-              let has_header_band = inner.h >= 8 in
-              if has_header_band then y := !y + 2;
-              let action_h = if bot - !y >= 6 then 1 else 0 in
-              let body_bot = bot - action_h in
-              let kv_rows =
-                (if not has_header_band then 1 else 0)
-                + (if Option.is_some v.review_observation then 1 else 0)
-                + 1
-              in
-              y := min body_bot (!y + kv_rows);
-              let rest =
-                Rect.make ~x:content.x ~y:!y ~w:content.w
-                  ~h:(max 0 (body_bot - !y))
-              in
-              let tab_lines = Work_detail_lines.verification_dive_tab_lines ~width:content.w m v in
-              let tab_max = max 0 (List.length tab_lines - max 1 rest.h) in
-              match m.work.verification_dive_tab with
-              | Work_store.Verif_tab_summary
-              | Work_store.Verif_tab_rocq ->
-                  tab_max
-              | Work_store.Verif_tab_evidence ->
-                  let split_gap = if rest.h >= 10 then 1 else 0 in
-                  let chk_r, diff_r =
-                    match
-                      Masc_tui_ui.Layout.split_v ~gap:split_gap rest
-                        [ Masc_tui_ui.Layout.Ratio 0.56; Masc_tui_ui.Layout.Flex 1 ]
-                    with
-                    | [ a; b ] -> (a, b)
-                    | _ -> (rest, Rect.empty)
-                  in
-                  let ev_max =
-                    if Rect.is_empty chk_r then 0
-                    else
-                      let ev_h = max 1 (chk_r.h - 1) in
-                      max 0 (List.length tab_lines - ev_h)
-                  in
-                  let diff_max =
-                    if Rect.is_empty diff_r then 0
-                    else
-                      let dr_h = max 0 (diff_r.h - 1) in
-                      if dr_h <= 0 then 0
-                      else max 0 (Work_dive_content.rejection_diff_row_count ~lang:m.lang v - dr_h)
-                  in
-                  max ev_max diff_max
-          in
-          let json_max =
-            if Rect.is_empty json_card_rect then 0
-            else
-              json_card_max_scroll ~bp ~max_depth:4 json_card_rect
-                (Work_dive_content.json_of_verification_store v)
-          in
-          max main_max json_max)
+        (* One header row above the peek body; measure rendered rows for the active mode. *)
+        Masc_tui_ui.File_peek_mode.max_scroll
+          ~theme:(Theme.of_preset m.theme_preset)
+          ~width:content.w
+          ~height:(max 0 (content.h - 1))
+          ~path:peek.path ~line:peek.line ~content:c.content
+  (* Nothing to measure until the body arrives. Bounding by the current
+     offset keeps the target line [o] chose. *)
+  | None -> m.nav.inspector_scroll_offset

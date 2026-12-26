@@ -196,43 +196,15 @@ let detail_visible m =
             true)
     | Nav.Infra -> (
         match m.Model.infra.active_tab with
-        | Nav.Infra_sandboxes -> inner_body_width m >= 100
+        | Nav.Infra_sandboxes ->
+            Infra_panes.sandbox_cards_fit_beside ~width:(inner_body_width m)
         | Nav.Infra_repos_changes
         | Nav.Infra_activity_logs
         | Nav.Infra_code ->
             true)
 
-let task_dive_has_two_main_panes m task_id =
-  match
-    List.find_opt
-      (fun (tk : Wire_tasks.task) -> String.equal tk.id task_id)
-      (Work_store.tasks m.Model.work)
-  with
-  | Some tk ->
-      Option.is_some tk.description
-      && Option.is_some (Work_store.verification_for_task ~task:tk m.Model.work)
-  | None -> false
-
-let dive_work_json_pane_index m =
-  if not m.Model.infra.show_raw_json then None
-  else
-    match Model.active_inspector m with
-    | Some (Nav.Verification_inspector _) ->
-        if inner_body_width m < 88 then Some 0 else Some 1
-    | Some (Nav.Tool_inspector _ | Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _) ->
-        None
-    | None ->
-        if
-          is_work_goal_zoomed m
-          && Option.is_some (Work_store.selected_goal m.Model.work)
-        then if inner_body_width m < 88 then Some 0 else Some 2
-        else if is_work_task_zoomed m then
-          match Work_store.selected_task m.Model.work with
-          | None -> None
-          | Some tk ->
-              if inner_body_width m < 88 then Some 0
-              else Some (if task_dive_has_two_main_panes m tk.id then 2 else 1)
-        else None
+let dive_panes m = Work_dive_panes.panes ~width:(inner_body_width m) m
+let focused_dive_pane m = List.nth_opt (dive_panes m) m.Model.nav.Model.pane_index
 
 let layout_breakpoint m =
   match m.Model.breakpoint with
@@ -323,46 +295,14 @@ let focusable_pane_count m =
     | None -> (
         match Model.active_inspector m with
         | Some (Nav.Verification_inspector _) ->
-            if m.Model.infra.show_raw_json && inner_body_width m >= 88 then 2 else 1
+            Int.max 1 (List.length (dive_panes m))
         | Some (Nav.Tool_inspector _) -> 2
         | Some (Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _) -> 1
         | None ->
             if Model.is_zoomed_active m then
               match m.Model.nav.Model.workspace with
               | Nav.Keepers when keeper_preview_has_inner_split m -> 2
-              | Nav.Work -> (
-                  match m.Model.work.active_tab with
-                  | Nav.Work_pipeline -> (
-                      match Work_store.selected_goal m.Model.work with
-                      | None -> 1
-                      | Some _ ->
-                          if m.Model.infra.show_raw_json then
-                            if inner_body_width m >= 88 then 3 else 1
-                          else 2)
-                  | Nav.Work_tasks -> (
-                      match Work_store.selected_task m.Model.work with
-                      | None -> 1
-                      | Some tk ->
-                          if m.Model.infra.show_raw_json && inner_body_width m < 88
-                          then 1
-                          else
-                            let main_panes =
-                              if task_dive_has_two_main_panes m tk.id then 2
-                              else 1
-                            in
-                            let json_panes =
-                              if
-                                m.Model.infra.show_raw_json
-                                && inner_body_width m >= 88
-                              then 1
-                              else 0
-                            in
-                            main_panes + json_panes)
-                  | Nav.Work_schedules
-                  | Nav.Work_inbox
-                  | Nav.Work_candle_scorecard
-                  | Nav.Work_harness ->
-                      1)
+              | Nav.Work -> Int.max 1 (List.length (dive_panes m))
               | Nav.Pulse
               | Nav.Keepers
               | Nav.Knowledge
@@ -516,13 +456,7 @@ let pane_rects m =
   else
     match Model.active_inspector m with
     | Some (Nav.Verification_inspector _) ->
-        if m.Model.infra.show_raw_json && inner_body_width m >= 88 then
-          let ratio =
-            Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.58 m
-          in
-          let l, r = split_h_ratio ~gap:gap_h br ratio in
-          [ l; r ]
-        else [ br ]
+        Work_dive_panes.in_focus_order ~bp:(layout_breakpoint m) br m
     | Some (Nav.Tool_inspector _) ->
         let t, b = Runtime_panes.inspected_tool ~bp:(layout_breakpoint m) br in
         [ t; b ]
@@ -536,19 +470,8 @@ let pane_rects m =
           then
             let l, r = split_keeper_inner m.Model.fleet.keeper_dive_tab br in
             [ l; r ]
-          else if is_work_goal_zoomed m || is_work_task_zoomed m then
-            if m.Model.infra.show_raw_json && inner_body_width m >= 88 then
-              let ratio =
-                Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.58 m
-              in
-              let l, r = split_h_ratio ~gap:gap_h br ratio in
-              if n >= 3 then
-                let lt, lb = split_v_ratio ~gap:0 l 0.5 in
-                [ lt; lb; r ]
-              else [ l; r ]
-            else
-              let t, b = split_v_ratio ~gap:0 br 0.5 in
-              [ t; b ]
+          else if Nav.equal_workspace m.Model.nav.Model.workspace Nav.Work then
+            Work_dive_panes.in_focus_order ~bp:(layout_breakpoint m) br m
           else [ br ]
         else
         match m.Model.nav.Model.workspace with

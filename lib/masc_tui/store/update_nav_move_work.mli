@@ -9,3 +9,7 @@ val apply_move :
   Model.t ->
   Keymap.move_dir ->
   Model.t * Cmd.t list
+
+val move_focused_dive : delta:int -> Model.t -> Model.t * Cmd.t list
+(** Moves the focused pane of the Goal, Task or verification that is open on the
+    whole screen: a selection in a list, or what the pane scrolls. *)

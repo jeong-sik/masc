@@ -169,7 +169,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let keeper_tasks =
       List.filter
         (fun (tk : Wire_tasks.task) ->
-          match Ops_common.task_assignee_opt tk.status with
+          match Wire_tasks.assignee tk.status with
           | Some a -> String.equal a name
           | None -> false)
         (Work_store.tasks model.work)

@@ -1,5 +1,8 @@
 open Masc_tui_core
 
+let rows_max_scroll (rect : Rect.t) rows =
+  if Rect.is_empty rect then 0 else Int.max 0 (rows - rect.h)
+
 let markdown_max_scroll ~theme ~width ~height ?embeds text =
   if width <= 0 || height <= 0 then 0
   else
@@ -74,21 +77,6 @@ let ops_pad_content ~bp (r : Rect.t) =
   Masc_tui_ui.Card.pad_inner
     ~pad_x:(Masc_tui_ui.Layout.card_pad_x_for_width bp r.w)
     ~pad_y:0 r
-
-let split_dive_with_json_store ~bp ~(model : Model.t) ~(show_raw_json : bool)
-    (rect : Rect.t) =
-  if show_raw_json && rect.w >= 88 then
-    let ratio =
-      Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.58 model
-    in
-    match
-      Masc_tui_ui.Layout.split_h_bp bp rect
-        [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
-    with
-    | [ l; r ] -> (l, r)
-    | _ -> (rect, Rect.empty)
-  else if show_raw_json then (Rect.empty, rect)
-  else (rect, Rect.empty)
 
 let wrap_lines ~width text =
   Chat_tool_output.wrap_plain_lines ~width:(max 1 width) text

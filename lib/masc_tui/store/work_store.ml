@@ -818,21 +818,6 @@ let awaiting_confirmation_goals t = select_awaiting_confirmation_goals (goals t)
 
 let adjust_scroll = Store_scroll.adjust_scroll
 
-let task_is_active = function
-  | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
-  | Wire_tasks.AwaitingVerification _ ->
-      true
-  | Wire_tasks.Todo | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> false
-
-let task_is_done = function
-  | Wire_tasks.Done _ -> true
-  | Wire_tasks.Todo
-  | Wire_tasks.Claimed _
-  | Wire_tasks.InProgress _
-  | Wire_tasks.AwaitingVerification _
-  | Wire_tasks.Cancelled _ ->
-      false
-
 let task_is_awaiting_verification = function
   | Wire_tasks.AwaitingVerification _ -> true
   | Wire_tasks.Todo
@@ -965,7 +950,7 @@ let task_completion_counts (linked : Wire_tasks.task list) =
       let done_count =
         List.fold_left
           (fun count (task : Wire_tasks.task) ->
-            if task_is_done task.status then count + 1 else count)
+            if Wire_tasks.is_done task.status then count + 1 else count)
           0 linked
       in
       Some (done_count, List.length linked)
@@ -1022,7 +1007,7 @@ let filtered_goals t =
           match tk.goal_link with
           | Wire_tasks.Unlinked -> ()
           | Wire_tasks.Linked gid ->
-              let d = if task_is_done tk.status then 1 else 0 in
+              let d = if Wire_tasks.is_done tk.status then 1 else 0 in
               (match Hashtbl.find_opt counts gid with
               | Some (done_r, tot_r) ->
                   done_r := !done_r + d;
@@ -1053,7 +1038,7 @@ let filtered_goals t =
 let task_matches_status filter (tk : Wire_tasks.task) =
   match filter with
   | Status_all -> true
-  | Status_active -> task_is_active tk.status
+  | Status_active -> Wire_tasks.is_active tk.status
   | Status_awaiting_verification -> task_is_awaiting_verification tk.status
   | Status_todo -> (
       match tk.status with
@@ -1068,7 +1053,7 @@ let task_matches_status filter (tk : Wire_tasks.task) =
       match tk.goal_link with
       | Wire_tasks.Unlinked -> true
       | Wire_tasks.Linked _ -> false)
-  | Status_done -> task_is_done tk.status
+  | Status_done -> Wire_tasks.is_done tk.status
 
 let task_filter t =
   let q = String.trim t.filter_query in

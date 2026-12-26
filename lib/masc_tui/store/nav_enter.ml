@@ -195,6 +195,23 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
   | Enter_code_jump_match _ ->
       (m, [])
 
+let dive_enter_plan (m : Model.t) =
+  match Pane_layout.focused_dive_pane m with
+  | Some (Goal_tasks goal) ->
+      Option.fold
+        (Work_store.selected_goal_dive_task ~goal_id:goal.id m.work)
+        ~none:Enter_noop
+        ~some:(fun (task : Wire_tasks.task) -> Enter_jump_task task.id)
+  | Some (Goal_verifications goal) ->
+      Option.fold
+        (Work_store.selected_goal_dive_verification ~goal_id:goal.id m.work)
+        ~none:Enter_noop
+        ~some:(fun (request : Wire_verification.verification_request) ->
+          Enter_open_inspector (Nav.Verification_inspector request.request_id))
+  | Some (Task_verification (_, request)) ->
+      Enter_open_inspector (Nav.Verification_inspector request.request_id)
+  | Some (Task_description _ | Verification_card _ | Raw_json _) | None -> Enter_noop
+
 let enter_plan (m : Model.t) : enter_plan =
   (* Never push duplicate or cross-workspace dives when already inside a dive,
      and never hijack Enter behind an open Memory Diagram. *)
@@ -262,31 +279,7 @@ let enter_plan (m : Model.t) : enter_plan =
       | Nav.Work -> (
           match m.work.active_tab with
           | Nav.Work_pipeline -> (
-              if Pane_layout.is_work_goal_zoomed m then
-                if
-                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
-                    (Some m.nav.pane_index)
-                then Enter_noop
-                else
-                  match Work_store.selected_goal m.work with
-                  | None -> Enter_noop
-                  | Some g ->
-                      if m.nav.pane_index = 1 then
-                        match
-                          Work_store.selected_goal_dive_verification
-                            ~goal_id:g.id m.work
-                        with
-                        | Some v ->
-                            Enter_open_inspector
-                              (Nav.Verification_inspector v.request_id)
-                        | None -> Enter_noop
-                      else
-                        match
-                          Work_store.selected_goal_dive_task ~goal_id:g.id
-                            m.work
-                        with
-                        | Some tk -> Enter_jump_task tk.id
-                        | None -> Enter_noop
+              if Pane_layout.is_work_goal_zoomed m then dive_enter_plan m
               else
                 match m.nav.pane_index with
                 | 1 when Pane_layout.work_pipeline_has_linked_card m -> (
@@ -300,29 +293,7 @@ let enter_plan (m : Model.t) : enter_plan =
                     | Some _ -> Enter_toggle_zoom
                     | None -> Enter_noop))
           | Nav.Work_tasks -> (
-              if Pane_layout.is_work_task_zoomed m then
-                if
-                  Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m)
-                    (Some m.nav.pane_index)
-                then Enter_noop
-                else
-                  match Work_store.selected_task m.work with
-                  | None -> Enter_noop
-                  | Some tk ->
-                      let on_verif_pane =
-                        if Pane_layout.task_dive_has_two_main_panes m tk.id then
-                          m.nav.pane_index = 1
-                        else m.nav.pane_index = 0
-                      in
-                      if on_verif_pane then
-                        match
-                          Work_store.verification_for_task ~task:tk m.work
-                        with
-                        | Some v ->
-                            Enter_open_inspector
-                              (Nav.Verification_inspector v.request_id)
-                        | None -> Enter_noop
-                      else Enter_noop
+              if Pane_layout.is_work_task_zoomed m then dive_enter_plan m
               else
                 match Work_store.selected_task m.work with
                 | Some _ -> Enter_toggle_zoom

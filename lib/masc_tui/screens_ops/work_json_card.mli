@@ -1,21 +1,28 @@
-(** The raw JSON card beside an open Goal, Task or verification: where it goes
-    and how it is drawn. What it holds is {!Work_dive_content}. *)
+(** The raw JSON of a Goal, a Task or a verification, without the secrets in it. *)
 
 open Masc_tui_core
 open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_store
 
-val split_dive_with_json : model:Model.t -> Rect.t -> Rect.t * Rect.t
-(** Split [rect] into peer main + Raw JSON cards when [show_raw_json] is active
-    (side-by-side 58/42 at [w >= 88], full-width JSON when narrow). *)
+val draw_in :
+  Cell_grid.t ->
+  inner:Rect.t ->
+  theme:Theme.t ->
+  model:Model.t ->
+  Work_dive_panes.subject ->
+  unit
+(** In the card of the detail, in place of it. *)
 
-val render_opt_in_json_tree :
+(** {1 A card of its own, beside what is open on the whole screen} *)
+
+val has_focus : Model.t -> bool
+
+val draw :
   Cell_grid.t ->
   rect:Rect.t ->
   theme:Theme.t ->
   model:Model.t ->
   cache:Card.Cache.t ->
-  Yojson.Safe.t ->
+  Work_dive_panes.subject ->
   unit
-(** Render the opt-in [[Space]] scrubbed [Json_tree] inspector card. *)

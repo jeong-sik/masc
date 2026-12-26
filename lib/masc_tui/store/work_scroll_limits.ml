@@ -203,96 +203,49 @@ let work_detail_max_scroll (m : Model.t) =
   | Nav.Work_schedules -> schedule_max_scroll ~bp rect m
   | Nav.Work_candle_scorecard -> candle_events_max_scroll ~bp rect m
 
-let task_dive_scroll_bounds (m : Model.t) (tk : Wire_tasks.task) : int * int =
+(* The inside of the card of what is open on the whole screen. *)
+let dive_inner ~bp m =
+  Masc_tui_ui.Card.inner_rect
+    (fst (Work_dive_panes.cards ~bp (Surface_frame.ui_body_rect m) m))
+
+let task_dive_layout (m : Model.t) task =
   let bp = Surface_frame.ui_bp m in
-  let br = Surface_frame.ui_body_rect m in
-  let theme = Theme.of_preset m.theme_preset in
-  let main_card_rect, _ =
-    Detail_text.split_dive_with_json_store ~bp ~model:m ~show_raw_json:m.infra.show_raw_json br
+  Task_dive_layout.of_task ~bp (dive_inner ~bp m) m.work task
+
+let goal_dive_layout (m : Model.t) goal =
+  let bp = Surface_frame.ui_bp m in
+  Goal_dive_layout.of_goal ~bp ~lang:m.lang (dive_inner ~bp m) m.work goal
+
+let task_dive_description_max_scroll (m : Model.t) task =
+  Task_dive_layout.description_max_scroll
+    ~theme:(Theme.of_preset m.theme_preset)
+    (task_dive_layout m task)
+
+let task_dive_verification_max_scroll (m : Model.t) task =
+  Task_dive_layout.verification_max_scroll ~lang:m.lang (task_dive_layout m task)
+
+let verification_dive_max_scroll (m : Model.t) request =
+  let bp = Surface_frame.ui_bp m in
+  let layout =
+    Verification_dive_layout.of_request ~bp (dive_inner ~bp m) m.work request
   in
-  let inner = Surface_frame.ui_card_inner main_card_rect in
-  if Rect.is_empty inner then (0, 0)
-  else
-    let content = Detail_text.ops_pad_content ~bp inner in
-    let y = ref inner.y in
-    let bot = Rect.bottom inner in
-    if inner.h >= 8 then begin
-      let has_who =
-        match tk.status with
-        | Wire_tasks.Todo -> false
-        | Wire_tasks.Claimed _
-        | Wire_tasks.InProgress _
-        | Wire_tasks.AwaitingVerification _
-        | Wire_tasks.Done _
-        | Wire_tasks.Cancelled _ ->
-            true
-      in
-      let band_h = if has_who then 2 else 1 in
-      y := !y + band_h + if inner.h >= 14 then 1 else 0
-    end;
-    let action_h = if bot - !y >= 6 then 1 else 0 in
-    let body_bot = bot - action_h in
-    (* stepper + assignee + started_at + goal_link = 4 rows *)
-    y := min body_bot (!y + 4);
-    let v_opt = Work_store.verification_for_task ~task:tk m.work in
-    let rest_h = max 0 (body_bot - !y) in
-    let empty_v_notice_h =
-      match v_opt with
-      | Some _ -> 0
-      | None ->
-          Work_store.verification_notice_rows ~max_rows:(Int.min 2 rest_h) m.work
-    in
-    let desc_h =
-      if rest_h <= 0 then 0
-      else
-        match tk.description, v_opt with
-        | Some _, Some _ -> min rest_h (max 1 (rest_h / 2))
-        | Some _, None -> max 0 (rest_h - empty_v_notice_h)
-        | None, _ -> 0
-    in
-    let md_max =
-      match tk.description with
-      | Some d when desc_h > 0 ->
-          let hdr = if desc_h >= 3 then 1 else 0 in
-          y := !y + hdr;
-          let actual_h = max 0 (min (desc_h - hdr) (body_bot - !y)) in
-          y := !y + actual_h;
-          Detail_text.markdown_max_scroll ~theme ~width:content.w ~height:actual_h
-            (Chat_tool_output.rewrite_masc_links_for_markdown d)
-      | Some _ | None -> 0
-    in
-    let verif_max =
-      match v_opt with
-      | Some v when !y < body_bot ->
-          y := !y + Work_store.verification_notice_rows
-            ~max_rows:(Int.min 2 (body_bot - !y - 1)) m.work;
-          incr y;
-          let vr =
-            Rect.make ~x:content.x ~y:!y ~w:content.w ~h:(max 0 (body_bot - !y))
-          in
-          let chk_r, diff_r =
-            match
-              Masc_tui_ui.Layout.split_v ~gap:0 vr
-                [
-                  Masc_tui_ui.Layout.Ratio 0.45;
-                  Masc_tui_ui.Layout.Flex 1;
-                ]
-            with
-            | [ a; b ] -> (a, b)
-            | _ -> (vr, Rect.empty)
-          in
-          let cm =
-            if Rect.is_empty chk_r then 0
-            else max 0 (Work_dive_content.evidence_checklist_row_count v - max 1 chk_r.h)
-          in
-          let dm =
-            if Rect.is_empty diff_r then 0
-            else max 0 (Work_dive_content.rejection_diff_row_count ~lang:m.lang v - diff_r.h)
-          in
-          max cm dm
-      | Some _ | None -> 0
-    in
-    (md_max, verif_max)
+  Verification_dive_layout.max_scroll layout
+    ~lines:
+      (List.length
+         (Work_detail_lines.verification_dive_tab_lines
+            ~width:(Verification_dive_layout.lines_rect layout).w m request))
+    ~rejection_rows:(Work_dive_content.rejection_diff_row_count ~lang:m.lang request)
+
+let raw_json_max_scroll ~bp card subject =
+  Detail_text.rows_max_scroll
+    (Detail_text.ops_pad_content ~bp (Masc_tui_ui.Card.inner_rect card))
+    (Masc_tui_ui.Json_tree.line_count ~max_depth:Work_dive_content.raw_json_depth
+       (Work_dive_panes.raw_json subject))
+
+let raw_json_dive_max_scroll m subject =
+  let bp = Surface_frame.ui_bp m in
+  let _, card = Work_dive_panes.cards ~bp (Surface_frame.ui_body_rect m) m in
+  raw_json_max_scroll ~bp card subject
 
 let hidden_verif_toast_msg (m : Model.t) =
   let unavailable =
@@ -325,62 +278,15 @@ let hidden_verif_toast_msg (m : Model.t) =
             Say.make ~ko:"검증 목록 일부를 확인하지 못했습니다" ~en:"Verification coverage is incomplete"
           else Say.make ~ko:"표시할 검증 항목이 없습니다" ~en:"No verification rows")
 
-let goal_dive_measure_max_scroll ~goal_id (m : Model.t) =
-  match
-    List.find_opt
-      (fun (g : Wire_goals.goal) -> String.equal g.id goal_id)
-      (Work_store.goals m.work)
-  with
-  | None -> 0
-  | Some g ->
-      let bp = Surface_frame.ui_bp m in
-      let br = Surface_frame.ui_body_rect m in
-      let theme = Theme.of_preset m.theme_preset in
-      let main_card_rect, _ =
-        Detail_text.split_dive_with_json_store ~bp ~model:m
-          ~show_raw_json:m.infra.show_raw_json br
-      in
-      let inner = Surface_frame.ui_card_inner main_card_rect in
-      if Rect.is_empty inner then 0
-      else
-        let y = ref inner.y in
-        let bot = Rect.bottom inner in
-        if inner.h >= 8 then begin
-          let has_sub =
-            match Wire_goals.review_text g with
-            | Some n when not (String.equal (String.trim n) "") -> true
-            | Some _ | None -> Option.is_some g.criterion_revision
-          in
-          let band_h = if has_sub then 2 else 1 in
-          y := !y + band_h + if inner.h >= 14 then 1 else 0
-        end;
-        let content = Detail_text.ops_pad_content ~bp inner in
-        let action_h = if bot - !y >= 6 then 1 else 0 in
-        let body_bot = bot - action_h in
-        if !y < body_bot then begin
-          y := !y + Int.min (body_bot - !y) (Goal_detail_layout.stepper_rows g.phase)
-        end;
-        let rem_h = max 0 (body_bot - !y) in
-        let md_h =
-          if rem_h <= 0 then 0
-          else
-            min 7
-              (min rem_h (if rem_h >= 2 then max 2 (rem_h / 3) else rem_h))
-        in
-        if md_h <= 0 || content.w <= 0 then 0
-        else
-          let md_src =
-            Printf.sprintf "**%s:** %s\n\n**%s:** %s"
-              (Say.resolve m.lang (Say.make ~ko:"성공 조건" ~en:"Measure"))
-              (Chat_tool_output.rewrite_masc_links_for_markdown g.measure)
-              (Say.resolve m.lang (Say.make ~ko:"측정 절차" ~en:"Procedure"))
-              (Chat_tool_output.rewrite_masc_links_for_markdown g.procedure)
-          in
-          Detail_text.markdown_max_scroll ~theme ~width:content.w ~height:md_h md_src
+let goal_dive_criteria_max_scroll (m : Model.t) goal =
+  Goal_dive_layout.criteria_max_scroll
+    ~theme:(Theme.of_preset m.theme_preset)
+    (goal_dive_layout m goal)
 
-let scroll_goal_dive_measure ~delta ~goal_id (m : Model.t) =
-  let max_scroll = goal_dive_measure_max_scroll ~goal_id m in
+let scroll_goal_dive_criteria ~delta (m : Model.t) goal =
   let detail_scroll_offset =
-    Store_scroll.clamp_scroll ~max_scroll (m.work.detail_scroll_offset + delta)
+    Store_scroll.clamp_scroll
+      ~max_scroll:(goal_dive_criteria_max_scroll m goal)
+      (m.work.detail_scroll_offset + delta)
   in
   { m with work = { m.work with detail_scroll_offset } }

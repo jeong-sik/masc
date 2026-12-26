@@ -1,7 +1,5 @@
 (** How far an overlay, an inspector or a Keeper tab can scroll. *)
 
-val json_card_max_scroll : bp:Masc_tui_ui.Layout.breakpoint -> max_depth:int -> Masc_tui_core.Rect.t -> Yojson.Safe.t -> int
-
 val help_max_scroll : Model.t -> int
 
 val queue_context_max_scroll : Model.t -> Masc_tui_core.Nav.queue_context_tab -> int
@@ -12,4 +10,10 @@ val memory_reading_max_scroll : Model.t -> int
 
 val memory_diagram_max_scroll : Model.t -> int
 
-val dive_max_scroll : Model.t -> Masc_tui_core.Nav.inspector -> int
+val tool_inspector_max_scroll : tool_name:string -> Model.t -> int
+
+val skill_inspector_max_scroll : reference:string -> Model.t -> int
+
+val exact_run_inspector_max_scroll : run_id:string -> Model.t -> int
+
+val file_inspector_max_scroll : Masc_tui_core.Nav.file_peek -> Model.t -> int

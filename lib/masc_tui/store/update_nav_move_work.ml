@@ -60,63 +60,57 @@ let move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t) =
   else
     ({ m with work = move_selection ~pane_index:0 ~viewport_rows ~delta m }, [])
 
-(* The JSON card takes the place of the detail beside a list. *)
-let scroll_detail_json ~delta ~panes ~json (m : Model.t) =
-  let max_scroll =
-    match json with
-    | None -> 0
-    | Some json ->
-        let bp = Surface_frame.ui_bp m in
-        let detail : Rect.t = panes ~bp (Surface_frame.ui_body_rect m) m in
-        if Rect.is_empty detail then 0
-        else Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 detail json
-  in
-  Nav_scroll.json_card ~max_scroll ~delta m
+(* The raw JSON takes the place of the detail beside a list. *)
+let scroll_detail_json ~delta ~detail_rect (m : Model.t) subject =
+  let bp = Surface_frame.ui_bp m in
+  let detail : Rect.t = detail_rect ~bp (Surface_frame.ui_body_rect m) m in
+  Nav_scroll.json_card ~delta m
+    ~max_scroll:
+      (Option.fold subject ~none:0
+         ~some:(Work_scroll_limits.raw_json_max_scroll ~bp detail))
 
-let move_task_dive ~delta ~pane_index (m : Model.t) =
-  if Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m) (Some pane_index)
-  then
-    let max_scroll =
-      match Work_store.selected_task m.work with
-      | None -> 0
-      | Some tk ->
-          let bp = Surface_frame.ui_bp m in
-          let _, jr =
-            Detail_text.split_dive_with_json_store ~bp ~model:m
-              ~show_raw_json:true (Surface_frame.ui_body_rect m)
-          in
-          if Rect.is_empty jr then 0
-          else
-            Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 jr
-              (Work_dive_content.json_of_task tk)
-    in
-    Nav_scroll.json_card ~max_scroll ~delta m
-  else
-    match Work_store.selected_task m.work with
-    | None -> (m, [])
-    | Some tk ->
-        let desc_max, verif_max = Work_scroll_limits.task_dive_scroll_bounds m tk in
-        let has_verif = Option.is_some (Work_store.verification_for_task ~task:tk m.work) in
-        let two_main = Pane_layout.task_dive_has_two_main_panes m tk.id in
-        let scroll_verif =
-          has_verif
-          && ((two_main && pane_index = 1)
-             || ((not two_main) && pane_index = 0))
-        in
-        let work =
-          if scroll_verif then
-            Work_store.scroll_task_dive_verif ~max_scroll:verif_max ~delta m.work
-          else
-            Work_store.scroll_task_dive_desc ~max_scroll:desc_max ~delta m.work
-        in
-        ({ m with work }, [])
+let move_dive ~delta (m : Model.t) : Work_dive_panes.pane -> Model.t * Cmd.t list =
+  let moved work = ({ m with work }, []) in
+  function
+  | Goal_tasks goal ->
+      let rows = (Work_scroll_limits.goal_dive_layout m goal).tasks.task_rows in
+      moved
+        (Work_store.move_goal_dive_task ~goal_id:goal.id ~viewport_rows:rows.h
+           ~delta m.work)
+  | Goal_verifications goal ->
+      let rows =
+        (Work_scroll_limits.goal_dive_layout m goal).verifications.verification_rows
+      in
+      moved
+        (Work_store.move_goal_dive_verif ~goal_id:goal.id ~viewport_rows:rows.h
+           ~delta m.work)
+  | Task_description task ->
+      moved
+        (Work_store.scroll_task_dive_desc ~delta m.work
+           ~max_scroll:(Work_scroll_limits.task_dive_description_max_scroll m task))
+  | Task_verification (task, _) ->
+      moved
+        (Work_store.scroll_task_dive_verif ~delta m.work
+           ~max_scroll:(Work_scroll_limits.task_dive_verification_max_scroll m task))
+  | Verification_card request ->
+      Nav_scroll.inspector ~delta m
+        ~max_scroll:(Work_scroll_limits.verification_dive_max_scroll m request)
+  | Raw_json subject ->
+      Nav_scroll.json_card ~delta m
+        ~max_scroll:(Work_scroll_limits.raw_json_dive_max_scroll m subject)
+
+let move_focused_dive ~delta m =
+  Option.fold (Pane_layout.focused_dive_pane m) ~none:(m, [])
+    ~some:(move_dive ~delta m)
 
 let move_tasks ~delta ~pane_index ~viewport_rows (m : Model.t) =
-  if Pane_layout.is_work_task_zoomed m then move_task_dive ~delta ~pane_index m
+  if Pane_layout.is_work_task_zoomed m then move_focused_dive ~delta m
   else if m.infra.show_raw_json && pane_index = 1 then
     scroll_detail_json ~delta m
-      ~panes:(fun ~bp rect m -> (Work_panes.tasks ~bp rect m).detail)
-      ~json:(Option.map Work_dive_content.json_of_task (Work_store.selected_task m.work))
+      ~detail_rect:(fun ~bp rect m -> (Work_panes.tasks ~bp rect m).detail)
+      (Option.map
+         (fun task -> Work_dive_panes.Task task)
+         (Work_store.selected_task m.work))
   else
     let work = move_selection ~pane_index ~viewport_rows ~delta m in
     let nav =
@@ -149,38 +143,8 @@ let move_schedules ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t)
   | None ->
       ({ m with work = move_selection ~pane_index:eff_pane ~viewport_rows ~delta m }, [])
 
-let move_goal_dive ~delta ~pane_index ~viewport_rows (m : Model.t) =
-  if Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m) (Some pane_index)
-  then
-    let max_scroll =
-      match Work_store.selected_goal m.work with
-      | None -> 0
-      | Some g ->
-          let bp = Surface_frame.ui_bp m in
-          let _, jr =
-            Detail_text.split_dive_with_json_store ~bp ~model:m
-              ~show_raw_json:true (Surface_frame.ui_body_rect m)
-          in
-          if Rect.is_empty jr then 0
-          else
-            Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 jr
-              (Work_dive_content.json_of_goal g)
-    in
-    Nav_scroll.json_card ~max_scroll ~delta m
-  else
-    match Work_store.selected_goal m.work with
-    | None -> (m, [])
-    | Some g ->
-        let work =
-          if pane_index = 1 then
-            Work_store.move_goal_dive_verif ~goal_id:g.id ~viewport_rows ~delta m.work
-          else
-            Work_store.move_goal_dive_task ~goal_id:g.id ~viewport_rows ~delta m.work
-        in
-        ({ m with work }, [])
-
 let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
-  if Pane_layout.is_work_goal_zoomed m then move_goal_dive ~delta ~pane_index ~viewport_rows m
+  if Pane_layout.is_work_goal_zoomed m then move_focused_dive ~delta m
   else
     let has_linked_card = Pane_layout.work_pipeline_has_linked_card m in
     let is_detail =
@@ -189,8 +153,10 @@ let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
     in
     if m.infra.show_raw_json && is_detail then
       scroll_detail_json ~delta m
-        ~panes:(fun ~bp rect m -> (Work_panes.goals ~bp rect m).detail)
-        ~json:(Option.map Work_dive_content.json_of_goal (Work_store.selected_goal m.work))
+        ~detail_rect:(fun ~bp rect m -> (Work_panes.goals ~bp rect m).detail)
+        (Option.map
+           (fun goal -> Work_dive_panes.Goal goal)
+           (Work_store.selected_goal m.work))
     else
       let work = move_selection ~has_linked_card ~pane_index ~viewport_rows ~delta m in
       let nav =

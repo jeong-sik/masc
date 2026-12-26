@@ -394,6 +394,8 @@ def build_app(
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     replay_limiter = RateLimiter(limit=30, window_seconds=60.0)
     notes_limiter = RateLimiter(limit=30, window_seconds=60.0)
+    # A list asks for up to 60 covers at once. A browser then keeps each for a day.
+    picture_limiter = RateLimiter(limit=240, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
     apple_resolve_limiter = RateLimiter(limit=30, window_seconds=60.0)
     # Sized from listener_tab_limit on each report, so a reload takes effect.
@@ -1454,6 +1456,8 @@ def build_app(
         return web.json_response(page)
 
     async def handle_notes_picture(request: web.Request) -> web.Response:
+        if not picture_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "Slow down"}, status=429)
         found = await asyncio.to_thread(notes.picture, request.match_info["key"]) if notes else None
         if found is None:
             raise web.HTTPNotFound()

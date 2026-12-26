@@ -79,7 +79,8 @@
       try { notes = await fetchJson(`/notes/${segment}`); } catch (_) { /* The next song asks again. */ }
       if (shown !== segment) return;
       if (notes) draw(notes);
-      else box.hidden = true;
+      // Only the first read replaces the last song's page. A failed second one leaves what is shown.
+      else if (!last) box.hidden = true;
       if (!last && !notes?.artist) again = setTimeout(() => read(segment, true), ASK_AGAIN_MS);
     }
 

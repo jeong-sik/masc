@@ -118,6 +118,17 @@ test("an artist still being looked up is asked for once more, unless the song ch
   assert.equal(timers.at(-1), null);
 });
 
+test("a second read that fails leaves the story on the page", async () => {
+  const answers = { a: { ...full, artist: null } };
+  const { parts, opened, show, timers, settle } = page(answers);
+  await show("a");
+  delete answers.a;
+  timers[0]();
+  await settle();
+  assert.equal(parts.box.hidden, false);
+  assert.deepEqual(opened().map(([heading]) => heading), ["Story", "6 plays"]);
+});
+
 test("an answer that arrives after the song changed is dropped", async () => {
   let answer;
   const { parts, notes, show, settle } = page({ slow: () => new Promise((done) => { answer = done; }), b: bare });

@@ -299,6 +299,11 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((page["cover"], page["artist"]), (None, None))
         self.assertEqual((await self.client.get(f"/notes/pictures/{'0' * 64}")).status, 404)
 
+    async def test_one_address_cannot_ask_for_pictures_without_end(self):
+        address = f"/notes/pictures/{'0' * 64}"
+        answers = [(await self.client.get(address)).status for _ in range(241)]
+        self.assertEqual(answers, [404] * 240 + [429])
+
     async def test_only_a_song_that_aired_this_week_opens(self):
         waiting = self.store.enqueue_segment(
             channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=self.track["id"], now=self.now)["id"]

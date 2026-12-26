@@ -191,6 +191,29 @@ let other_screen_cases =
 
 (* Run detail *)
 
+let find_task_review_by_model_job () =
+  let m = on_job_runs () in
+  let lane = "verifier_exact" in
+  let job = (Models_words.job lane).name in
+  let review run_id subject status : Wire_lane_runs.exact_lane_run =
+    { run_id; lane; subject_id = Some subject; status; started_at_unix = 1.0 }
+  in
+  let runs =
+    let open Wire_lane_runs in
+    [
+      review "goal-run" "goal-1" (Goal_verification Goal_review_running);
+      review "run-42" "task-2" (Task_verification Task_review_running);
+    ]
+  in
+  let listed = Runtime_lane_runs_store.apply_exact_lane_runs ~observed_at:t0 runs m.runtime in
+  List.iter
+    (fun lang ->
+      let runtime = { listed with Runtime_state.filter_query = Say.resolve lang job } in
+      let _, cmds = Nav_enter.dive_selected { m with runtime } in
+      check_bool "opens the task on a lane shared with goal reviews" true
+        (asks is_run_detail (Cmd.flatten cmds)))
+    [ Say.Lang_ko; Say.Lang_en ]
+
 let with_run_detail () =
   let m, _ =
     Nav_open.open_inspector (on_job_runs ()) (Nav.Exact_run_inspector "run-42")
@@ -239,6 +262,8 @@ let u13_every_registry_rereads_the_common_slots () =
 
 let detail_cases =
   [
+    Alcotest.test_case "find a task review by its Models name" `Quick
+      find_task_review_by_model_job;
     Alcotest.test_case "open detail" `Quick u10_open_detail_is_reread;
     Alcotest.test_case "closed detail" `Quick u11_closed_detail_is_not_read;
     Alcotest.test_case "common slots on every registry" `Quick

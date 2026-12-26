@@ -347,16 +347,30 @@ it('leads from the top of the screen to a job that nobody does', async () => {
   scrolled.mockRestore()
 })
 
-it('shows the job that a link leads to, also one that is off', () => {
+it('follows a link to a disabled job once and leaves focus where the user moved it on refresh', async () => {
   const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
-  server.begin(at('r1', { jobs: ['atlas/outline', 'atlas/check'].map((name) => makeJob(name, [terra], { enabled: false })) }))
-  render(html`<${Scene} linkedJob="atlas/check" />`)
-  const rows = screen.getAllByTestId('models-job')
-  expect(rows.map((row) => !row.hidden)).toEqual([false, true])
-  const title = screen.getByRole('heading', { name: 'atlas/check' })
-  expect(scrolled.mock.contexts).toEqual([title])
-  expect(document.activeElement).toBe(title)
-  scrolled.mockRestore()
+  const outline = makeJob('atlas/outline', [terra], { enabled: false })
+  const check = makeJob('atlas/check', [terra], { enabled: false })
+  try {
+    server.begin(at('r1', { jobs: [outline, check] }))
+    render(html`<${Scene} linkedJob=${check.name} />`)
+    const title = screen.getByRole('heading', { name: check.name })
+    expect(scrolled.mock.contexts).toEqual([title])
+    expect(document.activeElement).toBe(title)
+
+    await press(screen.getByRole('button', { name: outline.name }))
+    const here = screen.getByRole('heading', { name: outline.name })
+    expect(document.activeElement).toBe(here)
+    scrolled.mockClear()
+    act(() => { server.held.value = server.now = at('r2', { jobs: [outline] }) })
+    expect(title.isConnected).toBe(false)
+    act(() => { server.held.value = server.now = at('r3', { jobs: [outline, check] }) })
+    expect(screen.getByRole('heading', { name: check.name })).not.toBe(title)
+    expect(document.activeElement).toBe(here)
+    expect(scrolled).not.toHaveBeenCalled()
+  } finally {
+    scrolled.mockRestore()
+  }
 })
 
 it('shows the account that a link leads to, also one of a service nothing uses', () => {

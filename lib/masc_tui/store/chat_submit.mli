@@ -5,17 +5,6 @@ open Masc_tui_protocol
 
 val btw_max_scroll : Model.t -> int
 
-type queue_run_next = {
-  keeper : string;
-  request_id : string;
-  body : string;
-  interrupt_token : string option;
-}
-
-val queue_run_next_target : Model.t -> queue_run_next option
-(** The visible first queued request owned by this TUI session, with the
-    exact currently observed turn that its action can interrupt. *)
-
 type steer_refusal =
   | Steer_turn_not_cuttable
       (** No request this TUI submitted is streaming for the Keeper, and the
@@ -52,8 +41,3 @@ val build_chat_submit_cmd :
 
 val start_btw_query :
   now:Clock.Mono.t -> prompt:string -> Model.t -> Model.t * Cmd.t list
-
-val queue_intro_rows : Model.t -> keeper:string -> int
-(** Rows of the queue intro for [keeper]: the Keeper's work overview plus two
-    when it has rows, and the attention count plus three when it is positive.
-    *)

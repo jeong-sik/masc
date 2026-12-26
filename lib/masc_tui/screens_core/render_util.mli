@@ -8,10 +8,6 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-val target_keeper_of_model : Model.t -> string
-(** Internal draft/store lookup key for the target keeper (may be
-    {!Drafts.default_keeper_key} when no keeper is selected). *)
-
 val display_target_keeper_of_model : Model.t -> string
 (** Human-facing target keeper label for UI chrome (localized ["미선택"] /
     ["none"] when no keeper is active — never leaks ["_default"]). *)
@@ -66,10 +62,6 @@ val format_hhmm_with_offset : tz_offset_sec:int -> float -> string option
 val format_hhmm_utc : float -> string option
 (** Pure UTC [HH:MM] formatter from Unix epoch seconds ([None] when [<= 0.0] or
     non-finite). *)
-
-val format_relative_age : now_unix:float -> at_unix:float -> string option
-(** Compact elapsed age (e.g. ["14m"], ["2h"]) when both timestamps are valid
-    and [now_unix >= at_unix]. *)
 
 val format_milli_candles : string -> string
 (** Format a decimal milli-candle ledger string (e.g. ["12450"]) as ["12.45 C"]

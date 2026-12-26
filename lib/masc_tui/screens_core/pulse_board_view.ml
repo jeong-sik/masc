@@ -242,7 +242,7 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let age_txt =
                     match
-                      Render_util.format_relative_age
+                      Format_val.format_relative_age
                         ~now_unix:model.freshness.last_wall_unix
                         ~at_unix:eff_ts
                     with

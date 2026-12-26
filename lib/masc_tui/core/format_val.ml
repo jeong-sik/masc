@@ -190,6 +190,17 @@ let format_age_short ~now_unix ts_unix =
     let delta = Float.max 0.0 (now_unix -. ts_unix) in
     if delta < 5.0 then "now" else format_duration_s delta
 
+let format_relative_age ~now_unix ~at_unix =
+  if
+    (not (Float.is_finite now_unix))
+    || (not (Float.is_finite at_unix))
+    || now_unix <= 0.0
+    || at_unix <= 0.0
+  then None
+  else
+    let diff = Float.max 0.0 (now_unix -. at_unix) in
+    Some (format_duration_s diff)
+
 let format_hhmm_opt ?(tz_offset_sec = 0) ts =
   if (not (Float.is_finite ts)) || ts <= 0.0 then None
   else

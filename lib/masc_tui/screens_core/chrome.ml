@@ -2065,7 +2065,7 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
       Render_util.freshness_pill ~model ~compact:true
     in
     let attn_count = Attention.count model.attention in
-    let lookup_keeper = Render_util.target_keeper_of_model model in
+    let lookup_keeper = Model.target_keeper_key model in
     let display_keeper = Render_util.display_target_keeper_of_model model in
     let grid_cols = Cell_grid.cols grid in
     let grid_rows = Cell_grid.rows grid in

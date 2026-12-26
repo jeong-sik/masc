@@ -602,6 +602,9 @@ let target_keeper m =
   | Some k when not (String.equal (String.trim k) "") -> Some (String.trim k)
   | Some _ | None -> selected_keeper_name m
 
+let target_keeper_key m =
+  Option.value (target_keeper m) ~default:(Drafts.target_keeper_key m.drafts)
+
 let is_personal_keepers_mode m =
   Nav.equal_keepers_fleet_mode m.fleet.fleet_mode Nav.Fleet_personal
 

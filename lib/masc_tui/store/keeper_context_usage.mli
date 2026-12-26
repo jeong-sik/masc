@@ -32,6 +32,15 @@ val plain_rate_counts : Turn_record.usage -> (int * int) option
 (** Input and output for a measured request with zero reported reads and
     writes. Otherwise the two basic rates alone cannot establish cost. *)
 
+type input_bytes = { prompt : int; tools : int; messages : int }
+
+val input_bytes : Turn_record.t -> input_bytes
+(** What the request of a turn was made of. A turn that did not record its
+    parts has only the bytes of its prompt blocks. *)
+
+val input_bytes_total : input_bytes -> int
+val input_bytes_segments : input_bytes -> (Say.t * float * Theme.status_token) list
+
 type coverage = { reads : int; other : int; unknown : int }
 
 val coverage : total:int -> paired_input:int option -> paired_read:int option -> coverage option

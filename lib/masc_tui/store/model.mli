@@ -436,6 +436,10 @@ val target_keeper : t -> string option
 (** The keeper the composer and the Ctrl+T drawer address: the composer's
     active keeper, else the selected roster keeper. *)
 
+val target_keeper_key : t -> string
+(** {!target_keeper}, or {!Drafts.default_keeper_key} when no Keeper is chosen:
+    what is typed then is kept under that key. *)
+
 val wardrobe_target : keeper:string -> t -> Wire_wardrobe.target option
 
 val selected_keeper_name : t -> string option

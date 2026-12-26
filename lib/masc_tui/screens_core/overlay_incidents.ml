@@ -52,7 +52,7 @@ let summary pen (incident : Health.incident) =
 let age { model; _ } (incident : Health.incident) =
   let at_unix = incident.occurred_at_unix in
   match
-    Render_util.format_relative_age ~now_unix:model.freshness.last_wall_unix ~at_unix
+    Format_val.format_relative_age ~now_unix:model.freshness.last_wall_unix ~at_unix
   with
   | Some age -> age
   | None ->

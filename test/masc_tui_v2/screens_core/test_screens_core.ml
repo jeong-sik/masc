@@ -980,6 +980,37 @@ let test_short_account_overlay_draws_the_selected_account () =
   let last = press (Keymap.Input.Char "G") next in
   check_visible ~label:"G selects the last account" ~expected:"own-23" last
 
+(* The line about a checkpoint used to be drawn but not counted, so End stopped
+   one row above the last one. *)
+let test_queue_drawer_scrolls_to_its_last_row () =
+  let cols, rows = 100, 16 in
+  let initial = populated_model ~cols ~rows ~lang:Say.Lang_en in
+  let keeper = Model.target_keeper_key initial in
+  let checkpoints : Wire_keeper_checkpoints.keeper_checkpoints_inventory =
+    { keeper; trace_id = "trace-1"; current_status = "ok"; current = None;
+      current_error_kind = None; current_error_detail = None; history = [];
+      history_errors = [] }
+  in
+  let model =
+    { initial with
+      nav = { initial.nav with overlay = Some (Nav.Queue_context Nav.Drawer_context) };
+      keeper_context =
+        Keeper_context_store.apply_checkpoints ~observed_at:Clock.Mono.zero ~keeper
+          checkpoints initial.keeper_context }
+  in
+  let at_end, _ =
+    Update.step ~now:Clock.Mono.zero model
+      (Msg.Key_event { key = Keymap.Input.End; mods = Keymap.Input.no_mods })
+  in
+  Alcotest.(check bool) "the drawer scrolls" true (at_end.nav.queue_scroll_offset > 0);
+  match List.rev (Queue_drawer.rows at_end Nav.Drawer_context) with
+  | Queue_drawer_page.Text (_, words) :: _ ->
+      let body = Queue_drawer_page.body_on_screen at_end in
+      let grid, _ = render_full ~model:at_end ~cols ~rows in
+      assert_contains ~label:"the last row stands at the bottom" ~needle:words
+        (grid_row_text grid (Rect.bottom body - 1))
+  | _ -> Alcotest.fail "the last row is not a line of text"
+
 (* ---------- Tests ---------- *)
 
 let test_compact_chrome_auto_fold () =
@@ -2662,6 +2693,8 @@ let () =
             test_compact_chrome_auto_fold;
           Alcotest.test_case "short account overlay draws the selected account" `Quick
             test_short_account_overlay_draws_the_selected_account;
+          Alcotest.test_case "the Keeper drawer scrolls to its last row" `Quick
+            test_queue_drawer_scrolls_to_its_last_row;
           Alcotest.test_case "micro 60x18 cockpit guard and <40x12 blocker" `Quick
             test_micro_viewport_guard;
           Alcotest.test_case "round1 local clock format & 90x28 compact fit"

@@ -34,10 +34,7 @@ let attach ~now (m : Model.t) (raw_path : string) =
         m
     , [] )
   else
-    let keeper =
-      Option.value (Model.target_keeper m)
-        ~default:(Drafts.target_keeper_key m.drafts)
-    in
+    let keeper = Model.target_keeper_key m in
     let drafts =
       m.drafts
       |> Drafts.set_active_keeper keeper
@@ -112,10 +109,7 @@ let detach ~now (m : Model.t) (which : [ `Last | `All | `Index of int ]) =
         , [] )
 
 let paste_image ~now (m : Model.t) =
-  let keeper =
-    Option.value (Model.target_keeper m)
-      ~default:(Drafts.target_keeper_key m.drafts)
-  in
+  let keeper = Model.target_keeper_key m in
   let drafts =
     m.drafts
     |> Drafts.set_active_keeper keeper

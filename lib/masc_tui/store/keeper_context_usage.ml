@@ -67,6 +67,46 @@ let plain_rate_counts (usage : Turn_record.usage) =
   | Some input, Some output, Some 0, Some 0 when output >= 0 -> Some (input, output)
   | _ -> None
 
+type input_bytes = { prompt : int; tools : int; messages : int }
+
+let input_bytes (record : Turn_record.t) =
+  match record.input_components with
+  | Some components ->
+      List.fold_left
+        (fun sum (part : Turn_record.input_component) ->
+          match part.component with
+          | Turn_record.Prompt_block _ -> { sum with prompt = sum.prompt + part.bytes }
+          | Turn_record.Tool_schemas -> { sum with tools = sum.tools + part.bytes }
+          | Turn_record.Message_user
+          | Turn_record.Message_system
+          | Turn_record.Message_assistant_text
+          | Turn_record.Message_thinking
+          | Turn_record.Message_redacted_thinking
+          | Turn_record.Message_tool_use
+          | Turn_record.Message_tool_result
+          | Turn_record.Message_image
+          | Turn_record.Message_document
+          | Turn_record.Message_audio ->
+              { sum with messages = sum.messages + part.bytes })
+        { prompt = 0; tools = 0; messages = 0 }
+        components
+  | None ->
+      let prompt =
+        List.fold_left
+          (fun sum (block : Turn_record.prompt_block) -> sum + block.bytes)
+          0 record.blocks
+      in
+      { prompt; tools = 0; messages = 0 }
+
+let input_bytes_total { prompt; tools; messages } = prompt + tools + messages
+
+let input_bytes_segments { prompt; tools; messages } =
+  [
+    (Say.make ~ko:"프롬프트" ~en:"Prompt", float_of_int prompt, Theme.Status_active);
+    (Say.make ~ko:"도구 스키마" ~en:"Tools", float_of_int tools, Theme.Status_ai);
+    (Say.make ~ko:"메시지" ~en:"Messages", float_of_int messages, Theme.Status_ok);
+  ]
+
 type coverage = { reads : int; other : int; unknown : int }
 
 let coverage ~total ~paired_input ~paired_read =

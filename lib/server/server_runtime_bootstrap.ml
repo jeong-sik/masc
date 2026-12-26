@@ -2157,40 +2157,6 @@ let boot_stage_recorder () =
     record ()
 ;;
 
-(* The first read of a Task's history builds the page index ([Task.history])
-   and the events index ([masc_task_history]) from the whole journal, hundreds
-   of megabytes in a long-lived workspace. Building both at boot keeps that
-   wait away from the person who asks first. *)
-let warm_task_history config =
-  let started = Time_compat.now () in
-  let read () =
-    let page = Task.History_page.read ~config ~task_id:"__prewarm__" ~max_events:1 () in
-    ignore
-      (Task.Tool.task_history_events_json config ~task_id:"__prewarm__" ~limit:1
-       : Yojson.Safe.t);
-    page
-  in
-  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
-  | Ok _ ->
-    Log.Server.info "task history indexes built in %.0fms"
-      ((Time_compat.now () -. started) *. 1000.0)
-  | Error error ->
-    let detail =
-      match error with
-      | Task.History_page.Invalid_request -> "invalid history request"
-      | Invalid_cursor -> "invalid history cursor"
-      | Source_changed -> "the history changed while it was read"
-      | Invalid_event { file; offset } ->
-        Printf.sprintf "invalid history event file=%S offset=%d" file offset
-      | Invalid_layout { entry } -> Printf.sprintf "invalid history layout entry=%S" entry
-      | Source_unavailable -> "the history is unavailable"
-    in
-    Log.Server.warn "task history indexes were not built: %s" detail
-  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-  | exception exn ->
-    Log.Server.warn "task history indexes were not built: %s" (Printexc.to_string exn)
-;;
-
 let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~failed_operations ~boot_stage
     ~ready_notification ~startup_banner state =
   let failures =
@@ -2252,9 +2218,6 @@ let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~failed_operations ~boot_
           Server_telegram_in_process_gateway.start ~sw ~env ~state;
           boot_stage "telegram_gateway.end")
       ; startup_banner
-      ; task_history_prewarm = (fun () ->
-          let config = Mcp_server.workspace_config state in
-          Eio.Fiber.fork ~sw (fun () -> warm_task_history config))
       }
   in
   match failures with

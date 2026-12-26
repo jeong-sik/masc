@@ -1,14 +1,10 @@
 /**
- * A Task's change history: the rows the activity and audit ledgers hold for it.
+ * A Task's change history: the rows the Task ledger holds for it.
  *
  * The Tasks list does not ask for the history. Opening the disclosure reads
  * the first page (`TaskHistorySectionQuery`), and its button asks for each
  * further page (`TaskHistorySectionNextPageQuery`). A change to the Task does
  * not read the history again, so the pages already loaded stay.
- *
- * When the server cannot read the ledgers, the answer says so in `problem`.
- * A later page's problem joins the list that already holds the earlier
- * events, so those stay on the screen above the notice.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -25,9 +21,7 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import type {
-  TaskHistorySectionList_task$data,
   TaskHistorySectionList_task$key,
-  TaskHistorySource,
 } from '../../__generated__/TaskHistorySectionList_task.graphql'
 import type { TaskHistorySectionNextPageQuery } from '../../__generated__/TaskHistorySectionNextPageQuery.graphql'
 import type { TaskHistorySectionQuery } from '../../__generated__/TaskHistorySectionQuery.graphql'
@@ -42,10 +36,8 @@ const taskHistorySectionListFragment = graphql`
     history(first: $count, after: $cursor)
     @connection(key: "TaskHistorySectionList_history") {
       edges {
+        cursor
         node {
-          source
-          file
-          offset
           eventJson
         }
       }
@@ -53,22 +45,7 @@ const taskHistorySectionListFragment = graphql`
         endCursor
         hasNextPage
       }
-      problem {
-        __typename
-        ... on TaskHistoryInvalidEvent {
-          file
-          offset
-        }
-        ... on TaskHistoryInvalidLayout {
-          entry
-        }
-        ... on TaskHistorySourceChanged {
-          __typename
-        }
-        ... on TaskHistoryUnavailable {
-          __typename
-        }
-      }
+      unreadableRows
     }
   }
 `
@@ -115,11 +92,9 @@ const taskHistorySectionNextPageQuery = graphql`
 /**
  * Where the section's read stands. One read is out at a time: "더 불러오기"
  * waits while a read is out, and a reread cancels the read it replaces. Two
- * reads out together would land in either order: a reread that answers last
- * drops the page that came in meanwhile, and a next page that answers after a
- * reread still puts its `problem` on the new list, even when its events do not
- * follow the list's last cursor and Relay leaves them out. `answered` says
- * that the store holds an answer to draw; a reread or a failed reread keeps it.
+ * reads out together would land in either order, and a reread that answers
+ * last drops the page that came in meanwhile. `answered` says that the store
+ * holds an answer to draw; a reread or a failed reread keeps it.
  */
 type HistoryRead =
   | { readonly kind: 'not_asked' }
@@ -170,41 +145,6 @@ function useAskedTask(queryRef: PreloadedQuery<TaskHistorySectionQuery>): AskedT
   }
 }
 
-/** The ledger's folder name, which the first part of `file` also is. */
-function sourceWord(source: TaskHistorySource): string {
-  switch (source) {
-    case 'ACTIVITY':
-      return 'activity-events'
-    case 'AUDIT':
-      return 'events'
-    default:
-      return source
-  }
-}
-
-/**
- * Why the read stopped. The page that met the problem shows none of its
- * events, so the notice says what cannot be shown from there on.
- */
-function problemText(problem: NonNullable<TaskHistorySectionList_task$data['history']['problem']>): string {
-  switch (problem.__typename) {
-    // A file was rewritten, or retention removed an old one, between two reads.
-    case 'TaskHistorySourceChanged':
-      return '읽는 사이 이력 원장이 바뀌어 이어서 읽을 수 없습니다.'
-    // The reader checks every row it passes, so the row can be another Task's.
-    case 'TaskHistoryInvalidEvent':
-      return `이력 파일의 줄 하나를 읽을 수 없어 이력을 더 보여 줄 수 없습니다 (${problem.file}, offset ${problem.offset}).`
-    case 'TaskHistoryInvalidLayout':
-      return `이력 폴더에 날짜 이름이 아닌 항목이 있어 이력을 더 보여 줄 수 없습니다 (${problem.entry}).`
-    case 'TaskHistoryUnavailable':
-      return '이력 저장소를 읽지 못했습니다.'
-    default: {
-      const unnamed: '%other' = problem.__typename
-      return `이 화면이 모르는 이유로 이력을 더 보여 줄 수 없습니다 (${unnamed}).`
-    }
-  }
-}
-
 /** Where the next page starts: the Task and the cursor after the list's last event. */
 interface NextPage {
   readonly id: string
@@ -215,42 +155,32 @@ interface AnswerProps {
   readonly read: HistoryRead
   readonly busy: boolean
   readonly onReadNext: (page: NextPage) => void
-  readonly onReread: () => void
 }
 
 function TaskHistoryList(props: AnswerProps & { readonly task: TaskHistorySectionList_task$key }) {
-  const { read, busy, onReadNext, onReread } = props
+  const { read, busy, onReadNext } = props
   const task = useFragment(taskHistorySectionListFragment, props.task)
-  const { edges, pageInfo, problem } = task.history
+  const { edges, pageInfo, unreadableRows } = task.history
   const nextCursor = pageInfo.hasNextPage ? pageInfo.endCursor : null
-  const sourceChanged = problem?.__typename === 'TaskHistorySourceChanged'
   return html`
     ${edges.length > 0 && html`
       <ol className="wk-timeline">
-        ${edges.map(({ node }) => html`
-          <li key=${`${node.file}:${node.offset}`} className="wk-timeline-item">
-            <div className="wk-row-top">
-              <span className="mono wk-sub-id" title=${`offset ${node.offset}`}>${sourceWord(node.source)}</span>
-            </div>
+        ${edges.map(({ cursor, node }) => html`
+          <li key=${cursor} className="wk-timeline-item">
             <${StructuredPayloadView} value=${node.eventJson} testId="task-history-payload" />
           </li>
         `)}
       </ol>
     `}
-    ${edges.length === 0 && problem == null && html`<span className="dtable-absent">기록된 이력이 없습니다.</span>`}
+    ${edges.length === 0 && html`<span className="dtable-absent">기록된 이력이 없습니다.</span>`}
     ${nextCursor != null && html`
       <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => onReadNext({ id: task.id, cursor: nextCursor })}>
         ${read.kind === 'reading_next' ? '불러오는 중…' : '이전 이력 더 불러오기'}
       </button>
     `}
     ${read.kind === 'next_failed' && html`<div className="wk-notice wk-notice--err" role="alert">${read.message}</div>`}
-    ${problem != null && html`
-      <div className=${`wk-notice wk-notice--${sourceChanged ? 'warn' : 'err'}`} role="alert">
-        ${problemText(problem)}
-        ${sourceChanged && html`
-          <button type="button" className="btn-ghost wk-btn-compact" onClick=${onReread}>처음부터 다시 읽기</button>
-        `}
-      </div>
+    ${unreadableRows > 0 && html`
+      <div className="wk-notice wk-notice--warn" role="alert">할 일 기록에서 읽을 수 없는 줄 ${unreadableRows}개를 건너뛰었습니다.</div>
     `}
   `
 }
@@ -266,11 +196,11 @@ function TaskHistoryAnswer(props: AnswerProps & { readonly queryRef: PreloadedQu
   }
 }
 
-/** The number of loaded events. A first page that stopped on a problem counted none, so it shows no number. */
+/** The number of loaded events. */
 function TaskHistoryCount(props: { readonly queryRef: PreloadedQuery<TaskHistorySectionQuery> }) {
   const asked = useAskedTask(props.queryRef)
   const task = useFragment(taskHistorySectionListFragment, asked.kind === 'found' ? asked.task : null)
-  if (task == null || (task.history.edges.length === 0 && task.history.problem != null)) return null
+  if (task == null) return null
   return html`<span> (${task.history.edges.length}건)</span>`
 }
 
@@ -319,9 +249,7 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
   }
   // Not `usePaginationFragment`: in react-relay 21.0.1 `loadNext` cannot be
   // cancelled (its Disposable is empty), and a page that answers late still
-  // reaches the list read after it. `ConnectionHandler` copies the page's
-  // `problem` before it checks the `after` cursor (relay-runtime
-  // `ConnectionHandler.js:70`, `:84-92`); only the events are left out.
+  // reaches the list read after it.
   const readNextPage = (page: NextPage) => {
     const controller = startRead()
     setRead({ kind: 'reading_next' })
@@ -361,7 +289,6 @@ export function TaskHistorySection(props: { readonly taskId: string }) {
             read=${read}
             busy=${busy}
             onReadNext=${readNextPage}
-            onReread=${readFirstPage}
           />
         `}
       </div>

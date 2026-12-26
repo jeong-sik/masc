@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6c7a5e3823e0a6b4a4a57d7d989aa136>>
- * @relayHash 7914cbb97f4004a8af8c946b7c363d0e
+ * @generated SignedSource<<323204e54c9abfee4f6e189cf77be30c>>
+ * @relayHash e6fa055cfd12904d42fd7f56c59d7d05
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7c58dcc3583a8680c8a8c32415aa85341de7102373e1f4036673ec101ebe5ea4
+// @relayRequestID a7f3a60c35b88ddb77663080d56a5631a680d00519680285247534f112c5e13e
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -70,21 +70,7 @@ v5 = [
     "name": "first",
     "variableName": "count"
   }
-],
-v6 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "file",
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "offset",
-  "storageKey": null
-};
+];
 return {
   "fragment": {
     "argumentDefinitions": [
@@ -186,6 +172,13 @@ return {
                       {
                         "alias": null,
                         "args": null,
+                        "kind": "ScalarField",
+                        "name": "cursor",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
                         "concreteType": "TaskHistoryEvent",
                         "kind": "LinkedField",
                         "name": "node",
@@ -195,27 +188,11 @@ return {
                             "alias": null,
                             "args": null,
                             "kind": "ScalarField",
-                            "name": "source",
-                            "storageKey": null
-                          },
-                          (v6/*:: as any*/),
-                          (v7/*:: as any*/),
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
                             "name": "eventJson",
                             "storageKey": null
                           },
                           (v4/*:: as any*/)
                         ],
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "cursor",
                         "storageKey": null
                       }
                     ],
@@ -249,36 +226,8 @@ return {
                   {
                     "alias": null,
                     "args": null,
-                    "concreteType": null,
-                    "kind": "LinkedField",
-                    "name": "problem",
-                    "plural": false,
-                    "selections": [
-                      (v4/*:: as any*/),
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          (v6/*:: as any*/),
-                          (v7/*:: as any*/)
-                        ],
-                        "type": "TaskHistoryInvalidEvent",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "entry",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "TaskHistoryInvalidLayout",
-                        "abstractKey": null
-                      }
-                    ],
+                    "kind": "ScalarField",
+                    "name": "unreadableRows",
                     "storageKey": null
                   }
                 ],
@@ -303,12 +252,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "7914cbb97f4004a8af8c946b7c363d0e",
-    "id": "7c58dcc3583a8680c8a8c32415aa85341de7102373e1f4036673ec101ebe5ea4",
+    "cacheID": "e6fa055cfd12904d42fd7f56c59d7d05",
+    "id": "a7f3a60c35b88ddb77663080d56a5631a680d00519680285247534f112c5e13e",
     "metadata": {},
     "name": "TaskHistorySectionNextPageQuery",
     "operationKind": "query",
-    "text": "query TaskHistorySectionNextPageQuery(\n  $id: ID!\n  $count: Int!\n  $cursor: String!\n) {\n  node(id: $id) {\n    __typename\n    ...TaskHistorySectionList_task_1G22uz\n    id\n  }\n}\n\nfragment TaskHistorySectionList_task_1G22uz on Task {\n  id\n  history(first: $count, after: $cursor) {\n    edges {\n      node {\n        source\n        file\n        offset\n        eventJson\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    problem {\n      __typename\n      ... on TaskHistoryInvalidEvent {\n        file\n        offset\n      }\n      ... on TaskHistoryInvalidLayout {\n        entry\n      }\n      ... on TaskHistorySourceChanged {\n        __typename\n      }\n      ... on TaskHistoryUnavailable {\n        __typename\n      }\n    }\n  }\n}\n"
+    "text": "query TaskHistorySectionNextPageQuery(\n  $id: ID!\n  $count: Int!\n  $cursor: String!\n) {\n  node(id: $id) {\n    __typename\n    ...TaskHistorySectionList_task_1G22uz\n    id\n  }\n}\n\nfragment TaskHistorySectionList_task_1G22uz on Task {\n  id\n  history(first: $count, after: $cursor) {\n    edges {\n      cursor\n      node {\n        eventJson\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    unreadableRows\n  }\n}\n"
   }
 };
 })();

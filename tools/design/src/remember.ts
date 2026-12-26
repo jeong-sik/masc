@@ -7,7 +7,7 @@ import type { Placed } from './eyes/nodes.ts'
 import type { Facts } from './eyes/page.ts'
 import type { Prints } from './eyes/prints.ts'
 import type { Worn } from './eyes/worn.ts'
-import type { Kind, Value } from './expression.ts'
+import type { Value } from './expression.ts'
 import { SCREEN } from './foundation.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import { at } from './outline.ts'
@@ -15,7 +15,7 @@ import type { Shown } from './studio.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
 
 /** What a name of the foundation comes to in this frame, the names that it is made of, and how it was written. */
-export interface Named { readonly kind: Kind; readonly is: string; readonly needs: readonly string[]; readonly text: string }
+export interface Named { readonly kind: Value['kind']; readonly is: string; readonly needs: readonly string[]; readonly text: string }
 
 /** How the words of an element were set. */
 export interface Lined {

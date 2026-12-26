@@ -628,8 +628,9 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
     check Alcotest.bool "the hook consumed this invocation's decision" true
       (Option.is_none (Log.consume_disposition ~invocation:owner ())))
 
-(* The judge of a later call reads how this one ended and what the model was told
-   of it. A call that waits for an approval answers the model with [Ok]. *)
+(* The judge of a later call reads how this one ended and what the service said. A call
+   that waits for an approval answers the model with [Ok]. A long answer reaches the
+   model as a reference, so the judge has to get its text from elsewhere. *)
 let test_every_ending_reaches_the_evidence_of_the_turn () =
   let module Evidence = Masc.Keeper_gate_causal_context in
   let turn =
@@ -639,9 +640,9 @@ let test_every_ending_reaches_the_evidence_of_the_turn () =
   let input = `Assoc [ ("key", `String "PK-1") ] in
   let base_path = temp_base () in
   install_queue ~base_path;
-  let told = function
-    | Ok output -> output.Agent_core.Types.content
-    | Error error -> error.Agent_core.Types.message
+  let told : Agent_core.Types.tool_result -> string = function
+    | Ok output -> output.content
+    | Error error -> error.message
   in
   let _, answered =
     allowed_call ~record_gate_result ~call_text:"the issue" ~call_is_error:false () in
@@ -650,6 +651,15 @@ let test_every_ending_reaches_the_evidence_of_the_turn () =
   let waits =
     execute ~post:(unreachable_transport ()) ~record_gate_result ~base_path
       (offered "addCommentToJiraIssue") input
+  in
+  let long = oversized_answer () in
+  let _, long_answered =
+    allowed_call ~record_gate_result ~call_text:long ~call_is_error:false () in
+  let _, long_refused =
+    allowed_call ~record_gate_result ~call_text:long ~call_is_error:true () in
+  let ends text =
+    let lines = String.split_on_char '\n' text in
+    List.hd lines, List.hd (List.rev lines)
   in
   let calls =
     let open Yojson.Safe.Util in
@@ -660,12 +670,23 @@ let test_every_ending_reaches_the_evidence_of_the_turn () =
       let text field = call |> member field |> to_string in
       text "operation", text "disposition", text "returned")
   in
+  let short, stored = List.filteri (fun i _ -> i < 3) calls, List.filteri (fun i _ -> i >= 3) calls in
   check Alcotest.(list (triple string string string)) "each call and its ending"
     [ "atlassian_getJiraIssue", "completed", told answered
     ; "atlassian_getJiraIssue", "failed", told refused
     ; "atlassian_addCommentToJiraIssue", "deferred", told waits
     ]
-    calls
+    short;
+  List.iter
+    (fun answer ->
+       check Alcotest.bool "the model got a reference" true (Tool_output.is_marker (told answer)))
+    [ long_answered; long_refused ];
+  check Alcotest.(list (triple string string (pair string string)))
+    "a stored answer, from its first line to its last"
+    [ "atlassian_getJiraIssue", "completed", ends long
+    ; "atlassian_getJiraIssue", "failed", (fst (ends long), retry_warning)
+    ]
+    (List.map (fun (operation, ending, returned) -> operation, ending, ends returned) stored)
 
 (* A Gate that cannot record its decision runs nothing; that is a dependency
    being down, not a fault in the call. A workspace whose approval queue was

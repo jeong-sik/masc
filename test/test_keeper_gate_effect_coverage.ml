@@ -173,11 +173,11 @@ let test_the_judge_of_a_second_call_reads_what_the_first_gave_back () =
       read
       Yojson.Safe.Util.(call |> member "returned" |> to_string);
     (* A service outside the host is sent the other rendering. *)
-    List.iter
-      (fun call ->
-         check bool "it stays out of the rendering that leaves the host" false
-           (String_util.contains_substring (Yojson.Safe.to_string call) "exact evidence"))
-      (calls (Keeper_gate_causal_context.snapshot context))
+    (match calls (Keeper_gate_causal_context.snapshot context) with
+     | [ sent ] ->
+       check bool "it stays out of the rendering that leaves the host" false
+         (String_util.contains_substring (Yojson.Safe.to_string sent) "exact evidence")
+     | sent -> failf "expected the one call there too, got %d" (List.length sent))
   | calls -> failf "expected one completed call, got %d" (List.length calls)
 ;;
 

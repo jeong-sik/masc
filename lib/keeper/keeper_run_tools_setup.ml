@@ -28,8 +28,13 @@ open Keeper_agent_prompt_metrics
    fix never bounded, and it grew to 791,432 B of an 860,589 B bundle. The
    judge slot refused it with the same code 1261 quoted above and 45 of 52
    hitl_auto_judge runs failed. The budget now lives in
-   [Keeper_gate_causal_context] and both axes read it, so the premise this
-   comment rests on cannot decay on one axis while the other holds. *)
+   [Keeper_gate_causal_context] and every axis reads it, so the premise this
+   comment rests on cannot decay on one axis while the others hold.
+
+   2026-12-26: what the calls gave back is a third axis of the same size, and the
+   description of the called tool takes a quarter of it at most. Together that is
+   208 KiB, about half of the prompt that was accepted, beside the call itself, the
+   Keeper's instructions and what the Keeper was told when the turn started. *)
 let gate_history_budget_bytes = Keeper_gate_causal_context.evidence_budget_bytes
 
 let tool_use_ids_of_message (message : Agent_core.Types.message) =
@@ -594,7 +599,8 @@ let prepare_agent_setup
       ~config ~meta ~turn_sandbox_factory
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path)
       ~declarations:(Runtime.media_reader_declarations ())
-      ~causal_context:(Some (Keeper_gate_causal_context.snapshot gate_context))
+      (* The original keeps this on disk, so it goes without what the calls gave back. *)
+      ~gate_context:(Some (fun () -> Keeper_gate_causal_context.snapshot gate_context))
       ~continuation_channel () in
   let media_readers : Keeper_media_reading.source_readers =
     { observe = Keeper_media_reading_producer.observe media_producer

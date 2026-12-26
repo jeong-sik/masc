@@ -919,6 +919,7 @@ let call_error_to_string = function
 
 type call_projection =
   { tool_result : Agent_core.Types.tool_result
+  ; whole_text : string
   ; model_artifact : Tool_output.artifact_ref option
   ; shared_view : Keeper_mcp_view.t option
   ; shared_images : Keeper_mcp_content.shared_image list
@@ -1004,6 +1005,7 @@ let project (type e) ?(resource_source = Keeper_mcp_content.mcp_source) ~base_pa
       (answer : (Mcp_client.tool_result, e) result) =
   let roots = ref [] in
   let model_artifact = ref None in
+  let stored_text = ref None in
   let shared_images = ref [] in
   let shared_view = ref None in
   let store ~mime bytes =
@@ -1017,17 +1019,18 @@ let project (type e) ?(resource_source = Keeper_mcp_content.mcp_source) ~base_pa
         retain_artifacts (List.rev !roots);
         Ok reference)
   in
-  let store_model ~mime ~preview bytes =
+  let store_model ~mime ~preview ~text bytes =
     Result.map (fun reference ->
       let reference = Tool_output.with_preview reference preview in
       model_artifact := Some reference;
+      stored_text := Some text;
       Tool_output.encode_for_agent_core (Tool_output.Stored reference))
       (store ~mime bytes)
   in
   let fit ~compose remote =
     let whole = compose remote in
     if String.length whole <= inline_ceiling_bytes then Ok whole
-    else store_model ~mime:"text/plain" ~preview:(String.trim (compose "")) whole
+    else store_model ~mime:"text/plain" ~preview:(String.trim (compose "")) ~text:whole whole
   in
   let failed_with ~recoverable ~error_class ~compose remote =
     match fit ~compose remote with
@@ -1143,14 +1146,15 @@ let project (type e) ?(resource_source = Keeper_mcp_content.mcp_source) ~base_pa
               let rendered = match references with
                 | [] -> fit ~compose full_content
                 | _ :: _ ->
+                  let text = compose full_content in
                   let manifest = Tool_output.artifact_manifest_to_json
-                    ~content:(compose full_content)
+                    ~content:text
                     ~structured_content:(`Assoc ["media", `List
                       (List.map (fun (_, reference) ->
                         Tool_output.normalized_artifact_ref_to_json reference) references)]) in
                   store_model ~mime:Tool_output.artifact_manifest_mime
                     ~preview:(if result.is_error then Keeper_mcp_view.failure_warning else "")
-                    (Yojson.Safe.to_string manifest)
+                    ~text (Yojson.Safe.to_string manifest)
               in
               (match rendered with
                | Error detail -> received_failure detail
@@ -1189,7 +1193,13 @@ let project (type e) ?(resource_source = Keeper_mcp_content.mcp_source) ~base_pa
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
   | Error error -> describe_failure tools error
   in
-  { tool_result; model_artifact = !model_artifact; shared_view = !shared_view; shared_images = !shared_images }
+  let whole_text =
+    match !stored_text, tool_result with
+    | Some text, (Ok _ | Error _) -> text
+    | None, Ok output -> output.Agent_core.Types.content
+    | None, Error error -> error.Agent_core.Types.message
+  in
+  { tool_result; whole_text; model_artifact = !model_artifact; shared_view = !shared_view; shared_images = !shared_images }
 ;;
 
 (* How a failed tool call reaches the model. The proof

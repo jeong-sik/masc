@@ -118,13 +118,13 @@ let with_fixture ?(mode="reply") f =
         Unix.mkdir (Remote.workspace_root endpoint) 0o700;
         f {config;meta;store;media;stored;subject;declaration;endpoint;acquisitions=ref 0})))
 
-let producer ?retain_original ?declarations fixture =
+let producer ?retain_original ?declarations ?gate_context fixture =
   Producer.For_testing.create
     ~endpoint:(fun () -> incr fixture.acquisitions; Ok fixture.endpoint)
     ?retain_original ~config:fixture.config ~meta:fixture.meta ~turn_sandbox_factory:None
     ~media_store:fixture.media
     ~declarations:(Some (Option.value declarations ~default:[fixture.declaration]))
-    ~causal_context:None ~continuation_channel:None ()
+    ~gate_context ~continuation_channel:None ()
 
 let read producer fixture = Producer.read producer ~kind:Document ~media_type:mime fixture.stored
 let inventory fixture = Owner.originals (owned (Owner.discover_subject ~store:fixture.store fixture.subject))
@@ -165,6 +165,23 @@ let test_actual_reply_and_observe () = with_fixture (fun fixture ->
   check string "same retained reading" first.text second.text;
   check (list string) "one actual tools/call" ["call"] (calls fixture);
   check int "one endpoint acquisition" 1 !(fixture.acquisitions))
+
+(* The reader is set up when the turn starts. A question it asks later holds the calls
+   that ended by then. *)
+let test_an_original_holds_the_calls_before_it () = with_fixture (fun fixture ->
+  let module Evidence = Keeper_gate_causal_context in
+  let turn = Evidence.create ~turn_id:(Some 1) ~origin:Keeper_approval_origin.unavailable
+      ~initial:`Null in
+  let producer = producer ~gate_context:(fun () -> Evidence.snapshot turn) fixture in
+  Evidence.record turn
+    (Evidence.completed_call ~operation:"first" ~input:`Null ~returned:"" (Tool_result.Completed ()));
+  ignore (reading (read producer fixture));
+  let context : Keeper_gate.causal_context =
+    Option.get (Original.causal_context (Owner.original (one fixture))) in
+  let open Yojson.Safe.Util in
+  check (list string) "the call before it" ["first"]
+    (context.snapshot () |> member "completed_tool_calls" |> to_list
+     |> List.map (fun call -> call |> member "operation" |> to_string)))
 
 let test_unknown_never_reinvokes () = with_fixture ~mode:"disconnect" (fun fixture ->
   let first = producer fixture in
@@ -243,6 +260,7 @@ let () = match Array.to_list Sys.argv with
     Alcotest.run ~argv:[|program|] "owned media producer"
       ["producer", [
         test_case "actual Channel reply and transport precede reading" `Quick test_actual_reply_and_observe;
+        test_case "an original holds the calls before it" `Quick test_an_original_holds_the_calls_before_it;
         test_case "unknown survives removed declaration without another call" `Quick test_unknown_never_reinvokes;
         test_case "no-send closes one invocation and next walk asks a fresh Gate" `Quick test_no_send_new_walk_requires_fresh_gate;
         test_case "uncertain original publication retries its same identity" `Quick test_uncertain_original_reuses_same_id]]

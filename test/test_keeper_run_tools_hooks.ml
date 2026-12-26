@@ -867,6 +867,37 @@ let test_a_long_result_pushes_no_call_out () =
     (List.nth shown (count - 1) > 0 && List.hd shown = 0)
 ;;
 
+(* The cell gives texts up while the turn goes on, so a question walks a list that
+   was cut before. It has to show what one walk over all the texts would show. *)
+let test_a_text_given_up_early_changes_no_question () =
+  let room = Evidence.evidence_budget_bytes in
+  let one = room / 4 in
+  let rec newest_that_fit room = function
+    | [] -> []
+    | bytes :: older ->
+      let need = Int.min bytes one in
+      if need <= room then need :: newest_that_fit (room - need) older
+      else List.map (fun _ -> 0) (bytes :: older)
+  in
+  let shown call = String.to_seq (returned call) |> Seq.filter (Char.equal '#') |> Seq.length in
+  List.iter
+    (fun lengths ->
+       let context = turn_evidence () in
+       List.iter (fun bytes -> record context (String.make bytes '#')) lengths;
+       let kept, _ = judged_calls context in
+       check
+         (list int)
+         (String.concat " " (List.map string_of_int lengths))
+         (List.rev (newest_that_fit room (List.rev lengths)))
+         (List.map shown kept))
+    [ [ 100; one; one; one; one ]
+    ; [ one; one; one; 10_000; 10_000 ]
+    ; [ 5; 30_000; 10_000; 30_000; 30_000; 5; 30_000 ]
+    ; [ 40_000; 0; 40_000; 40_000; 0; 40_000; 40_000; 100 ]
+    ; List.init 30 (fun index -> 3_000 * (index mod 4))
+    ]
+;;
+
 let test_a_short_result_is_whole () =
   let context = turn_evidence () in
   record context "the page";
@@ -879,25 +910,35 @@ let test_a_short_result_is_whole () =
 (* A cut takes the end off a value and the shape off a JSON text, and what is left
    would pass for ordinary words. *)
 let test_a_secret_is_masked_before_a_result_is_cut () =
-  let context = turn_evidence () in
   let row =
     `Assoc
       [ "db_password", `String "hunter2 with a few more words"
       ; "note", `String "login with sk-abcdefghijklmnopqrstuvwx"
       ]
   in
-  record context (Yojson.Safe.to_string (`List (List.init 2_000 (fun _ -> row))));
-  match judged_calls context with
-  | [ call ], 0 ->
-    let shown = returned call in
-    check bool "the result is cut" true
-      (String.length shown < Evidence.evidence_budget_bytes);
-    List.iter
-      (fun part ->
-         check bool "no part of a secret is shown" false
-           (String_util.contains_substring shown part))
-      [ "hunter2"; "few more words"; "sk-abc"; "uvwx" ]
-  | calls, omitted -> failf "expected one call, got %d and %d omitted" (List.length calls) omitted
+  let rows = List.init 2_000 (fun _ -> row) in
+  let print = Yojson.Safe.to_string in
+  let output text = print (`Assoc [ "ok", `Bool true; "output", `String text ]) in
+  List.iter
+    (fun (kind, result) ->
+       let context = turn_evidence () in
+       record context result;
+       match judged_calls context with
+       | [ call ], 0 ->
+         let shown = returned call in
+         check bool (kind ^ " is cut") true
+           (String.length shown < Evidence.evidence_budget_bytes);
+         List.iter
+           (fun part ->
+              check bool (kind ^ " shows no part of a secret") false
+                (String_util.contains_substring shown part))
+           [ "hunter2"; "few more words"; "sk-abc"; "uvwx" ]
+       | calls, omitted ->
+         failf "expected one call, got %d and %d omitted" (List.length calls) omitted)
+    [ "a JSON value", print (`List rows)
+    ; "a file that a program printed", output (print (`List rows))
+    ; "a log that a program printed", output (String.concat "\n" ("2000 rows" :: List.map print rows))
+    ]
 ;;
 
 let test_a_cut_leaves_whole_characters () =
@@ -2757,6 +2798,8 @@ let () =
     ; ( "completed_tool_calls_evidence"
       , [ test_case "a long result pushes no call out" `Quick
             test_a_long_result_pushes_no_call_out
+        ; test_case "a text given up early changes no question" `Quick
+            test_a_text_given_up_early_changes_no_question
         ; test_case "a short result is whole" `Quick test_a_short_result_is_whole
         ; test_case "a secret is masked before a result is cut" `Quick
             test_a_secret_is_masked_before_a_result_is_cut

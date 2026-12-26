@@ -898,6 +898,8 @@ let test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model () =
   check bool "the stored answer is the whole redacted body" true
     (contains ~needle:("the key is " ^ scrubbed) whole);
   check bool "and holds no key" true (absent ~needle:key whole);
+  check bool "the judge of a later call gets all of it" true
+    (execution.Execution.whole_text = Some whole);
   (match blocks_of execution with
    | [ beginning; stored_marker ] ->
        check bool "the model's second block is the marker" true (String.equal marker stored_marker);

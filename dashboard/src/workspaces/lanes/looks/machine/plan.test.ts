@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { MUCH_BACKLOG, type LanesScene, type SceneEnd } from '../scene'
 import { NOW, end, flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
-import { freshLines, lineOf, NO_LINES } from './cables'
+import { FIGURE_ROW, freshLines, lineOf, NO_LINES, plugRow } from './cables'
 import { reachedBy } from './display'
 import { boxOf, groundOf, planOf, type Held } from './plan'
 import type { Rect } from './type'
@@ -29,11 +29,20 @@ describe('the places of the machine', () => {
     const facts = sample(140, 45), first = plan(facts)
     const { plan: made } = plan(facts, { width: 1040, height: 504 }, first.held)
     const hit = pressed(made, facts)
+    const leads = made.cables.trunks.flatMap(t => t.leads)
+    let multiple = false
     for (const key of made.board.cells) {
       if (key.keeper === null) continue
       expect(key.h).toBeGreaterThanOrEqual(24)
       expect(hit.keeperAt(key.x + key.w / 2, key.y + key.h / 2)).toBe(key.keeper)
+      const plugs = leads.filter(l => l.keeper === key.keeper)
+      if (plugs.length > 1) multiple = true
+      for (const plug of plugs) {
+        expect(plug.y + plug.r).toBeLessThanOrEqual(key.y + plugRow(key.h))
+        expect(key.h - plugRow(key.h)).toBeGreaterThanOrEqual(FIGURE_ROW)
+      }
     }
+    expect(multiple).toBe(true)
     for (const f of facts.flows ?? []) {
       const module = made.rack.modules.find(m => m.flow.id === f.id)
       if (module === undefined) throw new Error('flow missing from rack')

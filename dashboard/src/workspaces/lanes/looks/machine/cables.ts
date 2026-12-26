@@ -165,10 +165,12 @@ const MOST_ON_SHELF = 6
 const PLUG = 13
 /** On a key lower than this the plugs sit on its edge, for the face needs the room. */
 export const LOW_KEY = 86
-/** The short plug row takes 14px. A figure below takes 14px and 4px of padding. */
-export const PLUG_ROW = 14
+/** Reserve the full line of figures even on a key with several plugs.
+ * The top of the smallest key has 10px left, including its clearance. */
 export const FIGURE_ROW = 14
-export const besidePlugs = (h: number) => h < PLUG_ROW + FIGURE_ROW + 4
+export const plugRow = (h: number) => h < LOW_KEY ? clamp(0, h - FIGURE_ROW, 14) : 21
+const smallPlugs = (h: number) => h < 14 + FIGURE_ROW + 4
+const plugY = (h: number) => h < LOW_KEY ? 4 : 10
 const LEAST_GAP = 0.8
 /** Width of a tag: figures are narrow, and the letters of a word are not. */
 export const tagRoom = (tag: string): number => tag === '' ? 0 : [...tag].reduce((all, letter) => all + (letter > '~' ? 11.6 : 6.8), 6)
@@ -179,14 +181,14 @@ function plugsOn(at: Rect, cell: Cell | null, tags: readonly string[], sizes: re
   if (cell === null) return tags.map(() => ({ x: at.x + at.w / 2, y: at.y + 1, tag: '' }))
   const room = at.w - 5, widths = tags.map((tag, i) => (sizes[i] ?? PLUG) + tagRoom(tag) + 2)
   const bare = sizes.reduce((all, s) => all + s, 0) + 2 * tags.length
-  let left = besidePlugs(at.h) ? 0 : room - bare
+  let left = smallPlugs(at.h) ? 0 : room - bare
   const fits = new Set<number>()
   for (const { tag, i } of tags.map((tag, i) => ({ tag, i })).sort((a, b) => b.tag.length - a.tag.length)) if (tag !== '' && tagRoom(tag) <= left) { left -= tagRoom(tag); fits.add(i) }
   const shown = tags.map((tag, i) => fits.has(i) ? tag : '')
   const squeeze = Math.min(1, room / Math.max(1, bare))
   let x = at.x + 4
   return shown.map((tag, i) => {
-    const size = sizes[i] ?? PLUG, place = { x: x + size / 2, y: at.y + (at.h < LOW_KEY ? 4 : 10), tag }
+    const size = sizes[i] ?? PLUG, place = { x: x + size / 2, y: at.y + plugY(at.h), tag }
     x += tag === '' ? (size + 2) * squeeze : widths[i] ?? 0
     return place
   })
@@ -221,7 +223,10 @@ export function cablesOf(scene: LanesScene, rack: Rack, board: Board, boardLeft:
     for (let n = lanes.length - 1; n >= 0; n--) {
       const run = lanes[n]
       for (const need of run?.needs ?? []) {
-        const w = widthOf(need.n ?? 0, need.idle), quiet = run?.quiet === true, size = need.cell === null ? clamp(7, w + 5, 11) : quiet || need.idle ? 9 : clamp(PLUG, w + 5, 20)
+        const w = widthOf(need.n ?? 0, need.idle), quiet = run?.quiet === true
+        const usual = need.cell === null ? clamp(7, w + 5, 11) : quiet || need.idle ? 9 : clamp(PLUG, w + 5, 20)
+        const h = need.at.h
+        const size = need.cell && smallPlugs(h) ? Math.min(usual, 2 * Math.max(1, plugRow(h) - plugY(h) - 1)) : usual
         byKeeper.set(need.keeper, [...byKeeper.get(need.keeper) ?? [], { need, run: n, size, w, quiet }])
       }
     }

@@ -612,11 +612,13 @@ let rec settle t ~spent ~failure =
     Choice.decide ~base_path ~keeper_name ~created_at ~record:for_choice ~listed
       ~legacy_claims:(fun () ->
         let* legacy = Names.work_volume_name ~keeper_name in
-        let+ { Keeper_sandbox_microvm_volume_claims.claimed; left } =
-          Keeper_sandbox_microvm_volume_claims.read_apple_volume_workspaces ~run ~timeout_sec
+        let module Claims = Keeper_sandbox_microvm_volume_claims in
+        let* claims =
+          Claims.read_apple_volume_workspaces ~run ~timeout_sec
             ~keeper_name ~volume_name:legacy ~image
         in
-        { Choice.paths = claimed; departed = left })
+        let+ departed, _ = Claims.departures ~base_path claims in
+        { Choice.paths = claims.claimed; departed })
   in
   match recovery with
   | Notice_pending { expected; working_on; error } ->

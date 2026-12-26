@@ -15,6 +15,7 @@ type phase_gate_outcome =
 let decide_and_record
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
+      ~(runtime_id : string)
       ~(keeper_turn_id : int)
       ~(append_phase_gate_decision :
          Keeper_unified_turn_phase_plan.turn_plan
@@ -57,7 +58,7 @@ let decide_and_record
     Keeper_turn_helpers.record_pre_dispatch_terminal_observation
       ~config
       ~meta
-      ~runtime_id:(runtime_id_of_meta meta)
+      ~runtime_id
       ~outcome:`Cancelled
       ~terminal_reason:Keeper_terminal_reason.Supervisor_stop
       ~trajectory_outcome:
@@ -77,7 +78,7 @@ let decide_and_record
     Keeper_turn_helpers.record_pre_dispatch_terminal_observation
       ~config
       ~meta
-      ~runtime_id:(runtime_id_of_meta meta)
+      ~runtime_id
       ~outcome:`Skipped
       ~terminal_reason
       ~trajectory_outcome:(Trajectory.Gated (Keeper_terminal_reason.to_wire terminal_reason))
@@ -100,7 +101,7 @@ let decide_and_record
     Keeper_turn_helpers.record_pre_dispatch_terminal_observation
       ~config
       ~meta
-      ~runtime_id:(runtime_id_of_meta meta)
+      ~runtime_id
       ~outcome:`Error
       ~terminal_reason
       ~trajectory_outcome:(Trajectory.Failed terminal_reason_code)

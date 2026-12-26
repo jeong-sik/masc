@@ -301,16 +301,19 @@ let project
       }
 ;;
 
-(* No route means no runtime is loaded and the keeper has no assignment. A
-   workspace whose model setup is unfinished stays in that state, so the
-   answer names what to fix instead of failing the read (#47124). *)
-let no_loaded_route () =
-  match Runtime_startup_state.get () with
-  | Runtime_startup_state.Setup_required reason ->
-    "runtime_setup_required", Runtime_startup_state.message reason
-  | Runtime_startup_state.Not_initialized | Runtime_startup_state.Available ->
-    ( "runtime_not_loaded"
-    , "no runtime is loaded and this keeper has no runtime assignment" )
+(* Both ways to have no route can last: a workspace whose model setup is
+   unfinished, and a person's Keeper whose owner has assigned it no runtime. So
+   the answer names what to fix instead of failing the read (#47124). *)
+let without_a_route missing =
+  let reason =
+    match missing with
+    | Keeper_meta_contract.Runtime_unassigned -> "runtime_unassigned"
+    | Keeper_meta_contract.Runtime_not_loaded ->
+      if Runtime_startup_state.requires_setup ()
+      then "runtime_setup_required"
+      else "runtime_not_loaded"
+  in
+  reason, Keeper_meta_contract.missing_runtime_route_to_string missing
 ;;
 
 (* A lane already owns its entry order, including keeper rotation and the
@@ -333,9 +336,9 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
     in
     Error ("native_posture_rejected", detail)
   in
-  match Keeper_meta_contract.runtime_route_of_keeper_name keeper_name with
-  | None -> Error (no_loaded_route ())
-  | Some route ->
+  match Keeper_meta_contract.runtime_route ~keeper_name with
+  | Error missing -> Error (without_a_route missing)
+  | Ok route ->
     let missing () =
       Error
         ( "runtime_not_concrete"

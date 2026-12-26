@@ -2,7 +2,7 @@ type assignment_source =
   | Explicit
   | Default
 
-(* Mirrors [Keeper_meta_contract.runtime_id_of_meta]: a keeper with no
+(* Mirrors [Keeper_meta_contract.runtime_route]: an operator Keeper with no
    [\[runtime.assignments\]] entry runs on [\[runtime\].default].
    Duplicating that exact fallback here (rather than only reporting explicit
    assignments) is bug #14's fix — the resolved document must match what a

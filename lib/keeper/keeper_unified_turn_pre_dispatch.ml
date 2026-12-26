@@ -55,6 +55,19 @@ let turn_profile_and_meta ~base_path ~(entry_meta : keeper_meta) :
      | Error detail ->
        Error (profile_overlay_error detail))
 
+let turn_route ~keeper_name =
+  Keeper_meta_contract.runtime_route ~keeper_name
+  |> Result.map_error (fun missing ->
+    Agent_core.Error.Config
+      (Agent_core.Error.InvalidConfig
+         { field = "keeper.runtime"
+         ; detail =
+             Printf.sprintf
+               "keeper %s: %s"
+               keeper_name
+               (Keeper_meta_contract.missing_runtime_route_to_string missing)
+         }))
+
 let build_direct_runtime_execution
       ~model_choice
       ~(meta : keeper_meta)
@@ -64,9 +77,6 @@ let build_direct_runtime_execution
     , Agent_core.Error.t )
     result
   =
-  if String.equal runtime_id "" then
-    Error (Agent_core.Error.Internal "runtime_id must be non-empty")
-  else
   let open Result.Syntax in
   let snapshot = Runtime.Routing.capture () in
   let lookup = Runtime.Routing.get_runtime_by_id snapshot in

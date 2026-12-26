@@ -199,6 +199,39 @@ let create_person_keeper t ~owner ~keeper_id ~engine_name =
          (Authz_keeper.error_detail err))
 ;;
 
+let assign_runtime t ~owner ~keeper_id ~runtime_id =
+  let provider_account_id =
+    get_id ~label:"provider_account" (Provider_account_id.of_string "account-fixture")
+  in
+  let integration_id = get_id ~label:"integration" (Integration_id.of_string "claude_code") in
+  let runtime_id = get_id ~label:"runtime_id" (Runtime_id.of_string runtime_id) in
+  let keeper_id = get_id ~label:"keeper_id" (Keeper_id.of_string keeper_id) in
+  get_ok
+    ~label:"provider account"
+    (Result.map_error
+       Authz_provider_account.error_to_string
+       (Authz_provider_account.link t.zone ~user_id:owner ~provider_account_id ~integration_id));
+  let (_ : Grant_id.t) =
+    get_ok
+      ~label:"runtime"
+      (Result.map_error
+         Authz_write.error_to_string
+         (Authz_runtime.make
+            t.zone
+            ~user_id:owner
+            ~provider_account_id
+            ~runtime_id
+            ~asked:{ Authz_runtime_event.model = "claude-sonnet-5"; effort = None; thinking = None }
+            ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
+            ~draw:(fresh_draw ())))
+  in
+  get_ok
+    ~label:"runtime assignment"
+    (Result.map_error
+       Authz_keeper.error_detail
+       (Authz_keeper.assign t.zone ~user_id:owner ~keeper_id ~runtime_id))
+;;
+
 let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keepers = []) f =
   let root = Filename.temp_dir "masc-rbac-fixture-" "" in
   Fun.protect

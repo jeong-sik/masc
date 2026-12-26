@@ -243,6 +243,13 @@ let with_shutdown_fence config keeper_name operation_id f =
     f
 ;;
 
+let pending_queue_actions config keeper_name =
+  let json = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name in
+  U.(json |> member "rows" |> to_list)
+  |> List.filter (fun row -> String.equal (json_string_member "source" row) "event_queue_pending")
+  |> List.map (json_string_member "next_action")
+;;
+
 let check_owner_action_for_pending_queue config keeper_name =
   let base_path = config.Workspace_utils_backend_setup.base_path in
   Masc_test_rbac_fixture.with_fixture ~base_path @@ fun accounts ->
@@ -257,11 +264,7 @@ let check_owner_action_for_pending_queue config keeper_name =
     Keeper_types_profile.invalidate_keeper_profile_snapshots ()
   in
   let check_action label expected =
-    let json = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name in
-    let actions = U.(json |> member "rows" |> to_list)
-      |> List.filter (fun row -> String.equal (json_string_member "source" row) "event_queue_pending")
-      |> List.map (json_string_member "next_action") in
-    check (list string) label [ expected ] actions
+    check (list string) label [ expected ] (pending_queue_actions config keeper_name)
   in
   declare "manual";
   check_action "an unregistered account cannot start the Keeper" "keeper_drain_event_queue";
@@ -322,6 +325,29 @@ let test_a_persons_patch_is_not_quoted () =
   check bool "a person's patch is not quoted to everybody" false (quoted "personal");
   Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
   check bool "an operator's is" true (quoted "fleet")
+;;
+
+(* A person can make a Keeper before they have a model for it. Until they
+   assign a Runtime, its queue waits for them and not for the Keeper. *)
+let test_a_persons_queue_waits_for_a_runtime () =
+  with_workspace
+  @@ fun config ->
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  Masc_test_rbac_fixture.with_fixture ~base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  let owner = accounts.worker_user_id and keeper_name = "personal" in
+  ensure_keeper config keeper_name;
+  Masc_test_rbac_fixture.create_person_keeper accounts ~owner ~keeper_id:keeper_name
+    ~engine_name:keeper_name;
+  Keeper_event_queue_persistence.persist ~base_path ~keeper_name
+    (queue_of_list
+       [ stimulus ~post_id:"bootstrap" ~arrived_at:100.0 Keeper_event_queue.Bootstrap ]);
+  check (list string) "the row asks for a Runtime" [ "assign_a_runtime" ]
+    (pending_queue_actions config keeper_name);
+  Masc_test_rbac_fixture.assign_runtime accounts ~owner ~keeper_id:keeper_name
+    ~runtime_id:"account-personal.claude-sonnet-5";
+  check (list string) "with one, the Keeper takes it" [ "keeper_drain_event_queue" ]
+    (pending_queue_actions config keeper_name)
 ;;
 
 let test_event_queue_pending_is_visible () =
@@ -2704,6 +2730,8 @@ let () =
             test_public_board_rows_withhold_unverified_identity
         ; test_case "event queue pending is visible" `Quick
             test_event_queue_pending_is_visible
+        ; test_case "a person's queue waits for a Runtime" `Quick
+            test_a_persons_queue_waits_for_a_runtime
         ; test_case "a person's patch is not quoted" `Quick
             test_a_persons_patch_is_not_quoted
         ; test_case "a settled composition row names what finished" `Quick

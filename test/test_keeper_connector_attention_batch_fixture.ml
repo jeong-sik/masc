@@ -53,7 +53,7 @@ let failed_outcome ~source_disposition ~route ~deferred_runtime_lane meta
     { meta
     ; failure =
         { Keeper_unified_turn.error = Agent_core.Error.Internal "test fixture"
-        ; runtime_id = "test-runtime"
+        ; runtime_id = Some "test-runtime"
         ; route
         ; source_disposition
         ; deferred_runtime_lane

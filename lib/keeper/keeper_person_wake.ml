@@ -31,6 +31,16 @@ let owned_by_a_person ~keeper_name =
   | Runtime_account_access.Authz_uncertain -> false
 ;;
 
+let waits_for_a_runtime ~keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Active_person_keeper { runtime_assigned; owner = _; keeper_id = _ } ->
+    Option.is_none runtime_assigned
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Registered_operator_keeper
+  | Runtime_account_access.Unregistered_keeper
+  | Runtime_account_access.Authz_uncertain -> false
+;;
+
 let opens_a_turn ~keeper_name =
   if owned_by_a_person ~keeper_name
   then fun (row : Keeper_event_queue.stimulus) -> row_opens_a_turn row.payload

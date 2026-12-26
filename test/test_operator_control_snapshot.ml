@@ -284,15 +284,17 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
       Alcotest.(check bool) "unowned source is ignored" true
         Yojson.Safe.Util.(keeper |> member "context_source" = `Null);
       (* The workspace leaves both intervals at their shipped defaults. *)
-      let check_interval field key =
-        let expected = float_of_int (Shipped_runtime_toml.int key) in
-        Alcotest.(check (float 0.0)) field expected
-          Yojson.Safe.Util.(keeper |> member field |> to_float)
+      let check_intervals row ~keepalive_s ~snapshot_s =
+        let check field expected =
+          Alcotest.(check (float 0.0)) field (float_of_int expected)
+            Yojson.Safe.Util.(row |> member field |> to_float)
+        in
+        check "keeper_keepalive_interval_s" keepalive_s;
+        check "keeper_snapshot_interval_s" snapshot_s
       in
-      check_interval "keeper_keepalive_interval_s"
-        Env_config_keeper.KeeperKeepalive.interval_sec_toml_key;
-      check_interval "keeper_snapshot_interval_s"
-        Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key;
+      check_intervals keeper
+        ~keepalive_s:(Shipped_runtime_toml.int Env_config_keeper.KeeperKeepalive.interval_sec_toml_key)
+        ~snapshot_s:(Shipped_runtime_toml.int Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key);
       Alcotest.(check string) "missing owner remains explicit" "not_observed"
         Yojson.Safe.Util.(
           keeper
@@ -306,10 +308,17 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
           |> member "input_tokens"
           |> to_int);
       Keeper_registry.For_testing.clear ();
+      (* A row read from disk also follows the active settings. Distinct values
+         catch swapped fields even if both shipped defaults become equal. *)
+      let keepalive_s = 317 and snapshot_s = 89 in
       let persisted_json =
-        Operator_control.snapshot_json ~view:"summary"
-          ~include_keepers:true ~include_messages:false
-          config
+        Masc_test_deps.with_file_owned_values
+          [ Env_config_keeper.KeeperKeepalive.interval_sec_env, string_of_int keepalive_s
+          ; Env_config_keeper.KeeperRuntime.snapshot_sec_env, string_of_int snapshot_s
+          ]
+          (fun () ->
+            Operator_control.snapshot_json ~view:"summary"
+              ~include_keepers:true ~include_messages:false config)
       in
       let persisted_keeper =
         match
@@ -322,6 +331,7 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
         | Some keeper -> keeper
         | None -> Alcotest.fail "expected persisted keeper in snapshot"
       in
+      check_intervals persisted_keeper ~keepalive_s ~snapshot_s;
       Alcotest.(check bool)
         "persisted token counters do not imply an observed last-turn usage"
         true
@@ -1102,15 +1112,31 @@ let test_a_keeper_whose_row_raises_is_reported_unread () =
   ensure_fs env;
   let dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
-    (* The row resolves an unassigned Keeper through the default route, and
-       this suite initializes none here. *)
-    (match Runtime.get_default_route () with
-     | exception Failure _ -> ()
-     | route ->
-       Alcotest.failf "building a row does not raise: a default route %S is initialized" route);
     let config = Workspace.default_config dir in
     ignore (Workspace.init config ~agent_name:None);
+    (* The metadata file keeps any finite time. The row writes it as a date,
+       and this one is past the last year the calendar can name. *)
+    let usage, (_ : Keeper_usage_resolution.cursor option) =
+      Keeper_usage_resolution.resolve
+        ~cursor:None
+        ~basis:Keeper_usage_resolution.Per_request
+        ~observation:
+          (Some
+             { Keeper_usage_resolution.input_tokens = 1
+             ; output_tokens = 1
+             ; cache_creation_input_tokens = None
+             ; cache_read_input_tokens = None
+             ; cost_usd = None
+             })
+        ~observed_at:1e18
+    in
     let meta = health_projection_meta ~total_turns:1 in
+    let meta =
+      { meta with runtime = { meta.runtime with last_usage_resolution = Some usage } }
+    in
+    (match Keeper_context_observation_projection.last_turn_usage_json_of_meta meta with
+     | exception Unix.Unix_error _ -> ()
+     | (_ : Yojson.Safe.t) -> Alcotest.fail "building this row does not raise");
     (match Keeper_meta_store.replace_snapshot config meta with
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
@@ -1122,6 +1148,36 @@ let test_a_keeper_whose_row_raises_is_reported_unread () =
       Yojson.Safe.Util.(
         keepers |> member Keeper_snapshot_unread.listing_field
         = Keeper_snapshot_unread.(listing_to_json Listed)))
+;;
+
+(* Before a model is chosen the Keeper is there all the same, and its row says
+   that it has no runtime. *)
+let test_a_keeper_without_a_runtime_keeps_its_row () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let dir = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+    let config = Workspace.default_config dir in
+    ignore (Workspace.init config ~agent_name:None);
+    let meta = health_projection_meta ~total_turns:1 in
+    (* The cases of this suite that load a runtime come after this one. *)
+    Alcotest.(check (option string)) "the Keeper has no runtime" None
+      (Keeper_meta_contract.runtime_route_of_keeper_name meta.name);
+    (match Keeper_meta_store.replace_snapshot config meta with
+     | Ok () -> ()
+     | Error detail -> Alcotest.fail detail);
+    let keepers = current_keepers config in
+    Alcotest.(check (list (pair string string))) "no Keeper is unread" []
+      (unread_keepers keepers);
+    let open Yojson.Safe.Util in
+    match
+      keepers |> member "items" |> to_list
+      |> List.find_opt (fun row -> row |> member "name" = `String meta.name)
+    with
+    | None -> Alcotest.fail "the Keeper is missing from the rows"
+    | Some row ->
+      Alcotest.(check (option string)) "the row names no runtime" None
+        (row |> member "runtime_id" |> to_string_option))
 ;;
 
 let test_an_unread_metadata_file_keeps_the_other_rows () =
@@ -1183,6 +1239,8 @@ let () =
             test_workspace_health_reads_the_severities_present
         ; Alcotest.test_case "a Keeper whose row raises is reported unread" `Quick
             test_a_keeper_whose_row_raises_is_reported_unread
+        ; Alcotest.test_case "a Keeper without a runtime keeps its row" `Quick
+            test_a_keeper_without_a_runtime_keeps_its_row
         ; Alcotest.test_case "an unread metadata file keeps the other rows" `Quick
             test_an_unread_metadata_file_keeps_the_other_rows
         ] );

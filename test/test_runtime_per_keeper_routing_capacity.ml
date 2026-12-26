@@ -440,7 +440,7 @@ let test_of_meta_projection_budgets_against_routed_runtime () =
     match
       Keeper_context_runtime.resolve_max_context_resolution_for_route
         ~requested_override:m.max_context_override
-        ~route:(KMC.runtime_id_of_meta m)
+        ~route:(Option.get (KMC.runtime_route_of_keeper_name m.name))
     with
     | Error error ->
         Alcotest.failf

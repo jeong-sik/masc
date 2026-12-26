@@ -61,6 +61,7 @@ type next_action =
   | Repair_operator_pending_confirms
   | Repair_keeper_meta_store
   | Assign_a_route_with_open_quota
+  | Assign_a_runtime
   | Reset_runtime_state
   | Wait_for_keeper_shutdown
   | Inspect_keeper_shutdown_reconciliation
@@ -92,6 +93,7 @@ let next_action_to_string = function
   | Repair_operator_pending_confirms -> "repair_operator_pending_confirms"
   | Repair_keeper_meta_store -> "repair_keeper_meta_store"
   | Assign_a_route_with_open_quota -> "assign_a_route_with_open_quota"
+  | Assign_a_runtime -> "assign_a_runtime"
   | Reset_runtime_state -> "reset_runtime_state"
   | Wait_for_keeper_shutdown -> "wait_for_keeper_shutdown"
   | Inspect_keeper_shutdown_reconciliation -> "inspect_keeper_shutdown_reconciliation"
@@ -765,6 +767,8 @@ let event_queue_observation ~now ~config ~keeper_name ~owner
      | [] -> []
      | pending ->
        let next_action = match event_queue_action ~config ~keeper_name owner with
+         | Drain_event_queue when Keeper_person_wake.waits_for_a_runtime ~keeper_name ->
+           Assign_a_runtime
          | Drain_event_queue -> Keeper_drain_event_queue
          | Operator_start_keeper -> Operator_start_keeper
        in

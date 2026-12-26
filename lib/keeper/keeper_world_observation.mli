@@ -379,6 +379,7 @@ type skip_reason =
   | Scheduled_autonomous_disabled
   | No_periodic_or_scheduled_stimulus
   | Reactive_disabled
+  | No_runtime_assigned
 
 (** Keeper cycle decision with non-empty reason list (NEL).
     [Run] guarantees at least one trigger reason.
@@ -532,5 +533,6 @@ val keeper_cycle_decision :
     due observation produce one [Scheduled_automation_due] reason even when a
     reaction opens the turn. Paused Keepers retain no running obligations.
     An observed message or due schedule starts no turn of a Keeper that a
-    person owns ({!Keeper_person_wake}).
+    person owns, and nothing starts one before that Keeper has a Runtime
+    ({!Keeper_person_wake}).
     This decision does not acknowledge any queued occurrence. *)

@@ -155,7 +155,7 @@ decoder 주석은 아직 "eleven" 이라고 적는다(`keeper_meta_json_parse.ml
 
 runtime 배정은 이미 이렇게 나뉘어 있다.
 `keeper_meta` 에는 runtime 칸이 없다.
-`runtime_id_of_meta` 는 이름만 보고 `runtime.toml` 에서 찾는다(`keeper_meta_contract.ml:368-396`).
+`runtime_route` 는 이름만 보고 찾는다(`keeper_meta_contract.ml:371-401`). 운영자의 Keeper 는 `runtime.toml` 에, 사람의 Keeper 는 권한 기록에 배정이 있다.
 이 RFC 는 같은 방법을 나머지 설정에 쓴다.
 
 ## 3. 결정

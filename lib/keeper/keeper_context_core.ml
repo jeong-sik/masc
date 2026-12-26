@@ -43,13 +43,10 @@ let context_of_agent_core_checkpoint (cp : Agent_core.Checkpoint.t) : working_co
 
 let checkpoint_for_persistence
     ~base_path:_
-    ~(runtime_id : string)
-    ~(keeper_name : string)
     ~(session : session_context)
     ~(agent_name : string)
     ~(ctx : working_context)
   : (Agent_core.Checkpoint.t, Keeper_transcript_unit.structural_error) result =
-  let _ = runtime_id, keeper_name in
   let checkpoint_context = Agent_core.Context.copy ~eio:true (agent_core_context_of_context ctx) in
   let checkpoint_messages = messages_of_context ctx in
   (* Canonical checkpoint history retains media blocks intact; dispatch-time
@@ -73,7 +70,6 @@ let checkpoint_for_persistence
 
 let save_agent_core_checkpoint_classified
     ~base_path
-    ~runtime_id
     ~keeper_name
     ~session
     ~agent_name
@@ -82,8 +78,6 @@ let save_agent_core_checkpoint_classified
   match
     checkpoint_for_persistence
       ~base_path
-      ~runtime_id
-      ~keeper_name
       ~session
       ~agent_name
       ~ctx
@@ -106,7 +100,6 @@ let save_agent_core_checkpoint_classified
 
 let save_agent_core_checkpoint
     ~base_path
-    ~runtime_id
     ~keeper_name
     ~session
     ~agent_name
@@ -115,7 +108,6 @@ let save_agent_core_checkpoint
   match
     save_agent_core_checkpoint_classified
       ~base_path
-      ~runtime_id
       ~keeper_name
       ~session
       ~agent_name

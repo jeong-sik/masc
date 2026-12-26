@@ -261,8 +261,9 @@ let test_a_rename_rewrites_fusion_seats () =
       declared.default_runtime_id;
     check (option string) "the running Keeper assignment follows the committed rename"
       (Some new_id) (Runtime.runtime_id_for_keeper keeper);
-    check string "the running default is the same renamed order" new_id
-      (Runtime.get_default_route ());
+    let running_default, _, _ = Runtime.get_default_route_and_runtimes () in
+    check (option string) "the running default is the same renamed order" (Some new_id)
+      running_default;
     match Runtime.resolve_assignment new_id with
     | `Lane lane ->
       check (list string) "the renamed order calls the same models, in order"

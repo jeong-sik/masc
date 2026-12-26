@@ -1,0 +1,66 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
+import { resolveRoute } from '../../routes/router'
+import { readWorldMemoryLocation } from '../knowledge/world-memory-location'
+import { StudyFeedback } from './study-feedback'
+import { readStudyRows } from './study-results'
+import { address, rows } from './study.test-fixture'
+
+afterEach(cleanup)
+
+it('reads the package score, recovery and open topics only from the named worker', () => {
+  const other = rows.map(row => ({ ...row, lane_id: row.lane_id.replace('live-7/', 'other/') }))
+  const results = readStudyRows([...other, ...rows], address)
+  expect(results.measures).toEqual({ score: { n: 2, d: 5 }, participation: { n: 5, d: 8 }, recovery: { n: 0, d: 0 } })
+  expect(results.answers.filter(entry => entry.askId === 's01-ask')).toHaveLength(3)
+  expect(results.topics[0]).toMatchObject({ name: 'asks', open: 2 })
+  expect(results.rounds.get('s01')).toEqual({ score: { n: 1, d: 2 }, pending: 0, skipped: 1, voided: 1 })
+  expect(results.review).toHaveLength(3)
+  expect(results.answers.find(item => item.askId === 's02-ask')).toMatchObject({
+    verdict: 'correct', expected: null, rationale: 'both are in the post',
+  })
+  expect(results.answers.find(item => item.askId === 's03-ask')).toMatchObject({
+    verdict: 'incorrect', expected: null, rationale: 'facts only',
+  })
+  expect(results.review.find(item => item.item === 'twice-judged')).toMatchObject({
+    verdict: 'incorrect', response: 'Facts', expected: null, explanation: null, rationale: 'facts only',
+  })
+  const amended = rows.map((row) => {
+    if (!('fields' in row) || !isRecord(row.fields) || row.fields.item_id !== 'twice-judged') return row
+    return { ...row, fields: { ...row.fields, response: { kind: 'chose', choice_ids: ['a'] }, explanation: 'outdated' } }
+  })
+  expect(readStudyRows(amended, address).review.find(item => item.item === 'twice-judged')).toMatchObject({
+    verdict: 'incorrect', expected: null, explanation: null, rationale: 'facts only',
+  })
+  expect(() => readStudyRows([...rows, ...rows], address)).toThrow()
+})
+
+it('opens the cited claim or exact artifact revision and retains the original quote', () => {
+  const snapshot = readStudyRows(rows, address)
+  const original = snapshot.answers.find(a => a.askId === 's01-ask')
+  if (!original) throw new Error('missing graded attempt')
+  const fact = 'wf-design/@detail & rationale'
+  const report = 'artifact-' + 'a'.repeat(32)
+  const data = { ...snapshot, answers: [{ ...original, sources: [
+    { kind: 'world_fact', source: '학습 규칙', pin: fact + '@' + 'a'.repeat(64), quote: '검토가 끝나야 채점한다.' },
+    { kind: 'artifact', source: '구현 보고서', pin: report + '@7', quote: '목록을 다시 확인한다.' },
+    { kind: 'repo_file', source: 'https://example.test', pin: 'b'.repeat(40) + ':docs/example.md', quote: '완료 기록' },
+  ] }] }
+  const leave = vi.fn()
+  const view = render(html`<${StudyFeedback} data=${data} askId="s01-ask" onLeave=${leave} />`)
+  const links = view.getAllByRole<HTMLAnchorElement>('link')
+  expect(links).toHaveLength(2)
+  const [memory, document] = links
+  if (!memory || !document) throw new Error('no source links')
+  expect(readWorldMemoryLocation(resolveRoute(memory.hash))).toEqual({ kind: 'claim', id: fact })
+  expect(resolveRoute(document.hash)).toMatchObject({
+    workspace: 'knowledge', subroute: 'artifacts', entityId: report, query: { revision: '7' },
+  })
+  expect(view.getByText('검토가 끝나야 채점한다.')).toBeTruthy()
+  memory.addEventListener('click', event => event.preventDefault())
+  fireEvent.click(memory)
+  expect(leave).toHaveBeenCalledTimes(1)
+})

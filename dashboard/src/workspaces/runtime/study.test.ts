@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
@@ -9,19 +7,15 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { observerConnected, resetObserverStateForTests, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { isRecord } from '../../lib/type-guards'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyControl, studyInstallation } from './study-control'
 import type { LaneAddonInstanceRow } from './types'
-import { loadStudy, readStudyRows } from './study-results'
+import { loadStudy } from './study-results'
+import { address, rows } from './study.test-fixture'
 import { openQuestion, progressOf, studyWindow } from './study-session'
 
-const address = {
-  instance_id: 'live-7', questions_lane: 'quiz/questions', topics_lane: 'quiz/topics', measures_lane: 'quiz/measures',
-  scorecard_lane: 'quiz/scorecard', sessions_lane: 'quiz/sessions', review_lane: 'quiz/review',
-}
 const base = { mode: 'single', free_text: { allowed: true } }
 const quiz = {
   declaration_id: 'study-a', title: '설계 퀴즈', ask_id: 's01-ask', asked_at: 100, context: null, study: address,
@@ -34,14 +28,6 @@ const quiz = {
 }
 const decoded = decodeLaneAddonAsksResponse({ asks: [quiz] }).asks[0]!
 
-// Same generated observation used to check the package and terminal.
-const observation: unknown = JSON.parse(readFileSync(resolve(__dirname,
-  '../../../../test/fixtures/operator_quiz/grading/observation.json'), 'utf8'))
-if (!isRecord(observation) || !Array.isArray(observation.rows)) throw new Error('grading fixture has no rows')
-const rows = observation.rows.map((row: unknown) => {
-  if (!isRecord(row) || typeof row.lane_id !== 'string') throw new Error('invalid grading fixture row')
-  return { ...row, lane_id: `${address.instance_id}/${row.lane_id}` }
-})
 const instance = { instance_id: address.instance_id, runtime_presence: 'live', configuration: { id: quiz.declaration_id }, stopping: false }
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value),
   { status, headers: { 'content-type': 'application/json' } })
@@ -329,31 +315,4 @@ describe('an operator in another workspace tab', () => {
     expect(view.queryByText('2 / 5')).toBeNull()
     expect(sent).toHaveLength(3)
   })
-})
-
-it('reads the package score, recovery and open topics only from the named worker', () => {
-  const other = rows.map(row => ({ ...row, lane_id: row.lane_id.replace('live-7/', 'other/') }))
-  const results = readStudyRows([...other, ...rows], address)
-  expect(results.measures).toEqual({ score: { n: 2, d: 5 }, participation: { n: 5, d: 8 }, recovery: { n: 0, d: 0 } })
-  expect(results.answers.filter(entry => entry.askId === 's01-ask')).toHaveLength(3)
-  expect(results.topics[0]).toMatchObject({ name: 'asks', open: 2 })
-  expect(results.rounds.get('s01')).toEqual({ score: { n: 1, d: 2 }, pending: 0, skipped: 1, voided: 1 })
-  expect(results.review).toHaveLength(3)
-  expect(results.answers.find(item => item.askId === 's02-ask')).toMatchObject({
-    verdict: 'correct', expected: null, rationale: 'both are in the post',
-  })
-  expect(results.answers.find(item => item.askId === 's03-ask')).toMatchObject({
-    verdict: 'incorrect', expected: null, rationale: 'facts only',
-  })
-  expect(results.review.find(item => item.item === 'twice-judged')).toMatchObject({
-    verdict: 'incorrect', response: 'Facts', expected: null, explanation: null, rationale: 'facts only',
-  })
-  const amended = rows.map((row) => {
-    if (!('fields' in row) || !isRecord(row.fields) || row.fields.item_id !== 'twice-judged') return row
-    return { ...row, fields: { ...row.fields, response: { kind: 'chose', choice_ids: ['a'] }, explanation: 'outdated' } }
-  })
-  expect(readStudyRows(amended, address).review.find(item => item.item === 'twice-judged')).toMatchObject({
-    verdict: 'incorrect', expected: null, explanation: null, rationale: 'facts only',
-  })
-  expect(() => readStudyRows([...rows, ...rows], address)).toThrow()
 })

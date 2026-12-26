@@ -104,6 +104,7 @@ export function ModelSeats(props: Props) {
       <details>
         <summary>패널과 심판 · ${seats.length}자리</summary>
         <div className="pb-approval-body">
+          <span>Claude Code와 Codex 같은 공식 클라이언트에는 웹 검색과 최대 출력 토큰 설정이 적용되지 않습니다.</span>
           ${seats.map((seat) => html`
             <div className="pb-approval-row" key=${seat.id} data-testid=${`pb-model-seat-${seat.id}`}>
               <div className="pb-approval-head">

@@ -35,27 +35,38 @@ test('every font that a page writes with is asked for, also where no text stands
   assert.ok(used.some(u => u.stack.includes('Point') && u.letters.includes('가')))
 })
 
-test('the ground cuts a word that would run out of its box, and none to make a box narrower', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {
+test('word widths survive intrinsic sizing while flexible columns can shrink', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {
   const browser = await startBrowser(program!)
   t.after(() => browser.close())
-  const page = await browser.open(), { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
-  await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style><p style="width: min-content">땅콩 알레르기</p><p style="width: 60px">incomprehensibilities</p>` })
+  const page = await browser.open()
+  const { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
+  const show = (body: string) => page.call('Page.setDocumentContent', {
+    frameId: frameTree.frame.id,
+    html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style>${body}`,
+  })
+  await show('<p style="width: min-content">땅콩 알레르기</p><p style="width: 60px">incomprehensibilities</p>')
   const { lines } = await page.run(readPage), [nuts, allergy, ...long] = lines
   assert.deepEqual([nuts?.text.trim(), allergy?.text.trim()], ['땅콩', '알레르기'])
   assert.equal(long.map(line => line.text.trim()).join(''), 'incomprehensibilities')
   assert.ok(long.every(line => line.w <= 60))
-})
 
-test('an address that is wider than the screen is told with its place, and its author can let it be cut', { skip: program ? false : 'there is no Chromium on this machine', timeout: 120_000 }, async t => {
-  const browser = await startBrowser(program!)
-  t.after(() => browser.close())
-  const page = await browser.open(), { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
-  const address = `example.org/${'a'.repeat(2000)}`, spilled = async (style: string) => {
-    await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style><div style="display: grid; grid-template-columns: 1fr auto"><p data-n="e2" style="${style}">${address}</p><p data-n="e3">열림</p></div>` })
-    const { spill, spilling } = await page.run(readPage)
-    return { runs: spill > 0, at: spilling }
-  }
-  const told = await spilled('')
-  assert.ok(told.runs && told.at.includes('e2'))
-  assert.deepEqual(await spilled('overflow-wrap: anywhere'), { runs: false, at: [] })
+  const address = `example.org/${'a'.repeat(2000)}`
+  const grid = (style: string) => show(`<div style="display:grid;grid-template-columns:1fr auto;width:320px">
+    <p data-n="e2" style="${style}">${address}</p><p data-n="e3">열림</p></div>`)
+  await grid('')
+  const bounds = await page.run(() => {
+    const track = document.querySelector('div')!
+    const label = track.lastElementChild!.getBoundingClientRect()
+    const area = track.getBoundingClientRect()
+    return { width: track.clientWidth, content: track.scrollWidth, labelInside: label.width > 0 && label.left >= area.left && label.right <= area.right }
+  })
+  assert.deepEqual(bounds, { width: 320, content: 320, labelInside: true })
+  const fits = await page.run(readPage)
+  assert.equal(fits.spill, 0)
+  assert.deepEqual(fits.spilling, [])
+
+  // An explicit minimum chosen by the author still takes precedence.
+  await grid('min-inline-size: min-content')
+  const overflow = await page.run(readPage)
+  assert.ok(overflow.spill > 0 && overflow.spilling.includes('e2'))
 })

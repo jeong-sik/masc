@@ -489,55 +489,6 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
                     Say.make ~ko:"필터에 일치하는 산출물 없음"
                       ~en:"No artifacts match filter"))
           else
-            let columns : Table.column list =
-              [
-                {
-                  id = "chk";
-                  header = Say.literal "✓";
-                  priority = 0;
-                  min_width = 2;
-                  max_width = Some 3;
-                  weight = 1;
-                  align = Table.Center;
-                };
-                {
-                  id = "name";
-                  header = Say.make ~ko:"이름" ~en:"Name";
-                  priority = 0;
-                  min_width = 14;
-                  max_width = None;
-                  weight = 3;
-                  align = Table.Left;
-                };
-                {
-                  id = "fmt";
-                  header = Say.make ~ko:"형식" ~en:"Fmt";
-                  priority = 1;
-                  min_width = 6;
-                  max_width = Some 9;
-                  weight = 1;
-                  align = Table.Left;
-                };
-                {
-                  id = "size";
-                  header = Say.make ~ko:"크기" ~en:"Size";
-                  priority = 2;
-                  min_width = 7;
-                  max_width = Some 10;
-                  weight = 1;
-                  align = Table.Right;
-                };
-                {
-                  id = "producer";
-                  header = Say.make ~ko:"생성자" ~en:"Producer";
-                  priority = 3;
-                  min_width = 10;
-                  max_width = Some 16;
-                  weight = 1;
-                  align = Table.Left;
-                };
-              ]
-            in
             let rows =
               List.map
                 (fun (a : Wire_artifacts.artifact_entry) ->
@@ -596,8 +547,8 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
             ignore
               (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang
                  ~col_gap:(Layout.table_col_gap bp) ~scroll:k.scroll_offset
-                 ~selected:sel ~focused:(Pane_focus.pane_focused model 0) ~columns
-                 rows)
+                 ~selected:sel ~focused:(Pane_focus.pane_focused model 0)
+                 ~columns:Knowledge_list_rows.artifact_columns rows)
       | ( Observed.Loading _
         | Observed.Absent
         | Observed.Unreported

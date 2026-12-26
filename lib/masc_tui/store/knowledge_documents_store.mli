@@ -73,6 +73,17 @@ val apply_wiki_search :
   observed_at:Clock.Mono.t -> Wire_wiki.wiki_search_response -> Knowledge_state.t -> Knowledge_state.t
 val apply_wiki_lint :
   observed_at:Clock.Mono.t -> Wire_wiki.wiki_lint_report -> Knowledge_state.t -> Knowledge_state.t
+type wiki_lint = {
+  tally : Wire_wiki.wiki_lint_tally;
+  duplicates : Wire_wiki.wiki_duplicate_candidate list;
+  orphans : string list;  (** Pages nothing links to. *)
+}
+
+val wiki_lint : Knowledge_state.t -> wiki_lint option
+(** What the last lint report says, or the index until one is read. *)
+
+val wiki_log_entries : Knowledge_state.t -> Wire_wiki.wiki_log_entry list
+
 val invalidate_artifacts : Knowledge_state.t -> Knowledge_state.t
 (** Reads admitted before this change can only provide a prior observation. *)
 

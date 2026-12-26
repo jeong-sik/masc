@@ -23,3 +23,6 @@ val short_hash : ?len:int -> string -> string
 val clamp_utf8_cursor : string -> int -> int
 (** Clamp byte offset [idx] into [[0; String.length s]] and align backward onto
     a UTF-8 codepoint boundary so slicing never splits a multi-byte character. *)
+
+val unique_strings : string list -> string list
+(** Each string once, where it first stands. *)

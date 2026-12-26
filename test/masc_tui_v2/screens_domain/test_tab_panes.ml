@@ -154,12 +154,19 @@ let skills ~rejections ~shadows : Wire_skills.skills_snapshot =
     rejections;
   }
 
-(* The rows the focused card of the Runtime screen shows, by the number in their
-   names. *)
+let render_screen (m : Model.t) =
+  match m.nav.workspace with
+  | Nav.Knowledge -> Screen_knowledge.render ~model:m
+  | Nav.Runtime -> Screen_runtime.render ~model:m
+  | Nav.Infra -> Screen_infra.render ~model:m
+  | Nav.Pulse | Nav.Work | Nav.Keepers ->
+      Alcotest.fail "drawn by another library"
+
+(* The rows the focused card shows, by the number in their names. *)
 let listed ~name (m : Model.t) =
   let rect = Pane_layout.body_rect m in
   let grid = Cell_grid.create ~cols:(Rect.right rect) ~rows:(Rect.bottom rect) in
-  Screen_runtime.render ~model:m ~cache:(Card.Cache.create ()) ~rect grid;
+  render_screen m ~cache:(Card.Cache.create ()) ~rect grid;
   let card =
     match Pane_layout.pane_rects m with
     | [ whole ] -> whole
@@ -178,11 +185,12 @@ let listed ~name (m : Model.t) =
     (fun i -> List.exists (Text_util.contains_ci ~needle:(name i)) lines)
     (List.init rows_in_list Fun.id)
 
+let press key m = fst (Update_nav_move.apply_move m key)
+
 (* Down to the last row that is drawn, and from the end back up to the first,
    the list stays where it is. The first row to leave is [heading], if there is
    one over the list. *)
 let check_list ?(heading = false) ~label ~name m =
-  let press key m = fst (Update_nav_move.apply_move m key) in
   let times n key m = List.fold_left (fun m _ -> press key m) m (List.init n Fun.id) in
   let first = listed ~name m in
   let shown = List.length first in
@@ -347,14 +355,17 @@ let addons_and_browser (runtime : Runtime_state.t) =
     addon_package_catalog = known packages;
   }
 
-let check_runtime_list ?heading what ~pane_index ~name set =
+let at_every_size what check =
   List.iter
     (fun (cols, rows) ->
-      let m =
-        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
-          ~lang:Say.Lang_en ()
-      in
       let label text = Printf.sprintf "%s at %dx%d: %s" what cols rows text in
+      check ~label
+        (Model.initial ~auth_session:Rbac.admin_session ~cols ~rows
+           ~lang:Say.Lang_en ()))
+    sizes
+
+let check_runtime_list ?heading what ~pane_index ~name set =
+  at_every_size what (fun ~label (m : Model.t) ->
       ignore
         (check_list ?heading ~label ~name
            {
@@ -362,7 +373,6 @@ let check_runtime_list ?heading what ~pane_index ~name set =
              nav = { m.nav with workspace = Nav.Runtime; pane_index };
              runtime = set m.runtime;
            }))
-    sizes
 
 let test_addons_slide_at_the_last_row () =
   let check what ~pane_index ~name set =
@@ -485,6 +495,161 @@ let test_spend_slides_at_the_last_row () =
       { runtime with active_tab = Nav.Runtime_efficiency_spend }
       |> Runtime_spend_store.apply_keeper_costs ~observed_at:Clock.Mono.zero spenders)
 
+let post_name = Printf.sprintf "post-%02d"
+let leaf_name = Printf.sprintf "leaf-%02d"
+let artifact_name = Printf.sprintf "work-%02d"
+
+let board_feed : Wire_board.board_feed =
+  let post i : Wire_board.board_post =
+    {
+      id = post_name i;
+      title = post_name i;
+      body = "";
+      author = "alpha";
+      hearth = None;
+      post_kind = Some Wire_board.Human_post;
+      visibility = Some Wire_board.Vis_public;
+      created_at_unix = 0.;
+      updated_at_unix = None;
+      score = 0;
+      comment_count = 0;
+      author_karma = Observed.unreported;
+      succession_chain_root_id = None;
+      chain_depth = None;
+      is_signal = true;
+      pinned = false;
+      attachments = [];
+      typed_media = [];
+    }
+  in
+  {
+    posts = List.init rows_in_list post;
+    count = rows_in_list;
+    sort_by = "recent";
+    signal_only = true;
+  }
+
+(* All under one topic. *)
+let wiki_index ~duplicates ~orphans : Wire_wiki.wiki_index =
+  let page i : Wire_wiki.wiki_page_summary =
+    {
+      slug = leaf_name i;
+      file = leaf_name i;
+      title = leaf_name i;
+      summary = "";
+      source = Wire_wiki.Source_research;
+      author = "alpha";
+      created = "2026-12-01";
+      updated = "2026-12-01";
+      revision = 1;
+      tags = [ "topic" ];
+      backlink_count = 0;
+      outgoing_link_count = 0;
+      sources_count = 0;
+      hearsay_count = 0;
+      sha256 = "";
+    }
+  in
+  {
+    pages_total = rows_in_list;
+    pages = List.init rows_in_list page;
+    lint =
+      {
+        counts =
+          {
+            broken_link = 0;
+            unsupported_link = 0;
+            broken_media_embed = 0;
+            broken_wiki_embed = 0;
+            broken_artifact_embed = 0;
+            invalid_embed = 0;
+            unsupported_embed = 0;
+            orphan = List.length orphans;
+            orphan_unconfirmed = 0;
+            missing_sources = 0;
+            hearsay_only = 0;
+            unreadable_page = 0;
+            revision_log_gap = 0;
+            revision_log_hole = 0;
+            duplicate_title_candidates = List.length duplicates;
+          };
+        orphans;
+        duplicate_title_candidates = duplicates;
+      };
+  }
+
+let wiki_log ~entries : Wire_wiki.wiki_log_response =
+  let entry idx : Wire_wiki.wiki_log_entry =
+    {
+      idx;
+      written_at_unix = 0.;
+      action = "edit";
+      revision = 1;
+      page = "other";
+      author = None;
+      note = None;
+    }
+  in
+  {
+    total_lines = entries;
+    entries = List.init entries entry;
+    unknown_action = 0;
+    unreadable_line = 0;
+    limit = entries;
+  }
+
+let artifact i : Wire_artifacts.artifact_entry =
+  {
+    id = artifact_name i;
+    revision = 1;
+    title = artifact_name i;
+    summary = "";
+    author = "alpha";
+    created_at_unix = 0.;
+    body = { sha256 = artifact_name i; bytes = 1; mime = "text/markdown" };
+  }
+
+let test_knowledge_slides_at_the_last_row () =
+  let observed_at = Clock.Mono.zero in
+  let check ?heading what ~name active_tab read =
+    at_every_size what (fun ~label (m : Model.t) ->
+        let opened =
+          {
+            m with
+            nav = { m.nav with workspace = Nav.Knowledge; pane_index = 0 };
+            knowledge = read { m.knowledge with active_tab };
+          }
+        in
+        (* The first page or artifact to be selected adds the row of open
+           documents over the list. *)
+        let at_end = press Keymap.End opened in
+        Alcotest.(check (list int))
+          (label "the first key goes to the end and the next one does not slide it")
+          (listed ~name at_end)
+          (listed ~name (press Keymap.Up at_end));
+        opened |> press Keymap.Down |> press Keymap.Up
+        |> check_list ?heading ~label ~name
+        |> ignore)
+  in
+  check "Board" ~name:post_name Nav.Knowledge_board
+    (Knowledge_board_store.apply_board ~observed_at board_feed);
+  check "Artifacts" ~name:artifact_name Nav.Knowledge_artifacts
+    (Knowledge_documents_store.apply_artifacts ~observed_at
+       (List.init rows_in_list artifact));
+  let twin : Wire_wiki.wiki_duplicate_candidate =
+    { page_a = "a"; title_a = "A"; page_b = "b"; title_b = "B"; reason = "title" }
+  in
+  List.iter
+    (fun (duplicates, orphans, entries) ->
+      check ~heading:true "Wiki" ~name:leaf_name Nav.Knowledge_wiki
+        (fun knowledge ->
+          knowledge
+          |> Knowledge_documents_store.apply_wiki_index ~observed_at
+               (wiki_index ~duplicates ~orphans)
+          |> Knowledge_documents_store.apply_wiki_log ~observed_at
+               (wiki_log ~entries)))
+    [ ([], [], 0); ([ twin ], [], 1); ([ twin; twin; twin ], [ "alone" ], 9) ]
+
 let world_graph ~scroll : Knowledge_state.memory_diagram_state =
   {
     request_id = 1;
@@ -549,6 +714,8 @@ let () =
           Alcotest.test_case "Connectors" `Quick
             test_connectors_slide_at_the_last_row;
           Alcotest.test_case "Spend" `Quick test_spend_slides_at_the_last_row;
+          Alcotest.test_case "Knowledge" `Quick
+            test_knowledge_slides_at_the_last_row;
         ] );
       ( "a click leaves the text where it was"
       , [

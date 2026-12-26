@@ -126,3 +126,14 @@ let short_hash ?(len = 8) s =
   let cap = Int.max 0 len in
   if String.length trimmed <= cap then trimmed
   else String.sub trimmed 0 (clamp_utf8_cursor trimmed cap)
+
+let unique_strings xs =
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun s ->
+      if Hashtbl.mem seen s then false
+      else begin
+        Hashtbl.add seen s ();
+        true
+      end)
+    xs

@@ -13,7 +13,7 @@ let clamp_for_pane (m : Model.t) =
       let viewport_rows = Surface_frame.estimated_viewport_rows m in
       match m.nav.workspace with
       | Nav.Work -> Update_nav_move_work.settle m
-      | Nav.Knowledge -> Update_nav_move_knowledge.settle ~viewport_rows m
+      | Nav.Knowledge -> Update_nav_move_knowledge.settle m
       | Nav.Runtime -> Update_nav_move_runtime.settle m
       | Nav.Infra -> Update_nav_move_infra.settle ~viewport_rows m
       | Nav.Pulse | Nav.Keepers -> m)

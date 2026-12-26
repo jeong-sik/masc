@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -47,6 +47,19 @@ test('concurrent weights of the same family are both stored with their licence',
     assert.equal(await readFile(join(folder, 'Dongle.licence.txt'), 'utf8'), licence)
   } finally {
     await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test('a folder whose index was damaged is filled again', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const fonts = openFonts(folder), family = families.get('dongle')!, style = { weight: '400', italic: false }, data = Buffer.from('fixture')
+  // What a machine leaves that went down while it wrote, and what no version of this program wrote.
+  for (const index of ['', '{"Dongle":[{"weig', '{"Dongle":7}', '{"Dongle":[null]}', '[]']) {
+    await writeFile(join(folder, 'fonts.json'), index)
+    assert.equal(await fonts.find(family, style), undefined, index)
+    await fonts.add(family, style, data, undefined)
+    assert.deepEqual(await fonts.find(family, style), data, index)
   }
 })
 

@@ -16,6 +16,16 @@ export interface Style { readonly weight: string; readonly italic: boolean }
 interface Kept extends Style { readonly file: string }
 /** What the folder holds of each family. */
 type Index = Record<string, Kept[]>
+const isKept = (one: unknown): one is Kept => typeof one === 'object' && one !== null
+  && 'weight' in one && typeof one.weight === 'string' && 'italic' in one && typeof one.italic === 'boolean' && 'file' in one && typeof one.file === 'string'
+
+/** An index that was damaged tells of nothing, so that its fonts are fetched again and it is written anew. */
+function indexIn(text: string): Index {
+  let told: unknown
+  try { told = JSON.parse(text) } catch { return {} }
+  const rows = typeof told === 'object' && told !== null ? Object.entries(told) : []
+  return Object.fromEntries(rows.map(([family, kept]) => [family, Array.isArray(kept) ? kept.filter(isKept) : []]))
+}
 
 export interface Unfetched { readonly family: string; readonly why: string }
 /** Hangul that a font with other Hangul does not have, so that the next font of its list draws it. */
@@ -58,7 +68,7 @@ const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 export function openFonts(folder: string): FontFolder {
   // Read anew each time: another program can have filled the folder since.
   const read = (): Promise<Index> => readFile(join(folder, 'fonts.json'), 'utf8')
-    .then(t => JSON.parse(t) as Index, (problem: NodeJS.ErrnoException) => { if (problem.code === 'ENOENT') return {}; throw problem })
+    .then(indexIn, (problem: NodeJS.ErrnoException) => { if (problem.code === 'ENOENT') return {}; throw problem })
   const write = async (name: string, data: Buffer | string) => {
     const stage = join(folder, `.${name}.${randomUUID()}`)
     try {

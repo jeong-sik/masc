@@ -20,9 +20,12 @@ type run_record = private {
 
 type error =
   | Invalid_task_id of { task_id : string; detail : string }
+  | Invalid_text of string
   | Missing_run of { task_id : string; path : string }
   | Missing_revision of { task_id : string; revision : int }
   | Invalid_run of { task_id : string; path : string }
+  | Unreadable_run of string
+  | Publication_refused of Workspace_utils.lease_commit_refusal
   | Storage_failure of string
 
 val error_to_string : error -> string
@@ -67,12 +70,13 @@ val init :
   agent_name:string option ->
   (run_record, error) result
 
-(** File-locked read-modify-write on [run.json]. [Missing_run] requires
-    initializing the run first; it does not create a record or plan. *)
+(** [revise] receives the locked current record. If another writer takes
+    over an expired lease, this write returns [Publication_refused] before
+    touching either the archive or the plan. [Missing_run] requires init. *)
 val update_plan :
   Workspace_utils.config ->
   task_id:string ->
-  content:string ->
+  revise:(run_record -> string) ->
   (run_record, error) result
 
 (** {1 Queries} *)

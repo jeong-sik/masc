@@ -46,12 +46,12 @@ let run_error ~tool_name ~start_time ~operation error =
   let detail = Run_eio.error_to_string error in
   let class_, effect_disposition, message =
     match error with
-    | Run_eio.Invalid_task_id _ | Run_eio.Missing_revision _ ->
+    | Run_eio.Invalid_task_id _ | Run_eio.Invalid_text _ | Run_eio.Missing_revision _ ->
       Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect, detail
     | Run_eio.Missing_run _ ->
       Tool_result.Workflow_rejection, Tool_result.Proven_pre_effect,
       detail ^ " Call masc_run_init for this task before setting its plan."
-    | Run_eio.Invalid_run _ ->
+    | Run_eio.Invalid_run _ | Run_eio.Unreadable_run _ | Run_eio.Publication_refused _ ->
       Tool_result.Runtime_failure, Tool_result.Proven_pre_effect, detail
     | Run_eio.Storage_failure _ ->
       Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown, detail
@@ -74,7 +74,7 @@ let handle_run_plan ~tool_name ~start_time ctx args : Tool_result.result =
   | Ok task_id ->
     match Json_util.assoc_member_opt "plan" args with
     | Some (`String content) ->
-      (match Run_eio.update_plan ctx.config ~task_id ~content with
+      (match Run_eio.update_plan ctx.config ~task_id ~revise:(Fun.const content) with
        | Ok run -> Tool_result.make_ok ~tool_name ~start_time ~data:(Run_eio.run_record_to_json run) ()
        | Error error -> run_error ~tool_name ~start_time ~operation:"update run plan" error)
     | Some (`Int _ | `Intlit _ | `Float _ | `Bool _ | `Assoc _ | `List _ | `Null) | None ->

@@ -89,7 +89,7 @@ let test_init_metadata_failure_is_not_success () =
   let task = "task-init-metadata" in
   let run_path = Masc.Run_eio.run_json_path config task in
   Workspace_utils.mkdir_p run_path;
-  require_failure Tool_result.Runtime_failure Tool_result.Effect_outcome_unknown
+  require_failure Tool_result.Runtime_failure Tool_result.Proven_pre_effect
     (call config "masc_run_init" [ "task_id", `String task ]);
   check bool "unwritable metadata target is preserved" true (Sys.is_directory run_path);
   let plan_path = Filename.concat (Filename.dirname run_path) "plan.md" in
@@ -242,7 +242,7 @@ let test_traversal_task_id_is_rejected () =
        (match Masc.Run_eio.init config ~task_id:bad_id ~agent_name:None with
         | Error _ -> ()
         | Ok _ -> fail ("Run_eio.init accepted invalid task_id: " ^ bad_id));
-       (match Masc.Run_eio.update_plan config ~task_id:bad_id ~content:"p" with
+       (match Masc.Run_eio.update_plan config ~task_id:bad_id ~revise:(Fun.const "p") with
         | Error (Masc.Run_eio.Invalid_task_id _) -> ()
         | Ok _ | Error _ -> fail ("Run_eio.update_plan did not return Invalid_task_id for: " ^ bad_id));
        (match Masc.Run_eio.get config ~task_id:bad_id with
@@ -258,26 +258,26 @@ let test_revisions memory () =
   let task = "task-revisions" in
   let fields = ["task_id", `String task] in
   let invoke name args = call config name (fields @ args) in
-  let get number =
+  let read_revision value =
     let name = "masc_run_get" in
-    let args = `Assoc (("revision", `Int number) :: fields) in
-    match Masc.Tool_input_validation.validate ~schema:(run_schema name) ~name ~args () with
-    | Ok (`Assoc validated) -> require_success (call config name validated)
+    let args = `Assoc (("revision", value) :: fields) in
+    match Masc.Tool_input_validation.validate_args ~schema:(run_schema name) ~name ~args () with
+    | Ok (`Assoc validated) -> call config name validated
     | Ok _ -> fail "the schema lost the request body"
-    | Error rejection -> fail rejection.Masc.Tool_input_validation.message in
+    | Error rejection -> rejection in
   let plan text () =
     let saved = require_success (invoke "masc_run_plan" ["plan", `String text]) in
     saved |> member "revision" |> to_int, text in
   let check_saved number text =
-    let snapshot = get number in
+    let snapshot = require_success (read_revision (`Int number)) in
     let record = member "run" snapshot in
     check int "the requested revision" number (member "revision" record |> to_int);
     check string "the selected plan" text (member "plan" snapshot |> to_string);
     check string "metadata and content belong to the same write" text (member "plan" record |> to_string) in
   let refuse name args =
     require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect (invoke name args) in
-  List.iter (fun n -> refuse "masc_run_get" ["revision", n])
-    [`Int 0; `Int (-1); `Null; `String "1"; `Float 1.0];
+  require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect
+    (read_revision (`Int 0));
   let path = Masc.Run_eio.run_json_path config task in
   check bool "reading history does not create the run" false (Sys.file_exists path);
   let initial = require_success (invoke "masc_run_get" []) in
@@ -289,6 +289,11 @@ let test_revisions memory () =
   check (pair int int) "no lost concurrent update" (1, 2) (fst a, fst b);
   check_saved 0 "";
   List.iter (fun (number, text) -> check_saved number text) [a; b];
+  check string "the host normalizes a whole JSON number to revision one" (snd a)
+    (require_success (read_revision (`Float 1.0)) |> member "plan" |> to_string);
+  List.iter (fun value ->
+      require_failure Tool_result.Policy_rejection Tool_result.Proven_pre_effect (read_revision value))
+    [`Int (-1); `Null; `String "1"; `Float 1.5];
   Fs_compat.save_file (Filename.concat (Filename.dirname path) "plan.md") "outside edit";
   let latest = require_success (invoke "masc_run_get" []) in
   check string "the mirror cannot override the latest plan" (snd b) (member "plan" latest |> to_string);
@@ -327,12 +332,77 @@ let test_archive_failure () =
   Fs_compat.save_file first (Fs_compat.load_file (Masc.Run_eio.run_json_path config "other"));
   refused ();
   Fs_compat.save_file first "{}";
+  refused ();
+  Unix.unlink first;
+  Unix.mkdir first 0o700;
   refused ()
+
+let test_lease_takeover () =
+  with_workspace @@ fun config ->
+  let task_id = "task-takeover" in
+  let call_for_task name fields = call config name (("task_id", `String task_id) :: fields) in
+  ignore (require_success (call_for_task "masc_run_init" []));
+  let expiring = { config with Workspace_utils.lock_expiry_minutes = 0 } in
+  let have_snapshot, signal_snapshot = Eio.Promise.create () in
+  let committed, signal_commit = Eio.Promise.create () in
+  let (), replacement = Eio.Fiber.pair
+    (fun () ->
+      let stale = Masc.Run_eio.update_plan expiring ~task_id ~revise:(fun current ->
+        Eio.Promise.resolve signal_snapshot ();
+        Eio.Promise.await committed;
+        current.plan ^ "stale") in
+      match stale with
+      | Error (Masc.Run_eio.Publication_refused (Workspace_utils.Lease_lost _)) -> ()
+      | Error error -> fail (Masc.Run_eio.error_to_string error)
+      | Ok _ -> fail "a former holder published after the takeover")
+    (fun () ->
+      Eio.Promise.await have_snapshot;
+      let saved = require_success (call_for_task "masc_run_plan" ["plan", `String "new"]) in
+      Eio.Promise.resolve signal_commit ();
+      saved) in
+  let open Yojson.Safe.Util in
+  let latest = require_success (call_for_task "masc_run_get" []) in
+  check int "exactly one successor" 1 (member "revision" replacement |> to_int);
+  check bool "latest metadata still belongs to the winner" true (Yojson.Safe.equal replacement (member "run" latest));
+  let first = require_success (call_for_task "masc_run_get" ["revision", `Int 0]) in
+  check string "first plan retained" "" (member "plan" first |> to_string);
+  let dir = Filename.dirname (Masc.Run_eio.run_json_path config task_id) in
+  check string "the former holder cannot change the copy" "new"
+    (Fs_compat.load_file (Filename.concat dir "plan.md"))
+
+let test_task_names_and_text memory () =
+  with_workspace ~memory @@ fun config ->
+  let open Yojson.Safe.Util in
+  let tasks = ["team"; "team:one"; "team::one"] in
+  let invoke id name fields = call config name (("task_id", `String id) :: fields) in
+  let reject = require_failure Tool_result.Workflow_rejection Tool_result.Proven_pre_effect in
+  let text id = id ^ "\r\n\t계획" in
+  List.iter (fun id ->
+    reject (invoke id "masc_run_init" ["agent_name", `String "bad\012agent"]);
+    ignore (require_success (invoke id "masc_run_init" ["agent_name", `String id]));
+    let saved = require_success (invoke id "masc_run_plan" ["plan", `String (text id)]) in
+    check int "first change" 1 (member "revision" saved |> to_int);
+    reject (invoke id "masc_run_plan" ["plan", `String "a\012b"]);
+    reject (invoke id "masc_run_plan" ["plan", `String "\255"])) tasks;
+  List.iter (fun id ->
+    let read n = require_success (invoke id "masc_run_get" ["revision", `Int n]) in
+    let latest = require_success (invoke id "masc_run_get" []) in
+    check string "same owner in archive" id (read 0 |> member "run" |> member "agent_name" |> to_string);
+    check string "plan unchanged" (text id) (member "plan" (read 1) |> to_string);
+    check int "rejected text never advanced the head" 1 (latest |> member "run" |> member "revision" |> to_int);
+    let dir = Filename.dirname (Masc.Run_eio.run_json_path config id) in
+    check string "accepted bytes on disk" (text id) (Fs_compat.load_file (Filename.concat dir "plan.md"))) tasks;
+  let listing = require_success (call config "masc_run_list" []) in
+  check (list string) "list the distinct task names" (List.sort String.compare tasks)
+    (rows_of listing |> List.map (fun row -> member "task_id" row |> to_string) |> List.sort String.compare)
 
 let () = run "Run tool workflow" [ "plan", [
   test_case "file revisions survive handoff and concurrent saves" `Quick (test_revisions false);
   test_case "memory revisions survive handoff and concurrent saves" `Quick (test_revisions true);
   test_case "archive failure, wrong snapshot and wrong task" `Quick test_archive_failure;
+  test_case "an expired writer cannot publish over its successor" `Quick test_lease_takeover;
+  test_case "file task namespaces and plan text" `Quick (test_task_names_and_text false);
+  test_case "memory task namespaces and plan text" `Quick (test_task_names_and_text true);
   test_case "missing init then successful plan readback" `Quick test_initialize_after_missing_plan;
   test_case "invalid stored record remains a runtime failure" `Quick test_invalid_record_is_not_a_missing_precondition;
   test_case "storage failure remains uncertain" `Quick test_storage_failure_does_not_claim_pre_effect;

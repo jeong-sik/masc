@@ -2,40 +2,6 @@
 
 open Masc
 
-let config = Workspace.default_config "/tmp/public-activity-window-test"
-
-let test_activity_events_cache_retains_last_good () =
-  let now_value = ref 100.0 in
-  let now () = !now_value in
-  let calls = ref 0 in
-  let cache = Public_activity_window.For_testing.make_cache () in
-  let refresh compute =
-    Public_activity_window.For_testing.refresh
-      ~config ~now ~ttl:10.0 ~cache compute
-  in
-  let dummy1 = `String "e1" in
-  let dummy2 = `String "e2" in
-  let first = refresh (fun ~keep:_ -> incr calls; dummy1) in
-  Alcotest.(check string) "first success" "e1"
-    (Yojson.Safe.Util.to_string first);
-  now_value := 105.0;
-  let hit = refresh (fun ~keep:_ -> incr calls; dummy2) in
-  Alcotest.(check string) "fresh hit" "e1"
-    (Yojson.Safe.Util.to_string hit);
-  Alcotest.(check int) "fresh hit skips callback" 1 !calls;
-  now_value := 111.0;
-  let fallback = refresh (fun ~keep:_ -> incr calls; failwith "refresh failed") in
-  Alcotest.(check string) "failed refresh keeps last good" "e1"
-    (Yojson.Safe.Util.to_string fallback);
-  let cold_cache = Public_activity_window.For_testing.make_cache () in
-  Alcotest.check_raises "cold failure aborts publish" (Failure "cold")
-    (fun () ->
-       ignore
-         (Public_activity_window.For_testing.refresh
-            ~config ~now ~ttl:10.0 ~cache:cold_cache
-            (fun ~keep:_ -> failwith "cold")))
-;;
-
 let test_activity_events_revalidate_public_parents () =
   Masc_test_deps.ensure_rng_initialized ();
   Eio_main.run @@ fun env ->
@@ -85,31 +51,38 @@ let test_activity_events_revalidate_public_parents () =
     ~payload:(`Assoc [ "tool_name", `String board_tool
       ; "success", `Bool true; "tool_io_redacted", `Bool true ]) ());
   let cache = Public_activity_window.For_testing.make_cache () in
-  let calls = ref 0 in
-  let refresh compute = Public_activity_window.For_testing.refresh
-    ~config ~now:(fun () -> 100.) ~ttl:10.0 ~cache compute in
-  let compute ~keep = incr calls; Activity_graph.recent_json_response config ~raw_limit:1000 ~keep () in
-  let first = refresh compute in
-  let text = Yojson.Safe.to_string first in
+  let window_at at =
+    match Public_activity_window.For_testing.refresh ~config ~now:(fun () -> at) ~cache with
+    | Ok window -> window
+    | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  in
+  let count (window : Activity_graph.newest) = List.length window.events in
+  let first = window_at 100. in
+  let text =
+    String.concat "\n"
+      (List.map
+         (fun event -> Yojson.Safe.to_string (Activity_graph.event_to_yojson event))
+         first.events)
+  in
   Alcotest.(check bool) "old private/orphan rows are filtered" false
     (String_util.contains_substring text "private body"
      || String_util.contains_substring text "orphaned old body");
-  Alcotest.(check int) "public row and redacted tool metadata remain" 2
-    Yojson.Safe.Util.(first |> member "count" |> to_int);
-  let second = refresh compute in
-  Alcotest.(check bool) "warm projection is reused" true (first == second);
-  Alcotest.(check int) "warm request does not rescan Activity" 1 !calls;
+  Alcotest.(check int) "public row and redacted tool metadata remain" 2 (count first);
+  ignore (Activity_graph.emit config ~kind:"agent.joined" ~payload:(`Assoc []) ());
+  Alcotest.(check bool) "the window is kept for ten seconds" true (first == window_at 109.);
+  Alcotest.(check int) "and read again after them" 3 (count (window_at 110.));
   ignore (Result.get_ok (Board_dispatch.delete_post ~authorization:Board.Operator_deletion ~post_id:public_id));
-  Alcotest.check_raises "deleted parent cannot authorize fallback" (Failure "refresh failed")
-    (fun () -> ignore (refresh (fun ~keep:_ -> failwith "refresh failed")));
-  let after = refresh compute in
-  Alcotest.(check int) "deletion invalidates the still-warm projection" 2 !calls;
-  Alcotest.(check int) "deleted parent is absent but tool metadata remains" 1
-    Yojson.Safe.Util.(after |> member "count" |> to_int)
+  Alcotest.(check int) "a deleted parent takes its event out of a window still in its time" 2
+    (count (window_at 111.));
+  let store = Dated_jsonl.Store.(dir (at (Workspace_utils.dated_store_root config) Root.Activity_events)) in
+  Fs_compat.remove_tree store;
+  Fs_compat.save_file store "not a folder";
+  match Public_activity_window.For_testing.refresh ~config ~now:(fun () -> 200.) ~cache with
+  | Error (Dated_jsonl.Not_a_directory { path }) -> Alcotest.(check string) "the store" store path
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  | Ok window -> Alcotest.failf "%d events from a store that does not read" (count window)
 ;;
 
 let () = Alcotest.run "Public_activity_window" [
   "window", [
-    Alcotest.test_case "last-good requires valid authority" `Quick test_activity_events_cache_retains_last_good;
     Alcotest.test_case "Public parents are revalidated" `Quick test_activity_events_revalidate_public_parents]]
-;;

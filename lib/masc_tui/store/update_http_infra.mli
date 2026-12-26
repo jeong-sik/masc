@@ -54,7 +54,7 @@ val system_logs :
 
 val activity_events :
   now:Clock.Mono.t ->
-  (Wire_infra.activity_event_item list * int, Msg.http_error) result ->
+  (Wire_infra.activity_event_item list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

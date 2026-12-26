@@ -741,6 +741,17 @@ let non_runtime_publication_recovery_provider =
   Masc.Keeper_publication_recovery_availability.non_runtime_provider
 ;;
 
+(** The newest [limit] activity events that [keep] accepts, oldest first. A
+    store that does not read, or holds a row that is not an event, fails the
+    test. *)
+let newest_activity config ~limit ~keep =
+  match Activity_graph.newest config ~limit ~keep () with
+  | Ok { events; unreadable_rows = 0 } -> events
+  | Ok { events = _; unreadable_rows } ->
+    Alcotest.failf "%d activity rows are not events" unreadable_rows
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+
+
 let rng_initialized = Atomic.make false
 
 let ensure_rng_initialized () =

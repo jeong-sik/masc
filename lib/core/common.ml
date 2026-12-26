@@ -339,6 +339,13 @@ let is_tool_call_read_index_file path =
 
 let tool_call_continuity_dirname = ".continuity"
 
+let activity_sequence_filename = "_seq"
+let activity_lock_name = "_stream"
+
+let is_activity_side_file name =
+  String.equal name activity_sequence_filename
+  || String.equal name (Storage_lock_path.sidecar activity_lock_name)
+
 let chat_operation_store_basename = "chat-operations.sqlite3"
 
 let chat_operation_store_sidecar_filenames =

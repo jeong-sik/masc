@@ -7,6 +7,8 @@ type source = Activity | Audit
 
 val sources : source list
 
+val store : source -> Dated_jsonl.Store.Root.t
+
 val source_name : source -> string
 
 type position = { file : string; device : int; inode : int; before : int; anchor : string }

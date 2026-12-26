@@ -724,10 +724,10 @@ let test_verdict_activity_tracks_the_committed_terminal () =
              | Error error -> Alcotest.fail (D.masc_error_to_string error));
             Alcotest.(check string) "committed terminal" terminal
               (D.task_status_to_string (status ()));
-            let events = Activity_graph.list_events config ~after_seq:0 ~limit:20
+            let events = Masc_test_deps.newest_activity config ~limit:20
               ~keep:(fun event -> match event.Activity_graph.subject with
                 | Some subject -> String.equal subject.kind "task" && String.equal subject.id task_id
-                | None -> false) () in
+                | None -> false) in
             Alcotest.(check (list string)) "events describe committed states"
               [ "task.claimed"; "task.started"; "task.submit_for_verification"; terminal_kind ]
               (List.map (fun (event : Activity_graph.event) -> event.kind) events))))
@@ -786,11 +786,10 @@ let test_verdict_activity_carries_what_the_evaluator_read () =
              | Ok _ -> ()
              | Error error -> Alcotest.fail (D.masc_error_to_string error));
             let events =
-              Activity_graph.list_events config ~after_seq:0 ~limit:20
+              Masc_test_deps.newest_activity config ~limit:20
                 ~keep:(fun event -> match event.Activity_graph.subject with
                   | Some subject -> String.equal subject.kind "task" && String.equal subject.id task_id
                   | None -> false)
-                ()
             in
             (match
                List.find_opt

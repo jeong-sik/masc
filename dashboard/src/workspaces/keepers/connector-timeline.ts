@@ -387,7 +387,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     observer.observe(nav)
     return () => observer.disconnect()
   }, [filters.services, counts])
-  const shown = useMemo(() => results.slice(0, limit), [results, limit])
+  // A new row may push the keyboard selection just beyond the last page.
+  // Locate it before slicing so it never unmounts or loses its group.
+  const selectedIndex = useMemo(() => cursorRow === null ? -1
+    : results.findIndex(row => row.id === cursorRow), [results, cursorRow])
+  const extent = Math.max(limit, selectedIndex + 1)
+  const shown = useMemo(() => results.slice(0, extent), [results, extent])
   // The one-column list shows a turn's calls behind one line; columns keep
   // every call in its own cell so a column stays a column.
   // A direct receipt link always keeps its target at the top level.
@@ -402,8 +407,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const navCount = items.length
   const cursorIndex = cursorRow === null ? -1 : itemForRow(items, cursorRow)
   useLayoutEffect(() => {
-    if (cursorRow !== null && cursorIndex < 0) setCursorRow(null)
-  }, [cursorRow, cursorIndex])
+    if (cursorRow !== null && selectedIndex < 0) setCursorRow(null)
+    // Keep the gained rows when moving back up. The next down key can
+    // then return to the same row, even after several live insertions.
+    if (extent > limit) setLimit(extent)
+  }, [cursorRow, selectedIndex, extent, limit])
   // Changing the layout or the time unit is an explicit action. A new
   // page may move the selected row while the reader is looking elsewhere.
   useLayoutEffect(() => {
@@ -487,12 +495,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [focused, navCount, remaining, cursorIndex, items])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!openReceipts.size) return
-    const visible = new Set(shown.map(row => row.id))
-    const kept = [...openReceipts].filter(id => visible.has(id))
-    if (kept.length !== openReceipts.size) setOpenReceipts(new Set(kept))
-  }, [shown, openReceipts, setOpenReceipts])
+    const kept = new Set<string>()
+    for (const row of results) {
+      if (row.flow === 'in' && openReceipts.has(row.id)) kept.add(row.id)
+      if (kept.size === openReceipts.size) return
+    }
+    setOpenReceipts(kept)
+  }, [results, openReceipts, setOpenReceipts])
   const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
   useEffect(() => {
     const prior = lastChoice.current

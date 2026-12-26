@@ -239,7 +239,7 @@ function PlanSheet(props: SheetProps) {
                   </label>
                 `}
                 ${!choices.options.some((option) => option.availability === 'available') && html`
-                  <p>사용할 수 있는 개인 런타임이 없습니다. 현재는 Claude Code 연결을 지원합니다.
+                  <p>사용할 수 있는 개인 런타임이 없습니다. 도구 격리를 지원하는 계정을 연결하고 목록을 다시 읽어 주세요.
                     <a href=${'#' + ROUTE.accountProviders}>${openScreenLabel(ROUTE.accountProviders)}</a>
                   </p>
                 `}

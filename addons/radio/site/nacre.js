@@ -347,11 +347,13 @@
       note.hidden = !show || open === now;
       if (!show) return;
       const onAir = open === now;
-      const state = live ? words.onAir : words.waiting;
       badge.textContent = hours(show);
       badge.hidden = !badge.textContent;
-      door.setAttribute("aria-label", [show.title, hours(show), onAir ? state : ""].filter(Boolean).join(", "));
-      people.replaceChildren(...cast(show, onAir, spoken).map(({ name, here }) => {
+      const who = cast(show, onAir, spoken);
+      // This label replaces the words inside the door, so it names the people too.
+      door.setAttribute("aria-label", [show.title, hours(show), onAir && live ? words.onAir : "",
+        ...who.map(({ name, here }) => here ? name : `${name} (${words.away})`)].filter(Boolean).join(", "));
+      people.replaceChildren(...who.map(({ name, here }) => {
         const tag = document.createElement("span");
         tag.className = here ? "" : "is-away";
         tag.textContent = name;
@@ -377,14 +379,14 @@
         const el = drawerAt(k, area);
         const item = shows[index];
         const [tag, name] = el.children;
-        const current = Boolean(item) && index === now;
+        const onAirNow = Boolean(item) && index === now && live;
         el.disabled = !item;
-        el.classList.toggle("is-live", current && live);
+        el.classList.toggle("is-live", onAirNow);
         el.classList.toggle("is-open", Boolean(item) && index === open);
-        tag.textContent = !item ? "" : current ? state : words.at(item);
+        tag.textContent = !item ? "" : onAirNow ? words.onAir : words.at(item);
         name.textContent = item?.title ?? "";
         el.setAttribute("aria-label", item
-          ? [item.title, hours(item), current ? state : ""].filter(Boolean).join(", ") : words.empty);
+          ? [item.title, hours(item), onAirNow ? words.onAir : ""].filter(Boolean).join(", ") : words.empty);
         el.setAttribute("aria-pressed", String(Boolean(item) && index === open));
         el.onclick = item ? () => choose(index) : null;
       });
@@ -599,7 +601,10 @@
         shows = next.shows;
         live = next.live;
         spoken = next.spoken;
-        const place = sameNow && opened ? shows.findIndex((s) => s.title === opened.title && s.start_hour === opened.start_hour) : -1;
+        // The door follows the station to a new programme, and stays put when none is named.
+        const place = opened && (sameNow || next.now < 0)
+          ? shows.findIndex((s) => s.title === opened.title && s.start_hour === opened.start_hour)
+          : -1;
         now = next.now;
         open = place >= 0 ? place : Math.max(0, now);
         label();

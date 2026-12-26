@@ -332,6 +332,8 @@
       if (el) el.textContent = "";
     }
     $("more").hidden = true;
+    schedule = null;
+    cabinet?.show({ shows: [], now: -1, live: false, spoken: new Set() });
     clearNowPlaying();
     renderReactions({});
     syncSseUi("polling");
@@ -396,7 +398,6 @@
     hero: $("hero"), scene: $("nacre-scene"), tide: $("nacre-tide"), box: $("cabinet"), note: $("cabinet-note"),
     words: {
       get onAir() { return requestText("ON AIR", "방송 중"); },
-      get waiting() { return requestText("STANDBY", "준비 중"); },
       get away() { return requestText("Has not spoken yet", "아직 말하지 않았습니다"); },
       get empty() { return requestText("Empty drawer", "빈 서랍"); },
       at: (show) => Number.isInteger(show.start_hour) ? requestText(`${show.start_hour}:00`, `${show.start_hour}시`) : "",
@@ -406,7 +407,8 @@
   const STANDBY_SUFFIX = " (Standby)";
   const SPEAKER_PAGE_SIZE = 60;
   let stationName = "";
-  let schedule = [];
+  // Null until /station answers for this channel. An unread schedule is not an empty one.
+  let schedule = null;
   // Who has spoken on the programme on air, kept until the next one starts.
   let voices = { key: null, names: new Set() };
 
@@ -452,18 +454,26 @@
   }
 
   function updateCabinet() {
-    if (!cabinet || !lastOnAir || lastOnAir.continuity) return;
-    const { channel, show, playing, state } = lastOnAir;
-    const key = `${channel.id}@${show?.start ?? ""}`;
-    if (voices.key !== key) {
-      voices = { key, names: new Set() };
-      if (Number.isFinite(show?.start)) recallVoices(show.start);
+    if (!cabinet || !schedule) return;
+    // In a station break the receiver answers instead, and while reconnecting nobody
+    // does. Neither says which programme is on air.
+    const air = lastOnAir && !lastOnAir.continuity ? lastOnAir : null;
+    const { show, playing } = air || {};
+    if (air) {
+      const key = `${air.channel.id}@${show?.start ?? ""}`;
+      if (voices.key !== key) {
+        voices = { key, names: new Set() };
+        if (Number.isFinite(show?.start)) recallVoices(show.start);
+      }
+      if (air.state === "live" && playing) hear(playing);
     }
-    if (state === "live" && playing) hear(playing);
     // A channel without a schedule is one programme that never closes.
-    const shows = schedule.length ? schedule : [{ title: channel.name, credit: show?.credit || playing?.speaker || "", concept: channel.description }];
-    const now = schedule.length ? shows.findIndex((s) => Number.isFinite(show?.start) && s.start === show.start) : 0;
-    cabinet.show({ shows, now, live: state === "live", spoken: voices.names });
+    const channel = lastOnAir?.channel;
+    const shows = schedule.length || !channel ? schedule
+      : [{ title: channel.name, credit: show?.credit || playing?.speaker || "", concept: channel.description }];
+    const now = !air ? -1 : !schedule.length ? 0
+      : shows.findIndex((s) => Number.isFinite(show?.start) && s.start === show.start);
+    cabinet.show({ shows, now, live: air?.state === "live", spoken: voices.names });
   }
 
   function formatSlotHours(show) {
@@ -1207,10 +1217,11 @@
       if (schedHead) {
         schedHead.textContent = selectedObj ? `${requestText("Schedule", "편성표")} · ${selectedObj.name}` : requestText("Channel Schedule", "편성표");
       }
-      renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
       stationName = data.station?.name || stationName;
       stationZone = data.station?.timezone || stationZone;
-      schedule = Array.isArray(data.schedule) ? data.schedule : [];
+      renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
+      // A receiver that has kept no schedule cannot say the station has none.
+      if (!data.continuity || data.schedule?.length) schedule = Array.isArray(data.schedule) ? data.schedule : [];
       updateCabinet();
     } catch (err) {
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
@@ -1348,6 +1359,7 @@
         // fired is still owed one fresh read after these requests settle.
         if (handoverTimer?.fired) sseAirPending = true;
         forgetPlayback();
+        updateCabinet();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();
         if (!finishing) window.RadioPlayer?.stop({ interrupted });

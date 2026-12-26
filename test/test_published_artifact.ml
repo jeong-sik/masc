@@ -832,6 +832,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
           [ "HTML content type", "content-type: text/html"
           ; "opaque sandbox", "content-security-policy: sandbox;"
           ; "no network subresources by default", "default-src 'none'"
+          ; "the fonts that the document carries", "font-src data:;"
           ; "no embedded documents", "frame-ancestors 'none'"
           ; "no sniffing", "x-content-type-options: nosniff"
           ; "no referrer", "referrer-policy: no-referrer"

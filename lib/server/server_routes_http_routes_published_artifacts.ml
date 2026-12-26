@@ -274,7 +274,7 @@ let shared_view_prefix = Published_artifact.shared_view_prefix
 let shared_view_headers =
   [ "content-security-policy",
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; \
-     base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+     font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   ; "x-content-type-options", "nosniff"
   ; "referrer-policy", "no-referrer"
   ; "cache-control", "no-store"

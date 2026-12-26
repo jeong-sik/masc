@@ -9,8 +9,10 @@
  */
 
 import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/signals-react'
-import { isPictureTheme, THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
+import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
+import { applyLocalPalette, paletteKey, parseChoice, parsePalette, readPalettes, selectedChoice, type LocalPalette, type PaletteError, type ThemeChoice } from './local-palettes'
+import { err, ok, type Result } from './result'
 import { persistentSignal } from './persisted-ui-signal'
 import { isRecord } from './type-guards'
 
@@ -37,7 +39,8 @@ export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'lis
 
 export interface UserPrefs {
   // Appearance
-  readonly theme: ThemePreset
+  readonly theme: ThemeChoice
+  readonly palettes: readonly LocalPalette[]
   readonly accent: AccentId
   readonly contrast: ContrastPref
   readonly language: LanguagePref
@@ -105,6 +108,7 @@ export const USER_PREFS_LIMITS = {
 
 export const DEFAULT_USER_PREFS: UserPrefs = {
   theme: 'dark',
+  palettes: [],
   accent: 'brass',
   contrast: 'auto',
   language: DEFAULT_UI_LANG,
@@ -164,9 +168,11 @@ function pickLanguage(raw: unknown, fallback: LanguagePref): LanguagePref {
 
 export function sanitizeUserPrefs(raw: unknown): UserPrefs {
   if (!isRecord(raw)) return DEFAULT_USER_PREFS
+  const palettes = readPalettes(raw.palettes)
 
   return {
-    theme: pickEnum(raw.theme, THEME_PRESETS, DEFAULT_USER_PREFS.theme),
+    palettes,
+    theme: parseChoice(raw.theme, palettes, DEFAULT_USER_PREFS.theme),
     accent: pickEnum(raw.accent, ACCENT_IDS, DEFAULT_USER_PREFS.accent),
     contrast: pickEnum(raw.contrast, CONTRAST_PREFS, DEFAULT_USER_PREFS.contrast),
     language: pickLanguage(raw.language, DEFAULT_USER_PREFS.language),
@@ -219,7 +225,7 @@ const systemHighContrast = signal(false)
 const forcedColors = signal(false)
 
 export const concreteTheme = computed<ConcreteThemePreset>(() => {
-  const preset = userPrefs.value.theme
+  const preset = selectedChoice(userPrefs.value).base
   return preset === 'system' ? (systemLight.value ? 'light' : 'dark') : preset
 })
 
@@ -248,7 +254,10 @@ function applyDocumentPrefs(): void {
   else root.dataset.contrast = contrast
 
   root.dataset.themePreset = concreteTheme.value
-  if (isPictureTheme(prefs.theme) && !contrastHidesArtwork.value) root.dataset.dashboardLook = prefs.theme
+  const preset = concreteTheme.value
+  const hidden = contrastHidesArtwork.value
+  applyLocalPalette(root, hidden ? undefined : prefs.palettes.find(p => paletteKey(p) === prefs.theme))
+  if (isPictureTheme(preset) && !hidden) root.dataset.dashboardLook = preset
   else delete root.dataset.dashboardLook
   root.dataset.accent = prefs.accent
   root.dataset.lang = prefs.language
@@ -274,6 +283,24 @@ export function updateUserPrefs(patch: Partial<UserPrefs>): UserPrefs {
   const next = sanitizeUserPrefs({ ...userPrefs.peek(), ...patch })
   storedPrefs.value = next
   return next
+}
+
+export function installPalette(raw: unknown): Result<LocalPalette, PaletteError> {
+  const parsed = parsePalette(raw)
+  if (!parsed.ok) return parsed
+  const next = parsed.value
+  const { palettes } = userPrefs.peek()
+  if (palettes.some(p => p.id === next.id)) return err('duplicate')
+  updateUserPrefs({ palettes: [...palettes, next], theme: paletteKey(next) })
+  return ok(next)
+}
+
+export function removePalette(palette: LocalPalette): void {
+  const { theme, palettes } = userPrefs.peek()
+  updateUserPrefs({
+    theme: theme === paletteKey(palette) ? palette.base : theme,
+    palettes: palettes.filter(item => item.id !== palette.id),
+  })
 }
 
 export function resetAppearancePrefs(): UserPrefs {
@@ -327,7 +354,7 @@ export function initUserPrefs(): () => void {
   if (typeof window === 'undefined') return () => {}
   const params = new URLSearchParams(window.location.search)
   const prefs = userPrefs.peek()
-  const theme = pickEnum(params.get('theme'), THEME_PRESETS, prefs.theme)
+  const theme = parseChoice(params.get('theme'), prefs.palettes, prefs.theme)
   const contrast = pickEnum(params.get('contrast'), CONTRAST_PREFS, prefs.contrast)
   const language = pickLanguage(params.get('lang'), prefs.language)
   const scheme = window.matchMedia?.('(prefers-color-scheme: light)')

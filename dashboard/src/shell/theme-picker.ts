@@ -2,7 +2,7 @@ import { useId, useRef, useState, type MouseEvent, type ReactElement } from 'rea
 import { createPortal } from 'react-dom'
 import { DialogOverlay } from '../components/common/dialog'
 import { ThemeChoices } from '../components/theme-choices'
-import { THEMES } from '../lib/appearance-names'
+import { selectedChoice } from '../lib/local-palettes'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { preventRepeatedEnter } from '../lib/keyboard'
@@ -13,7 +13,7 @@ export function ThemePicker(): ReactElement {
   const [open, setOpen] = useState(false)
   const selected = useRef<HTMLButtonElement>(null)
   const title = useId()
-  const name = resolveCopy(THEMES[userPrefs.value.theme].name)
+  const name = resolveCopy(selectedChoice(userPrefs.value).name)
   const label = resolveCopy({ ko: '테마', en: 'Theme' })
   const close = () => setOpen(false)
   return html`

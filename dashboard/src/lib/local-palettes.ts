@@ -1,0 +1,118 @@
+import { PICTURE_THEMES, THEMES, THEME_PRESETS, type ThemePreset } from './appearance-names'
+import { type BilingualCopy } from './copy'
+import { err, ok, type Result } from './result'
+import { isRecord } from './type-guards'
+
+const BASES = ['dark', 'light', ...PICTURE_THEMES] as const
+type Base = typeof BASES[number]
+export type PaletteKey = `palette:${string}`
+export type ThemeChoice = ThemePreset | PaletteKey
+
+/** A palette is data. Its base provides any artwork, typography and motion. */
+export interface LocalPalette {
+  readonly id: string
+  readonly name: string
+  readonly base: Base
+  readonly background: string
+  readonly panel: string
+  readonly text: string
+  readonly accent: string
+  readonly action: string
+}
+
+export function paletteKey(palette: LocalPalette): PaletteKey {
+  return `palette:${palette.id}`
+}
+
+export function parseChoice(raw: unknown, palettes: readonly LocalPalette[], fallback: ThemeChoice): ThemeChoice {
+  const preset = THEME_PRESETS.find(key => key === raw)
+  if (preset) return preset
+  const local = palettes.find(p => paletteKey(p) === raw)
+  return local ? paletteKey(local) : fallback
+}
+
+interface MenuChoice {
+  readonly key: ThemeChoice
+  readonly base: ThemePreset
+  readonly name: BilingualCopy
+  readonly keywords: readonly string[]
+}
+
+export function themeMenu(palettes: readonly LocalPalette[]): readonly MenuChoice[] {
+  return [
+    ...THEME_PRESETS.map(key => ({ key, base: key, ...THEMES[key] })),
+    ...palettes.map(p => ({
+      key: paletteKey(p), base: p.base, name: { ko: p.name, en: p.name }, keywords: [p.id],
+    })),
+  ]
+}
+
+export function selectedChoice(prefs: { theme: ThemeChoice; palettes: readonly LocalPalette[] }): MenuChoice {
+  return themeMenu(prefs.palettes).find(c => c.key === prefs.theme)
+    ?? { key: 'dark', base: 'dark', ...THEMES.dark }
+}
+
+const HEX = /^#[0-9a-f]{6}$/i
+const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
+const PALETTE_KEYS = new Set<keyof LocalPalette>(['id', 'name', 'base', 'background', 'panel', 'text', 'accent', 'action'])
+const BODY_CONTRAST = 7
+const ACTION_CONTRAST = 4.5
+
+function luminance(hex: string): number {
+  const channel = (offset: number) => {
+    const srgb = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+}
+
+function color(x: unknown): x is string {
+  return typeof x === 'string' && HEX.test(x)
+}
+
+export type PaletteError = 'format' | 'contrast' | 'duplicate' | 'read' | 'size'
+
+export function parsePalette(raw: unknown): Result<LocalPalette, PaletteError> {
+  if (!isRecord(raw) || Object.keys(raw).length !== PALETTE_KEYS.size) return err('format')
+  const { id, name, background, panel, text, accent, action } = raw
+  const base = BASES.find(candidate => candidate === raw.base)
+  if (!base || typeof id !== 'string' || !SLUG.test(id)
+      || typeof name !== 'string' || !name.trim() || name.length > 60 || /[\p{Cc}\p{Cf}]/u.test(name)
+      || !color(background) || !color(panel) || !color(text) || !color(accent) || !color(action)) {
+    return err('format')
+  }
+  const light = THEMES[base].scheme === 'light'
+  for (const surface of [background, panel]) {
+    const paper = luminance(surface) + 0.05
+    const ratio = (ink: string) => {
+      const glyph = luminance(ink) + 0.05
+      return light ? paper / glyph : glyph / paper
+    }
+    if (ratio(text) < BODY_CONTRAST || ratio(accent) < ACTION_CONTRAST || ratio(action) < ACTION_CONTRAST) {
+      return err('contrast')
+    }
+  }
+  return ok({ id, name: name.trim(), base, background, panel, text, accent, action })
+}
+
+export function readPalettes(raw: unknown): readonly LocalPalette[] {
+  if (!Array.isArray(raw)) return []
+  const entries = new Map<string, LocalPalette>()
+  for (const candidate of raw) {
+    const result = parsePalette(candidate)
+    if (result.ok && !entries.has(result.value.id)) entries.set(result.value.id, result.value)
+  }
+  return [...entries.values()]
+}
+
+const LOCAL_COLORS = ['background', 'panel', 'text', 'accent', 'action'] as const
+
+export function applyLocalPalette(root: HTMLElement, palette: LocalPalette | undefined): void {
+  if (palette) root.dataset.localPalette = palette.id
+  else delete root.dataset.localPalette
+  for (const key of LOCAL_COLORS) {
+    const property = `--palette-${key}`
+    if (palette) root.style.setProperty(property, palette[key])
+    else root.style.removeProperty(property)
+  }
+}

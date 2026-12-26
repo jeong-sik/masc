@@ -146,12 +146,20 @@ let play ~base_path ~keeper_name =
       |> ask_for
   in
   let receive : Wire.to_keeper -> unit = function
-    | Submit_operation { input; _ } ->
+    | Command_owner { request = _; command = Submit_operation { input; _ } } ->
       let text = Yojson.Safe.Util.(to_string (member "message" input)) in
       Eio.Fiber.fork ~sw (fun () -> do_as_told text)
     | Lending message -> Borrowing.receive borrowing message
     | Stop -> exit 0
-    | Call_answer _ | Standing _ | Deliver_stimulus _ | Board_answer _ -> ()
+    | Command_owner
+        { request = _
+        ; command =
+            ( Submit_interactive_operation _ | Edit_queued_operation _
+            | Move_queued_operation_to_end _ | Cancel_queued_operation _ | Run_next_operation _
+            | Pause_observed_turn _ | Pause_running_operation _ | Wake_operation_drain
+            | Apply_meta _ )
+        }
+    | Call_answer _ | Standing _ | Deliver_stimulus _ | Wake | Board_answer _ -> ()
   in
   (* As a [masc] ends without its workspace. *)
   Eio.Fiber.fork_daemon ~sw (fun () ->
@@ -164,9 +172,19 @@ let play ~base_path ~keeper_name =
       { keeper_name
       ; pid = Unix.getpid ()
       ; projection =
-          { phase = "running"; turn_in_flight = false; queued_operations = 0
-          ; running_operation = None; pending_stimuli = 0
-          }
+          Server_keeper_process_owner.observation_to_wire ~pending_stimuli:0
+            { phase = Running
+            ; conditions = { Keeper_state_machine.default_conditions with fiber_alive = true }
+            ; turn_in_flight = None
+            ; operations =
+                { queued_count = 0; oldest_queued_created_at = None; has_claimable_queued = false
+                ; channel_observation_due = false; next_runtime_retry_wake = None
+                ; running_operation_id = None; terminal_count = 0; interrupted_count = 0
+                ; store_unavailable = false
+                }
+            ; chat_control_token = "none"
+            ; meta_write_unsettled = false
+            }
       ; lending = Borrowing.declaration borrowing
       }
   in
@@ -191,12 +209,15 @@ let chat ~host ~keeper ~id text =
       ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
     |> get Fun.id
   in
-  Host.submit_operation host
-    ~operation_id:(Keeper_chat_operation.Operation_id.of_string id |> get Fun.id)
-    ~source
-    ~input:
-      (Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
-         ~turn_instructions:None ~surface_context:None ~attachments:[])
+  Host.command host
+    (Submit_operation
+       { operation_id = Keeper_chat_operation.Operation_id.of_string id |> get Fun.id
+       ; source
+       ; input =
+           Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
+             ~turn_instructions:None ~surface_context:None ~attachments:[]
+       })
+  |> (ignore : (Keeper_own_process.acceptance, Keeper_own_process.refusal) result -> unit)
 ;;
 
 let serve ~base_path =
@@ -241,12 +262,17 @@ let serve ~base_path =
         |> get Fun.id
         |> Keeper_meta_store.replace_snapshot config
         |> get Fun.id;
-      Hashtbl.replace hosts keeper
-        (Host.start ~sw ~clock ~net ~executable ~config ~lending ~keeper_name:keeper);
+      let host =
+        Host.create ~executable ~config ~lending ~keeper_name:keeper ~observed:ignore
+          ~meta_committed:Fun.id
+      in
+      Host.start host ~sw ~clock ~net;
+      Hashtbl.replace hosts keeper host;
       "hosted"
     | [ "pid"; keeper ] -> await_pid (Hashtbl.find hosts keeper)
     | [ "chat"; keeper; id; text ] ->
-      let (_ : Host.operation) = chat ~host:(Hashtbl.find hosts keeper) ~keeper ~id text in
+      (* The scripted process does as told and gives no answer. *)
+      Eio.Fiber.fork ~sw (fun () -> chat ~host:(Hashtbl.find hosts keeper) ~keeper ~id text);
       "sent"
     | [ "slots" ] ->
       (match Runtime_admission.of_runtime (the_runtime ()) with

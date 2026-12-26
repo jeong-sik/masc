@@ -19,14 +19,153 @@ type stimulus_outcome =
   | Stimulus_already_present
   | Stimulus_shutdown_reserved of string
   | Stimulus_storage_error of string
+  | Stimulus_already_retired
+  | Stimulus_receipt_unavailable of string
+  | Stimulus_identity_conflict of string
 [@@deriving yojson]
 
-type operation_outcome =
-  | Operation_accepted of
+(** Why a stimulus the queue already knows may be admitted. *)
+type stimulus_admission =
+  | Any  (** Unless it waits in the queue now. *)
+  | Never_delivered_since of float  (** Unless a turn has had it since then. *)
+  | Board_event of string  (** Unless a turn has had this Board event. *)
+  | External_decision
+      (** The same identity with another content is a conflict, not a repeat. *)
+  | Verdict  (** Unless a turn has had the verdict. *)
+[@@deriving yojson]
+
+(** {1 Commands to the Keeper's Owner}
+
+    Ids and tokens cross in the text their modules parse. *)
+
+type interrupt_target =
+  | Turn of string  (** Its interrupt token. *)
+  | Operation of string
+[@@deriving yojson]
+
+type meta_command =
+  | Pause of
+      { reason : Yojson.Safe.t
+      ; updated_at : string
+      }
+  | Resume of { updated_at : string }
+  | Reset_latch of { updated_at : string }
+  | Set_current_task of
+      { task_id : string option
+      ; updated_at : string
+      }
+[@@deriving yojson]
+
+type owner_command =
+  | Submit_operation of
+      { operation_id : string
+      ; source : Yojson.Safe.t
+      ; input : Yojson.Safe.t
+      }
+  | Submit_interactive_operation of
+      { operation_id : string
+      ; source : Yojson.Safe.t
+      ; input : Yojson.Safe.t
+      ; control_token : string
+      ; target : interrupt_target option
+      }
+  | Edit_queued_operation of
+      { operation_id : string
+      ; input : Yojson.Safe.t
+      }
+  | Move_queued_operation_to_end of { operation_id : string }
+  | Cancel_queued_operation of { operation_id : string }
+  | Run_next_operation of
+      { operation_id : string
+      ; priority_predecessors : string list
+      ; interrupt_token : string option
+      }
+  | Pause_observed_turn of { interrupt_token : string }
+  | Pause_running_operation of
+      { operation_id : string
+      ; expected_control_token : string option
+      }
+  | Wake_operation_drain
+  | Apply_meta of meta_command
+[@@deriving yojson]
+
+type interrupt_result =
+  | Signalled
+  | Interrupt_failed of string
+  | Not_current of string option  (** The operation that runs. *)
+  | Settling
+  | Maintenance_running
+  | Held_by_autonomous_turn
+[@@deriving yojson]
+
+type interactive_outcome =
+  | Applied
+  | Stale_control
+  | Paused
+  | Replayed
+[@@deriving yojson]
+
+type interactive_receipt =
+  { outcome : interactive_outcome
+  ; chat_control_token : string
+  ; interrupt : interrupt_result option
+  ; resumed : bool
+  }
+[@@deriving yojson]
+
+type run_next_result =
+  | Run_next_paused
+  | Run_next_applied of
+      { signalled : bool
+      ; interrupt_error : string option
+      }
+[@@deriving yojson]
+
+type pause_result =
+  | Interrupt_result of interrupt_result
+  | Pending_admission_paused
+[@@deriving yojson]
+
+(** An operation is not in an answer: the server reads it from the Keeper's
+    operation store. *)
+type owner_answer =
+  | Submitted of
       { existing : bool
       ; queued_count : int
+      ; interactive : interactive_receipt option
       }
-  | Operation_refused of string
+  | Operation_changed
+  | Next_operation of run_next_result
+  | Paused_turn of
+      { result : pause_result
+      ; control_token : string
+      }
+  | Drain_woken
+  | Meta_changed of { removed : bool }
+[@@deriving yojson]
+
+type store_error =
+  | Invalid_input of string
+  | Unknown_operation of string
+  | Not_queued of string
+  | Not_running of string
+  | Idempotency_conflict of string
+  | Store_unavailable of string
+  | Integrity_error of string
+  | Native_call_unsettled
+[@@deriving yojson]
+
+type owner_refusal =
+  | Operation_rejected of store_error
+  | Owner_store_unavailable of string
+  | Owner_store_fenced of string
+  | Owner_ending  (** The process is on its way out. *)
+  | Not_taken of string
+[@@deriving yojson]
+
+type owner_outcome =
+  | Done of owner_answer
+  | Refused of owner_refusal
 [@@deriving yojson]
 
 type tool_output =
@@ -130,24 +269,58 @@ type board_answer =
   | Read_failed of string  (** The read raised. *)
 [@@deriving yojson]
 
-type operation_state =
-  | Queued
-  | Running of { started_at : float }
-  | Succeeded of { completed_at : float }
-  | Failed of
-      { completed_at : float
-      ; detail : string
-      }
-  | Cancelled of { completed_at : float }
+type turn_lane =
+  | Autonomous
+  | Chat_operation
+  | Maintenance
 [@@deriving yojson]
 
+type turn_in_flight =
+  { lane : turn_lane
+  ; started_at : float
+  ; interrupt_token : string
+  }
+[@@deriving yojson]
+
+type operations =
+  { queued_count : int
+  ; oldest_queued_created_at : float option
+  ; has_claimable_queued : bool
+  ; channel_observation_due : bool
+  ; next_runtime_retry_wake : float option
+  ; running_operation_id : string option
+  ; terminal_count : int
+  ; interrupted_count : int
+  ; store_unavailable : bool
+  }
+[@@deriving yojson]
+
+(** What the server shows of a Keeper it does not hold. *)
 type projection =
   { phase : string
-  ; turn_in_flight : bool
-  ; queued_operations : int
-  ; running_operation : string option
+  ; conditions : conditions
+  ; turn_in_flight : turn_in_flight option
+  ; operations : operations
+  ; chat_control_token : string
+  ; meta_write_unsettled : bool
   ; pending_stimuli : int
   }
+
+and conditions =
+  { launch_pending : bool
+  ; fiber_alive : bool
+  ; operator_paused : bool
+  ; stop_requested : bool
+  ; restart_requested : bool
+  ; drain_complete : bool
+  }
+[@@deriving yojson]
+
+(** Whom an event for the server's own subscribers is about. *)
+type about =
+  | Workspace
+  | Keeper of string
+  | Operators
 [@@deriving yojson]
 
 type to_keeper =
@@ -158,14 +331,14 @@ type to_keeper =
           on the first one. *)
   | Deliver_stimulus of
       { request : request_id
+      ; admission : stimulus_admission
       ; stimulus : Yojson.Safe.t
       }
-  | Submit_operation of
+  | Command_owner of
       { request : request_id
-      ; operation_id : string
-      ; source : Yojson.Safe.t
-      ; input : Yojson.Safe.t
+      ; command : owner_command
       }
+  | Wake  (** Look at the queue now. *)
   | Call_answer of
       { call_id : call_id
       ; answer : call_answer
@@ -176,6 +349,12 @@ type to_keeper =
       }
   | Lending of Keeper_process_lending_wire.to_keeper
   | Stop
+[@@deriving yojson]
+
+type position =
+  { seq : int
+  ; index : int
+  }
 [@@deriving yojson]
 
 type to_server =
@@ -189,14 +368,21 @@ type to_server =
       { request : request_id
       ; outcome : stimulus_outcome
       }
-  | Operation_answer of
+  | Owner_answer of
       { request : request_id
-      ; outcome : operation_outcome
+      ; outcome : owner_outcome
       }
   | Projection of projection
-  | Operation_state of
+  | Meta_committed  (** The Keeper's meta file changed. *)
+  | Chat_frame of
       { operation_id : string
-      ; state : operation_state
+      ; position : position option
+      ; frame : Yojson.Safe.t
+      }
+      (** One frame of an operation's stream, for the responses that watch it. *)
+  | Broadcast of
+      { about : about
+      ; event : Yojson.Safe.t
       }
   | Call_server of
       { call_id : call_id

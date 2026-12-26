@@ -31,6 +31,9 @@
   ../keeper_runtime/keeper_account_refusal.ml
   ../runtime/runtime_quota_window.ml
   ../runtime/runtime_acp_driver.ml
+  ../server/server_keeper_process_owner.ml
+  ../keeper_chat_wire/keeper_chat_wire.atd
+  ../keeper_runtime/keeper_latched_reason.ml
   ../keeper_runtime/keeper_event_queue_wire.ml
   ../keeper_runtime/keeper_event_queue_fields.ml
   ../keeper_runtime/keeper_event_stimulus.ml

@@ -1,26 +1,58 @@
 (** One Keeper that runs in a process of its own, as the server sees it.
 
     The server starts the process, or takes over the one that a server before
-    it started, hands it stimuli and chat operations, runs what the Keeper asks
-    of the server, and starts it again when it ends. The process outlives the
-    server: a server that stops leaves it running, and the next one connects to
-    it when both speak the same wire. *)
+    it started, hands it stimuli and commands, shows what the Keeper publishes,
+    runs what the Keeper asks of the server, and starts it again when it ends.
+    The process outlives the server: a server that stops leaves it running, and
+    the next one connects to it when both speak the same wire. *)
 
-type t
+val install
+  :  clock:_ Eio.Time.clock
+  -> net:_ Eio.Net.t
+  -> executable:string
+  -> lending:Server_keeper_lending.t
+  -> unit
+(** Make this server the one that runs Keepers in processes
+    ({!Keeper_own_process.install_host}). [executable] is the [masc] binary a
+    process runs. The caller holds the workspace's lease, so no other server
+    speaks to the processes. *)
 
-val start
+val end_all_but
   :  sw:Eio.Switch.t
   -> clock:_ Eio.Time.clock
   -> net:_ Eio.Net.t
   -> executable:string
   -> config:Workspace.config
   -> lending:Server_keeper_lending.t
-  -> keeper_name:string
-  -> t
-(** [executable] is the [masc] binary the process runs. The caller holds the
-    workspace's lease, so no other server speaks to the process. *)
+  -> keep:(string -> bool)
+  -> ended:(string -> unit)
+  -> unit
+(** Ask the processes that an earlier server left behind to end, those of the
+    Keepers [keep] names excepted. Returns at once; [ended] runs for each on
+    [sw] when it has ended. *)
 
-val projection : t -> Keeper_process_wire.projection option
+(** {1 One Keeper} *)
+
+type t
+
+val create
+  :  executable:string
+  -> config:Workspace.config
+  -> lending:Server_keeper_lending.t
+  -> keeper_name:string
+  -> observed:(Keeper_own_process.observation -> unit)
+  -> meta_committed:(unit -> unit)
+  -> t
+
+val start : t -> sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> net:_ Eio.Net.t -> unit
+
+val command : t -> 'a Keeper_own_process.command -> ('a, Keeper_own_process.refusal) result
+(** A command whose answer was lost with the process is asked again when asking
+    twice does no harm, and refused otherwise. *)
+
+val deliver_stimulus : t -> Keeper_stimulus_delivery.t
+
+val observation : t -> Keeper_own_process.observation option
 (** What the process last said. [None] while no process has said anything. *)
 
 val pid : t -> int option
@@ -46,36 +78,6 @@ val fault_to_string : fault -> string
 val fault : t -> fault option
 (** The last one, until a process is up again. *)
 
-val deliver_stimulus : t -> Keeper_event_queue.stimulus -> Keeper_process_wire.stimulus_outcome
-(** Returns when the process has the stimulus in the Keeper's durable queue, or
-    refused it. A process that ends before it answers is asked again when the
-    next one runs, and the queue admits one stimulus once. *)
-
-type operation =
-  { accepted : Keeper_process_wire.operation_outcome Eio.Promise.t
-  ; ended : Keeper_process_wire.operation_state Eio.Promise.t
-        (** Succeeded, failed or cancelled. *)
-  }
-
-val submit_operation
-  :  t
-  -> operation_id:Keeper_chat_operation.Operation_id.t
-  -> source:Yojson.Safe.t
-  -> input:Yojson.Safe.t
-  -> operation
-
 val stop : t -> unit
 (** End the process as a graceful server stop ends a Keeper, and return when it
     has ended. It is not started again. *)
-
-val end_all_but
-  :  sw:Eio.Switch.t
-  -> clock:_ Eio.Time.clock
-  -> net:_ Eio.Net.t
-  -> executable:string
-  -> config:Workspace.config
-  -> lending:Server_keeper_lending.t
-  -> keep:string list
-  -> unit
-(** End the processes that an earlier server left behind for Keepers that are
-    not among [keep], and return when they have ended. *)

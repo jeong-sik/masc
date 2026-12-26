@@ -1,4 +1,6 @@
 module Wire = Keeper_process_wire
+module Own = Keeper_own_process
+module Owner_wire = Server_keeper_process_owner
 module Channel = Keeper_process_channel
 module Lease = Keeper_process_lease
 module Paths = Server_keeper_process_paths
@@ -7,27 +9,16 @@ module Calls = Server_keeper_process_calls
 module Tools = Server_keeper_process_tools
 module Lending = Server_keeper_lending
 
-type operation =
-  { accepted : Wire.operation_outcome Eio.Promise.t
-  ; ended : Wire.operation_state Eio.Promise.t
-  }
-
-type stimulus_request =
-  { stimulus : Yojson.Safe.t
-  ; answer : Wire.stimulus_outcome Eio.Promise.u
-  }
-
-type operation_request =
-  { operation_id : string
-  ; source : Yojson.Safe.t
-  ; input : Yojson.Safe.t
-  ; accept : Wire.operation_outcome Eio.Promise.u
-  ; end_ : Wire.operation_state Eio.Promise.u
-  }
-
 type request =
-  | Stimulus of stimulus_request
-  | Operation of operation_request
+  | Stimulus of
+      { admission : Wire.stimulus_admission
+      ; stimulus : Yojson.Safe.t
+      ; answer : Keeper_stimulus_delivery.answer option Eio.Promise.u
+      }
+  | Command of
+      { command : Wire.owner_command
+      ; answer : Wire.owner_outcome option Eio.Promise.u
+      }
 
 module Requests = Map.Make (Int)
 
@@ -64,21 +55,23 @@ type t =
   ; borrower : Lending.process
   ; mutable channel : (Wire.to_keeper, Wire.to_server) Channel.t option
   ; mutable pid : int option
-  ; mutable projection : Wire.projection option
+  ; mutable observation : Own.observation option
+  ; observed : Own.observation -> unit
+  ; meta_committed : unit -> unit
+  ; mutable wake_missed : bool  (** One came while no process was spoken to. *)
   ; mutable fault : fault option
   ; mutable last_start : float option
   ; mutable next_request : Wire.request_id
   ; mutable requests : request Requests.t
-        (** In the order they were made. A stimulus stays until it is answered,
-            an operation until it ends, and each new connection gets them all:
-            the process answers what it already has. *)
+        (** Those without an answer, in the order they were made. *)
   ; stop_asked : unit Eio.Promise.t
   ; ask_stop : unit Eio.Promise.u
-  ; finished : unit Eio.Promise.t
+  ; finished : Own.ending Eio.Promise.t
+  ; finish : Own.ending Eio.Promise.u
   }
 
 let base_path t = t.config.Workspace.base_path
-let projection t = t.projection
+let observation t = t.observation
 let pid t = t.pid
 let fault t = t.fault
 
@@ -92,10 +85,11 @@ let say t message = Option.iter (fun channel -> Channel.send channel message) t.
 (* {1 Requests} *)
 
 let message_of_request request : request -> Wire.to_keeper = function
-  | Stimulus { stimulus; answer = _ } -> Deliver_stimulus { request; stimulus }
-  | Operation { operation_id; source; input; accept = _; end_ = _ } ->
-    Submit_operation { request; operation_id; source; input }
+  | Stimulus { admission; stimulus; answer = _ } -> Deliver_stimulus { request; admission; stimulus }
+  | Command { command; answer = _ } -> Command_owner { request; command }
 ;;
+
+let resolve promise value = ignore (Eio.Promise.try_resolve promise value : bool)
 
 let ask t request =
   let id = t.next_request in
@@ -104,62 +98,103 @@ let ask t request =
   say t (message_of_request id request)
 ;;
 
-let deliver_stimulus t stimulus =
-  let answered, answer = Eio.Promise.create () in
-  ask t (Stimulus { stimulus = Keeper_event_queue.stimulus_to_yojson stimulus; answer });
-  Eio.Promise.await answered
+let away = "its process went away before it answered"
+
+(* What is left of a request when the process it was sent to is gone. Asking
+   again does no harm where the Owner or the queue knows the same request for
+   the one it had; elsewhere it could do a thing twice. *)
+let keep_or_refuse (request : request) =
+  match request with
+  | Stimulus
+      { admission = Any | Never_delivered_since _ | Board_event _ | External_decision; _ }
+  | Command
+      { command =
+          ( Submit_operation _ | Submit_interactive_operation _ | Edit_queued_operation _
+          | Wake_operation_drain
+          | Apply_meta (Pause _ | Resume _) )
+      ; answer = _
+      } -> true
+  | Stimulus { admission = Verdict; answer; stimulus = _ } ->
+    resolve answer (Some (Keeper_stimulus_delivery.Storage_error away));
+    false
+  | Command
+      { command =
+          ( Move_queued_operation_to_end _ | Cancel_queued_operation _ | Run_next_operation _
+          | Pause_observed_turn _ | Pause_running_operation _
+          | Apply_meta (Reset_latch _ | Set_current_task _) )
+      ; answer
+      } ->
+    resolve answer (Some (Refused (Not_taken away)));
+    false
 ;;
 
-let submit_operation t ~operation_id ~source ~input =
-  let accepted, accept = Eio.Promise.create () in
-  let ended, end_ = Eio.Promise.create () in
-  let operation_id = Keeper_chat_operation.Operation_id.to_string operation_id in
-  ask t (Operation { operation_id; source; input; accept; end_ });
-  { accepted; ended }
+let refuse_all t =
+  Requests.iter
+    (fun _ -> function
+       | Stimulus { answer; _ } -> resolve answer None
+       | Command { answer; _ } -> resolve answer None)
+    t.requests;
+  t.requests <- Requests.empty
 ;;
 
-let resolve promise value = ignore (Eio.Promise.try_resolve promise value : bool)
+let is_finished t = Eio.Promise.is_resolved t.finished
 
-let stimulus_answered t id outcome =
-  match Requests.find_opt id t.requests with
-  | Some (Stimulus { answer; stimulus = _ }) ->
+let deliver_stimulus t : Keeper_stimulus_delivery.t =
+  fun admission stimulus ->
+  match admission with
+  | Verdict when Option.is_none t.channel ->
+    Some (Storage_error "the Keeper's process is not up now")
+  | Any | Never_delivered_since _ | Board_event _ | External_decision | Verdict ->
+    if is_finished t
+    then None
+    else (
+      let answered, answer = Eio.Promise.create () in
+      ask t
+        (Stimulus
+           { admission = Owner_wire.admission_to_wire admission
+           ; stimulus = Keeper_event_queue.stimulus_to_yojson stimulus
+           ; answer
+           });
+      Eio.Promise.await answered)
+;;
+
+let command : type a. t -> a Own.command -> (a, Own.refusal) result =
+  fun t command ->
+  match Owner_wire.command_to_wire command with
+  | Error detail -> Error (Not_taken detail)
+  | Ok (_ : Wire.owner_command) when is_finished t -> Error Ended_without_it
+  | Ok sent ->
+    let answered, answer = Eio.Promise.create () in
+    ask t (Command { command = sent; answer });
+    (match Eio.Promise.await answered with
+     | None -> Error Ended_without_it
+     | Some outcome -> Owner_wire.answer_of_wire command outcome)
+;;
+
+let take_answer t id outcome =
+  match Requests.find_opt id t.requests, outcome with
+  | Some (Stimulus { answer; _ }), `Stimulus outcome ->
     t.requests <- Requests.remove id t.requests;
-    resolve answer outcome
-  | Some (Operation _) | None ->
-    Log.Server.warn "keeper process %s: an answer to stimulus %d, which is not waiting"
-      t.keeper_name id
-;;
-
-let operation_answered t id (outcome : Wire.operation_outcome) =
-  match Requests.find_opt id t.requests with
-  | Some (Operation { accept; _ }) ->
-    (match outcome with
-     | Operation_accepted _ -> ()
-     | Operation_refused _ -> t.requests <- Requests.remove id t.requests);
-    resolve accept outcome
-  | Some (Stimulus _) | None ->
-    Log.Server.warn "keeper process %s: an answer to operation %d, which is not waiting"
-      t.keeper_name id
-;;
-
-let operation_moved t operation_id (state : Wire.operation_state) =
-  match state with
-  | Queued | Running _ -> ()
-  | Succeeded _ | Failed _ | Cancelled _ ->
-    let ended, waiting =
-      Requests.partition
-        (fun _ -> function
-           | Operation operation -> String.equal operation.operation_id operation_id
-           | Stimulus _ -> false)
-        t.requests
+    resolve answer (Some (Owner_wire.stimulus_answer_of_wire outcome))
+  | Some (Command { answer; _ }), `Command outcome ->
+    let answered () =
+      t.requests <- Requests.remove id t.requests;
+      resolve answer (Some outcome)
     in
-    t.requests <- waiting;
-    Requests.iter
-      (fun _ -> function
-         | Operation { end_; _ } -> resolve end_ state
-         | Stimulus _ -> ())
-      ended
+    (match (outcome : Wire.owner_outcome) with
+     | Refused Owner_ending ->
+       (* The next process has it, or the server when there is none. *)
+       ()
+     | Refused
+         ( Operation_rejected _ | Owner_store_unavailable _ | Owner_store_fenced _
+         | Not_taken _ )
+     | Done _ -> answered ())
+  | (Some (Stimulus _ | Command _) | None), (`Stimulus _ | `Command _) ->
+    Log.Server.warn "keeper process %s: an answer to request %d, which is not waiting"
+      t.keeper_name id
 ;;
+
+let wake t = if Option.is_some t.channel then say t Wake else t.wake_missed <- true
 
 (* {1 What the Keeper asks of the server} *)
 
@@ -301,21 +336,60 @@ let tell_standing t channel =
     loop None)
 ;;
 
+let take_projection t projection =
+  match Owner_wire.observation_of_wire projection with
+  | Error detail -> failed t (Not_understood ("what it says of itself: " ^ detail))
+  | Ok observation ->
+    t.observation <- Some observation;
+    t.observed observation
+;;
+
+let show_chat_frame t ~operation_id ~position frame =
+  match Ag_ui.event_of_json frame with
+  | Error detail -> failed t (Not_understood ("a chat frame: " ^ detail))
+  | Ok event ->
+    Server_keeper_chat_live_sinks.publish_operation_live_event ~base_path:(base_path t)
+      ~keeper_name:t.keeper_name ~operation_id
+      ~position:
+        (Option.map
+           (fun ({ seq; index } : Wire.position) : Chat_frame_position.t -> { seq; index })
+           position)
+      event
+;;
+
+let broadcast t ~about event =
+  let about =
+    match (about : Wire.about) with
+    | Workspace -> Ok Sse.About.Workspace
+    | Operators -> Ok Sse.About.Operators
+    | Keeper name ->
+      Authz_types.Engine_name.of_string name
+      |> Result.map (fun name -> Sse.About.Keeper name)
+      |> Result.map_error Authz_id.error_to_string
+  in
+  match about with
+  | Ok about -> Sse.broadcast ~about event
+  | Error detail -> failed t (Not_understood ("whom an event is about: " ^ detail))
+;;
+
 let take_message t ~sw ~calls : Wire.to_server -> unit = function
   | Hello { keeper_name; pid; projection; lending } when String.equal keeper_name t.keeper_name ->
     Log.Server.info "keeper process %s: pid %d is up" t.keeper_name pid;
     t.pid <- Some pid;
-    t.projection <- Some projection;
     t.fault <- None;
+    take_projection t projection;
     Lending.said_hello t.borrower lending
   | Hello { keeper_name; pid = _; projection = _; lending = _ } ->
     failed t (Not_understood (Printf.sprintf "it says it runs %S" keeper_name));
     say t Stop
   | Lending message -> Lending.receive t.borrower message
-  | Projection projection -> t.projection <- Some projection
-  | Stimulus_answer { request; outcome } -> stimulus_answered t request outcome
-  | Operation_answer { request; outcome } -> operation_answered t request outcome
-  | Operation_state { operation_id; state } -> operation_moved t operation_id state
+  | Projection projection -> take_projection t projection
+  | Meta_committed -> t.meta_committed ()
+  | Chat_frame { operation_id; position; frame } ->
+    show_chat_frame t ~operation_id ~position frame
+  | Broadcast { about; event } -> broadcast t ~about event
+  | Stimulus_answer { request; outcome } -> take_answer t request (`Stimulus outcome)
+  | Owner_answer { request; outcome } -> take_answer t request (`Command outcome)
   | Call_server { call_id; call } -> take_call t ~sw ~calls ~call_id call
   | Read_board { read_id; read } ->
     Eio.Fiber.fork ~sw (fun () ->
@@ -344,11 +418,16 @@ let converse t ~sw ~calls flow =
       ~finally:(fun () ->
         t.channel <- None;
         t.pid <- None;
-        Lending.disconnected t.borrower)
+        Lending.disconnected t.borrower;
+        t.requests <- Requests.filter (fun _ request -> keep_or_refuse request) t.requests)
       (fun () ->
          t.channel <- Some channel;
          Lending.connected t.borrower ~say:(fun message -> send (Lending message));
          Requests.iter (fun id request -> send (message_of_request id request)) t.requests;
+         if t.wake_missed
+         then (
+           t.wake_missed <- false;
+           send Wake);
          if Eio.Promise.is_resolved t.stop_asked then send Wire.Stop;
          let ended =
            Eio.Fiber.first
@@ -401,9 +480,6 @@ let report_exit t (child : Posix_spawn_detached.t) =
    that answers. [sw] is the server's: the process outlives what goes wrong
    with one conversation. *)
 let start_process t ~sw ~lease =
-  (match operator_standing t with
-   | Operators -> ()
-   | Not_operators reason | Not_known reason -> raise (Fault (Not_run reason)));
   let base_path = base_path t and keeper_name = t.keeper_name in
   with_descriptor (Socket.listen ~path:(Paths.socket ~base_path ~keeper_name)) (fun listening ->
     with_descriptor (open_output t) (fun output ->
@@ -421,6 +497,29 @@ let start_process t ~sw ~lease =
         Eio.Fiber.fork_daemon ~sw (fun () ->
           report_exit t child;
           `Stop_daemon)))
+;;
+
+(* Asked before each start: the Keeper may have been paused or deleted, or have
+   been given a Runtime that a process does not run yet. *)
+type next =
+  | Start
+  | End_with of Own.ending
+
+let next t =
+  if Eio.Promise.is_resolved t.stop_asked
+  then End_with Ended
+  else (
+    match operator_standing t with
+    | Not_known reason -> raise (Fault (Not_run reason))
+    | Not_operators _ -> End_with Place_changed
+    | Operators ->
+      (match Own.place_of ~keeper_name:t.keeper_name with
+       | In_the_server _ -> End_with Place_changed
+       | In_a_process_of_its_own ->
+         (match Keeper_meta_store.read_effective_meta t.config t.keeper_name with
+          | Ok (Some { paused = false; _ }) -> Start
+          | Ok (Some { paused = true; _ } | None) -> End_with Ended
+          | Error detail -> raise (Fault (Not_run detail)))))
 ;;
 
 let retry_seconds () = float_of_int File_setting.(read keeper_retry_sec)
@@ -461,7 +560,7 @@ let speak_to t ~sw ~net ~calls =
 
 (* [server] is the server's switch and [sw] this Keeper's part of it, on which
    the calls run: one goes on when the connection it came on ends. Returns when
-   the process was asked to stop and has ended. *)
+   the process has ended and no other is to run. *)
 let supervise t ~server ~sw ~clock ~net =
   let path = Paths.lease ~base_path:(base_path t) ~keeper_name:t.keeper_name in
   Paths.prepare ~base_path:(base_path t) ~keeper_name:t.keeper_name;
@@ -475,18 +574,21 @@ let supervise t ~server ~sw ~clock ~net =
           ~finally:(fun () -> Lease.drop lease)
           (fun () ->
              if not (Eio.Promise.is_resolved t.stop_asked) then wait_for_next_start t ~clock;
-             if Eio.Promise.is_resolved t.stop_asked
-             then (
-               Socket.remove ~path:(Paths.socket ~base_path:(base_path t) ~keeper_name:t.keeper_name);
-               None)
-             else (
+             match next t with
+             | End_with ending ->
+               Socket.remove
+                 ~path:(Paths.socket ~base_path:(base_path t) ~keeper_name:t.keeper_name);
+               Error ending
+             | Start ->
                let calls = Calls.start_over calls in
                start_process t ~sw:server ~lease;
-               Some calls))
+               Ok calls)
       in
-      Option.iter loop next
+      (match next with
+       | Ok calls -> loop calls
+       | Error ending -> ending)
     | Held_by_another ->
-      t.projection <- None;
+      t.observation <- None;
       (match speak_to t ~sw ~net ~calls with
        | Spoken_to -> ()
        (* It is on its last lines: the lease goes when the process has. *)
@@ -511,7 +613,7 @@ let rec persist t ~server ~clock ~net =
   match
     Eio.Switch.run ~name:"keeper-process" (fun sw -> supervise t ~server ~sw ~clock ~net)
   with
-  | () -> ()
+  | ending -> ending
   | exception exn ->
     Eio.Fiber.check ();
     failed t (fault_of_exn exn);
@@ -519,50 +621,92 @@ let rec persist t ~server ~clock ~net =
     persist t ~server ~clock ~net
 ;;
 
-let start ~sw ~clock ~net ~executable ~config ~lending ~keeper_name =
+let create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed =
   let stop_asked, ask_stop = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
-  let t =
-    { config
-    ; keeper_name
-    ; executable
-    ; borrower = Lending.process lending ~keeper_name
-    ; channel = None
-    ; pid = None
-    ; projection = None
-    ; fault = None
-    ; last_start = None
-    ; next_request = 0
-    ; requests = Requests.empty
-    ; stop_asked
-    ; ask_stop
-    ; finished
-    }
-  in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    persist t ~server:sw ~clock ~net;
-    Eio.Promise.resolve finish ();
-    `Stop_daemon);
-  t
+  { config
+  ; keeper_name
+  ; executable
+  ; borrower = Lending.process lending ~keeper_name
+  ; channel = None
+  ; pid = None
+  ; observation = None
+  ; observed
+  ; meta_committed
+  ; wake_missed = false
+  ; fault = None
+  ; last_start = None
+  ; next_request = 0
+  ; requests = Requests.empty
+  ; stop_asked
+  ; ask_stop
+  ; finished
+  ; finish
+  }
 ;;
+
+let start t ~sw ~clock ~net =
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let ending = persist t ~server:sw ~clock ~net in
+    Eio.Promise.resolve t.finish ending;
+    refuse_all t;
+    `Stop_daemon)
+;;
+
+let ask_to_stop t = if Eio.Promise.try_resolve t.ask_stop () then say t Stop
+let await t = Eio.Promise.await t.finished
 
 let stop t =
-  if Eio.Promise.try_resolve t.ask_stop () then say t Stop;
-  Eio.Promise.await t.finished
+  ask_to_stop t;
+  ignore (await t : Own.ending)
 ;;
 
-let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep =
-  Paths.keepers ~base_path:config.Workspace.base_path
-  |> List.filter (fun keeper_name -> not (List.mem keeper_name keep))
-  |> Eio.Fiber.List.iter (fun keeper_name ->
-    match
-      Lease.is_held ~path:(Paths.lease ~base_path:config.Workspace.base_path ~keeper_name)
-    with
+let install ~clock ~net ~executable ~lending =
+  let prepare ~sw ~config ~keeper_name ~observed ~meta_committed : Own.t =
+    let t = create ~executable ~config ~lending ~keeper_name ~observed ~meta_committed in
+    let given_back, give_back = Eio.Promise.create () in
+    { command = (fun asked -> command t asked)
+    ; deliver_stimulus = deliver_stimulus t
+    ; wake = (fun () -> wake t)
+    ; observation = (fun () -> observation t)
+    ; start = (fun () -> start t ~sw ~clock ~net)
+    ; end_ = (fun () -> ask_to_stop t)
+    ; await = (fun () -> await t)
+    ; given_back
+    ; give_back
+    }
+  in
+  Own.install_host
+    { prepare
+    ; is_running =
+        (fun ~base_path ~keeper_name ->
+          match Lease.is_held ~path:(Paths.lease ~base_path ~keeper_name) with
+          | Ok held -> held
+          | Error error ->
+            (* Not known to be free, so it is not opened here. *)
+            Log.Server.error "keeper process %s: its lease: %s" keeper_name
+              (Lease.error_to_string error);
+            true)
+    }
+;;
+
+let end_all_but ~sw ~clock ~net ~executable ~config ~lending ~keep ~ended =
+  let base_path = config.Workspace.base_path in
+  Paths.keepers ~base_path
+  |> List.filter (fun keeper_name -> not (keep keeper_name))
+  |> List.iter (fun keeper_name ->
+    match Lease.is_held ~path:(Paths.lease ~base_path ~keeper_name) with
     | Ok false -> ()
     | Ok true ->
-      Log.Server.info "keeper process %s: there is no such Keeper any more; it is ended"
-        keeper_name;
-      stop (start ~sw ~clock ~net ~executable ~config ~lending ~keeper_name)
+      Log.Server.info "keeper process %s: it is not to run any more; it is ended" keeper_name;
+      let t =
+        create ~executable ~config ~lending ~keeper_name ~observed:ignore
+           ~meta_committed:Fun.id
+      in
+      start t ~sw ~clock ~net;
+      Eio.Fiber.fork ~sw (fun () ->
+        stop t;
+        ended keeper_name)
     | Error error ->
       Log.Server.error "keeper process %s: its lease: %s" keeper_name
         (Lease.error_to_string error))

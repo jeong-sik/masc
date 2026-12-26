@@ -139,6 +139,8 @@ let answer_model ~before_post ~tasks body =
 
 (* {1 The case} *)
 
+let operation_id id = Keeper_chat_operation.Operation_id.of_string id |> get Fun.id
+
 let chat ~host ~keeper ~id text =
   let source =
     let thread_id = "keeper:" ^ keeper in
@@ -150,12 +152,21 @@ let chat ~host ~keeper ~id text =
       ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
     |> get Fun.id
   in
-  Host.submit_operation host
-    ~operation_id:(Keeper_chat_operation.Operation_id.of_string id |> get Fun.id)
-    ~source
-    ~input:
-      (Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
-         ~turn_instructions:None ~surface_context:None ~attachments:[])
+  match
+    Host.command host
+      (Submit_operation
+         { operation_id = operation_id id
+         ; source
+         ; input =
+             Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
+               ~turn_instructions:None ~surface_context:None ~attachments:[]
+         })
+  with
+  | Ok { existing; queued_count = _ } -> Alcotest.(check bool) "it is new" false existing
+  | Error (Not_taken detail) -> Alcotest.failf "%s was not taken: %s" id detail
+  | Error Ended_without_it -> Alcotest.failf "%s came to a Keeper that was stopped" id
+  | Error (Rejected error) ->
+    Alcotest.failf "%s was refused: %s" id (Keeper_owner_error.error_to_string error)
 ;;
 
 let schedule ~keeper message =
@@ -209,15 +220,6 @@ let await_until clock what holds =
   | Error `Timeout -> Alcotest.failf "still waiting for %s" what
 ;;
 
-let state = Alcotest.testable (Fmt.of_to_string (fun state ->
-  Yojson.Safe.to_string (Wire.operation_state_to_yojson state))) ( = )
-
-let succeeded what : Wire.operation_state -> unit = function
-  | Succeeded _ -> ()
-  | (Queued | Running _ | Failed _ | Cancelled _) as other ->
-    Alcotest.failf "%s ended as %a" what (Alcotest.pp state) other
-;;
-
 let posts_of keeper =
   Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator
     ~author_filter:keeper ()
@@ -233,8 +235,30 @@ type server =
 let lend server = Lending.(start ~sw:server (reserve ~living:[]))
 
 let start { config; clock; net } ~executable ~server keeper_name =
-  let lending = lend server in
-  Host.start ~sw:server ~clock ~net ~executable ~config ~lending ~keeper_name
+  let host =
+    Host.create ~executable ~config ~lending:(lend server) ~keeper_name ~observed:ignore ~meta_committed:Fun.id
+  in
+  Host.start host ~sw:server ~clock ~net;
+  host
+;;
+
+(* As the server reads it: from the operation store the process writes. *)
+let succeeds { config; clock; _ } ~keeper ~id =
+  let path =
+    Keeper_chat_operation_store.path_for_keeper ~keeper_name:keeper
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:config.base_path)
+  in
+  await_until clock id (fun () ->
+    match
+      Keeper_chat_operation_store.read_file ~path (fun store ->
+        Keeper_chat_operation_store.get store (operation_id id))
+    with
+    | Error error -> Alcotest.fail (Keeper_chat_operation_store.error_to_string error)
+    | Ok None -> false
+    | Ok (Some { state = Queued | Running _; _ }) -> false
+    | Ok (Some { state = Succeeded _; _ }) -> true
+    | Ok (Some { state = (Failed _ | Cancelled _) as state; _ }) ->
+      Alcotest.failf "%s ended as %s" id (Keeper_chat_operation.state_to_string state))
 ;;
 
 let held { config; _ } keeper_name =
@@ -327,12 +351,13 @@ let test_a_killed_keeper_leaves_the_rest ({ clock; config; _ } as here) ~masc
   let left_running =
     Eio.Switch.run ~name:"first-server" @@ fun server ->
   let alder = start ~server first and birch = start ~server second in
-  let first_one = chat ~host:alder ~keeper:first ~id:"chat-first-one" "Post first-one" in
-  succeeded "alder's first chat" (await clock "alder's first chat" first_one.ended);
+  let succeeds = succeeds here in
+  chat ~host:alder ~keeper:first ~id:"chat-first-one" "Post first-one";
+  succeeds ~keeper:first ~id:"chat-first-one";
   Alcotest.(check (list string)) "alder posted through the server" [ "first-one" ] (posts_of first);
   (* Both are inside a turn when alder's process is killed. *)
-  let first_two = chat ~host:alder ~keeper:first ~id:"chat-first-two" "Post first-two" in
-  let second_one = chat ~host:birch ~keeper:second ~id:"chat-second-one" "Post second-one" in
+  chat ~host:alder ~keeper:first ~id:"chat-first-two" "Post first-two";
+  chat ~host:birch ~keeper:second ~id:"chat-second-one" "Post second-one";
   await clock "alder's model request" first_asked;
   await clock "birch's model request" second_asked;
   let killed = Option.get (Host.pid alder) and working = Option.get (Host.pid birch) in
@@ -343,16 +368,13 @@ let test_a_killed_keeper_leaves_the_rest ({ clock; config; _ } as here) ~masc
     | Some pid -> pid <> killed
     | None -> false);
   Eio.Promise.resolve let_go ();
-  succeeded "birch's chat" (await clock "birch's chat" second_one.ended);
+  succeeds ~keeper:second ~id:"chat-second-one";
   Alcotest.(check (option int)) "birch's process is the same one" (Some working) (Host.pid birch);
-  succeeded "alder's cut chat" (await clock "alder's cut chat" first_two.ended);
+  succeeds ~keeper:first ~id:"chat-first-two";
   Alcotest.(check (list string)) "alder posted once each" [ "first-one"; "first-two" ]
     (List.sort String.compare (posts_of first));
-  (match Host.deliver_stimulus birch (schedule ~keeper:second "Post second-two") with
-   | Stimulus_queued -> ()
-   | (Stimulus_already_present | Stimulus_shutdown_reserved _ | Stimulus_storage_error _) as other ->
-     Alcotest.failf "the stimulus was not queued: %s"
-       (Yojson.Safe.to_string (Wire.stimulus_outcome_to_yojson other)));
+  Alcotest.(check bool) "the schedule is in birch's queue" true
+    (Host.deliver_stimulus birch Any (schedule ~keeper:second "Post second-two") = Some Queued);
   await_until clock "birch's scheduled post" (fun () -> List.mem "second-two" (posts_of second));
   Alcotest.(check (list string)) "birch posted once each" [ "second-one"; "second-two" ]
     (List.sort String.compare (posts_of second));
@@ -365,9 +387,8 @@ let test_a_killed_keeper_leaves_the_rest ({ clock; config; _ } as here) ~masc
    await_until clock "birch's process" (fun () -> Option.is_some (Host.pid birch));
    Alcotest.(check (option int)) "the next server took birch over" (Some left_running)
      (Host.pid birch);
-   let second_three = chat ~host:birch ~keeper:second ~id:"chat-second-three" "Post second-three" in
-   succeeded "birch's chat with the next server"
-     (await clock "birch's chat with the next server" second_three.ended));
+   chat ~host:birch ~keeper:second ~id:"chat-second-three" "Post second-three";
+   succeeds here ~keeper:second ~id:"chat-second-three");
   (* A server for which birch is not the operator's ends the process. *)
   Alcotest.(check bool) "birch's process outlives the server" true (held here second);
   Runtime_account_access.(For_testing.with_published (Host_tool { base_path = config.base_path }))
@@ -391,8 +412,11 @@ let test_a_process_is_never_lost ({ clock; net; config } as here) ~masc =
    let host = start ~server cut in
    let pid = up here cut host in
    Alcotest.(check bool) "no fault on the way" true (Host.fault host = None);
+   let ended = Eio.Stream.create 1 in
    Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~lending:(lend server)
-     ~keep:[ cut ];
+     ~keep:(String.equal cut)
+     ~ended:(Eio.Stream.add ended);
+   Alcotest.(check string) "the one that is no Keeper's is ended" gone (Eio.Stream.take ended);
    Alcotest.(check bool) "a Keeper that is no more has no process" false (held here gone);
    Alcotest.(check (option int)) "the other one's goes on" (Some pid) (Host.pid host));
   Unix.rename
@@ -426,9 +450,19 @@ let play ~base_path ~keeper_name =
     Eio_unix.Net.import_socket_listening ~sw ~close_unix:true (Unix.dup ~cloexec:true Unix.stdout)
   in
   let projection : Wire.projection =
-    { phase = "running"; turn_in_flight = false; queued_operations = 0; running_operation = None
-    ; pending_stimuli = 0
-    }
+    Server_keeper_process_owner.observation_to_wire ~pending_stimuli:0
+      { phase = Running
+      ; conditions = { Keeper_state_machine.default_conditions with fiber_alive = true }
+      ; turn_in_flight = None
+      ; operations =
+          { queued_count = 0; oldest_queued_created_at = None; has_claimable_queued = false
+          ; channel_observation_due = false; next_runtime_retry_wake = None
+          ; running_operation_id = None; terminal_count = 0; interrupted_count = 0
+          ; store_unavailable = false
+          }
+      ; chat_control_token = "none"
+      ; meta_write_unsettled = false
+      }
   in
   let hello () = Wire.Hello
       { keeper_name
@@ -466,7 +500,7 @@ let play ~base_path ~keeper_name =
     let receive : Wire.to_keeper -> unit = function
       | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
       | Stop -> exit 0
-      | Standing _ | Deliver_stimulus _ | Submit_operation _ | Board_answer _ | Lending _ -> ()
+      | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Board_answer _ | Lending _ -> ()
     in
     let hello () =
       started link;

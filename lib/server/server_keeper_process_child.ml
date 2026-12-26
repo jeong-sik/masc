@@ -2,6 +2,7 @@ module Wire = Keeper_process_wire
 module Link = Server_keeper_process_link
 module Bootstrap = Server_runtime_bootstrap
 module Borrowing = Server_keeper_borrowing
+module Owner_wire = Server_keeper_process_owner
 
 (* What this process cannot go on without. The server starts another. *)
 exception Failed of string
@@ -35,85 +36,65 @@ let take_what_the_server_gave ~base_path ~keeper_name =
 
 (* {1 What the Keeper reports} *)
 
-type watched =
-  { operation_id : Keeper_chat_operation.Operation_id.t
-  ; mutable last : Wire.operation_state option
-  }
-
 type t =
   { base_path : string
   ; keeper_name : string
   ; link : Link.t
   ; changed : unit Eio.Stream.t  (** Holds one: a burst of changes is one report. *)
   ; mutable reported : Wire.projection option  (** What the server was told last. *)
-  ; watched : (string, watched) Hashtbl.t
-      (** The operations the server handed to this process that have not ended. *)
+  ; mutable reported_meta : Keeper_meta_contract.keeper_meta
+        (** The meta whose file the server was told to read again. *)
   }
 
 let note_change t = if Eio.Stream.is_empty t.changed then Eio.Stream.add t.changed ()
 
+let entry t =
+  match Keeper_registry.get ~base_path:t.base_path t.keeper_name with
+  | Some entry -> entry
+  | None -> fail "the Keeper left this process's registry"
+;;
+
 let projection t : Wire.projection =
-  let phase =
-    match Keeper_registry.get ~base_path:t.base_path t.keeper_name with
-    | Some entry -> Keeper_state_machine.phase_to_string entry.phase
-    | None -> fail "the Keeper left this process's registry"
-  in
-  let owner =
-    Keeper_owner_registry.get ~base_path:t.base_path ~keeper_name:t.keeper_name
+  let { Keeper_registry.phase; conditions; _ } = entry t in
+  let { Keeper_owner_registry.turn_in_flight
+      ; operations
+      ; chat_control_token
+      ; meta_write_unsettled
+      ; meta = _
+      ; stopping = _
+      ; shutdown_operation_id = _
+      }
+    =
+    Keeper_owner_registry.observe ~base_path:t.base_path ~keeper_name:t.keeper_name
     |> required ~what:"the Keeper's owner" Keeper_owner_registry.lookup_error_to_string
   in
-  let operations = Keeper_owner.operation_projection owner in
   let pending =
     Keeper_registry_event_queue.snapshot_result ~base_path:t.base_path t.keeper_name
     |> required ~what:"the Keeper's event queue" Fun.id
   in
-  { phase
-  ; turn_in_flight = Option.is_some (Keeper_owner.turn_in_flight owner)
-  ; queued_operations = operations.queued_count
-  ; running_operation =
-      Option.map Keeper_chat_operation.Operation_id.to_string operations.running_operation_id
-  ; pending_stimuli = Keeper_event_queue.length pending
-  }
-;;
-
-let wire_state : Keeper_chat_operation.state -> Wire.operation_state = function
-  | Queued -> Queued
-  | Running { started_at } -> Running { started_at }
-  | Succeeded { completed_at; outcome_ref = _ } -> Succeeded { completed_at }
-  | Failed { completed_at; failure } -> Failed { completed_at; detail = failure.detail }
-  | Cancelled { completed_at } -> Cancelled { completed_at }
-;;
-
-let report_operation t watched =
-  match
-    Keeper_owner_registry.exact_operation ~base_path:t.base_path ~keeper_name:t.keeper_name
-      watched.operation_id
-  with
-  | Error error ->
-    Log.Keeper.warn "keeper process: operation %s not read: %s"
-      (Keeper_chat_operation.Operation_id.to_string watched.operation_id)
-      (Keeper_owner_registry.command_error_to_string error)
-  | Ok None -> ()
-  | Ok (Some operation) ->
-    let state = wire_state operation.state in
-    let operation_id = Keeper_chat_operation.Operation_id.to_string watched.operation_id in
-    if watched.last <> Some state
-    then (
-      watched.last <- Some state;
-      Link.say t.link (Wire.Operation_state { operation_id; state }));
-    (match state with
-     | Queued | Running _ -> ()
-     | Succeeded _ | Failed _ | Cancelled _ -> Hashtbl.remove t.watched operation_id)
+  Owner_wire.observation_to_wire
+    { phase
+    ; conditions
+    ; turn_in_flight
+    ; operations
+    ; chat_control_token
+    ; meta_write_unsettled
+    }
+    ~pending_stimuli:(Keeper_event_queue.length pending)
 ;;
 
 let rec report_changes t =
   Eio.Stream.take t.changed;
+  let meta = (entry t).meta in
+  if meta != t.reported_meta
+  then (
+    t.reported_meta <- meta;
+    Link.say t.link Wire.Meta_committed);
   let now = projection t in
   if t.reported <> Some now
   then (
     t.reported <- Some now;
     Link.say t.link (Wire.Projection now));
-  List.iter (report_operation t) (List.of_seq (Hashtbl.to_seq_values t.watched));
   report_changes t
 ;;
 
@@ -128,56 +109,37 @@ let hello t ~lending : Wire.to_server =
 
 (* {1 What the server asks} *)
 
-let take_stimulus t json : Wire.stimulus_outcome =
+let take_stimulus t ~admission json : Wire.stimulus_outcome =
   match Keeper_event_queue.stimulus_of_yojson json with
   | Error detail -> Stimulus_storage_error ("the stimulus does not decode: " ^ detail)
   | Ok stimulus ->
-    (match
-       Keeper_registry_event_queue.enqueue_stimulus_durable_result ~base_path:t.base_path
-         t.keeper_name stimulus
-     with
-     | Stimulus_enqueued ->
-       Keeper_keepalive_signal.wakeup_keeper ~base_path:t.base_path ~stimulus t.keeper_name;
-       Stimulus_queued
-     | Stimulus_already_present -> Stimulus_already_present
-     | Stimulus_shutdown_reserved operation ->
-       Stimulus_shutdown_reserved (Keeper_shutdown_types.Operation_id.to_string operation)
-     | Stimulus_storage_error detail -> Stimulus_storage_error detail)
-;;
-
-let take_operation t ~operation_id ~source ~input : Wire.operation_outcome =
-  match Keeper_chat_operation.Operation_id.of_string operation_id with
-  | Error detail -> Operation_refused detail
-  | Ok id ->
-    (match
-       Keeper_owner_registry.submit_operation ~base_path:t.base_path ~keeper_name:t.keeper_name
-         ~operation_id:id ~source ~input
-     with
-     | Error error -> Operation_refused (Keeper_owner_registry.command_error_to_string error)
-     | Ok { operation = _; existing; queued_count } ->
-       Hashtbl.replace t.watched operation_id { operation_id = id; last = None };
-       note_change t;
-       Operation_accepted { existing; queued_count })
+    Owner_wire.deliver ~base_path:t.base_path ~keeper_name:t.keeper_name admission stimulus
 ;;
 
 type delivery =
   | Stimulus of
       { request : Wire.request_id
+      ; admission : Wire.stimulus_admission
       ; stimulus : Yojson.Safe.t
       }
-  | Operation of
+  | Command of
       { request : Wire.request_id
-      ; operation_id : string
-      ; source : Yojson.Safe.t
-      ; input : Yojson.Safe.t
+      ; command : Wire.owner_command
       }
+  | Wake_up
 
 let take_delivery t = function
-  | Stimulus { request; stimulus } ->
-    Link.say t.link (Stimulus_answer { request; outcome = take_stimulus t stimulus })
-  | Operation { request; operation_id; source; input } ->
-    Link.say t.link
-      (Operation_answer { request; outcome = take_operation t ~operation_id ~source ~input })
+  | Stimulus { request; admission; stimulus } ->
+    Link.say t.link (Stimulus_answer { request; outcome = take_stimulus t ~admission stimulus })
+  | Command { request; command } ->
+    let outcome =
+      Owner_wire.run_command ~base_path:t.base_path ~keeper_name:t.keeper_name command
+    in
+    Link.say t.link (Owner_answer { request; outcome })
+  | Wake_up ->
+    Keeper_keepalive.process_directive ~base_path:t.base_path ~agent_name:t.keeper_name Wakeup;
+    Keeper_board_attention_worker_wake.request_after_resume ~base_path:t.base_path
+      ~keeper_name:t.keeper_name
 ;;
 
 (* {1 What the Keeper asks the server} *)
@@ -290,6 +252,15 @@ let start_keeper ~sw ~env ~base_path ~keeper_name ~borrowing =
     Server_keeper_chat_operation_runner.operation_runner ~state ~clock
       ~turn_reactions:(Server_slack_turn_reactions.start ~sw ~clock)
   in
+  (* Whoever ran the Keeper last may have been cut off, and closes nothing any
+     more. *)
+  let keeper_names = [ keeper_name ] in
+  ignore
+    (Keeper_transcript_tail_recovery.recover_open_tails ~keeper_names config
+     : Keeper_transcript_tail_recovery.report);
+  ignore
+    (Keeper_turn_log_process_start.run ~keeper_names config
+     : Keeper_turn_log_process_start.report);
   ignore
     (Keeper_owner_registry.install_one_from_store ~sw ~operation_runner:(Some operation_runner)
        ~keeper_name config
@@ -341,9 +312,31 @@ type standing =
   ; tell : unit Eio.Promise.u
   }
 
+let about_to_wire : Sse.About.t -> Wire.about = function
+  | Workspace -> Workspace
+  | Operators -> Operators
+  | Keeper name -> Keeper (Authz_types.Engine_name.to_string name)
+;;
+
+(* The server's subscribers and open responses hear what this process
+   publishes; there are none here. *)
 let observe_changes t =
-  ignore (Sse.subscribe_publication_inputs (fun (_ : Sse.external_event) -> note_change t)
-          : unit -> unit);
+  ignore
+    (Sse.subscribe_publication_inputs (fun { Sse.ext_payload; ext_about; _ } ->
+       Link.say t.link
+         (Broadcast { about = about_to_wire ext_about; event = ext_payload });
+       note_change t)
+     : unit -> unit);
+  Server_keeper_chat_live_sinks.observe_every_operation (fun ~operation_id ~position event ->
+    Link.say t.link
+      (Chat_frame
+         { operation_id
+         ; position =
+             Option.map
+               (fun ({ seq; index } : Chat_frame_position.t) : Wire.position -> { seq; index })
+               position
+         ; frame = Ag_ui.event_to_json event
+         }));
   Keeper_event_queue_persistence.install_state_change_observer (fun ~base_path:_ ~keeper_name:_ ->
     note_change t);
   Keeper_registry.install_state_change_observer (fun ~base_path:_ -> note_change t)
@@ -411,10 +404,10 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
     | Standing { person_runtimes } ->
       Atomic.set standing.person_runtimes (runtime_ids person_runtimes);
       ignore (Eio.Promise.try_resolve standing.tell () : bool)
-    | Deliver_stimulus { request; stimulus } ->
-      Eio.Stream.add deliveries (Stimulus { request; stimulus })
-    | Submit_operation { request; operation_id; source; input } ->
-      Eio.Stream.add deliveries (Operation { request; operation_id; source; input })
+    | Deliver_stimulus { request; admission; stimulus } ->
+      Eio.Stream.add deliveries (Stimulus { request; admission; stimulus })
+    | Command_owner { request; command } -> Eio.Stream.add deliveries (Command { request; command })
+    | Wake -> Eio.Stream.add deliveries Wake_up
     | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
     | Board_answer { read_id; answer } -> Link.board_read link ~read_id answer
     | Lending message -> Borrowing.receive borrowing message
@@ -440,7 +433,7 @@ let serve ~sw ~env ~base_path ~keeper_name ~lease ~socket ~end_request =
     ; link
     ; changed = Eio.Stream.create 1
     ; reported = None
-    ; watched = Hashtbl.create 8
+    ; reported_meta = entry.Keeper_registry.meta
     }
   in
   observe_changes t;
@@ -474,7 +467,7 @@ let stop_keeper ~base_path =
   | Error Keeper_owner_registry.(Inventory_not_installed _ | Inventory_stopping) -> ()
   | Error
       Keeper_owner_registry.(
-        (Owner_not_found _ | Owner_unavailable _ | Owner_initialization_failed _) as error) ->
+        (Owner_not_found _ | Owner_unavailable _ | Own_process_refused _ | Owner_initialization_failed _) as error) ->
     Log.Keeper.error "keeper process: the owner did not stop: %s"
       (Keeper_owner_registry.lookup_error_to_string error)
 ;;

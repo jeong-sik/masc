@@ -13,20 +13,21 @@ let on_acting_rail (m : Model.t) =
   Nav.equal_infra_tab m.infra.active_tab Nav.Infra_activity_logs
   && m.infra.acting_rail_open && focused_pane m = 2
 
-let moved ~delta ~viewport_rows (m : Model.t) =
+let moved ~delta (m : Model.t) =
   if on_acting_rail m then
     let count = List.length (Infra_lists.acting_keepers m) in
     Infra_store.move_acting_selection ~count ~delta m.infra
   else
-    Infra_store.move_selection ~fleet:m.fleet ~pane_index:(focused_pane m) ~viewport_rows
+    let pane = focused_pane m in
+    Infra_store.move_selection ~fleet:m.fleet ~pane_index:pane
+      ~viewport_rows:(Infra_list_rows.shown ~pane m)
       ~max_detail_scroll:(lazy (Infra_scroll_limits.infra_detail_max_scroll m))
       ~delta m.infra
 
-let settle ~viewport_rows (m : Model.t) =
-  { m with infra = moved ~delta:0 ~viewport_rows m }
+let settle (m : Model.t) = { m with infra = moved ~delta:0 m }
 
-let apply_move ~delta ~viewport_rows (m : Model.t) =
-  let infra0 = moved ~delta ~viewport_rows m in
+let apply_move ~delta (m : Model.t) =
+  let infra0 = moved ~delta m in
   if on_acting_rail m then ({ m with infra = infra0 }, [])
   else
     let pane_index = focused_pane m in

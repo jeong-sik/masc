@@ -195,7 +195,7 @@ let move_workspace ~delta ~viewport_rows (m : Model.t) dir =
   | Nav.Work -> Update_nav_move_work.apply_move ~delta m dir
   | Nav.Knowledge -> Update_nav_move_knowledge.apply_move ~delta m
   | Nav.Runtime -> Update_nav_move_runtime.apply_move ~delta m
-  | Nav.Infra -> Update_nav_move_infra.apply_move ~delta ~viewport_rows m
+  | Nav.Infra -> Update_nav_move_infra.apply_move ~delta m
 
 let apply_move (m : Model.t) dir =
   let allow_in_filter =

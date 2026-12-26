@@ -650,6 +650,142 @@ let test_knowledge_slides_at_the_last_row () =
                (wiki_log ~entries)))
     [ ([], [], 0); ([ twin ], [], 1); ([ twin; twin; twin ], [ "alone" ], 9) ]
 
+let box_name = Printf.sprintf "box-%02d"
+let file_name = Printf.sprintf "file-%02d"
+let found_name = Printf.sprintf "found-%02d"
+let line_name = Printf.sprintf "line-%02d"
+
+(* These rows fill more columns than the narrower cards have room for. *)
+let guests : Wire_infra.sandboxes_snapshot =
+  let guest i : Wire_infra.microvm_guest =
+    {
+      keeper = box_name i;
+      backend = "microvm";
+      guest_name = "guest";
+      presence = Sandboxes_graphql_t.Gp_running;
+      agent_socket = Wire_infra.Socket_present { path_basename = None };
+      shim_parity = Wire_infra.Shim_undeclared;
+      network_mode = Wire_infra.Net_none;
+      cpus = Observed.unreported;
+      memory_mib = Observed.unreported;
+      volume = Wire_infra.Volume_declared "volume";
+      metrics_24h = Wire_infra.Tools_unobserved Sandboxes_graphql_t.Not_requested;
+    }
+  in
+  {
+    (Tui_sandbox_fixture.fleet []) with
+    microvm_declared = rows_in_list;
+    microvm_running = rows_in_list;
+    microvm_guests = List.init rows_in_list guest;
+  }
+
+let file_tree (code : Infra_store.code_state) =
+  let node i : Wire_infra.workspace_tree_node =
+    {
+      path = file_name i;
+      label = file_name i;
+      depth = 0;
+      parent = "";
+      has_children = false;
+    }
+  in
+  {
+    code with
+    tree_loaded = true;
+    children_by_dir =
+      Infra_store.String_map.singleton "" (List.init rows_in_list node);
+  }
+
+let search_results (code : Infra_store.code_state) =
+  let found i : Wire_infra.workspace_search_match =
+    { path = found_name i; line = 1; text = "" }
+  in
+  let result : Wire_infra.workspace_search_result =
+    {
+      root = "";
+      query = "word";
+      matches = List.init rows_in_list found;
+      truncated = false;
+    }
+  in
+  {
+    code with
+    right_mode = Infra_store.Code_search_results;
+    search_result =
+      Observed.known ~observed_at:Clock.Mono.zero (code.scope, result);
+  }
+
+let outline_places (code : Infra_store.code_state) =
+  let place i : Wire_infra.lsp_location =
+    { path = found_name i; in_workspace = true; line = 1; character = 1 }
+  in
+  {
+    code with
+    right_mode = Infra_store.Code_lsp_results;
+    lsp_asked = Some (Wire_infra.Lsp_outline { keeper = "alpha"; path = "a" });
+    lsp_answer =
+      Observed.known ~observed_at:Clock.Mono.zero
+        (Wire_infra.Lsp_locations (List.init rows_in_list place));
+  }
+
+let log_lines =
+  let line i : Wire_infra.system_log_entry =
+    {
+      seq = rows_in_list - i;
+      ts = "2026-12-01T00:00:00Z";
+      level = Wire_infra.Log_info;
+      source = "server";
+      module_name = "";
+      message = line_name i;
+      keeper = None;
+      turn_id = None;
+      category = None;
+      details = `Null;
+    }
+  in
+  List.init rows_in_list line
+
+let test_infra_slides_at_the_last_row () =
+  let check ?(zoomed = false) what ~pane_index ~name set =
+    at_every_size what (fun ~label (m : Model.t) ->
+        ignore
+          (check_list ~label ~name
+             {
+               m with
+               nav = { m.nav with workspace = Nav.Infra; zoomed; pane_index };
+               infra = set m.infra;
+             }))
+  in
+  let sandboxes what found =
+    check what ~pane_index:0 ~name:box_name (fun infra ->
+        Infra_store.apply_sandboxes ~observed_at:Clock.Mono.zero found
+          { infra with active_tab = Nav.Infra_sandboxes })
+  in
+  sandboxes "Docker sandboxes"
+    (Tui_sandbox_fixture.fleet (List.init rows_in_list box_name));
+  sandboxes "MicroVM sandboxes" guests;
+  let code ?zoomed what ~pane_index ~name set =
+    check ?zoomed what ~pane_index ~name (fun infra ->
+        { infra with active_tab = Nav.Infra_code; code = set infra.code })
+  in
+  code "Files" ~pane_index:0 ~name:file_name file_tree;
+  List.iter
+    (fun zoomed ->
+      code ~zoomed "Search results" ~pane_index:1 ~name:found_name search_results;
+      code ~zoomed "Places" ~pane_index:1 ~name:found_name outline_places)
+    [ false; true ];
+  List.iter
+    (fun acting_rail_open ->
+      check "Logs" ~pane_index:0 ~name:line_name (fun infra ->
+          {
+            infra with
+            active_tab = Nav.Infra_activity_logs;
+            acting_rail_open;
+            logs = log_lines;
+            logs_loaded = true;
+          }))
+    [ false; true ]
+
 let world_graph ~scroll : Knowledge_state.memory_diagram_state =
   {
     request_id = 1;
@@ -716,6 +852,7 @@ let () =
           Alcotest.test_case "Spend" `Quick test_spend_slides_at_the_last_row;
           Alcotest.test_case "Knowledge" `Quick
             test_knowledge_slides_at_the_last_row;
+          Alcotest.test_case "Infra" `Quick test_infra_slides_at_the_last_row;
         ] );
       ( "a click leaves the text where it was"
       , [

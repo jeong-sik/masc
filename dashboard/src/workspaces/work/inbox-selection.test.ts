@@ -454,6 +454,8 @@ describe('Gate resolution receipt verification', () => {
     expect(statusText()).toBeNull()
     expect(shellToasts.value).toEqual([])
     expect(gateReads).toBe(readsBefore + 1)
+    const latestRead = vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).at(-1)
+    expect(latestRead?.[1]?.cache).toBe('no-store')
     expect(rows()).toEqual(['mail', 'post'])
     expect(heading()).toBe('mail')
     expect(currentRoute.value.entityId).toBe('mail')

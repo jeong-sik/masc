@@ -488,8 +488,9 @@ export function mapRelayDashboardGateToInbox(
 export async function readInboxDashboardGate(
   signal?: AbortSignal,
   fetchImpl?: typeof fetch,
+  noStore = false,
 ): Promise<Result<InboxGatePayload, ApiError>> {
-  const res = await readDashboardGateRaw({ signal, fetchImpl })
+  const res = await readDashboardGateRaw({ signal, fetchImpl, noStore })
   if (!res.ok) return res
   try {
     return ok(mapRelayDashboardGateToInbox(res.value))
@@ -704,7 +705,7 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason) {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal, reason)
     if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
-    if (source === 'channel_gate') return readInboxDashboardGate(signal)
+    if (source === 'channel_gate') return readInboxDashboardGate(signal, undefined, reason === 'manual')
     return apiGet<unknown>(read.path, { signal, decode: read.decode })
   }, { ttlMs: 8_000, topics, reason })
 }

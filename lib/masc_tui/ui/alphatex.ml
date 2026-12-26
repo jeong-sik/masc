@@ -5,23 +5,24 @@
    original beat spans share a system, and drawing writes them out. *)
 
 module Score = Alphatex_score
+module Bars = Alphatex_bars
 
 type tab_failure =
-  | Unreadable of Score.failure
+  | Unreadable of Alphatex_failure.t
   | Too_wide of { needed : int; available : int }
 
 type boundary = Barline | Continuation
 
 type fragment = {
   bar : int;
-  source : Score.measure;
-  beats : Score.beat list;
+  source : Bars.measure;
+  beats : Bars.beat list;
   left : boundary;
   right : boundary;
 }
 
 let failure_text = function
-  | Unreadable failure -> Score.failure_text failure
+  | Unreadable failure -> Alphatex_failure.to_text failure
   | Too_wide { needed; available } ->
       Printf.sprintf "one beat with its bar marks needs %d cells and this pane has %d" needed available
 
@@ -47,31 +48,28 @@ let failure_text = function
    note inside a bar; this tab has no tie arc or stem to show it by, and a
    hidden note would read as a rest, so every tied note keeps its fret in the
    parentheses alphaTab gives one at the start of a bar. *)
-let note_text (note : Score.note) =
+let note_text (note : Alphatex_note.t) =
   let fret =
     match note.attack with
-    | Score.Struck | Score.Muted -> note.fret
-    | Score.Tied -> "(" ^ note.fret ^ ")"
+    | Struck | Muted -> note.fret
+    | Tied -> "(" ^ note.fret ^ ")"
   in
   if note.marked then fret ^ "*" else fret
 
-(* The rhythm line names each beat's length with one letter at its first
-   cell, the way ASCII tab writes them: [w h q e s] for the whole, half,
-   quarter, eighth and sixteenth the reader's subset allows. Counts are in
-   ticks (a whole note 384), so the letter rides the plain length a beat
-   still carries after a dot, a tuplet or a grace has changed its span. The
-   reader refuses any other count, so a beat without a plain length here is
-   one the rhythm effects reshaped; it draws blank rather than a wrong
-   letter. *)
-let rhythm_letter (beat : Score.beat) =
-  match beat.dur with
-  | Score.Plain 1 | Score.Double_dotted 1 -> Some 'w'
-  | Score.Plain 2 | Score.Double_dotted 2 -> Some 'h'
-  | Score.Plain 4 | Score.Double_dotted 4 -> Some 'q'
-  | Score.Plain 8 | Score.Double_dotted 8 -> Some 'e'
-  | Score.Plain 16 | Score.Double_dotted 16 -> Some 's'
-  | Score.Dotted _ | Score.Tuplet _ | Score.Grace | Score.No_duration | Score.Plain _ | Score.Double_dotted _ ->
-      None
+(* The rhythm line names a beat's length with one letter at its first cell, the
+   way ASCII tab writes them. A letter has no room for a dot, so a beat whose
+   length markup changed draws blank rather than a wrong letter. *)
+let rhythm_letter (beat : Bars.beat) =
+  match beat.duration with
+  | Plain length ->
+      Some
+        (match length with
+         | Whole -> 'w'
+         | Half -> 'h'
+         | Quarter -> 'q'
+         | Eighth -> 'e'
+         | Sixteenth -> 's')
+  | Dotted _ | Double_dotted _ | Triplet _ | Grace -> None
 
 (* The cells a measure draws: a cell is one ASCII character, and the ticks
    a cell holds is fixed, so a beat's width in cells is its ticks divided
@@ -84,7 +82,7 @@ let ticks_per_cell = 24
    tuplet, a two-letter fret in a sixteenth) still holds the column its text
    needs, and a column a grace note takes back gives the next beat one cell
    so the grace does not erase it. *)
-let beat_width (beat : Score.beat) =
+let beat_width (beat : Bars.beat) =
   let text_len =
     List.fold_left (fun len note -> max len (String.length (note_text note) + 1)) 0 beat.notes
   in
@@ -111,14 +109,14 @@ let name_width (score : Score.t) =
    The close edge ends at a barline so the next bar's marks join past one:
    without it a count would run into them ([:|x21|]). A plain measure adds
    nothing on the left and one [|] on the right, as before. *)
-let left_marks (measure : Score.measure) =
+let left_marks (measure : Bars.measure) =
   let start = if measure.repeat_start then ":" else "" in
   match measure.endings with
   | [] -> start
   | _ :: _ as endings ->
       start ^ String.concat "," (List.map string_of_int endings) ^ "|"
 
-let right_marks (measure : Score.measure) =
+let right_marks (measure : Bars.measure) =
   match measure.repeat_end with
   | None -> "|"
   | Some count -> ":|x" ^ string_of_int count ^ "|"
@@ -171,7 +169,7 @@ let layout ~max_width (score : Score.t) =
                 take (finish ~left ~right:Continuation taken :: fragments)
                   Continuation [] 0 remaining
     in
-    match source.Score.beats with
+    match source.Bars.beats with
     | [] ->
         (* A bar with no beat, which alphaTab plays as a rest for the whole
            bar: nothing to draw in it, and it keeps its place, its number
@@ -219,13 +217,13 @@ let draw_measure ~strings fragment =
      overlap and no note is dropped to keep inside the row. *)
   let (_ : int) =
     List.fold_left
-      (fun column (beat : Score.beat) ->
+      (fun column (beat : Bars.beat) ->
         (match rhythm_letter beat with
          | Some letter ->
            if column < cells then Bytes.set rows.(strings) column letter
          | None -> ());
         List.iter
-          (fun (note : Score.note) ->
+          (fun (note : Alphatex_note.t) ->
             (* [Score.read] kept the string within the tuning and
                [beat_width] gave the beat at least as many cells as its
                text. *)

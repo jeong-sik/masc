@@ -83,6 +83,27 @@ let projection t : Wire.projection =
     ~pending_stimuli:(Keeper_event_queue.length pending)
 ;;
 
+(* A turn that was interrupted in a call leaves the call without a result. The
+   next process asks for it only when it goes on with that turn. *)
+let settle_calls_of_ended_turns t =
+  match Link.cut_calls t.link with
+  | [] -> ()
+  | cut ->
+    (match
+       Server_keeper_process_calls.resumable_runs ~base_path:t.base_path
+         ~keeper_name:t.keeper_name
+     with
+     | Ok runs ->
+       List.iter
+         (fun (call_id : Wire.call_id) ->
+            if not (List.mem call_id.run runs) then Link.call_settled t.link call_id)
+         cut
+     | Error error ->
+       Log.Keeper.error ~keeper_name:t.keeper_name
+         "the server keeps the records of %d interrupted calls: %s" (List.length cut)
+         (Keeper_chat_operation_store.error_to_string error))
+;;
+
 let rec report_changes t =
   Eio.Stream.take t.changed;
   let meta = (entry t).meta in
@@ -95,6 +116,7 @@ let rec report_changes t =
   then (
     t.reported <- Some now;
     Link.say t.link (Wire.Projection now));
+  if Option.is_none now.turn_in_flight then settle_calls_of_ended_turns t;
   report_changes t
 ;;
 

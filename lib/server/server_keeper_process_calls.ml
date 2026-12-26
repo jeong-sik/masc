@@ -49,10 +49,16 @@ let remove path =
   | () | (exception Unix.Unix_error (Unix.ENOENT, _, _)) -> ()
 ;;
 
-(* Only the run's own directory: a workspace that was removed is not put back. *)
+(* The run's directory is on the disk before the record is. It can be there
+   without that: another call of the run may have made it just now. *)
 let save t id record =
-  match Unix.mkdir (run_directory t id.Wire.run) 0o700 with
-  | () | (exception Unix.Unix_error (Unix.EEXIST, _, _)) ->
+  match
+    Eio_unix.run_in_systhread ~label:"keeper-process-call-directory" (fun () ->
+      (match Unix.mkdir (run_directory t id.Wire.run) 0o700 with
+       | () | (exception Unix.Unix_error (Unix.EEXIST, _, _)) -> ());
+      Fs_compat.fsync_parent_directory t.directory)
+  with
+  | () ->
     Fs_compat.save_file_atomic (path t id) (Yojson.Safe.to_string (record_to_json record))
   | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
 ;;
@@ -120,6 +126,20 @@ let settled t (id : Wire.call_id) =
   then (
     match Unix.rmdir (run_directory t id.run) with
     | () | (exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTEMPTY | Unix.EEXIST), _, _)) -> ())
+;;
+
+let resumable_runs ~base_path ~keeper_name =
+  let path =
+    Keeper_chat_operation_store.path_for_keeper ~keeper_name
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
+  in
+  if not (Sys.file_exists path)
+  then Ok []
+  else
+    Keeper_chat_operation_store.read_file ~path Keeper_chat_operation_settlement.active_native_calls
+    |> Result.map
+         (List.map (fun (call : Keeper_native_call.t) ->
+            Agent_core.Agent.execution_locator_run_id call.locator))
 ;;
 
 let keep_only t ~runs =

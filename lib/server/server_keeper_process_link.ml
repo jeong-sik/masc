@@ -23,6 +23,9 @@ type t =
   ; mutable last : int
   ; calls : (Wire.call_id, Wire.call_answer unanswered) Hashtbl.t
   ; reads : (Wire.read_id, Wire.board_answer unanswered) Hashtbl.t
+  ; unsettled : (Wire.call_id, unit) Hashtbl.t
+        (** Journaled calls whose record the server is to keep: the journal does
+            not hold their result yet. *)
   ; mutable settled : Wire.call_id list  (** Not said to a server yet. *)
   }
 
@@ -32,6 +35,7 @@ let create () =
   ; last = 0
   ; calls = Hashtbl.create 8
   ; reads = Hashtbl.create 8
+  ; unsettled = Hashtbl.create 8
   ; settled = []
   }
 ;;
@@ -61,6 +65,7 @@ let wait_for_answer t questions id ~message ~forgotten =
 ;;
 
 let call_settled t call_id =
+  Hashtbl.remove t.unsettled call_id;
   match t.connection with
   | Some { channel; introduced = true; replaced = _ } ->
     Channel.send channel (Wire.Call_settled { call_id })
@@ -77,7 +82,10 @@ let occurrence invocation = Option.bind invocation Agent_core.Tool_contract.Invo
 let ask t ~invocation call =
   let call_id, forgotten =
     match occurrence invocation with
-    | Some occurrence -> name_of_occurrence occurrence, Fun.id
+    | Some occurrence ->
+      let journaled = name_of_occurrence occurrence in
+      Hashtbl.replace t.unsettled journaled ();
+      journaled, Fun.id
     | None ->
       let own : Wire.call_id = { run = t.own_run; call = string_of_int (next t) } in
       own, fun () -> call_settled t own
@@ -89,6 +97,12 @@ let journal_holds_answer t invocation =
   Option.iter
     (fun occurrence -> call_settled t (name_of_occurrence occurrence))
     (occurrence (Some invocation))
+;;
+
+let cut_calls t =
+  Hashtbl.fold
+    (fun call_id () cut -> if Hashtbl.mem t.calls call_id then cut else call_id :: cut)
+    t.unsettled []
 ;;
 
 let read_board t read =

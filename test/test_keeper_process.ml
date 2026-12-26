@@ -354,7 +354,7 @@ let model_that_holds () =
   , answer_model ~before_post ~told:(Hashtbl.replace told)
       ~tasks:
         [ "first-one"; "first-two"; "second-one"; "second-two"; "second-three"; "third-one"
-        ; "third-two"
+        ; "third-two"; "third-three"
         ] )
 ;;
 
@@ -418,7 +418,7 @@ let third = "elder"
 
 exception Server_gone of int
 
-let test_a_cut_call_runs_once ({ clock; _ } as here) ~masc { alone_asked; let_alone_go; told; _ } =
+let test_a_cut_call_runs_once ({ clock; config; _ } as here) ~masc { alone_asked; let_alone_go; told; _ } =
   let start = start here ~executable:masc and succeeds = succeeds here ~keeper:third in
   let model_was_told_of title =
     match
@@ -464,7 +464,27 @@ let test_a_cut_call_runs_once ({ clock; _ } as here) ~masc { alone_asked; let_al
   let host = start ~server third in
   succeeds ~id:"chat-third-two";
   model_was_told_of "third-two";
-  Host.stop host
+  (* The operator interrupts a turn whose post the server is making. *)
+  let posting, tell_posting = Eio.Promise.create () in
+  let posted, end_post = Eio.Promise.create () in
+  Board_dispatch.set_board_signal_hook (fun (_ : Board_dispatch.addressed_board_signal) ->
+    ignore (Eio.Promise.try_resolve tell_posting () : bool);
+    Eio.Promise.await posted);
+  chat ~host ~keeper:third ~id:"chat-third-three" "Post third-three";
+  await clock "the post" posting;
+  let records () = Sys.readdir (Paths.calls ~base_path:config.base_path ~keeper_name:third) in
+  Alcotest.(check int) "the call is recorded" 1 (Array.length (records ()));
+  (match
+     Host.command host
+       (Pause_running_operation
+          { operation_id = operation_id "chat-third-three"; expected_control_token = None })
+   with
+   | Ok _ -> ()
+   | Error _ -> Alcotest.fail "the turn was not interrupted");
+  await_until clock "the end of the interrupted call's record" (fun () -> records () = [||]);
+  Eio.Promise.resolve end_post ();
+  Host.stop host;
+  Alcotest.(check int) "its late answer is not recorded" 0 (Array.length (records ()))
 ;;
 
 (* A server that ends at any moment of a start leaves the Keeper with one
@@ -506,6 +526,10 @@ let floods = "flood"
 let does_not_read = "wedge"
 let calls_across_servers = "twice"
 let gives_another_author = "mallow"
+let dies_of_an_answer = "sorrel"
+
+(* A byte for each process that was started. *)
+let starts ~base_path = Filename.concat base_path "starts"
 
 let play ~base_path ~keeper_name =
   Eio_main.run @@ fun env ->
@@ -580,7 +604,22 @@ let play ~base_path ~keeper_name =
       ~no_common_wire:(fun detail -> failwith detail)
   in
   ignore (lease : Lease.t);
-  if String.equal keeper_name floods
+  if String.equal keeper_name dies_of_an_answer
+  then (
+    let starts = open_out_gen [ Open_append; Open_creat ] 0o600 (starts ~base_path) in
+    output_char starts '.';
+    close_out starts;
+    by_hand (fun channel ->
+      Channel.send channel (hello ());
+      let call_id : Wire.call_id = { run = Random_id.uuid_v7 (); call = "new" } in
+      Channel.send channel (Call_server { call_id; call = unknown_tool 1 });
+      let dies : Wire.to_keeper -> unit = function
+        | Call_answer _ -> exit 1
+        | Stop | Standing _ | Deliver_stimulus _ | Command_owner _ | Wake | Board_answer _
+        | Lending _ -> ()
+      in
+      ignore (Channel.run channel ~receive:dies : Channel.closed)))
+  else if String.equal keeper_name floods
   then
     by_hand (fun channel ->
       call_all channel 40 1_000_000;
@@ -627,6 +666,12 @@ let test_one_keepers_trouble_stays_its_own ({ clock; config; _ } as here) =
     let stuck = start ~server does_not_read in
     let twice = start ~server calls_across_servers in
     let other = start ~server gives_another_author in
+    let (_ : Host.t) = start ~server dies_of_an_answer in
+    let started () =
+      match Unix.stat (starts ~base_path:config.base_path) with
+      | { st_size; _ } -> st_size
+      | exception Unix.Unix_error (ENOENT, _, _) -> 0
+    in
     List.iter
       (fun (what, host) -> ignore (up here what host : int))
       [ floods, flood; does_not_read, stuck; calls_across_servers, twice ];
@@ -641,6 +686,10 @@ let test_one_keepers_trouble_stays_its_own ({ clock; config; _ } as here) =
     save (Paths.calls ~base_path:config.base_path ~keeper_name:floods) "";
     await_until clock "the fault of one Keeper" (fun () -> Option.is_some (Host.fault flood));
     Alcotest.(check bool) "the other goes on" true (Option.is_some (Host.pid twice));
+    (* Each of its processes had a call run that never ran before. *)
+    await_until clock "two processes that die of an answer" (fun () -> started () >= 2);
+    Eio.Time.sleep clock 2.;
+    Alcotest.(check int) "the third waits" 2 (started ());
     Option.get (Host.pid stuck)
   in
   (* The server ended although this one never read what it was sent. *)
@@ -664,7 +713,7 @@ let () =
     with_server ~model
       ~keepers:
         [ first; second; third; cut; gone; floods; does_not_read; calls_across_servers
-        ; gives_another_author
+        ; gives_another_author; dies_of_an_answer
         ]
       (fun here ->
          test_a_killed_keeper_leaves_the_rest here ~masc held_requests;
@@ -674,7 +723,8 @@ let () =
     print_endline
       "ok: a killed Keeper process leaves the server and the other Keeper working, and its cut \
        turn goes on in the next process; a new server takes a running process over; a call whose \
-       process was killed runs once and its answer reaches the next process; a process \
-       that floods, does not read or speaks for another troubles nobody else, and a call runs \
-       once; a process ends without a Keeper or a workspace, and is never lost before that"
+       process was killed runs once and its answer reaches the next process; the record of a \
+       call goes with its interrupted turn; a process \
+       that floods, does not read or speaks for another troubles nobody else, one \
+       whose processes keep dying waits, and a call runs once; a process ends without a Keeper or a workspace, and is never lost before that"
 ;;

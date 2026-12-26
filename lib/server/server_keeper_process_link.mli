@@ -44,6 +44,13 @@ val journal_holds_answer : t -> Agent_core.Tool_contract.Invocation.t -> unit
 (** The invocation has its result in the journal, so its call is not asked
     again. *)
 
+val cut_calls : t -> Keeper_process_wire.call_id list
+(** The journaled calls that nobody waits for any more and whose result the
+    journal was not said to hold: their turn was interrupted. *)
+
+val call_settled : t -> Keeper_process_wire.call_id -> unit
+(** Nobody asks for this call again. *)
+
 val answered
   :  t
   -> call_id:Keeper_process_wire.call_id

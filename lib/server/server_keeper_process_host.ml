@@ -51,10 +51,8 @@ exception Fault of fault
 (** One process this server started. *)
 type run =
   { started : float
-  ; mutable progressed : bool
-        (** A turn of it ended, or the server ran a call for it that had not run
-            before. *)
-  ; after_no_progress : bool  (** The process before it ended without any. *)
+  ; turns : int option  (** That the Keeper had ended by then, as its meta has them. *)
+  ; after_no_progress : bool  (** The process before it ended without a turn. *)
   }
 
 type t =
@@ -89,7 +87,6 @@ let failed t fault =
   Log.Server.error "keeper process %s: %s" t.keeper_name (fault_to_string fault)
 ;;
 
-let made_progress t = Option.iter (fun run -> run.progressed <- true) t.last_run
 let say t message = Option.iter (fun channel -> Channel.send channel message) t.channel
 
 (* {1 Requests} *)
@@ -277,9 +274,7 @@ let take_call t ~sw ~calls ~call_id call =
   match Calls.ask calls call_id with
   | Under_way -> ()
   | Known answer -> say t (Call_answer { call_id; answer })
-  | Run_it ->
-    made_progress t;
-    Eio.Fiber.fork ~sw (fun () -> answer_call t ~calls ~call_id call)
+  | Run_it -> Eio.Fiber.fork ~sw (fun () -> answer_call t ~calls ~call_id call)
 ;;
 
 (* {1 The conversation} *)
@@ -349,9 +344,6 @@ let take_projection t projection =
   match Owner_wire.observation_of_wire projection with
   | Error detail -> failed t (Not_understood ("what it says of itself: " ^ detail))
   | Ok observation ->
-    (match t.observation, observation.turn_in_flight with
-     | Some { turn_in_flight = Some _; _ }, None -> made_progress t
-     | Some { turn_in_flight = Some _; _ }, Some _ | (Some { turn_in_flight = None; _ } | None), _ -> ());
     t.observation <- Some observation;
     t.observed observation
 ;;
@@ -462,23 +454,8 @@ let converse t ~sw ~calls flow =
 
 (* {1 The process} *)
 
-(* No process of the Keeper runs, so nobody writes the store while it is read. *)
-let resumable_runs t =
-  let path =
-    Keeper_chat_operation_store.path_for_keeper ~keeper_name:t.keeper_name
-      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:(base_path t))
-  in
-  if not (Sys.file_exists path)
-  then Ok []
-  else
-    Keeper_chat_operation_store.read_file ~path Keeper_chat_operation_settlement.active_native_calls
-    |> Result.map
-         (List.map (fun (call : Keeper_native_call.t) ->
-            Agent_core.Agent.execution_locator_run_id call.locator))
-;;
-
 let keep_calls_of_resumable_runs t calls =
-  match resumable_runs t with
+  match Calls.resumable_runs ~base_path:(base_path t) ~keeper_name:t.keeper_name with
   | Ok runs -> Calls.keep_only calls ~runs
   | Error error ->
     Log.Server.error "keeper process %s: every record of its calls is kept: %s" t.keeper_name
@@ -568,24 +545,40 @@ let wait t ~clock seconds =
     (fun () -> Eio.Promise.await t.stop_asked)
 ;;
 
+(* Only a turn that ended adds to it, and the Keeper's file keeps it. *)
+let turns_ended t =
+  match Keeper_meta_store.read_effective_meta t.config t.keeper_name with
+  | Ok (Some { runtime = { usage = { total_turns; _ }; _ }; _ }) -> Some total_turns
+  (* {!next} tells it on the Keeper. *)
+  | Ok None | Error _ -> None
+;;
+
 (* The lease went free, which is how a process's end is known, so the next one
-   starts at once. It waits only when two in a row ended without progress: the
-   work they took up is then likely what ended them, and starting a third at
-   once would use a processor to end the same way. *)
+   starts at once. It waits only when two in a row ended before a turn of theirs
+   did: the work they took up is then likely what ended them, and starting a
+   third at once would use a processor to end the same way. What a process does
+   on the way to that end, a tool call for one, says nothing against it: each
+   does it again. *)
 let wait_for_next_start t ~clock =
-  let no_progress =
-    match t.last_run with
-    | Some { progressed; _ } -> not progressed
-    | None -> false
+  let turns = turns_ended t in
+  let without_a_turn { turns = before; _ } =
+    match before, turns with
+    | Some before, Some now -> now <= before
+    | None, _ | _, None -> true
   in
-  (match t.last_run with
-   | Some { started; progressed = false; after_no_progress = true } ->
-     let interval = retry_seconds () in
-     let left = started +. interval -. Eio.Time.now clock in
-     if left > 0. then wait t ~clock (Float.min left interval)
-   | Some { progressed = true; _ } | Some { after_no_progress = false; _ } | None -> ());
-  t.last_run <-
-    Some { started = Eio.Time.now clock; progressed = false; after_no_progress = no_progress }
+  let after_no_progress =
+    match t.last_run with
+    | None -> false
+    | Some last ->
+      let no_progress = without_a_turn last in
+      if no_progress && last.after_no_progress
+      then (
+        let interval = retry_seconds () in
+        let left = last.started +. interval -. Eio.Time.now clock in
+        if left > 0. then wait t ~clock (Float.min left interval));
+      no_progress
+  in
+  t.last_run <- Some { started = Eio.Time.now clock; turns; after_no_progress }
 ;;
 
 type reached =

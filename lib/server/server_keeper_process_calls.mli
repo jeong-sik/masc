@@ -23,6 +23,13 @@ val answer : t -> Keeper_process_wire.call_id -> Keeper_process_wire.call_answer
 
 val settled : t -> Keeper_process_wire.call_id -> unit
 
+val resumable_runs
+  :  base_path:string
+  -> keeper_name:string
+  -> (string list, Keeper_chat_operation_store.error) result
+(** The runs whose turn goes on in a next process, as the Keeper's operation
+    store has them now. *)
+
 val keep_only : t -> runs:string list -> unit
 (** Before a new process starts: no call of another run is asked again, so their
     records go. They are of turns that ended or are not resumed. Raises what

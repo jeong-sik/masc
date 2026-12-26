@@ -824,7 +824,7 @@ let test_document_owner_reads_only_the_bytes_on_record () =
     let bytes = Fs_compat.load_file path in
     let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root:store_root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Agent_core_sha256.hex bytes));
+      ~source_revision:(Agent_core_sha256.digest_string bytes));
     let read () = Lane_addon_declaration_files.read_declaration
       ~access:(Lane_addon_sources.Keeper "owner") ~config (`Assoc ["source_path",`String path]) in
     check bool "the owner reads the bytes on record" true (Result.is_ok (read ()));

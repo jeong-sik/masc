@@ -1082,7 +1082,9 @@ let make_fields (type ctx)
         ; Schema.field "revision"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : Graphql_patch_view.patch_view) -> Patch_store.revision_of_canonical_toml p.Graphql_patch_view.toml)
+            ~resolve:(fun _ (p : Graphql_patch_view.patch_view) ->
+              Agent_core_sha256.to_hex
+                (Patch_store.revision_of_canonical_toml p.Graphql_patch_view.toml))
         ; Schema.field "name"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -2163,6 +2165,15 @@ let make_fields (type ctx)
                    | Ok patch -> draft_as_view patch
                    | Error reason -> draft_as_validation_failure reason)))
   in
+  (* The revision a save or a deletion was made from. *)
+  let revision_read = function
+    | None -> Ok None
+    | Some text -> (
+        match Agent_core_sha256.of_hex text with
+        | Ok revision -> Ok (Some revision)
+        | Error (_ : Agent_core_sha256.hex_error) ->
+            Error "expectedRevision must be 64 lowercase hex characters")
+  in
   let mutation_fields =
     [ Schema.io_field "savePatch"
         ~typ:(Schema.non_null save_patch_result_typ)
@@ -2186,11 +2197,17 @@ let make_fields (type ctx)
           | Ok (config, caller, reader) ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
-                match Patch_store.replacement ~create_only ~expected_revision with
-                | None ->
+                match
+                  Result.map
+                    (fun expected_revision ->
+                      Patch_store.replacement ~create_only ~expected_revision)
+                    (revision_read expected_revision)
+                with
+                | Error reason -> Graphql_patch_edits.Save_patch_validation_failure reason
+                | Ok None ->
                     Graphql_patch_edits.Save_patch_validation_failure
                       "Use either createOnly or expectedRevision for a save."
-                | Some replaces ->
+                | Ok (Some replaces) ->
                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                       (fun () -> Graphql_patch_edits.save_patch ~config ~caller ~reader ~replaces ~id ~toml)
               in
@@ -2219,8 +2236,11 @@ let make_fields (type ctx)
           | Error msg -> Error msg
           | Ok (config, caller) ->
               let outcome =
-                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () -> Graphql_patch_edits.delete_patch ~config ~caller ~id ~expected_revision)
+                match revision_read expected_revision with
+                | Error reason -> Graphql_patch_edits.Delete_patch_validation_failure reason
+                | Ok expected_revision ->
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () -> Graphql_patch_edits.delete_patch ~config ~caller ~id ~expected_revision)
               in
               Ok
                 (match outcome with

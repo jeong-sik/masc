@@ -1188,7 +1188,24 @@ let test_mutation_bodies_are_closed () =
             | Error code -> fail ("wrong closed mutation error: " ^ code)
             | Ok _ -> fail ("unknown mutation field accepted: " ^ body))
          [ {|{"obsolete_authority":"old"}|}; {|{"input":null}|} ])
-    [ Api.Move_to_end; Api.Cancel ]
+    [ Api.Move_to_end; Api.Cancel ];
+  let retry digest =
+    `Assoc [ "expected_revision", `Int 1; "execution_digest", `String digest ]
+    |> Yojson.Safe.to_string
+    |> Api.For_testing.parse_mutation_body Api.Retry_preparation
+  in
+  let digest = Agent_core_sha256.(to_hex (digest_string "execution")) in
+  (match retry digest with
+   | Ok None -> ()
+   | Ok (Some _) -> fail "a retry returned an input"
+   | Error code -> fail ("valid retry rejected: " ^ code));
+  List.iter
+    (fun damaged ->
+       match retry damaged with
+       | Error "invalid_input" -> ()
+       | Error code -> fail ("wrong retry error: " ^ code)
+       | Ok _ -> fail ("a retry took text that is no digest: " ^ damaged))
+    [ "execution"; String.uppercase_ascii digest; String.sub digest 0 63 ]
 ;;
 
 

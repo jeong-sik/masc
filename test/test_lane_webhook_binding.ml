@@ -101,7 +101,7 @@ let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_pat
       |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
   let edited = source ~destination:"https://other.example/events" () in
   let request = Lane_addon_declaration.write_request (`Assoc ["file_name",`String "fixture.toml";
-      "mode",`String "save";"source_text",`String edited;"expected_source_revision",`String document.source_revision])
+      "mode",`String "save";"source_text",`String edited;"expected_source_revision",`String (Agent_core_sha256.to_hex document.source_revision)])
       |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
   let saved = Lane_addon_declaration.write ~packages ~workspace:base_path ~directory request
       |> Result.map_error (fun e -> e.Lane_addon_declaration.message) |> ok in
@@ -512,7 +512,7 @@ let test_personal_http_method_and_csrf () =
                   let router = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
                   let key = "synthetic-http-owner-key-do-not-echo" in
                   let body = Yojson.Safe.to_string (`Assoc ["installation_id",`String "installation";
-                    "binding_id",`String "receive";"expected_source_revision",`String declaration.source_revision;
+                    "binding_id",`String "receive";"expected_source_revision",`String (Agent_core_sha256.to_hex declaration.source_revision);
                     "key",`String key]) in
                   let subject = Keeper_connection_subject.(keeper_subject "maker" |> Result.map_error no_principal_to_string) |> ok in
                   let read () = Lane_webhook_grant.read ~base_path ~subject ~declaration
@@ -654,7 +654,7 @@ let test_installation_http_provision_and_inventory () =
                   let body = Yojson.Safe.to_string (`Assoc [
                     "installation_id", `String "installation";
                     "binding_id", `String "receive";
-                    "expected_source_revision", `String declaration.source_revision;
+                    "expected_source_revision", `String (Agent_core_sha256.to_hex declaration.source_revision);
                     "key", `String key;
                   ]) in
                   let contains_key response =
@@ -721,9 +721,11 @@ let test_installation_http_provision_and_inventory () =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
                       ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body
                   in
-                  check int "test triggers reject stale declarations" 409 (fst (send_at (`String "older")));
+                  let other_document = Agent_core_sha256.(to_hex (digest_string "an earlier document")) in
+                  check int "test triggers reject stale declarations" 409 (fst (send_at (`String other_document)));
+                  check int "text that names no document is a bad request" 400 (fst (send_at (`String "older")));
                   check int "explicit null cannot disable revision checking" 400 (fst (send_at `Null));
-                  let poke_status, poke_resp = send_at (`String declaration.source_revision) in
+                  let poke_status, poke_resp = send_at (`String (Agent_core_sha256.to_hex declaration.source_revision)) in
                   check int "admin poke admits durable signed receipt" 202 poke_status;
                   let poke_json = Yojson.Safe.from_string (response_body poke_resp) in
                   let poke_event_id = Yojson.Safe.Util.(poke_json |> member "event_id" |> to_string) in

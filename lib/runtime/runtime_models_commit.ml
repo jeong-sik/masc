@@ -144,9 +144,7 @@ let commit_models_plan ?replace_file ?runtime_config_path ~expected_source_revis
       let* content = Runtime_config_file.load_file_result path |> Result.map_error failed in
       let current = config_observation ~path content in
       let* () =
-        if String.equal
-             expected_source_revision
-             (config_source_revision_to_string current.source_revision)
+        if equal_config_source_revision expected_source_revision current.source_revision
         then Ok ()
         else Error (Models_source_conflict current)
       in

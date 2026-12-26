@@ -127,7 +127,7 @@ let resolve_inbound ~config ~installation_id ~binding_id =
 let resolve_inbound_authorized ~config ~installation_id ~binding_id ~expected_source_revision ~allow_keeper =
   let* declaration = load ~config ~installation_id in
   match expected_source_revision with
-  | Some revision when not (String.equal revision declaration.source_revision) ->
+  | Some revision when not (Agent_core_sha256.equal revision declaration.source_revision) ->
       Ok `Declaration_changed
   | None | Some _ ->
       let+ resolved =
@@ -219,7 +219,7 @@ let provision_installation ~config ~installation_id ~binding_id ~expected_source
   let* () = match existing with
     | None -> Ok ()
     | Some _ -> Error Lane_webhook_grant.Connection_denied in
-  let* () = if String.equal expected_source_revision declaration.source_revision
+  let* () = if Agent_core_sha256.equal expected_source_revision declaration.source_revision
     then Ok () else Error Lane_webhook_grant.Declaration_changed in
   let* () = match declaration.authority with
     | Lane_addon_config.Operator_marked when declaration.enabled -> Ok ()

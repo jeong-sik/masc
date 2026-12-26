@@ -180,7 +180,7 @@ let make_field ~read =
               | Storage.Local_inspection -> None
               | Storage.S3_inspection s3 -> Some s3)
         ; Schema.field "revision" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (o : located_folder) -> o.folder.revision)
+            ~resolve:(fun _ (o : located_folder) -> Agent_core_sha256.to_hex o.folder.revision)
         ; Schema.field "directoryVerified" ~typ:(Schema.non_null Schema.bool) ~args:[]
             ~resolve:(fun _ (o : located_folder) -> o.folder.directory_verified)
         ; Schema.field "grants" ~typ:(Schema.non_null (Schema.list (Schema.non_null grant)))
@@ -248,10 +248,23 @@ type s3_probe_reply =
   ; probe_detail : string option
   }
 
+(* The page sends back a revision it read. Text that is no SHA-256 was never the
+   revision of anything, so it is a bad argument; only another digest means that
+   the folder, the Keeper or the worker changed. *)
+let revision_argument name text =
+  Agent_core_sha256.of_hex text
+  |> Result.map_error (fun error -> name ^ ": " ^ Agent_core_sha256.hex_error_to_string error)
+;;
+
+let expected_revision_argument text =
+  revision_argument "expectedRevision" text |> Result.map_error Gql_field_error.failed
+;;
+
 let parse_action action keeper_name revision =
-  let grant access keeper_revision =
-    Name.of_string keeper_name
-    |> Result.map (fun keeper -> Storage.Grant { keeper; access; keeper_revision })
+  let grant access text =
+    let* keeper = Name.of_string keeper_name in
+    let+ keeper_revision = revision_argument "keeperRevision" text in
+    Storage.Grant { keeper; access; keeper_revision }
   in
   match action, revision with
   | Revoke, None -> Ok (Storage.Revoke keeper_name)
@@ -563,7 +576,7 @@ let make_grant_fields ~authorize =
         [ Schema.field "keeperName" ~typ:(Schema.non_null Schema.string) ~args:[]
             ~resolve:(fun _ (name, _) -> Name.to_string name)
         ; Schema.field "keeperRevision" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (_, revision) -> revision)
+            ~resolve:(fun _ (_, revision) -> Agent_core_sha256.to_hex revision)
         ]
   in
   let candidates =
@@ -851,6 +864,7 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () name expected_revision raw action keeper_revision ->
         let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
         let reply =
+          let* expected_revision = expected_revision_argument expected_revision in
           let* change =
             parse_action action raw keeper_revision |> Result.map_error Gql_field_error.failed in
           Storage.change_grant ~base_path:config.Workspace.base_path
@@ -882,10 +896,11 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () name expected_revision installation_id action worker_revision ->
         let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
         let config = auth.config in
-        let apply edit =
-          Storage.change_lane ~base_path:config.Workspace.base_path ~name ~expected_revision edit |> outcome
-        in
         let reply =
+          let* expected_revision = expected_revision_argument expected_revision in
+          let apply edit =
+            Storage.change_lane ~base_path:config.Workspace.base_path ~name ~expected_revision edit |> outcome
+          in
           match action, worker_revision with
           | Revoke, None -> apply (Revoke_lane installation_id)
           | Revoke, Some _ ->
@@ -893,7 +908,11 @@ let make_grant_fields ~authorize =
           | (Allow_read | Allow_read_write), None ->
               Error (Gql_field_error.Failed "Select a running installation before assigning access.")
           | (Allow_read | Allow_read_write), Some worker_revision ->
-              let lane = Storage.{installation_id; worker_revision} in
+              let* worker_revision =
+                revision_argument "workerRevision" worker_revision
+                |> Result.map_error Gql_field_error.failed in
+              let lane =
+                Storage.{installation_id; worker_revision = Agent_core_sha256.to_hex worker_revision} in
               if List.mem lane (Lane_addon_inventory.storage_installations ~config) then
                 let permission = if action = Allow_read then Storage.Read else Storage.Read_write in
                 apply (Allow_lane {lane; permission})
@@ -992,6 +1011,7 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () name expected_revision ->
         let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
         let reply =
+          let* expected_revision = expected_revision_argument expected_revision in
           Storage.remove_checked ~base_path:auth.config.Workspace.base_path
             ~name ~expected_revision
           |> remove_outcome

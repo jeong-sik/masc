@@ -553,7 +553,7 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
     List.find (fun (f : Storage.inspection) -> String.equal f.name "studio") inspected
   in
   expect_error "stale revision refused" Registration_changed
-    (Storage.remove_checked ~base_path ~name:"studio" ~expected_revision:"wrong-rev");
+    (Storage.remove_checked ~base_path ~name:"studio" ~expected_revision:(Agent_core_sha256.digest_string "an earlier registration"));
   (* Remove works even after the physical folder went offline. *)
   let studio_offline = Filename.concat icloud_masc "작업실.offline" in
   Unix.rename (Filename.concat icloud_masc "작업실") studio_offline;

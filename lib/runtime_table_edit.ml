@@ -53,18 +53,14 @@ type 'e commit_error =
   | Not_written of string
   | Outcome_unknown of string
 
-let revision_of_observation (observation : Runtime_config_projection.config_observation) =
-  Runtime_config_projection.config_source_revision_to_string observation.source_revision
-
 exception Stop of [ `Changed | `Refused ]
 
 let commit ~runtime_config_path ~revision ~edit =
   let refusal = ref None in
   let edit_locked text =
-    let current =
-      revision_of_observation (Runtime_config_projection.config_observation ~path:runtime_config_path text)
-    in
-    if not (String.equal current revision) then raise (Stop `Changed);
+    let current = Runtime_config_projection.config_source_revision_of_text text in
+    if not (Runtime_config_projection.equal_config_source_revision current revision)
+    then raise (Stop `Changed);
     match edit text with
     | Ok text -> text
     | Error error ->
@@ -88,7 +84,10 @@ type store =
   { path : string
   ; observe : unit -> (Runtime_config_projection.config_observation, observe_error) result
   ; commit :
-      'e. revision:string -> edit:(string -> (string, 'e) result) -> (unit, 'e commit_error) result
+      'e.
+      revision:Runtime_config_projection.config_source_revision ->
+      edit:(string -> (string, 'e) result) ->
+      (unit, 'e commit_error) result
   }
 
 let file_store ~runtime_config_path =

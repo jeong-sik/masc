@@ -1,7 +1,7 @@
 open Runtime_config_error
 open Result.Syntax
 
-type config_source_revision = Config_source_revision of string
+type config_source_revision = Config_source_revision of Agent_core_sha256.t
 type config_commit_order = Config_commit_order of int64
 
 type config_observation =
@@ -84,7 +84,14 @@ type keeper_removal =
   ; endpoint_removal : keeper_endpoint_removal
   }
 
-let config_source_revision_to_string (Config_source_revision revision) = revision
+let config_source_revision_to_string (Config_source_revision digest) = Agent_core_sha256.to_hex digest
+
+let config_source_revision_of_hex text =
+  Agent_core_sha256.of_hex text |> Result.map (fun digest -> Config_source_revision digest)
+
+let equal_config_source_revision (Config_source_revision left) (Config_source_revision right) =
+  Agent_core_sha256.equal left right
+
 let config_commit_order_to_string (Config_commit_order order) = Int64.to_string order
 let compare_config_commit_order (Config_commit_order left) (Config_commit_order right) =
   Int64.compare left right
@@ -213,11 +220,13 @@ module Config_commit_wire = struct
   (* The server mints a revision only as a SHA-256 of the text and an order
      only by counting up from one, and writes the order in decimal; anything
      else did not come from {!to_yojson}. *)
-  let source_revision_of_yojson = function
-    | `String revision when String_util.is_lowercase_sha256_hex revision ->
-      Ok (Config_source_revision revision)
-    | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-      Error "the commit source_revision must be lowercase SHA-256 hex"
+  let source_revision_of_yojson =
+    let refused = "the commit source_revision must be lowercase SHA-256 hex" in
+    function
+    | `String revision ->
+      config_source_revision_of_hex revision
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> refused)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ -> Error refused
   ;;
 
   let order_of_yojson = function
@@ -330,10 +339,12 @@ let keeper_assignment_revision_of_yojson = function
     Ok Runtime_config_missing
   | `Assoc fields ->
     let source_revision =
+      let refused = "runtime assignment source_revision must be lowercase SHA-256 hex" in
       match List.assoc_opt "source_revision" fields with
-      | Some (`String value) when String_util.is_lowercase_sha256_hex value ->
-        Ok (Config_source_revision value)
-      | Some _ -> Error "runtime assignment source_revision must be lowercase SHA-256 hex"
+      | Some (`String value) ->
+        config_source_revision_of_hex value
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> refused)
+      | Some _ -> Error refused
       | None -> Error "runtime assignment source_revision is required"
     in
     let assignment =
@@ -367,10 +378,8 @@ let keeper_assignment_revision_of_yojson = function
 ;;
 
 let config_source_revision_of_text source_text =
-  let digest =
-    Agent_core_sha256.hex ("runtime_config_source\x00" ^ source_text)
-  in
-  Config_source_revision digest
+  Config_source_revision
+    (Agent_core_sha256.digest_string ("runtime_config_source\x00" ^ source_text))
 
 let config_observation ~path source_text =
   { path; source_text; source_revision = config_source_revision_of_text source_text }

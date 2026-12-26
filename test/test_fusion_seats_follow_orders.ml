@@ -120,7 +120,7 @@ let with_config ?(more = "") f =
 
 let revision path =
   match Runtime_config_file.load_config_observation ~runtime_config_path:path () with
-  | Ok observation -> Runtime_config_projection.config_source_revision_to_string observation.source_revision
+  | Ok observation -> observation.source_revision
   | Error detail -> failf "observation: %s" detail
 ;;
 

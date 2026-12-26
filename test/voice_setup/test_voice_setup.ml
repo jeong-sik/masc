@@ -110,8 +110,7 @@ let test_observe_reads_the_section () =
     | Ok (_, None) -> Alcotest.fail "the fixture has a [voice] section"
     | Ok (_, Some (Voice_setup.Standalone_json _, _)) ->
       Alcotest.fail "no standalone file was written"
-    | Ok (revision, Some (Voice_setup.Runtime_toml, config)) ->
-      Alcotest.(check bool) "a revision is reported" true (String.length revision > 0);
+    | Ok (_, Some (Voice_setup.Runtime_toml, config)) ->
       (match config.Voice_config.tts with
        | None -> Alcotest.fail "the fixture configures tts"
        | Some tts ->

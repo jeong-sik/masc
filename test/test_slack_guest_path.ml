@@ -1523,7 +1523,7 @@ enabled = true
      | Store.Save_authority_denied _ -> ()
      | _ -> fail "only an operator may clear these rules");
     if not broken_cable then
-      (match save (Store.Revision "stale") clear with
+      (match save (Store.Revision (Agent_core_sha256.digest_string "stale")) clear with
        | Store.Save_revision_conflict _ -> ()
        | _ -> fail "explicit removal cannot bypass the stored revision");
     check string "failed writes preserve the file" before (Fs_compat.load_file path);

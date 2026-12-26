@@ -15,7 +15,7 @@ type declaration = {
   binding : Yojson.Safe.t;
   webhooks : Lane_webhook_config.t list;
   revision : string;
-  source_revision : string;
+  source_revision : Agent_core_sha256.t;
   source_path : string;
   max_exact_in_flight : exact_in_flight;
   authority : authority;
@@ -373,7 +373,7 @@ let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
         match error with
         | Invalid_manifest detail -> issue ~id ~inputs Invalid_declaration detail
         | Io_failure detail -> issue ~id ~inputs Unreadable detail) in
-    let source_revision = Agent_core_sha256.hex bytes in
+    let source_revision = Agent_core_sha256.digest_string bytes in
     let* entry = bind_package ~source_path ~source_revision ~id fields spec observed
       |> Result.map_error (issue ~id ~inputs:observed.files Invalid_declaration) in
     let entry = match source with

@@ -113,7 +113,7 @@ type request =
   ; scenario : scenario
   ; runtime_ids : string list
   ; source_path : string
-  ; source_revision : string
+  ; source_revision : Runtime_config_projection.config_source_revision
   }
 
 let make_request ~source_path ~source_revision ~scenario_source ~runtime_ids =
@@ -131,7 +131,7 @@ let canonical_path path =
 
 let request ~(observation : Runtime_config_projection.config_observation) ~scenario_source ~runtime_ids =
   Result.bind (canonical_path observation.path) (fun source_path ->
-    make_request ~source_path ~source_revision:(Runtime_config_projection.config_source_revision_to_string observation.source_revision)
+    make_request ~source_path ~source_revision:observation.source_revision
       ~scenario_source ~runtime_ids)
 
 type owner = Standalone | Workspace_server of Runtime_sample_receipt.id
@@ -149,7 +149,7 @@ let check_published_source ~request_id req =
       Error "The workspace server loaded a different runtime.toml path."
     else
       let* observed = Runtime_config_file.load_config_observation ~runtime_config_path:path () in
-      if not (String.equal (Runtime_config_projection.config_source_revision_to_string observed.source_revision) req.source_revision) then
+      if not (Runtime_config_projection.equal_config_source_revision observed.source_revision req.source_revision) then
         Error "The selected runtime.toml changed before the workspace server accepted the sample."
       else
         (match Runtime_toml.parse_string observed.source_text with
@@ -165,7 +165,9 @@ let receipt_url id = receipt_path ^ "?request_id=" ^ Runtime_sample_receipt.id_t
 let input_fields req =
   ["scenario_source", `String req.scenario_source;
    "runtime_ids", `List (List.map (fun id -> `String id) req.runtime_ids);
-   "source_path", `String req.source_path; "source_revision", `String req.source_revision]
+   "source_path", `String req.source_path;
+   "source_revision",
+     `String (Runtime_config_projection.config_source_revision_to_string req.source_revision)]
 
 let input_digest req = Agent_core_sha256.digest_string (Yojson.Safe.to_string (`Assoc (input_fields req)))
 
@@ -189,6 +191,9 @@ let of_json json =
   let* scenario_source = Json.string_field "scenario_source" fields in
   let* source_path = Json.string_field "source_path" fields in
   let* source_revision = Json.string_field "source_revision" fields in
+  let* source_revision =
+    Runtime_config_projection.config_source_revision_of_hex source_revision
+    |> Result.map_error (fun error -> "source_revision: " ^ Agent_core_sha256.hex_error_to_string error) in
   let* ids = Json.optional_string_list_field "runtime_ids" fields in
   let* request = make_request ~source_path ~source_revision ~scenario_source ~runtime_ids:(Option.value ~default:[] ids) in
   Ok (id, request)
@@ -210,7 +215,8 @@ let run ~sw ~net ~emit { request; catalogue_revision; owner } =
     ; "started_at", `String started_at
     ; "scenario_source_sha256", `String (Agent_core_sha256.hex scenario_source)
     ; "schema_version", `Int 1
-    ; "config_revision", `String source_revision
+    ; ( "config_revision"
+      , `String (Runtime_config_projection.config_source_revision_to_string source_revision) )
     ; "catalogue_revision", `Int catalogue_revision
     ; "admission_owner", `String admission_owner
     ; "runtime_instance_id", `String identity.runtime_instance_id

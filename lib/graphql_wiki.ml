@@ -1067,7 +1067,7 @@ let make_bundle (type ctx)
         ; Schema.field "sha256"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.sha256)
+            ~resolve:(fun _ (saved, _) -> Agent_core_sha256.to_hex saved.Wiki_page_save.sha256)
         ; Schema.field "warnings"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -1153,8 +1153,21 @@ let make_bundle (type ctx)
             let config = auth.config in
             let base_path = config.base_path in
             let actor = Auth_gate.actor_of_principal auth.caller.Auth_gate.principal in
+            let expected_sha256 =
+              match input.input_expected_sha256 with
+              | None -> Ok None
+              | Some text -> Result.map Option.some (Agent_core_sha256.of_hex text)
+            in
+            match expected_sha256 with
+            | Error (_ : Agent_core_sha256.hex_error) ->
+              Ok
+                (save_wiki_page_as_validation_failure
+                   { field = Some "expectedSha256"
+                   ; message = "expectedSha256 must be 64 lowercase hex characters"
+                   })
+            | Ok expected_sha256 ->
             let request =
-              { Wiki_page_save.expected_sha256 = input.input_expected_sha256
+              { Wiki_page_save.expected_sha256
               ; expected_revision = input.input_expected_revision
               ; title = input.input_title
               ; summary = input.input_summary

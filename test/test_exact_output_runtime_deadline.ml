@@ -593,8 +593,7 @@ let test_a_file_corrected_on_disk_starts_a_waiting_server () =
   let text = runtime_toml ~connect:None ~body:(Some 91.5) () in
   Fs_compat.save_file path text;
   let expected_source_revision =
-    Runtime_config_projection.config_source_revision_to_string
-      (Runtime_config_projection.config_observation ~path text).source_revision
+    (Runtime_config_projection.config_observation ~path text).source_revision
   in
   (match Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision [] with
    | Ok (_ : Runtime_models_commit.models_edit) -> ()

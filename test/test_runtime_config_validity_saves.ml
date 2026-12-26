@@ -363,8 +363,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
     check_slots "the intervening save" after_intervening ~librarian:[ libr ] ~judge:[ libr ];
     let replacement = content ~default:"chat" [ libr_step; chat_step ] in
     let original_revision =
-      Runtime_config_projection.config_source_revision_to_string
-        (Runtime_config_projection.config_observation ~path baseline).source_revision
+      (Runtime_config_projection.config_observation ~path baseline).source_revision
     in
     let current_observation = Runtime_config_projection.config_observation ~path intervening in
     let stale_state = Runtime.exact_output_registry_stale () in
@@ -385,14 +384,6 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
       (current_registry () == after_intervening);
     check bool "source conflict preserves registry staleness" true
       (Runtime.exact_output_registry_stale () = stale_state);
-    (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
-             ~expected_source_revision:"invalid" replacement with
-     | Error (Runtime_config_projection.Config_edit_failed _) -> ()
-     | Error (Runtime_config_projection.Config_source_conflict _) | Ok _ ->
-       fail "a malformed revision must fail admission");
-    check string "malformed revision preserves file" intervening (Fs_compat.load_file path);
-    check bool "malformed revision preserves registry" true
-      (current_registry () == after_intervening);
     let failed_path = path ^ ".directory" in
     Unix.mkdir failed_path 0o755;
     Fun.protect
@@ -408,8 +399,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
          check bool "write failure preserves the published registry" true
            (current_registry () == after_intervening));
     (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
-             ~expected_source_revision:
-               (Runtime_config_projection.config_source_revision_to_string current_observation.source_revision)
+             ~expected_source_revision:current_observation.source_revision
              replacement with
      | Error (Runtime_config_projection.Config_edit_failed detail) -> failf "valid exact replacement failed: %s" detail
      | Error (Runtime_config_projection.Config_source_conflict _) -> fail "fresh revision must commit"
@@ -535,7 +525,7 @@ let test_runtime_save_refuses_invalid_stream_timeouts () =
     let revision = Runtime_config_projection.config_observation ~path source in
     let save = Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path
         ~expected_source_path:path
-        ~expected_source_revision:(Runtime_config_projection.config_source_revision_to_string revision.source_revision)
+        ~expected_source_revision:revision.source_revision
     in
     List.iter (fun timeout ->
       let candidate = source ^ "\n[turn]\n" ^ timeout ^ "\n" in
@@ -588,8 +578,7 @@ enabled = %b
      | Ok () -> () | Error detail -> failf "browser boot: %s" detail);
     check_published "boot publishes browser settings from the same parsed file" on;
     let on_state = Runtime_config_commit.For_testing.snapshot () in
-    let revision = Runtime_config_projection.config_source_revision_to_string
-      (Runtime_config_projection.config_observation ~path on).source_revision in
+    let revision = (Runtime_config_projection.config_observation ~path on).source_revision in
     (match Runtime_config_commit.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
         ~expected_source_revision:revision off with
      | Ok _ -> () | Error _ -> fail "fresh Browser save refused");

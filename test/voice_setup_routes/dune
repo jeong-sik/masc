@@ -6,6 +6,7 @@
   alcotest
   astring
   yojson
+  masc.runtime
   masc.server
   masc.voice_wizard
   masc.voice_setup

@@ -41,7 +41,7 @@ type declaration = {
       source editor preserves their original TOML; each resolved connection
       has its own authority revision in [Lane_webhook_binding]. *)
   revision : string;
-  source_revision : string;
+  source_revision : Agent_core_sha256.t;
   (** SHA-256 of the exact declaration bytes, including enabled and comments.
       Matches the declaration editor's source_revision; never a worker key. *)
   source_path : string;

@@ -74,7 +74,7 @@ val set :
 
 val remove : base_path:string -> name:string -> (unit, error) result
 val remove_checked :
-  base_path:string -> name:string -> expected_revision:string ->
+  base_path:string -> name:string -> expected_revision:Agent_core_sha256.t ->
   (unit, error) result
 val list : base_path:string -> (folder list, error) result
 
@@ -169,13 +169,13 @@ val current_uid : base_path:string -> Keeper_id.Keeper_name.t -> Keeper_id.Uid.t
     permit the transfer tool. The revision identifies the selected lifetime. *)
 val candidates :
   base_path:string -> reads_keeper:(string -> bool) ->
-  ((Keeper_id.Keeper_name.t * string) list, error) result
+  ((Keeper_id.Keeper_name.t * Agent_core_sha256.t) list, error) result
 
 type change =
   | Grant of
       { keeper : Keeper_id.Keeper_name.t
       ; access : access
-      ; keeper_revision : string
+      ; keeper_revision : Agent_core_sha256.t
       }
   | Revoke of string  (** The Keeper's name as the registration holds it. *)
 
@@ -185,7 +185,7 @@ type change =
     one of [refused_grants] too.
     An existing name cannot be rebound to a new Keeper by changing access. *)
 val change_grant :
-  base_path:string -> name:string -> expected_revision:string ->
+  base_path:string -> name:string -> expected_revision:Agent_core_sha256.t ->
   reads_keeper:(string -> bool) -> change -> (unit, error) result
 
 type lane_change = Allow_lane of lane_grant | Revoke_lane of string
@@ -193,7 +193,7 @@ type lane_change = Allow_lane of lane_grant | Revoke_lane of string
 (** Assign an applied installation, or revoke by declaration id even
     after uninstall. A different revision requires a fresh assignment. *)
 val change_lane :
-  base_path:string -> name:string -> expected_revision:string ->
+  base_path:string -> name:string -> expected_revision:Agent_core_sha256.t ->
   lane_change -> (unit, error) result
 
 type identity = Current | Replaced | Unverified
@@ -206,7 +206,7 @@ type inspection = private
   { name : string
   ; path : string
   ; backend : inspection_backend
-  ; revision : string
+  ; revision : Agent_core_sha256.t
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
   ; refused_grants : string granted list

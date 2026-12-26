@@ -696,7 +696,7 @@ let declaration_doc_of_record (d : Lane_addon_declaration.document) :
   { ddv_file_name = d.file_name
   ; ddv_source_path = d.source_path
   ; ddv_source_text = d.source_text
-  ; ddv_source_revision = d.source_revision
+  ; ddv_source_revision = Agent_core_sha256.to_hex d.source_revision
   ; ddv_desired_revision = d.desired_revision
   ; ddv_installation_id = d.installation_id
   ; ddv_enabled = d.enabled
@@ -2178,7 +2178,8 @@ let make_bundle ~receipt_readers ~authorize () =
                        match List.filter (fun (decl : Lane_addon_config.declaration) ->
                          decl.id = installation_id) current.declarations with
                        | [decl] when decl.run_id = run_id
-                                  && d.dsv_source_revision = Some decl.source_revision
+                                  && d.dsv_source_revision
+                                     = Some (Agent_core_sha256.to_hex decl.source_revision)
                                   && d.dsv_desired_revision = Some decl.revision ->
                            (match External_activity.webhook_receipts
                              ~base_path ~installation_id ~run_id ~readers with

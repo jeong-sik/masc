@@ -1,4 +1,4 @@
-type t = {keeper:string; revision:string}
+type t = {keeper:string; revision:Agent_core_sha256.t}
 open Result.Syntax
 let protect f = try f () with
   | Sys_error message -> Error message
@@ -12,16 +12,18 @@ let identity ~root ~source_path =
   let path = Filename.concat root (Filename.concat dirname
     (Agent_core_sha256.hex source_path ^ ".jsonl")) in
   root, source_path, path
-let admits owner ~source_revision = String.equal owner.revision source_revision
+let admits owner ~source_revision = Agent_core_sha256.equal owner.revision source_revision
 let permits owner ~keeper ~source_revision =
   String.equal owner.keeper keeper && admits owner ~source_revision
 let digest = function
-  | `String value when String_util.is_lowercase_sha256_hex value -> Ok value
+  | `String value ->
+      Agent_core_sha256.of_hex value |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+        "invalid declaration ownership source revision")
   | _ -> Error "invalid declaration ownership source revision"
 (* One row is the whole decision: the owner it names, or nobody. *)
 let encode ~root ~source_path owner =
   let keeper, revision = match owner with
-    | Some owner -> `String owner.keeper, `String owner.revision
+    | Some owner -> `String owner.keeper, `String (Agent_core_sha256.to_hex owner.revision)
     | None -> `Null, `Null in
   Yojson.Safe.to_string (`Assoc ["root",`String root; "source_path",`String source_path;
     "keeper",keeper; "revision",revision]) ^ "\n"

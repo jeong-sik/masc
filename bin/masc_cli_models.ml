@@ -64,6 +64,7 @@ let relay ~clock server ~path body =
 
 let text value : Yojson.Safe.t = `String value
 let texts values : Yojson.Safe.t = `List (List.map text values)
+let revision_json revision = text (Runtime_config_projection.config_source_revision_to_string revision)
 
 let settings_of ~path text =
   Runtime_toml.read_text text
@@ -282,9 +283,7 @@ let found base_path port =
            let+ observation =
              or_unavailable (Runtime_config_file.load_config_observation ~runtime_config_path:path ())
            in
-           ( observation.source_text
-           , Runtime_config_projection.config_source_revision_to_string observation.source_revision
-           , path )
+           observation.source_text, observation.source_revision, path
        in
        let* config = settings_of ~path content in
        let* default = default_order ~path config in
@@ -293,7 +292,7 @@ let found base_path port =
        let jobs = View.job_lacks config ~called:(Runtime.called_by_jobs config) in
        print
          (`Assoc
-             [ "revision", text revision
+             [ "revision", revision_json revision
              ; "default", Json_encode.option (default_json ~first config) default
              ; "accounts", `List (List.map account_json config.providers)
              ; "found", `List (List.map found_json here.found)
@@ -531,7 +530,7 @@ let load_saved ~config_root ~base_path ~port =
           ~clock
           server
           ~path:Routes.models_path
-          (`Assoc [ "expected_revision", text revision; "changes", `List [] ])
+          (`Assoc [ "expected_revision", revision_json revision; "changes", `List [] ])
         |> Result.map_error Remote.send_error_message
       in
       if status = Httpun.Status.to_code `OK

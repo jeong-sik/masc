@@ -9,14 +9,7 @@ type package_id_error =
   | Package_id_contains_separator
   | Package_id_contains_nul
 
-type content_revision = private string
-
-type revision_error =
-  | Invalid_revision_length of { actual : int }
-  | Invalid_revision_character of
-      { index : int
-      ; found : char
-      }
+type content_revision = private Agent_core_sha256.t
 
 type identity = private
   { source_id : Skill_source_config.source_id
@@ -49,19 +42,18 @@ type decode_error =
       }
   | Invalid_source_id of string
   | Invalid_package_id of package_id_error
-  | Invalid_content_revision of revision_error
+  | Invalid_content_revision of Agent_core_sha256.hex_error
 
 val package_id_of_directory : string -> (package_id, package_id_error) result
 val package_id_to_string : package_id -> string
 val package_id_error_to_string : package_id_error -> string
 
-val validate_revision_string : string -> (unit, revision_error) result
-
-val digest_fields : (string * string) list -> string
-(** SHA-256 hex digest of the fields in order. Each tag and each value is
+val digest_fields : (string * string) list -> Agent_core_sha256.t
+(** SHA-256 of the fields in order. Each tag and each value is
     hashed as its byte length, [':'] and its bytes. *)
 
-val content_revision_of_string : string -> (content_revision, revision_error) result
+val content_revision_of_string :
+  string -> (content_revision, Agent_core_sha256.hex_error) result
 val content_revision_of_source_text : string -> content_revision
 val content_revision_to_string : content_revision -> string
 val equal_content_revision : content_revision -> content_revision -> bool

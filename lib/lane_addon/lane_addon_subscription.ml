@@ -126,7 +126,7 @@ let load config =
       let rec loop = function [] -> Ok [] | row::rest -> let* row=parse row in let* rest=loop rest in Ok(row::rest) in
       let* rows = loop rows in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows)
-      then Error "duplicate subscription" else Ok (rows,Some (Agent_core_sha256.hex bytes))
+      then Error "duplicate subscription" else Ok (rows,Some (Agent_core_sha256.digest_string bytes))
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes
@@ -459,7 +459,7 @@ let configuration_snapshot ~io ~keeper_caller ~access ~caller config subscriptio
     | Ok value -> value
     | Error detail -> `Assoc ["subscription",json s;"unavailable",`String detail]) subscriptions in
   `Assoc ["source_path",`String (config_path config);
-    "source_revision",(match revision with None->`Null|Some value->`String value);
+    "source_revision",(match revision with None->`Null|Some value->`String (Agent_core_sha256.to_hex value));
     "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states]
 
 let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_caller ~config ~caller ~operation args =
@@ -598,9 +598,16 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
   | Save ->
       let* fields=Json_decode_fields.object_fields ~context:"subscription save" ~required:["subscriptions"]
         ~optional:["expected_source_revision"] args |> request_error in
-      let expected=match List.assoc_opt "expected_source_revision" fields with None->`Null|Some value->value in
-      let actual=match revision with None->`Null|Some s->`String s in
-      if expected<>actual then Error (Request_rejected "subscription configuration revision conflict") else
+      let* expected=(match List.assoc_opt "expected_source_revision" fields with
+        | None | Some `Null -> Ok None
+        | Some (`String text) ->
+            Agent_core_sha256.of_hex text |> Result.map Option.some
+            |> Result.map_error (fun error ->
+              "expected_source_revision: " ^ Agent_core_sha256.hex_error_to_string error)
+        | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+            Error "expected_source_revision must be a string or null") |> request_error in
+      if not (Option.equal Agent_core_sha256.equal expected revision)
+      then Error (Request_rejected "subscription configuration revision conflict") else
       let* rows=get "subscriptions" (array decode) args |> request_error in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows) then Error (Request_rejected "duplicate subscription") else
       let* rows =
@@ -698,7 +705,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes |> request_error in
       prune_unreferenced_cursors config rows;
-      Ok (configuration_snapshot ~io ~keeper_caller ~access ~caller config rows (Some (Agent_core_sha256.hex bytes)),None)
+      Ok (configuration_snapshot ~io ~keeper_caller ~access ~caller config rows (Some (Agent_core_sha256.digest_string bytes)),None)
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
         ~required:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)

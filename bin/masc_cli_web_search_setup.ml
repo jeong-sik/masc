@@ -204,7 +204,7 @@ let initialize_searxng_locally ~refuse ~runtime_config_path url =
   in
   let store expected_revision change =
     match Web_search_setup.apply ~runtime_config_path ~expected_revision [ change ] with
-    | Ok (_ : string) -> Ok Stored
+    | Ok (_ : Runtime_config_projection.config_source_revision) -> Ok Stored
     | Error Web_search_setup.Configuration_changed -> Ok Revision_changed
     | Error
         (( Web_search_setup.Configuration_unavailable _
@@ -293,7 +293,9 @@ let run_locally ~refuse ~base_path operation =
                 | Some written_revision ->
                   (* A commit of identical bytes yields the revision that was
                      observed: nothing changed. *)
-                  if String.equal written_revision observation.Web_search_setup.revision
+                  if Runtime_config_projection.equal_config_source_revision
+                       written_revision
+                       observation.Web_search_setup.revision
                   then print_endline "web search settings already are as requested"
                   else begin
                     print_endline "web search settings are written";

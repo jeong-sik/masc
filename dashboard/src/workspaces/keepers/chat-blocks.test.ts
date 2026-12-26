@@ -890,6 +890,24 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 })
 
 describe('approval and tool execution', () => {
+  it('binds execution to the newest approval when the provider reuses an unscoped call ID', () => {
+    const first = { approvalId: 'first-approval', toolCallId: 'call_0', toolName: 'Edit' }
+    const second = { ...first, approvalId: 'second-approval' }
+    const original = toolApprovalSettled(toolApprovalRequested([], first), { ...first, outcome: 'approve' })
+    const pending = toolApprovalRequested(original, second)
+    const granted = toolApprovalSettled(pending, { ...second, outcome: 'approve' })
+    const started = toolStarted(granted, second.toolName, second.toolCallId, 'second-round')
+    expect(started.map(tool => tool.streamKey)).toEqual([undefined, 'second-round'])
+
+    const finished = toolResultReady(started, {
+      toolCallId: second.toolCallId, streamKey: 'second-round', executionId: 'second-result', isError: false,
+    })
+    expect(finished[0]).toEqual(original[0])
+    expect(finished[1]).toMatchObject({
+      approval: { id: second.approvalId }, streamKey: 'second-round', executionId: 'second-result', status: 'completed',
+    })
+  })
+
   it.each(['approve', 'remembered_approve'])('waits for an actual result after %s and retains a stop', outcome => {
     const toolCallId = 'call_0'
     const approvalId = crypto.randomUUID()

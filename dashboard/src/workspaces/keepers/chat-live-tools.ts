@@ -41,7 +41,7 @@ export function toolStarted(tools: Tools, name: string, toolCallId: string | und
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
-    (cur) => cur.approval ? cur : ({
+    (cur) => cur.approval ? { ...cur, streamKey: cur.streamKey ?? streamKey } : ({
       ...cur,
       id: toolCallId ?? cur.id,
       streamKey: cur.streamKey ?? streamKey,
@@ -94,8 +94,8 @@ export function toolResultReady(
     tools,
     { toolCallId, streamKey },
     (cur) => stoppedByGate(cur) || cur.status === 'error'
-      ? { ...cur, executionId }
-      : { ...cur, executionId, status, progressLabel: cur.approval ? undefined : cur.progressLabel },
+      ? { ...cur, streamKey: cur.streamKey ?? streamKey, executionId }
+      : { ...cur, streamKey: cur.streamKey ?? streamKey, executionId, status, progressLabel: cur.approval ? undefined : cur.progressLabel },
     () => ({ id: toolCallId, streamKey, executionId, name: 'tool', status }),
   )
 }

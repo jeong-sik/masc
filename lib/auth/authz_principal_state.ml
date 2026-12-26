@@ -22,9 +22,9 @@ type membership =
 
 (* [by_identity] and [by_namespace] name, for each bound identity and each
    namespace given, the principal it belongs to. The maps grow together in
-   [admit]. A deletion takes the principal, its identity, its membership, and
-   its assignment out, and puts its id in [deleted] and its identity in
-   [deleted_identities]; its namespace stays given.
+   [admit]. A deletion takes the principal, its identity, its membership, the
+   time it joined, and its assignment out, and puts its id in [deleted] and its
+   identity in [deleted_identities]; its namespace stays given.
    [admins] holds the assignments in force; an Admin acts only while Active.
    [granters] names, for an assignment that a grant made, the Admin who wrote
    the grant; it leaves with the assignment. *)
@@ -32,6 +32,7 @@ type t =
   { by_id : principal User_map.t
   ; by_identity : User_id.t Identity.Map.t
   ; memberships : membership User_map.t
+  ; joined_at_ms : int User_map.t
   ; by_namespace : User_id.t Namespace_map.t
   ; admins : User_id.Set.t
   ; players : User_id.Set.t
@@ -44,6 +45,7 @@ let empty =
   { by_id = User_map.empty
   ; by_identity = Identity.Map.empty
   ; memberships = User_map.empty
+  ; joined_at_ms = User_map.empty
   ; by_namespace = Namespace_map.empty
   ; admins = User_id.Set.empty
   ; players = User_id.Set.empty
@@ -59,6 +61,7 @@ let find t user_id = User_map.find_opt user_id t.by_id
 let bindings t = User_map.bindings t.by_id
 let find_identity t identity = Identity.Map.find_opt identity t.by_identity
 let find_membership t user_id = User_map.find_opt user_id t.memberships
+let joined_at_ms t user_id = User_map.find_opt user_id t.joined_at_ms
 let find_namespace t namespace = Namespace_map.find_opt namespace t.by_namespace
 let is_deleted t user_id = User_id.Set.mem user_id t.deleted
 let was_deleted t identity = Identity.Map.mem identity t.deleted_identities
@@ -204,6 +207,7 @@ let admit
                  user_id
                  { workspace_id; account_home_namespace = namespace }
                  t.memberships
+           ; joined_at_ms = User_map.add user_id at_ms t.joined_at_ms
            ; by_namespace = Namespace_map.add namespace user_id t.by_namespace
            ; admins
            ; players
@@ -363,6 +367,7 @@ let apply_event t ~author ~held (event : Authz_principal_event.t) =
           by_id = User_map.remove user_id t.by_id
         ; by_identity = Identity.Map.remove identity t.by_identity
         ; memberships = User_map.remove user_id t.memberships
+        ; joined_at_ms = User_map.remove user_id t.joined_at_ms
         ; admins = User_id.Set.remove user_id t.admins
         ; players = User_id.Set.remove user_id t.players
         ; granters = User_map.remove user_id t.granters

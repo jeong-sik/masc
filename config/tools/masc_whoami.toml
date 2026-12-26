@@ -4,7 +4,8 @@ title = "Who Am I"
 description = """
 Read who this server takes the presented credential for: the person or \
 the service, the provider a person signs in with (identity_provider: \
-google, github or local_operator; a service has none), the role, and \
+google, github or local_operator; a service has none), the role, the \
+permission set that narrows it (permission_set, null when none does), and \
 whether a personal access token or a browser session presented them. The \
 answer is JSON."""
 defer_loading = true

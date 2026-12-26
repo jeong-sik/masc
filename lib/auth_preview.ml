@@ -540,16 +540,29 @@ let identity_provider_members (trusted : Authz_zone.trusted) = function
   | Principal.Service (_ : Service_id.t) -> []
 ;;
 
+(* The permission set that narrows the caller inside their role. *)
+let permission_set_json ~role narrowing =
+  match narrowing with
+  | Auth.Unnarrowed -> `Null
+  | Auth.Narrowed_by { name; permission_set_id = _; permissions = _ } ->
+    `Assoc
+      [ "name", `String name
+      ; ( "narrowed_permissions"
+        , Json_encode.string_list (Login_member_routes.narrowed_permissions ~role narrowing) )
+      ]
+;;
+
 let whoami trusted ~now_ms request =
   match Auth_gate.decide trusted ~now_ms Route_access.Read_auth request with
   | Ok
-      (Auth_gate.Authenticated
-         { Auth_gate.principal; binding; role; pat_binding = _; narrowing = _ }) ->
+      (Auth_gate.Authenticated { Auth_gate.principal; binding; role; narrowing; pat_binding = _ })
+    ->
     R.json
       R.Ok_200
       ([ "principal", principal_json principal ]
        @ identity_provider_members trusted principal
        @ [ "role", `String (Masc_domain.agent_role_to_string role)
+         ; "permission_set", permission_set_json ~role narrowing
          ; "binding", binding_json binding
          ])
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->

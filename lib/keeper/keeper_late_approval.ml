@@ -335,7 +335,8 @@ let decode_records records =
       (match String_map.find_opt id !attempts with
        | Some (Awaiting_closure expected) when same_identity expected identity ->
            attempts := String_map.add id Closed !attempts
-       | _ -> bad "closure does not name an open exact consume");
+       | Some (Awaiting_closure _ | Closed) | None ->
+           bad "closure does not name an open exact consume");
       None in
     match op with
     | Note_timed_out ->

@@ -80,6 +80,11 @@ let observed run =
   let nothing = [ "sources", `List [] ] in
   State.answer run.worker Tools.observe (Some (`Assoc (("binding", `Assoc nothing) :: nothing)))
 
+(* What the host gets from a tool of its own. [None]: a failure. *)
+let structured (result : Mcp_protocol.Mcp_types.tool_result) = match result.is_error, result.structured_content with
+  | Some false, Some answer -> Some answer
+  | (Some _ | None), (Some _ | None) -> None
+
 let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "slow-bread"))
 let kept run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
 let asks run ask = List.exists (fun asked -> String.equal asked.ask ask) run.played.heard
@@ -104,6 +109,23 @@ let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 
               "foundation", string foundation ]
 let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
 let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
+
+let does run tool arguments =
+  let told = call run tool arguments in
+  if told.refused then Alcotest.fail told.text;
+  told
+
+(* Two drafts with other colours. *)
+let two_drafts ~sw folder =
+  let run = start ~sw folder in
+  ignore (does run "design_draw" first : told);
+  ignore (does run "design_edit" (edit [ swap "느린" "바쁜"; "foundation", string "paper = #eee" ]) : told);
+  run
+
+let show more = ("design", string "slow-bread") :: more
+
+let ask drafts =
+  show [ "drafts", `List (List.map (fun n -> `Int n) drafts); "question", string "어느 쪽이 가게 앞 같으세요?" ]
 
 let with_folder run () = in_a_folder (fun folder ->
     Eio_mock.Backend.run (fun () -> Eio.Switch.run (fun sw -> run ~sw folder)))

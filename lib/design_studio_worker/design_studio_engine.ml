@@ -107,7 +107,7 @@ let live run ~forget =
 
 (* How long a question may stay open before the program counts as stuck. It
    ends a drawing itself after five minutes, and on a busy machine a text can
-   wait for that. A font can be long in coming. *)
+   wait for that. It gives up on a font by itself, too, which can take longer. *)
 let longest = function
   | Protocol.Greeting -> Some 120.
   | Reading | Drawing -> Some 330.

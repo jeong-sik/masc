@@ -98,6 +98,14 @@ let worn kit ~keeper at =
   | Some foundation -> Ok (address draft, foundation)
   | None -> Error (Reply.Wrong (Printf.sprintf "%s has no foundation." (address draft)))
 
+(* Not even the name of a design is told to a Keeper that may not enter it. *)
+let wearing kit ~keeper address =
+  records kit (fun db ->
+      let* all = Drafts.wearing db address in
+      let+ designs = Designs.open_to db ~keeper in
+      List.filter (fun (draft : Drafts.t) ->
+          List.exists (fun (design : Designs.t) -> String.equal design.name draft.design) designs) all)
+
 (* -- The engine. -- *)
 
 (* Whether the question was wrong, and not the engine. *)

@@ -25,8 +25,11 @@ let put kept bytes =
       if String.equal (all found) bytes then Disk.sync_entry ~fsync folder else written ()) in
   Result.map (fun () -> name) (told kept)
 
+let file kept wanted = Filename.concat (beside kept wanted) wanted
+let has kept wanted = Sys.file_exists (file kept wanted)
+
 let get kept wanted =
-  match told (Disk.using (Filename.concat (beside kept wanted) wanted) [ Unix.O_RDONLY ] 0
+  match told (Disk.using (file kept wanted) [ Unix.O_RDONLY ] 0
                 ~missing:(fun () -> Ok None) (fun found -> Ok (Some (all found)))) with
   | Ok (Some bytes) when String.equal (name bytes) wanted -> Ok bytes
   | Ok (Some _) -> Error "is not what was said"

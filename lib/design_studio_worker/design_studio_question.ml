@@ -177,6 +177,12 @@ let listing store ~after =
   let in_order = List.sort (fun one other -> String.compare one.id other.id) (List.filter is_further waiting) in
   `Assoc [ "requests", `List (List.map (fun { asks; _ } -> asks) (List.take most_on_a_page in_order)) ]
 
+(* The board says only that nobody was asked. *)
+let note_down (round : Rounds.t) = function
+  | Rounds.Reached_nobody why ->
+    prerr_endline (Printf.sprintf "Design Studio could not ask round %d of %s: %s" round.round round.design why)
+  | Answered _ | Withdrawn _ -> ()
+
 let delivered store ~now id result =
   let* waiting = waiting store in
   let accepted taken : Yojson.Safe.t = `Assoc [ "accepted", `Bool taken ] in
@@ -184,6 +190,7 @@ let delivered store ~now id result =
   | None -> Ok (accepted false)
   | Some { round; reads; _ } ->
     let* ending = reads result in
+    Option.iter (note_down round) ending;
     let+ () = match ending with
       | Some ending -> Rounds.finish store round ending ~now
       | None -> Ok () in

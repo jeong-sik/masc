@@ -41,12 +41,18 @@ let to_draw studio (draft : Drafts.t) =
   { Protocol.words; order }
 
 (* A drawing is found again by all that was said to the engine. *)
-type subject = { what : string; to_ask : Protocol.draft; question : (Protocol.drawn * Yojson.Safe.t) Protocol.question }
+type subject = {
+  address : string;
+  what : string;
+  to_ask : Protocol.draft;
+  question : (Protocol.drawn * Yojson.Safe.t) Protocol.question;
+}
 
 let subject studio { draft; brief } =
   let+ to_ask = to_draw studio draft in
   let question = Protocol.draw to_ask ~frames:draft.frames ~brief in
-  { what = Bytes.name (Protocol.text question); to_ask; question }
+  { address = Design_studio_address.draft draft.design draft.n; what = Bytes.name (Protocol.text question); to_ask;
+    question }
 
 (* -- The ones that are kept. -- *)
 
@@ -66,10 +72,15 @@ let of_row row =
   Result.iter_error (fun why -> prerr_endline ("Design Studio draws anew what it cannot read: " ^ why)) made;
   Ok (Result.to_option made)
 
-let is_there studio ({ drawn = { page; shown; _ }; _ } : made) =
-  let names = page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
-      [ picture; glance; outline; facts ]) shown in
-  List.for_all (fun name -> Result.is_ok (file studio name)) names
+let files ({ drawn = { page; shown; _ }; _ } : made) =
+  page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
+      [ picture; glance; outline; facts ]) shown
+
+(* A list asks this of twenty drawings, and the facts of a long page alone can
+   have 10 MB. *)
+let has_files studio made = List.for_all (Bytes.has studio.drawn) (files made)
+
+let can_be_read studio made = List.for_all (fun name -> Result.is_ok (file studio name)) (files made)
 
 let find studio what ~by =
   let asked, values = match by with
@@ -79,22 +90,27 @@ let find studio what ~by =
       Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
         (Store.text what :: values) of_row))
 
+(* The row that takes the place of an old one is the last one again. Whoever
+   looks for a drawing takes the last one, whichever engine made it. *)
 let keep studio what maker sent =
   Store.write studio.store (fun db ->
-      Store.add db "INSERT INTO drawings(what, made_by, drawn, at) VALUES (?, ?, ?, ?) \
-                    ON CONFLICT (what, made_by) DO UPDATE SET drawn = excluded.drawn, at = excluded.at"
+      Store.add db "INSERT OR REPLACE INTO drawings(what, made_by, drawn, at) VALUES (?, ?, ?, ?)"
         [ Store.text what; maker_text maker; Store.json sent; Store.real (studio.now ()) ])
 
 (* -- Drawing. -- *)
 
 let seconds_for_fonts = 120.
 
-let draw studio { what; to_ask; question } ~fetch () =
+let draw studio { address; what; to_ask; question } ~fetch () =
   (* The page is drawn all the same, and says which fonts it lacks. *)
   if fetch then Result.iter_error (fun trouble ->
       prerr_endline ("Design Studio could not ask for fonts: " ^ Engine.words_of trouble))
       (Engine.ask studio.engine ~until:(Engine.after studio.engine seconds_for_fonts) (Protocol.fonts to_ask));
-  let+ (drawn, sent), maker = Engine.drawn_by studio.engine question in
+  let answer = Engine.drawn_by studio.engine question in
+  (* Whoever finds no picture on the board reads there in a few words why. *)
+  Result.iter_error (fun trouble ->
+      prerr_endline (Printf.sprintf "Design Studio did not draw %s: %s" address (Engine.words_of trouble))) answer;
+  let+ (drawn, sent), maker = answer in
   (* A page that lacks a font is drawn again when somebody asks for it. *)
   if drawn.whole then
     (match keep studio what maker sent with
@@ -107,7 +123,7 @@ let made studio asked ~by ~fetch ~until =
   let* subject = subject studio asked in
   let* kept = Result.map_error (fun why -> Records why) (find studio subject.what ~by) in
   match kept with
-  | Some made when is_there studio made -> Ok made
+  | Some made when can_be_read studio made -> Ok made
   | Some _ | None ->
     (match Jobs.ask studio.jobs subject.what ~until (draw studio subject ~fetch) with
      | Some ending -> Result.map_error (fun trouble -> Unanswered trouble) ending
@@ -140,10 +156,11 @@ let state studio asked =
   match subject studio asked with
   | Error trouble -> Not_drawn trouble
   | Ok { what; _ } ->
+    (* One whose files are gone can be made again and is as good as none. *)
     (match find studio what ~by:None, Jobs.state studio.jobs what with
      | Error why, _ -> Not_drawn (Records why)
-     | Ok (Some made), _ -> Drawn made.drawn
-     | Ok None, Some Jobs.Goes_on -> Being_drawn
-     | Ok None, Some (Ended (Ok made)) -> Drawn made.drawn
-     | Ok None, Some (Ended (Error trouble)) -> Not_drawn (Unanswered trouble)
-     | Ok None, None -> Never_drawn)
+     | Ok (Some made), _ when has_files studio made -> Drawn made.drawn
+     | Ok (Some _ | None), Some (Jobs.Ended (Ok made)) when has_files studio made -> Drawn made.drawn
+     | Ok (Some _ | None), Some Jobs.Goes_on -> Being_drawn
+     | Ok (Some _ | None), Some (Ended (Error trouble)) -> Not_drawn (Unanswered trouble)
+     | Ok (Some _ | None), (Some (Ended (Ok _)) | None) -> Never_drawn)

@@ -10,12 +10,18 @@ module Store = Design_studio_store
 type shot = { frame : string; width : int; height : int; picture : string; glance : string }
 
 val shot : Protocol.shown -> shot
+val shot_json : shot -> Yojson.Safe.t
+
+val shown_json : (int * shot list) list -> Yojson.Safe.t
+(** An object with the numbers of the drafts for its keys. *)
 
 type said =
   | This of int  (** A draft of the round. *)
   | Alike
   | None_of_them
   | In_words  (** No draft was picked, whatever the words say. *)
+
+val said_text : said -> string
 
 type answer = {
   said : said;

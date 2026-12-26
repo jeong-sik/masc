@@ -92,6 +92,9 @@ design say so with the reason, and so does the next `design_show`.
 A design has one open question. Another one takes its place, and a Keeper that
 heard the answer somewhere else takes the question back and says what it heard.
 
+The dashboard reads designs, questions and pictures through `lane_operator`,
+which masc lets only the operator call.
+
 ## Where it is kept
 
 Everything lies in the state folder of the installation.

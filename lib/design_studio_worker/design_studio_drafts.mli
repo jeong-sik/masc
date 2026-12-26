@@ -27,6 +27,8 @@ type t = {
   at : float;
 }
 
+val took_json : (Foundation.facet * string) list -> Yojson.Safe.t
+
 (** The same Keeper with the same arguments. *)
 type call = { who : string; hash : string }
 
@@ -57,6 +59,9 @@ val newest_of : Store.db -> string -> (int option, string) result
 
 val newest : Store.db -> most:int -> (t list, string) result
 (** Of all designs, the newest first. *)
+
+val newest_of_each : Store.db -> ((t * int) list, string) result
+(** Of each design that has a draft, with how many it has. The newest first. *)
 
 val also_from : Store.db -> design:string -> parent:int -> int -> (int list, string) result
 (** The other drafts that came from the same one. *)

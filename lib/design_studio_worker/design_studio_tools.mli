@@ -71,6 +71,9 @@ val exports : export list
 
 val what_text : what -> string
 
+val of_a_design : string Argument_shape.t
+(** The name of one. *)
+
 (** {1 Calls that an answer names} *)
 
 val draw_name : string
@@ -96,5 +99,8 @@ val further : string option Argument_shape.t
 val host_result : string
 val delivery : (string * Yojson.Safe.t) Argument_shape.t
 (** The name of a request, and what came of it. *)
+
+val tool : ?output_schema:Yojson.Safe.t -> ?keeps:bool -> string -> string -> Yojson.Safe.t -> S.tool
+(** Its name, what it does and what it takes. *)
 
 val all : S.tool list

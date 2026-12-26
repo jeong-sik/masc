@@ -1229,6 +1229,48 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(invoke("build", MASC_DUNE_OPERATIONAL_BUILD="1"), 17)
             self.assertEqual(invoke("runtest", MASC_DUNE_OPERATIONAL_BUILD="1"), 75)
 
+    def test_dune_share_keeps_one_test_identity_across_checkouts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            tools = root / "home/.local/bin"
+            tools.mkdir(parents=True)
+            env = dict(PATH=f"{tools}:{os.environ['PATH']}", HOME=str(root / "home"),
+                       MASC_DUNE_LOCK_HELD="1", MASC_OPAM_READ_LEASE_HELD="1",
+                       MASC_SKIP_DEPS_CHECK="1", MASC_SKIP_OCAML_VERSION_CHECK="1")
+            executable(tools / "dune", 'ran >> launched\nprintf "%s\\n" "$@" > argv\nexit 17')
+            gate = executable(tools / "agent-check",
+                              'called >> gates\nprintf "%s\\n" "$@" > request\n'
+                              '[ "$1" = --share ] && [ "$3" = -- ] || exit 64\n'
+                              'shift 3\nexec "$@"')
+            def invoke(repo: Path, *args: str):
+                script = repo / "scripts/dune-local.sh"
+                return subprocess.run(["bash", str(script), "--share", "fixture-v2", *args],
+                                      cwd=repo, env=env, capture_output=True, timeout=10)
+
+            requests = []
+            for name in ("one", "other checkout"):
+                repo = root / name
+                (repo / "scripts").mkdir(parents=True)
+                subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
+                script = repo / "scripts/dune-local.sh"
+                shutil.copy2(REPO / "scripts/dune-local.sh", script)
+                self.assertEqual(invoke(repo, "build", "binary").returncode, 64)
+                self.assertEqual(invoke(repo, "test", "--root", "..").returncode, 64)
+                self.assertFalse((repo / "launched").exists())
+                result = invoke(repo, "runtest", "test with spaces")
+                self.assertEqual(result.returncode, 17, result.stderr)
+                self.assertEqual((repo / "argv").read_text().splitlines(),
+                                 ["runtest", "--root", str(repo), "test with spaces"])
+                self.assertEqual((repo / "gates").read_text().splitlines(), ["called"])
+                requests.append((repo / "request").read_text().splitlines())
+            self.assertEqual(requests[0], requests[1])
+            self.assertEqual(requests[0][1], "fixture-v2")
+            gate.write_text("#!/bin/sh\nexit 75\n")
+            self.assertEqual(invoke(repo, "test").returncode, 75)
+            env["HOME"] = str(root / "unconfigured")
+            self.assertEqual(invoke(repo, "test").returncode, 75)
+            self.assertEqual((repo / "launched").read_text().splitlines(), ["ran"])
+
     def test_shared_host_distinguishes_development_from_server_operations(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -1243,7 +1285,8 @@ class LocalBuildInstall(unittest.TestCase):
             gate = executable(tools / "agent-check", 'slot >> "$CALLS"\nexit 75')
             executable(tools / "opam", "")
             executable(tools / "dune", 'dune >> "$CALLS"\nexit 17')
-            executable(scripts / "build-music-studio.sh", 'music >> "$CALLS"')
+            executable(scripts / "build-music-studio.sh",
+                       'music >> "$CALLS"\necho "$CARGO_BUILD_JOBS $RAYON_NUM_THREADS $GOMAXPROCS" > limits')
             design = executable(scripts / "build-design-studio.sh", 'design >> "$CALLS"')
             executable(scripts / "build-dashboard-if-needed.sh", 'dashboard >> "$CALLS"')
             prefix = root / "test prefix"
@@ -1266,9 +1309,12 @@ class LocalBuildInstall(unittest.TestCase):
             # Operational calls reach Dune but cannot install or start on failure.
             install = ["scripts/install-local-build.sh", "--prefix", str(prefix)]
             run(install, 17, ["music", "design", "dune"])
+            self.assertEqual((root / "limits").read_text().split(), ["2", "2", "2"])
             # Installing without the drawing engine must still try the binary build.
             executable(design, 'design >> "$CALLS"\nexit 1')
+            env.update(CARGO_BUILD_JOBS="1", RAYON_NUM_THREADS="1", GOMAXPROCS="1")
             run(install, 17, ["music", "design", "dune"])
+            self.assertEqual((root / "limits").read_text().split(), ["1", "1", "1"])
             run(start, 17, ["dashboard", "dune"])
             gate.write_text('#!/bin/sh\necho slot >> "$CALLS"\nshift\nexport SLOT_HELD=1\nexec "$@"\n')
             executable(tools / "dune", 'dune >> "$CALLS"\n[ "$DUNE_JOBS" = 2 ]')

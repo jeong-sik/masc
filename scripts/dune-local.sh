@@ -8,6 +8,12 @@ lock_path="${DUNE_LOCAL_LOCK:-${TMPDIR:-/tmp}/masc-dune-${UID:-$(id -u)}-${repo_
 usage() {
   cat <<'USAGE'
 Usage: scripts/dune-local.sh [dune-subcommand] [args...]
+       scripts/dune-local.sh --share ENVIRONMENT test|runtest [args...]
+
+Use --share from the repository root for deterministic checks of committed
+inputs. Name the toolchain, dependency set and fixture in ENVIRONMENT.
+An earlier success or a busy host returns 75 without running Dune again.
+Do not use this mode if the caller needs files in its own build directory.
 
 Local Dune wrapper for multi-agent development:
   - keeps Dune's per-worktree lock
@@ -36,6 +42,15 @@ Set MASC_SKIP_OCAML_VERSION_CHECK=1 to skip the exact OCaml toolchain guard.
 USAGE
 }
 
+share=""
+if [[ "${1:-}" == --share ]]; then
+  if [[ -z "${2:-}" || ( "${3:-}" != test && "${3:-}" != runtest ) ]]; then
+    usage >&2
+    exit 64
+  fi
+  share="$2"
+  shift 2
+fi
 args=("$@")
 if [[ "${#args[@]}" -eq 0 ]]; then
   args=(build)
@@ -124,6 +139,26 @@ script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 dune_lock_warning_emitted=0
 # Exit 75 (EX_TEMPFAIL) is what lockf and flock -E report when the lock is busy.
 _lock_busy_exit=75
+
+# Only the outer invocation consumes --share. A checkout-relative argv gives
+# linked worktrees the same command identity. Never redirect an outside wrapper
+# to a similarly named file in the caller's checkout.
+if [[ -n "$share" ]]; then
+  if [[ "$has_root" != 0 || "$PWD" != "$repo_root" ||
+        "$script_path" != "$repo_root/scripts/dune-local.sh" ]]; then
+    echo '[dune-local] --share needs this checkout root and no root override' >&2
+    exit 64
+  fi
+  if [[ "${MASC_DUNE_DRY_RUN:-0}" != 1 ]]; then
+    candidate="${HOME:?}/.local/bin/agent-check"
+    if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
+      echo '[dune-local] --share needs agent-check, deferring' >&2
+      exit "$_lock_busy_exit"
+    fi
+    export _MASC_DUNE_HOST_CHILD="$script_path"
+    exec "$candidate" --share "$share" -- ./scripts/dune-local.sh "$@"
+  fi
+fi
 
 # Take the host slot before inspecting opam, locks or stale RPC sockets. The
 # private handoff follows this script through its worktree and switch leases.

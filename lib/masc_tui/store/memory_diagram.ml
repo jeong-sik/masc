@@ -244,54 +244,6 @@ let world_graph_of_world_memory (wm : Wire_world_memory.world_memory) =
     in
     Some (Memory_lineage.build_world_graph ~claims ~edges)
 
-let category_buckets_of_facts ~keeper
-    ~(facts : Wire_keeper_memory.keeper_memory_facts) ?internals () =
-  if not (String.equal facts.keeper keeper) then []
-  else
-    match facts.ordinary with
-    | Wire_keeper_memory.Memory_store_present ord ->
-        let norm s = String.lowercase_ascii (String.trim s) in
-        let pending_norm =
-          List.map norm (pending_molt_for ~keeper internals)
-        in
-        let tbl : (string, int * int) Hashtbl.t = Hashtbl.create 8 in
-        List.iter
-          (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
-            let raw = Wire_keeper_memory.memory_fact_category_to_string f.category in
-            let cat =
-              if String.equal (String.trim raw) "" then "fact" else raw
-            in
-            let obs, drv =
-              match Hashtbl.find_opt tbl cat with
-              | Some counts -> counts
-              | None -> (0, 0)
-            in
-            let next =
-              match f.basis with
-              | Wire_keeper_memory.Basis_derived _ -> (obs, drv + 1)
-              | Wire_keeper_memory.Basis_observed
-              | Wire_keeper_memory.Basis_observed_board _ ->
-                  (obs + 1, drv)
-            in
-            Hashtbl.replace tbl cat next)
-          ord.facts;
-        Hashtbl.fold
-          (fun category (observed, derived) acc ->
-            let pending_molt = List.mem (norm category) pending_norm in
-            { Memory_charts.category; observed; derived; pending_molt } :: acc)
-          tbl []
-        |> List.sort
-             (fun (a : Memory_charts.category_bucket)
-                  (b : Memory_charts.category_bucket) ->
-               let tot_cmp =
-                 Int.compare (b.observed + b.derived) (a.observed + a.derived)
-               in
-               if tot_cmp <> 0 then tot_cmp
-               else String.compare a.category b.category)
-    | Wire_keeper_memory.Memory_store_absent
-    | Wire_keeper_memory.Memory_store_read_error _ ->
-        []
-
 let merge_counts_of_activity (activity : Wire_keeper_memory.keeper_memory_activity)
     : Memory_charts.merge_activity_counts =
   List.fold_left

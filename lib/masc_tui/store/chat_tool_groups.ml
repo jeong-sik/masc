@@ -47,14 +47,18 @@ let sanitize_delegate_target (raw : string) : string option =
       if String.equal stripped "" then None else Some stripped
 
 let extract_delegate_summary ~tool_name ~raw_json : delegate_summary option =
-  let trimmed_name = String.trim tool_name in
   let kind_opt =
-    match trimmed_name with
-    | "masc_keeper_delegate" -> Some Delegate_invoke
-    | "masc_keeper_delegate_status" | "masc_keeper_delegate_status_many" ->
+    match Keeper_tool_name.of_string (String.trim tool_name) with
+    | Some Keeper_delegate -> Some Delegate_invoke
+    | Some (Keeper_delegate_status | Keeper_delegate_status_many) ->
         Some Delegate_status
-    | "masc_keeper_delegate_cancel" -> Some Delegate_cancel
-    | _ -> None
+    | Some Keeper_delegate_cancel -> Some Delegate_cancel
+    | Some
+        ( Keeper_audit | Keeper_clear | Keeper_delegate_targets | Keeper_down
+        | Keeper_list | Keeper_msg | Keeper_reset | Keeper_runtime_assign
+        | Keeper_sandbox_start | Keeper_sandbox_stop | Keeper_status | Keeper_up )
+    | None ->
+        None
   in
   match kind_opt with
   | None -> None

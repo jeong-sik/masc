@@ -80,26 +80,6 @@ val draw_facts_trend :
     ([Chart.Spec.Time_series]) from chronological [(recorded_at_unix, facts)]
     samples, preserving explicit absent vs zero distinction. *)
 
-type category_bucket = {
-  category : string;
-  observed : int;
-  derived : int;
-  pending_molt : bool;
-}
-
-val draw_category_distribution :
-  Cell_grid.t ->
-  rect:Rect.t ->
-  theme:Theme.t ->
-  caps:Presenter.capabilities ->
-  lang:Say.lang ->
-  ?bg:Color.t ->
-  ?title:Say.t ->
-  category_bucket list ->
-  int
-(** Paint a proportional stacked bar and per-category ratio rows showing
-    observed/derived split and pending-molt flags. Returns rows consumed. *)
-
 type merge_activity_counts = {
   created : int;
   reobserved : int;

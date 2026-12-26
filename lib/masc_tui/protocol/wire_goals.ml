@@ -8,12 +8,12 @@ let goal_confirmation_path = "/api/v1/goals/confirmation"
 let goal_confirmation_get_path ~goal_id =
   goal_confirmation_path ^ "?goal_id=" ^ percent_encode (String.trim goal_id)
 
-type goal_resumable =
+type goal_resumable = Goal_phase_laws.resumable =
   | Resume_executing
   | Resume_verifying
   | Resume_awaiting_confirmation
 
-type goal_phase =
+type goal_phase = Goal_phase_laws.phase =
   | Executing
   | Verifying
   | Awaiting_confirmation
@@ -22,7 +22,7 @@ type goal_phase =
   | Paused of goal_resumable
   | Blocked of goal_resumable
 
-type goal_action =
+type goal_action = Goal_phase_laws.Public_action.t =
   | Request_complete
   | Drop
   | Reopen
@@ -128,31 +128,32 @@ let require_nonblank_str field s =
     Error (Printf.sprintf "goal.%s must not be blank" field)
   else Ok trimmed
 
-let map_graphql_resumable : Planning_graphql_t.goal_resumable_phase -> goal_resumable =
+let graphql_resumable : goal_resumable -> Planning_graphql_t.goal_resumable_phase =
   function
-  | Planning_graphql_t.Resume_executing -> Resume_executing
-  | Planning_graphql_t.Resume_verifying -> Resume_verifying
-  | Planning_graphql_t.Resume_awaiting_confirmation ->
-      Resume_awaiting_confirmation
+  | Resume_executing -> Planning_graphql_t.Resume_executing
+  | Resume_verifying -> Planning_graphql_t.Resume_verifying
+  | Resume_awaiting_confirmation ->
+      Planning_graphql_t.Resume_awaiting_confirmation
+
+(* From the phase to the answer, so that a phase added to the laws does not
+   compile until the answer has a word for it. *)
+let graphql_goal_phase : goal_phase -> Planning_graphql_t.goal_phase = function
+  | Executing -> { kind = EXECUTING; resume_phase = None }
+  | Verifying -> { kind = VERIFYING; resume_phase = None }
+  | Awaiting_confirmation -> { kind = AWAITING_CONFIRMATION; resume_phase = None }
+  | Completed -> { kind = COMPLETED; resume_phase = None }
+  | Dropped -> { kind = DROPPED; resume_phase = None }
+  | Paused r -> { kind = PAUSED; resume_phase = Some (graphql_resumable r) }
+  | Blocked r -> { kind = BLOCKED; resume_phase = Some (graphql_resumable r) }
 
 let map_graphql_goal_phase (p : Planning_graphql_t.goal_phase) =
-  match (p.Planning_graphql_t.kind, p.Planning_graphql_t.resume_phase) with
-  | Planning_graphql_t.PAUSED, Some r -> Ok (Paused (map_graphql_resumable r))
-  | Planning_graphql_t.BLOCKED, Some r -> Ok (Blocked (map_graphql_resumable r))
-  | (Planning_graphql_t.PAUSED | Planning_graphql_t.BLOCKED), None ->
+  match
+    List.find_opt (fun phase -> graphql_goal_phase phase = p) Goal_phase_laws.all_phases
+  with
+  | Some phase -> Ok phase
+  | None when Option.is_none p.resume_phase ->
       Error "suspended goal requires non-null resumePhase"
-  | Planning_graphql_t.EXECUTING, None -> Ok Executing
-  | Planning_graphql_t.VERIFYING, None -> Ok Verifying
-  | Planning_graphql_t.AWAITING_CONFIRMATION, None -> Ok Awaiting_confirmation
-  | Planning_graphql_t.COMPLETED, None -> Ok Completed
-  | Planning_graphql_t.DROPPED, None -> Ok Dropped
-  | ( ( Planning_graphql_t.EXECUTING
-      | Planning_graphql_t.VERIFYING
-      | Planning_graphql_t.AWAITING_CONFIRMATION
-      | Planning_graphql_t.COMPLETED
-      | Planning_graphql_t.DROPPED ),
-      Some _ ) ->
-      Error "only PAUSED or BLOCKED goals may carry resumePhase"
+  | None -> Error "only PAUSED or BLOCKED goals may carry resumePhase"
 
 let map_graphql_measure : Planning_graphql_t.goal_measure -> (string, string) result =
   function
@@ -380,22 +381,6 @@ let decode_goal_confirmation json =
       state;
     }
 
-type goal_measure_direction =
-  | At_least
-  | At_most
-
-type goal_measure =
-  | Measure_done_when of { condition : string }
-  | Measure_count of {
-      noun : string;
-      total : int;
-    }
-  | Measure_quantity of {
-      unit : string;
-      direction : goal_measure_direction;
-      target : float;
-    }
-
 let split_first_word raw =
   let s = String.trim raw in
   let len = String.length s in
@@ -413,26 +398,34 @@ let split_first_word raw =
   in
   (first, rest)
 
+(* A text of several lines gets the sentence the server refuses it with. *)
+let measure_label name text =
+  Result.map_error (fun reason -> Printf.sprintf "measure: %s %s" name reason)
+    (Goal_measure.make_label text)
+
 let parse_goal_measure_input ~kind ~spec =
   let spec = String.trim spec in
   if String.equal spec "" then Error "Goal measure value is required"
   else
     match String.lowercase_ascii (String.trim kind) with
-    | "done_when" -> Ok (Measure_done_when { condition = spec })
+    | "done_when" ->
+        let+ condition = measure_label "condition" spec in
+        Goal_measure.done_when ~condition
     | "count" -> (
         let total_s, noun = split_first_word spec in
-        match int_of_string_opt total_s with
-        | Some total when total > 0 && not (String.equal noun "") ->
-            Ok (Measure_count { noun; total })
-        | Some _ | None ->
+        match Option.map Goal_measure.make_count (int_of_string_opt total_s) with
+        | Some (Ok total) when not (String.equal noun "") ->
+            let+ noun = measure_label "noun" noun in
+            Goal_measure.count ~noun ~total
+        | Some (Ok _ | Error _) | None ->
             Error
               "Count measure must be '<positive-int> <noun>' (e.g. '14 files')")
     | "quantity" -> (
         let dir_tok, rest1 = split_first_word spec in
         let dir_opt =
           match String.lowercase_ascii dir_tok with
-          | ">=" | "at_least" -> Some At_least
-          | "<=" | "at_most" -> Some At_most
+          | ">=" | "at_least" -> Some Goal_measure.At_least
+          | "<=" | "at_most" -> Some Goal_measure.At_most
           | _ -> None
         in
         match dir_opt with
@@ -441,37 +434,15 @@ let parse_goal_measure_input ~kind ~spec =
               "Quantity measure must start with '>=' (at_least) or '<=' (at_most), e.g. '<= 100 ms'"
         | Some direction -> (
             let target_s, unit = split_first_word rest1 in
-            match float_of_string_opt target_s with
-            | Some target
-              when Float.is_finite target && not (String.equal unit "") ->
-                Ok (Measure_quantity { unit; direction; target })
-            | Some _ | None ->
+            match Option.map Goal_measure.make_finite (float_of_string_opt target_s) with
+            | Some (Ok target) when not (String.equal unit "") ->
+                let+ unit = measure_label "unit" unit in
+                Goal_measure.quantity ~unit ~direction ~target
+            | Some (Ok _ | Error _) | None ->
                 Error
                   "Quantity measure must be '<=|>= <number> <unit>' (e.g. '<= 100 ms')"))
     | _ ->
         Error "Measure kind must be 'done_when', 'count', or 'quantity'"
-
-let encode_goal_measure = function
-  | Measure_done_when { condition } ->
-      `Assoc [ ("kind", `String "done_when"); ("condition", `String condition) ]
-  | Measure_count { noun; total } ->
-      `Assoc
-        [
-          ("kind", `String "count");
-          ("noun", `String noun);
-          ("total", `Int total);
-        ]
-  | Measure_quantity { unit; direction; target } ->
-      let dir_str =
-        match direction with At_least -> "at_least" | At_most -> "at_most"
-      in
-      `Assoc
-        [
-          ("kind", `String "quantity");
-          ("unit", `String unit);
-          ("direction", `String dir_str);
-          ("target", `Float target);
-        ]
 
 let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
     ?expected_workspace () =
@@ -482,7 +453,7 @@ let encode_goal_upsert ?id ~title ?measure ~procedure ?priority ?due_date
   in
   let measure_field =
     match measure with
-    | Some m -> [ ("measure", encode_goal_measure m) ]
+    | Some m -> [ ("measure", Goal_measure.to_yojson m) ]
     | None -> []
   in
   let priority_field =

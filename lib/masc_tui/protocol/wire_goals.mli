@@ -7,12 +7,12 @@ val goal_confirmation_get_path : goal_id:string -> string
 
 (** {1 Goals (Strict [goal_phase], Legacy [status] Forbidden)} *)
 
-type goal_resumable =
+type goal_resumable = Goal_phase_laws.resumable =
   | Resume_executing
   | Resume_verifying
   | Resume_awaiting_confirmation
 
-type goal_phase =
+type goal_phase = Goal_phase_laws.phase =
   | Executing
   | Verifying
   | Awaiting_confirmation
@@ -21,7 +21,7 @@ type goal_phase =
   | Paused of goal_resumable
   | Blocked of goal_resumable
 
-type goal_action =
+type goal_action = Goal_phase_laws.Public_action.t =
   | Request_complete
   | Drop
   | Reopen
@@ -114,31 +114,15 @@ val decode_goal_confirmation :
   Yojson.Safe.t -> (goal_confirmation_proof, string) result
 (** Decode [GET /api/v1/goals/confirmation] proof fields for modal prefill. *)
 
-type goal_measure_direction =
-  | At_least
-  | At_most
-
-type goal_measure =
-  | Measure_done_when of { condition : string }
-  | Measure_count of {
-      noun : string;
-      total : int;
-    }
-  | Measure_quantity of {
-      unit : string;
-      direction : goal_measure_direction;
-      target : float;
-    }
-
 val parse_goal_measure_input :
-  kind:string -> spec:string -> (goal_measure, string) result
-(** Parse operator modal fields into a closed {!goal_measure} matching
+  kind:string -> spec:string -> (Goal_measure.t, string) result
+(** Parse operator modal fields into a closed {!Goal_measure.t} matching
     [config/tools/masc_goal_upsert.toml] ([done_when], [count], [quantity]). *)
 
 val encode_goal_upsert :
   ?id:string ->
   title:string ->
-  ?measure:goal_measure ->
+  ?measure:Goal_measure.t ->
   procedure:string ->
   ?priority:int ->
   ?due_date:string ->

@@ -358,7 +358,7 @@ let all =
       ~value_kind:(Integer Number_unit.Seconds_between)
       ~consumers:[ "Env_config_keeper.KeeperKeepalive"; "Keeper_heartbeat_loop" ]
       ~category:Heartbeat
-      "Keeper heartbeat cycle interval in seconds"
+      "Seconds until an idle Keeper wakes by itself; twice and then four times as long while nothing comes"
   ; shipped_file_setting
       ~range:(float_above ~max:3600.0 0.0)
       ~effective:

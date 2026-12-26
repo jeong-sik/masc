@@ -298,10 +298,12 @@ let test_config_schema_server_to_tui_roundtrip () =
 let test_runtime_fields_report_their_value_state () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
+    let shipped_interval = Shipped_runtime_toml.int "heartbeat.interval_sec" in
     write_file_raw
       (Filename.concat base_path ".masc/config/runtime.toml")
+      (Printf.sprintf
       "[heartbeat]\n\
-       interval_sec = 300\n\
+       interval_sec = %d\n\
        [discord]\n\
        trigger_policy = \"mention_only\"\n\
        [skills]\n\
@@ -315,7 +317,8 @@ let test_runtime_fields_report_their_value_state () =
        display-name = \"Workspace only\"\n\
        explicit-context-cache-ttl-s = 300\n\
        [providers.codex]\n\
-       display-name = \"Codex at work\"\n";
+       display-name = \"Codex at work\"\n"
+      shipped_interval);
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -370,7 +373,7 @@ let test_runtime_fields_report_their_value_state () =
       (shipped_of "discord.trigger_policy");
     Alcotest.(check (option string))
       "a registry key written as shipped carries that value"
-      (Some "300")
+      (Some (string_of_int shipped_interval))
       (shipped_of "heartbeat.interval_sec");
     Alcotest.(check (option string))
       "a provider this build does not ship has none"

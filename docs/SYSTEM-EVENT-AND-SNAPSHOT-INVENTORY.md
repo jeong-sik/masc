@@ -113,14 +113,14 @@ goes through `Keeper_registry.dispatch_event` into
 
 ### Base timing
 
-- Keepalive loop base interval: `300s`
-- Keepalive sleep: exact resolved `heartbeat.interval_sec`
+- Keepalive loop base interval: `1800s`
+- Keepalive sleep: the resolved `heartbeat.interval_sec`, then twice and four times that while nothing comes
 - Snapshot write interval: `heartbeat.snapshot_sec`
 - Current default `heartbeat.snapshot_sec`: `300s`
 
 ### Actual behavior
 
-- After each cycle the keepalive loop sleeps for the exact resolved interval;
+- After each cycle the keepalive loop sleeps for that long;
   a directed Keeper wake or explicit stop can interrupt that sleep.
 - Snapshot write is gated by `now_ts - last_snapshot_ts >= snapshot_interval_sec`.
 - Busy/idle/activity/observer state never skips a cycle. Snapshot distance can
@@ -134,7 +134,7 @@ goes through `Keeper_registry.dispatch_event` into
 If you are watching dashboard freshness:
 
 - `keeper_heartbeat` is a snapshot cadence signal, not a raw “loop tick” signal.
-- absence of `keeper_heartbeat` for under `300s` is not automatically suspicious
+- an idle Keeper writes no snapshot while it sleeps, so with the shipped values its `keeper_heartbeat` can be absent for up to 2 hours
 - absence beyond the expected snapshot interval should be interpreted together with cycle duration and explicit lifecycle events
 
 ## Termination Semantics

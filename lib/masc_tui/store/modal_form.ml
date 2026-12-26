@@ -1053,8 +1053,8 @@ let modal_field_help ~key =
   | "confirm_addon_detach" ->
       Some
         (Say.make
-           ~ko:"인스턴스 ID 입력 후 Enter"
-           ~en:"Type the instance ID, then press Enter to detach")
+           ~ko:"등록한 실행이면 설정 파일도 삭제합니다. ID 입력 후 Enter"
+           ~en:"For a registered worker this deletes its declaration. Type its ID and press Enter.")
   | "setup_login_input" ->
       Some
         (Say.make

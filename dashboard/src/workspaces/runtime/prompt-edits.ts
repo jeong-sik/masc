@@ -13,11 +13,12 @@
  * - Scoped to one session epoch, like the preset write state. A new session
  *   starts empty. A request still in flight then has no answer anyone reads,
  *   so the operator is told that, without naming the prompt.
- * - A page reload drops it all.
+ * - A page reload drops it all, so the browser asks before one while a draft is held.
  */
 
 import { signal } from '@preact/signals-react'
 import { sessionEpoch } from '../../core'
+import { holdUnsaved } from '../../core/unsaved'
 import { pushShellToast } from '../../shell/shell-state'
 import { promptName } from './prompt-names'
 import type { CuratorRefresh, OverrideApplied, PromptOverrideRequest } from './prompts-wire'
@@ -70,13 +71,14 @@ export interface PromptEdits {
 const emptyEdits = (epoch: number): PromptEdits => ({ epoch, drafts: new Map(), writes: new Map() })
 
 const edits = signal<PromptEdits>(emptyEdits(sessionEpoch.peek()))
-sessionEpoch.subscribe(epoch => {
-  const before = edits.peek()
-  if (before.epoch === epoch) return
-  if ([...before.writes.values()].some(w => w.kind === 'sending')) {
-    pushShellToast('세션이 바뀌어서 보내던 프롬프트 요청의 결과를 확인하지 못했습니다. 목록을 다시 확인해 주세요.', 'warning')
-  }
-  edits.value = emptyEdits(epoch)
+holdUnsaved({
+  isHeld: () => edits.peek().drafts.size > 0,
+  forget: () => {
+    if ([...edits.peek().writes.values()].some(w => w.kind === 'sending')) {
+      pushShellToast('세션이 바뀌어서 보내던 프롬프트 요청의 결과를 확인하지 못했습니다. 목록을 다시 확인해 주세요.', 'warning')
+    }
+    edits.value = emptyEdits(sessionEpoch.peek())
+  },
 })
 
 /** The edits of `epoch`, or none when the session moved on. */

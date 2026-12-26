@@ -1,10 +1,7 @@
 import { signal, type Signal } from '@preact/signals-react'
-import { useEffect, useMemo, useState } from 'react'
 import { revokeComposerPreviews, type ComposerAttachmentItem } from '../../components/attachments/attachment-composer'
 import type { AuthSession } from '../../core/auth'
-import type { Observed } from '../../core/resource-cache'
-import type { KeeperListing } from './keeper-roster-read'
-import { rosterAwaitingConfirmation } from './keeper-roster-pages'
+import { holdUnsaved } from '../../core/unsaved'
 import { canAccessKeeperChat, keeperOwnershipKey } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
@@ -19,30 +16,37 @@ export function keeperChatDraftScope(keeper: KeeperRosterItem | null, session: A
   return JSON.stringify([epoch, session.workspaceId, session.accountId, keeper.name, keeperOwnershipKey(keeper.ownership)])
 }
 
-/** A draft belongs to its mounted owner. The workspace holds it across Chat and Wardrobe only. */
-export function useKeeperChatDraft(scope: string | null, shared?: KeeperChatDraft): KeeperChatDraft {
-  const draft = useMemo(() => shared ?? {
+const drafts = new Map<string, KeeperChatDraft>()
+
+holdUnsaved({
+  isHeld: () => [...drafts.values()].some(({ text, attachments }) =>
+    text.peek().trim() !== '' || attachments.peek().length > 0),
+  forget: () => {
+    for (const { attachments } of drafts.values()) revokeComposerPreviews(attachments.peek())
+    drafts.clear()
+  },
+})
+
+/**
+ * The message being written in `scope`. It waits while its composer is away: on another tab, Keeper or screen, and
+ * while the roster is read again, which a server that started again makes the page do. Nothing is kept without a scope.
+ */
+export function keeperChatDraft(scope: string | null): KeeperChatDraft {
+  const kept = scope === null ? undefined : drafts.get(scope)
+  if (kept) return kept
+  const draft: KeeperChatDraft = {
     text: signal(''), attachments: signal<readonly ComposerAttachmentItem[]>([]), focusOnOpen: false,
-  }, [scope, shared])
-  useEffect(() => () => {
-    if (!shared) revokeComposerPreviews(draft.attachments.peek())
-  }, [draft, shared])
+  }
+  if (scope !== null) drafts.set(scope, draft)
   return draft
 }
 
-/** Hide the composer while the roster is being replaced. Keep only the draft
- * for the mounted selection until the new listing confirms its owner. */
-export function useWorkspaceChatDraft(
-  listing: Observed<KeeperListing>, selection: string | null, scope: string | null,
-): KeeperChatDraft {
-  const refreshing = listing.kind === 'loading'
-    || (listing.kind === 'failed' && rosterAwaitingConfirmation(listing.error))
-  const confirmed = scope !== null && listing.kind === 'value'
-    ? JSON.stringify([scope, listing.data.observerInstance, listing.data.hasCandleProjection]) : null
-  const [last, remember] = useState({ selection, owner: confirmed })
-  const owner = refreshing && selection !== null && selection === last.selection ? last.owner : confirmed
-  if (last.selection !== selection || last.owner !== owner) remember({ selection, owner })
-  return useKeeperChatDraft(owner)
+/** The Keeper of `scope` is deleted, so nobody can send or discard its message any more. */
+export function forgetKeeperChatDraft(scope: string | null): void {
+  const draft = scope === null ? undefined : drafts.get(scope)
+  if (scope === null || !draft) return
+  revokeComposerPreviews(draft.attachments.peek())
+  drafts.delete(scope)
 }
 
 export function prepareWardrobeRequest(draft: KeeperChatDraft, request: string): void {

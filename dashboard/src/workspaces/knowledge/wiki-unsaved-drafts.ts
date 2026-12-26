@@ -10,7 +10,7 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { sessionEpoch } from '../../core/auth'
+import { holdUnsaved } from '../../core/unsaved'
 import type { WikiPageData, WikiSource } from './types'
 
 export interface CasConflictState {
@@ -41,7 +41,10 @@ export type WikiDrafts = ReadonlyMap<string, WikiDraftState>
 const drafts = signal<WikiDrafts>(new Map())
 const newPage = signal<WikiDraftState | null>(null)
 
-sessionEpoch.subscribe(forgetWikiDrafts)
+holdUnsaved({
+  isHeld: () => newPage.peek()?.changed === true || [...drafts.peek().values()].some((draft) => draft.changed),
+  forget: forgetWikiDrafts,
+})
 
 /** The drafts by page slug, the one changed last at the end. Read during render, it draws again when they change. */
 export function wikiDrafts(): WikiDrafts {
@@ -76,11 +79,3 @@ export function forgetWikiDrafts(): void {
   drafts.value = new Map()
   newPage.value = null
 }
-
-function warnOnUnsavedWikiDrafts(event: BeforeUnloadEvent): void {
-  if (!newPage.peek()?.changed && ![...drafts.peek().values()].some((draft) => draft.changed)) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-
-window.addEventListener('beforeunload', warnOnUnsavedWikiDrafts)

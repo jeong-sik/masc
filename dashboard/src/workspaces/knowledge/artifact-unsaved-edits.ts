@@ -10,14 +10,15 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { sessionEpoch } from '../../core/auth'
+import { holdUnsaved } from '../../core/unsaved'
 import type { DraftDirtyBlockMap } from './unified-doc-editor'
 
 // Only artifacts that hold an edit have an entry.
 const edits = signal<ReadonlyMap<string, DraftDirtyBlockMap>>(new Map())
 
-sessionEpoch.subscribe(() => {
-  edits.value = new Map()
+holdUnsaved({
+  isHeld: () => edits.peek().size > 0,
+  forget: () => { edits.value = new Map() },
 })
 
 /** Every artifact's unsaved edits. Read during render, it draws again when they change. */
@@ -121,11 +122,3 @@ export async function settleSaveAfterLeaving(artifactId: string, save: SettledDr
   const blocks = edits.peek().get(artifactId)
   if (blocks) keepArtifactEdits(artifactId, withoutSaved(rebaseOnSave(blocks, save), save))
 }
-
-function warnOnUnsavedArtifactEdits(event: BeforeUnloadEvent): void {
-  if (edits.peek().size === 0) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-
-window.addEventListener('beforeunload', warnOnUnsavedArtifactEdits)

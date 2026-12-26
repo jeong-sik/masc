@@ -44,7 +44,7 @@ import { useAutonomousTurns } from './keeper-chat-autonomous'
 import { KeeperChatBtwBox, useBtwQuery } from './keeper-chat-btw'
 import { KeeperChatComposer } from './keeper-chat-composer'
 import { useDiscordReply } from './keeper-chat-discord-reply'
-import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
+import { keeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
 import { useTranscriptExpansion } from './keeper-chat-expansion'
 import { useChatHistory } from './keeper-chat-history'
 import { useChatLive, useChatRefresh } from './keeper-chat-live'
@@ -61,6 +61,7 @@ import { isToolGroupOpen, ToolActivityGroup, type ChatToolCards } from './keeper
 import { useOpenToolResults, useToolResults } from './keeper-chat-tool-results'
 import { KeeperChatToolbar } from './keeper-chat-toolbar'
 import { useTurnCacheHits } from './keeper-chat-turn-cache'
+import { keeperStatusSentence } from './keeper-status-sentence'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import {
   cancelQueuedChatOperation,
@@ -74,7 +75,6 @@ const NO_CARDS: ReadonlyMap<ChatToolBlock, ConnectorPresentation> = new Map()
 
 export interface KeeperChatTabProps {
   readonly keeper: KeeperRosterItem
-  readonly composerDraft?: KeeperChatDraft
   readonly turnSnapshot?: TurnSnapshot
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onSelectKeeper?: (name: string) => void
@@ -98,6 +98,20 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                 : '워크스페이스 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
           </p>
         </div>
+      </div>
+    `
+  }
+  // Nobody owns the conversation of a Keeper that never started: the server
+  // refuses its queue reads and every message to it. Say what starts it instead.
+  if (props.keeper.declaration) {
+    const status = keeperStatusSentence({
+      keeper: props.keeper,
+      turnStatus: undefined,
+      restartButton: canAdminOperatorKeeper(props.keeper.ownership, session) ? 'boot' : 'none',
+    })
+    return html`
+      <div className="kp-scroll-pane" data-keeper-tab="chat">
+        <div className="kp-empty" role="status">${status.says}${status.next !== null && ` ${status.next}`}</div>
       </div>
     `
   }
@@ -209,7 +223,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const messages = useChatMessages(keeperName)
   const { entries } = messages
   const draftScope = keeperChatDraftScope(keeper, session, epoch)
-  const draft = useKeeperChatDraft(draftScope, props.composerDraft)
+  const draft = useMemo(() => keeperChatDraft(draftScope), [draftScope])
   const reads = useChatRefresh()
   const queue = useChatQueue(keeperName, epoch, scope, reads.refresh)
   const cacheHits = useTurnCacheHits(keeperName, epoch, canReadChat, entries)

@@ -536,6 +536,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
 
 describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   beforeEach(() => {
+    bumpSessionEpoch()
     resetAuthStateForTests()
     resetObserverStateForTests()
     resetPortraitCacheForTests()
@@ -1741,7 +1742,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
   it.each([
     'unchanged', 'transient failure', 'partial list', 'membership changed',
-    'refused', 'different observer', 'different owner', 'different selection', 'different account',
+    'refused', 'restarted server', 'different owner', 'different selection', 'different account',
   ])('keeps a draft only for the same chat across a paged refresh (%s)', async change => {
     authSession.value = makeSignedInSession({ role: 'admin', accountId: 'member' })
     const keeper = makeRosterKeeper()
@@ -1762,7 +1763,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         attachment_id: id, url: '/api/v1/attachments/' + id,
         filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
       })
-      const common = { observer_instance_id: grown && change === 'different observer' ? 'other' : 'draft' }
+      // Every server process is an observer of its own.
+      const common = { observer_instance_id: grown && change === 'restarted server' ? 'other' : 'draft' }
       if (isKeepersRosterGqlUrl(rawUrl, init)) {
         const vars = parseKeepersGqlVariables(rawUrl, init)
         if (!grown && !partial) return Response.json(makeKeepersRosterGqlEnvelope({ ...common, limit: 1, total: 1, truncated: false, keepers: [keeper] }))
@@ -1817,7 +1819,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await act(async () => { await loadKeeperRoster('manual') })
     }
     await waitFor(() => expect(composer()).not.toBeNull())
-    const kept = change === 'unchanged' || interrupted
+    const kept = !['different owner', 'different selection', 'different account'].includes(change)
     expect(composer()?.value).toBe(kept ? 'unsent draft' : '')
     expect(view.queryByTestId('attachment-chip')?.getAttribute('data-status'))
       .toBe(kept ? 'ready' : undefined)

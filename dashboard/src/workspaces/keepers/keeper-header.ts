@@ -39,6 +39,8 @@ import {
   isOperatorKeeper,
   isPersonKeeper,
 } from './keeper-access'
+import { forgetKeeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
+import { forgetKeeperEdits, keeperEdits } from './keeper-config-edits'
 import {
   bootKeeperAction,
   deleteKeeperAction,
@@ -422,6 +424,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setBusyAction('delete')
     setDeleteError(null)
     const res = await deleteKeeperAction(targetKeeper)
+    if (res.ok && isEpochCurrent(startEpoch)) {
+      forgetKeeperChatDraft(keeperChatDraftScope(keeper, cur, startEpoch))
+      forgetKeeperEdits(targetKeeper, keeperEdits(targetKeeper))
+    }
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
     setBusyAction(null)
     if (!res.ok) {

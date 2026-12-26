@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { AttachmentRef } from '../../api/attachments'
-import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
 import { KeeperChatTab } from './keeper-chat-tab'
@@ -99,6 +99,7 @@ function makeKeeper(): KeeperRosterItem {
 }
 
 beforeEach(() => {
+  bumpSessionEpoch()
   resetAuthStateForTests()
   authSession.value = makeSignedInSession({ role: 'admin', accountId: 'admin-1' })
 })
@@ -383,6 +384,40 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(adminOnPersonView.queryByTestId('attachment-composer')).toBeNull()
     expect(adminOnPersonView.queryByTestId('keeper-chat-owner-only')).not.toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps what is written to each Keeper while its chat is away, until the session ends', async () => {
+    const file = new File(['%PDF-1.4'], 'note.pdf', { type: 'application/pdf' })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      Response.json(new URL(String(input), window.location.origin).pathname === '/api/v1/attachments'
+        ? { ...ATT_USER, filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size }
+        : { messages: [], operations: [], rows: [], has_more: false, next_cursor: null })))
+    const open = (name: string) =>
+      render(html`<${KeeperChatTab} keeper=${{ ...makeKeeper(), name }} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const written = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력').value
+    const chip = () => screen.queryByTestId('attachment-chip')?.getAttribute('data-status')
+    const asksBeforeLeaving = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+    const scout = open('scout')
+    expect(asksBeforeLeaving()).toBe(false)
+    fireEvent.input(screen.getByLabelText('Keeper 채팅 입력'), { target: { value: 'not sent yet' } })
+    fireEvent.drop(screen.getByTestId('attachment-composer'), { dataTransfer: { files: [file], types: ['Files'] } })
+    await waitFor(() => expect(chip()).toBe('ready'))
+    scout.unmount()
+
+    const reviewer = open('reviewer')
+    expect(written()).toBe('')
+    expect(chip()).toBeUndefined()
+    reviewer.unmount()
+    expect(asksBeforeLeaving()).toBe(true)
+
+    open('scout')
+    expect(written()).toBe('not sent yet')
+    expect(chip()).toBe('ready')
+    act(() => { bumpSessionEpoch() })
+    expect(written()).toBe('')
+    expect(chip()).toBeUndefined()
+    expect(asksBeforeLeaving()).toBe(false)
   })
 
   it('blocks KeeperChatTab submit when a draft attachment failed to upload and preserves the failed chip', async () => {

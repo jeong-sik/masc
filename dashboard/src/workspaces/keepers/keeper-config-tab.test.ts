@@ -3,7 +3,7 @@ import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   gqlScheduledAutomationPageData,
@@ -14,8 +14,8 @@ import { keeperFieldCopy } from './keeper-config-copy'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { resetRouterForTests } from '../../routes/router'
-import { shellToasts } from '../../shell/shell-state'
+import { navigate, resetRouterForTests } from '../../routes/router'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 
 const STORED = 'First rule.\nSecond rule.'
 const EDITED = 'First rule.\nSecond rule.\n\n  Indented third rule.\n'
@@ -27,6 +27,9 @@ function json(data: unknown, status = 200): Response {
 function envelope(data: unknown): Response {
   return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data })
 }
+
+// Edits wait outside the tab until the session ends.
+beforeEach(() => { bumpSessionEpoch() })
 
 describe('KeeperConfigTab multi-line instructions', () => {
   beforeEach(() => {
@@ -141,6 +144,7 @@ const nameOf = (field: { readonly full_key: string }) => keeperFieldCopy({ descr
 
 interface PatchBody {
   readonly dry_run?: boolean
+  readonly expected_sha256?: string
   readonly changes?: readonly { readonly full_key?: string; readonly value?: unknown }[]
 }
 
@@ -205,7 +209,11 @@ const CONTEXT_AND_ACTIVATION_SCHEMA = {
 
 // The patch reply lists every change it received as one diff line, so a diff
 // on screen names exactly the changes its request carried.
-function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly patchStatus?: number; readonly readSchema?: () => Response | Promise<Response> } = {}) {
+function stubConfigApi(options: {
+  readonly holdPatchReply?: boolean
+  readonly patchStatus?: () => number | undefined
+  readonly readSchema?: () => Response | Promise<Response>
+} = {}) {
   const patchBodies: PatchBody[] = []
   const held: (() => void)[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -215,7 +223,8 @@ function stubConfigApi(options: { readonly holdPatchReply?: boolean; readonly pa
       const body = JSON.parse(String(init?.body ?? '{}')) as PatchBody
       patchBodies.push(body)
       if (options.holdPatchReply) await new Promise<void>((release) => { held.push(release) })
-      if (options.patchStatus) return json({ error: { message: 'rejected preview' } }, options.patchStatus)
+      const refusal = options.patchStatus?.()
+      if (refusal !== undefined) return json({ error: { message: 'rejected preview' } }, refusal)
       const applied = body.dry_run === false
       return envelope({
         applied,
@@ -1333,7 +1342,7 @@ describe('KeeperConfigTab Diff preview', () => {
   })
 
   it.each([false, true])('retires only a rejected preview for the old draft (late=%s)', async (late) => {
-    const api = stubConfigApi({ holdPatchReply: late, patchStatus: 422 })
+    const api = stubConfigApi({ holdPatchReply: late, patchStatus: () => 422 })
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '4096' } })
@@ -1349,7 +1358,7 @@ describe('KeeperConfigTab Diff preview', () => {
   })
 
   it.each([409, 429, 503])('keeps conflict and service errors across draft edits (%s)', async (patchStatus) => {
-    stubConfigApi({ patchStatus })
+    stubConfigApi({ patchStatus: () => patchStatus })
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '4096' } })
@@ -1404,6 +1413,162 @@ describe('KeeperConfigTab Diff preview', () => {
     tab.pickActivation('manual')
     expect(tab.view.getByText('저장했습니다')).toBeTruthy()
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
+  })
+})
+
+describe('KeeperConfigTab edits that wait', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetShellStateForTests()
+    resetRouterForTests('/keepers/alpha/config')
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+    resetShellStateForTests()
+    resetRouterForTests()
+  })
+
+  const asksBeforeClosing = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  const valueOf = (input: HTMLElement) => (input as HTMLInputElement).value
+
+  it('keeps an edit while another tab is open and asks before the page closes, until the file says the same', async () => {
+    stubConfigApi()
+    const first = renderAlpha()
+    fireEvent.input(await first.contextInput(), { target: { value: '8192' } })
+    first.view.unmount()
+    expect(asksBeforeClosing()).toBe(true)
+
+    const input = await renderAlpha().contextInput()
+    expect(valueOf(input)).toBe('8192')
+    fireEvent.input(input, { target: { value: '400' } })
+    expect(asksBeforeClosing()).toBe(false)
+  })
+
+  it('reads the file again without asking when it could not be read, and keeps the edit', async () => {
+    let isDown = false
+    stubConfigApi({ readSchema: () => isDown
+      ? json({ error: { message: 'offline' } }, 503)
+      : envelope(CONTEXT_AND_ACTIVATION_SCHEMA) })
+    const first = renderAlpha()
+    fireEvent.input(await first.contextInput(), { target: { value: '8192' } })
+    first.view.unmount()
+
+    isDown = true
+    const { view, contextInput } = renderAlpha()
+    await view.findByText(/offline/)
+    isDown = false
+    fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(valueOf(await contextInput())).toBe('8192')
+  })
+
+  it('names what changed in the file under an edit, before a save writes over it', async () => {
+    const contextSize = (value: number) => keeperField('max_context_override', 'integer', value)
+    let stored = 400
+    let patchStatus: number | undefined = 409
+    const api = stubConfigApi({
+      patchStatus: () => patchStatus,
+      readSchema: () => envelope({
+        ...CONTEXT_AND_ACTIVATION_SCHEMA,
+        file_sha256: `sha-${stored}`,
+        categories: [category('keepers_runtime', [contextSize(stored), keeperField('memory_limit', 'integer', 7)])],
+      }),
+    })
+    const { view, contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    const named = () => within(view.container).queryAllByRole('status')
+      .some((status) => status.textContent?.includes(nameOf(contextSize(stored))))
+    expect(named()).toBe(false)
+
+    stored = 1000
+    apply()
+    const conflict = await waitFor(() => {
+      const box = view.container.querySelector<HTMLElement>('[data-cas-conflict]')
+      expect(box).not.toBeNull()
+      return box!
+    })
+    patchStatus = undefined
+    fireEvent.click(within(conflict).getByRole('button'))
+    await waitFor(() => expect(named()).toBe(true))
+    expect(valueOf(await contextInput())).toBe('8192')
+    expect(view.container.contains(document.activeElement)).toBe(true)
+
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(2))
+    expect(api.patchBodies[1]).toMatchObject({
+      expected_sha256: 'sha-1000', changes: [{ full_key: 'keeper.max_context_override', value: 8192 }],
+    })
+  })
+
+  it.each([undefined, 503])('settles a save whose tab was left before the answer (status %s)', async (patchStatus) => {
+    const api = stubConfigApi({ holdPatchReply: true, patchStatus: () => patchStatus })
+    const { view, contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    view.unmount()
+    await act(async () => { api.releasePatchReplies() })
+
+    const refused = patchStatus !== undefined
+    await waitFor(() => expect(asksBeforeClosing()).toBe(refused))
+    await waitFor(() => expect(shellToasts.value.filter(({ tone }) => tone === 'error')).toHaveLength(refused ? 1 : 0))
+    expect(valueOf(await renderAlpha().contextInput())).toBe(refused ? '8192' : '400')
+  })
+
+  it.each([8192, null])('settles a save on settings that were opened again before its answer (the file then says %s)', async (written) => {
+    let stored: number | null = 400
+    const api = stubConfigApi({
+      holdPatchReply: true,
+      readSchema: () => stored === null ? json({ error: { message: 'offline' } }, 503) : envelope({
+        ...CONTEXT_AND_ACTIVATION_SCHEMA,
+        categories: [category('keepers_runtime', [keeperField('max_context_override', 'integer', stored)])],
+      }),
+    })
+    const first = renderAlpha()
+    // The file does not spell the number as it was typed.
+    fireEvent.input(await first.contextInput(), { target: { value: '08192' } })
+    first.apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    first.view.unmount()
+
+    const { view, contextInput } = renderAlpha()
+    await contextInput()
+    stored = written
+    await act(async () => { api.releasePatchReplies() })
+    await waitFor(() => expect(asksBeforeClosing()).toBe(false))
+    if (written === null) await view.findByText(/offline/)
+    else expect(valueOf(await contextInput())).toBe(String(written))
+  })
+
+  it('tells in a toast that a save was refused while the connections are on screen', async () => {
+    const api = stubConfigApi({ holdPatchReply: true, patchStatus: () => 503 })
+    const { contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    await act(async () => { navigate('/keepers/alpha/config?section=connections') })
+    expect(shellToasts.value).toHaveLength(0)
+    await act(async () => { api.releasePatchReplies() })
+    await waitFor(() => expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['error']))
+  })
+
+  it('leaves a default setting where it stands while the edit that waited for it is cleared', async () => {
+    const field = { ...keeperField('max_context_override', 'integer', null), provenance: 'default', value_state: 'inherited' }
+    stubConfigApi({ readSchema: () => envelope({ ...CONTEXT_AND_ACTIVATION_SCHEMA, categories: [category('keepers_runtime', [field])] }) })
+    const first = renderAlpha()
+    fireEvent.click(await first.view.findByTestId('keeper-config-defaults-toggle'))
+    fireEvent.input(await first.contextInput(), { target: { value: '8192' } })
+    first.view.unmount()
+
+    const input = await renderAlpha().contextInput()
+    input.focus()
+    fireEvent.input(input, { target: { value: '' } })
+    expect(asksBeforeClosing()).toBe(false)
+    expect(document.activeElement).toBe(input)
   })
 })
 

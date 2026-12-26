@@ -27,9 +27,10 @@
    so is what a line makes of its own folders: a link that an earlier
    step makes is not followed, a step behind [;] is read as if the [cd]
    in front of it had led where it says, and so is [c] in
-   [cd a && b || c], which also runs when that [cd] fails; where more
-   than one [cd] stands behind a [||], the line is read as if none of
-   them had run and as if the last one had —
+   [cd a && b || c], which also runs when that [cd] fails; where a line
+   can stand in more than two folders it is read from two of them,
+   [cd a || cd b || cd c && rm x] from [a] and [c], and
+   [cd a || cd b || true && rm x] from [a] and [b] —
    this module only ever narrows what was previously never judged at
    all, it does not newly reject commands the gate already ran. Every
    destination it DOES name is judged by the caller's own whitelist
@@ -69,12 +70,13 @@ let enter folder name =
   | None -> Not_on_the_line
 ;;
 
-(* Where the shell stands between two steps of a line. A step behind [||] can
-   be a [cd], and whether it runs is not on the line. So both folders are kept,
-   and a name is judged from each. *)
+(* Where the shell stands between two steps of a line. Whether a step behind
+   [||] runs is not on the line, and it can be a [cd], or run because the [cd]
+   in front of it failed. So both folders are kept, and a name is judged from
+   each. *)
 type place =
-  { if_left_out : folder  (* no [cd] behind a [||] has run *)
-  ; if_run : folder  (* the last one has *)
+  { if_left_out : folder  (* no step behind a [||] has run *)
+  ; if_run : folder  (* one has *)
   }
 
 let at folder = { if_left_out = folder; if_run = folder }
@@ -676,7 +678,10 @@ let judge_operands
      Then a step behind [||] does not run. It runs when the step in front of it
      did not succeed, and the shell is then still in [started_in], where that
      step began: [cd a || rm x] removes no [a/x], and [cd a || cd b && rm x]
-     removes [a/x] or [b/x].
+     removes [a/x] or [b/x]. A step that leaves the folder as it is counts when
+     the line goes on behind it with [&&]: [cd a || mkdir a && rm x] removes
+     [a/x] or [x]. Behind [;] the first folder is taken alone, because the step
+     that stands there is mostly [exit].
      In [cd a && b || c] the [cd] can be the one that failed. [c] is read from
      [a] alone: a judge that followed every folder would have up to twice as
      many of them at each further [cd]. *)
@@ -697,8 +702,15 @@ let judge_operands
       (match walk ~names ~effective_cwd:effective_cwd_here ~handed:handed_here part with
        | Ok () ->
          let ended_in = !effective_cwd_here in
+         let without_it = !effective_cwd in
+         let goes_on_behind_it =
+           match rest with
+           | (Masc_exec.Shell_ir.And_if, _) :: _ -> true
+           | (Masc_exec.Shell_ir.(Or_if | Seq), _) :: _ | [] -> false
+         in
          if ended_in <> started_in
-         then effective_cwd := { !effective_cwd with if_run = ended_in.if_run };
+            || (goes_on_behind_it && without_it.if_run = without_it.if_left_out)
+         then effective_cwd := { without_it with if_run = ended_in.if_run };
          walk_sequence ~names ~effective_cwd ~started_in ~handed rest
        | Error _ as err -> err)
   (* A text is judged from the cwd of the stage that runs it. *)

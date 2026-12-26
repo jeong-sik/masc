@@ -1,5 +1,6 @@
 /** Asks the design studio's worker, one thing at a time. */
 
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
@@ -55,6 +56,14 @@ function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unkno
   }
 }
 
+/** One call without an answer must not hold up all the others. It is not taken back: the studio may still do it. */
+function inTime<T>(answer: Promise<Became<T>>): Promise<Became<T>> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(lost('디자인 스튜디오가 답하지 않습니다.')), DEFAULT_POST_TIMEOUT_MS)
+    void answer.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+}
+
 const replyOf = <T>(became: Became<T>): Reply<T> => (became.kind === 'done' ? ok(became.value) : err(became.say))
 
 /** A piece of a kept file that somebody wants, and who takes the answer. */
@@ -86,7 +95,8 @@ export function openLine(post: Post): Line {
   let wanted: () => Wanted | undefined = () => undefined
   let busy = false
 
-  const send = async <K extends keyof Results>(kind: K, fields: object) => becameOf(await post({ kind, ...fields }), readers[kind])
+  const send = <K extends keyof Results>(kind: K, fields: object) =>
+    inTime(post({ kind, ...fields }).then(answer => becameOf(answer, readers[kind])))
   function next(): Call | undefined {
     const first = acts.shift() ?? readings.shift()
     if (first !== undefined) return first

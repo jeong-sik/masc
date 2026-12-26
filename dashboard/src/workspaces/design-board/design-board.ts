@@ -60,7 +60,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   const marksScope = JSON.stringify(session.kind === 'signed_in'
     ? [session.workspaceId, session.accountId, installationId]
     : [epoch, installationId])
-  const pins = openPins(installationId, line, store)
+  const pins = openPins(marksScope, line, store)
   const board: OpenBoard = {
     epoch, installationId, marksScope, address: null, store, shelf, pins,
     counter: openCounter(installationId, marksScope, store.refresh,

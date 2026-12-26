@@ -147,8 +147,7 @@ type dispatched_effect =
   | Trigger_fusion_deliberate of {
       patch_id : string;
       authority : act_authority;
-      preset : Patchbay_first_class.slug;
-      graph : Fusion_seat_graph.t option;
+      wiring : Patchbay_fusion_wiring.t;
       subject_key : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
@@ -968,8 +967,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                   {
                     patch_id = patch.id;
                     authority = Operator_declared;
-                    preset;
-                    graph =
+                    wiring =
                       Patchbay_fusion_wiring.of_patch
                         ~utilities:patch.utilities ~cables:patch.cables ~preset;
                     subject_key = env.subject_key;

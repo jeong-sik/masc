@@ -8,9 +8,12 @@ import { h } from '../lib/html'
 import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../test-support/gate-graphql'
+import { routed } from '../test-support/routed-screen'
 import { stillClock } from '../test-support/still-clock'
+import { InboxTab } from '../workspaces/work/inbox-tab'
 import { FastApprovalStrip } from './fast-approval-strip'
 import {
+  asksOnStage,
   pendingApprovals,
   pendingAsks,
   refreshPendingHitl,
@@ -35,6 +38,11 @@ const question = (over: Record<string, unknown> = {}) => ({
 })
 const ask = (over: Record<string, unknown> = {}) => gqlKeeperAsk({ questions: [question()], pushedToOperator: null, ...over })
 const secondAsk = ask({ askId: 'ask-2', keeperName: 'writer' })
+const APPROVAL = {
+  approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
+  because: '', askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null,
+  viewerCanAnswer: true, revision: 'ap-1:1',
+}
 const CHOSE_FIRST = { question_id: 'q1', response: { kind: 'chose', choice_ids: ['c1'] } }
 
 const json = (payload: unknown, status = 200) =>
@@ -550,13 +558,7 @@ describe('a question on the line under the top bar', () => {
     const panel = await openForm()
     await press(button('배포', panel))
     const clock = stillClock()
-    act(() => {
-      pendingApprovals.value = [{
-        approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
-        because: '', askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null,
-        viewerCanAnswer: true, revision: 'ap-1:1',
-      }]
-    })
+    act(() => { pendingApprovals.value = [APPROVAL] })
     expect(line()?.textContent).toContain('bash')
     expect(form()).toBe(panel)
     clock.pass(1_000)
@@ -572,5 +574,58 @@ describe('a question on the line under the top bar', () => {
     expect(pendingApprovals.value).toEqual([])
     expect(form()).toBe(panel)
     expect(button('배포', panel)?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it.each(['배포', '답변 제출 (Submit Answer)'])('takes no letter pressed at「%s」in the Inbox for the approval', async (name) => {
+    await show(ask())
+    render(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    await press(await screen.findByRole('button', { name: /Keeper Ask/ }))
+    const clock = stillClock()
+    act(() => { pendingApprovals.value = [APPROVAL] })
+    clock.pass(1_000)
+    expect(line()?.textContent).toContain('bash')
+    await key(screen.getByRole('button', { name }), { key: 'y', code: 'KeyY' })
+    expect(posted).toEqual([])
+    await key(document.body, { key: 'y', code: 'KeyY' })
+    expect(posted).toHaveLength(1)
+  })
+
+  it('leaves the questions to a look that shows them, keeps the approvals, and has all back when the look is gone', async () => {
+    const lookShows = (epoch: number | null) => act(() => { asksOnStage.value = epoch === null ? null : { epoch } })
+    await show(ask())
+    await press(button('배포', await openForm()))
+    await lookShows(sessionEpoch.peek())
+    expect(line()).toBeNull()
+    expect(form()).toBeNull()
+    await key(document.body, SHIFT_J)
+    expect(form()).toBeNull()
+    expect(currentRoute.value.path).toBe(SCREEN)
+
+    const approval = {
+      approvalId: 'ap-1', keeper: 'librarian', toolCallId: 'tc-1', tool: 'bash', args: '{}', question: 'Run it?',
+      because: '', askedAt: 1_700_000_000, timeoutSec: 300, workspaceId: 'default', pushedToOperator: null,
+      viewerCanAnswer: true, revision: 'ap-1:1',
+    }
+    act(() => { pendingApprovals.value = [approval] })
+    expect(line()?.textContent).toContain('bash')
+    expect(form()).toBeNull()
+    act(() => { pendingApprovals.value = [] })
+
+    await lookShows(sessionEpoch.peek() - 1)
+    expect(form()).not.toBeNull()
+    await lookShows(null)
+    expect(button('배포', form())?.getAttribute('aria-pressed')).toBe('true')
+    expect(posted).toEqual([])
+  })
+
+  it('tells a refused answer in a toast when a look has come meanwhile', async () => {
+    const answers = holdAnswers()
+    await show(ask())
+    await press(button('배포'))
+    await press(button('보내기'))
+    await act(() => { asksOnStage.value = { epoch: sessionEpoch.peek() } })
+    await answers.refuse('ask-1')
+    expect(line()).toBeNull()
+    expect(tones()).toEqual(['error'])
   })
 })

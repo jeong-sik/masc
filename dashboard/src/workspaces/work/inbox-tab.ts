@@ -1737,7 +1737,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const detailPane = selectedEntry
     ? html`
-        <div className="wk-detail-pad">
+        <div className="wk-detail-pad" data-answering=${selectedEntry.kind === 'keeper_ask' || undefined}>
           ${isMobileViewport.value && decisionPill}
           ${decisionErrorNotice}
           ${selectedEntry.kind === 'tool_approval' && html`

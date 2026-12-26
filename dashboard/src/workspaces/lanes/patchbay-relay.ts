@@ -377,6 +377,10 @@ const patchbayRelayPatchFragment = graphql`
           reason
           lastAt
         }
+        recentDeliveries {
+          startsAt
+          deliveredCount
+        }
         waiting {
           rowCount
           oldestAt
@@ -1113,6 +1117,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     waiting: mapCableWaiting(c.passage),
     turns: c.passage?.waiting?.turns.map(({ keeperName, startedAt }) => ({ keeperName, startedAt })) ?? null,
     undelivered: mapCableUndelivered(c.passage),
+    recentDeliveries: c.passage?.recentDeliveries.map(({ startsAt, deliveredCount }) => ({ startsAt, deliveredCount })) ?? null,
   }))
   return {
     id: p.id,

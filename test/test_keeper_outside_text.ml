@@ -313,8 +313,10 @@ let test_unread_account_asks () =
 
 let check_chat_question ?(before_request = fun call -> call ())
     ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
+    ?(call = (tool_name, input)) ?(redact_text = Fun.id)
     ?(on_approval = Fun.id) ?(accepted = true) ?(released = accepted)
     ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
+  let tool_name, input = call in
   let base_path = installation.base_path and registry = Registry.create () in
   let modes = Mode.shared () in
   let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
@@ -336,7 +338,7 @@ let check_chat_question ?(before_request = fun call -> call ())
     | _ -> ()
   in
   let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
-    ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text:Fun.id in
+    ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text in
   let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
   match before_request (fun () -> gate.pre_tool_use ~identity_tool_index event) with
@@ -1486,11 +1488,9 @@ let test_the_queue_shows_what_runs_behind_a_secret () =
   | entries -> failf "expected one waiting call, got %d" (List.length entries)
 ;;
 
-(* A sha256 tells whoever answers nothing of the document that the call puts
-   where people open it. The secret is made up. *)
-let test_the_queue_shows_the_file_a_call_publishes () =
-  with_session ~ask:{|"posts_elsewhere"|}
-  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+let test_the_file_a_call_publishes () =
+  with_session ~pooled:true ~ask:{|"posts_elsewhere"|}
+  @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let base_path = installation.base_path in
   let module Queue = Keeper_approval_queue in
   let module Result_row = Keeper_approval_queue_result in
@@ -1498,25 +1498,61 @@ let test_the_queue_shows_the_file_a_call_publishes () =
   ignore (Queue.install_persistence ~base_path
           |> Result.map_error Result_row.install_error_to_string |> ok);
   ok (Record.enter place [L.Web_domain "news.example.org"]);
-  let publish sha256 =
-    Outside.check turn ~identity_tool_index ~tool_name:"keeper_artifact_publish"
-      ~input:
-        (`Assoc
-          [ "title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"
-          ; "artifact", `String sha256 ])
+  let tool_name = "keeper_artifact_publish" in
+  let arguments sha256 =
+    `Assoc
+      [ "title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"
+      ; "artifact", `String sha256 ]
   in
-  (match publish (String.make 64 'a') with
+  let publish input = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  (match publish (arguments (String.make 64 'a')) with
    | Reject _ -> ()
    | Ask _ | Run -> fail "nobody can judge a file that is not stored");
-  let page token =
+  (* This fake Keeper value crosses both cuts. Neither half would match if
+     the raw page were shortened first. The header uses the generic mask. *)
+  let first = "fixture-start" and last = "fixture-end" in
+  let secret = first ^ String.make Tool_blob_store.preview_max 'x' ^ last in
+  let path = Keeper_secret_redaction.ssh_remote_token_file ~base_path ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_text path (fun out -> Out_channel.output_string out secret);
+  let page value token =
     Printf.sprintf
-      "<p>사워도우 60개</p><pre>curl -H \"Authorization: Bearer %s\" https://h.test</pre>" token
+      "<p>사워도우 60개</p><p>%s</p><pre>curl -H \"Authorization: Bearer %s\" https://h.test</pre>"
+      value token
   in
   let stored =
-    Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:(page "abc")
+    Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:(page secret "abc")
       ~mime:"text/html"
   in
-  (match publish stored.Tool_output.sha256 with
+  let input = arguments stored.Tool_output.sha256 in
+  let contains = String_util.contains_substring in
+  check bool "a raw preview would expose both pieces of the secret" true
+    (contains stored.preview first && contains stored.preview last
+     && not (contains stored.preview secret));
+  let inspect args =
+    check bool "the approval contains neither piece" false
+      (contains args first || contains args last);
+    let shown = Yojson.Safe.from_string args |> Yojson.Safe.Util.member "artifact" in
+    match Tool_output.normalized_artifact_ref_of_json shown with
+    | Decoded_normalized_artifact_ref file ->
+      check string "the file that the call names" stored.sha256 file.sha256;
+      check int "size before masking" stored.bytes file.bytes;
+      check string "the document without either secret"
+        (page "[REDACTED]" "[REDACTED]") file.preview
+    | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ ->
+      fail "the question does not show the file"
+  in
+  let before_answer ~registry ~approval_id:_ ~tool_call_id:_ answer =
+    (match Registry.pending registry with
+     | [pending] -> inspect pending.args
+     | pending -> failf "expected one chat question, got %d" (List.length pending));
+    answer ()
+  in
+  let redact_text = Keeper_secret_redaction.redact_approval_text
+      (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) in
+  check_chat_question ~call:(tool_name, input) ~before_answer ~redact_text
+    ~origin:Gate.Non_slack ~clock ~installation ~turn ();
+  (match publish input with
    | Ask review ->
      ignore (Outside.gate review ~causal_context:None ~on_deferred:(fun ~approval_id:_ -> ()) ())
    | Reject detail -> fail detail
@@ -1526,18 +1562,10 @@ let test_the_queue_shows_the_file_a_call_publishes () =
     |> Result.map_error Result_row.storage_error_to_string |> ok
   with
   | [entry] ->
-    let shown =
-      Yojson.Safe.Util.(member "arguments" entry.input |> to_string)
-      |> Yojson.Safe.from_string
-      |> Yojson.Safe.Util.member "artifact"
-    in
-    (match Tool_output.normalized_artifact_ref_of_json shown with
-     | Decoded_normalized_artifact_ref file ->
-       check string "the file that the call names" stored.sha256 file.sha256;
-       check int "how large it is" stored.bytes file.bytes;
-       check string "what it says, without the secret" (page "[REDACTED]") file.preview
-     | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ ->
-       fail "the question does not show the file")
+    inspect Yojson.Safe.Util.(member "arguments" entry.input |> to_string);
+    check string "approval still binds the original call"
+      (Keeper_approval_request_fingerprint.request_fingerprint input)
+      Yojson.Safe.Util.(member "fingerprint" entry.input |> to_string)
   | entries -> failf "expected one waiting call, got %d" (List.length entries)
 ;;
 
@@ -1602,6 +1630,6 @@ let () =
               ; test_case "no chat parks the call" `Quick test_no_chat
               ; test_case "the queue shows what runs behind a secret" `Quick
                   test_the_queue_shows_what_runs_behind_a_secret
-              ; test_case "the queue shows the file a call publishes" `Quick
-                  test_the_queue_shows_the_file_a_call_publishes ]
+              ; test_case "chat and queue mask a stored document before shortening it" `Quick
+                  test_the_file_a_call_publishes ]
     ]

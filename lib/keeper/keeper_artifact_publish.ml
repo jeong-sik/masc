@@ -59,11 +59,20 @@ let request_of_args ~base_path args =
 (* The store keeps no media type of a file. *)
 let stored_mime = "application/octet-stream"
 
-let shown ~base_path args =
+let shown ~base_path ~keeper_name args =
   in_place_of_the_file ~base_path args (fun file text ->
+    (* A preview can split a secret at either cut or fold a header into
+       the next line. Mask the whole document while those boundaries remain. *)
+    let redaction =
+      Keeper_secret_redaction.snapshot_with_additional_secret_files_waiting
+        ~redact_identity_scalars:true ~additional_secret_files:[] ~base_path ~keeper_name in
+    let preview =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        let local = Keeper_secret_redaction.copy_for_current_domain redaction in
+        Keeper_secret_redaction.redact_approval_text local text |> Tool_blob_store.make_preview) in
     let* reference =
       Tool_output.make_artifact_ref ~sha256:(file :> string) ~bytes:(String.length text)
-        ~preview:(Tool_blob_store.make_preview text) ~mime:stored_mime
+        ~preview ~mime:stored_mime
       |> Result.map_error (fun error -> rejected (Tool_output.make_error_to_string error)) in
     Ok (stored_file_key, Tool_output.normalized_artifact_ref_to_json reference))
 

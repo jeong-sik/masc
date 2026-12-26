@@ -248,8 +248,9 @@ let asking_writers turn ~facts ids =
 let shown_input turn ~tool_name ~input =
   let module D = Keeper_tool_descriptor_resolution in
   match D.validated_descriptor_and_input_for_tool_call ~tool_name ~input with
-  | Some (Ok ({ Keeper_tool_descriptor.runtime_handler = Tool_artifact_publish; _ }, args)) ->
-    Keeper_artifact_publish.shown ~base_path:turn.config.base_path args
+  | Some (Ok (descriptor, args))
+    when Keeper_tool_descriptor.(descriptor.runtime_handler = Tool_artifact_publish) ->
+    Keeper_artifact_publish.shown ~base_path:turn.config.base_path ~keeper_name:turn.meta.name args
     |> Result.map_error (fun ((_ : Tool_result.tool_failure_class), reason) -> reason)
   | Some (Ok _ | Error _) | None -> Ok input
 ;;

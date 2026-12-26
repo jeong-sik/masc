@@ -14,11 +14,13 @@ val names_stored_file : Yojson.Safe.t -> bool
     store keeps no writer of a file. *)
 
 val shown :
-  base_path:string -> Yojson.Safe.t -> (Yojson.Safe.t, Tool_result.tool_failure_class * string) result
+  base_path:string -> keeper_name:string -> Yojson.Safe.t ->
+  (Yojson.Safe.t, Tool_result.tool_failure_class * string) result
 (** [args] for whoever approves the publication. A sha256 tells them nothing of
     the document, so the store's own reference to the file stands in its place:
-    how many bytes it has, how it begins and how it ends. A file that {!handle}
-    refuses is refused here, before anybody is asked. *)
+    its original byte count and a preview masked for this Keeper before it is
+    shortened. A file that {!handle} refuses is refused here, before anybody
+    is asked. *)
 
 module For_testing : sig
   val handle_with_manifest :

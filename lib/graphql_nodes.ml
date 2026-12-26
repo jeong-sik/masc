@@ -73,10 +73,11 @@ let load_task_node (live : Graphql_request_context.live_ctx) task_id =
                 Graphql_node_ref.Hidden
             | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)))
 
-(* [verificationRuns] and [keeperGroups] answer [Unavailable] and [node(id:)]
-   answers [Failed] for what these two readers catch. Both fields call the
-   same reader, so they catch the same exceptions. Cancellation is not a
-   store failure: it goes on to the fiber that was cancelled. *)
+(* What these two readers catch is [Failed] for [node(id:)] and an error of
+   [Task.verificationRuns], and [Unavailable] for [keeperGroups]. A field and
+   [node(id:)] call the same reader, so they catch the same exceptions.
+   Cancellation is not a store failure: it goes on to the fiber that was
+   cancelled. *)
 let read_verification_runs live =
   try Ok (Graphql_request_context.load_verification_runs_memoized live) with
   | Eio.Cancel.Cancelled _ as exn -> raise exn

@@ -18,16 +18,8 @@
  */
 
 import { useState } from 'react'
-import {
-  useFragment,
-  usePaginationFragment,
-  usePreloadedQuery,
-  useQueryLoader,
-  useRelayEnvironment,
-  type PreloadedQuery,
-} from 'react-relay'
+import { useFragment, usePaginationFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import { graphql, readInlineData } from 'relay-runtime'
-import { fetchRelayQuery } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import type {
   GoalVerificationRunsRow_run$data,
@@ -42,6 +34,7 @@ import type {
   GoalVerificationRunsProof_goal$key,
 } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import type { GoalVerificationRunsProofVerdict_verdict$key } from '../../__generated__/GoalVerificationRunsProofVerdict_verdict.graphql'
+import { useAskedQuery } from './asked-query'
 
 /** Runs asked for per "더 보기". The first page size is the `count` default below. */
 const NEXT_PAGE_SIZE = 5
@@ -367,28 +360,6 @@ export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_g
   `
 }
 
-/**
- * Where the run list's read stands. The list is drawn once the store holds
- * an answer of this Goal's runs query; a reread or a failed reread keeps it.
- */
-type RunsRead =
-  | { readonly kind: 'not_asked' }
-  | { readonly kind: 'reading'; readonly answered: boolean }
-  | { readonly kind: 'answered' }
-  | { readonly kind: 'failed'; readonly answered: boolean; readonly message: string }
-
-function runsAnswered(read: RunsRead): boolean {
-  switch (read.kind) {
-    case 'not_asked':
-      return false
-    case 'answered':
-      return true
-    case 'reading':
-    case 'failed':
-      return read.answered
-  }
-}
-
 function GoalVerificationRunsAnswer(props: { readonly queryRef: PreloadedQuery<GoalVerificationRunsQuery> }) {
   const node = usePreloadedQuery<GoalVerificationRunsQuery>(goalVerificationRunsQuery, props.queryRef).node
   // `undefined`: the store lost the answer, so nothing is known.
@@ -404,27 +375,17 @@ function GoalVerificationRunsAnswer(props: { readonly queryRef: PreloadedQuery<G
 /** The run list of one Goal, read from the server when asked. */
 export function GoalVerificationRuns(props: { readonly goal: GoalVerificationRunsSection_goal$key }) {
   const goal = useFragment(goalVerificationRunsSectionFragment, props.goal)
-  const environment = useRelayEnvironment()
-  const [queryRef, loadRunsQuery] = useQueryLoader<GoalVerificationRunsQuery>(goalVerificationRunsQuery)
-  const [read, setRead] = useState<RunsRead>({ kind: 'not_asked' })
-  const answered = runsAnswered(read)
-  const readRuns = () => {
-    // `store-only`: the reference retains the query before the read writes
-    // the store. The network read is `fetchRelayQuery`, so the list is drawn
-    // only after the store holds an answer.
-    if (queryRef == null) loadRunsQuery({ id: goal.id }, { fetchPolicy: 'store-only' })
-    setRead({ kind: 'reading', answered })
-    void fetchRelayQuery<GoalVerificationRunsQuery>(goalVerificationRunsQuery, { id: goal.id }, { environment }).then((res) => {
-      setRead(res.ok ? { kind: 'answered' } : { kind: 'failed', answered, message: res.error.message })
-    })
-  }
+  const { answer, reading, failure, ask } = useAskedQuery<GoalVerificationRunsQuery>(
+    goalVerificationRunsQuery,
+    { id: goal.id },
+  )
   return html`
     <div className="wk-mt-1" data-testid="goal-verification-runs">
-      <button type="button" className="btn-ghost" disabled=${read.kind === 'reading'} onClick=${readRuns}>
-        ${read.kind === 'reading' ? '실행 기록 불러오는 중…' : (answered ? '목표 검증기 실행 기록 새로고침' : '목표 검증기 실행 기록 조회')}
+      <button type="button" className="btn-ghost" disabled=${reading} onClick=${ask}>
+        ${reading ? '실행 기록 불러오는 중…' : (answer === null ? '목표 검증기 실행 기록 조회' : '목표 검증기 실행 기록 새로고침')}
       </button>
-      ${read.kind === 'failed' && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${read.message}</div>`}
-      ${answered && queryRef != null && html`<${GoalVerificationRunsAnswer} queryRef=${queryRef} />`}
+      ${failure !== null && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${failure}</div>`}
+      ${answer !== null && html`<${GoalVerificationRunsAnswer} queryRef=${answer} />`}
     </div>
   `
 }

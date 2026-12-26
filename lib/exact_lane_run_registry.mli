@@ -177,7 +177,9 @@ type payload_sweep_counts =
     entries and symlinks; it is not a byte or regular-file count.
     [removed_run_directories] counts successful descriptor-relative directory removals separately.
     A failed root entry is counted once, including a partially removed directory;
-    successful effects before its failure remain in the other counters. *)
+    successful effects before its failure remain in the other counters. The directory of a run
+    whose row names a file that is not in it is one too: nothing is removed there, because the
+    row's digest may be damaged and the file no row names may be the one it meant. *)
 
 type payload_sweep_status =
   | Not_attempted

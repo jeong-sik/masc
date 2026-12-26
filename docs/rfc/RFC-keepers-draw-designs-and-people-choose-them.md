@@ -262,7 +262,7 @@ Figma 파일은 읽지 않는다. 지금 약관이 경쟁 제품에 쓰는 것�
 
 masc 본체에서 고칠 것은 넷이다. 넷 다 디자인을 모르고, 다른 Add-on 에도 쓰인다.
 
-1. 답을 기다리던 화면이 닫히면 설치가 꺼진다(`lib/lane_addon/lane_addon_tool_call.ml` 의 `call_operator`). 코드에서 읽은 것이고, 실제로 일어나는지는 먼저 확인한다.
+1. 답을 기다리던 화면이 닫히면 설치가 꺼진다(`lib/lane_addon/lane_addon_tool_call.ml` 의 `call_operator`). HTTPS 로 연 화면에서 그렇다. 브라우저는 그 길에서 HTTP/2 를 쓰고, 화면이 닫히면 요청이 취소된다. host 는 그 취소를 「결과를 모른다」로 받아 작업자를 내린다. 부름은 끝까지 하고 답만 버리게 고친다.
 2. Add-on 의 답에 든 파일을 저장된 파일로 만든다. 그림과 소리는 지금도 저장된다. 그 밖의 파일은 JSON 글자로 바뀐다(`lib/keeper/keeper_lane_addon_runtime.ml`).
 3. `keeper_artifact_publish` 가 이미 저장된 파일의 SHA-256 을 받는다. 지금은 모델이 HTML 을 처음부터 다시 쳐야 한다.
 4. 설치가 묻는 물음에 부탁한 Keeper 의 이름을 달 수 있게 한다. 사람이 답하면 그 Keeper 에게도 간다. 작업자가 적은 이름을 그대로 믿지 않는다. 그 Keeper 가 이 설치의 도구를 실제로 불렀는지 host 가 확인한다. 부른 적 없는 Keeper 는 깨우지 않는다. 요청과 답의 모양은 `docs/guides/lane-addon-toml.md` 「운영자에게 묻기」에 있다.

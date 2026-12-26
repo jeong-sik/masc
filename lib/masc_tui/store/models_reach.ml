@@ -73,20 +73,6 @@ let step (settings : Wire_models.t) ~elsewhere owner step =
                  (Printf.sprintf "%s %s this model when earlier models fail."
                     who.en (calls count))))
 
-let fusion orders =
-  match List.concat_map (fun (o : order) -> o.fusion_seats) orders with
-  | [] -> []
-  | _ :: _ as seats ->
-      let seats = Models_fusion.seats seats in
-      let these =
-        match orders with [] | [ _ ] -> "이 순서를" | _ :: _ :: _ -> "이 순서들을"
-      in
-      [
-        Say.make
-          ~ko:(Printf.sprintf "%s에서도 %s 사용합니다." seats.ko these)
-          ~en:(Printf.sprintf "Also used by %s." seats.en);
-      ]
-
 type places = { steps : Models_edit.at list; owners : owner list; walkers : int }
 
 let places (settings : Wire_models.t) ~service ~model =
@@ -195,20 +181,6 @@ let replaced settings choice ~service ~model line =
                orders_en);
       ]
   in
-  let seats =
-    let seats_of (o : order) =
-      if List.mem (In_order o.name) owners then o.fusion_seats else []
-    in
-    match List.concat_map seats_of settings.orders with
-    | [] -> []
-    | _ :: _ as seats ->
-        let seats = Models_fusion.seats seats in
-        [
-          Say.make
-            ~ko:(Printf.sprintf "이 순서를 사용하는 %s 설정도 함께 변경됩니다." seats.ko)
-            ~en:(Printf.sprintf "This also updates %s." seats.en);
-        ]
-  in
   let line_service = Models_items.service_of line in
   let accounts =
     if String.equal line_service.name service then
@@ -218,7 +190,7 @@ let replaced settings choice ~service ~model line =
         ~ko:(line_service.label ^ " 제공자 계정 순서를 따릅니다.")
         ~en:(Printf.sprintf "Follows the %s account order." line_service.label)
   in
-  (where :: merged) @ reach @ seats @ followers settings owners @ [ accounts ]
+  (where :: merged) @ reach @ followers settings owners @ [ accounts ]
 
 let left_behind settings choice line =
   let values =

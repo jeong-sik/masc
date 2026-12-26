@@ -357,7 +357,7 @@ let test_patch_reads_then_replaces () =
   let request, stdin = write_frame f in
   check (list string) "patched content replaces the source that was read"
     (Keeper_tool_filesystem_remote_write.write_argv
-       ~mode:(Replace_source { source_bytes = String.length source })
+       ~mode:(Replace_source { source = Agent_core_sha256.digest_string source })
        ~root:remote_root ~remote_path:remote_target)
     request.argv;
   check string "patched body" "let x = 2\nlet y = 1\n" stdin
@@ -383,7 +383,7 @@ let test_a_memo_goes_above_its_line_on_the_endpoint () =
   let request, stdin = write_frame f in
   check (list string) "it replaces the source that was read"
     (Keeper_tool_filesystem_remote_write.write_argv
-       ~mode:(Replace_source { source_bytes = String.length source })
+       ~mode:(Replace_source { source = Agent_core_sha256.digest_string source })
        ~root:remote_root ~remote_path:remote_target)
     request.argv;
   check string "the memo is above line 2, indented like it"
@@ -413,19 +413,24 @@ let test_patch_keeps_every_byte_of_a_source_past_the_text_capture () =
   check bool "every byte is written back" true (String.equal expected stdin)
 ;;
 
-let test_a_patch_source_that_changed_is_a_rejection_before_any_effect () =
-  with_eio @@ fun () ->
-  let f = fixture ~mode:"source-changed" in
+(* What a refused patch write answers, on a guest or SSH endpoint alike. *)
+let check_a_changed_patch_source_is_a_rejection label f =
   save (f.frame_path ^ ".source") "let x = 1\n";
   let result =
     handle f
       [ "path", `String "src/a.ml"; "mode", `String "patch"
       ; "old_string", `String "let x = 1"; "new_string", `String "let x = 2" ]
   in
-  check bool "workflow rejection" true (failed_as Tool_result.Workflow_rejection result);
-  check bool "the file is known to be untouched" true
+  check bool (label ^ ": workflow rejection") true
+    (failed_as Tool_result.Workflow_rejection result);
+  check bool (label ^ ": the file is known to be untouched") true
     (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
-  check bool "no edit is recorded" true (Option.is_none result.file_change_evidence)
+  check bool (label ^ ": no edit is recorded") true (Option.is_none result.file_change_evidence)
+;;
+
+let test_a_patch_source_that_changed_is_a_rejection_before_any_effect () =
+  with_eio @@ fun () ->
+  check_a_changed_patch_source_is_a_rejection "guest" (fixture ~mode:"source-changed")
 ;;
 
 let test_remote_patch_arguments_recover_but_write_failure_stays_runtime () =
@@ -574,6 +579,11 @@ let ssh_fixture endpoint ~mode =
 
 (* It declares /app. *)
 let declared_fixture ~mode = ssh_fixture (endpoint_config ~host:"host-a.invalid") ~mode
+
+let test_a_changed_patch_source_is_a_rejection_over_ssh () =
+  with_eio @@ fun () ->
+  check_a_changed_patch_source_is_a_rejection "SSH" (declared_fixture ~mode:"source-changed")
+;;
 
 let test_ssh_success_names_the_endpoint_file () =
   with_eio @@ fun () ->
@@ -858,7 +868,7 @@ let test_declared_root_patch_asks_with_the_patched_body () =
   let request, stdin = write_frame f in
   check (list string) "replaced at the endpoint path"
     (Keeper_tool_filesystem_remote_write.declared_root_write_argv
-       ~mode:(Replace_source { source_bytes = String.length source })
+       ~mode:(Replace_source { source = Agent_core_sha256.digest_string source })
        ~endpoint_path:"/app/conf.py" ~roots:[ "/app" ])
     request.argv;
   check string "patched body" "a = 2\nb = 1\n" stdin
@@ -1116,31 +1126,51 @@ let test_declared_payload_does_not_follow_a_link_out_of_the_root () =
      = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_unresolved_exit)
 ;;
 
-let test_patch_payload_replaces_only_a_source_as_long_as_the_read () =
+(* The file a patch was made from can hold other bytes by the time of the write,
+   as many as before. A link can lead to another file by then. *)
+let test_patch_payload_replaces_only_the_bytes_that_were_read () =
   skip_on_macos_without_the_payload_forms ();
   let source = "one two three" in
+  let changed = Unix.WEXITED Keeper_tool_filesystem_remote_write.patch_source_changed_exit in
+  let payload argv_of ~dir ~file read =
+    run_payload ~stdin:"patched"
+      (argv_of ~dir ~file
+         (Keeper_tool_filesystem_remote_write.Replace_source
+            { source = Agent_core_sha256.digest_string read }))
+  in
   let check_payload name argv_of =
     let dir = Unix.realpath (temp_dir ()) in
     let file = Filename.concat dir "a.txt" in
     save file source;
-    let payload source_bytes =
-      run_payload ~stdin:"patched"
-        (argv_of ~dir ~file (Keeper_tool_filesystem_remote_write.Replace_source { source_bytes }))
-    in
-    check bool (name ^ ": a read that lost its end replaces nothing") true
-      (payload (String.length source - 1)
-       = Unix.WEXITED Keeper_tool_filesystem_remote_write.patch_source_changed_exit);
-    check string (name ^ ": the file keeps its bytes") source (read_file file);
-    check (array string) (name ^ ": nothing is left beside it") [| "a.txt" |] (Sys.readdir dir);
-    check bool (name ^ ": a whole read replaces it") true
-      (payload (String.length source) = Unix.WEXITED 0);
+    List.iter
+      (fun (what, read) ->
+        check bool (name ^ ": " ^ what ^ " replaces nothing") true
+          (payload argv_of ~dir ~file read = changed);
+        check string (name ^ ": the file keeps its bytes") source (read_file file);
+        check (array string) (name ^ ": nothing is left beside it") [| "a.txt" |]
+          (Sys.readdir dir))
+      [ "a read that lost its end", "one two thre"; "a read of other bytes", "one two four!" ];
+    check bool (name ^ ": the read of this file replaces it") true
+      (payload argv_of ~dir ~file source = Unix.WEXITED 0);
     check string (name ^ ": with the patched bytes") "patched" (read_file file)
   in
-  check_payload "Keeper tree" (fun ~dir ~file mode ->
-    Keeper_tool_filesystem_remote_write.write_argv ~mode ~root:dir ~remote_path:file);
+  let keeper_tree ~dir ~file mode =
+    Keeper_tool_filesystem_remote_write.write_argv ~mode ~root:dir ~remote_path:file
+  in
+  check_payload "Keeper tree" keeper_tree;
   check_payload "declared root" (fun ~dir ~file mode ->
     Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode ~endpoint_path:file
-      ~roots:[ dir ])
+      ~roots:[ dir ]);
+  let dir = Unix.realpath (temp_dir ()) in
+  let read = Filename.concat dir "read.txt" and other = Filename.concat dir "other.txt" in
+  let link = Filename.concat dir "link.txt" in
+  save read source;
+  save other "one two four!";
+  Unix.symlink "other.txt" link;
+  check bool "a link that leads elsewhere since the read replaces nothing" true
+    (payload keeper_tree ~dir ~file:link source = changed);
+  check (list string) "both files keep their bytes" [ source; "one two four!" ]
+    (List.map read_file [ read; other ])
 ;;
 
 (* No Gate is asked for a write in the Keeper's folder, so its payload stays in
@@ -1166,7 +1196,8 @@ let test_a_write_in_the_keepers_folder_stays_in_it () =
   let refused = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_escape_exit in
   let written = Unix.WEXITED 0 in
   let patch_of source =
-    Keeper_tool_filesystem_remote_write.Replace_source { source_bytes = String.length source }
+    Keeper_tool_filesystem_remote_write.Replace_source
+      { source = Agent_core_sha256.digest_string source }
   in
   let is_link name = (Unix.lstat (in_root name)).Unix.st_kind = Unix.S_LNK in
   List.iter
@@ -1425,7 +1456,8 @@ let test_payload_refuses_a_named_pipe () =
            ; write_argv ~mode ~root:app ~remote_path:pipe
            ])
     [ Keeper_tool_filesystem_remote_write.Replace_whole
-    ; Keeper_tool_filesystem_remote_write.Replace_source { source_bytes = 1 }
+    ; Keeper_tool_filesystem_remote_write.Replace_source
+        { source = Agent_core_sha256.digest_string "x" }
     ; Keeper_tool_filesystem_remote_write.Append_tail
     ];
   check bool "it is still a pipe" true ((Unix.lstat pipe).Unix.st_kind = Unix.S_FIFO);
@@ -1914,6 +1946,8 @@ let () =
               test_patch_keeps_every_byte_of_a_source_past_the_text_capture
           ; test_case "a patch source that changed is a rejection before any effect" `Quick
               test_a_patch_source_that_changed_is_a_rejection_before_any_effect
+          ; test_case "a patch source that changed is a rejection over SSH" `Quick
+              test_a_changed_patch_source_is_a_rejection_over_ssh
           ; test_case "SSH successes name the endpoint file" `Quick test_ssh_success_names_the_endpoint_file
           ; test_case "declared root write lands when the Gate allows" `Quick
               test_declared_root_write_lands_when_the_gate_allows
@@ -1943,8 +1977,8 @@ let () =
               test_declared_root_escape_is_refused_as_the_callers
           ; test_case "a failed payload proves that nothing was written" `Quick
               test_a_failed_payload_proves_that_nothing_was_written
-          ; test_case "the patch payload replaces only a source as long as the read" `Quick
-              test_patch_payload_replaces_only_a_source_as_long_as_the_read
+          ; test_case "the patch payload replaces only the bytes that were read" `Quick
+              test_patch_payload_replaces_only_the_bytes_that_were_read
           ; test_case "a write in the Keeper's folder stays in it" `Quick
               test_a_write_in_the_keepers_folder_stays_in_it
           ; test_case "a failed write in the Keeper's folder says what is known" `Quick

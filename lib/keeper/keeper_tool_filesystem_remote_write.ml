@@ -239,31 +239,32 @@ let append_in_place =
 ;;
 
 (* A patch writes back a whole file made from the bytes this host received, so
-   the endpoint replaces the file only while it is as long as those bytes. The
-   read's exit code does not show that: it says that [cat] ended there, not
-   that its last bytes arrived here. *)
+   the endpoint replaces the file only while it holds those bytes. The name is
+   opened a second time here: another command may have put other bytes or another
+   file there since the read. The read's exit code does not say that all of its
+   bytes arrived, only that [cat] ended there; a read that lost its end fails
+   this check too. *)
 let patch_source_changed_exit = 4
 
-let patch_source_check ~source_bytes =
+let patch_source_check ~source =
   Printf.sprintf
-    "\nn=$(wc -c < \"./$b\"); \
-     [ \"$n\" -eq %d ] || { echo \"it holds $n bytes and %d were read\" >&2; exit %d; }"
-    source_bytes source_bytes patch_source_changed_exit
+    "\ns=$(sha256sum < \"./$b\"); [ \"${s%%%% *}\" = %s ] || exit %d"
+    (Agent_core_sha256.to_hex source) patch_source_changed_exit
 ;;
 
 let script_name = "masc-remote-write"
 
 type content_mode =
   | Replace_whole
-  | Replace_source of { source_bytes : int }
+  | Replace_source of { source : Agent_core_sha256.t }
   | Append_tail
 
 let write_argv ~mode ~root ~remote_path =
   let script =
     match mode with
     | Replace_whole -> keeper_folder_prelude ~follow_link:false ^ replace_target
-    | Replace_source { source_bytes } ->
-      keeper_folder_prelude ~follow_link:true ^ patch_source_check ~source_bytes ^ replace_target
+    | Replace_source { source } ->
+      keeper_folder_prelude ~follow_link:true ^ patch_source_check ~source ^ replace_target
     | Append_tail ->
       keeper_folder_prelude ~follow_link:true ^ open_target ^ append_in_place ^ append_to_a_copy
   in
@@ -274,8 +275,8 @@ let declared_root_write_argv ~mode ~endpoint_path ~roots =
   let script =
     match mode with
     | Replace_whole -> declared_root_prelude ^ replace_target
-    | Replace_source { source_bytes } ->
-      declared_root_prelude ^ patch_source_check ~source_bytes ^ replace_target
+    | Replace_source { source } ->
+      declared_root_prelude ^ patch_source_check ~source ^ replace_target
     | Append_tail -> declared_root_prelude ^ open_target ^ append_to_a_copy
   in
   [ "sh"; "-c"; script; script_name; endpoint_path ] @ roots
@@ -587,17 +588,16 @@ let handle_content_with_endpoint
                  ~cwd:keeper_root ~argv ~stdin:body
              in
              match outcome, declared_roots with
-             | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED code; stderr; _ }, (None | Some _)
+             | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED code; _ }, (None | Some _)
                when code = patch_source_changed_exit ->
                ran_failure ~class_:Tool_result.Workflow_rejection
                  ~effect_disposition:Tool_result.Proven_pre_effect ~target
                  (Printf.sprintf
-                    "patch_source_changed: on endpoint %s, %s is not as long as the text this \
-                     edit read (%s). The file changed after the read, or the read lost its end. \
-                     Nothing was written"
+                    "patch_source_changed: on endpoint %s, %s does not hold the text this edit \
+                     read. %s"
                     (Keeper_sandbox_remote.name endpoint)
                     target
-                    (String.trim (Exec_policy.truncate_for_log stderr)))
+                    (Keeper_tool_filesystem_guidance.patch_source_changed_text ()))
              | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED code; stderr; _ }, None
                when code = append_in_place_failed_exit ->
                (* Nothing is known of the effect: the text goes straight into
@@ -797,11 +797,14 @@ let handle_content_with_endpoint
                     in
                     (match
                        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                         Keeper_tool_patch.apply patch current)
+                         Keeper_tool_patch.apply patch current
+                         |> Result.map (fun application ->
+                           application, Agent_core_sha256.digest_string current))
                      with
                      | Error message ->
                        failure ~class_:Tool_result.Workflow_rejection message
-                     | Ok application when String.equal current application.updated ->
+                     | Ok (application, (_ : Agent_core_sha256.t))
+                       when String.equal current application.updated ->
                        Keeper_tool_execution.success_data
                          (success_payload ~target:response_target ~meta ~named
                             ([ "mode", `String "patch"; "changed", `Bool false
@@ -809,9 +812,9 @@ let handle_content_with_endpoint
                              ; "bytes_written", `Int 0 ]
                              @ Keeper_tool_patch.result_fields patch))
                        |> with_file_target None
-                     | Ok application ->
+                     | Ok (application, source) ->
                        write
-                         ~content_mode:(Replace_source { source_bytes = String.length current })
+                         ~content_mode:(Replace_source { source })
                          ~mode_label:"patch"
                          ~body:application.updated
                          ~extra_fields:

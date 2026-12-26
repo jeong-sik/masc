@@ -76,30 +76,30 @@ let free_copy_name ~base_path ~keeper_name ~listed =
 
 let check condition detail = if condition then Ok () else Error (detail ())
 
-let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name =
+let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy =
   let open Result.Syntax in
-  let* record = Record.load ~base_path ~keeper_name in
-  match Record.of_this_folder ~base_path record with
-  | None | Some { Record.copying_to = Some _; _ } -> Ok ()
-  | Some { Record.copying_to = None; _ } as record ->
+  let* expected = Record.load ~base_path ~keeper_name in
+  match Record.of_this_folder ~base_path expected with
+  | Some ({ Record.copying_to = None; used; _ } as record)
+    when Names.is_copy_work_volume_name ~base_path ~keeper_name copy
+         && List.mem copy (Record.partial_copies (Some record))
+         && not (Option.fold ~none:false ~some:(fun current -> String.equal current.Record.volume copy) used) ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-    let unfinished =
-      List.filter
-        (Names.is_copy_work_volume_name ~base_path ~keeper_name)
-        (Record.partial_copies record)
-    in
+    let* () = Record.require_current ~base_path ~keeper_name ~expected in
     let (_ : Unix.process_status * string * string) =
       run ~timeout_sec
         (Microvm.delete_force_argv_for Keeper_microvm_backend.Apple_container
            ~container_name:(Helper.helper_name ~base_path ~keeper_name))
     in
     let* () =
-      match List.filter (fun volume -> List.mem volume listed) unfinished with
-      | [] -> Ok ()
-      | volume_names -> Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names
+      if List.mem copy listed
+      then (
+        let* () = Record.require_current ~base_path ~keeper_name ~expected in
+        Microvm.remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names:[ copy ])
+      else Ok ()
     in
-    Record.update ~base_path ~keeper_name (fun record ->
-      List.fold_left (fun record volume -> Record.deleted ~volume record) record unfinished)
+    Record.update ~base_path ~keeper_name ~expected (Record.deleted ~volume:copy)
+  | None | Some _ -> Ok ()
 ;;
 
 (* The Keeper was removed while its copy was made, and the removal did not see
@@ -113,10 +113,10 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
     then Ok ()
     else
       let* () =
-        Record.update ~base_path ~keeper_name (fun record ->
+        Record.update ~base_path ~keeper_name ~expected:record (fun record ->
           Some (Record.partial_copy_left ~base_path ~copy record))
       in
-      delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name
+      delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
   in
   match forgotten with
   | Ok () -> ()
@@ -126,13 +126,14 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
 ;;
 
 let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~now
-      ~source ~image =
+      ~source ~image ~expected =
   let open Result.Syntax in
   let list () = Probe.list_apple_volumes ~run ~timeout_sec in
   let done_ =
     let* legacy_work = Names.work_volume_name ~keeper_name in
-    let* record = Record.load ~base_path ~keeper_name in
     let* listed = list () in
+    let* () = Record.require_current ~base_path ~keeper_name ~expected in
+    let record = expected in
     let* () =
       check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
     in
@@ -170,9 +171,12 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     in
     let* () =
       if List.exists is_unfinished listed
-      then
+      then (
+        (* The helper stop and the guest inventory can both yield. The
+           volume may have become the one in use while they ran. *)
+        let* () = Record.require_current ~base_path ~keeper_name ~expected in
         Microvm.remove_apple_volumes_by_names ~run ~timeout_sec
-          ~volume_names:(Option.to_list unfinished)
+          ~volume_names:(Option.to_list unfinished))
       else Ok ()
     in
     let* original = read_original ~run ~timeout_sec ~source in
@@ -184,13 +188,9 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     in
     (* The Keeper may have been removed since the record was read. *)
     let* () =
-      Record.update ~base_path ~keeper_name (fun current ->
-        if current = record then Some recorded else current)
+      Record.update ~base_path ~keeper_name ~expected (fun _ -> Some recorded)
     in
-    let* current = Record.load ~base_path ~keeper_name in
-    let* () =
-      check (current = Some recorded) (fun () -> "the record changed before the copy was made")
-    in
+    let* () = Record.require_current ~base_path ~keeper_name ~expected:(Some recorded) in
     let made =
       (* Whether the volume was made is read from the listing: a command that ran
          out of time may still have made it. *)
@@ -202,6 +202,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
       let* () =
         check (List.mem copy listed) (fun () -> failure "container volume create" created)
       in
+      let* () = Record.require_current ~base_path ~keeper_name ~expected:(Some recorded) in
       let ran =
         run_helper (Helper.apple_volume_copy_argv ~base_path ~keeper_name ~source ~copy ~image)
       in
@@ -210,18 +211,8 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
         check (Helper.copy_finished ~copy ~stdout) (fun () ->
           failure "the copy helper did not say that it finished" ran)
       in
-      let* record = Record.load ~base_path ~keeper_name in
-      let* () =
-        check
-          (match record with
-           | Some { Record.copying_to; removal = Record.Settled; _ } ->
-             Option.equal String.equal copying_to (Some copy)
-           (* The Keeper was removed while its volume was copied. *)
-           | Some { Record.removal = Record.Unfinished; _ } | None -> false)
-          (fun () -> "the record changed while the volume was copied")
-      in
       let+ () =
-        Record.update ~base_path ~keeper_name (fun record ->
+        Record.update ~base_path ~keeper_name ~expected:(Some recorded) (fun record ->
           Some (Record.copied ~base_path ~created_at ~copy ~legacy_work ~at:(now ()) record))
       in
       copy

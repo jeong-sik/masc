@@ -99,8 +99,9 @@ let test_the_program_that_transcribes folder =
       (Printf.sprintf "printf request_failed >&3; exit %d" (Exit.status Exit.May_have_been_sent));
     ends Exit.May_have_been_sent "kill -9 $$";
     ends Exit.May_have_been_sent "echo nothing";
-    Alcotest.(check bool) "without masc nothing is sent" true
-      (Result.map_error fst (transcribe env folder "no-such-masc") = Error Exit.Not_sent);
+    let not_sent what heard = Alcotest.(check bool) what true (Result.map_error fst heard = Error Exit.Not_sent) in
+    not_sent "without masc" (transcribe env folder "no-such-masc");
+    not_sent "without a place for the recording" (transcribe env (Filename.concat folder "gone") "masc");
     Alcotest.(check (array string)) "no recording is left" [| "masc" |] (Sys.readdir folder))
 
 (* -- Answering. -- *)

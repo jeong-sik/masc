@@ -2,9 +2,11 @@ module Exit = Voice_transcription_exit
 module Hints = Voice_transcription_hints
 module Text = Radio_station.Text
 
+open Result.Syntax
+
 let of_unix = Eio_unix.Fd.of_unix ~close_unix:true
 
-let nameless ~sw folder content =
+let nameless_file ~sw folder content =
   let path = Filename.temp_file ~temp_dir:folder "heard" "" in
   let file = of_unix ~sw (Unix.openfile path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0) in
   Sys.remove path;
@@ -13,6 +15,11 @@ let nameless ~sw folder content =
     assert (written = String.length content);
     ignore (Unix.lseek file 0 Unix.SEEK_SET : int));
   file
+
+let nameless ~sw folder content = match nameless_file ~sw folder content with
+  | file -> Ok file
+  | exception Unix.Unix_error (error, _, _) -> Error (`Not_begun (Unix.error_message error))
+  | exception Sys_error reason -> Error (`Not_begun reason)
 
 let piece_bytes = 64 * 1024
 
@@ -36,19 +43,22 @@ let recording = 0
 let answer = 1
 let trouble = 2
 
+(* [`Not_begun] is certain: the program has not seen the recording. *)
 let run env ~folder ~seconds ~most ~why command content =
   let run () =
     Eio.Switch.run (fun sw ->
+      let* content = nameless ~sw folder content in
       let said, into_said = Eio_unix.pipe sw and reason, into_reason = Eio_unix.pipe sw in
       let nowhere = of_unix ~sw (Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0) in
       let silent = if why = trouble then [] else [ trouble, nowhere, `Blocking ] in
       let fds =
-        [ recording, nameless ~sw folder content, `Blocking;
+        [ recording, content, `Blocking;
           answer, Eio_unix.Resource.fd into_said, `Blocking;
           why, Eio_unix.Resource.fd into_reason, `Blocking ]
         @ silent in
       match Eio_unix.Process.spawn_unix ~sw (Eio.Stdenv.process_mgr env) ~fds command with
-      | exception Eio.Io (Eio.Process.E (Eio.Process.Executable_not_found _), _) -> Error `Not_here
+      | exception Eio.Io (Eio.Process.E (Eio.Process.Executable_not_found _), _) ->
+        Error (`Not_begun (List.hd command ^ " is not on this computer"))
       | program ->
         Eio.Resource.close into_said;
         Eio.Resource.close into_reason;
@@ -63,11 +73,11 @@ let because program why =
   | Ok "" | Error _ -> program ^ " could not do it"
   | Ok line -> program ^ ": " ^ line
 
-let not_here program = program ^ " is not on this computer"
 let too_long program seconds = Printf.sprintf "%s did not end within %.0f seconds" program seconds
 
-(* Nobody waits for either program, and a busy computer takes a hundred times as
-   long as an idle one. One that is stopped too early costs the episode. *)
+(* Nobody waits for either program, and one that is stopped too early costs the
+   episode. On a busy computer ffmpeg took some fifty times as long as its work
+   (26 December 2026). *)
 let patience = 600.
 let seconds_in_a_minute = 60
 let bytes_a_second = 6_000
@@ -82,7 +92,7 @@ let cut env ~folder ~ffmpeg ~minutes sound =
       "-write_xing"; "0"; "-f"; "mp3"; "pipe:" ^ string_of_int answer ] in
   match run env ~folder ~seconds:patience ~most:(2 * seconds * bytes_a_second) ~why:trouble command sound with
   | Error `Timeout -> Error (too_long "ffmpeg" patience)
-  | Error `Not_here -> Error (not_here "ffmpeg")
+  | Error (`Not_begun reason) -> Error reason
   | Ok { status = `Exited 0; said = ""; _ } -> Error "there is no sound in the recording"
   | Ok { status = `Exited 0; said; _ } -> Ok said
   | Ok { status = `Exited _ | `Signaled _; why; _ } -> Error (because "ffmpeg" why)
@@ -109,7 +119,7 @@ let transcribe env ~folder ~masc hints sound =
     @ each "status-fd" [ string_of_int status ]
     @ [ "/dev/stdin" ] in
   match run env ~folder ~seconds:patience ~most:most_transcript ~why:status command sound with
-  | Error `Not_here -> Error (Exit.Not_sent, not_here "masc")
+  | Error (`Not_begun reason) -> Error (Exit.Not_sent, reason)
   | Error `Timeout -> Error (Exit.May_have_been_sent, too_long name patience)
   | Ok { status = `Exited 0; said; _ } -> Result.map_error (fun why -> Exit.May_have_been_sent, why) (text_of said)
   | Ok { status = `Exited status; why; _ } -> Error (Exit.of_status status, because name why)

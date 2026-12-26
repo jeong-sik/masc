@@ -130,7 +130,17 @@ id = "cinema"''')
         self.assertNotEqual(opening.programme, kept.window.programme)
         self.assertIsNotNone(self.air.reserve._reopen(self.air, main, kept, opening, self.now))
         await self.choose(self.train)
+        opening = self.air.reserve._opening(self.air, main, self.now)
         self.assertIsNone(self.air.reserve._reopen(self.air, main, kept, opening, self.now))
+        self.assertEqual(await self.fill(), self.train["id"])
+
+    async def test_a_new_list_retires_an_introduction_that_is_still_waiting(self):
+        await self.introduce(self.sea, self.train)
+        await self.next_day()
+        await self.choose(self.sea)
+        await self.gap()
+        self.assertEqual(self.air.reserve.prepared["main"].recording.track_id, self.sea["id"])
+        await self.choose(self.train)
         self.assertEqual(await self.fill(), self.train["id"])
 
     async def test_the_team_reads_the_list_and_listeners_do_not(self):

@@ -62,12 +62,12 @@ class ShowSongs:
         ready = self.air.reserve.needs_no_presenter(self.air, slot.channel, now) if songs else set()
         return [{**song, "plays_without_a_presenter": song["track_id"] in ready} for song in songs]
 
-    def on_now(self, ch: ChannelConfig, now: float) -> list[str]:
+    def on_now(self, ch: ChannelConfig, now: float) -> tuple[str, ...]:
         """The songs for the show on the air."""
         station = self.air.config.station
         _, start, _ = ch.current_show(now, station.tz())
         slot = occurrence(self.air, station, ch, start)
-        return [song["track_id"] for song in self.of(slot)] if slot else []
+        return tuple(song["track_id"] for song in self.of(slot)) if slot else ()
 
     def choose(self, actor: str | None, args: dict, mark_effect) -> dict:
         fields(args, ("action", "channel", "slot_start", "brief_revision", "songs"))

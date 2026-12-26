@@ -2043,7 +2043,8 @@ When the [music reserve](#music-during-extended-presenter-delays) needs a song, 
 the first one on the list that it may play now. If none is free, it picks as it does
 without a list. It still plays only songs that a presenter introduced before in an
 approved script. For the others the call returns `plays_without_a_presenter: false`.
-The list books nothing, and a presenter can introduce any other song. Notes on the
+A new list also retires an introduction that has not aired yet. The list books
+nothing, and a presenter can introduce any other song. Notes on the
 listed songs are looked up before the show. A new presenter or timetable for the slot
 leaves the list behind, like the note.
 It creates no wake, booking, recording or queue entry. Consent and review still happen

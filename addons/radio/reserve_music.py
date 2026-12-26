@@ -118,6 +118,8 @@ class Window:
     day: int
     deadline: float
     question: str | None
+    # What the team chose for this show, in order. A changed list is another window.
+    wanted: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,7 +306,7 @@ class MusicReserve:
             deadline = min(deadline, now + lead)
         elif booking or air.store.count_open_panel_asks(ch.id):
             return None
-        return Window(key, day, deadline, head["id"] if head else None)
+        return Window(key, day, deadline, head["id"] if head else None, air.show_songs.on_now(ch, now))
 
     @staticmethod
     def _station_tracks(air):
@@ -381,11 +383,12 @@ class MusicReserve:
                 counts["curation"] = view
         return counts
 
-    def _choose(self, air, channel, now, day, deadline) -> tuple[Recording, float | None] | None:
+    def _choose(self, air, channel, now, opening: Window) -> tuple[Recording, float | None] | None:
+        day, deadline = opening.day, opening.deadline
         songs = self.inventory(air, channel, now, day, self.plan.min_seconds).fitting(now, deadline)
-        for wanted in air.show_songs.on_now(air.config.station.channel(channel), now):
-            if wanted in songs:
-                return songs[wanted], None
+        for track_id in opening.wanted:
+            if track_id in songs:
+                return songs[track_id], None
         choices = list(songs)
         if choices:
             return songs[secrets.choice(choices)], None
@@ -467,7 +470,7 @@ class MusicReserve:
                 air.report_ready(ch.id, "reserve")
                 continue
             self.retry[ch.id] = now + min(plan.after_seconds, 60)
-            choice = self._choose(air, ch.id, now, day, deadline)
+            choice = self._choose(air, ch.id, now, opening)
             if not choice:
                 continue
             song, last_heard = choice
@@ -508,10 +511,8 @@ class MusicReserve:
         # A new day frees songs again, so an early return is no longer needed.
         if pick.window.day != opening.day:
             return None
-        if pick.window.programme != opening.programme:
-            wanted = air.show_songs.on_now(ch, now)
-            if wanted and pick.recording.track_id not in wanted:
-                return None
+        if opening.wanted and opening.wanted != pick.window.wanted:
+            return None
         clip = replace(pick.clip, rotation=Rotation("reserve", end=opening.deadline))
         pick = replace(pick, window=opening, clip=clip)
         return pick if self._can_start(air, ch, opening.programme, pick, now, now) else None

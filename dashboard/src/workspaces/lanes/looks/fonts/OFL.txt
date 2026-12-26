@@ -1,5 +1,17 @@
 The fonts of the Lanes looks, each cut down to the letters the looks draw. Where a name is reserved, the font carries another.
 
+bagel.woff2
+Copyright 2022 The Bagel Fat Project Authors (https://github.com/JAMO-TYPEFACE/BagelFat)
+
+germ.woff2
+Copyright (c) 2011, John Vargas Beltrán (www.johnvargasbeltran.com|john.vargasbeltran@gmail.com), with Reserved Font Name "Germania".
+
+rocker.woff2
+Copyright (c) 2011, Pablo Impallari (www.impallari.com|impallari@gmail.com), Copyright (c) 2011, Brenda Gallo (gbrenda1987@gmail.com), Copyright (c) 2011, Rodrigo Fuenzalida (www.rfuenzalida.com|hello@rfuenzalida.com), with Reserved Font Name 'New Rocker'
+
+sans-600.woff2, sans-700.woff2
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
 hahmlet.woff2
 Copyright 2020 The Hahmlet Project Authors (https://github.com/hyper-type/hahmlet)
 

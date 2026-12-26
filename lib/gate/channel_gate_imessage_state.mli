@@ -84,9 +84,9 @@ val record_self_chat_look : (string option, string) result -> unit
     found stays when a later look fails. *)
 
 val forget_self_chat : unit -> unit
-(** Nobody has looked yet. A gateway that starts calls this before its first
-    look, so a handle found in another chat.db takes no reply. A start that is
-    refused does not call it: a handle that was found stays. *)
+(** Nobody has looked yet. The gateway calls this as it starts, right before
+    its first look, so a handle found in another chat.db takes no reply. A start
+    that is refused before that look keeps the handle that was found. *)
 
 val record_startup_error : string -> unit
 val clear_startup_error : unit -> unit

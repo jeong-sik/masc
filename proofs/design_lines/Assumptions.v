@@ -1,0 +1,37 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascDesignLines Require Import DesignLinesLaws.
+
+Print Assumptions ordered_lists_every_name_once_after_what_it_needs.
+Print Assumptions twice_names_two_lines.
+Print Assumptions missing_names_a_line_and_what_it_lacks.
+Print Assumptions circle_names_a_way_that_comes_back.
+Print Assumptions the_first_flaw_is_told.
+Print Assumptions a_line_moves_up_only_when_it_is_needed.
+Print Assumptions an_order_that_works_is_kept.
+Print Assumptions changes_are_made_one_after_the_other.
+Print Assumptions a_known_name_is_set_in_its_place.
+Print Assumptions a_new_name_comes_at_the_end.
+Print Assumptions a_dropped_line_is_taken_out.
+Print Assumptions not_there_names_the_first_drop_of_what_is_not_there.
+Print Assumptions distinct_names_stay_distinct.
+Print Assumptions a_line_that_no_change_names_is_untouched.
+Print Assumptions the_last_change_of_a_name_decides.
+Print Assumptions a_name_keeps_its_place_unless_it_is_dropped.
+Print Assumptions no_name_is_lost.
+Print Assumptions every_place_has_its_old_line_or_a_taken_one.
+Print Assumptions nothing_else_comes.
+Print Assumptions every_taken_line_comes.
+Print Assumptions what_a_brought_line_needs_comes_along.
+Print Assumptions nothing_is_lacking_when_neither_lacked_it.
+Print Assumptions what_stays_is_made_of_nothing_that_was_taken.
+Print Assumptions what_stays_keeps_its_value.
+Print Assumptions what_is_not_named_follows_the_other_design.
+Print Assumptions what_stays_twice_keeps_its_value.
+Print Assumptions taking_again_changes_nothing.
+Print Assumptions after_taking_only_a_circle_can_be_wrong.
+Print Assumptions a_circle_goes_through_both.
+Print Assumptions every_change_is_told_once.
+Print Assumptions what_hangs_on_no_edit_is_told_as_unasked.
+Print Assumptions taking_can_make_a_circle.

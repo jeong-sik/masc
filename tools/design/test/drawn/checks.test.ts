@@ -72,6 +72,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <i style="position:absolute;right:-4px;top:-5px;width:18px;border-radius:9px;background:#b3261e;color:#fff;font:11px/18px sans-serif;text-align:center">3</i></b>`],
   ['pale words on a grey card that is half clear on black', ['contrast'],
     `<div style="background:#000;padding:20px"><p style="margin:0;background:#737373;color:#fff;opacity:.7">${TEXT}</p></div>`],
+  ['words of a card that is turned to its negative', [], `<p style="background:#fff;color:#111;filter:invert(1);padding:20px">${TEXT}</p>`],
   ['words on a dark card that is half clear, and as clear as the card', [], `<p style="background:#222;color:#ddd;opacity:.7;padding:20px">${TEXT}</p>`],
   ['letters in the colour of the page with a dark outline', [], `<b style="font-size:40px;color:${PALE};-webkit-text-stroke:2px ${DARK}">Outlined</b>`],
   ['fields that a ring or a wrapper bounds', [], `<input style="border:0;box-shadow:inset 0 0 0 1px #6b7280;padding:12px;background:#fff">

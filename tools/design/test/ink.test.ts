@@ -46,6 +46,11 @@ test('a line that comes out in another colour from end to end is not said to be 
   assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#2040ff', STROKES])).covered, null)
 })
 
+test('letters that a filter turns into another colour are read in that one', () => {
+  const { shows, under } = read('#111111', '#000000', picture('#000000', ['#eeeeee', STROKES]))
+  assert.deepEqual({ shows, under }, { shows: '#eeeeee', under: '#000000' })
+})
+
 test('a veil weakens letters and covers none', () => {
   const { covered, veiled } = read('#141414', '#f5f5f5', picture('#f5f5f5', ['#c8c8c8', STROKES]), picture('#f5f5f5', ['#f7c4f7', STROKES]))
   assert.deepEqual({ covered, veiled }, { covered: 0, veiled: true })

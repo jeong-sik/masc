@@ -115,7 +115,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   for (const same of Map.groupBy(texts, ({ l }) => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
     const l = most(same.map(s => s.l), room), have = reads(l), check = isLarge(l) ? 'contrast.large' : 'contrast'
     const others = same.flatMap(s => s.all).filter(one => reads(one) < boundOf(check)).length - 1, more = others > 0 ? ` and ${others} more lines` : ''
-    const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows
+    const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter changes it)` : l.shows
     const say = `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
     // Such a ground is another one at another width.
     note(check, inParts(have, MILLIONTHS), say, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by)

@@ -34,7 +34,7 @@ export interface Lettered extends Line {
   readonly covered: number | null
   /** The same for the two letters of it that are worst off. In a long line a whole word is only a small part. */
   readonly hidden: number | null
-  /** Its letters come out much weaker than they are written, as under a veil or a filter. */
+  /** Its letters come out much weaker than they are written, or in another colour, as under a veil or a filter. */
   readonly veiled: boolean
 }
 
@@ -59,6 +59,7 @@ const ASTRAY = 0.1      // More letters than that between the letters: they were
 const EMOJI = /\p{Emoji_Presentation}|\ufe0f/u   // Drawn in colours of their own, whatever is written.
 const BLUR = 1          // Pixels by which a letter can reach out of its box.
 const VEILED = 0.5      // Of 7,996 lines with nothing over them, on 51 pages, none came out by less than 0.60.
+const MORE = 1.25       // Times all that its colour can change a point: a letter that does more is not drawn in it.
 const STRETCH = 2       // In em. Whoever cannot read two letters loses the word.
 const SPARSE = 0.4      // A stretch with fewer letters than that is mostly the space between two words.
 const LOST = 0.25       // A word is gone with a quarter of its strokes, as where it stands half on a bar of its own colour.
@@ -126,12 +127,11 @@ export function letters(line: Line, drawn: Thrice): Lettered {
   const along = line.ink.w >= line.ink.h ? 0 : 1, wide = line.size * STRETCH * drawn.scale
   const { seen, gone, covered, hidden } = coverOf(line, drawn, along, wide), whole = spotsOf(line.points, drawn).length === line.points.length
   // An outline changes the picture too, beside the letters that were counted.
-  const part = gone === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? 1 : comesOut(line, seen, gone, drawn), veiled = part < VEILED
+  const turned = gone === null || !whole || line.tints.length > 1 || EMOJI.test(line.text) ? undefined : comesOut(line, seen, gone, covered === null, drawn)
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
   const inked = () => { const spots = box.filter(letterIn(drawn)); return spots.length >= FEWEST ? spots : box }
-  const tints = veiled ? line.tints.map(({ colour, strength }) => ({ colour, strength: strength * part })) : line.tints
-  const read = hardest(tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, wide) ?? { under: line.colour, shows: line.colour, plain: true }
-  return { ...line, ...read, shown: true, covered, hidden, veiled }
+  const read = hardest(turned ? [turned] : line.tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, wide) ?? { under: line.colour, shows: line.colour, plain: true }
+  return { ...line, ...read, shown: true, covered, hidden, veiled: !!turned }
 }
 
 /** The stretches of a line that are so wide and hold enough of its letters to tell something, from its first letter to its last. */
@@ -163,13 +163,21 @@ function coverOf(line: Line, drawn: Thrice, along: 0 | 1, wide: number): { reado
   return { seen: ours, gone: covered, covered, hidden: Math.max(0, ...stretches(all, wide).map(here => here.filter(s => s.lost).length / here.length)) }
 }
 
-/** How much of the colour that a line is written in comes out. No style tells what a veil over it takes away. The
- *  picture does: by how much its letters change it, against how much they would in the colour that is written. */
-function comesOut(line: Line, seen: readonly Spot[], covered: number, drawn: Thrice): number {
+/** What letters come out in, where that is not what they are written in. No style tells what a veil or a filter makes of
+ *  them. The picture does: by how much they change it, on as much of it as they cover. */
+function comesOut(line: Line, seen: readonly Spot[], gone: number, isOther: boolean, drawn: Thrice): Tint | undefined {
   const { shot, bare, scale } = drawn, [{ colour, strength }] = line.tints, ink = toRgb(fromHex(colour)!)
-  const written = (strength * seen.reduce((sum, s) => sum + apart(ink, colourAt(bare, s)), 0)) / seen.length
-  const came = pixelsIn(line.view, drawn, BLUR).reduce((sum, s) => sum + apart(colourAt(shot, s), colourAt(bare, s)), 0)
-  return came / (line.area * scale ** 2 * (1 - covered) * written)
+  const box = pixelsIn(line.view, drawn, BLUR), inked = line.area * scale ** 2 * (1 - gone)
+  const sum = (spots: readonly Spot[], of: (s: Spot) => number) => spots.reduce((all, s) => all + of(s), 0), change = (s: Spot) => apart(colourAt(shot, s), colourAt(bare, s))
+  const written = (strength * sum(seen, s => apart(ink, colourAt(bare, s)))) / seen.length
+  // A shadow changes more too.
+  if (!line.cast && (isOther || sum(seen, change) / seen.length > written * MORE + CHANGED)) {
+    const one = (i: 0 | 1 | 2) => Math.min(1, Math.max(0, sum(seen, s => colourAt(bare, s)[i]) / seen.length + sum(box, s => colourAt(shot, s)[i] - colourAt(bare, s)[i]) / inked))
+    return { colour: toHex(fromRgb([one(0), one(1), one(2)])), strength: 1 }
+  }
+  // Of letters in the colour of their ground nobody can tell how much is left.
+  const part = written > CHANGED ? sum(box, change) / (inked * written) : 1
+  return part < VEILED ? { colour, strength: strength * part } : undefined
 }
 
 /** What is behind the letters in the stretch of a line that is hardest to read, and what they come out in there. Letters

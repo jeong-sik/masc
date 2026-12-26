@@ -175,7 +175,8 @@ function staffRules(parent, row, page, instrument) {
 }
 
 export function paintScore(root, page, state) {
-  const sheet = svg(root, 'svg', { width: page.width, height: page.height, class: 'ms-sheet' })
+  const sheet = svg(root, 'svg', { width: page.width * state.scale, height: page.height * state.scale,
+    viewBox: '0 0 ' + page.width + ' ' + page.height, class: 'ms-sheet' })
   const ranges = []
   for (const row of page.rows) {
     for (const bar of row.bars) {

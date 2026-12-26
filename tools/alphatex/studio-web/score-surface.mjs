@@ -70,21 +70,22 @@ export function scoreSurface(host, actions) {
   }
   function point(event) {
     const rect = host.getBoundingClientRect()
-    return scorePoint(page, state.step, event.clientX - rect.left + host.scrollLeft - host.clientLeft,
-      event.clientY - rect.top + host.scrollTop - host.clientTop)
+    return scorePoint(page, state.step, (event.clientX - rect.left + host.scrollLeft - host.clientLeft) / state.scale,
+      (event.clientY - rect.top + host.scrollTop - host.clientTop) / state.scale)
   }
-  function reveal(x, row, note) {
-    const padding = 20
+  function reveal(left, row, note) {
+    const { scale } = state
+    const padding = 20, x = left * scale, top = row.top * scale, bottom = row.bottom * scale
     if (x < host.scrollLeft + padding) host.scrollLeft = x - padding
     else if (x > host.scrollLeft + host.clientWidth - padding) host.scrollLeft = x + padding - host.clientWidth
-    if (row.bottom - row.top <= host.clientHeight) {
-      if (row.top < host.scrollTop || row.bottom > host.scrollTop + host.clientHeight) host.scrollTop = row.top
+    if (bottom - top <= host.clientHeight) {
+      if (top < host.scrollTop || bottom > host.scrollTop + host.clientHeight) host.scrollTop = top
     } else {
       // On a short screen the complete system may not fit. Stay on the
       // chosen staff when the player or the insertion point changes rows.
       const tab = activePart === 'tab' && page.tab
-      const y = tab ? stringY(row, note && fingerOf(note) || 1)
-        : staffY(row, note ? page.written(note).degree : 4)
+      const y = scale * (tab ? stringY(row, note && fingerOf(note) || 1)
+        : staffY(row, note ? page.written(note).degree : 4))
       if (y < host.scrollTop + padding || y > host.scrollTop + host.clientHeight - padding) host.scrollTop = y - host.clientHeight / 2
     }
   }
@@ -108,6 +109,7 @@ export function scoreSurface(host, actions) {
     drawing.showEntry(note, finger)
   }
   function draw(next) {
+    const resized = state && state.scale !== next.scale
     if (!state || state.song.id !== next.song.id || state.track.id !== next.track.id || state.profile !== next.profile) {
       anchor = undefined
       activePart = next.profile === 'score' || next.track.channel === drumChannel ? 'staff' : 'tab'
@@ -117,16 +119,17 @@ export function scoreSurface(host, actions) {
     typed = undefined
     state = next
     width = host.clientWidth
-    page = scoreLayout(state, width)
+    page = scoreLayout(state, width / state.scale)
     const paper = document.createDocumentFragment()
     drawing = paintScore(paper, page, state)
     host.replaceChildren(paper)
     showEntry(state.entry)
     position(state.tick)
     const selected = lead() ?? state.entry
-    if (selected && document.activeElement === host) {
-      const place = atTick(page, selected.tick)
-      if (place) reveal(xAt(place.bar, selected.tick), place.row, selected)
+    if (resized || (selected && document.activeElement === host)) {
+      const tick = selected?.tick ?? state.range?.startTick ?? state.tick
+      const place = atTick(page, tick)
+      if (place) reveal(xAt(place.bar, tick), place.row, selected)
     }
   }
   function cancel() {
@@ -137,7 +140,7 @@ export function scoreSurface(host, actions) {
     drawing.highlight(state.range)
     showEntry(state.entry)
   }
-  const moved = e => Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= dragDistance
+  const moved = e => Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= dragDistance * Math.min(state.scale, 1)
   function placeAt(target) {
     if (!target.string) return { tick: target.tick, pitch: target.pitch }
     const { instrument } = state, current = cursor()

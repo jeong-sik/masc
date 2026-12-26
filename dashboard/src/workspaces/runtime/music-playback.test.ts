@@ -235,7 +235,7 @@ it('auditions the next note with its lead-in before committing it at the next ba
   })))
 })
 
-it('moves a staff head, then cuts, pastes and repeats it on the same string in TAB', async () => {
+it('moves a staff head at double scale, then cuts, pastes and repeats it on the same string in TAB', async () => {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
   const part = { name: 'Guitar', id: 'lead', channel: 0, program: 27, notes: [
     { id: 'open', tick: 0, pitch: 64, velocity: 87, duration: 240 },
@@ -248,15 +248,17 @@ it('moves a staff head, then cuts, pastes and repeats it on the same string in T
   const paper = field('paper')
   Object.defineProperties(paper, { clientWidth: { value: 900 }, clientHeight: { value: 600 },
     setPointerCapture: { value() {} } })
-  field('scoreView').click()
+  const scale = 2
+  field('paperZoom').value = String(scale)
+  field('paperZoom').dispatchEvent(new Event('change'))
   const head = paper.querySelector<SVGRectElement>('[data-part=staff] .ms-sheet-hit')!
-  const x = Number(head.getAttribute('x')) + Number(head.getAttribute('width')) / 2
-  const y = Number(head.getAttribute('y')) + Number(head.getAttribute('height')) / 2
+  const x = scale * (Number(head.getAttribute('x')) + Number(head.getAttribute('width')) / 2) - paper.scrollLeft
+  const y = scale * (Number(head.getAttribute('y')) + Number(head.getAttribute('height')) / 2) - paper.scrollTop
   const drag = (stop: 'pointercancel' | 'pointerup') => {
     const init = { pointerId: 1, bubbles: true, button: 0, clientX: x, clientY: y }
     head.dispatchEvent(new PointerEvent('pointerdown', init))
-    paper.dispatchEvent(new PointerEvent('pointermove', { ...init, clientY: y - 5 }))
-    paper.dispatchEvent(new PointerEvent(stop, { ...init, clientY: y - 5 }))
+    paper.dispatchEvent(new PointerEvent('pointermove', { ...init, clientY: y - 5 * scale }))
+    paper.dispatchEvent(new PointerEvent(stop, { ...init, clientY: y - 5 * scale }))
   }
   drag('pointercancel')
   expect(field('save').disabled).toBe(true)

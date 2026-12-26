@@ -135,6 +135,10 @@ export function mountStudio(host, bridge) {
           <div class="ms-view-tabs"><button data-el="rollView" title="MIDI 피아노롤">피아노 롤</button><button data-el="scoreView">악보 · TAB</button>
             <button data-el="sourceView" hidden>원본 악보</button></div>
           <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option></select>
+          <select data-el="paperZoom" aria-label="악보 확대" hidden>
+            <option value=".75">75%</option><option value="1" selected>100%</option>
+            <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
+          </select>
           <div data-el="rollTools" class="ms-tools"><label>음가·Snap <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
             <label>리듬 <select data-el="feel"><option value="straight">기본</option><option value="dotted">점음표</option><option value="double-dotted">겹점음표</option><option value="triplet">셋잇단음표</option></select></label>
             <div class="ms-group" data-el="rollZoom"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
@@ -712,7 +716,8 @@ export function mountStudio(host, bridge) {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     notation.draw({ song: timing, track: track(), tracks: all(), view, range, loop, dirty: dirty(), horizon: horizon(),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
-      profile: ui.profile.value, isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 })
+      profile: ui.profile.value, scale: Number(ui.paperZoom.value),
+      isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 })
   }
   function duplicateTrack() {
     const t = track(), notes = [], strings = stringsFor(draft.sheet, t), copied = new Map()
@@ -1206,6 +1211,7 @@ export function mountStudio(host, bridge) {
     ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
     ui.score.hidden = view !== 'source'
     ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
+    ui.paperZoom.hidden = view !== 'score'
     ui.editor.hidden = view === 'source' || !track()
     ui.document.classList.toggle('is-scoring', view !== 'roll')
     ui.sourceView.setAttribute('aria-pressed', String(view === 'source'))
@@ -1299,8 +1305,9 @@ export function mountStudio(host, bridge) {
         return item
       }),
     )
-    view = score ? 'source' : 'roll'
-    chooseTrack(all()[0]?.id)
+    const staff = s.sheet?.staves[0]
+    view = score ? 'source' : staff ? 'score' : 'roll'
+    chooseTrack(view === 'score' ? staff.id : all()[0]?.id)
   }
   function viewport() {
     if (song.kind === 'audio') return waveEditor.viewport()
@@ -1312,7 +1319,7 @@ export function mountStudio(host, bridge) {
       snap: ui.snap.value, feel: ui.feel.value, entry,
       first,
       high,
-      view, profile: ui.profile.value,
+      view, profile: ui.profile.value, paperZoom: ui.paperZoom.value,
       tick,
       loop,
       a: ui.loopA.value,
@@ -1340,6 +1347,7 @@ export function mountStudio(host, bridge) {
     first = state.first
     high = state.high
     if (state.profile) ui.profile.value = state.profile
+    if (state.paperZoom) ui.paperZoom.value = state.paperZoom
     view = state.view === 'score' ? 'score'
       : state.view === 'source' && score && song.tracks.some(t => t.id === selectedTrack) ? 'source' : 'roll'
     loop = state.loop
@@ -1632,6 +1640,7 @@ export function mountStudio(host, bridge) {
         view = 'score'
         ui.profile.value = 'score-tab'
         ui.snap.value = '8'
+        ui.feel.value = 'straight'
         configureRhythm()
         placeEntry(0, 64, 96, 1)
         return song
@@ -1889,6 +1898,7 @@ export function mountStudio(host, bridge) {
     render()
   })
   ui.profile.onchange = () => { drawScore(); drawNotation() }
+  ui.paperZoom.onchange = () => { drawNotation(); ui.paper.focus({ preventScroll: true }) }
   listen(ui.prev, () => {
     first = Math.max(0, first - song.ppq * span())
     drawRoll()

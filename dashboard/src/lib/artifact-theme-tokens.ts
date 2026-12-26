@@ -30,6 +30,9 @@ const LIGHT_DEFAULTS: Readonly<Record<string, string>> = { ...FOUNDATION_TOKENS.
 
 const BRIDGED_TOKEN_KEYS: readonly string[] = Object.keys(DARK_DEFAULTS)
 
+// Shared links set the keys in tokens.json on every document. Keep these
+// dashboard properties separate so they cannot mask an author's fallbacks.
+const SURFACE_KEYS = ['--look-panel', '--look-shadow', '--focus', '--cta-bg', '--cta-fg', '--cta-bg-hover']
 const MASC_SURFACE_COLOR_TOKEN_SET = new Set(
   BRIDGED_TOKEN_KEYS.filter(
     (key) =>
@@ -103,6 +106,19 @@ function sanitizeCssTokenValue(raw: string): string | null {
   return stripped
 }
 
+function surfaceTokens(read: (key: string) => string | undefined): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const key of SURFACE_KEYS) {
+    const raw = read(key)
+    // Gradients, shadows and colours need no strings. An image-set() can
+    // fetch an image from a quoted address even without a url() function.
+    if (!raw || /["']/.test(raw)) continue
+    const value = sanitizeCssTokenValue(raw)
+    if (value !== null) values[key] = value
+  }
+  return values
+}
+
 function detectColorScheme(
   root: Element | null,
   computed: CSSStyleDeclaration | null,
@@ -154,6 +170,7 @@ export function readArtifactFoundationTheme(root?: Element | null): ArtifactFoun
   }
 
   if (computed) {
+    Object.assign(tokens, surfaceTokens(key => computed.getPropertyValue(key)))
     const baseSans = tokens['--font-sans'] ?? DEFAULT_FONT_SANS
     const baseMono = tokens['--font-mono'] ?? DEFAULT_FONT_MONO
     const uiFontRaw = sanitizeCssTokenValue(computed.getPropertyValue('--ui-font-family'))
@@ -310,6 +327,7 @@ function indentCss(css: string): string {
 export function buildFoundationStylesheet(
   theme: ArtifactFoundationTheme,
   applyElementTheme: boolean,
+  includeSurfaces: boolean,
 ): string {
   const fallbackMap = theme.colorScheme === 'light' ? LIGHT_DEFAULTS : DARK_DEFAULTS
   const rootDecls = applyElementTheme
@@ -324,6 +342,10 @@ export function buildFoundationStylesheet(
             : LIGHT_DEFAULTS[key]
         return `${key}: ${val};`
       })
+  if (applyElementTheme && includeSurfaces) {
+    const surfaces = surfaceTokens(key => theme.tokens[key])
+    for (const [key, value] of Object.entries(surfaces)) rootDecls.push(`${key}: ${value};`)
+  }
 
   return `@layer masc-fallback, masc-foundation;
 

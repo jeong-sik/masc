@@ -86,6 +86,33 @@
   display: flow-root;
 }
 
+/* Shared links have no dashboard theme. Keep the defaults at the point of
+   use so an author's own var() fallbacks continue to work elsewhere. */
+@media screen and (forced-colors: none) {
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-card {
+    background-image: var(--look-panel, none);
+    box-shadow: var(--look-shadow, none);
+  }
+
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-action {
+    display: inline-block;
+    max-width: 100%;
+    color: var(--cta-fg, var(--bg-0));
+    background-color: var(--cta-bg, var(--brass-1));
+    border-radius: var(--radius-md);
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-action:hover {
+    background-color: var(--cta-bg-hover, var(--cta-bg, var(--brass-2)));
+  }
+
+  :where(html:is([data-masc-foundation="on" i], [data-masc-foundation="theme" i])[data-masc-surfaces]) .masc-action:focus-visible {
+    outline: 2px solid var(--focus, var(--brass-1));
+    outline-offset: var(--sp-0);
+  }
+}
+
 .masc-kpi {
   background: var(--bg-1);
   border: 1px solid var(--line-1);

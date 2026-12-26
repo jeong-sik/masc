@@ -320,12 +320,14 @@ function isAsStored({ stored, draft }: WhenEdit): boolean {
   return stored !== null && said(chosenWhen(draft)) === said(chosenWhen(stored))
 }
 
-/** The next runs after `now` once it is saved, or null for a rule that does not read. */
-export function editRuns(edit: WhenEdit, now: number, count: number): readonly number[] | null {
-  const when = chosenWhen(edit.draft)
-  const { due } = edit
-  if (due === null || due <= now || !isAsStored(edit)) return nextRuns(when, now, count)
-  return [due, ...(nextRuns(when, due, count - 1) ?? [])]
+/** The stored next run and the browser's estimates. A null preview means the rule or zone could not be read. */
+export function editRuns(edit: WhenEdit, now: number, count: number): {
+  readonly storedDue: number | null
+  readonly preview: readonly number[] | null
+} {
+  const storedDue = edit.due !== null && edit.due > now && isAsStored(edit) ? edit.due : null
+  const preview = nextRuns(chosenWhen(edit.draft), storedDue ?? now, storedDue === null ? count : count - 1)
+  return { storedDue, preview }
 }
 
 /** The arguments to save it with: none while it is what the server already has, which leaves the next run alone. */

@@ -109,13 +109,20 @@ describe('what is sent for a time', () => {
   })
 
   it('runs first when the server has it, whatever the rule names, until the time is changed', () => {
-    const runs = (edit: WhenEdit) => editRuns(edit, NOW, 3)?.map((at) => new Date(at).toISOString())
+    const runs = (edit: WhenEdit) => editRuns(edit, NOW, 3)
     const twiceADay = stored({ kind: 'cron', expression: '0 9,18 * * *', zone: 'UTC' }, '2026-12-27T18:00:00.000Z')
-    expect(runs(twiceADay)).toEqual(['2026-12-27T18:00:00.000Z', '2026-12-28T09:00:00.000Z', '2026-12-28T18:00:00.000Z'])
+    expect(runs(twiceADay)).toEqual({
+      storedDue: Date.parse('2026-12-27T18:00:00.000Z'),
+      preview: ['2026-12-28T09:00:00.000Z', '2026-12-28T18:00:00.000Z'].map(Date.parse),
+    })
     const inTenMinutes = stored({ kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, new Date(NOW + 600_000).toISOString())
-    expect(runs(inTenMinutes)?.[0]).toBe(new Date(NOW + 600_000).toISOString())
+    expect(runs(inTenMinutes).storedDue).toBe(NOW + 600_000)
     const changed = { ...inTenMinutes, draft: toKst(inTenMinutes.draft) }
-    expect(runs(changed)).toEqual(nextRuns(chosenWhen(changed.draft), NOW, 3)?.map((at) => new Date(at).toISOString()))
+    expect(runs(changed)).toEqual({ storedDue: null, preview: nextRuns(chosenWhen(changed.draft), NOW, 3) })
+    const unsupported = { ...twiceADay.draft, cron: { ...twiceADay.draft.cron, zone: 'Unsupported/Zone' } }
+    expect(runs({ ...twiceADay, stored: unsupported, draft: unsupported })).toEqual({
+      storedDue: Date.parse('2026-12-27T18:00:00.000Z'), preview: null,
+    })
   })
 
   it('carries the expiry with a new time, which the server would otherwise drop', () => {

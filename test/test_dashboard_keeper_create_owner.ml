@@ -392,8 +392,8 @@ let test_a_create_boot_would_refuse_is_refused () =
           match response with
           | Error (_, body) ->
             let open Yojson.Safe.Util in
-            Alcotest.(check string) (name ^ ": the editor can identify the rejected field") field
-              (body |> member "error" |> member "field" |> to_string)
+            Alcotest.(check (option string)) (name ^ ": the editor can identify the rejected field")
+              (Some field) (body |> member "error" |> member "field" |> to_string_option)
           | Ok _ -> Alcotest.fail "an invalid declaration was accepted")
         [ true; false ];
       Alcotest.(check string) (name ^ ": no owner") "none" (owner_label fx name);
@@ -414,6 +414,14 @@ let test_a_create_boot_would_refuse_is_refused () =
     missing_image "microvm-no-image" (set_keeper "microvm_backend" backend :: vm);
     missing_image "docker-blank-image"
       [ instructions; set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" " " ];
+    missing_image "docker-invalid-image"
+      [ instructions; set_keeper "sandbox_profile" "docker"; set_keeper "sandbox_image" "bad/tag" ];
+    refused ~field:"keeper.microvm_backend" "invalid-vm-backend"
+      (set_keeper "microvm_backend" "unrecognized" :: vm);
+    refused ~field:"keeper.activation_mode" "invalid-activation"
+      (set_keeper "activation_mode" "sometimes" :: bootable);
+    refused ~field:"keeper.max_context_override" "wrong-limit-type"
+      (set_keeper "max_context_override" "128001" :: bootable);
     refused ~field:"keeper.remote_endpoint" "remote-no-endpoint"
       [ instructions; set_keeper "sandbox_profile" "remote_ssh" ];
     let name = "remote-made" in

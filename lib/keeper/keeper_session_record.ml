@@ -367,8 +367,13 @@ let enter_checked place ~start ~writers ~after =
 
 let nothing_after () = Ok ()
 
+(* Every tool call enters its writers, so the lock, the read and the append
+   are one job. [enter_late] stays on its caller's domain: [store] is the
+   caller's code. [store] may need a worker while it holds the lock, and a job
+   that waits for the lock is an IO job, which leaves the worker room for it. *)
 let enter place writers =
-  enter_checked place ~start:None ~writers:(Fun.const writers) ~after:nothing_after
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    enter_checked place ~start:None ~writers:(Fun.const writers) ~after:nothing_after)
 ;;
 
 type late =
@@ -399,9 +404,10 @@ let enter_read_back place ~trace_id rows =
   match rows with
   | [] -> Ok ()
   | (_ : written_at) :: (_ : written_at list) ->
-    enter_checked place ~start:None
-      ~writers:(fun lines -> List.concat_map (writers_back ~trace_id lines) rows)
-      ~after:nothing_after
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      enter_checked place ~start:None
+        ~writers:(fun lines -> List.concat_map (writers_back ~trace_id lines) rows)
+        ~after:nothing_after)
 ;;
 
 (* The trace checkpoint alone is insufficient. An earlier Keeper with

@@ -54,14 +54,24 @@ let test_identity_refusals () =
   refused {|"unknown"|}
 ;;
 
-let with_session f =
+let with_session_in f =
   Eio_main.run
   @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let root = Filename.temp_dir "session-record-" "" in
   Fun.protect
     ~finally:(fun () -> Fs_compat.remove_tree root)
-    (fun () -> f (Record.place ~base_path:root ~keeper_name:"imp"))
+    (fun () -> f env (Record.place ~base_path:root ~keeper_name:"imp"))
+;;
+
+let with_session f = with_session_in (fun _env place -> f place)
+
+let with_workers env ~count f =
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:count (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests f
 ;;
 
 let recorded place =
@@ -364,6 +374,44 @@ let test_enter_adds_what_is_missing () =
     (recorded place)
 ;;
 
+(* Two calls of one turn can enter from two workers. A call that read the
+   record before the other's line was on it would write the writers again. *)
+let test_enters_on_two_workers () =
+  with_session_in
+  @@ fun env place ->
+  start place;
+  with_workers env ~count:2 (fun () ->
+    Eio.Fiber.all (List.init 8 (fun _ () -> enter place [ slack; web ])));
+  check int "the first call's line holds for the rest" 2 (line_count place);
+  same "both writers" (rendered [ slack; web ]) (recorded place)
+;;
+
+(* [store] holds the record's lock and needs the only worker, where a call is
+   already waiting for that lock. *)
+let test_a_store_gets_the_worker_a_call_waits_on () =
+  with_session_in
+  @@ fun env place ->
+  start place;
+  let locked, lock_taken = Eio.Promise.create () in
+  let store () =
+    Eio.Promise.resolve lock_taken ();
+    Eio.Fiber.yield ();
+    Domain_pool_ref.submit_io_or_inline ~name:"store" (fun () -> Ok ())
+  in
+  with_workers env ~count:1 (fun () ->
+    Eio.Fiber.both
+      (fun () ->
+         ok
+           (Record.enter_late place
+              (Record.Result_of_call { made_in = Some (turn 4); trace_id })
+              ~store))
+      (fun () ->
+         Eio.Promise.await locked;
+         enter place [ slack ]));
+  check bool "the call entered after the store" true
+    (List.mem (render slack) (recorded place))
+;;
+
 let test_continuation_starts_midway () =
   with_session
   @@ fun place ->
@@ -428,6 +476,9 @@ let () =
         ; test_case "an unfinished append is no line" `Quick test_torn_tail_is_no_line
         ; test_case "entering adds only the writers not held" `Quick
             test_enter_adds_what_is_missing
+        ; test_case "calls on two workers write one line" `Quick test_enters_on_two_workers
+        ; test_case "a store gets the worker a call waits on" `Quick
+            test_a_store_gets_the_worker_a_call_waits_on
         ; test_case "a continuation without a record starts it midway" `Quick
             test_continuation_starts_midway
         ; test_case "entering refuses a record it cannot read" `Quick

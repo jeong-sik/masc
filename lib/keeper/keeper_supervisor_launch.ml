@@ -64,7 +64,6 @@ let launch_supervised_fiber_body
       (reg : Keeper_registry.registry_entry)
   =
   let base_path = ctx.config.base_path in
-  let store_root = Workspace.dated_store_root ctx.config in
   if restart_launch_noop_enabled_for_test ()
   then (* test no-op launch: nothing forked, but not a fork rejection *) Ok ()
   else (
@@ -359,17 +358,6 @@ let launch_supervised_fiber_body
                   (Keeper_state_machine.transition_error_to_string e));
              let ts = Time_compat.now () in
              Keeper_registry.record_crash ~base_path meta.name ts reason;
-             let rc =
-               match Keeper_registry.get ~base_path meta.name with
-               | Some e -> e.restart_count
-               | None -> 0
-             in
-             Keeper_crash_persistence.enqueue_record
-               ~store_root
-               ~name:meta.name
-               ~ts
-               ~reason
-               ~restart_count:rc;
              Keeper_registry_error_recording.record ~base_path meta.name reason;
              if
                resolve_done ~source:"supervisor_exception_handler" (`Crashed reason)
@@ -530,17 +518,6 @@ let launch_supervised_fiber_body
                   (Some (Keeper_registry.Fiber_unresolved Unexpected));
                 let ts = Time_compat.now () in
                 Keeper_registry.record_crash ~base_path meta.name ts reason;
-                let rc =
-                  match Keeper_registry.get ~base_path meta.name with
-                  | Some e -> e.restart_count
-                  | None -> 0
-                in
-                Keeper_crash_persistence.enqueue_record
-                  ~store_root
-                  ~name:meta.name
-                  ~ts
-                  ~reason
-                  ~restart_count:rc;
                 Keeper_registry_error_recording.record ~base_path meta.name reason;
 	                Keeper_registry.dispatch_event_unit
 	                  ~base_path

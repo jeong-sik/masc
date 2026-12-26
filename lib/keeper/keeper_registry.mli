@@ -463,9 +463,6 @@ module For_testing : sig
       model a long-running fiber without waiting for wall-clock time. *)
   val set_started_at_for_test : base_path:string -> string -> float -> unit
 
-  (** Recent crash entries (up to 5) for a keeper. *)
-  val crash_log_of : base_path:string -> string -> (float * string) list
-
   (** Seed [restart_count] and [crash_log] (and clear [last_failure_reason]) on
       a registered entry for supervisor test fixtures. Production restarts
       update the replacement lane through {!update_entry_exact_for_lifecycle}. *)

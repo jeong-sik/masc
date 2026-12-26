@@ -194,43 +194,6 @@ end
 
 module KeeperSupervisor = Env_config_keeper_supervisor
 
-(** {1 Keeper Poll Intervals}
-
-    Drain / poll cadences for keeper background fibers that have no
-    natural event signal — they have to wake up periodically and check.
-    Previously hardcoded as inline literals in the fiber loop body,
-    making them invisible to the operator and impossible to tune
-    without a rebuild. Operator-tunable cadence is a load-bearing
-    config knob in production, not an implementation detail.
-
-    The drain interval is [Toml_only] in {!Keeper_runtime_setting_registry}:
-    runtime.toml sets it, and its default is in the runtime.toml this build
-    carries. *)
-
-module KeeperPollIntervals = struct
-  let crash_persistence_drain_sec_env = "MASC_KEEPER_CRASH_PERSIST_DRAIN_INTERVAL_SEC"
-  let crash_persistence_drain_sec_toml_key = "turn.crash_persist_drain_interval_sec"
-
-  (** Crash persistence drain fiber wake interval in seconds.
-
-      Drain fiber batches in-memory crash events and persists them
-      to the dated jsonl store. Lower values reduce write batching
-      (more, smaller writes); higher values risk losing the
-      in-memory tail on a hard kill. A switch that closes writes
-      whatever is still queued, so no record is lost to an orderly
-      shutdown -- a larger value only means more of them are written
-      then. Must be >= 0.1. The default is in the runtime.toml this build
-      carries, under [[turn]]. {!Keeper_crash_persistence} reads it on every
-      wake. *)
-  let crash_persistence_drain_sec () =
-    Float.max
-      0.1
-      (get_float
-         ~default:(Shipped_runtime_toml.float crash_persistence_drain_sec_toml_key)
-         crash_persistence_drain_sec_env)
-  ;;
-end
-
 (** {1 Autonomous turn configuration} *)
 
 module KeeperAutonomous = struct

@@ -213,11 +213,6 @@ let test_registry_count_initially_zero () =
   Reg.For_testing.clear ();
   check int "no keepers initially" 0 (Reg.count_running ())
 
-let test_crash_log_empty_for_unknown () =
-  Reg.For_testing.clear ();
-  check int "empty crash log" 0
-    (List.length (Reg.For_testing.crash_log_of ~base_path:"/tmp" "nonexistent"))
-
 let test_keep_last_n_never_exceeds () =
   let n = 5 in
   let result = ref [] in
@@ -2889,7 +2884,6 @@ let () =
     "fiber_health", [
       test_case "unknown for unregistered" `Quick test_fiber_health_unknown;
       test_case "registry count zero" `Quick test_registry_count_initially_zero;
-      test_case "crash_log empty" `Quick test_crash_log_empty_for_unknown;
     ];
     "keep_last_n_properties", [
       test_case "never exceeds limit" `Quick test_keep_last_n_never_exceeds;

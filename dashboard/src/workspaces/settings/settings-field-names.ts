@@ -99,7 +99,6 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'heartbeat.turn_tick_sec': ['모아서 깨우는 간격', '`at_tick`으로 표시한 일이 오면 이 간격의 다음 때에 깨웁니다. `off`면 바로 깨웁니다. 초로 적습니다.'],
   'heartbeat.stage_timing_ring_size': ['단계마다 걸린 시간을 기억하는 수', 'Keeper마다 최근 것부터 이만큼 둡니다.'],
   'turn.lane_admission_wait_budget_sec': ['Keeper에게 글을 넣으려고 기다리는 시간', '앞선 저장이 이 시간 안에 끝나지 않으면 보내기가 실패합니다.'],
-  'turn.crash_persist_drain_interval_sec': ['Keeper 오류 기록을 파일에 쓰는 간격'],
   'turn.checkpoint_save_min_interval_sec': ['턴 도중에 대화를 저장하는 간격', '0이면 단계마다 저장합니다. 모델이 답했을 때와 턴이 끝났을 때는 늘 저장합니다.'],
 
   // Keeper 기억, TypeSafe AI, 게시판 저장

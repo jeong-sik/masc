@@ -153,7 +153,6 @@ type keeper_runtime_store =
   | Keeper_memory_recall_artifacts
   | Keeper_reaction_ledger
   | Keeper_trajectories
-  | Keeper_crash_events
   | Keeper_shutdown_operations
   | Keeper_configuration_removals
 
@@ -169,7 +168,6 @@ let keeper_runtime_store_dirname = function
   | Keeper_memory_recall_artifacts -> "memory-recall-artifacts"
   | Keeper_reaction_ledger -> "reaction-ledger"
   | Keeper_trajectories -> "trajectories"
-  | Keeper_crash_events -> "crash-events"
   | Keeper_shutdown_operations -> ".shutdown-operations"
   | Keeper_configuration_removals -> ".configuration-removals"
 
@@ -185,7 +183,6 @@ let keeper_runtime_stores =
   ; Keeper_memory_recall_artifacts
   ; Keeper_reaction_ledger
   ; Keeper_trajectories
-  ; Keeper_crash_events
   ; Keeper_shutdown_operations
   ; Keeper_configuration_removals
   ]
@@ -204,8 +201,7 @@ let keeper_runtime_store_placement = function
   | Keeper_provider_inputs
   | Keeper_provider_input_message_rows
   | Keeper_prompt_captures
-  | Keeper_memory_recall_artifacts
-  | Keeper_crash_events -> Keeper_scoped_dated
+  | Keeper_memory_recall_artifacts -> Keeper_scoped_dated
   | Keeper_reaction_ledger -> Keeper_scoped_versioned
   | Keeper_runtime_manifests -> Keeper_scoped_rotated
   (* The two lifecycle record directories sit under keepers/ too. Read as

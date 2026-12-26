@@ -50,7 +50,6 @@ module Keeper = struct
     | Provider_input_message_rows
     | Prompt_captures
     | Memory_recall_artifacts
-    | Crash_events
   [@@deriving enumerate]
 
   (* Each of these is also a [Common.keeper_runtime_store] entry; its name is
@@ -68,7 +67,6 @@ module Keeper = struct
       Common.keeper_runtime_store_dirname Common.Keeper_prompt_captures
     | Memory_recall_artifacts ->
       Common.keeper_runtime_store_dirname Common.Keeper_memory_recall_artifacts
-    | Crash_events -> Common.keeper_runtime_store_dirname Common.Keeper_crash_events
 end
 
 type t =
@@ -169,8 +167,7 @@ let keeper_retention = function
   | Keeper.Provider_inputs
   | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
-  | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events -> Operator_window
+  | Keeper.Memory_recall_artifacts -> Operator_window
 
 let retention = function
   | Root store -> root_retention store
@@ -231,8 +228,7 @@ let keeper_facts = function
   | Keeper.Provider_inputs
   | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
-  | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events -> Read_from_the_files
+  | Keeper.Memory_recall_artifacts -> Read_from_the_files
 
 let facts = function
   | Root store -> root_facts store
@@ -273,8 +269,7 @@ let keeper_side_file store (_ : string) =
   | Keeper.Provider_inputs
   | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
-  | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events -> false
+  | Keeper.Memory_recall_artifacts -> false
 
 let is_side_file store name =
   match store with

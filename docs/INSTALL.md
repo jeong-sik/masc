@@ -850,6 +850,12 @@ The keys that can be deleted:
 
 `cache_ttl_sec` in `[web_search]` stays.
 
+Versions after `v0.91.0` do not use `crash_persist_drain_interval_sec` in
+`[turn]` either. A file that still holds it gives the same warning, and that line
+can be deleted too. These versions do not use the folder
+`.masc/keepers/<name>/crash-events/` either. It stays on disk, and you can delete
+it.
+
 `v0.90.0` refuses a `runtime.toml` that has older model tables, such as `[models]` or
 `[runtime.lanes]`, and comes up without Keepers. **Before you install it**, write them
 anew with [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).

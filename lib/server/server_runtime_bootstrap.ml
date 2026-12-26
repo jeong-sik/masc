@@ -1308,7 +1308,6 @@ let initialize_owner_state_blocking
     | Error detail ->
       raise (Owner_initialization_failed (Runtime_config_read_failed detail))
   in
-  Keeper_crash_persistence.start_drain_fiber ~sw ~clock;
   (* Started here, after both boot paths have applied the workspace
      runtime.toml (the stdio one applies it in [create_server_state]) and the
      Keeper owners are installed, under the base path they were installed

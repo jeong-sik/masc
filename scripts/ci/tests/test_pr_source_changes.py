@@ -212,6 +212,7 @@ class PullRequestChecks(unittest.TestCase):
         self.env["GIT_CONFIG_GLOBAL"] = os.devnull
         self.env["GIT_CONFIG_NOSYSTEM"] = "1"
         self.run_git("init", "-q")
+        self.paths = Path(self.git) / ".git" / "pr-paths"
         self.run_git("config", "user.email", "test@example.invalid")
         self.run_git("config", "user.name", "test")
         self.commit("README.md", "base\n")
@@ -237,10 +238,18 @@ class PullRequestChecks(unittest.TestCase):
         env = dict(self.env, STACK_JSON=stack)
         done = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--git-dir", self.git, "--remote", "origin",
-             "--merge", merge],
+             "--merge", merge, "--paths-out", str(self.paths)],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
         return json.loads(done.stdout)
+
+    def selected_suites(self) -> list[str]:
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("pr_targeted_suites.py")), "--repo-root", self.git],
+            input=self.paths.read_bytes(), check=True, capture_output=True, env=self.env,
+        )
+        suites = done.stdout.decode().strip()
+        return suites.split(",") if suites else []
 
     def test_fetch_failure_does_not_skip_checks(self) -> None:
         merge = self.commit("lib/x.ml", "let x = 1\n")
@@ -248,25 +257,53 @@ class PullRequestChecks(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.decision(merge, stack)
 
-    def test_a_doc_change_skips_both_jobs(self) -> None:
+    def test_a_doc_change_selects_no_suites_or_python_job(self) -> None:
         merge = self.commit("docs/guide.md", "guide\n")
         plan = self.decision(merge)
-        self.assertIsNone(plan["ocaml_since"])
+        self.assertEqual(self.selected_suites(), [])
         self.assertIs(plan["binary_free"], False)
 
+    def test_an_empty_diff_needs_no_selection(self) -> None:
+        self.run_git("commit", "--allow-empty", "-q", "-m", "unchanged")
+        plan = self.decision(self.run_git("rev-parse", "HEAD"))
+        self.assertIsNone(plan["suite_since"])
+        self.assertEqual(self.paths.read_bytes(), b"")
+
     def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
-        base = self.run_git("rev-parse", "HEAD")
-        merge = self.commit("lib/keeper.ml", "let x = 1\n")
+        base = self.commit("test/dune", "(test (name keeper))\n")
+        merge = self.commit("test/keeper.ml", "let x = 1\n")
         plan = self.decision(merge)
-        self.assertEqual(plan["ocaml_since"], base)
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.selected_suites(), ["keeper"])
         self.assertIs(plan["binary_free"], False)
         self.assertIs(plan["src"], True)
 
-    def test_installer_change_runs_python_without_selecting_ocaml_suites(self) -> None:
+    def test_installer_change_reaches_both_selectors(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
         merge = self.commit("scripts/install-runtime-setup.py", "value = 1\n")
         plan = self.decision(merge)
         self.assertIs(plan["binary_free"], True)
-        self.assertIsNone(plan["ocaml_since"])
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(), b"scripts/install-runtime-setup.py\0")
+
+    def test_a_script_edit_and_deletion_reach_selection_without_ocaml(self) -> None:
+        base = self.commit("test/client.cjs", "original\n")
+        edited = self.commit("test/client.cjs", "edited\n")
+        self.assertEqual(self.decision(edited)["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(), b"test/client.cjs\0")
+        self.run_git("rm", "-q", "test/client.cjs")
+        self.run_git("commit", "-q", "-m", "remove client")
+        deleted = self.run_git("rev-parse", "HEAD")
+        self.assertEqual(self.decision(deleted)["suite_since"], edited)
+        self.assertEqual(self.paths.read_bytes(), b"test/client.cjs\0")
+
+    def test_a_rename_preserves_both_names_and_embedded_line_breaks(self) -> None:
+        base = self.commit("before\r\n.cjs", "original\n")
+        self.run_git("mv", "before\r\n.cjs", "now\n.cjs")
+        self.run_git("commit", "-q", "-m", "rename client")
+        plan = self.decision(self.run_git("rev-parse", "HEAD"))
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(), b"before\r\n.cjs\0now\n.cjs\0")
 
     def test_a_stack_checks_lower_changes_only_at_the_top(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
@@ -275,14 +312,18 @@ class PullRequestChecks(unittest.TestCase):
         top = self.commit("dashboard/src/note.ts", "export const note = 1\n")
         stack = {"number": 1, "size": 2, "base": {"sha": base}}
         bottom = self.decision(lower, json.dumps({**stack, "position": 1}))
-        self.assertIsNone(bottom["ocaml_since"])
+        self.assertIsNone(bottom["suite_since"])
+        self.assertEqual(self.paths.read_bytes(), b"")
         self.assertIs(bottom["binary_free"], False)
         plan = self.decision(top, json.dumps({**stack, "position": 2}))
-        self.assertEqual(plan["ocaml_since"], base)
+        self.assertEqual(plan["suite_since"], base)
+        self.assertEqual(self.paths.read_bytes(),
+                         b"dashboard/src/note.ts\0lib/masc_tui/protocol/notes_graphql_query.mli\0")
         self.assertEqual(plan["dashboard_since"], base)
         self.assertIs(plan["binary_free"], True)
         self.assertIs(plan["src"], True)
-        self.assertIsNone(self.decision(top)["ocaml_since"])
+        self.assertEqual(self.decision(top)["suite_since"], lower)
+        self.assertEqual(self.paths.read_bytes(), b"dashboard/src/note.ts\0")
 
     def test_a_malformed_stack_still_checks_the_pull_request(self) -> None:
         merge = self.commit("test/test_installer.py", "value = 2\n")

@@ -44,11 +44,12 @@ type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file; a native stack runs it once, at its top.
-The same diff selects the optional jobs. Only a change to an OCaml source
-or interface starts suite selection. At the top of a native stack the selector
-compares the tested tree with the stack base, including changes below the top.
-Lower layers skip `select-ocaml-suites` and `targeted-ocaml`. The result at
-the top covers the combined tree. A layer split out for independent delivery
+The `changes` job passes every changed path to the Dune suite selector,
+including deletions and both names of a move. It reads the diff once, keeps
+paths in a NUL-delimited file and shares one checkout with the radio tests.
+Only the optional `targeted-ocaml` job needs a second runner for these suites.
+At the top of a native stack the diff starts at the stack base. Lower layers
+skip selection and execution. A layer split out for independent delivery
 needs a fresh selection against its own base to obtain a standalone result.
 The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
@@ -137,9 +138,18 @@ Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
 run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
 After a restack, the second run can reuse the first run's active or successful
-test job only for the same merge commit and comparison base. The summary of
-`select-ocaml-suites` links the first run. If the job was skipped, used a
-different base or cannot be verified, the second run tests the selected suites.
+test job only for the same merge commit and comparison base. The `changes`
+summary links the first run. It uses `actions: read` to check the earlier
+job. If the job was skipped, used a different base or cannot be verified,
+the second run tests the selected suites. If the first run later fails or is
+cancelled, rerun all jobs of the second run to select suites again.
+
+Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
+starts no test job. If selection fails, the optional
+`targeted-ocaml` job fails before setup. Check the checkout and selection
+steps in `changes`, then rerun all jobs. A checkout failure also fails
+`changes` when the required radio tests need that checkout.
+
 A suite is selected when its own source changed or when it uses a changed module.
 Its sources are its driver and the modules of the same Dune stanza that the driver
 reaches, so a suite split into modules is selected as one file would be.

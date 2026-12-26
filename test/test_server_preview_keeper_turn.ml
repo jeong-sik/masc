@@ -158,6 +158,7 @@ for line in sys.stdin:
             "requiresOpenaiAuth": True}})
     elif method == "thread/start":
         thread = request["params"]
+        Path(script + ".thread").touch()
         emit({"id": request["id"], "result": {"thread": {"id": "thread-1"}, "model": thread["model"]}})
     elif method == "turn/start":
         prompt = "".join(item.get("text", "") for item in request["params"]["input"])
@@ -682,7 +683,7 @@ let test_turn () =
         (* A Keeper name is a person's own: he has a Keeper of the name of
            hers (issue #51073). *)
         keeper zone bob "keeper-alice" ~instructions:bob_role ~runtime:bob_runtime ();
-        keeper zone carol "keeper-carol" ~runtime:carol_runtime ();
+        keeper zone carol "keeper-carol" ~instructions:"Review each draft." ~runtime:carol_runtime ();
         (match
            Access.publish
              (Access.Multi_account { zone; base_path; now = (fun () -> Float.of_int start_ms /. 1000.) })
@@ -898,24 +899,29 @@ let test_turn () =
         let engine = engine_name alice "keeper-alice" in
         let definition = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path in
         let path = definition engine in
-        let saved = path ^ ".saved" in
         let refused reason =
-          let status, _ = reply alice (body ~keeper:"keeper-alice" ~message:"unsent") in
+          let status, failure = reply alice (body ~keeper:"keeper-alice" ~message:"unsent") in
           Alcotest.(check int) reason 503 status;
+          Alcotest.(check string) "unreadable definitions use the server error code"
+            "server_unavailable"
+            Yojson.Safe.Util.(Yojson.Safe.from_string failure |> member "code" |> to_string);
           Alcotest.(check bool) "the client received no message" false
             (Sys.file_exists (claude ^ ".turn.json"));
           let records = Conversation.root ~base_path ~namespace:alice.person.namespace in
           let listed = get (Conversation.conversations records (get (Keeper_id.of_string "keeper-alice"))) in
           Alcotest.(check bool) "the refusal opened no conversation" true (List.is_empty listed)
         in
-        Unix.rename path saved;
+        Sys.remove path;
         refused "a missing definition cannot start a turn";
         Unix.symlink (definition (engine_name bob "keeper-alice")) path;
         refused "a link cannot substitute another owner's definition";
         Sys.remove path;
         Out_channel.with_open_bin path (fun out -> output_string out "[keeper]\ninstructions = \"\"\n");
         refused "an invalid definition cannot start a turn";
-        Unix.rename saved path;
+        Sys.remove path;
+        keeper zone alice "keeper-alice" ~instructions:alice_role ();
+        Alcotest.(check string) "repeating creation repairs the same Keeper" engine
+          (engine_name alice "keeper-alice");
         (* The person's Keeper answers on the home of their own account. *)
         let before_first_turn = Sse.current_id () in
         let first_reply =
@@ -2067,6 +2073,7 @@ let test_turn () =
                   ; "code", `String "native_tools_refused"
                   ]) )
           (reply carol (body ~keeper:"keeper-carol" ~message:"hello"));
+        Alcotest.(check bool) "Codex received no instructions" false (Sys.file_exists (codex ^ ".thread"));
         Alcotest.(check bool) "Codex ran no turn" false (Sys.file_exists (codex ^ ".turn.json"));
         (* A key account (RFC a-persons-api-key-is-their-own-provider-account
            3.3 to 3.5). Dave has no login: the record of his account says it

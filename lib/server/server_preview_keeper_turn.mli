@@ -29,10 +29,10 @@
       instructions follow the client's own system prompt on each request,
       including a resume. An unreadable definition stops the turn before a
       conversation or message is recorded.
-    - Codex: {!Runtime_codex_app_server.run_turn} on an [Ephemeral] thread,
-      in the posture of {!Runtime_codex_config.default_config}:
-      read-only permissions with no shell, no tool of MASC, and the client's
-      own instructions. Codex keeps no rollout or history of the thread.
+    - The account server refuses Codex here before it starts a thread.
+      The native read access in {!Runtime_codex_config.default_config}
+      could reach other people's accounts. No instructions or message
+      are sent to Codex.
 
     The client has 120 seconds to take the turn; after that the turn ends on
     the client's answer, its exit or a protocol error. One call of an account runs at
@@ -54,10 +54,7 @@
     under the namespace of the person. A conversation stays on the account
     it began on, since the session lies in the home of that account: when
     the Keeper has a Runtime of another account the turn is refused. A turn
-    that fails is not started again in a new session.
-
-    A Codex turn runs in a private directory that is removed after it and
-    is not recorded. *)
+    that fails is not started again in a new session. *)
 
 (** The longest message, in bytes: 4096. *)
 val max_message_bytes : int
@@ -67,8 +64,7 @@ val max_message_bytes : int
     [{"keeper_id":...,"runtime_id":...,"model":...,"text":...,
     "conversation_id":...,"turn_id":...,"continued":...}]. [turn_id] is the
     identity in the conversation record. [continued] is whether the client
-    resumed the session of an earlier turn of the conversation. A Codex turn
-    omits all three recording fields.
+    resumed the session of an earlier turn of the conversation.
 
     The optional [expected_conversation_id] is a conversation id or [null]
     for a view with no current conversation. When supplied to a Claude Code

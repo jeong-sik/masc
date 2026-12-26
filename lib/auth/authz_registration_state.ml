@@ -14,6 +14,7 @@ type status =
 type registration =
   { identity : Authz_external_identity.t
   ; registrar : User_id.t
+  ; narrowed_to : Permission_set_id.t option
   ; status : status
   }
 
@@ -47,6 +48,19 @@ let find_consumed_by t user_id =
     (Registration_map.to_seq t.by_id)
 ;;
 
+let open_under t permission_set_id =
+  List.filter_map
+    (fun (registration_id, registration) ->
+      match registration with
+      | { status = Open; narrowed_to = Some narrowed_to; _ }
+        when Permission_set_id.equal narrowed_to permission_set_id -> Some registration_id
+      | { status = Open | Removed | Consumed (_ : User_id.t)
+        ; narrowed_to = None | Some (_ : Permission_set_id.t)
+        ; _
+        } -> None)
+    (bindings t)
+;;
+
 type refusal =
   | Already_registered of Registration_id.t
   | Identity_registered of Registration_id.t
@@ -75,7 +89,7 @@ let refusal_to_string = function
   | Not_a_registration_author author -> Author.label author ^ " does not write the allowlist"
 ;;
 
-let register t ~is_bound ~registrar ~registration_id ~identity =
+let register t ~is_bound ~registrar ~registration_id ~identity ~narrowed_to =
   match
     Registration_map.mem registration_id t.by_id, Identity_map.find_opt identity t.open_by_identity
   with
@@ -84,7 +98,11 @@ let register t ~is_bound ~registrar ~registration_id ~identity =
   | false, None when is_bound identity -> Error Identity_bound
   | false, None ->
     Ok
-      { by_id = Registration_map.add registration_id { identity; registrar; status = Open } t.by_id
+      { by_id =
+          Registration_map.add
+            registration_id
+            { identity; registrar; narrowed_to; status = Open }
+            t.by_id
       ; open_by_identity = Identity_map.add identity registration_id t.open_by_identity
       }
 ;;
@@ -133,8 +151,8 @@ let consume t registration_id ~identity ~user_id =
   | Some ({ status = Open; _ } as registration)
     when not (Authz_external_identity.equal registration.identity identity) ->
     Error (Identity_differs registration_id)
-  | Some ({ status = Open; _ } as registration) ->
-    Ok (close t registration_id registration (Consumed user_id))
+  | Some ({ status = Open; narrowed_to; _ } as registration) ->
+    Ok (close t registration_id registration (Consumed user_id), narrowed_to)
 ;;
 
 let spend_open t identity ~user_id =
@@ -148,11 +166,24 @@ let spend_open t identity ~user_id =
 let apply t ~(author : Author.t) ~is_admin ~is_bound (event : E.t) =
   match author, event with
   | Author.Authenticated (Principal.Human id), E.Registered { registration_id; identity }
-    when is_admin id -> register t ~is_bound ~registrar:id ~registration_id ~identity
+    when is_admin id ->
+    register t ~is_bound ~registrar:id ~registration_id ~identity ~narrowed_to:None
+  | ( Author.Authenticated (Principal.Human id)
+    , E.Registered_narrowed { registration_id; identity; permission_set_id } )
+    when is_admin id ->
+    register
+      t
+      ~is_bound
+      ~registrar:id
+      ~registration_id
+      ~identity
+      ~narrowed_to:(Some permission_set_id)
   | Author.Authenticated (Principal.Human id), E.Removed { registration_id } when is_admin id ->
     remove t ~registration_id
   | ( Author.Authenticated ((Principal.Human _ | Principal.Service _) as principal)
-    , (E.Registered _ | E.Removed _) ) -> Error (Author_is_not_an_admin principal)
+    , (E.Registered _ | E.Registered_narrowed _ | E.Removed _) ) ->
+    Error (Author_is_not_an_admin principal)
   | ( (Author.Local_operator | Author.System_cron | Author.System_maintenance)
-    , (E.Registered _ | E.Removed _) ) -> Error (Not_a_registration_author author)
+    , (E.Registered _ | E.Registered_narrowed _ | E.Removed _) ) ->
+    Error (Not_a_registration_author author)
 ;;

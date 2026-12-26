@@ -38,6 +38,11 @@ type candidate =
   | Player
   | Member
 
+type ways_in =
+  { invitations : Invite_id.t list
+  ; registrations : Registration_id.t list
+  }
+
 type refusal =
   | Not_an_admin of Authz_records.Author.t
   | Already_created of Permission_set_id.t
@@ -49,6 +54,10 @@ type refusal =
   | Still_held of
       { permission_set_id : Permission_set_id.t
       ; holders : User_id.t list
+      }
+  | Still_named of
+      { permission_set_id : Permission_set_id.t
+      ; ways_in : ways_in
       }
   | Not_a_principal of User_id.t
   | Holder_is_an_admin of User_id.t
@@ -65,6 +74,17 @@ let set_label permission_set_id =
 
 let user_label user_id = Printf.sprintf "the principal %s" (User_id.to_string user_id)
 
+let ways_in_label { invitations; registrations } =
+  let listed kind to_string = function
+    | [] -> []
+    | ids -> [ Printf.sprintf "%s %s" kind (String.concat ", " (List.map to_string ids)) ]
+  in
+  String.concat
+    " and "
+    (listed "the open invitations" Invite_id.to_string invitations
+     @ listed "the open allowlist entries" Registration_id.to_string registrations)
+;;
+
 let refusal_to_string = function
   | Not_an_admin author ->
     Authz_records.Author.label author ^ " is not an Admin and writes no permission set"
@@ -77,6 +97,11 @@ let refusal_to_string = function
       "%s is held by %s; detach it first"
       (set_label permission_set_id)
       (String.concat ", " (List.map User_id.to_string holders))
+  | Still_named { permission_set_id; ways_in } ->
+    Printf.sprintf
+      "%s is named by %s; revoke or remove them first"
+      (set_label permission_set_id)
+      (ways_in_label ways_in)
   | Not_a_principal user_id -> user_label user_id ^ " is not there"
   | Holder_is_an_admin user_id -> user_label user_id ^ " is an Admin and holds no permission set"
   | Holder_is_a_player user_id -> user_label user_id ^ " is a Player and holds no permission set"
@@ -118,7 +143,7 @@ let check_name t ~permission_set_id (definition : E.definition) =
 
 open Result.Syntax
 
-let apply_set t ~author ~at_ms ~is_admin event =
+let apply_set t ~author ~at_ms ~is_admin ~ways_in event =
   let* () = check_admin ~author ~is_admin in
   match (event : E.t) with
   | E.Created { permission_set_id; definition } ->
@@ -136,35 +161,37 @@ let apply_set t ~author ~at_ms ~is_admin event =
        let set = { set with definition; revised_at_ms = at_ms } in
        Ok { t with sets = Set_map.add permission_set_id set t.sets })
   | E.Deleted { permission_set_id } ->
-    (match find t permission_set_id, holders t permission_set_id with
-     | None, (_ : User_id.t list) -> Error (Unknown_permission_set permission_set_id)
-     | Some (_ : permission_set), [] ->
+    (match find t permission_set_id, holders t permission_set_id, ways_in permission_set_id with
+     | None, (_ : User_id.t list), (_ : ways_in) ->
+       Error (Unknown_permission_set permission_set_id)
+     | Some (_ : permission_set), (_ :: _ as holders), (_ : ways_in) ->
+       Error (Still_held { permission_set_id; holders })
+     | Some (_ : permission_set), [], { invitations = []; registrations = [] } ->
        Ok
          { t with
            sets = Set_map.remove permission_set_id t.sets
          ; deleted = Permission_set_id.Set.add permission_set_id t.deleted
          }
-     | Some (_ : permission_set), (_ :: _ as holders) ->
-       Error (Still_held { permission_set_id; holders }))
+     | Some (_ : permission_set), [], ways_in -> Error (Still_named { permission_set_id; ways_in }))
+;;
+
+let add_holder t user_id permission_set_id =
+  match find t permission_set_id with
+  | None -> Error (Unknown_permission_set permission_set_id)
+  | Some (_ : permission_set) ->
+    Ok { t with held = User_map.add user_id permission_set_id t.held }
 ;;
 
 let apply_attachment t ~author ~is_admin ~candidate event =
   let* () = check_admin ~author ~is_admin in
   match (event : A.t) with
   | A.Attached { user_id; permission_set_id } ->
-    (match find t permission_set_id, candidate user_id, held_by t user_id with
-     | None, (_ : candidate), (_ : Permission_set_id.t option) ->
-       Error (Unknown_permission_set permission_set_id)
-     | Some (_ : permission_set), Absent, (_ : Permission_set_id.t option) ->
-       Error (Not_a_principal user_id)
-     | Some (_ : permission_set), Admin, (_ : Permission_set_id.t option) ->
-       Error (Holder_is_an_admin user_id)
-     | Some (_ : permission_set), Player, (_ : Permission_set_id.t option) ->
-       Error (Holder_is_a_player user_id)
-     | Some (_ : permission_set), Member, Some held ->
-       Error (Already_attached { user_id; permission_set_id = held })
-     | Some (_ : permission_set), Member, None ->
-       Ok { t with held = User_map.add user_id permission_set_id t.held })
+    (match find t permission_set_id, candidate user_id with
+     | None, (_ : candidate) -> Error (Unknown_permission_set permission_set_id)
+     | Some (_ : permission_set), Absent -> Error (Not_a_principal user_id)
+     | Some (_ : permission_set), Admin -> Error (Holder_is_an_admin user_id)
+     | Some (_ : permission_set), Player -> Error (Holder_is_a_player user_id)
+     | Some (_ : permission_set), Member -> add_holder t user_id permission_set_id)
   | A.Detached { user_id } ->
     (match held_by t user_id with
      | None -> Error (Not_attached user_id)

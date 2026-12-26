@@ -130,23 +130,29 @@ type admitted =
   ; invites : Authz_invite_state.t
   ; registrations : Authz_registration_state.t
   ; role : Authz_invite_event.role
+  ; narrowed_to : Permission_set_id.t option
   }
 
-(* What the admission spends, and the role it gives. An invitation gives its
-   role and also spends the open registration of the identity, so the identity
-   has no entry left to come back through once the person is deleted. A
-   registration gives a Member (plan C2d). *)
+(* What the admission spends, and the role and the permission set it gives. An
+   invitation gives its own and also spends the open registration of the
+   identity, so the identity has no entry left to come back through once the
+   person is deleted. A registration gives a Member (plan C2d). *)
 let spend ~invites ~registrations ~identity ~user_id ~at_ms (through : Authz_admission_event.through) =
   match through with
   | Authz_admission_event.Invite invite_id ->
     (match Authz_invite_state.consume invites invite_id ~user_id ~at_ms with
      | Error refusal -> Error (Invitation refusal)
-     | Ok (invites, role) ->
-       Ok (invites, Authz_registration_state.spend_open registrations identity ~user_id, role))
+     | Ok (invites, role, narrowed_to) ->
+       Ok
+         ( invites
+         , Authz_registration_state.spend_open registrations identity ~user_id
+         , role
+         , narrowed_to ))
   | Authz_admission_event.Registration registration_id ->
     (match Authz_registration_state.consume registrations registration_id ~identity ~user_id with
      | Error refusal -> Error (Registration refusal)
-     | Ok registrations -> Ok (invites, registrations, Authz_invite_event.Member))
+     | Ok (registrations, narrowed_to) ->
+       Ok (invites, registrations, Authz_invite_event.Member, narrowed_to))
 ;;
 
 let author_is_the_person (author : Author.t) user_id =
@@ -172,7 +178,7 @@ let admit
   else (
     match spend ~invites ~registrations ~identity ~user_id ~at_ms through with
     | Error refusal -> Error refusal
-    | Ok (invites, registrations, role) ->
+    | Ok (invites, registrations, role, narrowed_to) ->
       let { Authz_admission_event.workspace_id = given; account_home_namespace = namespace } = membership in
       (match
          User_map.mem user_id t.by_id, find_identity t identity, find_namespace t namespace
@@ -206,7 +212,7 @@ let admit
            ; deleted_identities = t.deleted_identities
            }
          in
-         Ok { principals; invites; registrations; role }))
+         Ok { principals; invites; registrations; role; narrowed_to }))
 ;;
 
 type revocation_refusal =

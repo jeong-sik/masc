@@ -233,7 +233,7 @@ let remaining ~base_path ~invite_lifetime_ms p planned =
          if matches head r expected
          then Ok (Record.head_after r, grant.expires_at_ms, admit :: tail)
          else divergence
-       | Ok (Issued _ | Revoked _) | Error _ -> divergence)
+       | Ok (Issued _ | Issued_narrowed _ | Revoked _) | Error _ -> divergence)
     | _ :: _ -> divergence
   in
   match

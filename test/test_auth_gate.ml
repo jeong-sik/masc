@@ -736,7 +736,66 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
           (refused
              (G.Permission_set_lacks
                 { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
-          (outcome trusted_demoted add_task (request (Bearer m1_pat)))))
+          (outcome trusted_demoted add_task (request (Bearer m1_pat)));
+        (* 5. Whoever joins through an invitation or an allowlist entry that names
+           the set is narrowed on their first request: no attachment was written
+           for them. *)
+        let written label = function
+          | Ok value -> value
+          | Error error -> Alcotest.failf "%s: %s" label (Authz_write.error_to_string error)
+        in
+        let invitation =
+          written
+            "the invitation"
+            (Authz_invite.issue
+               zone
+               ~admin
+               ~draw:(drawing [ "inv-m3"; String.make 64 'd' ])
+               ~now_ms
+               (Authz_invite.Narrowed_member ps_id))
+        in
+        let (_ : Authz_allowlist.registered) =
+          written
+            "the entry"
+            (Authz_allowlist.register
+               zone
+               ~admin
+               ~draw:(drawing [ "entry-m4" ])
+               ~narrowed_to:(Some ps_id)
+               (get (Authz_external_identity.google ~sub:"member-4")))
+        in
+        List.iter
+          (fun (label, name, invite) ->
+            let user_id =
+              match
+                Login.sign_in
+                  zone
+                  ~now_ms
+                  ~draw:(drawing [ "user-" ^ name; "ns-" ^ name ])
+                  ~identity:(get (Authz_external_identity.google ~sub:name))
+                  ~invite
+              with
+              | Ok (Login.Admitted { user_id; _ }) -> user_id
+              | Ok (Login.Signed_in _) | Error _ -> Alcotest.failf "%s did not join" label
+            in
+            let session_id = "sess-" ^ name in
+            let cookie = session zone ~user_id ~id:session_id in
+            let first_request access = outcome (snapshot ()) access (request (Cookie cookie)) in
+            Alcotest.(check string)
+              (label ^ " adds no task")
+              (refused
+                 (G.Permission_set_lacks
+                    { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
+              (first_request add_task);
+            Alcotest.(check string)
+              (label ^ " reads")
+              ("worker by " ^ session_id)
+              (first_request Route_access.Read_auth))
+          [ ( "who came with the invitation"
+            , "member-3"
+            , Some (E.Token_digest.of_token invitation.Authz_invite.token) )
+          ; "who is on the allowlist", "member-4", None
+          ]))
 ;;
 
 let () =

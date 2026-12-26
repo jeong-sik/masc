@@ -127,6 +127,11 @@ type admitted =
             through, or the one an invitation admission spends too. *)
   ; role : Authz_invite_event.role
         (** The role of the invitation, or [Member] through a registration. *)
+  ; narrowed_to : Authz_types.Permission_set_id.t option
+        (** The permission set that the invitation names, or the registration
+            when the person came through one. The set of a registration that an
+            invitation admission spends too is not given. {!Authz_state} puts
+            the set on the person in the step that makes them. *)
   }
 
 (** What one admission record does. [workspace_id] is the workspace of the

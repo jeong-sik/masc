@@ -42,6 +42,12 @@ let registered ?(registration_id = first) ?(identity = google) () =
   E.Registered { registration_id; identity }
 ;;
 
+let read_only = get (Permission_set_id.of_string "set-read-only")
+
+let narrowed ?(registration_id = first) ?(identity = google) () =
+  E.Registered_narrowed { registration_id; identity; permission_set_id = read_only }
+;;
+
 let removed ?(registration_id = first) () = E.Removed { registration_id }
 
 let refusal_name : S.refusal -> string = function
@@ -76,7 +82,7 @@ let check_refused label ?(author = alice) t event expected =
 
 let consume_ok t registration_id ~identity ~user_id =
   match S.consume t registration_id ~identity ~user_id with
-  | Ok t -> t
+  | Ok (t, (_ : Permission_set_id.t option)) -> t
   | Error refusal -> Alcotest.failf "not spent: %s" (consume_refusal_name refusal)
 ;;
 
@@ -110,7 +116,7 @@ let check_open label t identity expected = Alcotest.(check string) label expecte
 let an_admin_registers_an_identity () =
   let t = apply_ok S.empty (registered ()) in
   (match S.find t first with
-   | Some { S.status = S.Open; identity; registrar } ->
+   | Some { S.status = S.Open; identity; registrar; narrowed_to = None } ->
      Alcotest.(check bool) "the identity" true (X.equal identity google);
      Alcotest.(check string) "the registrar" "alice" (User_id.to_string registrar)
    | Some _ | None -> Alcotest.fail "the registration is not open as written");
@@ -131,6 +137,7 @@ let who_may_write_what () =
   List.iter
     (fun (name, author, expected) ->
       check_refused (name ^ " registers") ~author S.empty (registered ()) expected;
+      check_refused (name ^ " registers with a set") ~author S.empty (narrowed ()) expected;
       check_refused (name ^ " removes") ~author open_one (removed ()) expected)
     [ "a principal that is not an Admin", Author.Authenticated bob, "not an admin human:bob"
     ; "a service", Author.Authenticated keeper, "not an admin service:keeper-1"
@@ -214,6 +221,37 @@ let an_invitation_admission_spends_the_open_registration () =
     (S.find_consumed_by after (user "frank") = None)
 ;;
 
+(* An entry that names a permission set gives it to who joins through it. It
+   stands under the set for as long as it can let somebody in, which is what
+   keeps the set from being deleted. *)
+let a_narrowed_entry_gives_its_set () =
+  let check_under label t expected =
+    Alcotest.(check (list string))
+      label
+      expected
+      (List.map Registration_id.to_string (S.open_under t read_only))
+  in
+  let t = apply_ok S.empty (narrowed ()) in
+  let t = apply_ok t (narrowed ~registration_id:second ~identity:github ()) in
+  let t =
+    apply_ok t (registered ~registration_id:third ~identity:(identity_of (X.github ~user_id:2)) ())
+  in
+  check_under "the two that name the set" t [ "registration-1"; "registration-2" ];
+  Alcotest.(check int)
+    "none names another set"
+    0
+    (List.length (S.open_under t (get (Permission_set_id.of_string "set-other"))));
+  check_under "a removed one lets nobody in" (apply_ok t (removed ())) [ "registration-2" ];
+  match S.consume t first ~identity:google ~user_id:(user "dave") with
+  | Error refusal -> Alcotest.failf "not spent: %s" (consume_refusal_name refusal)
+  | Ok (spent, narrowed_to) ->
+    Alcotest.(check (option string))
+      "with the set"
+      (Some "set-read-only")
+      (Option.map Permission_set_id.to_string narrowed_to);
+    check_under "a spent one lets nobody else in" spent [ "registration-2" ]
+;;
+
 let nobody_spent_finds_nothing () =
   let t = apply_ok S.empty (registered ()) in
   Alcotest.(check bool) "an open one" true (S.find_consumed_by t (user "dave") = None);
@@ -259,6 +297,7 @@ let () =
         ; Alcotest.test_case "spent once" `Quick an_admission_spends_a_registration_once
         ; Alcotest.test_case "spent by an invitation" `Quick
             an_invitation_admission_spends_the_open_registration
+        ; Alcotest.test_case "names a permission set" `Quick a_narrowed_entry_gives_its_set
         ; Alcotest.test_case "who spent it" `Quick nobody_spent_finds_nothing
         ; Alcotest.test_case "texts" `Quick refusals_are_told_apart
         ] )

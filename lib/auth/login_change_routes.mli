@@ -20,7 +20,9 @@
     that the ring let changes go, so older ones are only in the log file.
     A change is [{"seq", "at_ms", "author": {"kind", ...}, "change": {"kind",
     ...}}]. No digest, token or secret is in one: {!Authz_change_view.change}
-    has no place for it.
+    has no place for it. An invitation and an allowlist entry that name a
+    permission set have it as [permission_set_id], the last member; the others
+    have no such member.
 
     {b Refusals.} The refusals of the Admin gate (401, 403, and 503 for a zone
     that cannot be trusted, which includes a stopped log). 400 for the query.

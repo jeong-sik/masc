@@ -3,23 +3,59 @@
 module R = Login_routes
 module S = Authz_state
 
+open Result.Syntax
+
 let path = "/api/v1/auth/allowlist"
 
 let refused status text = R.json status [ "error", `String text ]
 
-let identity_of_body body =
+let json_of_text body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
-  | json ->
-    (match Authz_body.of_yojson json with
-     | Error error -> Error (Authz_body.error_to_string error)
-     | Ok body ->
-       (match Authz_external_identity.of_body body with
-        | Error error -> Error (Authz_external_identity.body_error_to_string error)
-        | Ok Authz_external_identity.Local_operator ->
-          Error "local_operator is a host-local identity and cannot be registered on the allowlist"
-        | Ok ((Authz_external_identity.Google _ | Authz_external_identity.Github _) as identity) ->
-          Ok identity))
+  | json -> Result.map_error Authz_body.error_to_string (Authz_body.of_yojson json)
+;;
+
+let permission_set_member = "permission_set_id"
+
+(* The body that names the identity, and the permission set that stands behind
+   it as the last member. Without that member the whole body is the
+   identity. *)
+let split_permission_set body =
+  match (body : Authz_body.t) with
+  | Authz_body.Object members ->
+    (match List.rev members with
+     | (name, value) :: identity when String.equal name permission_set_member ->
+       let* text =
+         Option.to_result
+           ~none:(permission_set_member ^ " is the id of a permission set, a string")
+           (Authz_body.string_value value)
+       in
+       let* permission_set_id =
+         Result.map_error
+           (fun error -> "the permission set id is refused: " ^ Authz_id.error_to_string error)
+           (Authz_types.Permission_set_id.of_string text)
+       in
+       let* identity =
+         Result.map_error Authz_body.error_to_string (Authz_body.object_ (List.rev identity))
+       in
+       Ok (identity, Some permission_set_id)
+     | [] | (_ : string * Authz_body.t) :: _ -> Ok (body, None))
+  | Authz_body.Null
+  | Authz_body.Bool _
+  | Authz_body.Int _
+  | Authz_body.String _
+  | Authz_body.List _ -> Ok (body, None)
+;;
+
+let registration_of_body body =
+  let* body = json_of_text body in
+  let* identity, narrowed_to = split_permission_set body in
+  match Authz_external_identity.of_body identity with
+  | Error error -> Error (Authz_external_identity.body_error_to_string error)
+  | Ok Authz_external_identity.Local_operator ->
+    Error "local_operator is a host-local identity and cannot be registered on the allowlist"
+  | Ok ((Authz_external_identity.Google _ | Authz_external_identity.Github _) as identity) ->
+    Ok (identity, narrowed_to)
 ;;
 
 let registration_status = function
@@ -36,11 +72,12 @@ let registration_status = function
 ;;
 
 (* What the state says of a registration record that an Admin's session wrote.
-   Only the registration itself, the author, and the mode can refuse it; the
-   other refusals are of other kinds of record, or of a record that closes a
-   reduction, which this one does not. *)
+   Only the registration itself, the permission set it names, the author, and
+   the mode can refuse it; the other refusals are of other kinds of record, or
+   of a record that closes a reduction, which this one does not. *)
 let state_status = function
   | S.Registration refusal -> registration_status refusal
+  | S.Permission_set refusal -> Login_permission_set_routes.permission_set_status refusal
   | S.Author_inactive (_ : Authz_types.User_id.t) | S.Revocation_pending (_ : Authz_records.Subject.t) ->
     R.Forbidden_403
   | S.Before_bootstrap (_ : Authz_record.Kind.t) | S.Accounts_off (_ : Authz_record.Kind.t) ->
@@ -92,7 +129,6 @@ let state_status = function
   | S.Purge_unreadable _
   | S.Permission_set_unreadable _
   | S.Permission_set_attachment_unreadable _
-  | S.Permission_set _
   | S.Purge _ -> R.Internal_error_500
 ;;
 
@@ -109,10 +145,10 @@ let register (t : R.t) request ~body =
   match R.acting t request with
   | Error answer -> answer
   | Ok ((_ : Authz_browser_session.Cookie.t), { Authz_browser_session.user_id = admin; _ }) ->
-    (match identity_of_body body with
+    (match registration_of_body body with
      | Error text -> refused R.Bad_request_400 text
-     | Ok identity ->
-       (match Authz_allowlist.register t.R.zone ~admin ~draw:t.R.draw identity with
+     | Ok (identity, narrowed_to) ->
+       (match Authz_allowlist.register t.R.zone ~admin ~draw:t.R.draw ~narrowed_to identity with
         | Error error -> failed error
         | Ok { Authz_allowlist.registration_id; previously_deleted } ->
           R.json
@@ -160,6 +196,7 @@ let entry state (registration_id, (registration : Authz_registration_state.regis
       (`Assoc
           ([ "registration_id", `String (Authz_types.Registration_id.to_string registration_id)
            ; "identity", Authz_body.to_yojson identity
+           ; "permission_set", Login_permission_set_routes.named state registration.narrowed_to
            ; "registrar", `String (Authz_types.User_id.to_string registration.registrar)
            ; "status", `String (status_name state registration_id registration)
            ]

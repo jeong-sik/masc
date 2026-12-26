@@ -20,6 +20,7 @@ type invitation =
   { token_digest : E.Token_digest.t
   ; expires_at_ms : int
   ; role : E.role
+  ; narrowed_to : Permission_set_id.t option
   ; issuer : issuer
   ; status : status
   }
@@ -51,6 +52,20 @@ let find_consumed_by t user_id =
       | Consumed spender -> User_id.equal spender user_id
       | Open | Cut_off | Revoked -> false)
     (Invite_map.to_seq t.by_id)
+;;
+
+let open_under t permission_set_id ~at_ms =
+  List.filter_map
+    (fun (invite_id, invitation) ->
+      match invitation with
+      | { status = Open; narrowed_to = Some narrowed_to; expires_at_ms; _ }
+        when Permission_set_id.equal narrowed_to permission_set_id && at_ms < expires_at_ms ->
+        Some invite_id
+      | { status = Open | Cut_off | Revoked | Consumed (_ : User_id.t)
+        ; narrowed_to = None | Some (_ : Permission_set_id.t)
+        ; _
+        } -> None)
+    (bindings t)
 ;;
 
 let cut_off t user_id =
@@ -96,14 +111,18 @@ let refusal_to_string = function
   | Not_an_invite_author author -> Author.label author ^ " does not write invitations"
 ;;
 
-let issue t ~issuer ~invite_id ~token_digest ~expires_at_ms ~role =
+let issue t ~issuer ~invite_id ~token_digest ~expires_at_ms ~role ~narrowed_to =
   let digest_key = E.Token_digest.to_hex token_digest in
   match Invite_map.mem invite_id t.by_id, Digest_map.find_opt digest_key t.by_digest with
   | true, (None | Some _) -> Error (Already_issued invite_id)
   | false, Some holder -> Error (Token_digest_taken holder)
   | false, None ->
     Ok
-      { by_id = Invite_map.add invite_id { token_digest; expires_at_ms; role; issuer; status = Open } t.by_id
+      { by_id =
+          Invite_map.add
+            invite_id
+            { token_digest; expires_at_ms; role; narrowed_to; issuer; status = Open }
+            t.by_id
       ; by_digest = Digest_map.add digest_key invite_id t.by_digest
       }
 ;;
@@ -147,12 +166,13 @@ let consume t invite_id ~user_id ~at_ms =
   | Some { status = Consumed _; _ } -> Error (Invitation_consumed invite_id)
   | Some { status = Open | Cut_off; expires_at_ms; _ } when at_ms >= expires_at_ms ->
     Error (Invitation_expired { invite_id; expires_at_ms; at_ms })
-  | Some ({ status = Open | Cut_off; role; _ } as invitation) ->
+  | Some ({ status = Open | Cut_off; role; narrowed_to; _ } as invitation) ->
     Ok
       ( { t with
           by_id = Invite_map.add invite_id { invitation with status = Consumed user_id } t.by_id
         }
-      , role )
+      , role
+      , narrowed_to )
 ;;
 
 (* The author is matched before the event, so a branch says what each author
@@ -160,16 +180,42 @@ let consume t invite_id ~user_id ~at_ms =
 let apply t ~(author : Author.t) ~is_admin (event : E.t) =
   match author, event with
   | Author.Local_operator, E.Issued { invite_id; token_digest; expires_at_ms; role = E.Admin } ->
-    issue t ~issuer:Local_operator_issued ~invite_id ~token_digest ~expires_at_ms ~role:E.Admin
-  | Author.Local_operator, E.Issued { role = E.Member | E.Player; _ } ->
+    issue
+      t
+      ~issuer:Local_operator_issued
+      ~invite_id
+      ~token_digest
+      ~expires_at_ms
+      ~role:E.Admin
+      ~narrowed_to:None
+  | Author.Local_operator, (E.Issued { role = E.Member | E.Player; _ } | E.Issued_narrowed _) ->
     Error Local_operator_invites_only_admins
   | Author.Local_operator, E.Revoked { invite_id } -> revoke t ~invite_id
   | Author.Authenticated (Principal.Human id), E.Issued { invite_id; token_digest; expires_at_ms; role }
-    when is_admin id -> issue t ~issuer:(Admin_issued id) ~invite_id ~token_digest ~expires_at_ms ~role
+    when is_admin id ->
+    issue
+      t
+      ~issuer:(Admin_issued id)
+      ~invite_id
+      ~token_digest
+      ~expires_at_ms
+      ~role
+      ~narrowed_to:None
+  | ( Author.Authenticated (Principal.Human id)
+    , E.Issued_narrowed { invite_id; token_digest; expires_at_ms; permission_set_id } )
+    when is_admin id ->
+    issue
+      t
+      ~issuer:(Admin_issued id)
+      ~invite_id
+      ~token_digest
+      ~expires_at_ms
+      ~role:E.Member
+      ~narrowed_to:(Some permission_set_id)
   | Author.Authenticated (Principal.Human id), E.Revoked { invite_id } when is_admin id ->
     revoke t ~invite_id
-  | Author.Authenticated ((Principal.Human _ | Principal.Service _) as principal), (E.Issued _ | E.Revoked _)
-    -> Error (Author_is_not_an_admin principal)
+  | ( Author.Authenticated ((Principal.Human _ | Principal.Service _) as principal)
+    , (E.Issued _ | E.Issued_narrowed _ | E.Revoked _) ) -> Error (Author_is_not_an_admin principal)
   | ( (Author.System_cron | Author.System_maintenance)
-    , (E.Issued _ | E.Revoked _) ) -> Error (Not_an_invite_author author)
+    , (E.Issued _ | E.Issued_narrowed _ | E.Revoked _) ) -> Error (Not_an_invite_author author)
 ;;

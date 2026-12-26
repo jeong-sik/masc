@@ -134,6 +134,7 @@ let permission_set_status = function
   | Pss.Already_created (_ : Authz_types.Permission_set_id.t)
   | Pss.Name_taken { name = _; holder = _ }
   | Pss.Still_held { permission_set_id = _; holders = _ }
+  | Pss.Still_named { permission_set_id = _; ways_in = _ }
   | Pss.Holder_is_an_admin (_ : Authz_types.User_id.t)
   | Pss.Holder_is_a_player (_ : Authz_types.User_id.t)
   | Pss.Already_attached { user_id = _; permission_set_id = _ } -> R.Conflict_409
@@ -247,7 +248,21 @@ let scope_to_yojson scope =
       | Authz_body.Object _ ) -> Error "scope body shape changed unexpectedly"
 ;;
 
-let entry state (permission_set_id, (set : Pss.permission_set)) =
+let named state = function
+  | None -> `Null
+  | Some permission_set_id ->
+    let name =
+      Option.map
+        (fun (set : Pss.permission_set) -> E.Name.to_string set.definition.E.name)
+        (Pss.find state.S.permission_sets permission_set_id)
+    in
+    `Assoc
+      [ "permission_set_id", `String (Authz_types.Permission_set_id.to_string permission_set_id)
+      ; "name", Json_encode.string_opt name
+      ]
+;;
+
+let entry state ~at_ms (permission_set_id, (set : Pss.permission_set)) =
   let* scope = scope_to_yojson set.definition.E.scope in
   let permissions =
     List.map
@@ -259,6 +274,7 @@ let entry state (permission_set_id, (set : Pss.permission_set)) =
       (fun user_id -> `String (Authz_types.User_id.to_string user_id))
       (Pss.holders state.S.permission_sets permission_set_id)
   in
+  let { Pss.invitations; registrations } = S.ways_in state ~at_ms permission_set_id in
   Ok
     (`Assoc
         [ "permission_set_id", `String (Authz_types.Permission_set_id.to_string permission_set_id)
@@ -266,6 +282,8 @@ let entry state (permission_set_id, (set : Pss.permission_set)) =
         ; "permissions", `List permissions
         ; "scope", scope
         ; "holders", `List holders
+        ; "open_invitations", `Int (List.length invitations)
+        ; "open_registrations", `Int (List.length registrations)
         ; ( "revocation_pending"
           , `Bool (S.is_held state (Authz_records.Subject.Permission_set permission_set_id)) )
         ; "created_at_ms", `Int set.created_at_ms
@@ -294,10 +312,11 @@ let list (t : R.t) request =
   match R.admin_reading t request with
   | Error answer -> answer
   | Ok state ->
+    let at_ms = R.ms_of (t.R.now ()) in
     let rec entries acc = function
       | [] -> Ok (List.rev acc)
       | one :: rest ->
-        let* json = entry state one in
+        let* json = entry state ~at_ms one in
         entries (json :: acc) rest
     in
     (match entries [] (Pss.bindings state.S.permission_sets) with

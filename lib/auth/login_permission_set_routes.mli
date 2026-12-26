@@ -3,15 +3,16 @@
 
 (** What the permission set Admin routes answer
     (RFC a-person-is-narrowed-inside-their-role, L2):
-    - [GET /api/v1/auth/permission-sets] lists existing permission sets and
-      their holders, and the names a set can be made of;
+    - [GET /api/v1/auth/permission-sets] lists existing permission sets, their
+      holders and who can still join with them, and the names a set can be made
+      of;
     - [POST /api/v1/auth/permission-sets] creates a permission set;
     - [PUT /api/v1/auth/permission-sets/<id>] revises an existing permission
       set;
-    - [DELETE /api/v1/auth/permission-sets/<id>] deletes an unheld permission
-      set;
+    - [DELETE /api/v1/auth/permission-sets/<id>] deletes a permission set that
+      nobody holds and nobody can still join with;
     - [POST /api/v1/auth/members/<id>/permission-set] attaches a permission
-      set to a Member;
+      set to a Member, in the place of the one they hold;
     - [DELETE /api/v1/auth/members/<id>/permission-set] detaches the
       permission set held by a principal.
 
@@ -37,6 +38,18 @@
     [<path>/<permission_set_id>]. *)
 val path : string
 
+(** The status of a refusal of {!Authz_permission_set_state}: 403 for an author
+    who is not an Admin that acts, 404 for a set or a person that is not there,
+    and 409 for a set or a person that is there and does not take the change.
+    The routes that let somebody in with a set answer with it too
+    ({!Login_invite_routes}, {!Login_allowlist_routes}). *)
+val permission_set_status : Authz_permission_set_state.refusal -> Login_routes.status
+
+(** The permission set that an invitation or an allowlist entry names, as their
+    lists show it: [null], or [{"permission_set_id": ..., "name": ...}] with a
+    [name] that is [null] when the set was deleted since. *)
+val named : Authz_state.t -> Authz_types.Permission_set_id.t option -> Yojson.Safe.t
+
 (** [GET /api/v1/auth/permission-sets]. A 200
     [{"permission_sets": [...], "member_permissions": [...], "effects": [...]}].
     [member_permissions] is every permission the Member role holds and
@@ -46,7 +59,10 @@ val path : string
     carries [permission_set_id], [name], [permissions] (canonical
     {!Masc_domain.permission_to_string} labels), [scope]
     ([{"runtimes": ..., "allowed_effects": ...}]), [holders] (the user ids of
-    non-deleted principals holding the set), [revocation_pending] (whether a
+    non-deleted principals holding the set), [open_invitations] and
+    [open_registrations] (how many invitations and allowlist entries name the
+    set and can still let somebody in: while there is one, or a holder, the set
+    is not deleted), [revocation_pending] (whether a
     revision was given up before it reached the log: until the set is revised
     again it keeps none of its [permissions] and no Keeper turn runs under
     it), [created_at_ms], and [revised_at_ms]. The request is a safe read
@@ -78,7 +94,9 @@ val revise
 
 (** [DELETE /api/v1/auth/permission-sets/<id>]. An invalid id is a 400, an
     unknown set is a 404, a set still held by an active or disabled principal
-    is a 409 (RFC §8 Q6), and success is a 204. *)
+    is a 409 (RFC §8 Q6), and so is one that an open invitation or allowlist
+    entry names: the answer lists their ids, and the set is deleted once they
+    are revoked or removed. Success is a 204. *)
 val delete
   :  Login_routes.t
   -> Authz_browser_request.request
@@ -86,9 +104,11 @@ val delete
   -> Login_routes.answer
 
 (** [POST /api/v1/auth/members/<id>/permission-set]. [body] is
-    [{"permission_set_id": "..."}]. An invalid [user_id] or body is a 400, an
-    unknown principal or permission set is a 404, an Admin, a Player, or a
-    Member who already holds a set is a 409, and success is a 204. *)
+    [{"permission_set_id": "..."}]. A Member who holds another set holds this
+    one instead from the one record on, and has the whole role at no time in
+    between. An invalid [user_id] or body is a 400, an unknown principal or
+    permission set is a 404, an Admin, a Player, or a Member who holds this very
+    set is a 409 ({!Authz_permission_set.attach}), and success is a 204. *)
 val attach_member
   :  Login_routes.t
   -> Authz_browser_request.request

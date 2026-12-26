@@ -38,15 +38,21 @@ let entry_of record =
 let github n = get (Authz_external_identity.github ~user_id:n)
 let sub s = get (Authz_external_identity.google ~sub:s)
 
+let narrowed_to = function
+  | None -> ""
+  | Some permission_set_id -> " with " ^ Permission_set_id.to_string permission_set_id
+;;
+
 (* One line per case, so a test names the change and the ids it holds. *)
 let describe : V.change -> string = function
   | V.Mode_changed _ -> "mode"
-  | V.Invite_issued { invite_id; role; expires_at_ms } ->
+  | V.Invite_issued { invite_id; role; expires_at_ms; permission_set_id } ->
     Printf.sprintf
-      "invite_issued %s %s %d"
+      "invite_issued %s %s %d%s"
       (Invite_id.to_string invite_id)
       (Authz_invite_event.role_label role)
       expires_at_ms
+      (narrowed_to permission_set_id)
   | V.Invite_revoked { invite_id } -> "invite_revoked " ^ Invite_id.to_string invite_id
   | V.Person_joined { user_id; identity = _; through = _ } ->
     "joined " ^ User_id.to_string user_id
@@ -58,8 +64,8 @@ let describe : V.change -> string = function
   | V.Person_disabled { user_id } -> "disabled " ^ User_id.to_string user_id
   | V.Person_enabled { user_id } -> "enabled " ^ User_id.to_string user_id
   | V.Person_deleted { user_id; identity = _ } -> "deleted " ^ User_id.to_string user_id
-  | V.Allowlist_registered { registration_id; identity = _ } ->
-    "registered " ^ Registration_id.to_string registration_id
+  | V.Allowlist_registered { registration_id; identity = _; permission_set_id } ->
+    "registered " ^ Registration_id.to_string registration_id ^ narrowed_to permission_set_id
   | V.Allowlist_removed { registration_id } ->
     "removed " ^ Registration_id.to_string registration_id
   | V.Permission_set_created { permission_set_id } ->
@@ -104,6 +110,19 @@ let invite_issued_and_revoked () =
     record ~author:operator ~kind:K.Invite (Authz_invite_event.to_body issued)
   in
   check_change "issued" "invite_issued inv-1 member 5000" issued_record;
+  check_change
+    "issued with a permission set"
+    "invite_issued inv-1 member 5000 with set-1"
+    (record
+       ~author:alice
+       ~kind:K.Invite
+       (Authz_invite_event.to_body
+          (Authz_invite_event.Issued_narrowed
+             { invite_id
+             ; token_digest = Authz_invite_event.Token_digest.of_token "a-token"
+             ; expires_at_ms = 5000
+             ; permission_set_id = id Permission_set_id.of_string "set-1"
+             })));
   let entry = entry_of issued_record in
   Alcotest.(check int) "seq" 1 entry.V.seq;
   Alcotest.(check int) "at_ms" 1000 entry.V.at_ms;
@@ -167,6 +186,15 @@ let allowlist_changes () =
     "registered reg-1"
     (registration
        (Authz_registration_event.Registered { registration_id; identity = sub "abc" }));
+  check_change
+    "registered with a permission set"
+    "registered reg-1 with set-1"
+    (registration
+       (Authz_registration_event.Registered_narrowed
+          { registration_id
+          ; identity = sub "abc"
+          ; permission_set_id = id Permission_set_id.of_string "set-1"
+          }));
   check_change
     "removed"
     "removed reg-1"

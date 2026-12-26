@@ -17,9 +17,15 @@ let first = invite_of "invite-1"
 let second = invite_of "invite-2"
 let digest_of = E.Token_digest.of_token
 let alice = Principal.Human (get (User_id.of_string "alice"))
+let read_only = get (Permission_set_id.of_string "set-read-only")
 
 let issued ?(invite_id = first) ?(token = "token-1") ?(role = E.Admin) () =
   E.Issued { invite_id; token_digest = digest_of token; expires_at_ms = 10; role }
+;;
+
+let narrowed ?(invite_id = first) ?(token = "token-1") () =
+  E.Issued_narrowed
+    { invite_id; token_digest = digest_of token; expires_at_ms = 10; permission_set_id = read_only }
 ;;
 
 let refusal_name : I.refusal -> string = function
@@ -67,6 +73,7 @@ let the_local_operator_issues_an_admin_invitation () =
    | Some
        { I.status = I.Open
        ; role = E.Admin
+       ; narrowed_to = None
        ; expires_at_ms = 10
        ; issuer = I.Local_operator_issued
        ; token_digest
@@ -89,6 +96,11 @@ let who_may_write_what () =
     I.empty
     (issued ~role:E.Member ())
     "local operator invites only admins";
+  check_refused
+    "a narrowed member by the local operator"
+    I.empty
+    (narrowed ())
+    "local operator invites only admins";
   let bob = Principal.Human (get (User_id.of_string "bob")) in
   let keeper = Principal.Service (get (Service_id.of_string "keeper-1")) in
   List.iter
@@ -101,7 +113,10 @@ let who_may_write_what () =
             (apply_ok I.empty (issued ()))
             event
             expected)
-        [ issued ~invite_id:second ~token:"token-2" (); E.Revoked { invite_id = first } ])
+        [ issued ~invite_id:second ~token:"token-2" ()
+        ; narrowed ~invite_id:second ~token:"token-2" ()
+        ; E.Revoked { invite_id = first }
+        ])
     [ bob, "not an admin human:bob"; keeper, "not an admin service:keeper-1" ];
   List.iter
     (fun author ->
@@ -146,7 +161,7 @@ let a_revocation () =
 ;;
 
 let consume_name = function
-  | Ok (_, role) -> "ok " ^ E.role_label role
+  | Ok ((_ : I.t), role, (_ : Permission_set_id.t option)) -> "ok " ^ E.role_label role
   | Error refusal -> I.consume_refusal_to_string refusal
 ;;
 
@@ -165,8 +180,9 @@ let an_admission_spends_an_invitation_once () =
     (consume_name (I.consume t first ~user_id:bob ~at_ms:10));
   match I.consume t first ~user_id:bob ~at_ms:9 with
   | Error refusal -> Alcotest.failf "refused: %s" (I.consume_refusal_to_string refusal)
-  | Ok (spent, role) ->
+  | Ok (spent, role, narrowed_to) ->
     Alcotest.(check string) "the role" "admin" (E.role_label role);
+    Alcotest.(check bool) "it names no permission set" true (Option.is_none narrowed_to);
     check_status "spent" spent first "consumed by bob";
     check_status "the state before is as it was" t first "open";
     Alcotest.(check string)
@@ -224,7 +240,7 @@ let an_invitation_keeps_who_issued_it () =
   let revoked = apply_ok both (E.Revoked { invite_id = first }) in
   Alcotest.(check string) "after its revocation" "local operator" (issuer_name (I.find revoked first));
   match I.consume both second ~user_id:alice_id ~at_ms:1 with
-  | Ok (spent, _role) ->
+  | Ok (spent, (_ : E.role), (_ : Permission_set_id.t option)) ->
     Alcotest.(check string) "after an admission spends it" "admin alice" (issuer_name (I.find spent second))
   | Error _ -> Alcotest.fail "the admission was refused"
 ;;
@@ -246,9 +262,46 @@ let an_invitation_is_found_by_who_spent_it () =
   Alcotest.(check string) "a revoked invitation" "none" (spent_by_name t bob);
   match I.consume t first ~user_id:bob ~at_ms:1 with
   | Error refusal -> Alcotest.failf "refused: %s" (I.consume_refusal_to_string refusal)
-  | Ok (spent, _role) ->
+  | Ok (spent, (_ : E.role), (_ : Permission_set_id.t option)) ->
     Alcotest.(check string) "the one bob spent" "invite-1 consumed by bob" (spent_by_name spent bob);
     Alcotest.(check string) "another principal" "none" (spent_by_name spent alice_id)
+;;
+
+(* An invitation that names a permission set makes a Member and gives them the
+   set. It stands under the set for as long as it can let somebody in, which is
+   what keeps the set from being deleted. *)
+let a_narrowed_invitation_gives_its_set () =
+  let bob = get (User_id.of_string "bob") in
+  let by_alice = Author.Authenticated alice in
+  let under ?(at_ms = 9) t permission_set_id =
+    List.map Invite_id.to_string (I.open_under t permission_set_id ~at_ms)
+  in
+  let check_under label t expected = Alcotest.(check (list string)) label expected (under t read_only) in
+  let t = apply_ok ~author:by_alice I.empty (narrowed ()) in
+  let t = apply_ok ~author:by_alice t (narrowed ~invite_id:second ~token:"token-2" ()) in
+  let t =
+    apply_ok
+      ~author:by_alice
+      t
+      (issued ~invite_id:(invite_of "invite-3") ~token:"token-3" ~role:E.Member ())
+  in
+  check_under "the two that name the set" t [ "invite-1"; "invite-2" ];
+  Alcotest.(check (list string)) "none once they expired" [] (under ~at_ms:10 t read_only);
+  Alcotest.(check (list string))
+    "none names another set"
+    []
+    (under t (get (Permission_set_id.of_string "set-other")));
+  check_under "a revoked one lets nobody in" (apply_ok ~author:by_alice t (E.Revoked { invite_id = first })) [ "invite-2" ];
+  check_under "nor does one whose issuer ended" (I.cut_off t alice_id) [];
+  match I.consume t first ~user_id:bob ~at_ms:9 with
+  | Error refusal -> Alcotest.failf "refused: %s" (I.consume_refusal_to_string refusal)
+  | Ok (spent, role, narrowed_to) ->
+    Alcotest.(check string) "a Member" "member" (E.role_label role);
+    Alcotest.(check (option string))
+      "with the set"
+      (Some "set-read-only")
+      (Option.map Permission_set_id.to_string narrowed_to);
+    check_under "a spent one lets nobody else in" spent [ "invite-2" ]
 ;;
 
 let refusals_are_told_apart () =
@@ -285,6 +338,7 @@ let () =
         ; Alcotest.test_case "spent once" `Quick an_admission_spends_an_invitation_once
         ; Alcotest.test_case "who issued it" `Quick an_invitation_keeps_who_issued_it
         ; Alcotest.test_case "who spent it" `Quick an_invitation_is_found_by_who_spent_it
+        ; Alcotest.test_case "names a permission set" `Quick a_narrowed_invitation_gives_its_set
         ; Alcotest.test_case "texts" `Quick refusals_are_told_apart
         ] )
     ]

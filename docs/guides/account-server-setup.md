@@ -371,6 +371,8 @@ requests below.
   CSRF token, as for invitations. The body is
   `{"provider":"github","user_id":<id>}` or
   `{"provider":"google","sub":"<sub>"}`, with the members in this order.
+  A last member `"permission_set_id":"<id>"` is optional: the person then
+  holds that permission set from the moment they join.
   A GitHub login can change, so the key is the numeric user id:
   `gh api users/<login> --jq .id`. The answer names a `registration_id`;
   `DELETE /api/v1/auth/allowlist/<registration_id>` removes the entry.

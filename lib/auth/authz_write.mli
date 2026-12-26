@@ -64,10 +64,12 @@ val write
   -> (Authz_body.t, Authz_body.error) result
   -> (unit, error) result
 
-(** {!write}, for a record that the state takes from the log of an earlier
-    version and that nobody writes any more. [refused] reads the state the
-    record lands on, once the state took the record, and its refusal is told as
-    one of the state: [Commit_failed (Refused _)], and nothing was written. *)
+(** {!write}, for a record that the state takes and that is not always written:
+    one from the log of an earlier version that nobody writes any more, or one
+    that says something only in some states ({!Authz_permission_set.attach}).
+    [refused] reads the state the record lands on, once the state took the
+    record, and its refusal is told as one of the state:
+    [Commit_failed (Refused _)], and nothing was written. *)
 val write_unless
   :  Authz_zone.t
   -> refused:(Authz_state.t -> Authz_state.refusal option)

@@ -155,7 +155,12 @@ let not_invited_text = Login.refusal_to_string Login.Not_invited
 module Allowlist = Authz_allowlist
 
 let register_result t ~admin ~registration_id identity =
-  Allowlist.register t.zone ~admin ~draw:(drawing [ registration_id ]) identity
+  Allowlist.register
+    t.zone
+    ~admin
+    ~draw:(drawing [ registration_id ])
+    ~narrowed_to:None
+    identity
 ;;
 
 (* An entry of the allowlist that [admin] writes for [identity] (plan C2d). *)
@@ -267,12 +272,17 @@ let an_expired_invitation_is_refused () =
 (* A second Admin issued an invitation and kept its link. *)
 let kept_token = String.make 64 'd'
 
-let with_a_kept_link f =
+let with_a_second_admin f =
   with_installation (fun t ->
     let admin = admitted_id (sign_in t ~identity:(google "111") ~invite:(digest t.admin_token)) in
     issue t ~admin ~invite_id:"invite-2" ~token:(String.make 64 'b');
     let issuer = admitted_id (sign_in t ~identity:(google "222") ~invite:(digest (String.make 64 'b'))) in
     admin_event t ~by:admin (Authz_admin_event.Granted { user_id = issuer });
+    f t ~admin ~issuer)
+;;
+
+let with_a_kept_link f =
+  with_a_second_admin (fun t ~admin ~issuer ->
     issue t ~admin:issuer ~invite_id:"invite-kept" ~token:kept_token;
     f t ~admin ~issuer)
 ;;
@@ -341,6 +351,44 @@ let an_issuer_demoted_during_the_sign_in_lets_nobody_in () =
       !(t.clock)
     in
     lets_nobody_in "demoted meanwhile" t ~now_ms)
+;;
+
+(* The permission set of a kept link may be deleted once its issuer ended, as
+   the link lets nobody in. Who follows it is told of the issuer, as for every
+   kept link. The missing set would read as a server that cannot write now,
+   and they would try again for nothing. *)
+let a_kept_link_whose_set_is_gone_ends_with_its_issuer () =
+  let written = function
+    | Ok value -> value
+    | Error error -> Alcotest.failf "fixture record refused: %s" (Authz_write.error_to_string error)
+  in
+  with_a_second_admin (fun t ~admin ~issuer ->
+    let set =
+      written
+        (Authz_permission_set.create
+           t.zone
+           ~admin
+           ~draw:(drawing [ "set-1" ])
+           { Authz_permission_set_event.name = get (Authz_permission_set_event.Name.of_string "read only")
+           ; permissions = Authz_permission_set_event.Permissions.of_list [ Masc_domain.CanReadState ]
+           ; scope =
+               { Authz_permission_set_event.runtimes = Runtime_scope.all
+               ; allowed_effects = Effect_scope.all
+               }
+           })
+    in
+    let (_ : Authz_invite.issued) =
+      written
+        (Authz_invite.issue
+           t.zone
+           ~admin:issuer
+           ~draw:(drawing [ "invite-kept"; kept_token ])
+           ~now_ms:(now_ms t.clock)
+           (Authz_invite.Narrowed_member set))
+    in
+    demote t ~admin ~issuer;
+    written (Authz_permission_set.delete t.zone ~admin set);
+    lets_nobody_in "its set deleted" t ~now_ms:(now_ms t.clock))
 ;;
 
 let a_disabled_principal_does_not_sign_in () =
@@ -554,11 +602,13 @@ let a_taken_registration_id_is_drawn_again () =
             t.zone
             ~admin
             ~draw:(drawing [ "registration-1"; "registration-2" ])
+            ~narrowed_to:None
             (google "222")));
     Alcotest.(check string)
       "an id that is not one"
       "a drawn id was refused: empty"
-      (allowlist_word (Allowlist.register t.zone ~admin ~draw:(fun () -> "") (google "444"))))
+      (allowlist_word
+         (Allowlist.register t.zone ~admin ~draw:(fun () -> "") ~narrowed_to:None (google "444"))))
 ;;
 
 (* Both logins check the invitation before either commits: the draw yields,
@@ -790,6 +840,8 @@ let () =
         ; Alcotest.test_case "expired" `Quick an_expired_invitation_is_refused
         ; Alcotest.test_case "a kept link" `Quick a_kept_link_ends_with_its_issuer
         ; Alcotest.test_case "demoted during the sign-in" `Quick an_issuer_demoted_during_the_sign_in_lets_nobody_in
+        ; Alcotest.test_case "a kept link whose set is gone" `Quick
+            a_kept_link_whose_set_is_gone_ends_with_its_issuer
         ; Alcotest.test_case "disabled" `Quick a_disabled_principal_does_not_sign_in
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "deleted, then again" `Quick a_deleted_identity_joins_again_as_someone_new

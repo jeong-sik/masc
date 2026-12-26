@@ -714,6 +714,59 @@ let a_change_names_its_author_and_what_it_changed () =
     | [] -> Alcotest.fail "no changes")
 ;;
 
+(* The change of a link or an allowlist entry says which permission set comes
+   with it, by the id that the change of an attachment has. A way in without a
+   set does not have the member. *)
+let a_way_in_shows_the_set_it_names () =
+  with_ring (fun t ->
+    let admin = Some t.admin in
+    let written label answer =
+      Alcotest.(check int) (label ^ ": " ^ answer.R.body) 200 (code answer);
+      answer
+    in
+    let set =
+      match
+        member
+          "permission_set_id"
+          (written
+             "a permission set"
+             (Login_permission_set_routes.create
+                t.routes
+                (request admin)
+                ~body:
+                  {|{"name":"read only","permissions":["CanReadState"],"scope":{"runtimes":"all","allowed_effects":"all"}}|}))
+      with
+      | Some (`String id) -> id
+      | _ -> Alcotest.fail "no permission set"
+    in
+    let issue body = Login_invite_routes.issue t.routes (request admin) ~body in
+    let register body = A.register t.routes (request admin) ~body in
+    List.iter
+      (fun (label, write, body, kind, shown) ->
+        let (_ : R.answer) = written label (write body) in
+        match changes_of (read_changes t t.admin) with
+        | newest :: _ ->
+          Alcotest.(check string) (label ^ ": the newest change") kind (kind_of newest);
+          Alcotest.(check (option json))
+            (label ^ ": the set")
+            (Option.bind shown text)
+            (field "permission_set_id" (object_field "change" newest))
+        | [] -> Alcotest.failf "%s: no changes" label)
+      [ ( "a link with a set"
+        , issue
+        , Printf.sprintf {|{"role":"member","permission_set_id":%S}|} set
+        , "invite_issued"
+        , Some set )
+      ; "a link without one", issue, {|{"role":"member"}|}, "invite_issued", None
+      ; ( "an entry with a set"
+        , register
+        , Printf.sprintf {|{"provider":"github","user_id":7,"permission_set_id":%S}|} set
+        , "allowlist_registered"
+        , Some set )
+      ; "an entry without one", register, {|{"provider":"github","user_id":8}|}, "allowlist_registered", None
+      ])
+;;
+
 (* What an Admin did to somebody else is shown, with whose it was. What a
    person did with their own is not, so the changes that matter are not lost
    among sign-ins and sign-outs. *)
@@ -814,6 +867,10 @@ let () =
             "a change names its author and what it changed"
             `Quick
             a_change_names_its_author_and_what_it_changed
+        ; Alcotest.test_case
+            "a way in shows the set it names"
+            `Quick
+            a_way_in_shows_the_set_it_names
         ; Alcotest.test_case
             "ending what is somebody else's is shown"
             `Quick

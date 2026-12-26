@@ -78,14 +78,24 @@ module Board = struct
       and+ designs = need "designs" (many card) and+ next = next in
       waiting, cards, designs, next)
 
-  type story = { drafts : draft list; rounds : string list; next : int option }
+  let pin = closed (
+      let+ id = need "id" from_one and+ draft = need "draft" from_one and+ frame = need "frame" text
+      and+ x = need "x" count and+ y = need "y" count and+ mark = may "mark" any_text and+ on = may "on" any_text
+      and+ say = need "say" any_text and+ _ = need "at" number in
+      let there = String.concat " " (Option.to_list mark @ Option.to_list on) in
+      id, Printf.sprintf "%d at %s (%d, %d) [%s]: %s" draft frame x y there say)
+
+  let readers = need "readers" (many any_text)
+
+  type story = {
+    drafts : draft list; rounds : string list; pins : (int * string) list; let_in : string list; next : int option }
 
   let story = closed (
       let+ _ = need "design" text and+ _ = need "brief" any_text and+ _ = need "lang" any_text
-      and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ _ = need "readers" (many any_text)
+      and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ let_in = readers
       and+ drafts = need "drafts" (many draft) and+ rounds = need "rounds" (many round)
-      and+ _ = need "pins" nothing_in_it and+ _ = need "releases" nothing_in_it and+ next = next in
-      { drafts; rounds; next })
+      and+ pins = need "pins" (many pin) and+ _ = need "releases" nothing_in_it and+ next = next in
+      { drafts; rounds; pins; let_in; next })
 
   type piece = { media : string; bytes : int; from : int; base64 : string; next : int option }
 
@@ -106,12 +116,18 @@ let operates run arguments = match structured (State.answer run.worker Operator.
     let does_, answer = Call.inspect_operator_reply answer in
     text_of (get "status" answer), get "result" answer, does_
 
-let reads run shape kind more = match operates run (action kind more) with
-  | "confirmed", result, Some Call.Reads_only -> ok (Argument_shape.read shape kind result)
-  | ending, result, (Some (Call.Reads_only | May_change) | None) ->
-    Alcotest.failf "%s: %s %s" kind ending (Yojson.Safe.to_string result)
+let confirms does_ run shape kind more = match operates run (action kind more) with
+  | "confirmed", result, Some found when found = does_ -> ok (Argument_shape.read shape kind result)
+  | ending, result, (Some _ | None) -> Alcotest.failf "%s: %s %s" kind ending (Yojson.Safe.to_string result)
 
-let story ?(more = []) run = reads run Board.story "design" (("design", string "slow-bread") :: more)
+let reads run shape = confirms Call.Reads_only run shape
+let changes run shape kind more = confirms Call.May_change run shape kind (show more)
+let story ?(more = []) run = reads run Board.story "design" (show more)
+
+(* The operator leaves these words on the first draft. *)
+let at_a_place = [ "draft", `Int 1; "frame", string "390"; "x", `Int 195; "y", `Int 40 ]
+let leaves run say = changes run Board.pin "pin" (("say", string say) :: at_a_place)
+let left run = List.map snd (story run).pins
 
 (* -- The tests. -- *)
 
@@ -189,10 +205,50 @@ let a_picture_comes_in_pieces ~sw folder =
     Base64.decode_exn base64 ^ Option.fold next ~none:"" ~some:from in
   is "together they are the picture" true (String.equal picture (from 0))
 
+let words_stay_at_their_place ~sw folder =
+  let run = two_drafts ~sw folder in
+  let id, words = leaves run "더 크게" in
+  check "with what lies there" "1 at 390 (195, 40) [e1 h1]: 더 크게" words;
+  is "sent twice, they are there once" true (leaves run "더 크게" = (id, words));
+  let restarted = start ~sw folder in
+  texts "after a restart, too" [ words ] (left restarted);
+  List.iter (fun address ->
+      let { text; _ } = does restarted "design_read" [ "of", string address ] in
+      has text "slow-bread/1#e1"; has text "더 크게") [ "slow-bread"; "slow-bread/1" ];
+  let taken_away () = changes restarted Argument_shape.(closed nothing) "unpin" [ "id", `Int id ] in
+  taken_away (); taken_away ();
+  texts "until they are taken away" [] (left restarted)
+
+let words_wait_for_nothing ~sw folder =
+  ignore (two_drafts ~sw folder : run);
+  let without = start ~sw ~begins:(fun _ () -> Error "there is no Node.js") folder in
+  ignore (leaves without "더 크게" : int * string);
+  let slow = start ~sw folder in
+  holding "place" slow;
+  let answer = later ~sw (fun () -> leaves slow "더 작게") in
+  pass slow.clock 1.;
+  is "a person sees that they are kept" true (Option.is_some (answer ()));
+  answers slow.played (last slow.played).id (`Assoc [ "mark", string "e1"; "say", string "h1" ]);
+  settle ();
+  texts "and later what lies there" [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) []: 더 크게" ] (left slow)
+
+let a_keeper_is_let_in ~sw folder =
+  let run = two_drafts ~sw folder in
+  let comes_in () = not (call ~keeper:"sign-painter" run "design_read" [ "of", string "slow-bread/1" ]).refused in
+  let turns enabled =
+    changes run Argument_shape.(closed Board.readers) "reader" [ "keeper", string "sign-painter"; "enabled", `Bool enabled ] in
+  is "nobody else reads a draft" false (comes_in ());
+  texts "one of them is let in" [ "sign-painter" ] (turns true);
+  is "and reads it" true (comes_in ());
+  texts "and is not let in any more" [] (turns false);
+  is "and reads it no more" false (comes_in ())
+
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in
   let narrow = start ~sw ~max_reply_bytes:1_000 folder and text = ok (Bytes.put run.kit.kept page) in
-  let slow_bread = action "design" [ "design", string "slow-bread" ] in
+  let slow_bread = action "design" (show []) in
+  let pin key value = action "pin" (show ((key, value) :: List.remove_assoc key (("say", string "더 크게") :: at_a_place))) in
+  let reader keeper = action "reader" (show [ "keeper", string keeper; "enabled", `Bool true ]) in
   List.iter (fun (what, run, arguments) ->
       let ending, result, _ = operates run arguments in
       check what "failed_before_effect" ending;
@@ -202,7 +258,16 @@ let a_refusal_is_an_answer ~sw folder =
     "a design that is not there", run, action "design" [ "design", string "ferry-ticket" ];
     "a picture that is not there", run, action "picture" [ "sha", string (String.make 64 'a') ];
     "a text", run, action "picture" [ "sha", string text ];
-    "a long answer", narrow, slow_bread ]
+    "a long answer", narrow, slow_bread;
+    "no words", run, pin "say" (string " ");
+    "a draft that is not there", run, pin "draft" (`Int 9);
+    "a frame that is not there", run, pin "frame" (string "700");
+    "a place beside the page", run, pin "x" (`Int 390);
+    "words that are not there", run, action "unpin" (show [ "id", `Int 7 ]);
+    "a name with a blank", run, reader "sign-painter ";
+    "whoever made it", run, reader "bakery" ];
+  let { Board.pins; let_in; _ } = story run in
+  is "nothing was kept" true (pins = [] && let_in = [])
 
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
@@ -212,4 +277,8 @@ let () =
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;
-      test "a refusal" a_refusal_is_an_answer ] ]
+      test "a refusal" a_refusal_is_an_answer ];
+    "the operator", [
+      test "leaves words at a place" words_stay_at_their_place;
+      test "waits for nothing" words_wait_for_nothing;
+      test "lets a Keeper in" a_keeper_is_let_in ] ]

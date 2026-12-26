@@ -7,6 +7,7 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Names = Design_studio_names
+module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -22,6 +23,7 @@ type t = {
   engine : Engine.t;
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
+  places : Pins.there option Jobs.t;
   folder : string option;
   now : unit -> float;
   chance : int -> int;
@@ -37,9 +39,9 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:(inside "fonts") ~browser in
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
-  let looks = Jobs.create ~sw ~is_final:Engine.is_final in
+  let looks = Jobs.create ~sw ~is_final:Engine.is_final and places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
-    { store; names; kept; engine; drawings; looks; folder; now; chance;
+    { store; names; kept; engine; drawings; looks; places; folder; now; chance;
       until = Engine.after engine seconds_for_a_call }
 
 let down result = Result.map_error (fun why -> Reply.Down ("Design Studio cannot use its records: " ^ why)) result

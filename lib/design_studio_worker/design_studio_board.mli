@@ -5,11 +5,14 @@
 
 module Designs = Design_studio_designs
 module Kit = Design_studio_kit
+module Pins = Design_studio_pins
 
 val front : Kit.t -> from:int -> (Yojson.Safe.t, string) result
 (** The questions that wait for a person, the oldest first, and all designs that
     have a draft, those with the newest first. [from] counts in both. *)
 
 val design : Kit.t -> Designs.t -> from:int -> (Yojson.Safe.t, string) result
-(** Its drafts and what people were asked, the newest first. [from] counts in
-    both. *)
+(** Its drafts, what people were asked and the words that they left at places of
+    its pictures, the newest first. [from] counts in all three. *)
+
+val pin : Pins.t -> Yojson.Safe.t

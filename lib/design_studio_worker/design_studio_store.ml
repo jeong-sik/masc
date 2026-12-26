@@ -27,7 +27,12 @@ let tables = [
    who TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (design, round)) STRICT, WITHOUT ROWID";
   "CREATE TABLE IF NOT EXISTS picks (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \
    answer TEXT NOT NULL, draft INTEGER, because TEXT NOT NULL, words TEXT NOT NULL, who TEXT, at REAL NOT NULL, \
-   UNIQUE (design, round), CHECK ((answer = 'this') = (draft IS NOT NULL))) STRICT" ]
+   UNIQUE (design, round), CHECK ((answer = 'this') = (draft IS NOT NULL))) STRICT";
+  "CREATE TABLE IF NOT EXISTS pins (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, draft INTEGER NOT NULL, \
+   frame TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, say TEXT NOT NULL, at REAL NOT NULL) STRICT";
+  "CREATE INDEX IF NOT EXISTS pins_of ON pins(design, seq)";
+  "CREATE TABLE IF NOT EXISTS pinned_on (pin INTEGER PRIMARY KEY, mark TEXT, words TEXT NOT NULL) STRICT";
+  "CREATE TABLE IF NOT EXISTS unpinned (pin INTEGER PRIMARY KEY, at REAL NOT NULL) STRICT" ]
 
 let caught { path; made = _ } act =
   let result = Addon_database.caught act in

@@ -40,14 +40,15 @@ warning, where Node.js 22.18 or pnpm is missing.
 
 | Tool | What it does |
 | --- | --- |
-| `design_read` | Without arguments it begins with the drafts that people chose last, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), or what people were asked about a design and what they said. |
+| `design_read` | Without arguments it begins with the drafts that people chose last, in whichever design, says how to write a page, and lists the designs that the Keeper may enter. It also reads a design, a draft, one element of a draft (`slow-bread/4#e12`), what people were asked about a design and what they answered, or the words that they left at places of its pictures. |
 | `design_draw` | Keeps a page as a new draft, draws it, and answers with what is broken and one picture. |
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
 | `design_show` | Puts up to five drafts before a person with one question, or takes a question back. |
 
-Only the Keeper that made a design can read or change it. What people were asked
-and what they said is open to every Keeper.
+Only the Keeper that made a design can read or change it, and those that the
+operator lets in. What people were asked and what they answered is open to every
+Keeper.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.
@@ -93,7 +94,10 @@ A design has one open question. Another one takes its place, and a Keeper that
 heard the answer somewhere else takes the question back and says what it heard.
 
 The dashboard reads designs, questions and pictures through `lane_operator`,
-which masc lets only the operator call.
+which masc lets only the operator call. There the operator also lets Keepers in
+to a design, and leaves words at a place of a picture. `design_read` tells them
+to the Keepers of the design, each with the element that lies there, until the
+operator takes them away.
 
 ## Where it is kept
 
@@ -109,8 +113,8 @@ Everything lies in the state folder of the installation.
 Three lanes have a row for each of the newest hundred of their kind, and an
 output that rings once for each new one. A row says which one it is and whose,
 and that of a choice also why it was made and what the person said. The bell lets
-nobody in: a draft is read with `design_read` by the Keeper that made it, and
-what a person chose by every Keeper.
+nobody in: `design_read` shows a draft to those who may read its design, and what
+a person chose to every Keeper.
 
 | Lane | Output | A row for |
 | --- | --- | --- |

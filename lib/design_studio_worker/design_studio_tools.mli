@@ -36,8 +36,8 @@ type edit = {
   see : string list;
 }
 
-(** The first two belong to a design, and the others to a draft. *)
-type what = Brief | Answers | Page | Foundation_text | Parts | Report | Outline
+(** The first three belong to a design, and the others to a draft. *)
+type what = Brief | Answers | Pins | Page | Foundation_text | Parts | Report | Outline
 
 type read = { subject : Address.t option; what : what option; from : int }
 

@@ -13,7 +13,8 @@ import { type Decided, hasDark, madeOf, valueOf, writtenOf } from './decided.ts'
 
 export const TOKENS = 'tokens.json', DARK_TOKENS = 'tokens.dark.json'
 const SCHEMA = 'https://www.designtokens.org/schemas/2025.10/format.json'
-const OURS = 'masc.design-studio'
+/** The key of what we write beside a token. */
+export const OURS = 'masc.design-studio'
 
 type Json = string | number | readonly Json[] | { readonly [name: string]: Json }
 interface Token { readonly $type?: string; readonly $value: Json }
@@ -76,19 +77,23 @@ export function tokens(decided: Decided): { readonly light: string; readonly dar
       }
     }
   }
-  const line = (d: Definition, dark: boolean): string => {
+  const token = (d: Definition, dark: boolean): Json => {
     const made = madeOf(d, dark), value = valueOf(decided, d.name, dark), lost = lossOf(made, value)
     const beside = {
       ...(lost && namesIn(made).length ? { made: writtenOf(d, dark) } : {}),
       ...(lost && isNumber(value) && grows(value) ? { narrowest: short(value.narrow), widest: short(value.wide) } : {}),
       ...(lost && isNumber(value) && NO_PLACE.has(value.unit) ? { unit: value.unit } : {}),
+      // The file for a light screen can be read back alone.
+      ...(!dark && hasDark(decided, d.name) ? { dark: token(d, true) } : {}),
     }
-    return `    ${JSON.stringify(key(d.name))}: ${JSON.stringify({ ...told(d.name, made, value), ...(d.because ? { $description: d.because } : {}), ...(Object.keys(beside).length ? { $extensions: { [OURS]: beside } } : {}) })}`
+    return { ...told(d.name, made, value), ...(d.because ? { $description: d.because } : {}), ...(Object.keys(beside).length ? { $extensions: { [OURS]: beside } } : {}) }
   }
   const file = (dark: boolean): string => {
     const { narrow, wide } = screenOf(values)
-    const head = { $schema: SCHEMA, $description: `${read.name}${read.about ? `: ${read.about}` : ''}`, $extensions: { [OURS]: { screens: { narrowest: narrow, widest: wide } } } }
-    const groups = FACETS.flatMap(facet => { const some = read.definitions.filter(d => d.facet === facet); return some.length ? [`  "${facet}": {\n${some.map(d => line(d, dark)).join(',\n')}\n  }`] : [] })
+    // A key has no full stop in it. Whoever reads this file back finds the names here.
+    const names = read.definitions.map(d => d.name).filter(name => name.includes('.'))
+    const head = { $schema: SCHEMA, $description: `${read.name}${read.about ? `: ${read.about}` : ''}`, $extensions: { [OURS]: { screens: { narrowest: narrow, widest: wide }, names } } }
+    const groups = FACETS.flatMap(facet => { const some = read.definitions.filter(d => d.facet === facet); return some.length ? [`  "${facet}": {\n${some.map(d => `    ${JSON.stringify(key(d.name))}: ${JSON.stringify(token(d, dark))}`).join(',\n')}\n  }`] : [] })
     return `{\n${[...Object.entries(head).map(([name, value]) => `  ${JSON.stringify(name)}: ${JSON.stringify(value)}`), ...groups].join(',\n')}\n}\n`
   }
 

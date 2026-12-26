@@ -51,6 +51,9 @@ const FLAGS = [
   '--disable-features=IsolateSandboxedIframes',
   // One picture of one drawing is the same on every run.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
+  // A box that scrolls is drawn as a layer of its own, and a picture that does
+  // not wait for all of them shows such a box without its words.
+  '--run-all-compositor-stages-before-draw',
 ]
 
 /**

@@ -20,6 +20,11 @@ type progress =
   | Stop_reason_seen of Types.stop_reason
   | Message_stopped of Types.stop_reason option
 
+type response_output =
+  { groups : (Types.Response_replay.kind * int list) list
+  ; incomplete_calls : Indices.t
+  }
+
 type t =
   { start : message_start option
   ; usage : Types.delta_usage option
@@ -28,7 +33,7 @@ type t =
   ; failure : Types.stream_error option
   ; blocks : Stream_block.t Blocks.t
   ; inline_content_carrier : (string * int list) option
-  ; response_output_items : (Types.Response_replay.kind * int list) list option
+  ; response_output_items : response_output option
   ; accumulated_bytes : int
   }
 
@@ -218,14 +223,34 @@ let take_inline_content state ~raw_content ~block_indices =
     { state with inline_content_carrier = Some carrier }
 ;;
 
-let take_output_items state groups =
+(* Keep even the dropped indices in the grouping for byte accounting and
+   duplicate detection. Only a tool block can be withdrawn this way. *)
+let response_output state items =
+  let rec collect groups incomplete_calls = function
+    | [] -> Ok { groups = List.rev groups; incomplete_calls }
+    | Types.Replay_item (kind, indices) :: rest ->
+      collect ((kind, indices) :: groups) incomplete_calls rest
+    | Types.Incomplete_function_call index :: rest ->
+      if is_tool_use_at state index
+      then
+        collect
+          ((Types.Response_replay.Function_call, [ index ]) :: groups)
+          (Indices.add index incomplete_calls)
+          rest
+      else Error "responses_replay:invalid_block_identity"
+  in
+  collect [] Indices.empty items
+;;
+
+let take_output_items state items =
   let* () = still_accepting state ~otherwise:"responses_output_items_after_terminal" in
+  let* output = response_output state items in
   match state.response_output_items with
-  | Some held when held = groups -> Ok state
+  | Some held when held = output -> Ok state
   | Some _ -> Error "conflicting_responses_output_items"
   | None ->
-    let+ state = charge state (Stream_event_bytes.output_items groups) in
-    { state with response_output_items = Some groups }
+    let+ state = charge state (Stream_event_bytes.output_items output.groups) in
+    { state with response_output_items = Some output }
 ;;
 
 let take_message_delta state ~stop_reason ~usage =
@@ -334,8 +359,13 @@ type answer =
   }
 
 let read_blocks state stop_reason =
-  let tool_calls_are_whole =
-    not (state.cut_short || stop_reason = Types.MaxTokens)
+  let incomplete_calls =
+    match state.response_output_items with
+    | None -> Indices.empty
+    | Some output -> output.incomplete_calls
+  in
+  let whole index =
+    not (state.cut_short || stop_reason = Types.MaxTokens || Indices.mem index incomplete_calls)
   in
   let rec read answer = function
     | [] ->
@@ -348,7 +378,7 @@ let read_blocks state stop_reason =
       let* content =
         Stream_block.content
           ~index
-          ~tool_calls_are_whole
+          ~tool_calls_are_whole:(whole index)
           ~tool_use_ordinal:answer.tool_calls
           block
       in
@@ -382,7 +412,7 @@ let read_blocks state stop_reason =
 let group_content state content =
   match state.response_output_items with
   | None -> Ok (List.map snd content, None)
-  | Some groups ->
+  | Some { groups; _ } ->
     let named = List.concat_map snd groups in
     let distinct = Indices.of_list named in
     let is_block index = Blocks.mem index state.blocks in

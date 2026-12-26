@@ -464,7 +464,12 @@ let response_done (state : state) emit response =
   let response_cut_off = Frame.string "status" response = Some "incomplete" in
   Option.iter (take_items state emit ~response_cut_off) output;
   let items = List.map snd (Index_map.bindings state.responses_items) in
-  let replayed = List.filter_map (fun (item : Responses_item.t) -> item.replayed) items in
+  let replayed =
+    List.filter_map
+      (fun (item : Responses_item.t) ->
+         Option.map (fun (kind, indices) -> Replay_item (kind, indices)) item.replayed)
+      items
+  in
   let has_thinking =
     List.exists
       (fun (item : Responses_item.t) -> Option.is_some item.thinking_block)

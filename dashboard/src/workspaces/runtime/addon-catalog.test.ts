@@ -376,6 +376,37 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
   })
 
+  it.each([
+    { name: 'music-studio', args: ['--project-root', '/data/music'] },
+    { name: 'trpg-table', args: [] },
+  ])('isolates the Quiz grants from the $name starter settings in both directions', async ({ name, args }) => {
+    const writes = serveCatalogPackage({
+      id: name, title: name, revision: '1', carried: name, manifest_path: `/pkg/${name}/lane.toml`,
+      registration: { run_id: name, arguments: args },
+    })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    fireEvent.click(await view.findByTestId('addon-catalog-create-declaration'))
+    const select = (value: string) => fireEvent.change(view.getByLabelText('내장 패키지'), { target: { value } })
+    const draft = () => parseToml((view.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement).value)
+    const starter = draft()
+    expect(starter).toMatchObject({ package: name, run_id: name, binding: { sources: [] } })
+    expect(starter.arguments).toEqual(args.length ? args : undefined)
+    select('operator-quiz')
+    fireEvent.click(view.getByLabelText('Wiki'))
+    const quiz = draft()
+    expect(quiz.package).toBe('operator-quiz')
+    expect(quiz.run_id).not.toBe(name)
+    expect(quiz.arguments).toBeUndefined()
+    expect(quiz.binding).toMatchObject({ records: [{ kind: 'wiki' }] })
+    select(name)
+    expect(view.queryByLabelText('Wiki')).toBeNull()
+    expect(draft()).toEqual(starter)
+    select('operator-quiz')
+    expect(draft()).toEqual(quiz)
+    expect(writes).toEqual([])
+  })
+
   it('refuses malformed catalog suggestions before a registration can run', async () => {
     const { writes } = serveCatalogPackages({
       id: 'music-studio', title: 'Studio', revision: '1', carried: 'music-studio',

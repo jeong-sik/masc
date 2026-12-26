@@ -1,16 +1,18 @@
 name = "keeper_workspace_memory_read"
 domain = "memory"
 description = """
-Read the current shared workspace memory ledger from its curator.
+Read shared workspace memory. With no selector, get the inventory including conflict_count when available.
 
-With no selector, read only counts and freshness. Use query to find up to five relevant claim/conflict texts, then id to resolve an entry's member facts against current Keeper memory. Use view=briefing only for a broad workspace synthesis, or view=index for explicit full-index inspection. Query matching is lexical, not a relevance or truth verdict. Keep project, task branch, chronology and uncertainty distinct when applying results. An unavailable current claim is a read gap, not proof that the fact vanished. This read does not promote claims or modify Keeper memory."""
+Use view=index to inspect conflicts. Each World Memory conflict names two facts. Pass from_fact_id and to_fact_id separately as id to open each side. Curator claims and conflict groups have their own id.
+
+Use query for up to five lexical matches. A world_fact match opens by target_id. Use view=briefing for a broad synthesis. Check project, task branch, chronology and uncertainty before applying a match. An unavailable claim leaves a gap in the evidence. This tool only reads memory."""
 
 defer_loading = true
 
 [[params]]
 name = "id"
 type = "string"
-description = "Claim or conflict id from search or index. Mutually exclusive with query and view."
+description = "One World fact ID (fact_id, from_fact_id, to_fact_id or a world_fact match's target_id), or a Curator entry ID. Mutually exclusive with query and view."
 
 [[params]]
 name = "query"
@@ -21,4 +23,4 @@ description = "Search terms relevant to the current task or concern. Mutually ex
 name = "view"
 type = "string"
 enum = ["index", "briefing"]
-description = "Explicit broad retrieval. Mutually exclusive with id and query. Omit all selectors for counts only."
+description = "Use index for the full list including conflicts, or briefing for a synthesis. Mutually exclusive with id and query."

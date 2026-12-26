@@ -103,17 +103,31 @@ let contradicts (e : World_memory_types.world_edge) =
   | Supersedes | Refines -> false
 ;;
 
-let shared_facts_and_conflict_count snapshot =
+let fold_shared_conflicts snapshot ~init ~f =
   let facts = shared_facts snapshot in
-  (* A turn only needs a count. Index facts on the first contradiction. *)
+  (* A turn only needs a count, while the index needs both IDs. Neither
+     needs a fact index until the first contradiction. *)
   let fact_tbl = lazy (index_facts facts) in
-  let count =
+  let conflicts =
     List.fold_left
-      (fun n edge ->
-         if contradicts edge && shared_edge (Lazy.force fact_tbl) edge then n + 1 else n)
-      0 snapshot.edges
+      (fun acc edge ->
+         if contradicts edge && shared_edge (Lazy.force fact_tbl) edge then f acc edge else acc)
+      init snapshot.edges
   in
-  facts, count
+  facts, conflicts
+;;
+
+let shared_facts_and_conflict_count snapshot =
+  fold_shared_conflicts snapshot ~init:0 ~f:(fun count _ -> count + 1)
+;;
+
+let shared_facts_and_conflict_endpoints snapshot =
+  let facts, reversed =
+    fold_shared_conflicts snapshot ~init:[]
+      ~f:(fun pairs (edge : World_memory_types.world_edge) ->
+        (edge.from_fact_id, edge.to_fact_id) :: pairs)
+  in
+  facts, List.rev reversed
 ;;
 
 let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =

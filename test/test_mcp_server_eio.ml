@@ -4960,7 +4960,7 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   (* Populate World Memory with:
      - a shared workspace fact from keeper-alpha (carrying local source_fact_ids)
      - a private-scoped keeper:alpha fact
-     - a superseded terminal fact *)
+     - two shared peers, one of which will be superseded *)
   let shared_claim = "Shared workspace build invariant" in
   let shared_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:shared_claim in
   ignore
@@ -5023,15 +5023,23 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        ~from_fact_id:shared_id ~to_fact_id:private_id
        ~kind:Refines ~reason:"private-peer-edge-reason"
      |> Result.get_ok);
-  let obsolete_claim = "Obsolete claim to supersede" in
-  let obsolete_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim:obsolete_claim in
+  let add_shared_peer ~now claim =
+    let fact_id = WM_types.fact_id_of_claim ~scope:(WM_types.Shared "workspace") ~claim in
+    ignore
+      (WM_store.upsert_fact ~base_path ~now ~actor:"librarian:keeper-alpha"
+         ~fact_id ~claim ~category:Masc.Keeper_memory_os_types.Fact
+         ~facets:[ "build" ] ~scope:"workspace"
+         ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
+         ~lifecycle:Working
+       |> Result.get_ok);
+    fact_id
+  in
+  let active_id = add_shared_peer ~now:11.7 "Current workspace build constraint" in
   ignore
-    (WM_store.upsert_fact ~base_path ~now:12.0 ~actor:"librarian:keeper-alpha"
-       ~fact_id:obsolete_id ~claim:obsolete_claim ~category:Masc.Keeper_memory_os_types.Fact
-       ~facets:[ "old" ] ~scope:"workspace"
-       ~provenance:(Proposed_by { keeper_id = "keeper-alpha"; source_fact_ids = [] })
-       ~lifecycle:Working
+    (WM_store.add_edge ~base_path ~now:11.8 ~actor:"world_curator"
+       ~from_fact_id:shared_id ~to_fact_id:active_id ~kind:Refines ~reason:"shared refinement"
      |> Result.get_ok);
+  let obsolete_id = add_shared_peer ~now:12.0 "Obsolete claim to supersede" in
   ignore
     (WM_store.transition_fact_lifecycle ~base_path ~now:13.0 ~actor:"world_curator"
        ~fact_id:obsolete_id ~to_lifecycle:Superseded ~reason:"superseded"
@@ -5108,15 +5116,14 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   in
   Alcotest.(check int) "cross-Keeper source_fact_ids scrubbed for non-admin reader" 0
     (List.length beta_source_ids);
-  let beta_shared_edges = Yojson.Safe.Util.(beta_shared_fact |> member "edges" |> to_list) in
-  Alcotest.(check bool) "non-admin fact read withholds edge pointing to sibling private fact" false
-    (List.exists
-       (fun e -> String.equal Yojson.Safe.Util.(e |> member "to_fact_id" |> to_string) private_id)
-       beta_shared_edges);
-  Alcotest.(check bool) "non-admin fact read retains workspace-scoped edge" true
-    (List.exists
-       (fun e -> String.equal Yojson.Safe.Util.(e |> member "to_fact_id" |> to_string) obsolete_id)
-       beta_shared_edges);
+  let beta_peers =
+    Yojson.Safe.Util.(
+      beta_shared_fact |> member "edges" |> to_list
+      |> List.map (fun edge -> edge |> member "to_fact_id" |> to_string))
+  in
+  Alcotest.(check (list string))
+    "only the active shared peer is reachable, excluding private and superseded peers"
+    [ active_id ] beta_peers;
 
   (* 2. An administrator sees world-memory/log and the provenance of a Keeper they read,
         while Superseded facts remain filtered out by default (-32602). *)

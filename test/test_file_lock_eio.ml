@@ -218,32 +218,51 @@ let test_try_durable_lock_never_waits () =
 
 (* The file appears while a system thread takes the lock, and the caller is
    cancelled then. A lock taken for it must not stay held: a record lock
-   belongs to the open file, so the next attempt here would find it. *)
-let test_durable_lock_cancelled_while_it_is_taken () =
+   belongs to the open file, so the next attempt here would find it.
+
+   The fiber that cancels holds the domain between most of its looks, so a
+   caller whose lock is taken meanwhile is cancelled before it goes on. Only a
+   lock taken right where that fiber gives up its turn comes back first; the
+   rounds are there for that. *)
+let check_lock_cancelled_while_it_is_taken ~with_lock () =
+  let rounds = 5 and looks_a_turn = 20 and between_looks_s = 0.0005 in
   Eio_main.run @@ fun _env ->
-  for _ = 1 to 20 do
+  let round (_ : int) =
     with_temp_path @@ fun path ->
     let lock_path = path ^ ".lock" in
     let body_ran = ref false in
-    let rec until_the_file_appears () =
+    let rec until_the_file_appears looks =
       if not (Sys.file_exists lock_path) then (
-        Eio.Fiber.yield ();
-        until_the_file_appears ())
+        if looks mod looks_a_turn = 0 then Eio.Fiber.yield () else Unix.sleepf between_looks_s;
+        until_the_file_appears (looks + 1))
     in
     let cancelled =
       Eio.Fiber.first
         (fun () ->
-          match File_lock_eio.with_durable_lock ~lock_path (fun () -> body_ran := true) with
+          match with_lock ~path ~lock_path (fun () -> body_ran := true) with
           | Ok () -> false
           | Error error -> fail (File_lock_eio.durable_lock_error_to_string error))
         (fun () ->
-          until_the_file_appears ();
+          until_the_file_appears 0;
           true)
     in
     check bool "the body runs unless the caller was cancelled first" (not cancelled) !body_ran;
     ran_once "the lock afterwards"
-      (File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()))
-  done
+      (File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()));
+    cancelled
+  in
+  check bool "a caller was cancelled before its lock came back" true
+    (List.exists Fun.id (List.init rounds round))
+
+let test_durable_lock_cancelled_while_it_is_taken () =
+  check_lock_cancelled_while_it_is_taken
+    ~with_lock:(fun ~path:_ ~lock_path f -> File_lock_eio.with_durable_lock ~lock_path f)
+    ()
+
+let test_scoped_lock_cancelled_while_it_is_taken () =
+  check_lock_cancelled_while_it_is_taken
+    ~with_lock:(fun ~path ~lock_path:_ f -> Ok (File_lock_eio.with_lock path f))
+    ()
 
 let test_try_durable_lock_held_by_another_process () =
   with_temp_path @@ fun path ->
@@ -556,8 +575,10 @@ let () =
             test_durable_lock_wait_is_cancellable;
           test_case "a durable lock attempt never waits" `Quick
             test_try_durable_lock_never_waits;
-          test_case "a caller cancelled while its lock is taken leaves it free" `Quick
+          test_case "a caller cancelled while its durable lock is taken leaves it free" `Quick
             test_durable_lock_cancelled_while_it_is_taken;
+          test_case "a caller cancelled while its scoped lock is taken leaves it free" `Quick
+            test_scoped_lock_cancelled_while_it_is_taken;
           test_case "a durable lock attempt sees another process" `Quick
             test_try_durable_lock_held_by_another_process;
           test_case "with_lock symlink convergence and cancelled release" `Quick

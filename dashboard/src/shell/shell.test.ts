@@ -114,6 +114,7 @@ const EMPTY_VERIFICATION_REQUESTS = {
 }
 
 const EMPTY_HITL: Readonly<Record<string, object>> = {
+  '/api/v1/lane-addons/asks': { asks: [] },
   '/graphql': {
     data: {
       planning: { __typename: 'PlanningSnapshot', goals: [] },
@@ -134,7 +135,7 @@ function hitlJson(payload: object, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/** The five waiting lists the Shell reads, by operation name. */
+/** The waiting lists the Shell reads from GraphQL, by operation name. */
 const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
   'KeeperToolApprovalsQuery',
   'KeeperAsksOpenQuery',
@@ -144,7 +145,7 @@ const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
 ])
 
 /** Installs the Shell for a signed-in admin with its frame listeners in hand, on fake timers. */
-async function shellOnNotices() {
+async function shellOnNotices(answers: Readonly<Record<string, object>> = EMPTY_HITL) {
   vi.useFakeTimers()
   const frames = new Set<observer.ObserverListener>()
   const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
@@ -152,7 +153,7 @@ async function shellOnNotices() {
     return () => { frames.delete(listener) }
   })
   const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
-    hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {}))
+    hitlJson(answers[new URL(String(input), location.href).pathname] ?? {}))
   authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
   const stopShell = installShellObservers(fetchImpl)
   await vi.advanceTimersByTimeAsync(1_000)
@@ -794,6 +795,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
+      if (url === '/api/v1/lane-addons/asks') return json({ asks: [] })
       if (url.includes('/graphql')) {
         return json({
           data: {
@@ -1005,6 +1007,29 @@ describe('Proposal A+ Shell components', () => {
     }
   })
 
+  it('counts the open question of an installed Add-on with the Inbox until a notice says that it was answered', async () => {
+    const asks = [{
+      declaration_id: 'studio', title: 'Design Studio', ask_id: 'slow-bread:3', asked_at: 1_798_000_000, context: null,
+      questions: [{
+        question_id: 'which', header: '디자인 고르기', prompt: '어느 쪽이 가게 앞 같으세요?', mode: 'single', free_text: {}, choices: [],
+      }],
+    }]
+    const answers: Record<string, object> = { ...EMPTY_HITL, '/api/v1/lane-addons/asks': { asks } }
+    const shell = await shellOnNotices(answers)
+    const notice = {
+      type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'installation_asks', scope: ['workspace'],
+    }
+    try {
+      await shell.listsReadAfter(notice)
+      expect(inboxPendingCount.value).toBe(1)
+      answers['/api/v1/lane-addons/asks'] = { asks: [] }
+      await shell.listsReadAfter(notice)
+      expect(inboxPendingCount.value).toBe(0)
+    } finally {
+      shell.stop()
+    }
+  })
+
   it('reads every waiting list on a notice with a name this build lacks, and records the name once', async () => {
     const shell = await shellOnNotices()
     const unknownTopic = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'lamp_memory', scope: ['workspace'] }
@@ -1036,7 +1061,7 @@ describe('Proposal A+ Shell components', () => {
     await full
     expect(hitlLoading.value).toBe(false)
     expect(hitlSourceStatus.value.asks.kind).toBe('ok')
-    expect(fetchImpl).toHaveBeenCalledTimes(5)
+    expect(fetchImpl).toHaveBeenCalledTimes(6)
   })
 
   it('refreshPendingHitl stops observer-driven refires once credentials are rejected in the epoch (#56018)', async () => {
@@ -1072,7 +1097,7 @@ describe('Proposal A+ Shell components', () => {
     expect(rejectedFetch.mock.calls.length).toBeGreaterThan(settled)
   })
 
-  it('fetches all 5 HITL sources in unified RBAC, locks tool approval mutations for Workers, and surfaces source failures honestly without imposing a default timeout on apiMutate', async () => {
+  it('fetches every HITL source in unified RBAC, locks tool approval mutations for Workers, and surfaces source failures honestly without imposing a default timeout on apiMutate', async () => {
     // 1. P2-1: apiMutate has NO implicit 15s default timeout (must not abort slow mutations)
     vi.useFakeTimers()
     try {
@@ -1087,7 +1112,7 @@ describe('Proposal A+ Shell components', () => {
       vi.useRealTimers()
     }
 
-    // 2. Signed-in Worker reads all 5 HITL sources; FastApprovalStrip shows pending approval read-only (Admin-only decision)
+    // 2. Signed-in Worker reads every HITL source; FastApprovalStrip shows pending approval read-only (Admin-only decision)
     authSession.value = makeSignedInSession({
       accountId: 'acc-worker-1',
       email: 'worker@example.com',

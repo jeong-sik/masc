@@ -146,6 +146,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks: [] })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       if (url.startsWith('/graphql')) {
         return jsonResponse({

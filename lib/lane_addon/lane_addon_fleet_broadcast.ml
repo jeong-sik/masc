@@ -163,7 +163,7 @@ let prepare_broadcast m ~base_path ~caller ~access ~keeper_caller ~instance_id ~
     match previous with
     | Some previous ->
         let* fields = Lane_addon_json.object_ previous in
-        let* visibility = Lane_addon_visibility.visibility_of_fields fields in
+        let* visibility = Lane_addon_visibility.recorded_visibility fields in
         let* () =
           Result.map_error
             Lane_addon_operation.error_to_string

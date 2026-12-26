@@ -6,7 +6,7 @@ let visibility_to_json = function
   | Shared -> `Assoc ["kind", `String "shared"]
   | Operator_only -> `Assoc ["kind", `String "operator"]
   | Keeper_only keeper -> `Assoc ["kind", `String "keeper"; "keeper", `String keeper]
-let visibility_of_fields fields =
+let recorded_visibility fields =
   let* () = if List.length (List.filter (fun (key, _) -> String.equal key "visibility") fields) = 1
     then Ok () else Error "missing or duplicate retained read visibility" in
   let* value = match List.assoc_opt "visibility" fields with
@@ -16,6 +16,19 @@ let visibility_of_fields fields =
   | ["kind", `String "operator"] -> Ok Operator_only
   | ["keeper", `String keeper; "kind", `String "keeper"] when String.trim keeper <> "" -> Ok (Keeper_only keeper)
   | _ -> Error "invalid retained read visibility"
+(* The worker can quote any grant in its output. This also applies when a
+   stored binding named a wider audience. Reading the grants themselves would
+   make access to the saved output depend on today's grant grammar. *)
+let narrow_by_records ~binding visibility =
+  let* fields = Lane_addon_json.object_ binding in
+  if List.mem_assoc "records" fields then Ok Operator_only else Ok visibility
+
+let visibility_of_fields fields =
+  let* visibility = recorded_visibility fields in
+  match List.filter_map (function "binding", binding -> Some binding | _ -> None) fields with
+  | [binding] -> narrow_by_records ~binding visibility
+  | [] | _ :: _ :: _ -> Error "missing or duplicate retained binding"
+
 let can_read access = function
   | Shared -> true
   | Operator_only -> (match access with Lane_addon_sources.Operator_configuration -> true

@@ -4,6 +4,12 @@ type visibility = Shared | Operator_only | Keeper_only of string
 
 val visibility_to_json : visibility -> Yojson.Safe.t
 
+val narrow_by_records : binding:Yojson.Safe.t -> visibility -> (visibility, string) result
+(** Installations with record grants are visible only to the operator. *)
+
+val recorded_visibility : (string * Yojson.Safe.t) list -> (visibility, string) result
+(** For a broadcast that already froze the binding's visibility. *)
+
 val visibility_of_fields : (string * Yojson.Safe.t) list -> (visibility, string) result
 
 val can_read : Lane_addon_sources.access -> visibility -> bool

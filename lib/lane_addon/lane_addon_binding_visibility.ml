@@ -17,6 +17,7 @@ let binding_visibility_with ~access ~resolve_visibility ~shared_storage binding 
     | Lane_addon_visibility.Shared, value | value, Lane_addon_visibility.Shared -> value
     | Lane_addon_visibility.Keeper_only a, Lane_addon_visibility.Keeper_only b when String.equal a b -> Lane_addon_visibility.Keeper_only a
     | Lane_addon_visibility.Operator_only, _ | _, Lane_addon_visibility.Operator_only | Lane_addon_visibility.Keeper_only _, Lane_addon_visibility.Keeper_only _ -> Lane_addon_visibility.Operator_only in
+  let* initial = Lane_addon_visibility.narrow_by_records ~binding Lane_addon_visibility.Shared in
   List.fold_left (fun result source ->
     let* current = result in
     let* restriction = match source with
@@ -30,7 +31,7 @@ let binding_visibility_with ~access ~resolve_visibility ~shared_storage binding 
     (* Two different Keeper owners fold to Operator_only. Check each source
        first so combining them cannot admit a disallowed input. *)
     if Lane_addon_visibility.storage_input_allowed ~shared_storage restriction then Ok (merge current restriction)
-    else Error Lane_addon_visibility.storage_input_error) (Ok Lane_addon_visibility.Shared) sources
+    else Error Lane_addon_visibility.storage_input_error) (Ok initial) sources
 
 let binding_visibility m ~access ?resolve_visibility binding =
   let resolve_visibility = match resolve_visibility with
@@ -48,6 +49,7 @@ let binding_visibility m ~access ?resolve_visibility binding =
 let installation_visibility (d:Lane_addon_config.declaration) inherited =
   (* A worker may include what it reads in its observation, state or output.
      Keep the entire installation private even before the first grant. *)
+  let* inherited = Lane_addon_visibility.narrow_by_records ~binding:d.binding inherited in
   let* inherited = match d.package.shared_storage, inherited with
     | false, any -> Ok any
     | true, (Lane_addon_visibility.Shared | Lane_addon_visibility.Operator_only) -> Ok Lane_addon_visibility.Operator_only

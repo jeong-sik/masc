@@ -972,6 +972,39 @@ let fixed_domains () =
   + (if Env_config.Transport.serving_domain_enabled () then 1 else 0)
 ;;
 
+(* From here on this server runs Keepers in processes. The last server may have
+   left some running: a Keeper that is to run in one goes on, and the owners,
+   the repairs and the autoboot of this server leave it to its process. The
+   others are asked to end, and are opened here when they have. *)
+let adopt_keeper_processes ~sw ~clock ~net ~reserved (config : Workspace.config) =
+  let executable = Build_identity.resolved_executable_path in
+  let base_path = config.base_path in
+  (* No lane is registered for it, so nothing would speak to its process. *)
+  let being_shut_down keeper_name =
+    match Keeper_shutdown_store.list_for_keeper ~config ~keeper_name with
+    | Ok operations -> List.exists Keeper_shutdown_types.requires_admission_fence operations
+    | Error _ -> true
+  in
+  let lending = Server_keeper_lending.start ~sw reserved in
+  Server_keeper_process_host.install ~clock ~net ~executable ~lending;
+  Server_keeper_process_host.end_all_but ~sw ~clock ~net ~executable ~config ~lending
+    ~keep:(fun keeper_name ->
+      Option.is_some (Keeper_own_process.host_for ~keeper_name)
+      && Option.is_none (Keeper_runtime.autoboot_exclusion_reason config keeper_name)
+      && not (being_shut_down keeper_name))
+    ~ended:(fun keeper_name ->
+      let keeper_names = [ keeper_name ] in
+      ignore
+        (Keeper_transcript_tail_recovery.recover_open_tails ~keeper_names config
+         : Keeper_transcript_tail_recovery.report);
+      ignore
+        (Keeper_turn_log_process_start.run ~keeper_names config
+         : Keeper_turn_log_process_start.report);
+      Result.iter_error
+        (Log.Keeper.error ~keeper_name "its owner did not start after its process ended: %s")
+        (Keeper_owner_registry.open_here ~base_path ~keeper_name))
+;;
+
 let initialize_owner_state_blocking
       ~sw
       ~runtime_sw
@@ -1206,6 +1239,9 @@ let initialize_owner_state_blocking
      a-persons-keeper-runs-on-the-engine, S1). *)
   let fresh_root = Server_bootstrap_maintenance.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
+  let reserved =
+    Server_keeper_lending.(reserve ~living:(living ~base_path))
+  in
   let state, t1, prepared_keeper_persistence =
     match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
       (fun ~runtime_config_path:locked_runtime_config_path ->
@@ -1286,6 +1322,7 @@ let initialize_owner_state_blocking
      gateway has loaded its app files. Wait only on the Slack reply path. *)
   Slack_apps.begin_keeper_app_load ();
   Startup_progress.enter Startup_progress.Installing_keeper_owners;
+  adopt_keeper_processes ~sw ~clock ~net ~reserved (Mcp_server.workspace_config state);
   (* Shutdown admission restore below is mailbox-linearized by the Keeper
      Owner. Install the inventory before persistence preparation so a durable
      shutdown fence can be restored on a real process restart. The operation

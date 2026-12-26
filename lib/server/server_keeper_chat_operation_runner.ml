@@ -965,7 +965,10 @@ let operation_runner ~state ~clock ~turn_reactions : Keeper_operation_runner.ope
   { ready =
       (fun ~keeper_name ->
          match Keeper_registry.get_with_health ~base_path keeper_name with
-         | Some (_, Keeper_registry.Healthy) -> true
+         (* An Owner here of a Keeper that runs in a process of its own keeps
+            the queue for that process. *)
+         | Some (_, Keeper_registry.Healthy) ->
+           Option.is_none (Keeper_own_process.host_for ~keeper_name)
          | None | Some (_, Keeper_registry_types.Lifecycle_transaction_reserved _)
          | Some (_, Keeper_registry_types.Meta_validation_failed _)
          | Some (_, Keeper_registry_types.Required_field_missing _)

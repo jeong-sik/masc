@@ -1017,7 +1017,15 @@ let prepare_keeper_persistence_owned
      keeper loops have not started yet, so no writer races the CAS. *)
   Startup_progress.enter Startup_progress.Recovering_transcript_tails;
   let transcript_tail_started = preparation_stage_started () in
-  let transcript_tail = Keeper_transcript_tail_recovery.recover_open_tails config in
+  (* A process that survived the last server goes on with its turn. *)
+  let keeper_names =
+    Keeper_meta_store.persisted_keeper_names config
+    |> List.filter (fun keeper_name ->
+      not (Keeper_own_process.runs_already ~base_path ~keeper_name))
+  in
+  let transcript_tail =
+    Keeper_transcript_tail_recovery.recover_open_tails ~keeper_names config
+  in
   observe_preparation_stage
     ~stage:"transcript_tail"
     ~started:transcript_tail_started
@@ -1039,7 +1047,7 @@ let prepare_keeper_persistence_owned
      its first line. A failure is counted and the start goes on. *)
   Startup_progress.enter Startup_progress.Closing_open_turns;
   let turn_log_started = preparation_stage_started () in
-  let turn_log = Keeper_turn_log_process_start.run config in
+  let turn_log = Keeper_turn_log_process_start.run ~keeper_names config in
   observe_preparation_stage
     ~stage:"turn_log"
     ~started:turn_log_started
@@ -1831,6 +1839,7 @@ let start_keeper_loops_owned
         (( Keeper_owner_registry.Inventory_not_installed _
          | Keeper_owner_registry.Owner_not_found _
          | Keeper_owner_registry.Owner_unavailable _
+         | Keeper_owner_registry.Own_process_refused _
          | Keeper_owner_registry.Owner_initialization_failed _ ) as error) ->
       Log.Keeper.error
         "keeper_owner: shutdown inventory fence failed error=%s"

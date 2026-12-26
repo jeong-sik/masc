@@ -297,7 +297,11 @@ it('extends a loop in either direction through a page and a meter change, then s
     loop.click()
   }
   jump(12)
+  field('play').click()
+  await vi.waitFor(() => expect(field('play').dataset.mode).toBe('playing'))
   extend('ArrowRight')
+  expect(asked.at(-1)).toMatchObject({ how: 'move', tick: bar13, wish: { repeat: null } })
+  field('stop').click()
   extend('ArrowRight')
   expect(field('seek').valueAsNumber).toBe(bar14)
   expect(paper.querySelector('[data-note-id=n2]')).toBeTruthy()

@@ -141,9 +141,10 @@ let port_flag =
 
 let edit_flag =
   let doc =
-    "Fill the declaration in the editor named by the EDITOR or VISUAL \
-     environment variable, instead of passing flags. Needs a terminal, and it \
-     cannot be combined with the declaration flags."
+    "Open the declaration in EDITOR or VISUAL. Requires a terminal and \
+     cannot be combined with declaration flags. For an existing Keeper, \
+     empty instructions keep its role. The other values left in the form \
+     are applied, including the activation mode, sandbox image and Board interests."
   in
   Arg.(value & flag & info [ "edit" ] ~doc)
 

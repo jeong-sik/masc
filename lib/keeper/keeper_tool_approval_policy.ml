@@ -152,6 +152,22 @@ let redact_input ~redact_text input =
   |> Command_secret_mask.redact_json
 ;;
 
+let mask_secret_keys ~scoped_review input =
+  let input =
+    match input with
+    | `Assoc fields when scoped_review ->
+      `Assoc
+        (List.map
+           (function
+             | "arguments", `String text ->
+               "arguments", `String (Secret_key_name.mask_json_text text)
+             | field -> field)
+           fields)
+    | input -> input
+  in
+  Secret_key_name.mask_json input
+;;
+
 let printed_input ~redact_text input =
   redact_input ~redact_text input |> Yojson.Safe.to_string |> redact_text
 ;;

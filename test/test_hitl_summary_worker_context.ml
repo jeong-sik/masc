@@ -133,6 +133,9 @@ let test_the_judge_uses_the_approval_display_policy () =
   Fs_compat.mkdir_p env_dir;
   Out_channel.with_open_bin (Filename.concat env_dir "TEST_TOKEN") (fun file ->
     output_string file (fixture ^ "\n"));
+  let numeric_fixture = 741852963 in
+  Out_channel.with_open_bin (Filename.concat env_dir "NUMERIC_TOKEN") (fun file ->
+    output_string file (string_of_int numeric_fixture ^ "\n"));
   let request_context =
     `Assoc
       [ "initial", `Assoc [ "user_message", `String ("current " ^ fixture) ]
@@ -142,6 +145,10 @@ let test_the_judge_uses_the_approval_display_policy () =
               [ "input",
                 `Assoc
                   [ "note", `String ("earlier " ^ fixture)
+                  ; "db_password", `String "plain fixture phrase"
+                  ; "numeric_value", `Int numeric_fixture
+                  ; "input_tokens", `Int 24
+                  ; "max_tokens", `Int 120
                   ; ("label \"" ^ fixture ^ "\""), `Int 7
                   ; "label \"[REDACTED]\"", `Int 8
                   ]
@@ -164,6 +171,14 @@ let test_the_judge_uses_the_approval_display_policy () =
     bundle |> member "request_context" |> member "completed_tool_calls" |> index 0
     |> member "input"
   in
+  check string "a secret field's ordinary value is masked" "[REDACTED]"
+    (earlier_input |> member "db_password" |> to_string);
+  check string "a numeric secret is masked" "[REDACTED]"
+    (earlier_input |> member "numeric_value" |> to_string);
+  check int "input token count remains numeric" 24
+    (earlier_input |> member "input_tokens" |> to_int);
+  check int "max token count remains numeric" 120
+    (earlier_input |> member "max_tokens" |> to_int);
   check (list int) "both labels survive masking and JSON serialization" [ 7; 8 ]
     (earlier_input |> to_assoc
      |> List.filter_map (fun (name, value) ->

@@ -93,6 +93,13 @@ def keeper_create(base, port, *extra, host='127.0.0.1'):
         text=True, capture_output=True, timeout=15)
 
 
+def update_receipt() -> dict[str, object]:
+    return {
+        'ok': True, 'action': 'up', 'name': 'fixture',
+        'detail': {'runtime_sync': 'lane_restarted', 'meta': {'name': 'fixture'}},
+    }
+
+
 class KeeperCreateExitTest(unittest.TestCase):
     def seed_local_operator(self, base):
         """Write a 0600 local-operator.key under <base>/.masc/auth/ so
@@ -124,13 +131,40 @@ class KeeperCreateExitTest(unittest.TestCase):
             self.assertEqual(origin, expected_origin)
             self.assertTrue(csrf and len(csrf) == 64, 'expected 64-hex X-Masc-Csrf-Token header')
             self.assertEqual(payload['name'], 'fixture')
+            self.assertNotIn('create_only', payload)
             self.assertEqual(payload.get('microvm_backend'), backend)
 
     def test_success_response_exits_with_idle_connection(self):
-        self.exercise(200, {'name': 'fixture'}, 'already existed')
+        self.exercise(200, update_receipt(), 'already existed')
 
     def test_explicit_linux_backend_reaches_server(self):
-        self.exercise(200, {'name': 'fixture'}, 'already existed', backend='nerdctl_kata')
+        self.exercise(200, update_receipt(), 'already existed', backend='nerdctl_kata')
+
+    def test_create_only_sends_one_conditional_write_and_requires_creation(self) -> None:
+        created = {
+            'ok': True, 'action': 'up', 'name': 'fixture',
+            'detail': {'name': 'fixture', 'sandbox_profile': 'docker', 'network_mode': 'none'},
+        }
+        cases = (
+            (200, created, 0),
+            (400, {'ok': False, 'error': 'existing keeper'}, 1),
+            (200, update_receipt(), 1),
+            (200, {**created, 'name': 'someone-else'}, 1),
+            (200, {'name': 'fixture'}, 1),
+        )
+        for status, response, code in cases:
+            with self.subTest(response=response), fixture_server(status, response) as server:
+                port, received, _ = server
+                with tempfile.TemporaryDirectory() as base:
+                    self.seed_local_operator(base)
+                    result = keeper_create(base, port, '--sandbox-profile', 'docker',
+                                           '--create-only')
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual([path for path, *_ in received], ['/api/v1/keepers/fixture/up'])
+                payload = received[0][-1]
+                self.assertIs(payload['create_only'], True)
+                self.assertEqual(payload['network_mode'], 'none')
+                self.assertEqual(payload['instructions'], 'Read the fixture.')
 
     def test_backend_flag_conflicts_with_editor(self):
         with tempfile.TemporaryDirectory() as base:
@@ -143,7 +177,7 @@ class KeeperCreateExitTest(unittest.TestCase):
     def test_saved_workspace_port_is_the_target_without_a_port_flag(self):
         """Without --port the declaration goes where every other command looks:
         the workspace's saved port, not a port written in code."""
-        with fixture_server(200, {'name': 'fixture'}) as (port, received, login_requests):
+        with fixture_server(200, update_receipt()) as (port, received, login_requests):
             with tempfile.TemporaryDirectory() as base:
                 self.seed_local_operator(base)
                 config = Path(base) / '.masc' / 'config'

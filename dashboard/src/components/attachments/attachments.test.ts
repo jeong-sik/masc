@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, isInaccessible, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -275,7 +275,48 @@ describe('<AttachmentComposer>', () => {
     `
   }
 
-  it('handles file picker accept attribute, clipboard paste, drag-and-drop, retry, and remove', async () => {
+  it('lets the attachment button open the native picker without exposing a second control', async () => {
+    const upload = vi.fn<typeof uploadAttachment>().mockResolvedValue(ok(makeAttachmentRef()))
+    const view = render(html`<${Harness} uploadImpl=${upload} />`)
+    const input = view.getByTestId<HTMLInputElement>('attachment-file-input')
+    const trigger = within(view.getByTestId('attachment-composer')).getByRole('button')
+    const opened = vi.fn()
+    input.addEventListener('click', opened)
+    expect(isInaccessible(input)).toBe(true)
+    expect(input.accept).toBe(ATTACHMENT_INPUT_ACCEPT)
+    fireEvent.click(trigger)
+    expect(opened).toHaveBeenCalledTimes(1)
+    const screenshot = new File([PNG_BYTES], 'screenshot.png', { type: 'image/png' })
+    fireEvent.change(input, { target: { files: [screenshot] } })
+    await waitFor(() => expect(view.getByTestId('ready-count').textContent).toBe('1'))
+    expect(upload.mock.calls[0]?.[0]).toBe(screenshot)
+    view.rerender(html`<${Harness} uploadImpl=${upload} disabled />`)
+    fireEvent.click(trigger)
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(upload).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a custom picker usable only while its composer is enabled and mounted', () => {
+    const picker: { current: (() => void) | null } = { current: null }
+    const composer = (disabled: boolean) => html`
+      <${AttachmentComposer} items=${[]} onChange=${vi.fn()} showTrigger=${false}
+        pickerRef=${picker} disabled=${disabled} />
+    `
+    const view = render(composer(false))
+    const input = view.getByTestId('attachment-file-input')
+    const opened = vi.fn()
+    input.addEventListener('click', opened)
+    expect(isInaccessible(input)).toBe(true)
+    picker.current?.()
+    expect(opened).toHaveBeenCalledTimes(1)
+    view.rerender(composer(true))
+    picker.current?.()
+    expect(opened).toHaveBeenCalledTimes(1)
+    view.unmount()
+    expect(picker.current).toBeNull()
+  })
+
+  it('handles clipboard paste, drag-and-drop, retry, and remove', async () => {
     const refA = makeAttachmentRef({ id: ATT_ID_A, attachment_id: ATT_ID_A, url: ATT_URL_A, filename: 'pasted.png' })
     const refB = makeAttachmentRef({ id: ATT_ID_B, attachment_id: ATT_ID_B, url: ATT_URL_B, filename: 'dropped.pdf', kind: 'document', mime_type: 'application/pdf' })
     const uploadMock = vi.fn<typeof uploadAttachment>()
@@ -285,9 +326,6 @@ describe('<AttachmentComposer>', () => {
 
     const onError = vi.fn()
     const view = render(html`<${Harness} uploadImpl=${uploadMock} onError=${onError} />`)
-
-    const fileInput = view.getByTestId('attachment-file-input') as HTMLInputElement
-    expect(fileInput.getAttribute('accept')).toBe(ATTACHMENT_INPUT_ACCEPT)
 
     // 1. Clipboard paste of an image uploads immediately and shows thumbnail chip
     const pastedFile = new File([PNG_BYTES], 'pasted.png', { type: 'image/png' })

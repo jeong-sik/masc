@@ -454,7 +454,7 @@ export function AttachmentComposer({
         type="file"
         multiple
         accept=${accept}
-        className="kp-hidden-input"
+        hidden
         aria-label="첨부 파일 선택"
         data-testid="attachment-file-input"
         disabled=${disabled}

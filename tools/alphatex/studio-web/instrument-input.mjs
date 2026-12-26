@@ -14,15 +14,24 @@ const samePoint = (a, b) => a.draft === b.draft && a.track === b.track && a.view
   a.range?.startTick === b.range?.startTick && a.range?.endTick === b.range?.endTick
 
 function keys(host, play) {
+  let focused
   const make = (pitch, label) => {
     const key = document.createElement('button')
     key.type = 'button'
     key.dataset.keyPitch = pitch
     key.textContent = label
+    key.tabIndex = focused ? -1 : 0
+    focused ??= key
+    key.onfocus = () => {
+      focused.tabIndex = -1
+      focused = key
+      key.tabIndex = 0
+    }
     key.onclick = () => play(pitch)
     return key
   }
   function drums() {
+    focused = null
     const pads = [...drumNames].map(([pitch, name]) => {
       const pad = make(pitch, name), number = document.createElement('small')
       number.textContent = pitch
@@ -33,6 +42,7 @@ function keys(host, play) {
     host.replaceChildren(...pads)
   }
   function piano(base) {
+    focused = null
     const groups = []
     for (const start of [base, base + octave]) {
       if (start > highest) break
@@ -52,7 +62,7 @@ function keys(host, play) {
     host.replaceChildren(...groups)
   }
   host.onkeydown = event => {
-    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+    const direction = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -octave, ArrowUp: octave }[event.key]
     if (!direction) return
     const pitch = Number(event.target.dataset.keyPitch)
     const key = host.querySelector('[data-key-pitch="' + (pitch + direction) + '"]')
@@ -122,7 +132,7 @@ export function instrumentInput(host, { preview, insertChord }) {
     if (!active() || !editable() || mode === 'listen' || !notes.length) return
     try {
       const tick = point.tick, duration = state.step
-      if (insertChord({ tick, duration, notes }) === false) return
+      if (insertChord({ tick, duration, notes }) === false) return report('입력 위치를 확인하고 재생을 멈춘 뒤 다시 시도하세요.')
       chord.clear()
       redraw()
       report(notes.map(n => name(n.pitch)).join(' · ') + ' 입력')
@@ -184,10 +194,14 @@ export function instrumentInput(host, { preview, insertChord }) {
     }
     const { track, song } = state
     const lead = [...state.picked].at(-1)
-    point = state.entry ?? (lead && track.notes.find(n => n.id === lead)) ?? { tick: state.tick }
+    const before = point
+    point = (lead && track.notes.find(n => n.id === lead)) ?? state.entry ?? { tick: state.tick }
     ui.point.textContent = '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박'
     const drums = track.channel === drumChannel
-    if (changed || drums !== (previous.track.channel === drumChannel)) {
+    const base = Number(ui.octave.value)
+    const outside = point.pitch < base || point.pitch >= base + 2 * octave
+    if (changed || drums !== (previous.track.channel === drumChannel) ||
+        (!drums && point.pitch !== before?.pitch && outside)) {
       ui.octave.parentElement.hidden = drums
       ui.keys.setAttribute('aria-label', drums ? '드럼 패드' : '피아노 건반')
       if (drums) board.drums()

@@ -86,6 +86,25 @@ it('listens without writing, then places a drum pad or a single manually stacked
   expect(insertChord).toHaveBeenLastCalledWith({ tick: 1440, duration: 240, notes: [{ pitch: 38, velocity: 96 }] })
 })
 
+it('uses the last selected note, follows low pitches and drops a pending chord on a different selection', () => {
+  const { state, insertChord, update } = panel()
+  const track = { ...state.track, notes: [{ id: 'low', pitch: 40, tick: 240 }, { id: 'high', pitch: 74, tick: 480 }] }
+  update({ ...state, track, picked: new Set(['high', 'low']) })
+  control('stack').click()
+  key(40).focus()
+  key(40).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  expect(document.activeElement).toBe(key(41))
+  key(41).click()
+  update({ ...state, track, picked: new Set(['low', 'high']) })
+  expect(control('commit').disabled).toBe(true)
+  control('step').click()
+  key(75).click()
+  expect(insertChord).toHaveBeenCalledWith({ tick: 480, duration: 240, notes: [{ pitch: 75, velocity: 96 }] })
+  update({ ...state, track, playing: true })
+  key(75).click()
+  expect(insertChord).toHaveBeenCalledTimes(1)
+})
+
 it('cancels held keys on editing context changes, channel resets, unplug and panel close', async () => {
   const { host, state, update, insertChord } = panel()
   const { connect, send, input, access } = keyboard()
@@ -160,6 +179,30 @@ it('drops a MIDI permission reply that arrives after the editor has closed', asy
   send(0x80, 60, 0)
   expect(input.open).not.toHaveBeenCalled()
   expect(insertChord).not.toHaveBeenCalled()
+})
+
+it('keeps a late MIDI port opening from taking over the newly selected device', async () => {
+  const { preview } = panel()
+  const { input, send, access } = keyboard()
+  const next = Object.assign(new EventTarget(), {
+    id: 'second', name: input.name, state: 'connected', open: vi.fn(async () => {}), close: vi.fn(async () => {}),
+  })
+  access.inputs.set(next.id, next)
+  const opening = Promise.withResolvers()
+  input.open.mockReturnValueOnce(opening.promise)
+  midi('find').click()
+  await vi.waitFor(() => expect(midi('port').parentElement.hidden).toBe(false))
+  choose(midi('port'), input.id)
+  choose(midi('port'), next.id)
+  await vi.waitFor(() => expect(midi('route').parentElement.hidden).toBe(false))
+  opening.resolve(input)
+  await opening.promise
+  send(0x90, 60, 90)
+  next.dispatchEvent(Object.assign(new Event('midimessage'), { data: Uint8Array.of(0x90, 68, 81) }))
+  expect(preview).toHaveBeenCalledTimes(1)
+  expect(preview).toHaveBeenCalledWith({ pitch: 68, tick: 960, velocity: 81 })
+  expect(input.close).toHaveBeenCalled()
+  expect(next.close).not.toHaveBeenCalled()
 })
 
 function microphone() {

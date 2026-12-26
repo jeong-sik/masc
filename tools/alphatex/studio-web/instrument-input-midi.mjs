@@ -13,20 +13,21 @@ function option(value, text) {
 
 // Zero groups notes until release. A positive interval groups nearby
 // attacks even if a MIDI guitar sends the releases considerably later.
-export function midiChords({ strike, insert, report }) {
+function midiChords({ strike, insert, report }) {
   const held = new Map()
-  let notes = [], timer, last, refused = false
+  let notes = [], timer, last, problem
   function reset() {
     clearTimeout(timer)
     last = undefined
     notes = []
-    refused = false
+    problem = null
     held.clear()
   }
   function finish() {
-    const chord = refused ? [] : notes
+    const chord = notes, error = problem
     reset()
-    if (chord.length) insert(chord)
+    if (error) report(error)
+    else if (chord.length) insert(chord)
   }
   function packet(data, time, { channel, interval, strings, reverse }) {
     const [status, pitch, velocity] = data
@@ -56,20 +57,19 @@ export function midiChords({ strike, insert, report }) {
     if (interval && last !== undefined && time - last > interval) finish()
     const string = strings && (reverse ? strings.tuning.length - index : index + 1)
     const note = { pitch, velocity, ...(string && { string }) }
-    if (!strike(note)) return
+    if (!strike(note)) return reset()
     if (interval) {
       clearTimeout(timer)
       last = time
       timer = setTimeout(finish, interval)
     } else held.set(key, (held.get(key) ?? 0) + 1)
-    if (refused) return
+    if (problem) return report(problem)
     if (string && !playable(strings, string, pitch)) {
-      refused = true
-      report(string + '번 줄에서 낼 수 없는 음입니다. 이 화음은 넣지 않습니다.')
+      problem = string + '번 줄에서 낼 수 없는 음입니다. 이 화음은 넣지 않습니다.'
     } else if (notes.some(n => n.pitch === pitch)) {
-      refused = true
-      report('한 화음에 같은 높이의 음이 겹쳐 넣을 수 없습니다.')
+      problem = '한 화음에 같은 높이의 음이 겹쳐 넣을 수 없습니다.'
     } else notes.push(note)
+    if (problem) report(problem)
   }
   return { packet, reset }
 }

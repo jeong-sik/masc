@@ -73,7 +73,10 @@ export function stringCents(bins, binHz, pitch, reference) {
 function display(reading, bar, delta, name) {
   write(reading, delta === null ? '—' : name + (delta > 0 ? '+' : '') + delta + ' ¢')
   bar.hidden = delta === null
-  if (delta === null) return
+  if (delta === null) {
+    delete reading.dataset.tuned
+    return
+  }
   bar.value = delta
   reading.dataset.tuned = String(Math.abs(delta) <= inTune)
 }

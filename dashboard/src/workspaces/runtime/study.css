@@ -117,8 +117,7 @@
   cursor: pointer;
 }
 
-.study-steps button[data-done="true"] { box-shadow: inset 0 -3px var(--ok); }
-.study-switch button[aria-pressed="true"], .study-steps button[aria-current="step"] {
+.study-switch button[aria-pressed="true"], .study-panel .study-steps button[aria-checked="true"] {
   background-color: var(--cta-bg);
   color: var(--cta-fg);
   border-color: var(--cta-bg);
@@ -201,9 +200,10 @@
 .ap-shell[data-mobile="true"] .study-overlay { padding: var(--sp-2); }
 .ap-shell[data-mobile="true"] .study-panel.ap-card { padding: var(--sp-3); }
 .ap-shell[data-mobile="true"] .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
-.ap-shell[data-mobile="true"] .study-bar button { padding-inline: var(--sp-2); }
+.ap-shell[data-mobile="true"] .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
+.ap-shell[data-mobile="true"] .study-bar a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .ap-shell[data-mobile="true"] .study-intro > span { display: none; }
 .ap-shell[data-mobile="true"] .study-panel button { min-height: 2.75rem; }
 .ap-shell[data-mobile="true"] .study-steps { flex-wrap: nowrap; overflow-x: auto; }
-.ap-shell[data-mobile="true"] .study-steps button { min-width: 2.75rem; }
+.ap-shell[data-mobile="true"] .study-steps button { flex: none; min-width: 2.75rem; }
 .ap-shell[data-mobile="true"] .study-panel :is(input, textarea) { font-size: var(--fs-16); }

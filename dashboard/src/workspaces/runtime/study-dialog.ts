@@ -5,20 +5,25 @@ import { resourceCache, RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DialogOverlay } from '../../components/common/dialog'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { AskQuestionEditor } from '../work/ask-question-editor'
-import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
+import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
 import { StudyFeedback } from './study-feedback'
 import { loadStudy, studyCacheKey, type StudySnapshot, type StudyTarget } from './study-results'
-import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studyWindow } from './study-session'
+import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studySteps, studyWindow } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
 function Round({ ask }: { ask: LaneAddonAskRow }) {
   const { draft, index, sending, error } = progressOf(ask)
   const heading = useRef<HTMLHeadingElement>(null)
+  const navigation = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    navigation.current?.querySelector('[aria-checked="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [index])
   const current = currentQuestion(ask)
   const read = addonAsks.value
   const settled = read.kind === 'value' && !read.stale
@@ -33,12 +38,16 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
     heading.current?.focus()
   }
   const question = ask.questions[index]
-  const answered = answersOf(ask.questions, draft)
-  const finished = answered.kind === 'complete'
-  const filled = finished ? ask.questions.length : ask.questions.length - answered.count
-  const missing = ask.questions.findIndex((q) => answersOf([q], draft).kind === 'missing')
-  const typed = question && answersOf([question], draft).kind === 'complete'
-  const next = index + 1 < ask.questions.length ? index + 1 : missing
+  const steps = studySteps(ask, draft)
+  const missing = steps.flatMap((step, i) => step.mark ? [] : [i])
+  const filled = steps.length - missing.length
+  const next = missing.find(i => i > index) ?? missing[0]
+  const options = steps.map(({ question, mark }, i) => ({
+    value: question.questionId, disabled: sending,
+    label: html`
+      <span aria-hidden="true">${i + 1}${mark?.sign}</span>
+      <span className="sr-only">${i + 1}번 문제${mark && ` · ${mark.label}`}</span>`,
+  }))
   if (!question) return html`<p role="alert">질문을 읽지 못했습니다.</p>`
   return html`
     ${ask.study && error && html`<p className="study-error" role="alert">${error}</p>`}
@@ -53,14 +62,10 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
       <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
         <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
       </h3>
-      <nav className="study-steps" aria-label="문제 이동">
-        ${ask.questions.map((q, i) => html`
-          <button key=${q.questionId} type="button" disabled=${sending}
-            aria-current=${i === index ? 'step' : undefined}
-            aria-label=${`${i + 1}번 문제${draft.has(q.questionId) ? ' · 응답함' : ''}`}
-            data-done=${draft.has(q.questionId)} onClick=${() => move(i)}>${i + 1}</button>
-        `)}
-      </nav>
+      <div ref=${navigation}>
+        <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
+          onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
+      </div>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
       ${ask.keeper && html`<p>${ask.keeper.called
         ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
@@ -71,10 +76,10 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
         <button type="button" className="btn-ghost" disabled=${sending || index === 0}
           onClick=${() => move(index - 1)}>이전</button>
         <button type="button" className="btn-ghost" onClick=${closeStudy}>나중에 계속</button>
-        ${finished
+        ${next === undefined
           ? html`<button type="button" className="btn-primary" disabled=${disabled} onClick=${submit}>
             ${sending ? '기록 확인 중…' : '제출하고 풀이 보기'}</button>`
-          : html`<button type="button" className="btn-primary" disabled=${!typed || sending}
+          : html`<button type="button" className="btn-primary" disabled=${!steps[index]?.mark || sending}
             onClick=${() => move(next)}>${next < index ? '남은 문제' : '다음 문제'} →</button>`}
       </div>
     `}

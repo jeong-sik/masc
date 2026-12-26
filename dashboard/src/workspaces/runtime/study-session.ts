@@ -56,6 +56,19 @@ export function progressOf(ask: LaneAddonAskRow): Progress {
   return progress.value.get(addonAskKey(ask)) ?? start
 }
 
+/** A saved draft may hold whitespace while a person is composing text.
+ *  Count the answers the submission would actually contain. */
+export function studySteps(ask: LaneAddonAskRow, draft: AskDraft) {
+  return ask.questions.map(question => {
+    const response = answersOf([question], draft)
+    const mark = response.kind === 'missing' ? null
+      : draft.get(question.questionId)?.kind === 'skipped'
+        ? { label: '건너뜀', sign: '↷' }
+        : { label: '응답함', sign: '✓' }
+    return { question, mark }
+  })
+}
+
 function change(ask: LaneAddonAskRow, patch: Partial<Progress>) {
   const key = addonAskKey(ask)
   const saved = new Map(progress.peek())

@@ -181,6 +181,34 @@ describe('an operator in another workspace tab', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps question navigation out of the editor and skips completed steps, including explicit skips', async () => {
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const round = within(await view.findByRole('dialog'))
+    const navigation = within(round.getByRole('radiogroup', { name: '문제 이동' }))
+    const first = navigation.getByRole('radio', { name: '1번 문제' })
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    const second = navigation.getByRole('radio', { name: '2번 문제' })
+    expect(document.activeElement).toBe(second)
+    const answer = round.getByRole('textbox')
+    answer.focus()
+    fireEvent.input(answer, { target: { value: '   ' } })
+    fireEvent.keyDown(answer, { key: 'ArrowRight' })
+    expect(navigation.getByRole('radio', { checked: true })).toBe(second)
+    expect(navigation.getByRole('radio', { name: '2번 문제' })).toBe(second)
+    expect(round.getByRole<HTMLButtonElement>('button', { name: /다음 문제/ }).disabled).toBe(true)
+    fireEvent.click(round.getByRole('button', { name: '이 질문 건너뛰기' }))
+    expect(navigation.getByRole('radio', { name: /2번 문제.*건너뜀/ })).toBe(second)
+    second.focus()
+    fireEvent.keyDown(second, { key: 'Home' })
+    fireEvent.click(round.getByRole('button', { name: '계획' }))
+    fireEvent.click(round.getByRole('button', { name: /다음 문제/ }))
+    expect(navigation.getByRole('radio', { name: '3번 문제', checked: true })).toBeTruthy()
+    expect(progressOf(decoded).draft.get('q2')).toEqual({ kind: 'skipped' })
+    expect(sent).toHaveLength(0)
+  })
+
   it('keeps a written answer editable during a list refresh and never submits to another installation', async () => {
     const question = { ...quiz, questions: [quiz.questions[1]] }
     open = [question]

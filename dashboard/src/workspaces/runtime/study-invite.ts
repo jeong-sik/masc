@@ -1,6 +1,6 @@
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
-import { openQuestion, progressOf } from './study-session'
+import { openQuestion, progressOf, studySteps } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
 export function StudyInvite({ ask, disabled }: { ask: LaneAddonAskRow; disabled: boolean }) {
@@ -16,7 +16,8 @@ export function StudyInvite({ ask, disabled }: { ask: LaneAddonAskRow; disabled:
       </div>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
       <ol>
-        ${ask.questions.map((q) => html`<li key=${q.questionId}>${q.header} ${draft.has(q.questionId) && '· 응답함'}</li>`)}
+        ${studySteps(ask, draft).map(({ question, mark }) => html`
+          <li key=${question.questionId}>${question.header} ${mark && `· ${mark.label}`}</li>`)}
       </ol>
     </section>
   `

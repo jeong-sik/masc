@@ -18,6 +18,11 @@ type chosen =
   ; at : string
   }
 
+type leaving =
+  { old_volume : string
+  ; because : chosen
+  }
+
 type removal =
   | Settled
   | Unfinished
@@ -38,6 +43,7 @@ type t =
   ; copying_to : string option
   ; chosen : chosen option
   ; shared_with : string list
+  ; leaving : leaving option
   ; removal : removal
   ; leftovers : leftover list
   }
@@ -128,11 +134,19 @@ let to_json record =
     | None -> `Null
     | Some volume -> `String volume
   in
+  let chosen_fields { answer; at } =
+    [ "answer", `String (answer_to_string answer); "at", `String at ]
+  in
   let chosen =
     match record.chosen with
     | None -> `Null
-    | Some { answer; at } ->
-      `Assoc [ "answer", `String (answer_to_string answer); "at", `String at ]
+    | Some chosen -> `Assoc (chosen_fields chosen)
+  in
+  let leaving =
+    match record.leaving with
+    | None -> `Null
+    | Some { old_volume; because } ->
+      `Assoc (("volume", `String old_volume) :: chosen_fields because)
   in
   `Assoc
     [ "workspace", `String record.workspace
@@ -140,6 +154,7 @@ let to_json record =
     ; "copying_to", copying_to
     ; "chosen", chosen
     ; "shared_with", `List (List.map (fun path -> `String path) record.shared_with)
+    ; "leaving", leaving
     ; "removal", `String (removal_to_string record.removal)
     ; "leftovers", `List (List.map leftover record.leftovers)
     ]
@@ -183,15 +198,28 @@ let copying_to_of_json = function
   | _ -> Error "copying_to is not a string or null"
 ;;
 
-let chosen_of_json =
+let chosen_of_fields fields =
+  let open Result.Syntax in
+  let* answer = Result.bind (string_field "answer" fields) answer_of_string in
+  let* at = string_field "at" fields in
+  Ok { answer; at }
+;;
+
+let chosen_of_json = function
+  | `Null -> Ok None
+  | `Assoc fields -> Result.map Option.some (chosen_of_fields fields)
+  | _ -> Error "chosen is not an object or null"
+;;
+
+let leaving_of_json =
   let open Result.Syntax in
   function
   | `Null -> Ok None
   | `Assoc fields ->
-    let* answer = Result.bind (string_field "answer" fields) answer_of_string in
-    let* at = string_field "at" fields in
-    Ok (Some { answer; at })
-  | _ -> Error "chosen is not an object or null"
+    let* old_volume = string_field "volume" fields in
+    let* because = chosen_of_fields fields in
+    Ok (Some { old_volume; because })
+  | _ -> Error "leaving is not an object or null"
 ;;
 
 let shared_with_of_json = function
@@ -230,6 +258,7 @@ let of_json =
     let* copying_to =
       later_field "copying_to" ~absent:None ~of_json:copying_to_of_json fields
     in
+    let* leaving = later_field "leaving" ~absent:None ~of_json:leaving_of_json fields in
     let* chosen = later_field "chosen" ~absent:None ~of_json:chosen_of_json fields in
     let* shared_with =
       later_field "shared_with" ~absent:[] ~of_json:shared_with_of_json fields
@@ -247,7 +276,7 @@ let of_json =
           (Ok [])
       | Some _ | None -> Error "leftovers is not one list"
     in
-    Ok { workspace; used; copying_to; chosen; shared_with; removal; leftovers }
+    Ok { workspace; used; copying_to; chosen; shared_with; leaving; removal; leftovers }
   | _ -> Error "the record is not an object"
 ;;
 
@@ -452,9 +481,23 @@ let withheld record ~volume =
 
 let recorded_numbered ~base_path ~keeper_name = function
   | Some { used = Some { volume; _ }; _ }
-    when Keeper_sandbox_microvm_work_volume.is_numbered_work_volume_name
+    when Keeper_sandbox_microvm_work_volume.is_recorded_only_work_volume_name
            ~base_path ~keeper_name volume -> Some volume
   | Some _ | None -> None
+;;
+
+let partial_copies = function
+  | None -> []
+  | Some { copying_to; leftovers; _ } ->
+    let left =
+      List.filter_map
+        (fun { left_volume; kind } ->
+           match kind with
+           | Partial_copy -> Some left_volume
+           | Superseded | Removed_keeper_legacy -> None)
+        leftovers
+    in
+    List.sort_uniq String.compare (Option.to_list copying_to @ left)
 ;;
 
 type previous_keeper =
@@ -502,6 +545,12 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
       then chosen, shared_with
       else None, []
   in
+  let leaving =
+    match record with
+    | Some { leaving = Some { old_volume; _ } as leaving; _ }
+      when not (String.equal old_volume volume) -> leaving
+    | Some { leaving = Some _ | None; _ } | None -> None
+  in
   let leftovers =
     match record with
     | None -> []
@@ -522,9 +571,78 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
   ; copying_to = None
   ; chosen
   ; shared_with
+  ; leaving
   ; removal = Settled
   ; leftovers = without volume leftovers
   }
+;;
+
+let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
+  let chosen = Some { answer = Copy; at } in
+  let used = { volume = source; keeper_created_at = created_at; state = In_use } in
+  match of_this_folder ~base_path record with
+  | None ->
+    Ok
+      { workspace = workspace_of ~base_path
+      ; used = Some used
+      ; copying_to = Some copy
+      ; chosen
+      ; shared_with = []
+      ; leaving = None
+      ; removal = Settled
+      ; leftovers = []
+      }
+  (* A removal that stopped before this Keeper was gone is not one of another
+     Keeper. *)
+  | Some { removal = Unfinished; used; _ }
+    when not
+           (Option.fold ~none:false
+              ~some:(fun used -> String.equal used.keeper_created_at created_at)
+              used) -> Error "the removal of a Keeper of this name is not finished"
+  | Some { used = Some { volume; _ }; _ } when not (String.equal volume source) ->
+    Error (Printf.sprintf "its record names volume %s, not %s" volume source)
+  | Some ({ used = recorded; removal = Settled | Unfinished; _ } as record) ->
+    let leftovers =
+      if given_up then with_partial_copy record.leftovers record else record.leftovers
+    in
+    Ok
+      { record with
+        used = Some (Option.value recorded ~default:used)
+      ; removal = Settled
+      ; copying_to = Some copy
+      ; chosen
+      ; leftovers = without copy leftovers
+      }
+;;
+
+let copied ~base_path ~created_at ~copy ~legacy_work ~at record =
+  let from_legacy =
+    match record with
+    | Some { used = Some { volume; _ }; _ } -> String.equal volume legacy_work
+    | Some { used = None; _ } | None -> false
+  in
+  let next = in_use ~base_path ~created_at ~volume:copy ~legacy_work record in
+  let chosen = { answer = Copy; at } in
+  let next = { next with chosen = Some chosen } in
+  (* Who uses a volume of the older name is kept on the volume. *)
+  if from_legacy
+  then
+    { next with
+      leaving = Some { old_volume = legacy_work; because = chosen }
+    ; leftovers = without legacy_work next.leftovers
+    }
+  else next
+;;
+
+let deleted ~volume =
+  Option.map (fun record -> { record with leftovers = without volume record.leftovers })
+;;
+
+let left ~volume =
+  Option.map (fun record ->
+    match record.leaving with
+    | Some { old_volume; _ } when String.equal old_volume volume -> { record with leaving = None }
+    | Some _ | None -> record)
 ;;
 
 let removing ~base_path record =
@@ -536,9 +654,19 @@ let removing ~base_path record =
     ; copying_to = None
     ; chosen = None
     ; shared_with = []
+    ; leaving = None
     ; removal = Unfinished
     ; leftovers = []
     }
+;;
+
+let partial_copy_left ~base_path ~copy record =
+  let record =
+    match of_this_folder ~base_path record with
+    | Some record -> record
+    | None -> { (removing ~base_path None) with removal = Settled }
+  in
+  { record with leftovers = with_leftover record.leftovers ~volume:copy ~kind:Partial_copy }
 ;;
 
 let removal_given_up record = Option.map (fun record -> { record with removal = Settled }) record
@@ -570,6 +698,7 @@ let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
        ; copying_to = None
        ; chosen = None
        ; shared_with = []
+       ; leaving = None
        ; removal = Settled
        ; leftovers = (if legacy_known then with_legacy leftovers ~legacy_work else leftovers)
        })

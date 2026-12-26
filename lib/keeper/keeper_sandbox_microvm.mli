@@ -392,6 +392,15 @@ val copy_work_volume_name :
 
 val is_copy_work_volume_name : base_path:string -> keeper_name:string -> string -> bool
 
+val is_recorded_only_work_volume_name :
+  base_path:string -> keeper_name:string -> string -> bool
+(** {!is_numbered_work_volume_name} or {!is_copy_work_volume_name}: only the
+    record says that the Keeper uses it. *)
+
+val volume_workspace_hash : string -> string option
+(** The {!base_path_volume_hash} in a volume's name; [None] for the older
+    names, which carry no workspace. *)
+
 val apple_volume_create_argv : volume_name:string -> size:string -> string list
 (** Apple's sized-volume spelling. Named after the runtime rather than left
     as the lane's default: [msb] rejects [-s] and wants [--kind disk --size],
@@ -863,13 +872,16 @@ val apple_keeper_owner_containers :
     uses this before touching a volume, and so does a claim release. *)
 
 val apple_keeper_workspace_owner_containers :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  ?helpers:string list
+  -> run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float
   -> workspace_hash:string
   -> keeper_name:string
+  -> unit
   -> (string list, string) result
 (** Every observed container that references [(workspace_hash, keeper_name)]
-    plus any volume helper container for [keeper_name]. *)
+    plus any volume helper container for [keeper_name] and any container named
+    in [helpers]. *)
 
 type apple_volume_claim_release =
   | Kept_for_claimants of string list

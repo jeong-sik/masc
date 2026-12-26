@@ -1,25 +1,8 @@
-open Keeper_turn_sandbox_runtime_run_argv
 module Record = Keeper_microvm_volume_record
 
 let list_apple_volumes_with ~run ~timeout_sec =
-  let status, stdout, stderr =
-    run ~timeout_sec (Keeper_sandbox_microvm.apple_volume_list_argv ())
-  in
-  match status with
-  | Unix.WEXITED 0 ->
-    (match Yojson.Safe.from_string stdout with
-     | exception Yojson.Json_error detail ->
-       Error ("microvm_volume_removal_listing_failed: invalid volume listing JSON: " ^ detail)
-     | json ->
-       Keeper_sandbox_microvm.volume_names_of_json json
-       |> Result.map_error (fun detail -> "microvm_volume_removal_listing_failed: " ^ detail))
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-    Error
-      (Printf.sprintf
-         "microvm_volume_removal_listing_failed: %s: %s"
-         (Keeper_sandbox_exec_failure.status_label status)
-         (Keeper_sandbox_runtime.docker_failure_output_for_log
-            (output_for_status ~stdout ~stderr)))
+  Keeper_sandbox_microvm_volume_probe.list_apple_volumes ~run ~timeout_sec
+  |> Result.map_error (fun detail -> "microvm_volume_removal_listing_failed: " ^ detail)
 ;;
 
 type removal =
@@ -34,7 +17,12 @@ let uses_legacy_work record ~listed ~scoped_work ~legacy_work =
   && (not (Record.left_by_removed_keeper record ~volume:legacy_work))
   &&
   match record with
-  | Some { Record.used = Some { volume; _ }; _ } -> String.equal volume legacy_work
+  | Some { Record.used = Some { volume; _ }; leaving; _ } ->
+    String.equal volume legacy_work
+    ||
+    (match leaving with
+     | Some { Record.old_volume; _ } -> String.equal old_volume legacy_work
+     | None -> false)
   | Some { Record.used = None; _ } | None -> not (List.mem scoped_work listed)
 ;;
 
@@ -105,13 +93,18 @@ let remove_apple_keeper_volumes_for_workspace_with
   in
   let* listed = list_apple_volumes_with ~run ~timeout_sec in
   (* A volume on the list of leftovers may hold another Keeper's files, so it
-     is not deleted with this one. *)
+     is not deleted with this one. No Keeper started on a copy that did not
+     finish, but one named by the path the folder had before may since be a
+     finished copy of a workspace made there: it stays on the list. *)
   let own_work =
     Record.recorded_numbered ~base_path ~keeper_name record
     |> Option.value ~default:scoped_work
   in
   let work_volumes =
-    if Record.left_behind record ~volume:own_work then [] else [ own_work ]
+    (if Record.left_behind record ~volume:own_work then [] else [ own_work ])
+    @ List.filter
+        (Keeper_sandbox_microvm_work_volume.is_copy_work_volume_name ~base_path ~keeper_name)
+        (Record.partial_copies record)
   in
   let present_scoped =
     List.filter (fun name -> List.mem name listed) (work_volumes @ [ scoped_build ])
@@ -132,10 +125,12 @@ let remove_apple_keeper_volumes_for_workspace_with
       let workspace_hash = Keeper_sandbox_microvm.base_path_volume_hash ~base_path in
       (match
          Keeper_sandbox_microvm.apple_keeper_workspace_owner_containers
+           ~helpers:[ Keeper_sandbox_microvm_volume_copy.helper_name ~base_path ~keeper_name ]
            ~run
            ~timeout_sec
            ~workspace_hash
            ~keeper_name
+           ()
        with
        | Error detail -> Error detail
        | Ok (_ :: _ as owners) ->

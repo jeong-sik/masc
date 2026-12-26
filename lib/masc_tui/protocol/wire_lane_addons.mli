@@ -1,6 +1,7 @@
 (** Lane Add-on wire codecs: instances, declarations, actions, evidence, and asks. *)
 
 val lane_addons_path : string
+val lane_addon_history_path : string
 
 val lane_addon_declaration_read_path : source_path:string -> string
 
@@ -42,15 +43,18 @@ type addon_phase =
   | Addon_failed
   | Addon_phase_other of string
 
+type application = Starting | Cleaning | Applied | Inactive | Failed | Unknown
+
 type addon_declaration = {
   id : string;
+  title : string;
   source_path : string;
   enabled : bool;
   source_revision : string;
   desired_revision : string;
   applied_revision : string option;
   instance_id : string option;
-  application_kind : string;
+  application_kind : application;
   application_messages : string list;
   ui_category : string option;
 }

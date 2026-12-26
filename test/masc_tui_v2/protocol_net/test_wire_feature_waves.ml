@@ -1025,6 +1025,7 @@ let test_feature_wave1_wire_decoders () =
                 "declarations": [
                   {
                     "id": "browser-ego",
+                    "title": "Browser Ego",
                     "source_path": ".masc/config/addons/browser-ego.toml",
                     "enabled": true,
                     "source_revision": "r1",

@@ -284,6 +284,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           },
   })
   const { held, asked } = docking
+  const source = asked?.carried.kind === 'cable' ? parseModuleAddr(asked.carried.fromAddress) : null
   // Something is carried over the patch as the reader has it now. While an
   // older drawing is still shown, its cards may not be the patch's cards.
   const canConnect =
@@ -490,7 +491,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   type="button"
                   className="pb-stage-link"
                   data-testid=${`pb-stage-link-${card.address}`}
-                  title="이 카드에서 케이블을 꺼내 다른 카드에 잇습니다. 누른 채 끌어다 놓아도 됩니다"
+                  title="이어질 카드를 누르거나 그 카드에 끌어다 놓으세요. 같은 카드에도 이을 수 있습니다"
                   onPointerDown=${press({ kind: 'cable', fromAddress: card.address })}
                   onClick=${() => pickUp({ kind: 'cable', fromAddress: card.address })}
                 >
@@ -745,6 +746,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       `}
       ${asked !== null && html`
         <${PatchbayDockQuestions}
+          sourceKeeper=${source?.kind === 'keeper' ? source.name : null}
           title=${`${carriedText(asked.carried)} → ${placeText(asked.place)}`}
           questions=${asked.questions}
           rejected=${asked.rejected}

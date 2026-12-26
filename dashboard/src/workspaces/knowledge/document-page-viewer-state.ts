@@ -7,10 +7,12 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { html, lazy } from '../../lib/html'
-import { type ReactElement, Suspense, useEffect } from 'react'
+import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { type ReactElement, useEffect } from 'react'
 import type { AttachmentRef } from '../../api/attachments'
 import { sessionEpoch } from '../../core/auth'
+import { ShellPart } from '../../shell/shell-part'
 
 export const activeDocumentViewer = signal<AttachmentRef | null>(null)
 
@@ -22,9 +24,7 @@ export function closeDocumentPageViewer(): void {
   activeDocumentViewer.value = null
 }
 
-const LazyDocumentPageViewerModal = lazy(async () => ({
-  default: (await import('./document-page-viewer')).DocumentPageViewerModal,
-}))
+const documentPageViewer = createPreloadableLazy(async () => (await import('./document-page-viewer')).DocumentPageViewerModal)
 
 export function DocumentPageViewerHost({
   fetchImpl,
@@ -43,8 +43,8 @@ export function DocumentPageViewerHost({
   }, [])
   if (!current) return null
   return html`
-    <${Suspense} fallback=${null}>
-      <${LazyDocumentPageViewerModal}
+    <${ShellPart} name="문서 보기" onFail=${closeDocumentPageViewer}>
+      <${documentPageViewer.Component}
         attachment=${current}
         onClose=${closeDocumentPageViewer}
         fetchImpl=${fetchImpl}

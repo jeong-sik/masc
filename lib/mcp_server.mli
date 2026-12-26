@@ -136,15 +136,6 @@ val int_query_param :
 (** Reads an integer query parameter from [uri] with
     [default] fallback when missing or unparseable. *)
 
-(** {1 Event log reader} *)
-
-val read_event_lines :
-  Workspace.config -> limit:int -> string list
-(** Reads up to [limit] most-recent event lines from the
-    activity-events JSONL log under [config].  Lines are
-    raw strings — caller decides whether to parse via
-    {!Yojson.Safe.from_string} or treat as opaque. *)
-
 (** {1 Server state} *)
 
 type publication_recovery_runtime

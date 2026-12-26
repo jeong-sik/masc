@@ -28,8 +28,16 @@ type intake_answer =
   | Ans_bool of bool
   | Ans_string_list of string list
 
+let channel_question =
+  { field_id = "channel_filter"
+  ; prompt_ko = "주인을 부른 글을 받을 채널"
+  ; required = true
+  ; kind = Q_ident { placeholder = "channel:C0123,G0456"; suggestions = [] }
+  }
+
 type committed_cable_meta = {
   cable : BL.cable_edge;
+  channels : Patchbay_channel_filter.t option;
   wake : FC.wake_mode;
   exclude_actor : bool;
 }

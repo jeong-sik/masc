@@ -453,10 +453,7 @@ let add_history_task config =
 (* One day of the Task ledger, one line per row. *)
 let write_ledger_day config ~day lines =
   let month =
-    Filename.concat
-      (Dated_jsonl.Store.dir
-         (Dated_jsonl.Store.at (Workspace.dated_store_root config) Events))
-      "2026-11"
+    Filename.concat (Dated_jsonl.Store.dir (Workspace.task_ledger config)) "2026-11"
   in
   Fs_compat.mkdir_p month;
   Fs_compat.save_file
@@ -597,9 +594,7 @@ let test_task_history_damaged_ledger () =
   Alcotest.(check (list int)) "the changes around the damaged row" [ 2; 1 ]
     (history_changes history);
   Alcotest.(check int) "and word of it" 1 (history |> member "unreadableRows" |> to_int);
-  let ledger =
-    Dated_jsonl.Store.dir (Dated_jsonl.Store.at (Workspace.dated_store_root config) Events)
-  in
+  let ledger = Dated_jsonl.Store.dir (Workspace.task_ledger config) in
   Fs_compat.remove_tree ledger;
   Fs_compat.save_file ledger "not a folder";
   match read_history ~config ~task_id 10 with

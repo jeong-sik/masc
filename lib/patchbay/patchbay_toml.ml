@@ -153,13 +153,6 @@ let check_goal_id ~what goal_id =
         (Goal_id_rule.error_to_string error))
     (Goal_id_rule.validate goal_id)
 
-(* A Slack channel's id: [C] for a channel, [G] for an older private one. A DM
-   ([D]) is not a channel, and no event of [out.owner_mention] comes from one. *)
-let valid_channel_id id =
-  String.length id >= 2
-  && (Char.equal id.[0] 'C' || Char.equal id.[0] 'G')
-  && String.for_all (function 'A' .. 'Z' | '0' .. '9' -> true | _ -> false) id
-
 let parse_filter raw =
   let trimmed = String.trim raw in
   if String.equal trimmed "any" then
@@ -178,21 +171,9 @@ let parse_filter raw =
               | Some writer -> parse (writer :: seen) rest)
         in
         parse [] (String.split_on_char ',' raw)
-    | Some ("channel", "any") ->
-        Ok (Patchbay_signal.Filter_channels Connector_laws.Every_channel)
-    | Some ("channel", raw) ->
-        let rec parse seen = function
-          | [] ->
-              Ok
-                (Patchbay_signal.Filter_channels
-                   (Connector_laws.These_channels (List.rev seen)))
-          | id :: _ when not (valid_channel_id id) ->
-              Error (Printf.sprintf "%S is not a channel id" id)
-          | id :: _ when List.exists (String.equal id) seen ->
-              Error (Printf.sprintf "duplicate channel %S" id)
-          | id :: rest -> parse (id :: seen) rest
-        in
-        parse [] (String.split_on_char ',' raw)
+    | Some (name, value) when String.equal name Patchbay_channel_filter.name ->
+        Result.map (fun channels -> Patchbay_signal.Filter_channels channels)
+          (Patchbay_channel_filter.of_value value)
     | Some ("effect", raw) ->
         let rec parse seen = function
           | [] -> Ok (Patchbay_signal.Filter_effects (List.rev seen))
@@ -241,9 +222,7 @@ let filter_to_string = function
   | Patchbay_signal.Filter_any -> "any"
   | Patchbay_signal.Filter_writers writers ->
       "writer:" ^ String.concat "," (List.map Outside_text_vocabulary.standing writers)
-  | Patchbay_signal.Filter_channels Connector_laws.Every_channel -> "channel:any"
-  | Patchbay_signal.Filter_channels (Connector_laws.These_channels ids) ->
-      "channel:" ^ String.concat "," ids
+  | Patchbay_signal.Filter_channels channels -> Patchbay_channel_filter.to_string channels
   | Patchbay_signal.Filter_effects kinds ->
       "effect:" ^ String.concat "," (List.map Outside_text_vocabulary.effect_name kinds)
   | Patchbay_signal.Filter_verdict v ->
@@ -1562,9 +1541,7 @@ let keeper_of = function
 let owner_mention_of_a_person ~is_operator_keeper (doc : patch_doc) =
   List.concat_map
     (fun (cable : Patchbay_signal.cable) ->
-      if
-        Patchbay_first_class.equal_out_port cable.from_jack.port
-          Patchbay_first_class.Out_owner_mention
+      if Patchbay_first_class.requires_channel_filter cable.from_jack.port
       then keeper_of cable.from_jack.owner
       else [])
     doc.cables

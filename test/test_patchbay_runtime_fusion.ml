@@ -1,0 +1,358 @@
+open Test_patchbay_runtime_fixture
+
+module Patchbay_keeper_delivery = Masc.Patchbay_keeper_delivery
+
+module Workspace = Masc.Workspace
+
+module S = Patchbay_signal
+module FC = Patchbay_first_class
+
+(* What deliberations are computed with here: each one answers "ship it". The
+   first value is what they were asked, newest first. *)
+let answering_ground () =
+  let module Host = Masc.Patchbay_fusion_host in
+  let usage : Fusion_types.usage = { input_tokens = 1; output_tokens = 1 } in
+  let synthesis : Fusion_types.judge_synthesis =
+    { consensus = []
+    ; contradictions = []
+    ; partial_coverage = []
+    ; unique_insights = []
+    ; blind_spots = []
+    ; resolved_answer = "ship it"
+    ; decision = Fusion_types.Answer "ship it"
+    }
+  in
+  let asked = ref [] in
+  let ground () =
+    Ok
+      { Host.fork = (fun work -> work ())
+      ; compute =
+          (fun ~graph:_
+               (request : Patchbay_fusion_receipt.patchbay_fusion_invocation) ->
+            asked := request :: !asked;
+            Ok (Masc.Fusion_orchestrator.Computed
+              { question = request.prompt
+              ; panel =
+                  [ Fusion_types.Answered
+                      { model = "m"; answer = "ship it"; usage }
+                  ]
+              ; judge = Ok synthesis
+              ; judges =
+                  [ Fusion_types.Synthesized
+                      { role = Fusion_types.Single; synthesis; usage }
+                  ]
+              ; judge_usage = usage
+              ; tool_trace = Fusion_types.empty_tool_trace
+              ; seat_routes = []
+              }))
+      }
+  in
+  (asked, ground)
+
+(* A cable into [fusion:<preset>.in.deliberate] runs one deliberation for one
+   event. The deliberation is given the Task the event points at, its
+   evidence is stored under the request id, and the signal it publishes
+   carries one pointer to that evidence and what it concluded. The same event
+   again starts nothing, and an event that points at nothing asks for no
+   deliberation. *)
+let test_a_cable_runs_one_deliberation_for_one_event () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Host = Masc.Patchbay_fusion_host in
+  let task_id = create_one config "Ship the importer" in
+  let asked, ground = answering_ground () in
+  let published = ref [] in
+  let emit ~happened_at:(_ : float) ~outcome envelope =
+    published := (outcome, envelope) :: !published;
+    Ok ()
+  in
+  let preset =
+    match FC.validate_slug "council" with
+    | Ok slug -> slug
+    | Error detail -> Alcotest.fail detail
+  in
+  let envelope : S.trigger_envelope =
+    { event_id = "ev-1"
+    ; source = FC.Mod_tasks
+    ; subject_key = task_id
+    ; fact = S.Task_submitted
+    ; refs =
+        [ { FC.kind = FC.Task_ref; id = task_id; revision_digest = "rev-1" } ]
+    ; actor = None
+    }
+  in
+  let dispatch ~ground envelope =
+    Host.dispatch_deliberate ~ground ~config ~emit
+      ~headline:"The Task was submitted." ~patch_id:"p" ~cable_id:"c" ~preset
+      ~graph:None envelope
+  in
+  let request_id =
+    match dispatch ~ground envelope with
+    | Patchbay_passage.Delivered { row_id = Some request_id } -> request_id
+    | Patchbay_passage.Delivered { row_id = None }
+    | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+    | Patchbay_passage.Not_delivered _ ->
+        Alcotest.fail "the first event starts a deliberation"
+  in
+  (match !asked with
+  | [ request ] ->
+      Alcotest.(check string) "the run is the request" request_id request.run_id;
+      Alcotest.(check bool)
+        "the prompt holds the Task as it is" true
+        (List.mem
+           (Printf.sprintf "Task %s: Ship the importer" task_id)
+           (String.split_on_char '\n' request.prompt))
+  | [] | _ :: _ :: _ -> Alcotest.fail "one deliberation ran");
+  (match !published with
+  | [ ( outcome
+      , { S.source = FC.Mod_fusion from
+        ; fact = S.Fusion_settled
+        ; refs = [ ({ FC.kind = FC.Fusion_run_ref; _ } as pointer) ]
+        ; subject_key
+        ; event_id = _
+        ; actor = None
+        } )
+    ] ->
+      Alcotest.(check string) "the signal carries what it concluded" "ship it"
+        outcome;
+      Alcotest.(check bool) "from the preset" true (FC.equal_slug preset from);
+      Alcotest.(check string) "about the Task" task_id subject_key;
+      Alcotest.(check string) "the pointer names the run" request_id pointer.id;
+      (match
+         Fusion_evidence_store.read_terminal
+           ~masc_dir:(Workspace.masc_dir config)
+           ~run_id:pointer.id ~expected_digest:pointer.revision_digest ()
+       with
+      | Ok (_ : Fusion_evidence_store.stored_evidence) -> ()
+      | Error detail -> Alcotest.fail detail)
+  | _ -> Alcotest.fail "out.settled was published once, with one pointer");
+  (match dispatch ~ground envelope with
+  | Patchbay_passage.Already_held { row_id } ->
+      Alcotest.(check string) "the same request" request_id row_id
+  | Patchbay_passage.Delivered _ | Patchbay_passage.Refused _
+  | Patchbay_passage.Not_delivered _ ->
+      Alcotest.fail "the same event starts nothing");
+  Alcotest.(check int) "no second deliberation" 1 (List.length !asked);
+  Alcotest.(check int) "no second signal" 1 (List.length !published);
+  match
+    dispatch
+      ~ground:(fun () -> Alcotest.fail "an event with no pointer asks for no run")
+      { envelope with event_id = "ev-2"; refs = [] }
+  with
+  | Patchbay_passage.Not_delivered Patchbay_passage.No_pointer -> ()
+  | Patchbay_passage.Not_delivered _ | Patchbay_passage.Delivered _
+  | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
+      Alcotest.fail "an event that points at nothing is not delivered"
+
+(* A deliberation of a check run's end reads the run in the record of check
+   runs: the sentence the Keeper that started it was told, and the files it
+   checked. A run the record does not hold gives it nothing to judge, so none
+   is asked. *)
+let test_a_deliberation_of_a_check_end_reads_its_run () =
+  with_workspace @@ fun ~base_path ~config_root:_ ~config ->
+  let module Record = Masc.Keeper_check_run_record in
+  let module Service = Masc.Keeper_check_run_service in
+  let or_fail = function
+    | Ok value -> value
+    | Error detail -> Alcotest.fail detail
+  in
+  (* A process installs the service of check runs once. No other test here
+     does. *)
+  let record =
+    match
+      Service.boot ~base_path ~on_change:ignore
+        ~publish_end:(fun
+            ~happened_at:(_ : float) (_ : Patchbay_producer.check_finish) ->
+          Ok ())
+    with
+    | Ok service -> Service.record service
+    | Error `Already_installed ->
+        Alcotest.fail "a service of check runs was already installed"
+  in
+  let task_id = create_one config "The page" in
+  let run = Masc.Keeper_check_box_run.fresh_run_id () in
+  let run_id = Masc.Keeper_check_box_run.run_id_to_string run in
+  or_fail
+    (Record.register record ~run_id:run ~started_at:1.
+       { keeper = "builder-a"
+       ; group = slug "page-desk"
+       ; check = slug "page"
+       ; definition_sha256 = String.make 64 'b'
+       ; runner = "web-checker"
+       ; place =
+           { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
+       ; timeout_sec = 10
+       ; task = task_id
+       ; artifacts = [ "site/a.css"; "site/index.html" ]
+       ; deliverable_sha256 = String.make 64 'c'
+       ; channel =
+           or_fail (Keeper_continuation_channel.dashboard ~thread_id:"thread-1")
+       });
+  or_fail
+    (Record.complete record ~run_id (fun (_ : Record.completion option) ->
+         { ended_at = 2.
+         ; outcome =
+             Judged
+               { verdict = Stopped (By_check "key in page")
+               ; status = Unix.WEXITED 0
+               }
+         ; cleanup = Removed
+         ; notice = Queued
+         ; signal = Unrouted
+         }));
+  let asked, ground = answering_ground () in
+  let ended = ref [] in
+  let emit ~happened_at:(_ : float) ~outcome (envelope : S.trigger_envelope) =
+    ended := (envelope.fact, outcome) :: !ended;
+    Ok ()
+  in
+  let deliberate ~event_id ~check_run =
+    match
+      Masc.Patchbay_fusion_host.dispatch_deliberate ~ground ~config ~emit
+        ~headline:"The check stopped." ~patch_id:"p" ~cable_id:"c"
+        ~preset:(slug "council") ~graph:None
+        { event_id
+        ; source = FC.Mod_group (slug "page-desk")
+        ; subject_key = task_id
+        ; fact = S.Check_ended { check = slug "page"; ending = Stopped_by_check }
+        ; refs =
+            [ { FC.kind = FC.Check_ref; id = check_run; revision_digest = "rev" } ]
+        ; actor = Some "builder-a"
+        }
+    with
+    | Patchbay_passage.Delivered _ -> ()
+    | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+    | Patchbay_passage.Not_delivered _ ->
+        Alcotest.failf "no deliberation was started for %s" event_id
+  in
+  deliberate ~event_id:"ev-held" ~check_run:run_id;
+  Alcotest.(check (list string)) "it is asked about the run as it ended"
+    [ Printf.sprintf
+        "The check stopped.\n\n\
+         Check page of group page-desk on %s (run %s) stopped, for a reason \
+         that fixing the work will not mend: key in page.\n\
+         It checked: site/a.css, site/index.html"
+        task_id run_id
+    ]
+    (List.map
+       (fun (request : Patchbay_fusion_receipt.patchbay_fusion_invocation) ->
+         request.prompt)
+       !asked);
+  deliberate ~event_id:"ev-unheld" ~check_run:"a-run-no-one-started";
+  Alcotest.(check int) "a run the record does not hold is not judged" 1
+    (List.length !asked);
+  match !ended with
+  | [ (S.Fusion_degraded, reason); (S.Fusion_settled, "ship it") ] ->
+      (* The text a Keeper is told has the kind of the pointer, not its id. *)
+      Alcotest.(check string) "and the deliberation says what it could not read"
+        "Degraded: ref_resolution_failed ref_kind=check" reason
+  | ended ->
+      Alcotest.failf "%d deliberations ended, or not as expected"
+        (List.length ended)
+
+(* The Keeper a cable tells of a deliberation's end is told what the
+   deliberation concluded, in a field of the row: the host that published the
+   end read it ([Patchbay_fusion_host.emit]). The sentence stays one
+   sentence, which is what a list of waiting rows shows. *)
+let test_a_deliberation_end_tells_the_keeper_its_outcome () =
+  with_workspace @@ fun ~base_path ~config_root:_ ~config ->
+  let tell ~event_id fact ~outcome =
+    let envelope : S.trigger_envelope =
+      { event_id
+      ; source = FC.Mod_tasks
+      ; subject_key = "task-42"
+      ; fact
+      ; refs =
+          [ { FC.kind = FC.Fusion_run_ref; id = "run-1"; revision_digest = "d" }
+          ]
+      ; actor = None
+      }
+    in
+    match
+      Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0 ~outcome
+        ~keeper_name:"gamma" ~wake:FC.Wake_carry ~cable_id:"c-told"
+        ~operator_authority:false envelope
+    with
+    | Patchbay_passage.Delivered _ -> ()
+    | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+    | Patchbay_passage.Not_delivered _ ->
+        Alcotest.failf "%s was not queued" event_id
+  in
+  tell ~event_id:"ev-settled" S.Fusion_settled ~outcome:"ship it";
+  tell ~event_id:"ev-degraded" S.Fusion_degraded
+    ~outcome:"Degraded: interrupted_unknown_outcome";
+  let look = " Check whether there is work for you." in
+  check_told "each row carries the outcome beside its sentence"
+    [ ( "ev-degraded"
+      , ( "A deliberation about task-42 ended without an answer." ^ look
+        , Some "Degraded: interrupted_unknown_outcome" ) )
+    ; ( "ev-settled"
+      , ("A deliberation about task-42 settled." ^ look, Some "ship it") )
+    ]
+    ~base_path "gamma"
+
+(* A Fusion deliberation refusal is recorded on the passage record and does not
+   hold the Task outbox head, so a later Task row for an unrelated Keeper still
+   arrives. Each step is read after its block has ended, once the routing
+   fiber has run. *)
+let test_a_fusion_refusal_does_not_stall_later_task_rows () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches")
+       "fusion-refusal.toml")
+    "[patch]\nname = \"Fusion Refusal\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = true\n\n\
+     [[cables]]\nid = \"c-fusion\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"fusion:trio.in.deliberate\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-watch\"\nfrom = \"domain:tasks.out.task_created\"\n\
+     to = \"keeper:watcher.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let outbox_head () =
+    Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs
+  in
+  with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"worker-1" ~task_id:"task-fusion-fail" ())
+        ());
+  Alcotest.(check bool)
+    "a Fusion refusal is recorded as Refused on the passage record" true
+    (List.exists
+       (fun (line : Patchbay_passage.t) ->
+         String.equal line.cable_id "c-fusion"
+         &&
+         match line.outcome with
+         | Patchbay_passage.Refused _ -> true
+         | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+         | Patchbay_passage.Not_delivered _ ->
+             false)
+       (passage_lines ~config));
+  Alcotest.(check bool)
+    "a Fusion refusal does not leave the Task outbox row stuck at the head"
+    true
+    (Option.is_none (outbox_head ()));
+  with_installed_runtime ~config (fun () ->
+      let (_ : string) = create_one config "after fusion refusal" in
+      ());
+  Alcotest.(check int)
+    "a later Task event for an unrelated Keeper still arrives" 1
+    (List.length (queued_events ~config "watcher"));
+  Alcotest.(check bool)
+    "the outbox drains cleanly after the later Task event" true
+    (Option.is_none (outbox_head ()))
+
+let suites =
+  [ ( "fusion"
+    , [ Alcotest.test_case "a cable runs one deliberation for one event"
+            `Quick test_a_cable_runs_one_deliberation_for_one_event
+      ; Alcotest.test_case
+            "a deliberation of a check run's end reads the run" `Quick
+            test_a_deliberation_of_a_check_end_reads_its_run
+      ; Alcotest.test_case
+            "a deliberation's end tells the Keeper its outcome" `Quick
+            test_a_deliberation_end_tells_the_keeper_its_outcome
+      ; Alcotest.test_case
+            "a Fusion refusal does not stall later Task rows for other Keepers"
+            `Quick test_a_fusion_refusal_does_not_stall_later_task_rows
+      ] )
+  ]

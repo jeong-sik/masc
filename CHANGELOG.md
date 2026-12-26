@@ -7,7 +7,6 @@
 - 0.91.0에서 올리기 전에 [0.92.0 업그레이드 안내서](docs/guides/upgrade-0.91-to-0.92.ko.md)에서 설정 변경과 되돌리기 절차를 확인하세요. (#62986)
 - Muse를 새로 띄울 때 연결 기록이 가리키지 않는 옛 세션을 정리합니다. 보관할 세션은 업그레이드 전에 따로 백업하세요. (#63091)
 - Install the new TUI together with the server: it asks for `ModelJob.description`, which an older server does not have (#62885).
-- The prompt `exec_policy.cwd_existing_siblings_hint` is gone. A saved edit of it is not applied any more: the server logs that at every start, and the dashboard lists the edit above the shared prompts until an admin clears it there (#62886).
 - Install the new TUI together with the server: it asks for `ModelMediaSeat.picked`, which an older server does not have (#62903).
 - `scripts/install-radio.py` no longer takes `--agent-clients`, and the radio package has no `human_requests` and `external_requests` outputs. The installer keeps an installed patch as it is, so cables from those outputs stay in it and carry nothing. Delete them in Patchbay when convenient. The tables `human_requests` and `external_agent_requests` in the station's `broadcast.sqlite3` are not read any more. (#62908)
 - A voice call that waits for an approval while the server is upgraded, and holds a secret or the name of a header, asks for a new approval (#62909).
@@ -232,6 +231,7 @@
   missing from it. Before you go back to one, stop the server and move the files
   under `<base-path>/.masc/lane-addons/asks/` that contain `"keeper"` away. Their
   questions and answers go with them.
+- The prompt `exec_policy.cwd_existing_siblings_hint` is gone. A saved edit of it is not applied any more: the server logs that at every start, and the dashboard lists the edit above the shared prompts until an admin clears it there (#62886).
 
 ### Fresh state required
 
@@ -305,6 +305,7 @@
   did not, the dashboard says why, and the TUI warns you and keeps the reason
   among its incidents.
 - 대시보드에서 목표의 완료 검증을 요청할 때 Board 글과 할 일을 근거로 선택할 수 있습니다. Direct 글은 제외됩니다. 같은 기준으로 다시 요청하면 이전 근거를 유지하거나 교체하거나 제외할 수 있습니다.
+- 공유 기억의 충돌 화면에서 정리 모델이 찾아낸 충돌도 따로 읽을 수 있습니다. 「분류 읽기」를 눌렀을 때만 조회합니다.
 
 ### Changed
 
@@ -319,8 +320,6 @@
 - With an approval rule set, a tool call's input is checked once in the metrics, the trace and the log. It used to be counted twice (#62870).
 - The command box (`⌘K`) reaches every setting. Its last row, "설정에서 … 찾기", hands the typed words to the settings search and opens the settings that hold them, ready to change. Before, the box named the settings pages only and said that no command matched. The address `#/settings?q=…` opens the same search. The settings screen of one Keeper links to the settings of all Keepers. (#62880)
 - The settings search reads a comma as a space, so "memory, compute" looks for both words. The Git repositories page has the button that shows the key names, and its refresh reads the settings again too. (#62880)
-- In a Docker sandbox the shell answers for a `cd` to a folder that is not there, as it did on a microVM and over SSH. The steps in front of that `cd` have run by then, a step behind `&&` does not run, and a step behind `;` runs in the folder the shell is still in. Before, the whole line was refused with a list of the folders that are there, unless a `mkdir` stood in front. The `cwd` field of a call is checked as before (#62886).
-- In Auto Judge mode on Docker and microVM, these commands do not pass at once any more: a script behind `bash -lc`, `sh -ic` or `zsh -c`, because the shell runs a startup file of the home folder first; and a gh read whose words can name another host, `gh api --hostname` among them. A microVM runs them in the observation box, and they wait for no approval. On Docker the judge answers first (#62886).
 - Unified the remaining Korean UI copy, terminology, and particle spacing across the terminal UI (localized Panel Deliberation section and SSH binding labels, restored legacy Korean palette search aliases, pending-removal and PAT scope notices), the Linux desktop app, the Radio web receiver, and the Music Studio web UI (#62898).
 - A TUI slash command that is missing an argument names the subcommand that wants it, such as `/gate del-rule`, instead of only `/gate` (#62900)
 - `/page 01` opens page 1, and `/detach` takes only decimal numbers (#62900)
@@ -484,6 +483,8 @@
   lists it among the Keepers that need attention. Until now such a Keeper looked
   the same as one that is turned off on purpose.
 - 배포 전 저장소 검사(`validate-stores`)가 읽지 못한 폴더를 빈 저장소로 세지 않고, 그 폴더 이름과 이유를 적고 실패해요. Keeper 상태 파일, provider 입력, 턴 기록, 출처 기억 네 곳이 그랬어요.
+- In a Docker sandbox the shell answers for a `cd` to a folder that is not there, as it did on a microVM and over SSH. The steps in front of that `cd` have run by then, a step behind `&&` does not run, and a step behind `;` runs in the folder the shell is still in. Before, the whole line was refused with a list of the folders that are there, unless a `mkdir` stood in front. The `cwd` field of a call is checked as before (#62886).
+- In Auto Judge mode on Docker and microVM, these commands do not pass at once any more: a script behind `bash -lc`, `sh -ic` or `zsh -c`, because the shell runs a startup file of the home folder first; and a gh read whose words can name another host, `gh api --hostname` among them. A microVM runs them in the observation box, and they wait for no approval. On Docker the judge answers first (#62886).
 
 ### Removed
 
@@ -558,10 +559,6 @@
 - The server writes its version and commit to the log once when it starts, so an old log tells which build was running. (#62879)
 - The save bar of the settings says how many waiting changes apply on save and how many wait for a restart, and how many an environment variable decides, so that a save does not change them. Before, one change that needs a restart made it say so of all of them. (#62880)
 - An answer to an MCP confirmation that is no longer waiting is refused with what to do next: check whether an earlier acceptance already ran the call, then call the tool without `requestState` and `inputResponses` to be asked again. (#62881)
-- Execute judges a command line by the words the shell runs. A backslash, a comment, a digit in front of a redirect and a command substitution are read as sh, bash, dash, zsh and ksh read them. Before, the command that was judged and the command that ran could differ. A line that these shells read differently does not pass without the observation box or the judge (#62886).
-- In a Docker sandbox a line such as `git clone URL r && cd r && ls` runs. It was refused before anything ran, also when a person had approved it, because `r` was not there yet (#62886).
-- The path check of Execute reads a relative name from the folder the line stands in, as in `git -C a worktree add ../b`. A step behind `||` is read from the folder in front of the `cd` that failed, and what follows `cd a || cd b` is read from `a` and from `b`: the call is refused when one of the two is outside of the allowed folders (#62886).
-- In Auto Judge mode on Docker and microVM, a backslash or a comment alone does not keep a plain read from passing at once. `find . \( -name a -o -name b \)`, a read that goes on in the next line and a read with a comment that holds a quote or a `;` all pass, and so does one with empty brackets such as `jq .[].name`. This takes back that part of #63009 (#62886).
 - `masc-tui` reaches a server that was told to listen on every interface: with `MASC_HOST=0.0.0.0` or `--host 0.0.0.0` it calls `127.0.0.1`, and `::1` for `::`, instead of sending requests that the server refuses (#62887).
 - `masc-tui --host` and `MASC_HOST` refuse an address with a port or a scheme at the start and say what to use, instead of showing a server that does not answer (#62887).
 - They also refuse what the server refuses as a `Host`: a name with letters outside of ASCII, which has to be written as `xn--...`, and an IPv6 address with a zone such as `fe80::1%en0` (#62887).
@@ -919,23 +916,6 @@
   file is renamed. The first read after this update counts the whole month
   again, so it takes longer than usual.
 - Keepers와 Patchbay에서 Keeper를 만들 때 개별 지시문을 함께 받아요. 지시문이 비었거나 예시 문구가 남아 있으면 저장하기 전에 알려 줘요.
-- A Docker Keeper that runs a command in a directory that does not exist now
-  gets a refusal naming the directories that are there. Before, its turn ended
-  with an unknown outcome.
-- `masc voice-local-setup --model` no longer replaces a speech recognition
-  endpoint named `whisper-local` that uses another provider: it says that the
-  name is taken and writes nothing.
-- Image generation now goes on with the next account when a client could not
-  start, was not signed in or refused before it began; a host that may already
-  have drawn still ends the attempt. Image reading follows the same rule.
-- Speech and transcription requests now last as long as the endpoint's
-  `timeout_seconds` or `[voice_bridge] http_request_timeout_sec` allows,
-  instead of always ending after 30 seconds. The terminal UI waits for the
-  transcript until the server answers or the person cancels.
-- Audio declared with parameters, such as `audio/ogg; codecs=opus`, reaches
-  transcription with the right file ending instead of `.bin`. A recording
-  declared as `audio/m4a` is named `.m4a` on the voice route instead of
-  `.webm`.
 - TUI 설정에서 값이 비었거나 목록에서 사라져도 첫 항목을 현재 값으로
   표시하지 않습니다. 오른쪽 키로 첫 항목부터 고를 수 있습니다.
 - When a Keeper retries an answer with another model, an eligible API reader can
@@ -1215,6 +1195,39 @@
   match the saved route. A filter edit keeps the log available. Moving
   the cable or reopening its ID on a different Keeper leaves the old
   queue entries and Slack channel names off the new route.
+- Execute judges a command line by the words the shell runs. A backslash, a comment, a digit in front of a redirect and a command substitution are read as sh, bash, dash, zsh and ksh read them. Before, the command that was judged and the command that ran could differ. A line that these shells read differently does not pass without the observation box or the judge (#62886).
+- In a Docker sandbox a line such as `git clone URL r && cd r && ls` runs. It was refused before anything ran, also when a person had approved it, because `r` was not there yet (#62886).
+- The path check of Execute reads a relative name from the folder the line stands in, as in `git -C a worktree add ../b`. A step behind `||` is read from the folder in front of the `cd` that failed, what follows `cd a || cd b` is read from `a` and from `b`, and what stands behind `cd a || mkdir a &&` from `a` and from the folder in front of it: the call is refused when one of the two is outside of the allowed folders (#62886).
+- In Auto Judge mode on Docker and microVM, a backslash or a comment alone does not keep a plain read from passing at once. `find . \( -name a -o -name b \)`, a read that goes on in the next line and a read with a comment that holds a quote or a `;` all pass, and so does one with empty brackets such as `jq .[].name`. This takes back that part of #63009 (#62886).
+- Dashboard: a drawer, the palette, the line of what waits or another part that cannot be loaded no longer takes the whole page away, with what was written on it. The screen stays, and one notice offers the reload. It happened to a page left open while a newer dashboard was installed.
+- Dashboard: a screen that could not be loaded while the server was away no longer says that a new version is out. It opens once the server is back.
+- Dashboard: a part whose stylesheet did not arrive is no longer drawn without its looks when it is opened again.
+- 대시보드에서 공개 기억이 서로 충돌하면 두 기억과 각각의 근거를 남긴 Keeper들을 보여 줍니다. 원문을 읽었다고 충돌이 해결된 것으로 표시하지 않습니다. 저장소가 없거나 충돌을 확인할 수 없을 때는 건수를 비워 둡니다.
+- A Docker Keeper keeps its turn when a command changes into a directory that
+  does not exist: the shell answers for it (#62886). Before, the turn ended with
+  an unknown outcome.
+- `masc voice-local-setup --model` no longer replaces a speech recognition
+  endpoint named `whisper-local` that uses another provider: it says that the
+  name is taken and writes nothing.
+- Image generation now goes on with the next account when a client could not
+  start, was not signed in or refused before it began; a host that may already
+  have drawn still ends the attempt. Image reading follows the same rule.
+- Speech and transcription requests now last as long as the endpoint's
+  `timeout_seconds` or `[voice_bridge] http_request_timeout_sec` allows,
+  instead of always ending after 30 seconds. The terminal UI waits for the
+  transcript until the server answers or the person cancels.
+- Audio declared with parameters, such as `audio/ogg; codecs=opus`, reaches
+  transcription with the right file ending instead of `.bin`. A recording
+  declared as `audio/m4a` is named `.m4a` on the voice route instead of
+  `.webm`.
+- Rack now asks which Slack channels can wake a Keeper when someone
+  mentions its owner. A new cable takes no posts until an operator
+  chooses channels. The same selection is used when saving the patch.
+  Rack identifies selections missing from the app's channel list and
+  keeps those IDs until the operator removes them.
+- A Keeper card can also connect its tool calls to its own run. The
+  call reaches the judge immediately. An enabled tool cable still needs
+  a judge, and a required human approval still applies.
 
 ### Performance
 

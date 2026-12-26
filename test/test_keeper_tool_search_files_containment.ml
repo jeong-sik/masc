@@ -511,6 +511,21 @@ let test_readonly_execute_omitted_cwd_does_not_create_playground () =
        (String_util.contains_substring e "cwd_not_directory"));
   Alcotest.(check bool) "playground remains absent" false (Sys.file_exists playground)
 
+(* A cwd that is not a string is refused. Reading it as an omitted one would run
+   the command in the Keeper's root. *)
+let test_execute_refuses_a_cwd_that_is_not_a_string () =
+  setup ~keeper_name:"omega" ~sandbox:Keeper_types_profile_sandbox.Docker
+  @@ fun ~base:_ ~config ~meta ~playground:_ ->
+  match
+    Keeper_tool_execute_path.resolve_tool_execute_cwd_typed
+      ~remote_workspace_root:None ~config ~meta ~write_enabled:true
+      ~args:(`Assoc [ "cwd", `Int 5 ])
+  with
+  | Ok cwd -> Alcotest.failf "a cwd of 5 was read as %s" cwd
+  | Error error ->
+    Alcotest.(check string) "the cwd is what is wrong" "cwd_invalid"
+      (Keeper_tool_execute_path.execute_cwd_resolution_error_code error)
+
 let test_container_file_path_names_the_host_file () =
   setup ~keeper_name:"omega" ~sandbox:Keeper_types_profile_sandbox.Docker
   @@ fun ~base:_ ~config ~meta ~playground ->
@@ -726,6 +741,8 @@ let () =
           Alcotest.test_case
             "read-only omitted cwd does not create playground"
             `Quick test_readonly_execute_omitted_cwd_does_not_create_playground;
+          Alcotest.test_case "Execute refuses a cwd that is not a string" `Quick
+            test_execute_refuses_a_cwd_that_is_not_a_string;
           Alcotest.test_case "container file path names the host file"
             `Quick test_container_file_path_names_the_host_file;
           Alcotest.test_case "docker other container root stays blocked"

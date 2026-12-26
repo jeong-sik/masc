@@ -27,8 +27,12 @@ type intake_answer =
   | Ans_bool of bool
   | Ans_string_list of string list
 
+val channel_question : intake_question
+(** A choice of channels in the patch's [when] syntax. No default. *)
+
 type committed_cable_meta = {
   cable : Patchbay_bay_layout.cable_edge;
+  channels : Patchbay_channel_filter.t option;
   wake : Patchbay_first_class.wake_mode;
   exclude_actor : bool;
 }

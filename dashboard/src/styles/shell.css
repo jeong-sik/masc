@@ -2290,6 +2290,12 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   font-size: var(--fs-12);
 }
 
+/* The words give way, not the buttons. */
+.ap-toast > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .ap-toast--success { border-left-color: var(--ok); }
 .ap-toast--warning { border-left-color: var(--warn); }
 .ap-toast--error { border-left-color: var(--err); }

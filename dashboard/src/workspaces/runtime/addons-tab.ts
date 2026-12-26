@@ -8,11 +8,12 @@
  *           plus the rack's open asks, package catalog, preview and attach form.
  */
 
-import { html, lazy } from '../../lib/html'
+import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ShellPart } from '../../shell/shell-part'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
-  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -128,7 +129,7 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
-const AddonPatchTargets = lazy(async () => ({ default: (await import('./addon-patch-targets')).AddonPatchTargets }))
+const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
@@ -2002,8 +2003,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
         && selectedModule.wiring?.ok
         && (selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
-        <${Suspense} fallback=${null}>
-          <${AddonPatchTargets} module=${selectedModule} />
+        <${ShellPart} name="담당자 연결" resetKey=${selectedModule.installationId}>
+          <${addonPatchTargets.Component} module=${selectedModule} />
         <//>
       `}
       ${settingsFirst && preferences}

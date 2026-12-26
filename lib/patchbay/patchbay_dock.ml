@@ -157,7 +157,13 @@ let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : Patchbay_drop_intake
           let filter, gate =
             match replaced with
             | [ old ] -> (old.filter, old.gate)
-            | [] | _ :: _ :: _ -> (Patchbay_signal.Filter_any, None)
+            | [] | _ :: _ :: _ ->
+                let filter =
+                  match added.channels with
+                  | Some channels -> Patchbay_signal.Filter_channels channels
+                  | None -> Patchbay_signal.Filter_any
+                in
+                (filter, None)
           in
           Ok
             { Patchbay_signal.id = edge.id

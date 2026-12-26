@@ -24,9 +24,9 @@ type outcome =
       { questions : Patchbay_drop_intake.intake_question list
       ; rejected : rejection option
       }
-      (** [rejected] is [None] when the call carried no answers. [questions]
-          can be longer than the list the answers were written for: answers
-          that close a loop add the questions about how the loop wakes. *)
+      (** [rejected] is [None] when the call carried no answers or the
+          chosen output revealed further questions. A connection that closes
+          a loop can add questions about how the loop wakes. *)
 
 (** [Error] when the drop is allowed but its result cannot be laid out. *)
 val drop :

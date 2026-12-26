@@ -56,6 +56,10 @@ val dated_store_root : config -> Dated_jsonl.Store.root
 (** The workspace's state root, for locating a date-split JSONL store
     through [Dated_jsonl.Store]. *)
 
+val task_ledger : config -> Dated_jsonl.Store.location
+(** [.masc/events], where [Workspace_utils_ops.log_event] records what
+    happened to each Task. *)
+
 (** Project-scoped key prefix for backend keys (e.g.
     ["proj:default"]). Used by broadcast/pubsub channel naming. *)
 val project_prefix : config -> string

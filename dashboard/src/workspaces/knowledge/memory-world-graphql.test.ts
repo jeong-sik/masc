@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
@@ -137,7 +137,14 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
                       claimId: 'wf-1',
                       claim: 'GraphQL world memory claim',
                       stage: 'CANONICAL',
-                      supportingKeepers: ['atlas'],
+                      supportingKeepers: ['atlas', 'beta'],
+                      category: 'constraint',
+                    },
+                    {
+                      claimId: 'wf-2',
+                      claim: 'A competing claim',
+                      stage: 'WORKING',
+                      supportingKeepers: [],
                       category: 'constraint',
                     },
                   ],
@@ -189,10 +196,20 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     expect(requested.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     expect(requested.some((u) => graphqlOperation(u) === 'MemoryTabWorldMemoryQuery')).toBe(true)
 
+    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
+    const comparison = await view.findByRole('region', { name: 'Side-by-Side Active Conflicts Inspector' })
+    expect(comparison.querySelectorAll('article')).toHaveLength(2)
+    expect(comparison.textContent).toContain('A competing claim')
+    expect(comparison.textContent).not.toContain('해결됨')
+
     // Verify cached bundle preserves all MVCC, provenance, edge, conflict, log, and writer details
     const cached = resourceCache.observe<{
       readonly world: {
         readonly observedRev?: number
+        readonly activeConflicts: readonly { readonly competingClaims: readonly {
+          readonly claimId: string
+          readonly supportingKeepers: readonly string[]
+        }[] }[]
         readonly worldMvcc: {
           readonly digestRevision: number | null
           readonly indexCount: number
@@ -222,6 +239,10 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     expect(cached.kind).toBe('value')
     if (cached.kind !== 'value') return
     expect(cached.data.world.observedRev).toBe(42)
+    expect(cached.data.world.activeConflicts[0]?.competingClaims).toMatchObject([
+      { claimId: 'wf-1', supportingKeepers: ['atlas', 'beta'] },
+      { claimId: 'wf-2', supportingKeepers: [] },
+    ])
     expect(cached.data.world.worldMvcc).toMatchObject({
       digestRevision: 15,
       indexCount: 7,
@@ -269,6 +290,42 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
         snapshotFault: 'absent',
       },
     ])
+  })
+
+  it.each([true, false])('reads Curator conflicts on demand after the first World read fails (history available=%s)', async historyAvailable => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const entry = { id: 'conflict-1', text: 'The opening times differ.' }
+    const readLedger = vi.fn(() => jsonResponse({
+      data: { workspaceMemoryLedger: { status: 'AVAILABLE', conflicts: [entry] } },
+    }))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const operation = graphqlOperation(input, init)
+      if (operation === 'MemoryTabWorldMemoryQuery') {
+        return jsonResponse({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
+      }
+      if (operation === 'CuratorConflictsQuery') return readLedger()
+      if (new URL(String(input), window.location.origin).pathname === '/api/v1/memory/diff') {
+        return historyAvailable ? jsonResponse(EMPTY_DIFF) : jsonResponse({ error: 'history unavailable' }, 500)
+      }
+      return jsonResponse({}, 404)
+    }))
+
+    const view = render(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await vi.waitFor(() => {
+      expect(resourceCache.observe('kn:memory:world').value.kind).toBe('failed')
+      expect(resourceCache.observe('kn:memory:diff:24h').value.kind).toBe(historyAvailable ? 'value' : 'failed')
+    })
+    fireEvent.click(view.getByRole('button', { name: '관계와 상세' }))
+    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
+    const panel = within(await view.findByRole('tabpanel', { name: '충돌' }))
+    expect(readLedger).not.toHaveBeenCalled()
+    fireEvent.click(panel.getByRole('button', { name: '분류 읽기' }))
+    const card = await panel.findByRole('article')
+    expect(readLedger).toHaveBeenCalledTimes(1)
+    expect(card.textContent).toContain(entry.id)
+    expect(card.textContent).toContain(entry.text)
+    expect(panel.getByText('현재 충돌 목록을 확인할 수 없습니다.')).toBeTruthy()
+    expect(panel.queryByText('현재 충돌로 연결된 공개 기억이 없습니다.')).toBeNull()
   })
 
   it('handles MISSING ledger state, WorldMemoryLogUnavailable, and GraphQL errors honestly', async () => {
@@ -327,6 +384,11 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
       }
     })
 
+    fireEvent.click(await view.findByRole('button', { name: '관계와 상세' }))
+    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
+    const missing = await view.findByText('공유 기억 저장소가 없습니다.')
+    expect(missing.closest('[role="region"]')?.textContent).not.toContain('0건')
+
     mode = 'log_unavailable'
     rereadMountedViews()
     await vi.waitFor(() => {
@@ -338,10 +400,12 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
       }
     })
 
+    await view.findByText('현재 충돌로 연결된 공개 기억이 없습니다.')
     mode = 'graphql_error'
     rereadMountedViews()
     await vi.waitFor(() => {
       expect(view.container.textContent).toContain('world memory db unavailable: locked')
+      expect(view.queryByText('현재 충돌로 연결된 공개 기억이 없습니다.')).toBeNull()
     })
   })
 })

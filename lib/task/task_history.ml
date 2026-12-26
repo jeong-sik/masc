@@ -11,10 +11,7 @@ let is_about ~task_id row =
 ;;
 
 let read (config : Workspace_core.config) ~task_id =
-  let ledger =
-    Dated_jsonl.open_store
-      (Dated_jsonl.Store.at (Workspace_core.dated_store_root config) Events)
-  in
+  let ledger = Dated_jsonl.open_store (Workspace_core.task_ledger config) in
   let changes = ref [] in
   let unreadable_rows = ref 0 in
   Dated_jsonl.iter_all_entries_result ledger (function

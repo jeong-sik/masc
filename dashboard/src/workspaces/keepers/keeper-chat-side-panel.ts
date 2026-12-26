@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import type { WorkspaceInspectPayload } from '../types'
-import { html, lazy } from '../../lib/html'
+import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { findRecordedOperationReply, parseChatMessageBlocks, summarizeCompact } from './chat-blocks'
@@ -9,13 +10,8 @@ import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
 import type { ReplyEvidenceTarget } from './keeper-reply-evidence'
 import type { ChatTranscriptEntry, KeeperRosterItem } from './types'
 
-const LazyKeeperDebugCompanion = lazy(async () => ({
-  default: (await import('./keeper-debug-companion')).KeeperDebugCompanion,
-}))
-
-const LazyKeeperReplyEvidence = lazy(async () => ({
-  default: (await import('./keeper-reply-evidence')).KeeperReplyEvidence,
-}))
+const debugCompanion = createPreloadableLazy(async () => (await import('./keeper-debug-companion')).KeeperDebugCompanion)
+const replyEvidence = createPreloadableLazy(async () => (await import('./keeper-reply-evidence')).KeeperReplyEvidence)
 
 const PANEL_ID = 'keeper-debug-companion'
 const PANEL_DEFAULT_PX = 380
@@ -192,7 +188,7 @@ export function KeeperChatSidePanel(props: {
       />
     `}
     ${evidence !== null && html`
-      <${ErrorBoundary} label="답변의 근거" fallback=${() => html`
+      <${ErrorBoundary} label="답변의 근거" resetKey=${evidence.messageId} fallback=${() => html`
         <aside className="kp-companion">
           <div className="kp-companion-head">
             <span role="alert">답변의 근거를 불러오지 못했습니다.</span>
@@ -205,7 +201,7 @@ export function KeeperChatSidePanel(props: {
             <div className="kp-companion-head">답변의 근거 불러오는 중…</div>
           </aside>
         `}>
-          <${LazyKeeperReplyEvidence}
+          <${replyEvidence.Component}
             key=${evidence.messageId}
             id=${panel.evidenceId}
             keeperName=${evidence.keeperName}
@@ -219,7 +215,7 @@ export function KeeperChatSidePanel(props: {
       </${ErrorBoundary}>
     `}
     ${panel.isCompanionOpen && html`
-      <${ErrorBoundary} label="Keeper Debug" fallback=${() => html`
+      <${ErrorBoundary} label="Keeper Debug" resetKey=${panel.companionTurn} fallback=${() => html`
         <aside className="kp-companion" aria-label="Debug Companion (⌘.)">
           <div className="kp-companion-head">
             <span role="alert">Debug 패널을 불러오지 못했습니다.</span>
@@ -232,7 +228,7 @@ export function KeeperChatSidePanel(props: {
             <div className="kp-companion-head">Debug 불러오는 중…</div>
           </aside>
         `}>
-          <${LazyKeeperDebugCompanion}
+          <${debugCompanion.Component}
             keeperName=${keeper.name}
             ownership=${keeper.ownership}
             focusTurn=${panel.companionTurn}

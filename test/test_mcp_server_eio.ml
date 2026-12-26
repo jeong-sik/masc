@@ -5172,18 +5172,18 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let msgs_json = Yojson.Safe.from_string (text_of msgs_resp) |> Yojson.Safe.Util.to_list in
   Alcotest.(check int) "messages.json clamps ?limit=1000000000 to 500 and survives corrupt files"
     500 (List.length msgs_json);
-  let events_dir = Filename.concat (Filename.concat base_path ".masc") "events" in
-  Fs_compat.mkdir_p events_dir;
+  let month = Filename.concat base_path ".masc/events/2026-11" in
+  Fs_compat.mkdir_p month;
   let event_lines =
     String.concat "\n" (List.init 510 (fun i -> Printf.sprintf {|{"seq":%d}|} i)) ^ "\n"
   in
-  Fs_compat.save_file (Filename.concat events_dir "events.jsonl") event_lines;
+  Fs_compat.save_file (Filename.concat month "22.jsonl") event_lines;
   let events_resp =
     read_direct ~sender:Masc_test_deps.operator_principal 502 "masc://events.json?limit=1000000000"
   in
   let events_json = Yojson.Safe.from_string (text_of events_resp) |> Yojson.Safe.Util.to_list in
-  Alcotest.(check bool) "events.json clamps ?limit=1000000000 to <= 500" true
-    (List.length events_json <= 500)
+  Alcotest.(check int) "events.json clamps ?limit=1000000000 to 500" 500
+    (List.length events_json)
 
 (* What a Keeper keeps to itself in World Memory is read by those who read that
    Keeper: its owner, not an administrator and not a service that bears the

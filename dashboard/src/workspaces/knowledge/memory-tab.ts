@@ -22,6 +22,7 @@ import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isDismissEscape } from '../../lib/keyboard'
 import { err, ok, type Result } from '../../lib/result'
+import { isNonBlank, isStringArray } from '../../lib/type-guards'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
@@ -70,6 +71,7 @@ import {
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { BoardPostMemories } from './board-post-memories'
+import { CuratorConflicts } from './curator-conflicts'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
@@ -456,20 +458,21 @@ function mapWorldMemoryData(
   for (const cf of data.conflicts) {
     const fromFactId = asNonEmptyString(cf.fromFactId)
     const toFactId = asNonEmptyString(cf.toFactId)
-    if (!fromFactId || !toFactId) continue
+    if (!fromFactId || !toFactId || !Array.isArray(cf.members as unknown)) {
+      return err(worldMemoryDecodeError('충돌한 두 기억을 확인할 수 없습니다.'))
+    }
     const competingClaims: CompetingClaimItem[] = []
     for (const member of cf.members) {
       const origin = mapWorldMemoryStage(member.stage)
       if (origin === null) {
         return err(worldMemoryDecodeError(`알 수 없는 conflict member stage: ${String(member.stage)}`))
       }
-      const firstKeeper = member.supportingKeepers.find((k) => k.trim().length > 0)
+      if (!isNonBlank(member.claimId) || !isStringArray(member.supportingKeepers)) {
+        return err(worldMemoryDecodeError('충돌한 기억의 ID나 Keeper 목록을 확인할 수 없습니다.'))
+      }
       competingClaims.push({
-        storeKind: 'world_memory_db',
-        keeperId: firstKeeper ?? 'world',
-        path: null,
-        claimSha256: member.claimId,
-        resolved: true,
+        claimId: member.claimId,
+        supportingKeepers: [...new Set(member.supportingKeepers.filter(isNonBlank))],
         claim: asNonEmptyString(member.claim),
         category: asNonEmptyString(member.category),
         origin,
@@ -562,7 +565,6 @@ function mapWorldMemoryData(
     world: {
       ledgerState,
       claimsCount: claims.length,
-      conflictsCount: activeConflicts.length,
       worldMvcc,
       ...(observedRev !== null && { observedRev }),
       claims,
@@ -675,7 +677,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const [claimQuery, setClaimQuery] = useState('')
   const memoryRootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(memoryRootRef)
-  const visibleSection = world === null ? 'diff' : section
+  // The Curator ledger and the change history each have their own read.
+  const visibleSection = world === null && section !== 'conflicts' ? 'diff' : section
   const sectionTabs = useManualTabs(visibleSection)
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
@@ -886,6 +889,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
     focusGraphClaim(claimId)
   }, [focusGraphClaim, selectWorldClaim])
   const hasFreshWorld = worldObs.kind === 'value' && !worldObs.stale
+  const currentWorld = hasFreshWorld && !worldObs.refreshError ? world : null
+  const publicConflicts = currentWorld?.ledgerState === 'available' ? currentWorld.activeConflicts : null
+  const conflictCount = publicConflicts?.length ?? null
   const freshWorldRevision = canReadMember && hasFreshWorld ? world?.observedRev : undefined
   const currentHistoryRevision = diffObs.kind === 'value' && !diffObs.stale && diffData?.observedRev === freshWorldRevision
     ? freshWorldRevision : undefined
@@ -1524,8 +1530,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
               <div className="ov-kpi-v">${world.ledgerState === 'missing' ? '없음' : String(world.claimsCount)}</div>
             </div>
             <div className="ov-kpi">
-              <div className="ov-kpi-k">충돌</div>
-              <div className=${`ov-kpi-v ${world.conflictsCount > 0 ? 'warn' : 'ok'}`}>${String(world.conflictsCount)}</div>
+              <div className="ov-kpi-k">공개 기억 간 충돌</div>
+              <div className=${conflictCount === null ? 'ov-kpi-v' : conflictCount > 0 ? 'ov-kpi-v warn' : 'ov-kpi-v ok'}>${conflictCount ?? '—'}</div>
             </div>
           `}
           <div className="ov-kpi">
@@ -1588,7 +1594,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      ${(world || diffData) && html`
         <div className="kn-chips" ...${sectionTabs.list} aria-label="공유 기억 상세 섹션">
           ${world && html`
             <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
@@ -1597,10 +1602,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
             <button type="button" ...${sectionTabs.tab('posts')} className="btn-ghost btn-sm" onClick=${() => setSection('posts')}>
               같은 Board 글
             </button>
-            <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
-              충돌 <span className="kn-count">${world.activeConflicts.length}</span>
-            </button>
           `}
+          <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
+            충돌
+          </button>
           <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
             바뀐 기억 · ${period}
           </button>
@@ -1648,31 +1653,36 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
         ${world && visibleSection === 'posts' && html`<${BoardPostMemories} />`}
 
-        ${world && visibleSection === 'conflicts' && html`
+        ${visibleSection === 'conflicts' && html`
           <div className="kn-stack-2" role="region" aria-label="Side-by-Side Active Conflicts Inspector">
+            <${CuratorConflicts} key=${epoch} />
+            <h3>공개 기억 간 충돌${conflictCount === null ? '' : ` · ${conflictCount}건`}</h3>
             <div className="kn-notice kn-notice--info" role="note">
-              읽기 전용 충돌 검사기 (Read-Only): 현재 서버에는 공유 기억 충돌 해소 쓰기 API가 노출되어 있지 않습니다. 허위 해소 버튼을 제공하지 않으며, 각 Keeper의 원천 사실과 경합 주장을 나란히 비교할 수 있습니다.
+              읽기 전용 충돌 검사기에서 현재 공개된 두 기억과 각각을 뒷받침하는 Keeper를 비교합니다.
             </div>
-            ${world.activeConflicts.length === 0
-              ? html`<div className="kn-section"><span className="dtable-absent">활성 메모리 충돌이 없습니다 (0).</span></div>`
-              : world.activeConflicts.map((cf) => html`
+            ${publicConflicts === null
+              ? html`<p role="status">${worldObs.kind === 'loading' ? '공유 기억을 읽고 있습니다.'
+                : currentWorld?.ledgerState === 'missing' ? '공유 기억 저장소가 없습니다.'
+                : '현재 충돌 목록을 확인할 수 없습니다.'}</p>`
+              : publicConflicts.length === 0
+              ? html`<div className="kn-section"><span className="dtable-absent">현재 충돌로 연결된 공개 기억이 없습니다.</span></div>`
+              : publicConflicts.map((cf) => html`
                   <section key=${cf.conflictId} className="kn-section">
                     <div className="kn-section-head">
                       <strong>${cf.description || cf.conflictId}</strong>
                       <span className="kn-badge kn-badge--warn">경합 주장 ${cf.memberCount}건</span>
                     </div>
                     <div className="kn-conflict-grid">
-                      ${cf.competingClaims.map((cc, idx) => html`
-                        <article key=${`${cc.keeperId}-${cc.claimSha256}-${idx}`} className="kn-conflict-card">
+                      ${cf.competingClaims.map(cc => html`
+                        <article key=${cc.claimId} className="kn-conflict-card">
                           <div className="kn-row-top">
-                            <${KeeperBadge} id=${cc.keeperId} />
-                            <span className="kn-badge">${cc.storeKind}</span>
+                            ${cc.supportingKeepers.map(keeper => html`<${KeeperBadge} key=${keeper} id=${keeper} />`)}
+                            <span className="kn-badge">${cc.origin}</span>
                           </div>
                           <${MarkdownContent} class="kn-body-md" text=${cc.claim ?? '(원문 미해석)'} />
                           <div className="kn-row-meta mono">
-                            <span>sha:${cc.claimSha256.slice(0, 10)}</span>
-                            ${cc.path && html`<span>${cc.path}</span>`}
-                            ${cc.resolved && html`<span className="kn-badge kn-badge--ok">해결됨</span>`}
+                            <span>${cc.claimId}</span>
+                            ${cc.category && html`<span>${cc.category}</span>`}
                           </div>
                         </article>
                       `)}
@@ -1872,7 +1882,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
           </section>
         `}
         </div>
-      `}
       `}
       <${ReadState}
         reads=${[

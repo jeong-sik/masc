@@ -17,17 +17,24 @@ interface Props {
 export function OwnerMentionChannels({ value, disabled, channels, onChange }: Props) {
   const known = channels?.kind === 'ready' ? channels.channels : []
   const names = new Map(known.map(({ id, name }) => [id, name]))
+  const filter = parseChannelFilter(value)
+  const chosen = chosenChannels(value)
+  const unlisted = chosen.filter((id) => !names.has(id))
+  // Only a completed read can tell us an ID is absent. The list cannot
+  // tell us why, and a manually entered ID is still a valid selection.
+  const notice = channels?.kind === 'ready' && filter.kind === 'these' && unlisted.length > 0
+    ? html`<p role="status">이 앱의 목록에 없는 채널 ${unlisted.length}개를 ID로 표시합니다. 채널 ID와 앱 참여 여부를 확인하세요.</p>`
+    : null
   if (disabled) {
     return html`
       <div className="pb-connector-filter" data-testid="pb-cable-channels">
         주인을 부른 글을 받을 채널 <strong>${channelFilterLabel(value, names)}</strong>
+        ${notice}
       </div>
     `
   }
-  const filter = parseChannelFilter(value)
-  const chosen = chosenChannels(value)
   // A chosen channel the app's list does not hold is listed by its id, so it can still be taken out.
-  const listed = [...known.map(({ id }) => id), ...chosen.filter((id) => !names.has(id))]
+  const listed = [...known.map(({ id }) => id), ...unlisted]
   return html`
     <fieldset className="pb-connector-filter" data-testid="pb-cable-channels">
       <legend>주인을 부른 글을 받을 채널</legend>
@@ -50,6 +57,7 @@ export function OwnerMentionChannels({ value, disabled, channels, onChange }: Pr
             onChange(`${CHANNEL_FILTER_PREFIX}${event.currentTarget.value.replace(/\s+/g, '').toUpperCase()}`)} />
       </div>
       ${channels?.kind === 'failed' && html`<p role="status">채널 이름을 읽지 못했습니다. ID로 적어 주세요.</p>`}
+      ${notice}
     </fieldset>
   `
 }

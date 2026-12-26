@@ -45,6 +45,8 @@ describe('createPreloadableLazy', () => {
   afterEach(() => {
     render(null, { container })
     container.remove()
+    document.head.replaceChildren()
+    vi.restoreAllMocks()
   })
 
   it('suspends on cold render until loader resolves, then mounts synchronously', async () => {
@@ -126,5 +128,70 @@ describe('createPreloadableLazy', () => {
     await flush()
     expect(container.querySelector('[data-testid="retry-ok"]')?.textContent).toBe('second')
     expect(loader).toHaveBeenCalledTimes(2)
+  })
+
+  describe('when a stylesheet does not arrive', () => {
+    const stylesheet = (href: string) => {
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = href
+      return link
+    }
+    /** As Vite does it: the link is put once, and the import is refused when the link fails. No file arrives in tests. */
+    function styledComponent() {
+      const link = stylesheet('/dashboard/assets/screen.css')
+      const loader = vi.fn(async () => () => html`<p></p>`)
+      loader.mockImplementationOnce(() => new Promise((_loaded, refuse) => {
+        link.addEventListener('error', () => refuse(new Error('Unable to preload CSS')), { once: true })
+        document.head.append(link)
+      }))
+      return { Lazy: createPreloadableLazy(loader), loader, link }
+    }
+
+    beforeEach(() => { vi.stubEnv('BASE_URL', '/dashboard/') })
+    afterEach(() => { vi.unstubAllEnvs() })
+
+    /** From now on every stylesheet arrives. */
+    function serveStylesheets() {
+      const dispatch = HTMLLinkElement.prototype.dispatchEvent
+      vi.spyOn(HTMLLinkElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLLinkElement, event: Event) {
+        // The DOM of the tests calls this again for each step of the event it is given.
+        return dispatch.call(this, event.type === 'error' ? new Event('load') : event)
+      })
+    }
+
+    it('asks for it again before it tries the code again', async () => {
+      const { Lazy, loader, link } = styledComponent()
+      await expect(Lazy.preload()).rejects.toThrow()
+
+      // Still missing: the component is not drawn without its looks.
+      await expect(Lazy.preload()).rejects.toThrow()
+      expect(loader).toHaveBeenCalledTimes(1)
+
+      serveStylesheets()
+      await Lazy.preload()
+      expect(loader).toHaveBeenCalledTimes(2)
+      expect([...document.querySelectorAll('link')]).toEqual([link])
+    })
+
+    it('loads the components that do without it', async () => {
+      const { Lazy } = styledComponent()
+      await expect(Lazy.preload()).rejects.toThrow()
+      const loader = vi.fn(async () => () => html`<p></p>`)
+      await createPreloadableLazy(loader).preload()
+      expect(loader).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the one that other code put there to that code', async () => {
+      const { Lazy, link } = styledComponent()
+      const loaded = Lazy.preload()
+      const other = stylesheet('/api/v1/music/assets/1/studio.css')
+      document.head.append(other)
+      await expect(loaded).rejects.toThrow()
+      other.remove()
+      serveStylesheets()
+      await Lazy.preload()
+      expect([...document.querySelectorAll('link')]).toEqual([link])
+    })
   })
 })

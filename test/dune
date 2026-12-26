@@ -1054,6 +1054,15 @@
   test_dashboard_harness_health
   test_keeper_timing
   test_keeper_chat_store
+  test_keeper_chat_store_approvals
+  test_keeper_chat_store_delivery
+  test_keeper_chat_store_failures
+  test_keeper_chat_store_fixture
+  test_keeper_chat_store_history_json
+  test_keeper_chat_store_passive
+  test_keeper_chat_store_redaction
+  test_keeper_chat_store_row_contract
+  test_keeper_chat_store_window
   test_keeper_chat_blocks
   test_keeper_chat_event_log
   test_keeper_chat_public_errors
@@ -1118,6 +1127,13 @@
   test_keeper_cycle_failed_runtime_attribution
   test_keeper_degraded_retry_applied
   test_keeper_surface_post
+  test_keeper_surface_post_args
+  test_keeper_surface_post_conversation
+  test_keeper_surface_post_files
+  test_keeper_surface_post_fixture
+  test_keeper_surface_post_mentions
+  test_keeper_surface_post_replay
+  test_keeper_surface_post_target
   test_keeper_chat_store_append_result
   test_keeper_chat_store_approval_summary
   test_fact_retention_reachability
@@ -1358,7 +1374,14 @@
 
 (test
  (name test_keeper_event_queue_state_v2)
- (modules test_keeper_event_queue_state_v2)
+ (modules
+   test_keeper_event_queue_state_v2
+   test_keeper_event_queue_state_v2_durability
+   test_keeper_event_queue_state_v2_fixture
+   test_keeper_event_queue_state_v2_outbox
+   test_keeper_event_queue_state_v2_reads
+   test_keeper_event_queue_state_v2_state
+   test_keeper_event_queue_state_v2_turns)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries alcotest masc_test_deps))
 
@@ -5103,7 +5126,7 @@
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
        ../docs/examples/lane-addons/signal-triggers.toml
-       ../addons/camera/lane.toml
+       ../addons/camera/lane.toml ../addons/design-studio/lane.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
@@ -5768,7 +5791,15 @@
 
 (test
  (name test_patchbay_runtime)
- (modules test_patchbay_runtime)
+ (modules
+   test_patchbay_runtime
+   test_patchbay_runtime_fixture
+   test_patchbay_runtime_fusion
+   test_patchbay_runtime_kept_rows
+   test_patchbay_runtime_passage
+   test_patchbay_runtime_routing
+   test_patchbay_runtime_tasks
+   test_patchbay_runtime_unread)
  (libraries
   masc_test_deps
   masc.failure_progress_laws
@@ -5839,6 +5870,10 @@
 (include stanzas/test_vst_phrase_worker.inc)
 (include stanzas/test_argument_shape.inc)
 (include stanzas/test_music_studio_worker.inc)
+(include stanzas/test_design_studio_records.inc)
+(include stanzas/test_design_studio_engine.inc)
+(include stanzas/test_design_studio_drawings.inc)
+(include stanzas/test_design_studio_calls.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

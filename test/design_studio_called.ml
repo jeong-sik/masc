@@ -1,0 +1,109 @@
+(* The worker of masc.design_studio_worker as the host calls it, for the tests
+   of its calls. *)
+
+open Design_studio_worker
+open Design_studio_played
+
+let ok = function Ok value -> value | Error why -> Alcotest.fail why
+let has text part = Alcotest.(check bool) part true (String_util.contains_substring text part)
+
+(* -- An engine that knows as much as these tests need. -- *)
+
+let text_of = function `String text -> text | _ -> Alcotest.fail "not a text"
+let list_of = function `List list -> list | _ -> Alcotest.fail "not a list"
+
+let line written : Yojson.Safe.t =
+  let read key sort = `Assoc [ "key", string key; "sort", string sort; "needs", `List []; "text", string written ] in
+  match String.split_on_char ' ' written with
+  | "keep" :: what :: _ -> read ("keep " ^ what) "keep"
+  | name :: "=" :: _ -> read name "colour"
+  | _ -> `Null
+
+let reads text answer = match List.map line (String.split_on_char '\n' text) with
+  | lines when List.mem `Null lines -> Refuses "unreadable"
+  | lines -> Answers (answer lines)
+
+let swapped sheet edit = Option.bind sheet (fun sheet ->
+    let old = text_of (get "old" edit) and new_ = text_of (get "new" edit) in
+    if String_util.contains_substring sheet old then Some (String_util.replace_substring ~needle:old ~by:new_ sheet)
+    else None)
+
+let knows ~kept ~drawn { ask; question; _ } =
+  let field key = get key question in
+  let sheet_of json = ok (Bytes.get kept (text_of (get "sheet" json))) in
+  match ask with
+  | "frames" -> Answers (`Assoc [ "frames", field "frames" ])
+  | "read" -> reads (text_of (field "text")) (fun lines -> `Assoc [ "name", string "bread"; "lines", `List lines ])
+  | "changes" ->
+    reads (text_of (field "text")) (fun lines ->
+        `Assoc [ "changes", `List (List.map (fun line : Yojson.Safe.t -> `Assoc [ "set", line ]) lines) ])
+  | "edit" ->
+    (match List.fold_left swapped (Some (sheet_of question)) (list_of (field "edits")) with
+     | None -> Refuses "not_applied"
+     | Some sheet ->
+       Answers (`Assoc [ "sheet", string sheet; "parts", `List []; "marks", `List []; "edited", `List [] ]))
+  | "fonts" -> Answers (`Assoc [ "missing", `List [] ])
+  | "draw" ->
+    let page = sheet_of (field "draft") in
+    Answers (drawing drawn page (List.map text_of (list_of (field "frames"))))
+  | "differ" -> Answers (`Assoc [ "changes", `List []; "same", `List [] ])
+  | "element" -> Answers (`Assoc [ "text", string "<h1>빵</h1>" ])
+  | "look" | "beside" ->
+    let picture = string (ok (Bytes.put drawn "a picture")) in
+    Answers (`Assoc ([ "picture", picture; "width", `Int 390; "height", `Int 865 ]
+                     @ if ask = "look" then [ "say", `List [ string "the whole page" ] ] else []))
+  | _ -> Refuses "bad_question"
+
+(* -- One run of the worker. -- *)
+
+type run = { clock : clock; played : t; kit : Kit.t; worker : State.t }
+
+let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.start) ?shared folder =
+  let inside name = Bytes.create (Filename.concat folder name) in
+  let clock = clock () and played = create (knows ~kept:(inside "kept") ~drawn:(inside "drawn")) in
+  let kit = Kit.create ~sw ~state:folder ~folder:shared ~browser:None ~start:(begins played)
+      ~now:(fun () -> clock.time) ~sleep:(sleep clock) in
+  { clock; played; kit = kit (); worker = State.create kit ~guide:"how to write a page" ~max_reply_bytes }
+
+type told = { text : string; pictures : string list; refused : bool }
+
+let call ?(keeper = "bakery") run tool arguments =
+  let asked = Lane_addon_call_context.to_json ~tool ~arguments:(`Assoc arguments) ~principal:(Keeper keeper) in
+  let result = State.answer run.worker Lane_addon_call_context.tool_name (Some asked) in
+  let texts, pictures = List.partition_map (function
+      | Mcp_protocol.Mcp_types.TextContent { text; _ } -> Either.Left text
+      | ImageContent { data; _ } -> Right (Base64.decode_exn data)
+      | _ -> Alcotest.fail "neither a text nor a picture") result.content in
+  { text = String.concat "\n" texts; pictures; refused = result.is_error = Some true }
+
+let observed run =
+  let nothing = [ "sources", `List [] ] in
+  State.answer run.worker Tools.observe (Some (`Assoc (("binding", `Assoc nothing) :: nothing)))
+
+let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "slow-bread"))
+let kept run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
+let asks run ask = List.exists (fun asked -> String.equal asked.ask ask) run.played.heard
+
+(* A call that is not answered before its ten seconds are over. *)
+let after_ten_seconds ~sw run ?keeper tool arguments =
+  let answer = later ~sw (fun () -> call run ?keeper tool arguments) in
+  pass run.clock 9.;
+  Alcotest.(check bool) "it waits" true (Option.is_none (answer ()));
+  pass run.clock 1.;
+  match answer () with
+  | Some told -> told
+  | None -> Alcotest.fail "it waits for ever"
+
+let holding ask run =
+  let knows = run.played.reply in
+  run.played.reply <- (fun asked -> if String.equal asked.ask ask then Waits else knows asked)
+
+let page = "<h1>느린빵</h1>"
+let foundation = "paper = #fff\nink = #000\nkeep sizes <= 4"
+let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 화면"; "page", string page;
+              "foundation", string foundation ]
+let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
+let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
+
+let with_folder run () = in_a_folder (fun folder ->
+    Eio_mock.Backend.run (fun () -> Eio.Switch.run (fun sw -> run ~sw folder)))

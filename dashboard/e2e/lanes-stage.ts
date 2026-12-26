@@ -103,7 +103,7 @@ async function show(id: LookId, count: number, routes: number) {
   end?.abort()
   end = new AbortController()
   lit.value = null
-  opening.length = moves.length = 0
+  opening.length = moves.length = errors.length = 0
   facts.value = sample(count, routes)
   const { keepers } = facts.value
   const faces = await Promise.all(colours.map((_, i) => face(i)))
@@ -116,11 +116,28 @@ async function show(id: LookId, count: number, routes: number) {
     })
   }
   const look = await LOOKS[id].load()
-  drawing = await openStage(stage, look, {
+  // Reduced motion still allows a module to build in stages. Wait for its
+  // first draw that requests no further build work, not a delay or a picture.
+  let done!: () => void
+  const built = new Promise<void>(resolve => { done = resolve })
+  drawing = await openStage(stage, { ...look, mount(host) {
+    let requested = false
+    const mounted = look.mount({ ...host, wake() { requested = true; host.wake() } })
+    return { ...mounted, draw(frame) {
+      requested = false
+      const active = mounted.draw(frame)
+      if (!requested) done()
+      return active
+    } }
+  } }, {
     scene: facts, lit, still: signal(true), clock: signal(NOW), hand, signal: end.signal,
     faces: { loaded: signal(new Map(keepers.map((k, i) => [k.name, faces[i % faces.length]!]))), want() {} },
-    candles: signal(bodies), onFail: error => errors.push(String(error)),
+    candles: signal(bodies), onFail: error => {
+      errors.push(error instanceof Error ? error.stack ?? error.message : String(error))
+      done()
+    },
   })
+  await built
   await settle()
 }
 function measure() {

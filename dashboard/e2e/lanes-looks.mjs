@@ -68,6 +68,7 @@ async function run(engine, url) {
       const { viewport, screen, short, mobile } = await page.evaluate(() => window.probe.measure())
       record({ browser: engine.name(), window: [width, height], screen, short, mobile, viewport })
       assert.deepEqual(viewport, [width, height])
+      if (Math.min(...screen) > 0) assert.equal(short, Math.min(...screen))
     }
     if (engine !== chromium) return
     for (const id of await page.evaluate(() => window.probe.ids)) {
@@ -83,7 +84,7 @@ let server
 try {
   // The same Relay and virtual modules as the dashboard unit tests, with Vite's real fonts and CSS.
   await build({ configFile: resolve('vitest.config.ts'), build: {
-    outDir: dist, rollupOptions: { input: resolve('e2e/lanes-stage.html') },
+    outDir: dist, minify: false, rollupOptions: { input: resolve('e2e/lanes-stage.html') },
     assetsInlineLimit: 0, target: 'es2022',
   } })
   server = await preview({ configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } })

@@ -55,7 +55,9 @@ const NAME = /[.#[]/
 function reachOf(components: Iterable<Component>): string | undefined {
   const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
   let isStyled = false
-  for (const { css } of components) for (const { selectors: [outer = '', ...inner], within } of declarations(css.replace(/"[^"\n]*"|'[^'\n]*'/g, '""'), 'sheet')) {
+  for (const { css } of components) for (const { selectors, within } of declarations(css, 'sheet')) {
+    // Words in a selector, such as ".pdf", name nothing.
+    const [outer = '', ...inner] = selectors.map(s => s.replace(/"[^"]*"|'[^']*'/g, '""'))
     isStyled = true
     const moves = within.flatMap(rule => /^@(?:-\w+-)?keyframes\s+(.+)$/i.exec(rule)?.[1] ?? [])
     for (const name of moves) animations.add(name)

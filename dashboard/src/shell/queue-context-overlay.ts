@@ -28,6 +28,7 @@ import {
   formatInboxPendingCount,
   inboxPendingCount,
   inboxUncheckedSources,
+  pendingAddonAsks,
   pendingApprovals,
   pendingAsks,
   pendingGateApprovals,
@@ -40,6 +41,7 @@ import {
 import { VerificationMeta } from './verification-meta'
 import { ROUTE } from '../routes/paths'
 import { menuPath, openScreenLabel } from '../routes/screen-name'
+import { addonAskKey } from '../workspaces/runtime/addon-asks-read'
 import type { ScheduleRow } from '../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../workspaces/work/schedule-relay'
 import { asFiniteNumber } from '../lib/json-coerce'
@@ -138,6 +140,7 @@ export function QueueContextOverlayBody(): ReactElement {
   const epoch = sessionEpoch.value
   const approvals = pendingApprovals.value
   const asks = pendingAsks.value
+  const addonAsks = pendingAddonAsks.value
   const gates = pendingGateApprovals.value
   const goalConfirms = pendingGoalConfirmations.value
   const verifications = pendingVerifications.value
@@ -385,6 +388,39 @@ export function QueueContextOverlayBody(): ReactElement {
                     `}
                   `}
             </section>
+
+            ${(addonAsks.length > 0 || sourceStatus.addon_asks.kind !== 'ok') && html`
+              <section className="ap-qpeek-section">
+                <header className="ap-qpeek-section-head">
+                  <h3>Open Add-on Asks (${sectionCountLabel(addonAsks.length, sourceStatus.addon_asks)})</h3>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
+                  >
+                    ${openScreenLabel(ROUTE.workInbox)}
+                  </button>
+                </header>
+                ${sourceStatus.addon_asks.kind === 'failed' && html`
+                  <p className="ap-error" role="alert">Add-on 질문 조회 실패: ${sourceStatus.addon_asks.message}</p>
+                `}
+                ${addonAsks.length > 0 && html`
+                  <ul className="ap-qpeek-list">
+                    ${addonAsks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
+                      <li key=${addonAskKey(ask)} className="ap-qpeek-card" title=${ask.ask_id}>
+                        <div className="ap-qpeek-card-top">
+                          <strong>${ask.title}</strong>
+                        </div>
+                        ${ask.questions[0] && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${ask.questions[0].prompt} />`}
+                      </li>
+                    `)}
+                  </ul>
+                  ${addonAsks.length > MAX_QPEEK_PREVIEW && html`
+                    <p className="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${addonAsks.length}건)</p>
+                  `}
+                `}
+              </section>
+            `}
 
             ${(gates.length > 0 || sourceStatus.gate.kind !== 'ok') && html`
               <section className="ap-qpeek-section">

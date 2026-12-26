@@ -1,0 +1,52 @@
+:root { color-scheme: dark; --bg:#111418; --panel:#1b2027; --ink:#e8ecf1; --dim:#9aa4b2; --mine:#2e7d4f; --line:#2c333d; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; }
+main { max-width:1120px; min-width:0; margin:0 auto; padding:12px 16px 32px; display:flex; flex-direction:column; gap:12px; overflow-wrap:anywhere; }
+main > *, .row > *, #play-layout > *, #game-pane > *, #room-pane > * { min-width:0; max-width:100%; }
+#play-layout { display:grid; grid-template-columns:minmax(0, 1.7fr) minmax(0, 1fr); gap:20px; }
+#game-pane, #game-controls, #room-pane { display:flex; flex-direction:column; gap:12px; }
+@media (max-width:800px) { #play-layout { grid-template-columns:minmax(0, 1fr); } }
+#room-pane { border:1px solid var(--line); border-radius:8px; padding:12px; }
+#room-messages { list-style:none; margin:0; padding:0; min-height:120px; max-height:460px; overflow:auto; }
+#room-messages li { margin:0 0 14px; }
+#room-messages p { margin:3px 0 0; white-space:pre-wrap; }
+#room-members, #room-status, .room-meta, .room-note { font-size:13px; color:var(--dim); }
+#room-members { margin:0; }
+.room-meta { display:block; }
+textarea { resize:vertical; min-width:0; width:100%; }
+#turn { padding:10px 12px; border-radius:8px; background:var(--panel); font-weight:600; }
+#turn.mine { background:var(--mine); }
+#screen-wrap { background:#000; border-radius:8px; overflow:hidden; outline:none; }
+#screen-wrap:focus { box-shadow: 0 0 0 2px var(--dim); }
+canvas { display:block; width:100%; height:auto; image-rendering: pixelated; image-rendering: crisp-edges; }
+#status { color:var(--dim); min-height:1.5em; }
+#sound-status { color:var(--dim); font-size:13px; }
+#agent, #agent a { color:var(--dim); font-size:13px; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+button, input, select, textarea { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 12px; }
+button { cursor:pointer; min-width:44px; min-height:44px; }
+button:disabled, input:disabled, select:disabled { opacity:.5; cursor:default; }
+input { flex:1; min-width:0; }
+select { flex:1 1 12em; width:0; text-overflow:ellipsis; }
+#activity { margin:0; padding-left:1.2em; color:var(--dim); font-size:13px; }
+h2 { font-size:13px; color:var(--dim); margin:4px 0; font-weight:600; }
+[hidden] { display:none !important; }
+#pad { display:flex; flex-direction:column; gap:10px; user-select:none; -webkit-user-select:none; touch-action:manipulation; container-type:inline-size; }
+#pad .shoulders, #pad .body { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+#pad .dpad, #pad .face { flex:0 1 188px; min-width:0; aspect-ratio:1; display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 1fr); gap:4px; }
+#pad .dpad button, #pad .face button { min-width:0; min-height:0; }
+#pad .center { display:flex; flex-direction:column; gap:8px; }
+/* The row is two 188px grids (60px cells), SELECT and START at 44px, and two
+   8px gaps: 436px. A narrower pad -- a 375px phone leaves 343 -- puts SELECT
+   and START under the grids, and the grids share the width. */
+@container (max-width: 435px) {
+  #pad .body { flex-wrap:wrap; }
+  #pad .dpad, #pad .face { flex:1 1 0; max-width:188px; }
+  #pad .center { order:1; flex:1 0 100%; flex-direction:row; justify-content:center; }
+}
+#pad button { font-size:13px; padding:4px; }
+#pad [data-button="BTN_DPAD_UP"], #pad [data-button="BTN_NORTH"] { grid-column:2; grid-row:1; }
+#pad [data-button="BTN_DPAD_LEFT"], #pad [data-button="BTN_WEST"] { grid-column:1; grid-row:2; }
+#pad [data-button="BTN_DPAD_RIGHT"], #pad [data-button="BTN_EAST"] { grid-column:3; grid-row:2; }
+#pad [data-button="BTN_DPAD_DOWN"], #pad [data-button="BTN_SOUTH"] { grid-column:2; grid-row:3; }
+#pad .face button { border-radius:50%; }

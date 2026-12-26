@@ -2700,6 +2700,28 @@ test("a line shorter than the song's ending is not lost to it", async t => {
   await r.heardLine(4);
 });
 
+test("a song that buffers on the way to its ending still reaches it", async t => {
+  const r = await lateSong(t, 5, 5);
+  assert.equal(r.radio.sync(nextLine(292, 10)), "deferred");
+  r.advance(1);
+  r.buffer();
+  r.advance(1);
+  r.playing(176);
+  assert.equal(r.radio.listeningState().source, "youtube");
+  assert.deepEqual(r.stops, []);
+  r.advance(3.06);
+  r.waits[0].fn();
+  await r.heardLine(10);
+});
+
+test("a video that breaks near its ending moves on to the line that waits", async t => {
+  const r = await lateSong(t, 5, 5);
+  assert.equal(r.radio.sync(nextLine(292, 10)), "deferred");
+  r.advance(1);
+  r.failed(5);
+  await r.heardLine(10);
+});
+
 test("leaving the tab while a song ends moves on to the line that waits", async t => {
   const r = await lateSong(t, 5, 5);
   assert.equal(r.radio.sync(nextLine(292, 10)), "deferred");
@@ -12439,6 +12461,7 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
   };
   const pipLoads = [];
   const pipTargets = [];
+  let pipFrame;
   const pipWin = {
     document: pipDoc,
     closed: false,
@@ -12448,7 +12471,12 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
     focus() {},
     close() { pipWin.closed = true; },
     YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
-      constructor(el, opts) { pipTargets.push(el); setImmediate(() => opts.events.onReady()); }
+      constructor(el, opts) {
+        pipTargets.push(el);
+        pipFrame = { events: opts.events, at: 0 };
+        setImmediate(() => opts.events.onReady());
+      }
+      getCurrentTime() { return pipFrame.at; }
       loadVideoById({ startSeconds }) { pipLoads.push(startSeconds); }
       stopVideo() {}
       destroy() { ytMountChildren.length = 0; }
@@ -12542,6 +12570,20 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
   await flush();
   assert.deepEqual(pipLoads.slice(loadsBefore), [0]);
   assert.equal(ytMountChildren.at(-1).ownerDocument, pipDoc);
+  // The listener returns to the tab during that song's last seconds. The
+  // line that waits for its ending starts, at its first syllable.
+  mainDoc.visibilityState = "visible";
+  r.advance(3);
+  pipFrame.events.onStateChange({ data: 1 });
+  r.advance(177);
+  pipFrame.at = 177;
+  assert.equal(r.radio.sync(nextLine(292, 10)), "deferred");
+  pipListeners.pagehide();
+  await flush();
+  r.decodes.at(-1)(speech(10));
+  await flush();
+  assert.equal(r.radio.listeningState().source, "voice");
+  assert.ok(r.starts.at(-1).offset <= 1);
 });
 
 test("popup fallback opens /?mini=1&ch= and stops opener playback", async t => {
@@ -12911,7 +12953,7 @@ test("MusicKit mkNaturalEndSeq prevents restart near end and on playbackStateDid
 // One browser with several tabs. Apple's own player, as its script does it,
 // pauses every other tab when one of them starts playing or only loads it.
 function appleBrowser(t) {
-  const tabs = [], queue = [];
+  const tabs = [], queue = [], asks = [];
   let holder = null;
   function grant() {
     if (holder || !queue.length) return;
@@ -12927,12 +12969,13 @@ function appleBrowser(t) {
     request(name, options, run) {
       return new Promise((done, fail) => {
         const ask = { run, done, fail };
+        asks.push(options);
         if (options.steal && holder) {
           const robbed = holder;
           holder = null;
           robbed.fail(new Error("AbortError"));
         }
-        if (options.ifAvailable && holder) return Promise.resolve(run(null)).then(done);
+        if (options.ifAvailable && (holder || queue.length)) return Promise.resolve(run(null)).then(done);
         if (options.steal) queue.unshift(ask);
         else queue.push(ask);
         queueMicrotask(grant);
@@ -12951,10 +12994,10 @@ function appleBrowser(t) {
     }
   }
   return {
-    displace,
+    asks,
     async open({ preferred, tune = true, locks = shared } = {}) {
-      const heard = {}, calls = [];
-      const tab = { calls, primary: true, tell: name => heard[name]?.(), kit: {
+      const heard = {}, calls = [], urls = [];
+      const tab = { calls, urls, primary: true, tell: name => heard[name]?.(), kit: {
         isAuthorized: true, isPlaying: false, playbackState: 0,
         addEventListener(name, fn) { heard[name] = fn; },
         authorize() {},
@@ -12971,7 +13014,10 @@ function appleBrowser(t) {
       const r = viewReceiver(t, { tune, timers: {
         navigator: { locks },
         ...(preferred && { localStorage: { getItem: key => key === "masc.radio.player.v1" ? preferred : null, setItem() {} } }),
-        fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+        fetch: async url => {
+          urls.push(String(url));
+          return { ok: true, json: async () => ({ token: "fixture" }) };
+        },
         MusicKit: { configure: async () => tab.kit },
       } });
       Object.assign(tab, r, { playing: () => tab.kit.isPlaying });
@@ -13044,9 +13090,12 @@ test("a tab that chose Apple Music says that another tab has it and can take it 
   assert.equal(first.playing(), false);
   assert.equal(first.radio.appleStopped(), "elsewhere");
   assert.equal(first.elements.hear.hidden, false);
+  browser.asks.length = 0;
   first.radio.unmuteNow();
   await settle();
   assert.equal(first.playing(), true);
+  // One press asks once. The tab that lost the player only waits.
+  assert.deepEqual(browser.asks.map(o => Object.keys(o).join()), ["steal", ""]);
   assert.equal(first.radio.appleStopped(), null);
   assert.equal(first.elements.hear.hidden, true);
   assert.equal(second.radio.appleStopped(), "elsewhere");
@@ -13108,6 +13157,32 @@ test("a tab that never pressed for Apple Music waits for the one that did", asyn
   await settle();
   assert.equal(second.playing(), true);
   assert.equal(second.radio.appleStopped(), null);
+});
+
+test("a tab that changes to YouTube hands Apple Music to the tab that waits", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  first.radio.sync(appleSongAt(40));
+  await settle();
+  const second = await browser.open({ preferred: "youtube" });
+  second.radio.sync(onlyApple(45));
+  await settle();
+  assert.equal(second.radio.appleStopped(), "elsewhere");
+  first.listening.select("youtube");
+  await settle();
+  assert.equal(first.radio.listeningState().source, "youtube");
+  assert.equal(second.playing(), true);
+});
+
+test("a tab without Apple Music's turn does not look a song up there", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  const second = await browser.open();
+  const looked = tab => tab.urls.filter(url => url.startsWith("/on-air/apple-song")).length;
+  for (const tab of [first, second]) tab.radio.sync(appleSongAt(40, onScreenSong()));
+  await settle();
+  assert.equal(looked(first), 0);
+  assert.equal(looked(second), 1);
 });
 
 test("a tab tuned earlier does not take the next song from the tab tuned last", async t => {

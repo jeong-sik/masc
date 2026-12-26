@@ -492,12 +492,13 @@
   function appleStateChanged(instance) {
     if (activeSource !== "apple_music" || mkOwner !== seq) return;
     const state = instance.playbackState;
+    // Playing again makes this tab Apple's player again.
+    if (state === APPLE_STATE.playing) mkDisplaced = false;
     if (!mkPlaying) {
       // The listener resumed it from the keyboard or their headphones.
       if (state !== APPLE_STATE.playing || mkStoppedSeq !== seq) return;
       claimAppleTurn();
       mkPlaying = true;
-      mkDisplaced = false;
       mkStoppedSeq = null;
       gestureSeq = null;
       if (hearBtn) hearBtn.hidden = true;
@@ -2452,7 +2453,7 @@
         return;
       } catch (err) {
         if (superseded()) return;
-        if (mkDisplaced) {
+        if (mkDisplaced && appleTurn?.held) {
           appleSettled();
           return applePaused();
         }
@@ -3904,6 +3905,13 @@
     // A frame prepared for the next song cannot follow the stage to another
     // window either: moving it reloads it.
     if (activeSource !== "youtube") return discardYouTubeFrame();
+    // Moving the frame reloads it, so a song in its last seconds stops here
+    // and the item that waits for its ending starts.
+    if (pendingAfterVoice) {
+      discardYouTubeFrame();
+      flushPendingAfterVoice(seq);
+      return;
+    }
     if (!tuned || !ytVideoId || !ytClock) return;
     const offset = Math.max(0, Math.floor(ytClock.position()));
     if (ytPlayer) {
@@ -4658,7 +4666,7 @@
       }
     },
     async connectAppleMusic() {
-      claimAppleTurn(true);
+      claimAppleTurn(listening?.preferred !== "youtube" || activeSource === "apple_music");
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;

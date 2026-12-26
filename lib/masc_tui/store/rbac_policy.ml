@@ -204,6 +204,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_detach _
   | Cmd.Post_lane_addon_declaration_save _
   | Cmd.Post_sandbox_probe _
+  | Cmd.Post_keeper_group_create _
   | Cmd.Post_config_patch _
   | Cmd.Post_keeper_tool_approval_mode _
   | Cmd.Post_lane_addon_ask_answer _
@@ -366,6 +367,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Ma_keeper_assign_form _
   | Nav.Ma_keeper_turn_form _ ->
       Rbac.Manage_own_keeper
+  | Nav.Keeper_group_create_form
   | Nav.Connector_form
   | Nav.Addon_attach_form
   | Nav.Addon_detach_confirm _

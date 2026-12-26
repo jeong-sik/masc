@@ -137,7 +137,14 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
                       claimId: 'wf-1',
                       claim: 'GraphQL world memory claim',
                       stage: 'CANONICAL',
-                      supportingKeepers: ['atlas'],
+                      supportingKeepers: ['atlas', 'beta'],
+                      category: 'constraint',
+                    },
+                    {
+                      claimId: 'wf-2',
+                      claim: 'A competing claim',
+                      stage: 'WORKING',
+                      supportingKeepers: [],
                       category: 'constraint',
                     },
                   ],
@@ -189,10 +196,20 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     expect(requested.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     expect(requested.some((u) => graphqlOperation(u) === 'MemoryTabWorldMemoryQuery')).toBe(true)
 
+    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
+    const comparison = await view.findByRole('region', { name: 'Side-by-Side Active Conflicts Inspector' })
+    expect(comparison.querySelectorAll('article')).toHaveLength(2)
+    expect(comparison.textContent).toContain('A competing claim')
+    expect(comparison.textContent).not.toContain('해결됨')
+
     // Verify cached bundle preserves all MVCC, provenance, edge, conflict, log, and writer details
     const cached = resourceCache.observe<{
       readonly world: {
         readonly observedRev?: number
+        readonly activeConflicts: readonly { readonly competingClaims: readonly {
+          readonly claimId: string
+          readonly supportingKeepers: readonly string[]
+        }[] }[]
         readonly worldMvcc: {
           readonly digestRevision: number | null
           readonly indexCount: number
@@ -222,6 +239,10 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     expect(cached.kind).toBe('value')
     if (cached.kind !== 'value') return
     expect(cached.data.world.observedRev).toBe(42)
+    expect(cached.data.world.activeConflicts[0]?.competingClaims).toMatchObject([
+      { claimId: 'wf-1', supportingKeepers: ['atlas', 'beta'] },
+      { claimId: 'wf-2', supportingKeepers: [] },
+    ])
     expect(cached.data.world.worldMvcc).toMatchObject({
       digestRevision: 15,
       indexCount: 7,
@@ -327,6 +348,11 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
       }
     })
 
+    fireEvent.click(await view.findByRole('button', { name: '관계와 상세' }))
+    fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
+    const missing = await view.findByText('공유 기억 저장소가 없습니다.')
+    expect(missing.closest('[role="region"]')?.textContent).not.toContain('0건')
+
     mode = 'log_unavailable'
     rereadMountedViews()
     await vi.waitFor(() => {
@@ -338,10 +364,12 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
       }
     })
 
+    await view.findByText('현재 충돌로 연결된 공개 기억이 없습니다.')
     mode = 'graphql_error'
     rereadMountedViews()
     await vi.waitFor(() => {
       expect(view.container.textContent).toContain('world memory db unavailable: locked')
+      expect(view.queryByText('현재 충돌로 연결된 공개 기억이 없습니다.')).toBeNull()
     })
   })
 })

@@ -749,7 +749,7 @@ let test_a_live_muse_host_keeps_its_home () =
     check bool "a host of another runtime starts without it" false (exists saved))
 ;;
 
-let test_an_unreadable_binding_keeps_every_muse_session damage =
+let test_an_unreadable_binding_keeps_every_muse_session damage () =
   let keeper_name = "muse-unreadable" in
   with_muse_home keeper_name (fun ~clock:_ ~base_path ~cwd_marker:_ ~home ~start ->
     let binding =

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { draw } from '../src/eyes/look.ts'
+import { readPage } from '../src/eyes/page.ts'
+import { MARK } from '../src/expand.ts'
+import { ground } from '../src/ground.ts'
 import { browser, drawing, start } from './program.ts'
 
 test('a page whose names hide those of its document is read like any other', { ...drawing, timeout: 300_000 }, async t => {
@@ -79,4 +82,31 @@ test('an element is pictured as far as somebody can scroll to it', { ...drawing,
   assert.equal((await look('', -200, 140)).width, 0)
   // A page that begins at its right side goes on to the left of the screen.
   assert.deepEqual(await look('dir="rtl"', -40, 140), await look('', 0, 140))
+})
+
+/** A page on the ground that every draft stands on. */
+const onTheGround = async (html: string) => {
+  const eyes = await startBrowser(browser!)
+  try {
+    const page = await eyes.open(), { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
+    await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html: `<!doctype html><html lang="ko"><style>${ground(new Map())}</style>${html}` })
+    return await page.run(readPage, MARK)
+  } finally { await eyes.close() }
+}
+
+test('the ground cuts a word that would run out of its box, and none to make a box narrower', { ...drawing, timeout: 120_000 }, async () => {
+  const { lines } = await onTheGround('<p style="width:min-content">땅콩 알레르기</p><p style="width:60px">incomprehensibilities</p>'), [nuts, allergy, ...long] = lines
+  assert.deepEqual([nuts?.text.trim(), allergy?.text.trim()], ['땅콩', '알레르기'])
+  assert.equal(long.map(line => line.text.trim()).join(''), 'incomprehensibilities')
+  assert.ok(long.every(line => line.w <= 60))
+})
+
+test('an address that is wider than the screen is told with its place, and its author can let it be cut', { ...drawing, timeout: 120_000 }, async () => {
+  const spilled = async (style: string) => {
+    const { spill, spilling } = await onTheGround(`<div style="display:grid;grid-template-columns:1fr auto"><p ${MARK}="e2" style="${style}">example.org/${'a'.repeat(2000)}</p><p ${MARK}="e3">열림</p></div>`)
+    return { runs: spill > 0, at: spilling }
+  }
+  const told = await spilled('')
+  assert.ok(told.runs && told.at.includes('e2'))
+  assert.deepEqual(await spilled('overflow-wrap:anywhere'), { runs: false, at: [] })
 })

@@ -2,11 +2,21 @@
 // somebody needs it, and again when it has ended.
 import { type Browser, startBrowser } from '../eyes/browser.ts'
 import { findBrowser } from '../find-browser.ts'
-import { refuse } from './refused.ts'
+import type { Answers } from '../protocol.ts'
+import { Refused, refuse } from './refused.ts'
 
 export interface Eyes extends Browser {
   /** Its version, once it runs. */
   look(): Promise<string>
+}
+
+/** Text requests can still run. A drawing needs the reason the browser did not start. */
+export async function greet(engine: string, eyes: Eyes): Promise<Answers['hello']> {
+  try { return { engine, browser: await eyes.look() } }
+  catch (problem) {
+    if (!(problem instanceof Refused)) throw problem
+    return { engine, none: { why: problem.why, say: problem.say } }
+  }
 }
 
 const INSTALL = 'install one with "npx playwright install chromium-headless-shell", or name one'

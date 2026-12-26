@@ -36,7 +36,15 @@ async function weigh(programs: readonly number[]) {
 export async function within<T>(browser: Browser, work: (over: AbortSignal) => Promise<T>, limits: Limits = DRAWING): Promise<T> {
   let working = true, told = false, stopped: Refused | undefined
   const over = new AbortController()
-  const stop = (why: Why, say: string) => { if (working && !stopped) { stopped = new Refused(why, [say]); over.abort(); void browser.close() } }
+  let closing: Promise<void> | undefined
+  const stop = (why: Why, say: string) => {
+    if (!working || stopped) return
+    stopped = new Refused(why, [say])
+    over.abort()
+    closing = browser.close().catch((problem: unknown) => {
+      console.error(`the browser could not be closed: ${String(problem)}`)
+    })
+  }
   const clock = setTimeout(() => stop('browser_ended', `the page was not drawn within ${limits.seconds} s; ask again when this machine is less busy`), limits.seconds * 1000)
   const watch = async () => {
     // The browser drew other pages before this one.
@@ -59,7 +67,11 @@ export async function within<T>(browser: Browser, work: (over: AbortSignal) => P
     }
   }
   void watch()
-  try { return await work(over.signal) }
+  try {
+    const answer = await work(over.signal)
+    if (stopped) throw stopped
+    return answer
+  }
   catch (problem) { throw stopped ?? problem }
-  finally { working = false; clearTimeout(clock) }
+  finally { working = false; clearTimeout(clock); await closing }
 }

@@ -1,7 +1,7 @@
 // How strongly a drawing or an icon stands out from what is around it or from
 // its own ground, read from the picture without its letters. Styles tell
 // little: what makes a shape visible can be a stroke, a fill, or a picture file.
-import { fromRgb, toHex } from '../colour.ts'
+import { toHex } from '../colour.ts'
 import type { Area, Figure } from './page.ts'
 import { patchesOf, tally } from './palette.ts'
 import type { Pixels } from './png.ts'

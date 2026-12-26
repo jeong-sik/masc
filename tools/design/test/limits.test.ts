@@ -38,6 +38,21 @@ test('a drawing that takes too much of anything ends with its browser and says o
   await assert.rejects(within(browser(), cutting, { ...NONE, seconds: 0.2 }), refused('browser_ended', /not drawn within 0.2 s/))
 })
 
+test('a timeout keeps its reason even if closing fails and the work returns on abort', async t => {
+  const one = browser(), error = t.mock.method(console, 'error', () => undefined)
+  const close = async () => {
+    await one.close()
+    throw new Error('close failed')
+  }
+  const finish = (over: AbortSignal) => new Promise<string>(resolve => {
+    over.addEventListener('abort', () => resolve('too late'))
+  })
+  await assert.rejects(within({ ...one, close }, finish, { ...NONE, seconds: 0.1 }), refused('browser_ended', /not drawn within/))
+  assert.equal(one.state.ended, true)
+  assert.equal(error.mock.callCount(), 1)
+  assert.match(String(error.mock.calls[0]?.arguments[0]), /close failed/)
+})
+
 test('a drawing within its limits keeps its browser, and a fault of its own stays that', async () => {
   const one = browser()
   assert.equal(await within(one, async () => 7, { ...NONE, seconds: 0.1 }), 7)

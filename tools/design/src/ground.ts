@@ -14,7 +14,8 @@ const ON_THE_PAGE = {
 /** What the page itself wears. All that stands on it takes that over. */
 export const pageStyle = (values: Values): string => [
   ...Object.entries(ON_THE_PAGE).flatMap(([name, property]) => (values.has(name) ? [`${property}: var(${cssName(name)})`] : [])),
-  'overflow-wrap: anywhere', '-webkit-text-size-adjust: 100%',
+  // A word is cut where it would run out of its box, and not to make a box narrower. With `anywhere` a column of a grid can shrink to one letter.
+  'overflow-wrap: break-word', '-webkit-text-size-adjust: 100%',
 ].join('; ')
 
 const inside = (head: string, rules: string) => `${head} {\n${rules.replace(/^/gm, '  ')}\n}`

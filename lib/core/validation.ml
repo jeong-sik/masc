@@ -156,18 +156,3 @@ end = struct
 
   let to_string t = t
 end
-
-(** Numeric validation *)
-module Safe_float : sig
-  val validate : float -> name:string -> float
-end = struct
-  let validate f ~name =
-    if Float.is_nan f then begin
-      Log.Misc.warn "NaN detected for %s, using 0.0" name;
-      0.0
-    end else if Float.is_infinite f then begin
-      Log.Misc.warn "Inf detected for %s, using 0.0" name;
-      0.0
-    end else
-      f
-end

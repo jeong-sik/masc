@@ -205,10 +205,9 @@ function running(reading: KeeperStatusReading): KeeperStatusSentence {
   if (disposition === 'unknown') return sentence('unknown', '마지막 턴이 어떻게 끝났는지 알 수 없습니다.')
   if (health === null) return sentence('unknown', STATE_UNREAD_SAYS)
   switch (health) {
-    // A running phase never reads offline on the server; the two reads disagree.
-    case 'offline': return sentence('unknown', STATE_UNREAD_SAYS)
-    // The server could not read the Keeper's health itself (KH_unknown).
-    case 'unknown': return sentence('unknown', '서버도 지금 상태를 알지 못합니다.')
+    // The server never gives a running phase either of these; the two reads disagree.
+    case 'offline':
+    case 'unknown': return sentence('unknown', STATE_UNREAD_SAYS)
     case 'healthy':
     case 'idle':
       return ready(reading, health)

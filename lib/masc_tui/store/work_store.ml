@@ -792,6 +792,30 @@ let tool_approvals_list t =
 let gate_pending_list t =
   match Observed.to_option t.gate_pending with Some xs -> xs | None -> []
 
+let gate_resolved_list t =
+  match Observed.to_option t.gate_snapshot with
+  | Some snap -> snap.recent_resolved
+  | None -> []
+
+let gate_decision_word = function
+  | Wire_gate.Gate_approved -> Say.make ~ko:"승인" ~en:"approve"
+  | Wire_gate.Gate_rejected -> Say.make ~ko:"거절" ~en:"reject"
+
+let filtered_gate_resolved t =
+  let all = gate_resolved_list t in
+  let q = String.trim t.filter_query in
+  if String.equal q "" then all
+  else
+    List.filter
+      (fun (r : Wire_gate.gate_resolved_row) ->
+        Text_util.contains_ci ~needle:q r.id
+        || Text_util.contains_ci ~needle:q r.keeper
+        || Text_util.contains_ci ~needle:q r.tool
+        (* The server's words: English, with the reason of a rejection. *)
+        || Text_util.contains_ci ~needle:q r.decision
+        || Text_util.contains_ci ~needle:q (gate_decision_word r.decision_kind).ko)
+      all
+
 let unlinked_task_count t =
   List.fold_left
     (fun acc (task : Wire_tasks.task) ->
@@ -1496,22 +1520,7 @@ let move_selection ?(pane_index = 0) ?(has_linked_card = true) ?viewport_rows
               detail_scroll_offset = 0;
             }
         | Inbox_history ->
-            let rows =
-              match Observed.to_option t.gate_snapshot with
-              | None -> []
-              | Some snap ->
-                  let q = String.trim t.filter_query in
-                  if String.equal q "" then snap.recent_resolved
-                  else
-                    List.filter
-                      (fun (r : Wire_gate.gate_resolved_row) ->
-                        Text_util.contains_ci ~needle:q r.id
-                        || Text_util.contains_ci ~needle:q r.keeper
-                        || Text_util.contains_ci ~needle:q r.tool
-                        || Text_util.contains_ci ~needle:q r.decision)
-                      snap.recent_resolved
-            in
-            let len = List.length rows in
+            let len = List.length (filtered_gate_resolved t) in
             let history_selected_index =
               Text_util.clamp_index len (t.history_selected_index + delta)
             in
@@ -2072,18 +2081,7 @@ let apply_gate_snapshot ~observed_at (snap : Wire_gate.gate_snapshot) t =
              || Text_util.contains_ci ~needle:q r.request_fingerprint)
            snap.rules)
   in
-  let filt_hist_len =
-    if String.equal q "" then List.length snap.recent_resolved
-    else
-      List.length
-        (List.filter
-           (fun (r : Wire_gate.gate_resolved_row) ->
-             Text_util.contains_ci ~needle:q r.id
-             || Text_util.contains_ci ~needle:q r.keeper
-             || Text_util.contains_ci ~needle:q r.tool
-             || Text_util.contains_ci ~needle:q r.decision)
-           snap.recent_resolved)
-  in
+  let filt_hist_len = List.length (filtered_gate_resolved base) in
   let rule_selected_index = Text_util.clamp_index filt_rules_len base.rule_selected_index in
   let rule_scroll_offset =
     Int.min rule_selected_index (Int.max 0 base.rule_scroll_offset)
@@ -2140,24 +2138,6 @@ let filtered_gate_rules t =
 let selected_gate_rule t =
   let xs = filtered_gate_rules t in
   List.nth_opt xs (Text_util.clamp_index (List.length xs) t.rule_selected_index)
-
-let gate_resolved_list t =
-  match Observed.to_option t.gate_snapshot with
-  | Some snap -> snap.recent_resolved
-  | None -> []
-
-let filtered_gate_resolved t =
-  let all = gate_resolved_list t in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then all
-  else
-    List.filter
-      (fun (r : Wire_gate.gate_resolved_row) ->
-        Text_util.contains_ci ~needle:q r.id
-        || Text_util.contains_ci ~needle:q r.keeper
-        || Text_util.contains_ci ~needle:q r.tool
-        || Text_util.contains_ci ~needle:q r.decision)
-      all
 
 let late_approval_attempts_list t =
   match Observed.to_option t.late_approval_attempts with

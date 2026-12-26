@@ -734,8 +734,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
        (match
           Runtime_claude_code.run_turn
             ~on_protocol_result:claude_result
-            ?reasoning_effort:(Option.map Runtime_claude_command.cli_admitted_reasoning_effort
-              runtime.model.reasoning_effort)
+            ?reasoning_effort:runtime.model.reasoning_effort
             ~on_stream_event:(function
               | Runtime_claude_stream_event.Usage_reported {usage; _} ->
                 claude_spend := Some (claude_usage usage)

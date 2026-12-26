@@ -24,6 +24,14 @@ let decision_kind_label = function
   | Work_store.Decision_verification_rejected ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"검증 반려" ~en:"Verify Rejected")
 
+let gate_decision_label kind =
+  let glyph, tone =
+    match kind with
+    | Wire_gate.Gate_approved -> (Glyph.Check_mark, Theme.Status_ok)
+    | Wire_gate.Gate_rejected -> (Glyph.Live_failing, Theme.Status_critical)
+  in
+  (glyph, tone, Work_store.gate_decision_word kind)
+
 let inbox_queue_status (model : Model.t) =
   let say = Ops_common.say model in
   let label = function
@@ -268,13 +276,7 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
           else
             List.map
               (fun (r : Wire_gate.gate_resolved_row) ->
-                let kind_raw = Option.value r.decision_kind ~default:r.decision in
-                let g, tok =
-                  match Wire_gate.classify_gate_decision r with
-                  | Wire_gate.Gate_approved -> (Glyph.Check_mark, Theme.Status_ok)
-                  | Wire_gate.Gate_rejected_or_other _ ->
-                      (Glyph.Live_failing, Theme.Status_critical)
-                in
+                let g, tone, lbl = gate_decision_label r.decision_kind in
                 let summary =
                   match r.decision_reason with
                   | Some reason when not (String.equal (String.trim reason) "") ->
@@ -291,7 +293,8 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
                           (Ops_common.format_hhmm ~tz_offset_sec:model.tz_offset_sec
                              r.ts) );
                       ( "kind"
-                      , Table.Badge { glyph = Some g; text = kind_raw; tone = tok } );
+                      , Table.Badge
+                          { glyph = Some g; text = Say.resolve model.lang lbl; tone } );
                       ( "keeper"
                       , Table.text_cell ~fg:(Color.of_rgb theme.text_secondary)
                           r.keeper );
@@ -747,14 +750,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
         let tbl_rows =
           List.map
             (fun (r : Wire_gate.gate_resolved_row) ->
-              let kind_s =
-                Option.value r.decision_kind ~default:r.decision
-              in
-              let tone =
-                match Wire_gate.classify_gate_decision r with
-                | Wire_gate.Gate_approved -> Theme.Status_ok
-                | Wire_gate.Gate_rejected_or_other _ -> Theme.Status_critical
-              in
+              let _, tone, lbl = gate_decision_label r.decision_kind in
               let src_s =
                 match (r.decision_source, r.actor) with
                 | Some s, Some a -> Printf.sprintf "%s (%s)" s a
@@ -767,7 +763,8 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
                 cells =
                   [
                     ( "dec"
-                    , Table.Badge { glyph = None; text = kind_s; tone } );
+                    , Table.Badge
+                        { glyph = None; text = Say.resolve model.lang lbl; tone } );
                     ("keeper", Table.text_cell ("@" ^ r.keeper));
                     ("tool", Table.text_cell r.tool);
                     ( "src"

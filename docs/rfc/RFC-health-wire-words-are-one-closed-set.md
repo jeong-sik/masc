@@ -40,9 +40,7 @@ implementation_prs: [56833, 56872]
 | 구성 요소 상태 | `Health_status.t` (`lib/types/health_status.ml`) | 변형 12개. `of_string_opt` 가 별칭을 받는다 |
 | 서버 시작 단계 | `Server_state_product.phase` | `blocking` `lazy` `ready` `degraded` — #56833(Draft)이 하나로 합친다 |
 
-키퍼 건강에는 엄격한 역변환 `keeper_health_of_string_opt` 가 있다. 정의한 4개 밖의 낱말은 `None` 이다.
-
-TUI 와 Dashboard 가 키퍼 `health` 를 읽는 요청은 둘 다 `/api/v1/gate/keepers` 다(`wire_fleet.ml:8`, `keepers-api.ts:550`). 서버는 그 행을 `Keeper_tool_surface.observer_list` 로 만들고, `health` 는 `keeper_health_to_string (keeper_diagnostic_health …)` 라서(`keeper_tool_surface_ops.ml:413`) 4개 중 하나다. 진단에 `health_state` 가 없거나 모르는 낱말이면 경고 로그를 남기고 `offline` 이 된다(`keeper_status_runtime.ml:125`·`:366`).
+TUI 와 Dashboard 가 키퍼 `health` 를 읽는 요청은 둘 다 `/api/v1/gate/keepers` 다(`wire_fleet.ml:8`, `keepers-api.ts:550`). 서버는 그 행을 `Keeper_tool_surface.observer_list` 로 만들고, `health` 는 `keeper_health_to_string (keeper_health_state …)` 라서 4개 중 하나다.
 
 ### 1.2 읽는 쪽
 

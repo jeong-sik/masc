@@ -481,14 +481,10 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
     ; mcp_servers = []
                }
              in
-             let reasoning_effort =
-               Option.map Runtime_claude_command.cli_admitted_reasoning_effort
-                 rt.model.reasoning_effort
-             in
              (match
                 Runtime_claude_code.run_turn
                   ~dynamic_tools
-                  ?reasoning_effort
+                  ?reasoning_effort:rt.model.reasoning_effort
                   ~mgr
                   ~clock
                   ~cwd:Eio.Path.(fs / base_path)

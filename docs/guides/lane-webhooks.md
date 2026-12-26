@@ -250,6 +250,12 @@ order reaches the cable. Delete the last condition and save to offer every
 event again. Deleting a row and leaving its value blank have different effects.
 An empty string matches only an empty string.
 
+For a path that ends with a space or contains a line break, enter a JSON
+string such as `"/order "` or `"/order\n/tenant"` in both the condition and
+the event key. Each quoted path stays on one line. To match a value containing
+carriage returns, choose **문자열 일치 (JSON 표기)** and enter a quoted string
+such as `"paid\r\n"`. **문자열 일치** takes all text literally, including quotes.
+
 Use one comparison per field. The choices are `gt` (greater than), `gte`
 (at least), `lt` (less than), and `lte` (at most). Thresholds must be integers
 from −9,007,199,254,740,991 through 9,007,199,254,740,991 so the Dashboard can
@@ -288,7 +294,8 @@ time, and rings no cable. The same order with another status is a new event.
 - Each item is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into that
   payload. The value there must be an integer, or a string that is not blank. A
   delivery without such a value in every field is received as if there were no
-  `event_key`, so nothing is merged by a guess.
+  `event_key`. This includes an empty string that passes an exact condition.
+  With no sender ID either, a retry is a new event.
 - The rest of the body may differ, as when a retry carries a new time. The
   receipt keeps the first body, and the server log names its event ID.
 - If the sender also gives an ID, the declared fields are used and not the ID.

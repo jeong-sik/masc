@@ -14,7 +14,7 @@
     "tiny": { "kind": "tiny", "text": "letters are 11px or larger", "low": [11, 1], "why": "Apple Human Interface Guidelines, Typography: 11pt is the least on a phone" },
     "tiny.hangul": { "kind": "tiny", "text": "Hangul is 12px or larger", "low": [12, 1], "why": "ours: a syllable holds up to four letters in the space of one" },
     "edge": { "kind": "edge", "text": "small words keep 6px from the side of the screen", "low": [6, 1], "why": "ours: less looks like a margin that was forgotten" },
-    "touch": { "kind": "touch", "text": "words do not touch the side of a box", "high": [0, 1], "why": "ours: less than 3px looks like a margin that was forgotten" },
+    "touch": { "kind": "touch", "text": "words do not touch the side of a box", "high": [0, 1], "why": "ours: 2.5px or less looks like a margin that was forgotten" },
     "sideways": { "kind": "sideways", "text": "no box has more at its side than it shows", "high": [0, 1], "why": "ours: nothing tells a reader that it can be scrolled" },
     "loose": { "kind": "loose", "text": "justified lines leave no holes between words", "high": [65, 100], "why": "ours: a space is a quarter to a third of an em, and twice that is a hole" },
     "control": { "kind": "control", "text": "what is pressed has 24px for a finger", "low": [24, 1], "why": "WCAG 2.2, 2.5.8" },

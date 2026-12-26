@@ -1,7 +1,7 @@
 // What can keep somebody from reading the words of a drawing.
 import { distance, fromHex, type Rgb, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
-import { type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
+import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
 import type { Lettered } from './ink.ts'
 import type { Facts, Line } from './page.ts'
 
@@ -102,10 +102,10 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   // Words in the same colours are told once, by the ones that take the most room.
   const read = seen.filter(l => !isCovered(l)), room = (l: Line) => l.size * l.size * l.chars
   for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', at(l))])).values()) {
-    const l = most(same, room), have = ratio(l.shows, l.under), large = isLarge(l), more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
+    const l = most(same, room), have = ratio(l.shows, l.under), check = isLarge(l) ? 'contrast.large' : 'contrast', more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows
-    const say = `contrast ${cutTo(have, 2)}, needs ${large ? 3 : 4.5}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
-    note(large ? 'contrast.large' : 'contrast', inParts(have, MILLIONTHS), say, at(l), `${l.shows} on ${l.under}`)
+    const say = `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
+    note(check, inParts(have, MILLIONTHS), say, at(l), `${l.shows} on ${l.under}`)
   }
 
   const own = lines.filter(l => !l.drawn), words = own.filter(l => l.chars > 1)

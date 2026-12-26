@@ -14,9 +14,14 @@ export type Check = keyof typeof data.checks
 /** What every drawing promises from the start, in the order in which it is told. */
 export const CHECKS = Object.entries(data.checks).map(([check, limit]) => ({ check, ...limit })) as unknown as readonly (Limit & { readonly check: Check })[]
 
-const [part = 0, whole = 1] = data.checks.covered.high
+/** Where a check draws the line, as a number to tell its author. */
+export function boundOf(check: Check): number {
+  const limit = data.checks[check], [parts = 0, whole = 1] = 'low' in limit ? limit.low : limit.high
+  return parts / whole
+}
+
 /** Beyond this share something lies over the words of a line. What can be seen in their place belongs to that, not to them. */
-export const HIDDEN = part / whole
+export const HIDDEN = boundOf('covered')
 
 /** What was found at one place, or at all places where there is nothing to tell. */
 export interface Measured {

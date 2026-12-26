@@ -15,6 +15,7 @@ _SCRIPTS = (
     "provider_apis.js",
     "apple_music.js",
     "mini.js",
+    "nacre.js",
     "player.js",
 )
 

@@ -1303,6 +1303,12 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
             check=True, timeout=15,
         )
 
+    def test_cabinet_draws_the_schedule(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        subprocess.run([node, "--test", str(TESTS_DIR / "radio_nacre.test.cjs")], check=True, timeout=15)
+
     def test_voice_onset_catchup_track_ended_and_off_schedule_ui(self):
         node = shutil.which("node")
         if node is None:

@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { openEyes } from '../src/serve/browser.ts'
+import { greet, openEyes } from '../src/serve/browser.ts'
 import { within } from '../src/serve/limits.ts'
 import { Refused } from '../src/serve/refused.ts'
 import { start } from './program.ts'
@@ -63,10 +63,19 @@ test('the engine ends by itself when another version has taken the place of its 
   assert.equal(await ended, 0)
 })
 
+test('a missing browser is reported at greeting without stopping text questions', { timeout: 60_000 }, async t => {
+  const { program } = await standIn(t), { hello, told } = await start(t)
+  const { none } = await hello(program + '-missing')
+  assert.equal(none?.why, 'no_browser')
+  assert.deepEqual((await told({ ask: 'frames', frames: ['390'] })).frames, ['390'])
+})
+
 test('a browser that never says a word is stopped, and nothing waits for it any longer', { timeout: 60_000 }, async t => {
   const { program, become } = await standIn(t), never = new AbortController().signal
   await become('')
-  await assert.rejects(openEyes(program, never, () => undefined, 500).look(), refused('browser_ended', /said nothing for 0.5 s; ask again/))
+  const { none } = await greet('engine', openEyes(program, never, () => undefined, 500))
+  assert.equal(none?.why, 'browser_ended')
+  assert.match(none.say.join(), /said nothing for 0.5 s; ask again/)
   // Nothing is wrong with one that was still starting when the engine had to end.
   const ending = new AbortController(), last = openEyes(program, ending.signal, () => undefined).look()
   ending.abort()

@@ -1,7 +1,7 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
-import { noteMidi, plainly } from './note-midi.mjs'
+import { chordMidi, noteMidi, plainly } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
@@ -15,6 +15,7 @@ import { scoreWorkspace } from './score-workspace.mjs'
 import { practiceControls } from './practice.mjs'
 import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
+import { showGpEditor } from './gp-editor.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -137,6 +138,7 @@ export function mountStudio(host, bridge) {
             <label>좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
           <div class="ms-view-tabs"><button data-el="rollView" title="MIDI 피아노롤">피아노 롤</button><button data-el="scoreView">악보 · TAB</button>
             <button data-el="sourceView" hidden>원본 악보</button></div>
+          <button data-el="gpEditor" aria-haspopup="dialog" hidden>GP 기보 편집</button>
           <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option>
             <option value="numbered">숫자보</option><option value="slash">리듬 슬래시</option></select>
           <div data-el="printHost"></div>
@@ -197,7 +199,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView
+  let inspecting = false, waveEditor, cubaseView, gpEditor
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -347,7 +349,7 @@ export function mountStudio(host, bridge) {
     }
   }
   function beforeUnload(e) {
-    if (song && dirty()) {
+    if (song && (dirty() || gpEditor?.dirty())) {
       e.preventDefault()
       e.returnValue = ''
     }
@@ -396,6 +398,14 @@ export function mountStudio(host, bridge) {
     const t = track(), at = n.tick ?? insertionPoint().tick
     const note = { channel: n.channel ?? t.channel, pitch: n.pitch, velocity: n.velocity, tick: at, duration: n.duration ?? step() }
     const midi = noteMidi(timing, note, soundAt(t, n, at))
+    notePlayer.play(() => midi, plainly, 0)
+  }
+  function previewChord(chord) {
+    stopTake()
+    const t = track()
+    if (!t || !audibleTrackIds().includes(t.id)) return notePlayer.stop()
+    const at = chord.tick ?? insertionPoint().tick
+    const midi = chordMidi(timing, { ...chord, tick: at, channel: t.channel }, soundAt(t, t, at))
     notePlayer.play(() => midi, plainly, 0)
   }
   const loadingMessage = '바꾼 악기를 받고 있습니다. 그동안 앞의 소리로 이어집니다.'
@@ -755,7 +765,7 @@ export function mountStudio(host, bridge) {
   const printing = mountScorePrint(ui.printHost, () => ({
     song: timing, tracks: all(), track: track(), range, horizon: writtenEnd(timing, draft), profile: ui.profile.value,
   }), bridge.scoreFontUrl)
-  const inputs = instrumentInput(ui.inputTools, { preview: previewNote, insertChord })
+  const inputs = instrumentInput(ui.inputTools, { preview: previewNote, previewChord, insertChord })
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
@@ -1267,6 +1277,7 @@ export function mountStudio(host, bridge) {
     write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
     ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
+    ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
@@ -1523,7 +1534,7 @@ export function mountStudio(host, bridge) {
     render()
     const id = ++owner
     const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
-      ui.reload, ui.export, ui.exportGp, ui.addTrack]
+      ui.reload, ui.export, ui.exportGp, ui.gpEditor, ui.addTrack]
     for (const el of commands) el.disabled = true
     try {
       message('')
@@ -1916,6 +1927,27 @@ export function mountStudio(host, bridge) {
       message('GP 악보를 만들었습니다. 자동화와 악기 효과는 원본 파일에 남습니다.')
     }
   }))
+  listen(ui.gpEditor, () => operation(async () => {
+    if (gpEditor) return
+    stop(false)
+    notePlayer.stop()
+    ui.inputTools.open = false
+    const source = song.kind === 'gp'
+    const at = lead()?.tick ?? entry?.tick ?? range?.startTick ?? tick
+    const trackIndex = source ? track()?.index : all().indexOf(track())
+    const bar = source ? song.bars?.findLast(b => b.tick <= at)?.index : meterAt(timing, at).bar - 1
+    const [zip, file] = await Promise.all([
+      bridge.loadScoreArchive(),
+      source ? song.source : bridge.command({ op: 'export', format: 'gp', ...body() }),
+    ])
+    if (!active()) return
+    gpEditor = showGpEditor(host.firstElementChild, {
+      bridge, zip, bytes: decode(file.data), title: song.title, profile: ui.profile.value,
+      position: { track: trackIndex, bar }, sourceOnly: source,
+      saved() { void library() },
+      closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },
+    })
+  }))
   listen(ui.original, () => {
     if (song.kind !== 'audio') return download(song.source, 'application/octet-stream')
     return operation(async () => {
@@ -2083,6 +2115,7 @@ export function mountStudio(host, bridge) {
     waveEditor?.repaint()
     cubaseView?.repaint()
     drawScore()
+    gpEditor?.repaint()
   }
   // A second tab can replace the colours of the same palette. A contrast
   // change can hide just the picture. Neither needs to change the preset.
@@ -2117,6 +2150,7 @@ export function mountStudio(host, bridge) {
     selectAccess?.(undefined)
     proposals?.close()
     inputs.destroy()
+    gpEditor?.destroy()
     printing.destroy()
     notation.destroy()
     owner++

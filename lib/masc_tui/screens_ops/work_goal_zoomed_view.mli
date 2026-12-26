@@ -16,6 +16,9 @@ val draw_goal_pipeline_stepper :
     Awaiting Confirmation -> Completed -> Candle Mint]) inside [rect] and return
     rows used. *)
 
+val phase_keys : Model.t -> Wire_goals.goal_phase -> (string * string) list
+(** Goal actions shared by the detail pane and the expanded Goal. *)
+
 val render_goal_zoomed :
   model:Model.t ->
   cache:Masc_tui_ui.Card.Cache.t ->

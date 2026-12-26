@@ -386,8 +386,9 @@ jobs:
   # starts two runs for one head (see the note above `jobs`). The second of the
   # two leaves the suites to the first (task-5834): this job then selects
   # nothing and names the first run in its summary. It does so only when the
-  # first run checks out the same merge commit and has not ended or ended in
-  # success (scripts/ci/pr_first_run.py). The required jobs run in every run.
+  # first run checks out the same merge commit and its test job for the same
+  # comparison base is active or passed (scripts/ci/pr_first_run.py).
+  # The required jobs run in every run.
   #
   # The decision is made once, when this job runs. If the first run fails or is
   # cancelled after that, the second does not start the tests: the failed or
@@ -401,7 +402,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # Lists this workflow's runs of the same head.
+      # List runs of this head and check the first matching run's jobs.
       actions: read
     outputs:
       suites: ${{ steps.select.outputs.suites }}
@@ -433,10 +434,11 @@ jobs:
           if [ -n "$suites" ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
             runs="$RUNNER_TEMP/runs-of-this-head.json"
             if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" > "$runs" \
-              && first="$(python3 scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" < "$runs")"; then
+              && first="$(python3 scripts/ci/pr_first_run.py --merge "$GITHUB_SHA" --run-number "$GITHUB_RUN_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" --since "$SINCE" < "$runs")"; then
               if [ -n "$first" ]; then
                 echo "::notice title=OCaml suites run in another run::$first tests the same merge commit $GITHUB_SHA"
-                printf 'The OCaml suites of merge commit `%s` run in %s, not here.\n' "$GITHUB_SHA" "$first" >> "$GITHUB_STEP_SUMMARY"
+                printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$first" >> "$GITHUB_STEP_SUMMARY"
                 suites=""
               fi
             else
@@ -446,7 +448,9 @@ jobs:
           printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
 
   targeted-ocaml:
-    needs: [select-ocaml-suites]
+    # The earlier-run lookup matches this name and the called test suite.
+    name: targeted-ocaml ${{ needs.changes.outputs.ocaml_since }}
+    needs: [changes, select-ocaml-suites]
     if: needs.select-ocaml-suites.outputs.suites != ''
     uses: ./.github/workflows/test.yml
     with:

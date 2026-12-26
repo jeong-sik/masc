@@ -136,9 +136,10 @@ Run full stack regression manually when the combined changes warrant it.
 Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
 run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
-When a restack starts two runs for one merge commit, the first runs those
-suites. The second shows `targeted-ocaml` skipped, and the summary of its
-`select-ocaml-suites` job links the first run.
+After a restack, the second run can reuse the first run's active or successful
+test job only for the same merge commit and comparison base. The summary of
+`select-ocaml-suites` links the first run. If the job was skipped, used a
+different base or cannot be verified, the second run tests the selected suites.
 A suite is selected when its own source changed or when it uses a changed module.
 Its sources are its driver and the modules of the same Dune stanza that the driver
 reaches, so a suite split into modules is selected as one file would be.

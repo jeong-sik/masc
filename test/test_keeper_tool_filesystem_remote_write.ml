@@ -384,7 +384,7 @@ let test_a_memo_goes_above_its_line_on_the_endpoint () =
   check (list string) "it replaces the source that was read"
     (Keeper_tool_filesystem_remote_write.write_argv
        ~mode:(Replace_source { source_bytes = String.length source })
-       ~remote_path:remote_target)
+       ~root:remote_root ~remote_path:remote_target)
     request.argv;
   check string "the memo is above line 2, indented like it"
     "let x = 1\n  (* masc(keeper-a): why one *)\n  let y = 1\n" stdin

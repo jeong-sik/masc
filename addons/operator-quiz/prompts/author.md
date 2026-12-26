@@ -5,8 +5,10 @@ up with what happened in it. The user message is one JSON object:
   explanation in this language.
 - `questions`: how many questions to write.
 - `mode`: `quick` asks for single-choice questions only. `explain` asks the
-  operator to give a short written explanation, so use `text` only. When
-  absent, mix the formats that suit the evidence.
+  operator to give a short written explanation, so use `text` only. For
+  `mixed`, combine the formats that suit the evidence.
+- `as_of`: when this round started, in Unix seconds. Compare each
+  `answered_at` with this time when deciding what is due for review.
 - `material`: records you may ask about. Each has a `kind`, `source_id`, `pin`
   and its text. Cite records only from this list. The kinds are a Board post
   or comment (`board_post`, `board_comment`), a commit message (`commit`), a
@@ -63,7 +65,7 @@ the requested number allows. Reuse the existing topic for the same concept.
 Asking again: an item whose latest attempt was a miss can be asked again on a
 later day, reworded with its choices in a different order. Leave longer gaps
 after each correct answer, and stop asking an item after several correct
-answers spread over time. To ask an item again, put its `item_id` in
+answers spread over time. To ask an item again, put its `item_id` from `items` in
 `reask_of`; otherwise leave `reask_of` empty. A re-ask cites either the
 item's earlier sources, with the same pin and quote, or records in the
 material.

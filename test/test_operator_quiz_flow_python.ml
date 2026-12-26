@@ -100,13 +100,20 @@ let a_waiting_grade_is_listed_before_an_open_ask state =
 let an_author_request_halves_down_to_one_record state =
   let quiz = quiz state in
   quiz.flow <- Flow.create ~state ~prompts ~fits:(fun body -> List.length (items (get "material" (exact_payload body))) <= 1);
-  ignore (compose quiz);
+  let session_id = compose ~opened_at:0.5 quiz in
   let seen = seen_by quiz (fun _ -> None) in
   run quiz.host quiz.flow;
   check_strings "material" [ "p-3" ] (List.concat_map pins_of !seen);
-  check_strings "request"
-    [ {|{"event":"exact_requested","session_id":"s-a0e5f5786f8a2289","request_id":"s-a0e5f5786f8a2289-author-0","output":"author","digest":"bfb4ee7a694343f21a522ce0840d7fda3ce191f5db18f44c02d01abbd9c7d444"}|} ]
-    (lines quiz [ "exact_requested" ])
+  let requested = one "author" (session quiz session_id).requests in
+  let blobs = Q.Log.blobs state Q.Log.Requests in
+  let encoded = ok "load" (Addon_records.Blobs.load blobs requested.digest) in
+  let kept = ok "decode" (Addon_records.Blobs.decode encoded) in
+  ok "digest" (Addon_records.Blobs.verify encoded kept);
+  let payload = exact_payload kept in
+  check_string "same request id" requested.request_id (str (get "request_id" kept));
+  check_string "default form" "mixed" (str (get "mode" payload));
+  Alcotest.(check bool) "recorded opening time" true (get "as_of" payload = `Float 0.5);
+  Alcotest.(check bool) "listed the kept payload" true (Yojson.Safe.equal payload (one "listed" !seen))
 
 let grade_failures_keep_a_detail_only_when_it_says_something state =
   let quiz = quiz state in

@@ -116,7 +116,12 @@ let check_format (session : Session.t) (draft : Draft.t) =
 let deliver_drafts store sessions (session : Session.t) ~request_id body questions =
   let* payload = Bodies.author_payload body in
   let* history = Store.history session sessions in
-  let known item_id = List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history in
+  (* History can change while the author is writing. A reference must have
+     been sent in this request and must still be eligible now. *)
+  let known item_id =
+    if List.mem item_id payload.item_ids then
+      List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history
+    else None in
   let session_id = session.session_id in
   let ask_id = session_id ^ "-ask" in
   let* drafts = Masc_result_list.mapi (fun index value ->

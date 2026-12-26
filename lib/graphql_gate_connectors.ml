@@ -784,6 +784,10 @@ let gate_connector_name_mapping_typ =
   Schema.obj "GateConnectorNameMapping"
     ~fields:
       [ Schema.field "id"
+          ~doc:
+            "Directory key in gateConnectorNames. New Slack CHANNEL keys are JSON strings \
+             encoding [workspace ID, channel ID]. A historic bare key has no workspace. \
+             In gateSlackAppChannels this field is the Slack channel ID itself."
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ ((id, _name) : string * string) -> id)

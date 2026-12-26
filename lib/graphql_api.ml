@@ -437,6 +437,9 @@ let runtime_config_raw_query_field =
 
 let gate_connector_names_query_field =
   Schema.io_field "gateConnectorNames"
+    ~doc:
+      "Stored connector names for administrators. Pass nextAfterId unchanged as afterId. \
+       For the channel IDs a Keeper's Slack app knows, use gateSlackAppChannels."
     ~typ:(Schema.non_null Graphql_gate_connectors.gate_connector_names_typ)
     ~args:
       Arg.
@@ -1019,7 +1022,7 @@ let gate_slack_app_channels_query_field =
       "The channels the Keeper's own Slack app is in, by name, as the app \
        learned them since it last opened. Empty while no app of the \
        Keeper has opened. A channel whose name Slack did not give is not \
-       listed."
+       listed. The id is the channel ID to use when selecting channels for this Keeper."
     ~typ:
       (Schema.non_null
          (Schema.list (Schema.non_null Graphql_gate_connectors.gate_connector_name_mapping_typ)))

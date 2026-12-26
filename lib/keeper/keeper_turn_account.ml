@@ -98,7 +98,7 @@ let authorize request account =
   |> Result.map_error account_refused
 ;;
 
-let with_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
+let with_call_slot ~request ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on_busy f =
   match Runtime_execution.provider_account_id runtime.execution with
   | None -> f ()
   | Some account_id ->
@@ -106,20 +106,23 @@ let with_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on
     let acquired =
       if has_remaining_candidates
       then
-        Runtime_account_call.try_acquire account_id run
+        Runtime_account_call.try_acquire ~turn:request account_id run
       else (
         match Fs_compat.execution_context (), Eio_context.get_clock_opt () with
         | Fs_compat.Eio_fiber, Some clock ->
           Runtime_account_call.call_in_turn_of_with_timeout
+            ~turn:request
             ~clock
             ~timeout_s:(Env_config_keeper.KeeperLaneGate.admission_wait_budget_sec ())
             account_id
             run
         | Fs_compat.Non_eio, _ | Fs_compat.Eio_fiber, None ->
-          Runtime_account_call.try_acquire account_id run)
+          Runtime_account_call.try_acquire ~turn:request account_id run)
     in
     (match acquired with
      | Runtime_account_call.Acquired value -> value
+     | Runtime_account_call.Not_authorized refusal ->
+       on_busy (Keeper_account_refusal.core_error refusal)
      | Runtime_account_call.Account_busy busy_id ->
        let err =
          Keeper_provider_refusal.core_error

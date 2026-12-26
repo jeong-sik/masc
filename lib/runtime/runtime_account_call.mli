@@ -3,8 +3,8 @@
     A call starts the official client on the home of an account, and no two
     clients refresh the credential of one home at once. So a verification, a
     turn of a Keeper and a change of the key of one account take turns
-    (issue #50018). An account has one owner, so its id is the key. It holds
-    within this process. *)
+    (issue #50018). An account has one owner, so its id is the key. One process
+    counts the calls; another borrows each from it ({!borrow_from}). *)
 
 (** The call of an account that is running. Only {!one_call_of} and
     {!call_in_turn_of} make one, and they hand it to the work they run. The
@@ -20,13 +20,22 @@ val account : t -> Authz_types.Provider_account_id.t
 type 'a acquire_result =
   | Acquired of 'a
   | Account_busy of Authz_types.Provider_account_id.t
+  | Not_authorized of Keeper_account_refusal.t
+      (** The process that counts the calls judged the turn and refused it the
+          account. Only a borrowed call ends so: in the process that counts,
+          the turn is judged inside the call ({!Runtime_account_access.authorize}). *)
 
 (** Non-blocking acquisition of the account's call slot. Runs [f] and returns
     [Acquired v] when no other call of the account is running; returns
     [Account_busy account_id] immediately without blocking when the slot is
-    held by another fiber so failover can rotate to the next candidate. *)
+    held by another fiber so failover can rotate to the next candidate.
+
+    [turn] is what the call is for. A process that borrows its calls must say
+    it, because the account is lent to a turn; one that says none raises
+    {!Llm_provider.Slot_scheduler.Slots_held_elsewhere} there. *)
 val try_acquire
-  :  Authz_types.Provider_account_id.t
+  :  ?turn:Runtime_account_access.request
+  -> Authz_types.Provider_account_id.t
   -> (t -> 'a)
   -> 'a acquire_result
 
@@ -64,12 +73,29 @@ val call_in_turn_of : Authz_types.Provider_account_id.t -> (t -> 'a) -> 'a
 
     Returns [Account_busy account_id] if the wait budget expires before the
     slot becomes available (or when [timeout_s] is non-positive or non-finite,
-    in which case it delegates to {!try_acquire}). On timeout or outer fiber
-    cancellation, [entry.users] is decremented and any lock acquired right at
-    the handover boundary is released cleanly before returning or re-raising. *)
+    in which case it delegates to {!try_acquire}). A slot handed over in the
+    same instant is the caller's and [f] runs. [turn] is as in
+    {!try_acquire}. *)
 val call_in_turn_of_with_timeout
-  :  clock:_ Eio.Time.clock
+  :  ?turn:Runtime_account_access.request
+  -> clock:_ Eio.Time.clock
   -> timeout_s:float
   -> Authz_types.Provider_account_id.t
   -> (t -> 'a)
   -> 'a acquire_result
+
+(** {2 Calls counted by another process} *)
+
+exception Not_lent of Keeper_account_refusal.t
+(** Raised by a lender that refuses the turn the account. *)
+
+val borrow_from
+  :  (Runtime_account_access.request
+      -> Authz_types.Provider_account_id.t
+      -> Llm_provider.Slot_scheduler.lender)
+  -> unit
+(** From now on every call of an account is borrowed, and none can be counted
+    here. *)
+
+val lend : Authz_types.Provider_account_id.t -> Llm_provider.Slot_scheduler.t
+(** The one slot of the account, in the process that counts the calls. *)

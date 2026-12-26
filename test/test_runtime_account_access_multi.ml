@@ -1882,6 +1882,7 @@ streaming = true
                    (Runtime_provider_usage_window.recorded_scopes ()));
               let attempt ~on_busy run =
                 Masc.Keeper_turn_account.with_call_slot
+                  ~request:Runtime_account_access.Operator_call
                   ~has_remaining_candidates:true ~runtime:http_rt ~on_busy run
               in
               let on_busy error =
@@ -1896,7 +1897,7 @@ streaming = true
                  attempt ~on_busy
                    (fun () -> Alcotest.fail "Keeper dispatched while Grace's account was in use")) with
                | Runtime_account_call.Acquired () -> ()
-               | Runtime_account_call.Account_busy _ -> Alcotest.fail "fixture could not hold Grace's account");
+               | Runtime_account_call.Account_busy _ | Runtime_account_call.Not_authorized _ -> Alcotest.fail "fixture could not hold Grace's account");
               attempt ~on_busy:(fun _ -> Alcotest.fail "released account still busy") (fun () -> ())));
         (match
            Runtime_person_template.of_person_template

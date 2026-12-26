@@ -212,15 +212,15 @@ let test_try_acquire_returns_account_busy_without_blocking () =
     (match Call.try_acquire one (fun _ -> "unexpected") with
      | Call.Account_busy acct ->
        check bool "busy reports the contended account id" true (Id.equal one acct)
-     | Call.Acquired _ -> fail "contended account was acquired concurrently");
+     | Call.Acquired _ | Call.Not_authorized _ -> fail "contended account was acquired concurrently");
     (match Call.try_acquire other (fun _ -> "sibling-ok") with
      | Call.Acquired "sibling-ok" -> ()
-     | Call.Acquired _ | Call.Account_busy _ ->
+     | Call.Acquired _ | Call.Account_busy _ | Call.Not_authorized _ ->
        fail "sibling account was blocked by contended account");
     Eio.Promise.resolve release ());
   match Call.try_acquire one (fun _ -> "free-again") with
   | Call.Acquired "free-again" -> ()
-  | Call.Acquired _ | Call.Account_busy _ ->
+  | Call.Acquired _ | Call.Account_busy _ | Call.Not_authorized _ ->
     fail "account was not released after holder completed"
 ;;
 
@@ -238,7 +238,7 @@ let test_call_in_turn_of_with_timeout_preserves_fifo_order () =
           ran := 0 :: !ran)
       with
       | Call.Acquired () -> ()
-      | Call.Account_busy _ -> fail "first holder unexpectedly busy");
+      | Call.Account_busy _ | Call.Not_authorized _ -> fail "first holder unexpectedly busy");
     Eio.Fiber.yield ();
     List.iter
       (fun n ->
@@ -248,7 +248,7 @@ let test_call_in_turn_of_with_timeout_preserves_fifo_order () =
                ran := n :: !ran)
            with
            | Call.Acquired () -> ()
-           | Call.Account_busy _ -> fail "queued waiter unexpectedly timed out");
+           | Call.Account_busy _ | Call.Not_authorized _ -> fail "queued waiter unexpectedly timed out");
          Eio.Fiber.yield ())
       [ 1; 2; 3 ];
     check (list int) "no queued waiter ran before holder released" [] !ran;
@@ -278,7 +278,7 @@ let test_call_in_turn_of_with_timeout_expires_and_cleans_up () =
      with
      | Call.Account_busy acct ->
        check bool "timeout reports busy account id" true (Id.equal one acct)
-     | Call.Acquired _ -> fail "waiter acquired slot despite active holder");
+     | Call.Acquired _ | Call.Not_authorized _ -> fail "waiter acquired slot despite active holder");
     check bool "timed-out work did not execute" false !ran_timed_out;
     Eio.Promise.resolve do_release ());
   check bool "account is reusable and entry cleaned up after timeout" true (free one)
@@ -296,7 +296,7 @@ let test_call_in_turn_of_with_timeout_does_not_cancel_long_work () =
    | Call.Acquired v ->
      check string "healthy work outlives admission wait budget"
        "completed-past-admission-timeout" v
-   | Call.Account_busy _ -> fail "uncontended work failed to acquire");
+   | Call.Account_busy _ | Call.Not_authorized _ -> fail "uncontended work failed to acquire");
   check bool "account free after long work finishes" true (free one)
 ;;
 
@@ -329,7 +329,7 @@ let test_call_in_turn_of_with_timeout_cancel_during_wait () =
           ran := "next" :: !ran)
       with
       | Call.Acquired () -> ()
-      | Call.Account_busy _ -> fail "subsequent waiter unexpectedly timed out");
+      | Call.Account_busy _ | Call.Not_authorized _ -> fail "subsequent waiter unexpectedly timed out");
     Eio.Fiber.yield ();
     Eio.Promise.resolve end_first ());
   check (list string) "cancelled bounded waiter skipped and next waiter ran"
@@ -352,16 +352,16 @@ let test_call_in_turn_of_with_timeout_non_positive_delegates_to_try_acquire () =
     check bool "zero timeout returns Account_busy immediately" true
       (match Call.call_in_turn_of_with_timeout ~clock ~timeout_s:0.0 one (fun _ -> ()) with
        | Call.Account_busy acct -> Id.equal one acct
-       | Call.Acquired () -> false);
+       | Call.Acquired () | Call.Not_authorized _ -> false);
     check bool "NaN timeout returns Account_busy immediately" true
       (match Call.call_in_turn_of_with_timeout ~clock ~timeout_s:Float.nan one (fun _ -> ()) with
        | Call.Account_busy acct -> Id.equal one acct
-       | Call.Acquired () -> false);
+       | Call.Acquired () | Call.Not_authorized _ -> false);
     Eio.Promise.resolve do_release ());
   check bool "zero timeout succeeds when free" true
     (match Call.call_in_turn_of_with_timeout ~clock ~timeout_s:0.0 one (fun _ -> "ok") with
      | Call.Acquired "ok" -> true
-     | Call.Acquired _ | Call.Account_busy _ -> false)
+     | Call.Acquired _ | Call.Account_busy _ | Call.Not_authorized _ -> false)
 ;;
 
 let () =

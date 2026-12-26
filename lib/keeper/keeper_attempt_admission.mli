@@ -72,6 +72,9 @@ val check :
     that needs tools gets them. [native_runtime] is the runtime of the native
     execution this attempt resumes. *)
 
+val account_request : turn -> Runtime_instance.t -> Runtime_account_access.request
+(** Who asks for the account of the runtime. *)
+
 val provider_config :
   turn ->
   Runtime_instance.t ->

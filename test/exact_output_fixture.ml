@@ -32,6 +32,8 @@ type response_receipt =
 type server_behavior =
   | Reply of string
   | Stream_reply of string
+  | Stream_reply_with of (string -> string)
+      (** The event stream answered to a request body. It may block. *)
   | Replies of string list
   | Reply_with of (int -> string -> Cohttp.Code.status_code * string)
       (** Answer each request from its zero-based index and its body. A target
@@ -123,6 +125,10 @@ let start_server ?on_request_before_reply ~sw ~net ~clock behavior =
       complete (Cohttp_eio.Server.respond_string
         ~headers:(Cohttp.Header.init_with "content-type" "text/event-stream")
         ~status:`OK ~body:response ())
+    | Stream_reply_with answer ->
+      complete (Cohttp_eio.Server.respond_string
+        ~headers:(Cohttp.Header.init_with "content-type" "text/event-stream")
+        ~status:`OK ~body:(answer request_body) ())
     | Replies responses ->
       let response =
         match List.nth_opt responses request_index with

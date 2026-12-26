@@ -126,10 +126,10 @@ export interface PatchbayStageViewProps {
  *  rings its jacks: a reader could not tell that it does nothing. */
 const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly note: string }[] = [
   { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알립니다.' },
-  { template: 'GROUP', note: '여러 Keeper 의 묶음. 구성원 한 명이나 전체에게 보냅니다.' },
+  { template: 'GROUP', note: '여러 Keeper의 묶음. 구성원 한 명이나 전체에게 보냅니다.' },
   { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알립니다.' },
   { template: 'FUSION', note: '정책에 등록된 프리셋으로 심의를 요청하고 결과를 받습니다.' },
-  { template: 'ADDON', note: '설치한 Add-on · Webhook 의 수신 이벤트를 받고, 외부 발신·실행을 맡깁니다.' },
+  { template: 'ADDON', note: '설치한 Add-on · Webhook의 수신 이벤트를 받고, 외부 발신·실행을 맡깁니다.' },
   { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보냅니다.' },
   { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시킵니다.' },
   { template: 'UTILITY_SWITCH', note: '조건에 따라 갈라 보냅니다.' },
@@ -140,7 +140,7 @@ const TEMPLATE_LABEL: Readonly<Record<DockTemplate, string>> = {
   KEEPER: 'Keeper',
   GROUP: '그룹',
   GOAL: '목표',
-  FUSION: 'Fusion',
+  FUSION: '패널 심의',
   TOOL: '도구',
   ADDON: 'Add-on',
   SCHEDULE: '예약',
@@ -247,7 +247,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const carriedText = (carried: Carried): string => {
     switch (carried.kind) {
       case 'cable':
-        return `${cardTitle(carried.fromAddress)} 에서 꺼낸 케이블`
+        return `${cardTitle(carried.fromAddress)}에서 꺼낸 케이블`
       case 'module':
         return `${cardTitle(carried.address)} 카드`
       case 'template':
@@ -466,7 +466,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               className="pb-stage-seat-note"
               data-testid=${`pb-stage-seat-${card.address}`}
               title=${reseating.available && others.length > 0
-                ? '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다. 「바꾸기」로 실제 Keeper·그룹을 앉히세요'
+                ? '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다. 「바꾸기」로 실제 Keeper·그룹을 배치하세요'
                 : '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다'}
             >
               빈 자리

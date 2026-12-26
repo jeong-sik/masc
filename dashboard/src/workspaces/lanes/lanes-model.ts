@@ -375,7 +375,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
         : `검증 대기 ${k.awaitingVerificationCount}건`
       break
     case 'queued':
-      whatText = k.waitingReason ?? '채팅에서 목록 확인'
+      whatText = k.waitingReason ?? '대화에서 목록 확인'
       break
     case 'working':
       whatText = firstAssigned

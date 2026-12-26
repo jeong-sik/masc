@@ -96,7 +96,7 @@ export function Headline() {
       ${troubles.filter(({ about }) => about === 'halt').map(({ tone, says }) => html`<span key=${says} data-tone=${tone}>${says}</span>`)}
       ${halt?.kind === 'refused' && html`
         <span className="mdl-refusal">${halt.why}</span>
-        <button type="button" className="mdl-link" onClick=${() => readAgain(mayChange)}>${say('설정 파일을 고쳤으면 다시 읽기', 'Read the settings file again once you have corrected it')}</button>
+        <button type="button" className="mdl-link" onClick=${() => readAgain(mayChange)}>${say('설정 파일을 수정했으면 다시 불러오기', 'Reload the settings file after editing')}</button>
       `}
       ${allCanAnswer(stored) && html`<span>${count === 1
         ? say('Keeper가 답할 수 있습니다.', 'Your Keeper can answer.')

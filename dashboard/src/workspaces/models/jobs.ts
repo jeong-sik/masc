@@ -45,7 +45,7 @@ function AnswerLength({ job, onClose }: { readonly job: ModelJob; readonly onClo
     text.trim() === '' && limit !== null ? { ok: true, value: null } : readLength(text)
   return html`
     <${InlineField}
-      label=${say('답 길이', 'Answer length')} head=${say('답 길이', 'Answer length')} isShort=${true} read=${read}
+      label=${say('출력 길이', 'Output length')} head=${say('출력 길이', 'Output length')} isShort=${true} read=${read}
       first=${limit === null ? '' : tokenText(limit)} note=${lengthNote(limit)} onClose=${onClose}
       onSave=${(tokens: number | null, save: (edit: Edit) => void) => save(setJob(job.name, { kind: 'max_output', tokens }))}
     />
@@ -58,7 +58,7 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   const order = shown.defaultOrder
   const saves = (setting: JobSetting) => ({ disabled: !canChange, onSelect: () => { change(setJob(job.name, setting)) } })
   const items: readonly PopoverMenuItem[] = [
-    { id: 'length', label: say('답 길이', 'Answer length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength },
+    { id: 'length', label: say('출력 길이', 'Output length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength },
     ...(ownSteps(job).length === 0 || typeof order !== 'string' ? [] : [{
       id: 'follow', label: say(`「${order}」 순서 따르기`, 'Follow the default order'), ...saves({ kind: 'follow', order }),
     }]),

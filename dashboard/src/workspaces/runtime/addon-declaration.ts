@@ -67,7 +67,7 @@ function nullable<T>(record: Record<string, unknown>, field: string, context: st
   const value = record[field]
   if (value === null) return null
   if (is(value)) return value
-  throw new Error(`${context}: ${field} 가 ${what}도 null 도 아닙니다(${describeWireType(value)}).`)
+  throw new Error(`${context}: ${field}이(가) ${what}도 null도 아닙니다(${describeWireType(value)}).`)
 }
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
@@ -107,10 +107,10 @@ export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
   const record = expectWireRecord(raw, context)
   const write = expectRequiredRecordField(record, 'write', context)
   const state = WRITE_STATES.find((known) => known === write.state)
-  if (state === undefined) throw new Error(`${context}: write.state ${JSON.stringify(write.state)} 는 모르는 값입니다.`)
+  if (state === undefined) throw new Error(`${context}: write.state ${JSON.stringify(write.state)}은(는) 모르는 값입니다.`)
   const durability = write.durability
   if (durability !== 'durable' && durability !== 'unconfirmed') {
-    throw new Error(`${context}: write.durability ${JSON.stringify(durability)} 는 모르는 값입니다.`)
+    throw new Error(`${context}: write.durability ${JSON.stringify(durability)}은(는) 모르는 값입니다.`)
   }
   return {
     document: decodeDeclarationDocument(record.document, `${context} document`),

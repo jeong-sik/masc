@@ -196,7 +196,7 @@ export function keeperOperatorAction(row: KeeperActionSource) {
 }
 
 export const KEEPER_RETRYING_LABEL = '재시도 중'
-const KEEPER_ATTENTION_UNREADABLE = '이 Keeper 의 상태를 읽지 못했습니다'
+const KEEPER_ATTENTION_UNREADABLE = '이 Keeper의 상태를 읽지 못했습니다'
 
 /** A row whose `attention` this dashboard cannot read is shown as blocked:
  *  a fault nobody can name is the one a person has to look at. */

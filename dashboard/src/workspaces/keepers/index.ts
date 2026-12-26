@@ -599,12 +599,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   if (!isMember) {
     return html`
       <div className="kp-root" data-workspace="keepers">
-        <section className="kp-stage" aria-label="Keeper 워크스페이스">
+        <section className="kp-stage" aria-label="Keeper 작업 공간">
           <div className="kp-scroll-pane">
             <div className="kp-card" data-testid="keepers-mode-notice" role="status">
-              <h3>Keepers Workspace</h3>
+              <h3>Keepers</h3>
               <p className="kp-roster-sub">
-                현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 워크스페이스 멤버 계정으로 로그인 후 이용하세요.
+                현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 작업 공간 구성원 계정으로 로그인한 뒤 이용하세요.
               </p>
             </div>
           </div>
@@ -627,10 +627,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             ...${scopeBar.toggle('operator')}
             className="kp-mode-btn"
             data-testid="keepers-scope-operator"
-            title="워크스페이스 공용 Operator Fleet"
+            title="작업 공간 공용 운영 Keeper"
             onClick=${() => handleSelectScope('operator')}
           >
-            Operator
+            운영 Keeper
           </button>
           <button
             type="button"
@@ -640,7 +640,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             title="내 계정이 소유한 개인 Keeper"
             onClick=${() => handleSelectScope('personal')}
           >
-            Personal
+            개인 Keeper
           </button>
         </div>
     `}
@@ -670,7 +670,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     return html`
       <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope=${personalTimeline ? 'personal' : 'operator'}>
         ${followsModels && html`<${ModelsFollower} />`}
-        <section className="kp-scroll-pane ct-pane" aria-label=${personalTimeline ? '내 계정 커넥터' : '워크스페이스 커넥터'}>
+        <section className="kp-scroll-pane ct-pane" aria-label=${personalTimeline ? '내 계정 커넥터' : '작업 공간 커넥터'}>
           <${Suspense} fallback=${html`<p role="status">커넥터 타임라인 여는 중…</p>`}>
             <${connectorTimeline.Component}
               key=${personalTimeline ? JSON.stringify(['personal', epoch, signedInAccount?.accountId])
@@ -744,7 +744,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           label="Keeper 로스터 너비 조절"
         />
 
-        <section className="kp-stage" aria-label="Keeper 워크스페이스" tabIndex="-1">
+        <section className="kp-stage" aria-label="Keeper 작업 공간" tabIndex="-1">
         ${noticeInDetail && readNotice}
         ${!activeKeeper
           ? html`

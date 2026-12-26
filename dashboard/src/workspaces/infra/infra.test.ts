@@ -648,7 +648,7 @@ describe('workspaces/infra', () => {
 
     expect(container.querySelector('a[href="#/settings?section=sandbox"]')).not.toBeNull()
     const unboundCfgBtn = [...unboundSec!.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('키퍼 설정'))!
+      .find((b) => b.textContent?.includes('Keeper 설정'))!
     unboundCfgBtn.click()
     const poolChip = container.querySelector<HTMLButtonElement>('.v2-sandbox-keeper-btn')!
     poolChip.click()
@@ -779,7 +779,7 @@ describe('workspaces/infra', () => {
     expect(unboundSec).not.toBeNull()
     expect(unboundSec.textContent).toContain('없음')
     const cfgBtns = [...unboundSec.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
-      b.textContent?.includes('키퍼 설정'),
+      b.textContent?.includes('Keeper 설정'),
     )
     expect(cfgBtns).toHaveLength(1)
     cfgBtns[0]!.click()

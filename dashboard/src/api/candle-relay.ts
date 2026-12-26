@@ -699,7 +699,7 @@ export function mapRelayGoalCandleObservation(
         kind: 'conflict_cas',
         status: 409,
         code: 'workspace_precondition_failed',
-        message: result.message.trim() || '워크스페이스 사전 조건이 일치하지 않습니다.',
+        message: result.message.trim() || '작업 공간 사전 조건이 일치하지 않습니다.',
         retryable: false,
       })
     case 'GoalCandleInvalidWorkspace':
@@ -707,7 +707,7 @@ export function mapRelayGoalCandleObservation(
         kind: 'validation',
         status: 400,
         code: 'invalid_workspace_precondition',
-        message: result.message.trim() || '워크스페이스 사전 조건 형식이 올바르지 않습니다.',
+        message: result.message.trim() || '작업 공간 사전 조건 형식이 올바르지 않습니다.',
         retryable: false,
       })
     case 'GoalCandleObserved': {

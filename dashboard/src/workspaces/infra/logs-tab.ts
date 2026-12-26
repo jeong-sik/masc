@@ -223,8 +223,8 @@ function InstallationRows({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section className="v2-logs-installation" aria-label="애드온 설치별 로그" style=${{ display: 'grid', gap: 'var(--sp-2)' }}>
-      <h2 style=${{ margin: 0, fontSize: 'var(--fs-14)' }}>애드온 하나의 오늘·어제 로그</h2>
+    <section className="v2-logs-installation" aria-label="Add-on 설치별 로그" style=${{ display: 'grid', gap: 'var(--sp-2)' }}>
+      <h2 style=${{ margin: 0, fontSize: 'var(--fs-14)' }}>Add-on 하나의 오늘·어제 로그</h2>
       <form
         style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}
         onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); read(draft) }}
@@ -232,7 +232,7 @@ function InstallationRows({ epoch }: { epoch: number }) {
         <input
           type="search"
           className="ap-input"
-          aria-label="애드온 설치 로그 찾기"
+          aria-label="Add-on 설치 로그 찾기"
           placeholder="설치 ID (예: browser-ego)"
           list="logs-installation-ids"
           onFocus=${loadInstallationIds}
@@ -249,13 +249,13 @@ function InstallationRows({ epoch }: { epoch: number }) {
         `}
       </form>
       ${state.kind === 'loading' && html`<span role="status"><${InlineSpinner} /> 설치 로그 읽는 중: ${state.installation}…</span>`}
-      ${state.kind === 'failed' && html`<div className="ap-error" role="alert">애드온 설치 로그 조회 실패: ${state.message}</div>`}
+      ${state.kind === 'failed' && html`<div className="ap-error" role="alert">Add-on 설치 로그 조회 실패: ${state.message}</div>`}
       ${state.kind === 'ready' && html`
         <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
           ${state.installation} · ${state.entries.length}줄 · 오늘·어제 시스템 로그 파일
         </div>
         ${state.entries.length === 0
-          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 애드온 설치의 로그 줄이 없습니다. 설치 ID 전체가 정확히 일치하는 줄만 찾으니 목록에서 골라 주세요.</div>`
+          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 Add-on 설치의 로그 줄이 없습니다. 설치 ID 전체가 정확히 일치하는 줄만 찾으니 목록에서 골라 주세요.</div>`
           : html`
             <ol className="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
               ${state.entries.map((entry) => html`
@@ -637,9 +637,9 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                 className="mono tnum"
                 data-testid="logs-all-floor"
                 style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}
-                title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL 은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)} 부터 표시합니다. 그 전 ${allCut.hidden}개는 LOGS·EVENTS 에서 보세요.`}
+                title=${`한쪽 버퍼가 ${TIMELINE_KIND_LIMIT.toLocaleString('ko-KR')}개로 가득 차서, ALL은 두 종류가 모두 남아 있는 ${formatUnixTs(allCut.floor)}부터 표시합니다. 그 전 ${allCut.hidden}개는 LOGS·EVENTS에서 보세요.`}
               >
-                ${formatTimeHms(allCut.floor)} 부터
+                ${formatTimeHms(allCut.floor)}부터
               </span>
             `}
           </div>

@@ -18,7 +18,7 @@ export async function transcribeVoiceAudio(
       kind: 'forbidden',
       status: null,
       code: 'admin_only',
-      message: '음성 전사(/api/v1/voice/transcribe)는 관리자 전용입니다.',
+      message: '음성 전사 기능은 관리자 전용입니다.',
       retryable: false,
     })
   }

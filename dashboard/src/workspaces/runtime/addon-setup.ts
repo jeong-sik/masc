@@ -77,7 +77,7 @@ function Connections({ target, epoch }: { readonly target: Target; readonly epoc
           ${state.kind === 'idle' ? '연결 확인' : state.kind === 'loading' ? '확인 중…' : '다시 확인'}
         </button>
       </div>
-      <p>Patchbay에서 플러그인이 보내는 신호와 담당자를 연결합니다. 연결을 확인해도 작업이 실행되지는 않습니다.</p>
+      <p>Patchbay에서 Add-on이 보내는 신호와 담당자를 연결합니다. 연결을 확인해도 작업이 실행되지는 않습니다.</p>
       <div role="status">
         ${state.kind === 'failed' && html`<p className="lane-setup-warn">연결 정보를 읽지 못했습니다. 권한과 접속 상태를 확인하세요.</p>`}
         ${state.kind === 'read' && html`
@@ -125,17 +125,17 @@ interface Props {
 function statusOf(module: RackModule) {
   if (module.enabled === false) return '사용 설정이 꺼져 있습니다.'
   if (module.workerHidden) return '실행 정보에 접근할 권한이 없습니다.'
-  if (module.application === 'starting') return '플러그인이 시작되는 중입니다.'
+  if (module.application === 'starting') return 'Add-on이 시작되는 중입니다.'
   if (module.application === 'cleaning') return '이전 실행을 정리하는 중입니다.'
-  if (module.lamp === 'trouble' || module.application === 'failed') return '플러그인 실행에 문제가 있습니다. 상세 정보에서 원인을 확인하세요.'
-  if (module.instance && isServingWorker(module.instance)) return '플러그인이 실행 중입니다.'
-  return '실행 중인 플러그인을 확인할 수 없습니다.'
+  if (module.lamp === 'trouble' || module.application === 'failed') return 'Add-on 실행에 문제가 있습니다. 상세 정보에서 원인을 확인하세요.'
+  if (module.instance && isServingWorker(module.instance)) return 'Add-on이 실행 중입니다.'
+  return '실행 중인 Add-on을 확인할 수 없습니다.'
 }
 
 export function AddonSetup({ module, epoch, admin, settings, workshop }: Props) {
   const { installationId, runId } = module
   return html`
-    <section className="lane-setup" aria-label="플러그인 연결 안내">
+    <section className="lane-setup" aria-label="Add-on 연결 안내">
       <div>
         <div className="lw-row">
           <h3>${module.title}</h3>
@@ -150,12 +150,12 @@ export function AddonSetup({ module, epoch, admin, settings, workshop }: Props) 
         ? html`<${Connections} key=${JSON.stringify([epoch, runId, installationId, module.instance?.incarnation,
             module.sourceRevision, module.enabled, module.application])}
             target=${{ installationId, runId }} epoch=${epoch} />`
-        : html`<p>자동 연결을 확인하려면 플러그인의 설치와 실행 묶음을 먼저 확인하세요.</p>`}
+        : html`<p>자동 연결을 확인하려면 Add-on의 설치와 실행 묶음을 먼저 확인하세요.</p>`}
       <details>
-        <summary>Lane, 플러그인, Patchbay란 무엇입니까?</summary>
+        <summary>Lane, Add-on, Patchbay란 무엇입니까?</summary>
         <dl>
           <dt>Lane</dt><dd>함께 일할 도구와 담당자를 모은 작업 공간입니다.</dd>
-          <dt>플러그인</dt><dd>질문을 받거나 결과를 만드는 기능입니다. Add-on이라고도 부릅니다.</dd>
+          <dt>Add-on</dt><dd>질문을 받거나 결과를 만드는 확장 기능입니다.</dd>
           <dt>Patchbay</dt><dd>어떤 일이 생겼을 때 다음 작업을 누구에게 넘길지 정하는 곳입니다.</dd>
           <dt>Keeper</dt><dd>넘겨받은 작업을 수행하는 담당자입니다. 실행 중이어도 아직 내 요청을 받지 않았을 수 있습니다.</dd>
         </dl>

@@ -209,7 +209,7 @@ export function permissionWords(name: string): string {
 export function toolAnswerWords(check: ToolCheck): string {
   switch (check.answer) {
     case 'allowed':
-      return `사용 가능합니다. 필요한 권한은 ${check.permission ?? '-'} 입니다.`
+      return `사용 가능합니다. 필요한 권한은 ${check.permission ?? '-'}입니다.`
     case 'outside_role':
       return `사용할 수 없습니다. 현재 역할에 ${check.permission ?? '-'} 권한이 없습니다.`
     case 'outside_permission_set': {
@@ -221,7 +221,7 @@ export function toolAnswerWords(check: ToolCheck): string {
     case 'not_acting':
       return '현재 아무 작업도 수행할 수 없습니다. 비활성이거나 보류 중인 변경이 있습니다.'
     case 'unrecognised':
-      return '이 화면이 모르는 응답입니다.'
+      return '알 수 없는 응답입니다. 페이지를 새로고침하세요.'
   }
 }
 

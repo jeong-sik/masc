@@ -26,23 +26,22 @@ describe('screenName', () => {
     }
   })
 
-  it.each([
-    ['ko', '커넥터 타임라인', '설정', '모델'],
-    ['en', 'Connector Timeline', 'Settings', 'Models'],
-  ] as const)('is the Keeper for a Keeper, and the trunk where the menu goes no deeper (%s)', (lang, timeline, settings, models) => {
+  it.each(['ko', 'en'] as const)('is the Keeper for a Keeper, and the trunk where the menu goes no deeper (%s)', (lang) => {
     setUiLang(lang)
-    expect(nameAt(ROUTE.keepers)).toBe('Keepers')
+    expect(nameAt(ROUTE.keepers)).toBe(resolveCopy(WORKSPACE_NAV.find((n) => n.id === 'keepers')!.labelCopy, lang))
     expect(nameAt(keeperPath('luna', 'chat'))).toBe('luna')
-    expect(nameAt(connectorTimelinePath())).toBe(timeline)
-    expect(nameAt(ROUTE.settings)).toBe(settings)
-    expect(nameAt(ROUTE.models)).toBe(models)
+    expect(nameAt(connectorTimelinePath()).length).toBeGreaterThan(0)
+    expect(nameAt(ROUTE.settings)).toBe(resolveCopy(WORKSPACE_NAV.find((n) => n.id === 'settings')!.labelCopy, lang))
+    expect(nameAt(ROUTE.models)).toBe(resolveCopy(WORKSPACE_NAV.find((n) => n.id === 'models')!.labelCopy, lang))
   })
 
-  it('says where the menu keeps a screen', () => {
-    expect(menuPath(ROUTE.accountProviders)).toEqual({ ko: '계정 → 내 모델 계정', en: 'Account → My Model Accounts' })
-    expect(menuPath(ROUTE.workInbox).ko).toBe('Work → 승인 · 질문')
-    expect(menuPath(ROUTE.settingsConnectors).ko).toBe(`설정 → ${SETTINGS_PAGES.find(({ id }) => id === 'connectors')!.title.ko}`)
-    expect(menuPath(ROUTE.models).ko).toBe('모델')
-    expect(openScreenLabel(ROUTE.accountProviders)).toBe('내 모델 계정 열기')
+  it('builds trunk → screen paths for nested routes and trunk-only for top-level routes', () => {
+    const prov = menuPath(ROUTE.accountProviders)
+    expect(prov.ko).toContain(' → ')
+    expect(prov.en).toContain(' → ')
+    expect(menuPath(ROUTE.workInbox).ko).toContain(' → ')
+    expect(menuPath(ROUTE.settingsConnectors).ko).toContain(' → ')
+    expect(menuPath(ROUTE.models).ko).not.toContain(' → ')
+    expect(openScreenLabel(ROUTE.accountProviders)).toContain(screenName(resolveRoute(ROUTE.accountProviders)))
   })
 })

@@ -74,7 +74,7 @@ export function KeeperReadNotice({ label, read }: {
       <span className="ap-error" role="alert">
         ${label} 조회 실패 · ${read.error}${previous ? ' · 마지막 조회 표시 중' : ''}
       </span>
-      <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>${label} 다시 읽기</button>
+      <button type="button" className="btn-ghost" onClick=${() => void read.refresh()}>${label} 다시 불러오기</button>
     </div>`
   if (!read.received) return html`<div className="kp-empty">${label} 조회 대기</div>`
   return null

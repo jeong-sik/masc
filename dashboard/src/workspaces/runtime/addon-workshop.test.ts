@@ -102,7 +102,7 @@ it('separates an incomplete observation from an empty history and refreshes with
   const unrelated = { source_id: 'other', incarnation: 'other', complete: false }
   const view = render(form([], scope, true, [unrelated, { ...status, complete: false }]))
   fireEvent.input(view.getByRole('textbox'), { target: { value: topic } })
-  fireEvent.click(view.getByRole('button', { name: '작업 목록 다시 읽기' }))
+  fireEvent.click(view.getByRole('button', { name: '작업 목록 다시 불러오기' }))
   expect(refresh).toHaveBeenCalledTimes(1)
   expect(view.getByRole('textbox')).toHaveProperty('value', topic)
   fireEvent.click(view.getByRole('button', { name: /진행 상황/ }))
@@ -111,7 +111,7 @@ it('separates an incomplete observation from an empty history and refreshes with
     expect(view.getByText(/목록을 확인하지 못했습니다/)).toBeTruthy()
     expect(view.queryByText(/표시할 작업/)).toBeNull()
   }
-  fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+  fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
   expect(refresh).toHaveBeenCalledTimes(2)
   view.rerender(form([row], scope, true, [{ ...status, complete: false }]))
   expect(view.getByText(/마지막으로 확인한 기록/)).toBeTruthy()
@@ -248,7 +248,7 @@ it('keeps a search and drafts in the same session without restoring the consent 
   const returned = render(form([documents]))
   expect((returned.getByRole('searchbox') as HTMLInputElement).value).toBe('Gear')
   returned.rerender(form([]))
-  expect(returned.getByRole('button', { name: '목록 다시 읽기' })).toBeTruthy()
+  expect(returned.getByRole('button', { name: '목록 다시 불러오기' })).toBeTruthy()
   expect(returned.queryByRole('textbox')).toBeNull()
   returned.rerender(form([documents]))
   expect(returned.getByText(/이전 목록/)).toBeTruthy()
@@ -369,7 +369,7 @@ it('keeps the same local work inspectable without reconciling an unreadable subm
   review(view.container)
   consent(view.container)
   await view.findByText(/제출 범위를 확인할 수 없습니다/)
-  expect(view.getByText(/업로드·게시 상태를 읽지 못했어요/)).toBeTruthy()
+  expect(view.getByText(/업로드·게시 상태를 읽지 못했습니다/)).toBeTruthy()
   expect(view.getByText(/서버 기록과 대조할 작업 번호/).closest('details')?.textContent).toContain('one')
   expect(view.queryByRole('link')).toBeNull()
   const original = posts[0]!.request_id
@@ -379,7 +379,7 @@ it('keeps the same local work inspectable without reconciling an unreadable subm
   expect(posts).toHaveLength(1)
   expect(view.getByText(original)).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: '진행 상황' }))
-  expect(view.getByText(/업로드·게시 상태를 읽지 못했어요/)).toBeTruthy()
+  expect(view.getByText(/업로드·게시 상태를 읽지 못했습니다/)).toBeTruthy()
   expect(posts).toHaveLength(1)
 })
 
@@ -534,7 +534,7 @@ it('shows an unreadable delivery without hiding the worker headline', () => {
     workshop: { ...fields.workshop, step: 'review', kind: 'checking' },
   } }
   const view = render(form([active]))
-  expect(view.getByText('업로드·게시 상태를 읽지 못했어요.')).toBeDefined()
+  expect(view.getByText('업로드·게시 상태를 읽지 못했습니다.')).toBeDefined()
 })
 
 it.each(['confirmed', 'outcome_unknown'] as const)('checks delivery scope even if a %s receipt cannot render progress', state => {

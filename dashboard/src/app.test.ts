@@ -733,7 +733,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(lanesMounts).toBe(1)
       expect(lanes.style.display).toBe('none')
       const main = within(container).getByRole('main')
-      expect(within(main).getByRole('status').textContent).toContain('워크스페이스 불러오는 중')
+      expect(within(main).getByRole('status').textContent).toContain('화면을 불러오는 중')
 
       await act(async () => {
         workCodeArrives({ default: WorkStub })
@@ -785,7 +785,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(lanesMounts).toBe(0)
       expect(within(container).queryByTestId('lanes-stub')).toBeNull()
       const main = within(container).getByRole('main')
-      expect(within(main).getByRole('status').textContent).toContain('워크스페이스 불러오는 중')
+      expect(within(main).getByRole('status').textContent).toContain('화면을 불러오는 중')
 
       await act(async () => {
         workCodeArrives({ default: WorkStub })

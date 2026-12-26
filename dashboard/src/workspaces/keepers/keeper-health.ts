@@ -18,7 +18,7 @@ function keeperHealthWord(health: KeeperHealth): string {
   switch (health) {
     case 'healthy': return '정상'
     case 'idle': return '첫 턴 전'
-    case 'failing': return '실패'
+    case 'failing': return '오류'
     case 'offline': return '오프라인'
     case 'unknown': return '알 수 없음'
   }

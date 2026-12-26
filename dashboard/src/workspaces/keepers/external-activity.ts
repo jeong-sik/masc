@@ -18,11 +18,11 @@ export const providerAliases = {
 } satisfies Record<keyof typeof providers, string>
 
 export const receiptStatus = {
-  received: '수신됨', rejected: '거부됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
+  received: '수신됨', rejected: '거절됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
 } as const
 export const receiptActions = {
   message: '메시지 수신', ambient: '채널 관찰', reply: '답장', post: '메시지 발신',
-  webhook_in: '수신', webhook_rejected: '수신 거부', webhook_out: '발신',
+  webhook_in: '수신', webhook_rejected: '수신 거절', webhook_out: '발신',
 } as const
 
 export type Channel = Exclude<keyof typeof providers, 'webhook'>

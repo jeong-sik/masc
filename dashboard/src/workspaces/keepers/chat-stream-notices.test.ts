@@ -39,7 +39,7 @@ describe('keeper chat stream notices', () => {
     dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', retryValue), { onProviderRetry })
     expect(onProviderRetry).toHaveBeenCalledWith(retryValue)
     expect(providerRetryLabel(chatProviderRetry(retryValue), null))
-      .toBe('공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
+      .toBe('제공자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
   })
 
   it('says which runtime streams and that a later attempt replaced the earlier text', () => {

@@ -5,7 +5,7 @@ import { channelWriterLabels } from './patchbay-channel-writers'
 const labels: Readonly<Record<string, string>> = {
   ...channelWriterLabels,
   web: '웹',
-  addon_outside: '외부 애드온',
+  addon_outside: '외부 Add-on',
   workspace_file: '작업 공간 파일',
   answers_here: '같은 대화에 게시',
   posts_elsewhere: '다른 대화에 게시',

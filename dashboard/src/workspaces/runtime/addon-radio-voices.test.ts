@@ -297,7 +297,7 @@ it('lets an operator edit the wording of a profile whose existing optional backc
   }}))
 })
 
-it.each(['다시 읽기', '화자 설정 저장'])('keeps the same speaker’s selected backchannel after %s', async action => {
+it.each(['다시 불러오기', '화자 설정 저장'])('keeps the same speaker’s selected backchannel after %s', async action => {
   const profile = {
     models: [{ model: 'custom', voice: 'sun' }],
     backchannel_models: [{ model: 'custom', voice: 'moon' }],

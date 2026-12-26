@@ -47,7 +47,7 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
           '이 모델의 추론 강도를 모르는 계정이 있습니다. 고른 값을 그대로 보냅니다.',
           'Not every account knows which efforts this model takes. The one you choose is sent as it is.',
         )
-      : say('이 서비스는 받는 강도를 알려 주지 않습니다.', 'This service does not say which ones it takes.')
+      : say('이 제공자는 지원하는 추론 강도를 알려 주지 않습니다.', 'This service does not specify supported reasoning effort levels.')
   return html`
     <${Field} label=${label} note=${note}>
       <${SegmentedControl}
@@ -168,16 +168,16 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
       ${(isUnreadable || isUnsaid) && html`
         <p className="mdl-hint">
           ${isUnreadable
-            ? say('200k, 1M, 262144 처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')
-            : say('이 서비스가 이 모델의 컨텍스트 크기를 알려 주지 않습니다.', 'The service does not say it for this model.')}
+            ? say('200k, 1M, 262144처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')
+            : say('이 제공자가 이 모델의 컨텍스트 크기를 알려 주지 않습니다.', 'The service does not say it for this model.')}
         </p>
       `}
       ${saved === null && typeof draft.listed?.takesTools !== 'boolean' && uses.includes('order') && html`<p className="mdl-hint">${say('Keeper는 도구를 씁니다. 도구를 쓰는 모델만 넣으세요.', 'Keepers use tools, so choose a model that takes them.')}</p>`}
       ${isAsked && html`
-        <span className="mdl-label">${say('도구를 쓰는 모델인가요?', 'Does it use tools?')}</span>
+        <span className="mdl-label">${say('도구를 사용하는 모델입니까?', 'Does it use tools?')}</span>
         <${SegmentedControl}
           className="mdl-choices"
-          ariaLabel=${say('도구를 쓰는 모델인가요?', 'Does it use tools?')}
+          ariaLabel=${say('도구를 사용하는 모델입니까?', 'Does it use tools?')}
           value=${tools === null ? '' : tools ? 'yes' : 'no'}
           options=${[{ value: 'yes', label: say('네', 'Yes') }, { value: 'no', label: say('아니요', 'No') }]}
           onChange=${(next: ToolsChoice) => change(text, next === 'yes')}

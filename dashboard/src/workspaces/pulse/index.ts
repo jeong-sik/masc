@@ -14,7 +14,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  */
 
 import { html } from '../../lib/html'
-import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { GOAL_PHASE_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
@@ -188,15 +188,15 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
           <span className="pulse-kv-v">${row.name}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">health / phase</span>
+          <span className="pulse-kv-k">상태 / 단계</span>
           <span className="pulse-kv-v">${row.health} / ${row.phase}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">status</span>
+          <span className="pulse-kv-k">진행 상태</span>
           <span className="pulse-kv-v">${row.status}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">order / model</span>
+          <span className="pulse-kv-k">모델 순서 / 모델</span>
           <span className="pulse-kv-v">${row.runtime_id ?? '미확인'}</span>
         </div>
       </div>
@@ -1149,14 +1149,14 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                         >
                           <span className="pulse-goal-title" title=${g.title}>${g.title}</span>
                           <div className="pulse-goal-badges">
-                            <span className="pulse-pill" data-tone=${g.phase === null ? 'default' : goalPhaseTone(g.phase)} title=${g.phase ?? '서버가 phase 를 보내지 않음'}>
-                              ${g.phase ?? 'phase 미확인'}
+                            <span className="pulse-pill" data-tone=${g.phase === null ? 'default' : goalPhaseTone(g.phase)} title=${g.phase === null ? '서버가 단계를 보내지 않았습니다' : (parseCanonicalGoalPhase(g.phase) ? GOAL_PHASE_COPY[parseCanonicalGoalPhase(g.phase)!].ko : g.phase)}>
+                              ${g.phase === null ? '단계 미확인' : (parseCanonicalGoalPhase(g.phase) ? GOAL_PHASE_COPY[parseCanonicalGoalPhase(g.phase)!].ko : g.phase)}
                             </span>
                             <span className="pulse-pill">
                               ${g.task_done_count}/${g.task_count}
                             </span>
                             ${g.pending_approval_count > 0 && html`
-                              <span className="pulse-pill" data-tone="warn" title=${g.sub_goal_count > 0 ? `하위 Goal ${g.sub_goal_count}개 포함` : '이 Goal 의 승인 대기'}>
+                              <span className="pulse-pill" data-tone="warn" title=${g.sub_goal_count > 0 ? `하위 Goal ${g.sub_goal_count}개 포함` : '이 Goal의 승인 대기'}>
                                 승인 ${g.pending_approval_count}
                               </span>
                             `}
@@ -1191,15 +1191,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     : html`
                       <div className="pulse-kv-grid">
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Claims</span>
+                          <span className="pulse-kv-k">주장</span>
                           <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
                         </div>
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Conflicts</span>
+                          <span className="pulse-kv-k">충돌</span>
                           <span className="pulse-kv-v">${worldMemory.conflicts_count}</span>
                         </div>
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Wiki Pages</span>
+                          <span className="pulse-kv-k">Wiki 페이지</span>
                           <span className="pulse-kv-v">
                             ${worldMemory.wiki_count !== null ? worldMemory.wiki_count : '없음'}
                           </span>

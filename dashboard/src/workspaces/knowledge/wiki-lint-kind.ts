@@ -6,9 +6,9 @@
 const WIKI_LINT_KIND_LABELS = {
   broken_link: '깨진 링크',
   unsupported_link: '지원하지 않는 링크',
-  broken_media_embed: '없는 그림 임베드',
+  broken_media_embed: '없는 이미지 임베드',
   broken_wiki_embed: '없는 문서 임베드',
-  broken_artifact_embed: '없는 아티팩트 임베드',
+  broken_artifact_embed: '없는 산출물 임베드',
   invalid_embed: '잘못 쓴 임베드',
   unsupported_embed: '지원하지 않는 임베드',
   orphan: '고아 문서',

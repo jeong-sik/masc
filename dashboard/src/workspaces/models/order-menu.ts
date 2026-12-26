@@ -101,12 +101,12 @@ export function OrderRemoval({ order, onClose }: { readonly order: ModelOrder; r
   const users = usersWords(keepersOf(shown, order.name).length, followersOf(shown, order.name).length)
   const isFixed = order.fusionSeats.length > 0
   const question = isFixed
-    ? `${resolveCopy(fusionUses(order, shown.orders))} ${say('Fusion 설정에서 먼저 바꾸세요.', 'Change that in the Fusion settings first.')}`
+    ? `${resolveCopy(fusionUses(order, shown.orders))} ${say('패널 심의 설정에서 먼저 바꾸세요.', 'Change that in the panel deliberation settings first.')}`
     : shown.orders.every(({ name }) => name === order.name)
       ? say('하나뿐인 순서라 지울 수 없습니다. 새 순서를 먼저 만드세요.', 'This is the only order. Make another one first.')
       : users !== null
-        ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮길까요?`, `This order serves ${users.en}. Which order should they use?`)
-        : say('따로 정하지 않은 Keeper는 이제 어느 순서를 쓸까요?', 'Which order should be the default from now on?')
+        ? say(`${users.ko} 이 순서를 씁니다. 어느 순서로 옮기시겠습니까?`, `This order serves ${users.en}. Which order should they use?`)
+        : say('따로 정하지 않은 Keeper는 이제 어느 순서를 쓰시겠습니까?', 'Which order should be the default from now on?')
   return html`
     <div className="mdl-note" role="group" aria-label=${say(`「${order.name}」 순서 지우기`, `Remove “${order.name}”`)}>
       <div className="mdl-note-text">

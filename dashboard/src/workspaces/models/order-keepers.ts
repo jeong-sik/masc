@@ -98,7 +98,7 @@ export function OrderKeepers({ keepers, jobs, fusions, onNewOrder }: {
       <span className="mdl-keepers-count tnum">${say('쓰는 곳', 'Used by')}: ${[
         ...(keepers.length > 0 ? [`Keeper ${keepers.length}`] : []),
         ...(jobs > 0 ? [say(`내부 작업 ${jobs}`, `Internal jobs ${jobs}`)] : []),
-        ...(fusions > 0 ? [`Fusion ${fusions}`] : []),
+        ...(fusions > 0 ? [say(`패널 심의 ${fusions}`, `Panel deliberation ${fusions}`)] : []),
       ].join(' · ')}</span>
       ${listed.map((keeper) => html`
         <button
@@ -114,7 +114,7 @@ export function OrderKeepers({ keepers, jobs, fusions, onNewOrder }: {
           data-held=${held?.kind === 'keeper' && held.name === keeper.name ? 'true' : undefined}
           aria-expanded=${keeper.name === open ? 'true' : 'false'}
           title=${mayChange
-            ? say('눌러서 까닭을 보고, 끌어서 다른 순서로 옮깁니다.', 'Press to see why, drag to another order.')
+            ? say('눌러서 원인을 보고, 끌어서 다른 순서로 옮깁니다.', 'Press to see why, drag to another order.')
             : undefined}
           onClick=${() => setOpen(keeper.name === open ? null : keeper.name)}
           ...${mayChange && dragProps({ kind: 'keeper', name: keeper.name }, keeper.name, canChange)}

@@ -220,7 +220,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     })
     if (!stillShown() || !isDraftOwned()) return null
     if (!control.ok && (control.error === 'workspace_unconfirmed' || chat.controlToken === null)) {
-      report('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+      report('Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
       return null
     }
     const token = (control.ok ? control.value.controlToken : null) ?? chat.controlToken
@@ -228,7 +228,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     if (token) {
       setControlToken(token)
     } else if (operations.isStreaming() || autonomousTurn !== null) {
-      report('실행 중인 턴에 끼어들려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 보내세요.')
+      report('실행 중인 턴에 끼어들려면 control token이 필요합니다. 잠시 뒤 다시 시도하거나 Enter로 보내세요.')
       return null
     }
     return { token, autonomousTurn }
@@ -403,7 +403,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         updateEntry(assistant.id, (m) => ({ ...m, cutStream: true, deliveryState: 'Confirming_delivery' }))
         refresh('delivery')
       } else {
-        const errorDetail = '보내기 전에 채팅 화면이 비활성화되었습니다.'
+        const errorDetail = '보내기 전에 대화 화면이 비활성화되었습니다.'
         updateEntry(user.id, (m) => ({ ...m, deliveryState: 'Failed', errorDetail }))
         updateEntry(assistant.id, (m) => ({ ...m, deliveryState: 'Failed', cutStream: false, errorDetail }))
       }

@@ -69,8 +69,8 @@ const PREPARATION_PHASE_LABEL: Readonly<Record<string, string>> = {
   tools: '도구',
   skills: '스킬',
   lane_inputs: 'Add-on 입력',
-  workspace_memory: '작업공간 메모리',
-  wiki: '위키',
+  workspace_memory: '공유 기억',
+  wiki: 'Wiki',
 }
 
 /** The word for a preparation phase. A phase this table does not know is
@@ -98,7 +98,7 @@ export function preparationHaltedLabel(preparation: KeeperTurnPreparation): stri
 // know is shown as the server wrote it.
 const START_REASON_LABEL: Readonly<Record<string, string>> = {
   mention_pending: '멘션 도착',
-  board_event_pending: '보드 이벤트',
+  board_event_pending: 'Board 이벤트',
   scope_message_pending: '범위 메시지',
   bootstrap_stimulus_pending: '첫 실행',
   never_started: '첫 실행',
@@ -109,8 +109,8 @@ const START_REASON_LABEL: Readonly<Record<string, string>> = {
   completion_authority_rejection_pending: '완료 증거 반려',
   task_outcome_pending: 'Task 결과 도착',
   task_cancellation_pending: 'Task 취소',
-  workspace_message_pending: '작업공간 메시지',
-  work_event_pending: '패치베이 이벤트',
+  workspace_message_pending: '작업 공간 메시지',
+  work_event_pending: 'Patchbay 이벤트',
   deferred_runtime_lane_pending: '보류한 실행 재개',
   scheduled_autonomous_turn: '자율 실행 주기',
   scheduled_automation_due: '예약 작업 도래',

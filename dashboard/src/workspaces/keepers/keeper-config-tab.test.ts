@@ -345,9 +345,9 @@ describe('Keeper connections', () => {
     openKeeperSettings('alpha', 'connections')
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
     expect(within(view.getByRole('region', { name: '서비스 로그인' })).getByRole('alert').textContent).toContain('응답 시간')
-    await retry('연결 다시 읽기')
+    await retry('연결 다시 불러오기')
     expect(document.activeElement).toBe(view.getByRole('heading', { name: '서비스 로그인' }))
-    expect(view.queryByRole('button', { name: '연결 다시 읽기' })).toBeNull()
+    expect(view.queryByRole('button', { name: '연결 다시 불러오기' })).toBeNull()
 
     openKeeperSettings('alpha')
     expect((view.getByLabelText('컨텍스트 크기 (토큰)') as HTMLInputElement).value).toBe('8192')

@@ -21,16 +21,16 @@ function shutPath(path: SlackGuestPath | null): string | null {
     case 'not_wired':
       return null
     case 'off':
-      return `패치베이에서 패치 ${path.patchId}를 켜세요. 꺼져 있어서 손님 말이 Keeper에 닿지 않습니다.`
+      return `Patchbay에서 패치 ${path.patchId}를 켜세요. 꺼져 있어서 초대 사용자 메시지가 Keeper에 닿지 않습니다.`
     case 'writer_filtered':
-      return `패치베이에서 패치 ${path.patchId}의 받는 케이블과 답장 케이블을 확인하세요. 작성자 조건에 초대한 손님이 빠져 있습니다.`
+      return `Patchbay에서 패치 ${path.patchId}의 받는 케이블과 답장 케이블을 확인하세요. 작성자 조건에 초대 사용자가 빠져 있습니다.`
     case 'not_vouched':
-      return `패치베이에서 패치 ${path.patchId}의 주인과 게이트를 확인하세요. 지금은 이 Keeper의 손님 말을 통과시키지 않습니다.`
+      return `Patchbay에서 패치 ${path.patchId}의 소유자와 게이트를 확인하세요. 지금은 이 Keeper의 초대 사용자 메시지를 통과시키지 않습니다.`
     case 'unreadable': {
       const files = path.files.map(file => `${file.patch}(${refusedReasonLabel(file.reason)})`).join(', ')
       return files === ''
         ? '패치를 읽지 못했습니다. 잠시 뒤에 새로고침을 누르세요.'
-        : `서버가 읽지 못한 패치가 있습니다: ${files}. 패치베이의 「설정 오류」를 보고 고치세요. 고칠 때까지 손님 말과 새 초대가 막힙니다.`
+        : `서버가 읽지 못한 패치가 있습니다: ${files}. Patchbay의 「설정 오류」를 보고 고치세요. 고칠 때까지 초대 사용자 메시지와 새 초대가 막힙니다.`
     }
   }
 }
@@ -57,7 +57,7 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
         return {
           tone: 'warn',
           now: '주인에게만 답합니다.',
-          next: '패치베이에서 손님 배선을 복구하거나 손님 코드를 발급해 새 배선을 만드세요.',
+          next: 'Patchbay에서 초대 사용자 배선을 복구하거나 초대 코드를 발급해 새 배선을 만드세요.',
         }
       }
       const shut = shutPath(guests.guestPath)

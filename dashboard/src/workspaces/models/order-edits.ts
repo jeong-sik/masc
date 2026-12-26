@@ -77,7 +77,7 @@ export function renameOrder(name: string, to: string): Edit {
     // Taken back, the new name is there no more. Somebody can have given another order the old one since.
     also: [{ kind: 'order_name', order: to }],
     title: { ko: `${quoted(name).ko}의 새 이름 「${to}」`, en: `Rename ${quoted(name).en} to “${to}”` },
-    says: { ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」 입니다.`, en: `Renamed the order to “${to}”.` },
+    says: { ko: `순서 이름을 바꿨습니다. 새 이름은 「${to}」입니다.`, en: `Renamed the order to “${to}”.` },
     deed: { ko: `${quoted(name).ko}의 이름을 바꾼 것`, en: `renaming ${quoted(name).en}` },
     gone: { ko: '그 사이에 이 순서가 없어졌거나, 새 이름을 다른 순서가 쓰고 있습니다.', en: 'The order is gone, or another one has the new name.' },
     draw: (settings) => orderNamed(settings, name) && !orderNamed(settings, to)

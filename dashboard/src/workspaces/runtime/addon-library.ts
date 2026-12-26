@@ -84,7 +84,7 @@ export function LibraryPanel({ library, query, change, draft, refresh }: Library
         onInput=${(e: SyntheticEvent<HTMLInputElement>) => change(e.currentTarget.value)} />
       ${!library ? html`<div className="lw-row" role="status">
         <p>문서 목록을 읽지 못했습니다. 검색어는 그대로 두었습니다.</p>
-        <button type="button" className="btn-ghost" onClick=${refresh}>목록 다시 읽기</button>
+        <button type="button" className="btn-ghost" onClick=${refresh}>목록 다시 불러오기</button>
       </div>` : html`
       <div className="lw-row"><span role="status">${query.trim() ? `검색 결과 ${results.length}개` : '전체 목록'}</span>
         <small>${formatTimestampKo(library.observedAt)} 기준</small>

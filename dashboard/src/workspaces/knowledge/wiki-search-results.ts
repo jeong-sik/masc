@@ -187,7 +187,7 @@ export function WikiSearchResults(props: {
           label="Wiki 검색"
           fallback=${(error: Error, reset: () => void) => html`
             <div className="kn-notice kn-notice--err" role="alert">
-              <span>위키 검색 실패: ${error.message}</span>
+              <span>Wiki 검색 실패: ${error.message}</span>
               <button
                 type="button"
                 className="btn-ghost"

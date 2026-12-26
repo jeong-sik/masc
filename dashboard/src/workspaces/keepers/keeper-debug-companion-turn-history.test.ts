@@ -136,7 +136,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     }) as typeof fetch
 
     const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
 
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
     expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-9')
@@ -193,15 +193,15 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
     const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
     expect(view.container.textContent).not.toContain('Hit 80%')
     await view.findByText('Hit 35%')
     expect(lookups).toEqual(['trace-cmp#9'])
 
-    fireEvent.click(view.getByRole('tab', { name: 'Trace' }))
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
     windowFailed = true
-    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #11'))
     await view.findByText('Hit 미상')
     expect(lookups).toEqual(['trace-cmp#9', 'trace-cmp#11'])
@@ -229,14 +229,14 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     }) as typeof fetch
 
     const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
     expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-9')
 
     // Switch to Trace while turn #10 lands, then return to Context -> must follow #10.
-    fireEvent.click(view.getByRole('tab', { name: 'Trace' }))
+    fireEvent.click(view.getByRole('tab', { name: '실행 추적' }))
     availableTurns = [10, 9, 8]
-    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
 
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #10'))
     await waitFor(() => expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-10'))
@@ -259,14 +259,14 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
     }) as typeof fetch
 
     const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(view.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(view.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-9'))
 
     const select = view.getByTestId('companion-turn-select') as HTMLSelectElement
     select.value = 'trace-cmp#8'
     fireEvent(select, new Event('change', { bubbles: true }))
 
-    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('Provider 입력'))
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('제공자 입력'))
     expect(view.queryByTestId('companion-provider-summary')).toBeNull()
     expect(view.queryByTestId('companion-prompt-summary')).toBeNull()
     expect(view.container.textContent).not.toContain('claude-turn-9')

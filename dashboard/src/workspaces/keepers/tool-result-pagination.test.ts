@@ -1199,7 +1199,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       return jsonResponse({})
     })
     const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 채팅 입력')
+    const input = view.getByLabelText('Keeper 대화 입력')
     fireEvent.input(input, { target: { value: 'Find issue' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     const pending = () => jsonResponse({ keeper: 'code-reviewer-sister', execution_id: 'issues', state: 'pending' })
@@ -1279,7 +1279,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Run command' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -1706,7 +1706,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => dbgInspected.push(p)} />`,
     )
     await waitFor(() => {
-      expect(dbg.container.textContent).toContain('Recent Tool Calls (1)')
+      expect(dbg.container.textContent).toContain('최근 도구 호출 (1)')
     })
     const dbgBtn = Array.from(dbg.container.querySelectorAll('button.kp-kv-box')).find((b) => b.textContent?.includes('Read'))!
     fireEvent.click(dbgBtn)

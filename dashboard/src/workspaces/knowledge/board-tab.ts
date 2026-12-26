@@ -2002,7 +2002,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 e.currentTarget.blur()
               }
             }}
-            aria-label="게시판 검색"
+            aria-label="Board 검색"
           />
           ${canWriteBoard && html`
             <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${handleToggleCreatePost}>
@@ -2148,7 +2148,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         items=${foldedFeed}
         estimateSize=${84}
         height="100%"
-        ariaLabel="게시판 목록"
+        ariaLabel="Board 목록"
         keyboardNavigation=${true}
         getItemKey=${getBoardRowKey}
         empty=${boardObs.kind === 'value' && html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
@@ -2202,7 +2202,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                 ${renderPostOrigin(activePost)}
                 ${activePost.hearth && html`<span className="kn-badge">#${activePost.hearth}</span>`}
                 ${renderAudienceBadges(activePost.audience)}
-                ${activePost.pinned && html`<span className="kn-badge kn-badge--info">Pinned</span>`}
+                ${activePost.pinned && html`<span className="kn-badge kn-badge--info">고정됨</span>`}
                 <span>${formatRelativeTime(activePost.createdAt)}</span>
                 ${activePost.updatedAt && activePost.updatedAt !== activePost.createdAt && html`
                   <span>· 수정 ${formatRelativeTime(activePost.updatedAt)}</span>
@@ -2298,7 +2298,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                       <button type="button" className="kn-row-btn" onClick=${() => setSelectedPostId(pred.id)}>
                         <span className="kn-row-top">
                           <span className="kn-row-title">${pred.title}</span>
-                          <span className="kn-badge kn-badge--idle">Superseded</span>
+                          <span className="kn-badge kn-badge--idle">대체됨</span>
                         </span>
                         <span className="kn-row-meta mono">${pred.id}</span>
                       </button>

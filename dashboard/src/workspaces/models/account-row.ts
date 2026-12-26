@@ -90,7 +90,7 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
       ...saves(setAside(service, account, place !== null)),
     }]),
     { id: 'name', label: say('이름 바꾸기', 'Rename'), separatorBefore: true, onSelect: () => onOpen('name') },
-    { id: 'count', label: say('동시에 부르는 수', 'Calls at once'), shortcut: String(account.maxConcurrent ?? ''), onSelect: () => onOpen('count') },
+    { id: 'count', label: say('동시 호출 제한', 'Concurrency limit'), shortcut: String(account.maxConcurrent ?? ''), onSelect: () => onOpen('count') },
     {
       id: 'enabled',
       ...(account.enabled
@@ -196,11 +196,11 @@ export function AccountRow(props: AccountRowProps) {
       `}
       ${open === 'count' && html`
         <${InlineField}
-          label=${say('동시에 부르는 수', 'Calls at once')} head=${say('동시에', 'At once')} isShort=${true}
+          label=${say('동시 호출 제한', 'Concurrency limit')} head=${say('최대', 'Max')} isShort=${true}
           first=${String(account.maxConcurrent ?? '')} read=${readCount} onClose=${close}
           note=${service.kind === 'CLIENT'
-            ? say('내부 작업이 이 계정으로 동시에 부르는 수입니다. Keeper의 답은 세지 않습니다.', 'How many calls internal jobs make on it at once. The answers of your Keepers are not counted.')
-            : say('이 계정으로 동시에 보내는 요청 수입니다.', 'How many requests go out on it at once.')}
+            ? say('내부 작업이 이 계정으로 동시에 실행할 수 있는 최대 호출 수입니다. Keeper 응답은 포함되지 않습니다.', 'Maximum concurrent calls internal jobs can make on this account. Keeper responses are not counted.')
+            : say('이 계정으로 동시에 보낼 수 있는 최대 요청 수입니다.', 'Maximum concurrent requests sent on this account.')}
           onSave=${(max: number, save: (edit: Edit) => void) => save(setAccount(account, { kind: 'max_concurrent', max }))}
         />
       `}

@@ -287,8 +287,8 @@ function AccountRow(props: {
                         ${(ctxLabel !== null || caps.visionInput || caps.imageOutput || identity.isLocal) && html`
                           <div className="rt-info-chips">
                             ${ctxLabel !== null && html`<span className="rt-meta-chip">${ctxLabel}</span>`}
-                            ${caps.visionInput && html`<span className="mono rt-cap-chip">Vision</span>`}
-                            ${caps.imageOutput && html`<span className="mono rt-cap-chip rt-cap-chip--gen">Image Gen</span>`}
+                            ${caps.visionInput && html`<span className="mono rt-cap-chip">이미지 읽기</span>`}
+                            ${caps.imageOutput && html`<span className="mono rt-cap-chip rt-cap-chip--gen">이미지 만들기</span>`}
                             ${identity.isLocal && html`<span className="rt-meta-chip" data-tone="info">로컬</span>`}
                           </div>
                         `}
@@ -362,7 +362,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       groupItems.filter((item) =>
         matchesAccountQuery(item, titles.get(item.key) ?? item.displayName, labels, nowUnix, normalizedQuery),
       )
-    const deferred = filterGroup(groups.deferred, ['뒤로 밀림'])
+    const deferred = filterGroup(groups.deferred, ['뒤로 밀림', standingStateLabel('deferred')])
     return {
       verified: filterGroup(groups.verified, ['확인됨']),
       blocked: filterGroup(groups.blocked, ['막힘']),
@@ -530,7 +530,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   data-shortcut-search="true"
                   data-testid="qo-now-search"
                   aria-label="계정과 모델 검색"
-                  placeholder="계정 · 이메일 · 서비스 · 모델 검색…"
+                  placeholder="계정 · 이메일 · 제공자 · 모델 검색…"
                   value=${query}
                   onChange=${(e: ReactChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
                   onKeyDown=${handleSearchKeyDown}

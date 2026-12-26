@@ -79,7 +79,7 @@ function gatePlacement(gate: PendingGateItem): Placement {
       row: {
         ...row,
         severity: 'warn',
-        title: `Channel Gate · ${gate.toolName}`,
+        title: `채널 Gate · ${gate.toolName}`,
         detail: `단계 확인 불가 (${gate.phase})`,
       },
     }
@@ -95,7 +95,7 @@ function gatePlacement(gate: PendingGateItem): Placement {
         row: {
           ...row,
           severity: 'critical',
-          title: `Channel Gate 승인 요청 · ${gate.toolName}`,
+          title: `채널 Gate 승인 요청 · ${gate.toolName}`,
           detail: approvalPhaseView(phase).detail,
         },
       }
@@ -105,7 +105,7 @@ function gatePlacement(gate: PendingGateItem): Placement {
         row: {
           ...row,
           severity: 'warn',
-          title: `Channel Gate 판정 대기 · ${gate.toolName}`,
+          title: `채널 Gate 판정 대기 · ${gate.toolName}`,
           detail: approvalPhaseView(phase).detail,
         },
       }
@@ -218,7 +218,7 @@ export function waitingElsewhereNote(params: {
   const gatesJudging = elsewhereCount(params.gates.map(gatePlacement))
   const verificationsAwaitingVerdict = elsewhereCount(params.verifications.map(verificationPlacement))
   const parts: string[] = []
-  if (gatesJudging > 0) parts.push(`판정 중인 Channel Gate ${gatesJudging}건`)
+  if (gatesJudging > 0) parts.push(`판정 중인 채널 Gate ${gatesJudging}건`)
   if (verificationsAwaitingVerdict > 0) parts.push(`판정을 기다리는 검증 ${verificationsAwaitingVerdict}건`)
   return parts.length === 0 ? null : `목록 밖: ${parts.join(' · ')} (「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」·「${resolveCopy(NAV_SUBTAB_COPY.tasks)}」에 있음)`
 }

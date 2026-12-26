@@ -569,7 +569,7 @@ describe('workspaces/runtime', () => {
     expect(classifyQuotaScope(scopeWith([
       { ...aged, resets_at: now + 3600, window: { kind: 'five_hour' }, utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls' },
       { ...aged, window: { kind: 'provider_label', label: 'overage credits' }, utilization: { unit: 'credit_overage', in_use: true }, role: 'counts_other_use' },
-    ]), now)).toEqual({ kind: 'overage', inUse: false, badge: '추가 크레딧 활성' })
+    ]), now)).toEqual({ kind: 'overage', inUse: false, badge: '추가 크레딧 대기' })
   })
 
   it('classifies $0 Sub / $0 Exhausted / ? Unreported, draws what each gating window has left, folds silent accounts, clamps history to {1,7,14} and opens Config Key from the account drawer', async () => {
@@ -2322,7 +2322,7 @@ describe('workspaces/runtime', () => {
     expect(button('TOML 닫기').getAttribute('aria-expanded')).toBe('true')
     expect(saves).toHaveLength(0)
     await pick('other')
-    expect(card().querySelector('h3')?.textContent).toBe('플러그인 사용 설정')
+    expect(card().querySelector('h3')?.textContent).toBe('Add-on 사용 설정')
     expect(card().textContent).not.toContain('alerts')
   })
 
@@ -2756,7 +2756,7 @@ describe('workspaces/runtime', () => {
     expect(card().querySelector('textarea')!.value).toBe(mine)
     expect(server.text).toBe(`${edited}# elsewhere\n`)
     // Reading again is the reader's own step, and it replaces the draft.
-    await act(() => button('다시 읽기').click())
+    await act(() => button('다시 불러오기').click())
     await vi.waitFor(() => expect(card().querySelector('textarea')!.value).toBe(`${edited}# elsewhere\n`))
   })
 
@@ -2953,7 +2953,7 @@ describe('workspaces/runtime', () => {
     }])
     // The file holds the input and no worker runs with it yet.
     await vi.waitFor(() => expect(rows()).toEqual(['producer-runs:file_only']))
-    expect(card().querySelector('[data-testid="addon-inputs"] li')?.textContent).toContain('worker 에 아직 없음')
+    expect(card().querySelector('[data-testid="addon-inputs"] li')?.textContent).toContain('worker에 아직 없음')
     // The form is empty again, so a second press does not join the same output twice.
     await vi.waitFor(() => expect(card().querySelector<HTMLInputElement>('input[aria-label="입력 id"]')!.value).toBe(''))
     expect(joinButton().disabled).toBe(true)
@@ -3008,7 +3008,7 @@ describe('workspaces/runtime', () => {
     // once reloaded, 빼기 is offered on the file-backed entry while wire-join overwrite stays blocked.
     writeElsewhere([{ source_id: 'scores', kind: 'msx_capture' }])
     await act(() => removes()[0]!.click())
-    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores 를 고치지 않았습니다'))
+    await vi.waitFor(() => expect(alert()).toContain('파일이 그사이 바뀌어서 입력 scores을(를) 고치지 않았습니다'))
     expect(edits).toEqual([])
     expect(saves).toEqual([])
     // What is shown is the file as it is now.
@@ -3082,7 +3082,7 @@ describe('workspaces/runtime', () => {
     await typeId('')
     expect(idField().value).toBe('')
     expect(joinButton().disabled).toBe(true)
-    expect(joinButton().title).toBe('입력 id 를 적어 주세요.')
+    expect(joinButton().title).toBe('입력 id를 적어 주세요.')
     // Leaving the field changes nothing: a button that is off stays off until an id is typed or an output chosen.
     await act(() => { idField().dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(idField().value).toBe('')
@@ -3234,7 +3234,7 @@ describe('workspaces/runtime', () => {
     await choose('producer / runs')
     await typeId('screen')
     expect(joinButton().disabled).toBe(true)
-    expect(joinButton().title).toBe('그 id 는 다른 종류의 입력이 쓰고 있습니다.')
+    expect(joinButton().title).toBe('그 id는 다른 종류의 입력이 쓰고 있습니다.')
   })
 
   it('gives the declaration card to an admin session only', async () => {
@@ -4660,7 +4660,7 @@ describe('workspaces/runtime', () => {
 
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('할당량 요약 조회 실패')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('한도 요약 조회 실패')
     })
     // Nothing was kept: the head marks the read with a cross and leaves the
     // alert to the section, so the failure is announced once.
@@ -5106,7 +5106,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="quotas-freshness"]')?.textContent).toContain('읽기 실패 · 마지막 성공')
     // The last document still draws, and no failed-read alert replaces it.
     expect(acmeRow()).toContain('acme.coder')
-    expect(container.textContent).not.toContain('할당량 요약 조회 실패')
+    expect(container.textContent).not.toContain('한도 요약 조회 실패')
     // The entry itself still says failed for every other reader.
     expect(resourceCache.observe('runtime:resolved').value.kind).toBe('failed')
   })

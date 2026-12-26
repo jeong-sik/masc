@@ -576,10 +576,10 @@ describe('a question on the line under the top bar', () => {
     expect(button('배포', panel)?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it.each(['배포', '답변 제출 (Submit Answer)'])('takes no letter pressed at「%s」in the Inbox for the approval', async (name) => {
+  it.each(['배포', '답변 제출'])('takes no letter pressed at「%s」in the Inbox for the approval', async (name) => {
     await show(ask())
     render(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
-    await press(await screen.findByRole('button', { name: /Keeper Ask/ }))
+    await press(await screen.findByRole('button', { name: /배포.*Keeper 질문/ }))
     const clock = stillClock()
     act(() => { pendingApprovals.value = [APPROVAL] })
     clock.pass(1_000)

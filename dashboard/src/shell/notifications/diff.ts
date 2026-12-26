@@ -170,11 +170,11 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
 }
 
 const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> = {
-  credential_rejected: '서비스가 이 계정의 키나 로그인을 거절했습니다. 「모델」 화면에서 키를 바꾸거나 다시 로그인하세요.',
-  payment_refused: '구독이나 결제 문제로 거절됐습니다. 이 서비스의 구독, 결제 수단, 크레딧을 확인하세요. 조직 계정이면 관리자가 구독 로그인을 막았는지도 확인하세요.',
+  credential_rejected: '제공자가 이 계정의 키나 로그인을 거절했습니다. 「모델」 화면에서 키를 바꾸거나 다시 로그인하세요.',
+  payment_refused: '구독이나 결제 문제로 거절됐습니다. 이 제공자의 구독, 결제 수단, 크레딧을 확인하세요. 조직 계정이면 관리자가 구독 로그인을 막았는지도 확인하세요.',
   every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
-  key_unreadable: '이 계정에 쓸 키가 없습니다. 설정에 키 자리를 적거나, 적힌 키 파일이나 환경 변수를 고치세요. 모델 설정을 저장하거나 서버를 다시 켜면 돌아옵니다. 환경 변수는 서버를 다시 켜야 합니다.',
-  home_unusable: 'Codex 홈의 config.toml 을 쓸 수 없습니다. 까닭은 서버 로그에 있습니다. 고친 뒤 모델 설정을 저장하거나 서버를 다시 켜야 돌아옵니다.',
+  key_unreadable: '이 계정에 쓸 키가 없습니다. 설정에 키 경로를 적거나, 적힌 키 파일이나 환경 변수를 고치세요. 모델 설정을 저장하거나 서버를 다시 켜면 돌아옵니다. 환경 변수는 서버를 다시 켜야 합니다.',
+  home_unusable: 'Codex 홈의 config.toml을 쓸 수 없습니다. 원인은 서버 로그에 있습니다. 고친 뒤 모델 설정을 저장하거나 서버를 다시 켜야 돌아옵니다.',
 }
 
 /** `MM-DD HH:MM` in the viewer's zone: a stated release can be days away. */
@@ -371,7 +371,7 @@ export class NotificationDiffer {
         seeds.push({
           id: `task:verdict:${task.id}:${task.updatedAt ?? 'rejected'}`,
           kind: 'task',
-          title: `Task 거절 · ${taskWho(task)}`,
+          title: `Task 반려 · ${taskWho(task)}`,
           body: what,
           at: epochMs(task.updatedAt, observedAt),
           href,

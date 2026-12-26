@@ -63,7 +63,7 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
   }
   if (unknown > 0) {
     troubles.push({ about: 'keepers', tone: 'rest', says: say(
-      `Keeper ${all}명 가운데 ${unknown}명은 부를 계정의 상태를 이 화면이 모릅니다. 화면을 새로 고치세요.`,
+      `Keeper ${all}명 가운데 ${unknown}명은 부를 계정의 상태를 알 수 없습니다. 화면을 새로고침하세요.`,
       `This page does not know the state of the accounts it takes to answer ${unknown} of ${counted(all, 'Keeper')}. Reload the page.`,
     ) })
   }

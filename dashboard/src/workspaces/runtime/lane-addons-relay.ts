@@ -221,12 +221,12 @@ export async function fetchLaneAddonsRelay(
       kind: 'server',
       status: 503,
       code: 'lane_addons_unavailable',
-      message: root.detail || '애드온 상태를 읽을 수 없습니다.',
+      message: root.detail || 'Add-on 상태를 읽을 수 없습니다.',
       retryable: true,
     })
   }
   if (root.__typename !== 'LaneAddonsSnapshot') {
-    return err(decodeFailed('애드온 응답 형식을 확인할 수 없습니다.'))
+    return err(decodeFailed('Add-on 응답 형식을 확인할 수 없습니다.'))
   }
   try {
     const instances = root.instances.map((item, idx) =>
@@ -268,6 +268,6 @@ export async function fetchLaneAddonsRelay(
       coverage,
     })
   } catch (error) {
-    return err(decodeFailed(error instanceof Error ? error.message : '애드온 응답을 해석할 수 없습니다.'))
+    return err(decodeFailed(error instanceof Error ? error.message : 'Add-on 응답을 해석할 수 없습니다.'))
   }
 }

@@ -156,8 +156,8 @@ describe('a flow row says which rows of its cables a Keeper queue still holds', 
         'handoff',
         [
           ['keeper:k-0', null],
-          ['keeper:k-1', { count: 2, since: NOW_SEC - 3 * HOUR, word: '큐에 남은 사건 2건 · 3시간 전부터' }],
-          ['group:crew', { count: 1, since: NOW_SEC - 2 * MINUTE, word: '큐에 남은 사건 1건 · 2분 전부터' }],
+          ['keeper:k-1', { count: 2, since: NOW_SEC - 3 * HOUR, word: '대기열에 남은 사건 2건 · 3시간 전부터' }],
+          ['group:crew', { count: 1, since: NOW_SEC - 2 * MINUTE, word: '대기열에 남은 사건 1건 · 2분 전부터' }],
         ],
         null,
       ],
@@ -171,7 +171,7 @@ describe('a flow row says which rows of its cables a Keeper queue still holds', 
     const waiting = handoffPatch({ ab: { rowCount: 1, oldestAt: NOW_SEC - 3 * HOUR }, bc: NONE_WAITING })
     const noLayout = patchOf({ cables: waiting.cables })
     expect(queuedOf(listOf(snapshotOf([noLayout])))).toEqual([
-      ['handoff', [], { count: 1, since: NOW_SEC - 3 * HOUR, word: '큐에 남은 사건 1건 · 3시간 전부터' }],
+      ['handoff', [], { count: 1, since: NOW_SEC - 3 * HOUR, word: '대기열에 남은 사건 1건 · 3시간 전부터' }],
     ])
   })
 
@@ -211,7 +211,7 @@ describe('a flow row says which rows of its cables a Keeper queue still holds', 
     ))
     const stations = [...marked.getByTestId('lanes-flow-handoff').querySelectorAll('.ln-flow-station')]
     expect(stations.map((station) => station.querySelector('.ln-flow-queued')?.textContent ?? null))
-      .toEqual([null, '큐에 남은 사건 1건 · 3시간 전부터', null])
+      .toEqual([null, '대기열에 남은 사건 1건 · 3시간 전부터', null])
     expect(marked.getByTestId('lanes-flows-queued-unread').textContent).toContain(unreadQueuesText(['k-2']))
     expect(marked.queryByTestId('lanes-flows-passages-failed')).toBeNull()
     marked.unmount()

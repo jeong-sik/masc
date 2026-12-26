@@ -30,13 +30,13 @@ function caseWords({ what, name, known }: Extract<Refusal, { readonly code: 'dif
 export function refusalWords(refusal: Refusal, settings: ModelSettings): BilingualCopy {
   switch (refusal.code) {
     case 'unknown_service':
-      return { ko: `${refusal.service} 서비스에 연결한 계정이 없습니다.`, en: `No account is connected to ${refusal.service}.` }
+      return { ko: `${refusal.service} 제공자에 연결한 계정이 없습니다.`, en: `No account is connected to ${refusal.service}.` }
     case 'unknown_window':
       return { ko: `${refusal.model} 모델의 컨텍스트 크기를 적어 주세요.`, en: `Say how large the context of ${refusal.model} is.` }
     case 'effort_not_taken':
       return refusal.takes.length > 0
-        ? { ko: `이 모델이 받는 강도는 ${list(refusal.takes)} 입니다.`, en: `This model takes ${list(refusal.takes)}.` }
-        : { ko: '이 모델은 강도를 받지 않습니다.', en: 'This model takes no effort.' }
+        ? { ko: `이 모델이 지원하는 추론 강도는 ${list(refusal.takes)}입니다.`, en: `This model supports ${list(refusal.takes)}.` }
+        : { ko: '이 모델은 추론 강도 설정을 지원하지 않습니다.', en: 'This model does not support reasoning effort.' }
     case 'window_too_small':
       return {
         ko: `컨텍스트가 ${tokenWords(refusal.window)} 토큰뿐입니다. ${tokenWords(refusal.floor)} 토큰보다 크게 해 주세요.`,
@@ -81,8 +81,8 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'count_missing': {
       const account = accountName(settings, refusal.account)
       return {
-        ko: `${account.ko} 계정의 「동시에 부르는 수」를 정해 주세요.`,
-        en: `Set “Calls at once” of the ${account.en}.`,
+        ko: `${account.ko} 계정의 동시 호출 제한을 설정해 주세요.`,
+        en: `Set the concurrency limit for ${account.en}.`,
       }
     }
     // Nothing on this screen writes it, so the place in the file is named.
@@ -99,7 +99,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
         en: 'Not for internal jobs: nothing says whether it answers in a set form.',
       }
     case 'service_does_no_jobs':
-      return { ko: '이 서비스는 내부 작업에 쓸 수 없습니다.', en: 'This service is not for internal jobs.' }
+      return { ko: '이 제공자는 내부 작업에 쓸 수 없습니다.', en: 'This service is not for internal jobs.' }
     case 'cannot_judge':
       return CANNOT_JUDGE
     // Of images the server refuses a model that nobody has said it of, too.
@@ -114,7 +114,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
         en: 'This model is not known to make images. Choose another model.',
       }
     case 'limit_missing':
-      return { ko: `「${jobWords(refusal.job).name.ko}」 작업은 답 길이를 정해야 돌아갑니다.`, en: `“${jobWords(refusal.job).name.en}” runs only with a limit on its answers.` }
+      return { ko: `「${jobWords(refusal.job).name.ko}」 작업은 출력 길이를 정해야 돌아갑니다.`, en: `“${jobWords(refusal.job).name.en}” runs only with an output length limit.` }
     case 'invalid':
     case 'unreadable':
       return { ko: refusal.message, en: refusal.message }

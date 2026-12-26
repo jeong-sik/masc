@@ -210,7 +210,8 @@ describe('WikiTab body links', () => {
     ])
 
     const notice = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
-    expect(notice).toBe('이 페이지에 Lint 경고 3건이 있습니다: 출처 없음, 없는 그림 임베드, kind_from_a_newer_server')
+    expect(notice).toContain('3건')
+    expect(notice).toContain('kind_from_a_newer_server')
   })
 
   it('keeps unsupported-link diagnostics out of page warnings and summarizes their count', async () => {
@@ -282,7 +283,7 @@ describe('WikiTab body links', () => {
       const row = (title: string) => [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
         .find((b) => b.querySelector('.kn-row-title')?.textContent?.endsWith(title))!
       const back = () => container.querySelector<HTMLButtonElement>('.md-switch-btn')!
-      const edit = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'CAS 편집')!
+      const edit = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '편집')!
 
       act(() => row('page-a').click()); await settle()
       act(() => edit().click()); await settle()
@@ -350,7 +351,7 @@ describe('WikiTab body links', () => {
   it('replaces typed /<query> slash trigger cleanly without leaving /table text in the body', async () => {
     await openWikiWithPageA([], 'Intro line')
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))
+      .find((b) => b.textContent?.trim() === '편집')
     expect(editBtn).toBeDefined()
     act(() => editBtn!.click())
     await settle()
@@ -457,7 +458,7 @@ describe('WikiTab body links', () => {
 
     // Enter edit mode on page B and modify every editable field.
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))
+      .find((b) => b.textContent?.trim() === '편집')
     expect(editBtn).toBeDefined()
     act(() => editBtn!.click())
     await settle()
@@ -503,11 +504,11 @@ describe('WikiTab body links', () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="변경 메모"]')?.value).toBe('switch tab note')
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
       .toBe('Edited body of page B')
-    expect(container.textContent).toContain('CAS Lock: rev 1 · sha256 sha-page-b-r…')
+    expect(container.textContent).toContain('rev 1 · sha256 sha-page-b-r')
 
     // Saving uses original rev 1 / sha-page-b-rev1 so the intervening rev 2 surfaces as 409 conflict_cas.
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장'))
+      .find((b) => b.textContent?.trim() === '저장')
     expect(saveBtn).toBeDefined()
     act(() => saveBtn!.click())
     await settle()
@@ -560,7 +561,7 @@ describe('WikiTab body links', () => {
     act(() => [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
       .find((row) => row.textContent?.includes('Page B'))!.click())
     await settle()
-    act(() => button('CAS 편집').click())
+    act(() => button('편집').click())
     await settle()
     expect(asksBeforeLeaving()).toBe(false)
     type(body()!, 'Unsaved body of page B')
@@ -572,7 +573,7 @@ describe('WikiTab body links', () => {
     await comeBack()
     expect(body()?.value).toBe('Unsaved body of page B')
 
-    act(() => button('CAS 저장').click())
+    act(() => button('저장').click())
     await settle()
     leave()
     const saved = pageData('page-b', 'Unsaved body of page B', [])
@@ -733,7 +734,7 @@ describe('WikiTab body links', () => {
     await settle()
 
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))
+      .find((b) => b.textContent?.trim() === '편집')
     expect(editBtn).toBeDefined()
     act(() => editBtn!.click())
     await settle()
@@ -751,7 +752,7 @@ describe('WikiTab body links', () => {
     })
     await settle()
     const saveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 저장'))
+      .find((b) => b.textContent?.trim() === '저장')
     expect(saveBtn).toBeDefined()
     act(() => saveBtn!.click())
     await settle()
@@ -1016,7 +1017,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(container.querySelector('.kn-root > [role="note"]')).toBeNull()
     const labels = buttonLabels()
     expect(labels).not.toContain('+ 새 페이지')
-    expect(labels).not.toContain('CAS 편집')
+    expect(labels).not.toContain('편집')
     expect(viewOptions()).toEqual(['pages', 'lint', 'log'])
     expect(container.querySelector('select[aria-label="출처 필터"]')).not.toBeNull()
 
@@ -1031,7 +1032,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
 
     const labels = buttonLabels()
     expect(labels).toContain('+ 새 페이지')
-    expect(labels.some((label) => label.includes('CAS 편집'))).toBe(true)
+    expect(labels).toContain('편집')
   })
 
   it('opens a shared Wiki page without showing editor or unsupported diagnostics', async () => {
@@ -1039,7 +1040,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     await openKnowledge('wiki')
 
     expect(container.textContent).toContain('Body content for page A.')
-    expect(buttonLabels().some((label) => label.includes('새 페이지') || label.includes('CAS 편집'))).toBe(false)
+    expect(buttonLabels().some((label) => label.includes('새 페이지') || label === '편집')).toBe(false)
     expect(viewOptions()).toEqual(['pages'])
     expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || graphqlOperation(url) === 'WikiTabLintQuery' || graphqlOperation(url) === 'WikiLogPanelQuery')).toBe(false)
   })

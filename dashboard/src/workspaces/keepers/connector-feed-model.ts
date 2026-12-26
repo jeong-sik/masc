@@ -29,7 +29,7 @@ function otherCause(kind: KeeperTurnOtherCauseKind): string {
     case 'NOT_RECORDED': return '직접 요청이나 스스로 시작한 턴'
     default: {
       const unnamed: '%future added value' = kind
-      return `이 화면이 모르는 이유 (${unnamed})`
+      return `알 수 없는 이유 (${unnamed}). 페이지를 새로고침하세요.`
     }
   }
 }
@@ -58,7 +58,7 @@ export function causeOf({ cause }: Pick<FeedTurn, 'cause'>): Cause {
       }
     case 'KeeperTurnBoardCause':
       return {
-        kind: 'post', thread: 'post:' + cause.postId, words: '보드 글 · ' + (cause.post?.title ?? cause.postId),
+        kind: 'post', thread: 'post:' + cause.postId, words: 'Board 글 · ' + (cause.post?.title ?? cause.postId),
         path: entityPath(ROUTE.knowledgeBoard, cause.postId),
       }
     case 'KeeperTurnOtherCause': {
@@ -67,7 +67,7 @@ export function causeOf({ cause }: Pick<FeedTurn, 'cause'>): Cause {
     }
     default: {
       const unnamed: '%other' = cause.__typename
-      return { kind: 'other', thread: null, words: `이 화면이 모르는 이유 (${unnamed})` }
+      return { kind: 'other', thread: null, words: `알 수 없는 이유 (${unnamed}). 페이지를 새로고침하세요.` }
     }
   }
 }

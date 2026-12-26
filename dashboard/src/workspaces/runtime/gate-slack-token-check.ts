@@ -28,9 +28,9 @@ export function slackTokenCheckMessage(body: unknown): string | null {
   const tokenLabel = check.token === 'app' ? '앱 토큰(xapp-)' : '봇 토큰(xoxb-)'
   switch (check.outcome) {
     case 'refused':
-      return `Slack 이 ${tokenLabel}을 받지 않았습니다(${check.detail}). 아무것도 바꾸지 않았습니다.`
+      return `Slack이 ${tokenLabel}을 받지 않았습니다(${check.detail}). 아무것도 바꾸지 않았습니다.`
     case 'no_answer':
-      return `Slack 에 ${tokenLabel}을 확인하지 못했습니다(${check.detail}). 아무것도 바꾸지 않았습니다. 잠시 뒤 다시 저장하세요.`
+      return `Slack에 ${tokenLabel}을 확인하지 못했습니다(${check.detail}). 아무것도 바꾸지 않았습니다. 잠시 뒤 다시 저장하세요.`
   }
 }
 

@@ -38,7 +38,7 @@ export function DiscardKeeperEdits({ action, onCancel, onDiscard }: {
   return createPortal(html`
     <${DialogOverlay} labelledBy=${heading} describedBy=${description} initialFocusRef=${cancel}
       onClose=${onCancel} overlayClass="kp-modal-backdrop" panelClass="kp-modal kp-config-reload">
-      <h2 id=${heading}>${action === 'close' ? '그룹 설정을 닫을까요?' : '설정을 새로고침할까요?'}</h2>
+      <h2 id=${heading}>${action === 'close' ? '그룹 설정을 닫으시겠습니까?' : '설정을 새로고침하시겠습니까?'}</h2>
       <p id=${description}>저장하지 않은 변경이 사라집니다.</p>
       <div className="kp-lifecycle-bar">
         <button type="button" className="kp-btn-danger"

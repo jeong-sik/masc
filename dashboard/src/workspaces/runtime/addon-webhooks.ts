@@ -105,7 +105,7 @@ export const WEBHOOK_CREDENTIAL_STATUS_INFO: Readonly<Record<WebhookCredentialSt
   operator_authority_required: {
     label: '운영자 권한 필요',
     tone: 'warn',
-    detail: 'Webhook 연결은 선언에 operator_authority = true 가 켜져 있어야 동작합니다.',
+    detail: 'Webhook 연결은 선언에 operator_authority = true가 켜져 있어야 동작합니다.',
   },
   declaration_disabled: {
     label: '선언 꺼짐',
@@ -548,7 +548,7 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     category: '하드웨어/OS',
     defaultBindingId: 'bluetooth-in',
     defaultPort: 'bluetooth',
-    summary: 'macOS system_profiler / Linux bluetoothctl 로 블루투스 기기 연결·해제를 감지합니다.',
+    summary: 'macOS system_profiler / Linux bluetoothctl로 블루투스 기기 연결·해제를 감지합니다.',
     examples: ['AirPods', 'BLE 키보드', '근접 연결/해제'],
     defaultArgLabel: '기기 이름 필터 (선택)',
     defaultArgValue: '',
@@ -585,7 +585,7 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultBindingId: 'fs-watch',
     defaultPort: 'fs_watch',
     summary: '지정한 폴더의 파일 생성·수정·삭제를 심볼릭 링크 탈출 차단과 함께 감지해 잭을 울립니다.',
-    examples: ['다운로드 폴더', '드롭존', '로그/아티팩트 생성'],
+    examples: ['다운로드 폴더', '드롭존', '로그/산출물 생성'],
     defaultArgLabel: '감시 폴더 경로',
     defaultArgValue: './inbox',
   },
@@ -896,7 +896,7 @@ export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRout
   const skippedStdin = routes.length - usable.length
   if (usable.length === 0) {
     return skippedStdin > 0
-      ? '# stdin_pipe 는 파이프 입력 전용이라 개별 실행 명령을 사용해 주세요.'
+      ? '# stdin_pipe는 파이프 입력 전용이라 개별 실행 명령을 사용해 주세요.'
       : '# 연결된 시그널 트리거가 없습니다.'
   }
   const takenIds = new Set<string>()
@@ -924,7 +924,7 @@ export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRout
   }
   const lines: string[] = []
   if (skippedStdin > 0) {
-    lines.push('# 참고: stdin_pipe 는 파이프 입력 전용이라 묶음 실행에서 제외됐습니다 (개별 명령 사용).')
+    lines.push('# 참고: stdin_pipe는 파이프 입력 전용이라 묶음 실행에서 제외됐습니다 (개별 명령 사용).')
   }
   lines.push(
     ...envExports.map((line) => `${line} \\`),
@@ -938,7 +938,7 @@ export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRout
 function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {
   const value = record[field]
   if (typeof value !== 'boolean') {
-    throw new Error(`${context}: "${field}" 필드는 필수 boolean 입니다 (${describeWireType(value)} 수신).`)
+    throw new Error(`${context}: "${field}" 필드는 필수 boolean입니다 (${describeWireType(value)} 수신).`)
   }
   return value
 }
@@ -972,19 +972,19 @@ function expectNullableIntField(record: Record<string, unknown>, field: string, 
 
 function decodeDirection(raw: string, context: string): 'inbound' | 'outbound' {
   if (raw === 'inbound' || raw === 'outbound') return raw
-  throw new Error(`${context}: 알 수 없는 Webhook 방향 "${raw}" 입니다.`)
+  throw new Error(`${context}: 알 수 없는 Webhook 방향 "${raw}"입니다.`)
 }
 
 function decodeProtocol(raw: string, context: string): WebhookProtocol {
   const found = WEBHOOK_PROTOCOLS.find((p) => p === raw)
   if (found !== undefined) return found
-  throw new Error(`${context}: 알 수 없는 Webhook 프로토콜 "${raw}" 입니다.`)
+  throw new Error(`${context}: 알 수 없는 Webhook 프로토콜 "${raw}"입니다.`)
 }
 
 function decodeCredentialStatus(raw: string, context: string): WebhookCredentialStatus {
   const found = WEBHOOK_CREDENTIAL_STATUSES.find((status) => status === raw)
   if (found === undefined) {
-    throw new Error(`${context}: 알 수 없는 Webhook 키 상태 "${raw}" 입니다.`)
+    throw new Error(`${context}: 알 수 없는 Webhook 키 상태 "${raw}"입니다.`)
   }
   return found
 }
@@ -996,7 +996,7 @@ function decodeIdentity(raw: unknown, context: string): WebhookIdentity {
   if (kind === 'keeper') {
     return { kind: 'keeper', keeper: expectRequiredStringField(rec, 'keeper', context) }
   }
-  throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}" 입니다.`)
+  throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}"입니다.`)
 }
 
 function decodeCondition(raw: Record<string, unknown>, context: string): WebhookCondition {
@@ -1105,7 +1105,7 @@ export function decodeProvisionReceipt(raw: unknown, context: string): Provision
   const rec = expectWireRecord(raw, context)
   const state = expectRequiredStringField(rec, 'state', context)
   if (state !== 'provisioned') {
-    throw new Error(`${context}: 예상치 못한 응답 상태 "${state}" 입니다.`)
+    throw new Error(`${context}: 예상치 못한 응답 상태 "${state}"입니다.`)
   }
   return {
     state,
@@ -1154,7 +1154,7 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
   const rec = expectWireRecord(raw, context)
   const state = expectRequiredStringField(rec, 'state', context)
   if (state !== 'retained' && state !== 'already_retained') {
-    throw new Error(`${context}: 예상치 못한 응답 상태 "${state}" 입니다.`)
+    throw new Error(`${context}: 예상치 못한 응답 상태 "${state}"입니다.`)
   }
   const eventId = expectRequiredStringField(rec, 'event_id', context)
   if (!eventId.trim()) {
@@ -1196,7 +1196,7 @@ function expectNullableNumber(rec: Record<string, unknown>, field: string, conte
 
 function expectTunnelProviderId(raw: string, context: string): WebhookTunnelProviderId {
   if (raw === 'cloudflared' || raw === 'tailscale_funnel') return raw
-  throw new Error(`${context}: 지원하지 않는 터널 공급자 "${raw}" 입니다.`)
+  throw new Error(`${context}: 지원하지 않는 터널 제공자 "${raw}"입니다.`)
 }
 
 export function decodeWebhookTunnelStatus(
@@ -1206,13 +1206,13 @@ export function decodeWebhookTunnelStatus(
   const rec = expectWireRecord(raw, context)
   const stateRaw = expectRequiredStringField(rec, 'state', context)
   if (stateRaw !== 'stopped' && stateRaw !== 'starting' && stateRaw !== 'running') {
-    throw new Error(`${context}: 예상치 못한 터널 상태 "${stateRaw}" 입니다.`)
+    throw new Error(`${context}: 예상치 못한 터널 상태 "${stateRaw}"입니다.`)
   }
   const providerRaw = expectNullableString(rec, 'provider', context)
   const provider = providerRaw !== null ? expectTunnelProviderId(providerRaw, context) : null
   const effectiveSourceRaw = expectRequiredStringField(rec, 'effective_source', context)
   if (effectiveSourceRaw !== 'tunnel' && effectiveSourceRaw !== 'configured' && effectiveSourceRaw !== 'none') {
-    throw new Error(`${context}: 예상치 못한 공개 주소 출처 "${effectiveSourceRaw}" 입니다.`)
+    throw new Error(`${context}: 예상치 못한 공개 주소 출처 "${effectiveSourceRaw}"입니다.`)
   }
   const providersRaw = expectRequiredArrayField<unknown>(rec, 'available_providers', context)
   const availableProviders: WebhookTunnelProviderAvailability[] = providersRaw.map((entry, idx) => {
@@ -1272,7 +1272,7 @@ export function stopWebhookTunnel(): Promise<Result<WebhookTunnelStatus, ApiErro
 
 function expectRemoteProvider(raw: string, context: string): RemoteWebhookProvider {
   if (raw === 'github' || raw === 'linear') return raw
-  throw new Error(`${context}: 지원하지 않는 원격 공급자 "${raw}" 입니다.`)
+  throw new Error(`${context}: 지원하지 않는 원격 제공자 "${raw}"입니다.`)
 }
 
 export function decodeRemoteWebhookTargets(
@@ -1302,7 +1302,7 @@ export function decodeRemoteWebhookTargets(
     const item = expectWireRecord(entry, itemCtx)
     const kind = expectRequiredStringField(item, 'kind', itemCtx)
     if (kind !== 'repositories_token' && kind !== 'keeper') {
-      throw new Error(`${itemCtx}: 예상치 못한 인증 종류 "${kind}" 입니다.`)
+      throw new Error(`${itemCtx}: 예상치 못한 인증 종류 "${kind}"입니다.`)
     }
     return {
       kind,
@@ -1668,7 +1668,7 @@ function checkWebhookDraft(
 
   if (!info.outboundSupported) return err(`${info.shortLabel} 연결은 수신 전용입니다.`)
   if (siblings.some((b) => b.direction === 'outbound' && b.port === port)) {
-    return err(`발신 동작 포트 "${port}" 는 이미 다른 발신 연결이 사용 중입니다.`)
+    return err(`발신 동작 포트 "${port}"은(는) 이미 다른 발신 연결이 사용 중입니다.`)
   }
   const destination = draft.destination.trim()
   if (!isValidWebhookDestination(destination)) {
@@ -1778,7 +1778,7 @@ export function buildWebhookCurlExample(
     case 'standard_v1': {
       const b64 = cleanSecret.startsWith('whsec_') && cleanSecret.length > 'whsec_'.length
         ? shellQuote(cleanSecret.slice('whsec_'.length))
-        : '"<whsec_뒤-base64>" # 예: whsec_XXXX 에서 XXXX 부분'
+        : '"<whsec_뒤-base64>" # 예: whsec_XXXX에서 XXXX 부분'
       return [
         `SECRET_B64=${b64}`,
         'ID="msg_test_001"; TS=$(date +%s)',
@@ -1849,7 +1849,7 @@ export function buildWebhookCurlExample(
         '  --data-binary "$BODY"',
       ].join('\n')
     case 'discord_v1':
-      return '# discord_v1 은 발신(outbound) 전용입니다.'
+      return '# discord_v1은 발신(outbound) 전용입니다.'
   }
 }
 

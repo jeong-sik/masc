@@ -1180,7 +1180,7 @@ export function GoalsTab(props: GoalsTabProps) {
                     label: '원본 검사',
                     onSelect: () => props.onInspect({
                       title: `Goal: ${selectedGoal.title}`,
-                      subtitle: `${selectedGoal.id} · ${selectedGoal.phase}`,
+                      subtitle: `${selectedGoal.id} · ${goalPhaseLabel(selectedGoal.phase)}`,
                       kind: 'goal',
                       data: selectedGoal,
                     }),
@@ -1241,10 +1241,10 @@ export function GoalsTab(props: GoalsTabProps) {
           <section className="wk-section" aria-label="측정 절차 및 기준 심사">
             <div className="wk-section-head">
               <h3 className="wk-section-title">측정 절차 및 기준 심사</h3>
-              ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span className="wk-badge wk-badge--ok">Viable</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span className="wk-badge wk-badge--err">Needs Revision</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'viable' && html`<span className="wk-badge wk-badge--ok">유효</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'needs_revision' && html`<span className="wk-badge wk-badge--err">수정 필요</span>`}
               ${selectedGoal.criterionVerdict.kind === 'pending' && html`<span className="wk-badge wk-badge--idle">${selectedGoal.criterionVerdict.state}</span>`}
-              ${selectedGoal.criterionVerdict.kind === 'unavailable' && html`<span className="wk-badge wk-badge--warn">Unavailable</span>`}
+              ${selectedGoal.criterionVerdict.kind === 'unavailable' && html`<span className="wk-badge wk-badge--warn">확인 불가</span>`}
               <button
                 type="button"
                 className="btn-ghost"
@@ -1303,7 +1303,7 @@ export function GoalsTab(props: GoalsTabProps) {
           ${!sharedReadOnly && selectedGoal.phase === 'Awaiting_confirmation' && html`
             <section className="wk-section" aria-label="목표 최종 완료 확인">
               <div className="wk-section-head">
-                <h3 className="wk-section-title">Goal Completion Confirmation</h3>
+                <h3 className="wk-section-title">Goal 완료 확인</h3>
                 <div className="wk-pane-status-slot">
                   ${renderSyncPill(confirmationSyncPill)}
                 </div>
@@ -1320,7 +1320,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 `}
                 ${canAdminGoal && html`
                   <button type="button" className="btn-ghost" disabled=${!goalsCurrent} onClick=${() => void loadConfirmation(selectedGoal.id, goalObservation)}>
-                    증거 다시 읽기
+                    증거 다시 불러오기
                   </button>
                 `}
               </div>
@@ -1444,12 +1444,12 @@ export function GoalsTab(props: GoalsTabProps) {
 
           <section className="wk-section" aria-label="연결 Task 검증 판정">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">Verification Verdicts <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
+              <h3 className="wk-section-title">검증 판정 <span className="wk-chip-count">(${relatedVerificationsKnown ? relatedVerifications.length : '—'})</span></h3>
             </div>
             ${!canReadVerificationList
               ? html`<div className="wk-notice wk-notice--info">${sharedReadOnly
                 ? '이 서버는 검증 대기열을 제공하지 않습니다.'
-                : '워크스페이스 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.'}</div>`
+                : '작업 공간 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.'}</div>`
               : html`
                   <${ReadState}
                     reads=${[{

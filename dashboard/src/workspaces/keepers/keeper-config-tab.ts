@@ -133,7 +133,7 @@ function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
             <h3>${resolveCopy(KEEPER_GROUP_COPY.settings)}</h3>
           </div>
           <p className="kp-roster-sub kp-wrap-text">
-            개인 Keeper의 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
+            개인 Keeper의 설정은 소유자가 <strong>개인 Keeper</strong> 범위에서 관리합니다.
           </p>
         </section>
       ` : html`
@@ -670,7 +670,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             ${!canReadOAuth
               ? html`
                   <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
-                    로그인한 멤버만 연결을 볼 수 있습니다.
+                    로그인한 구성원만 연결을 볼 수 있습니다.
                   </div>
                 `
               : html`
@@ -687,7 +687,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 <span className="ap-error" role="alert">
                   ${providers ? '마지막 연결 목록 · 갱신 실패' : '연결 조회 실패'} · ${providerReadError}
                 </span>
-                <${RefreshButton} label="연결 다시 읽기" onRefresh=${loadProviders} />
+                <${RefreshButton} label="연결 다시 불러오기" onRefresh=${loadProviders} />
               </div>
             `}
             ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}

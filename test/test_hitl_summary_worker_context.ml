@@ -10,10 +10,11 @@ module Schema = Masc.Keeper_structured_output_schema
 module Worker = Masc.Hitl_summary_worker
 module Request = Masc.Hitl_summary_request
 module Original = Masc.Hitl_judge_original
+module Declared = Masc.Keeper_declared_instructions
 
 let request_message_texts entry =
   let system_prompt =
-    match Original.system_prompt ~tells_place:false with
+    match Original.system_prompt ~tells_place:false ~tells_instructions:false with
     | Ok prompt -> prompt
     | Error detail -> fail detail
   in
@@ -326,6 +327,57 @@ let test_context_bundle_is_exact () =
     (bundle |> member "request_context");
   check yojson "context is whole" (`Bool false) (bundle |> member "partial_context");
   check yojson "no derived classification" `Null (bundle |> member "classification")
+;;
+
+(* An approval can wait while the operator edits the files, so the judge hears
+   the text of now, not one the row kept. *)
+let test_the_judge_is_told_what_the_keeper_is_there_to_do () =
+  with_temp_dir "hitl-instructions" @@ fun base_path ->
+  install_queue base_path;
+  let entry = pending_entry ~base_path () in
+  let declare ?group instructions =
+    declare_keeper ?group ~base_path ~instructions entry.keeper_name
+  in
+  let told label expected =
+    check (option yojson) label expected
+      (Request.instructions_told (Request.capture_context_bundle ~entry))
+  in
+  let untold label =
+    let newest = (Log.Ring.bounds ()).total - 1 in
+    told label None;
+    let why =
+      match Declared.read ~base_path ~keeper_name:entry.keeper_name with
+      | Ok (_ : Declared.t) -> fail (label ^ ": both texts read")
+      | Error detail -> detail
+    in
+    check bool (label ^ ": the operator can read why") true
+      (List.exists
+         (fun (line : Log.Ring.entry) ->
+            Option.equal String.equal line.keeper_name (Some entry.keeper_name)
+            && Astring.String.is_infix ~affix:why line.message)
+         (Log.Ring.recent ~min_level:(Log.level_to_int Log.Warn) ~since_seq:newest ()))
+  in
+  untold "nothing is said of a declaration that is not there";
+  declare "Host the evening show.";
+  told "its own instructions" (Some (`Assoc [ "keeper", `String "Host the evening show." ]));
+  save_in_masc ~base_path "config/groups/radio.toml"
+    "[group]\nname = \"Radio\"\ninstructions = \"Read the queue first.\"\n";
+  save_in_masc ~base_path (Printf.sprintf "secrets/%s/env/STUDIO_TOKEN" entry.keeper_name)
+    "synthetic-value-of-the-studio-door\n";
+  declare ~group:"radio"
+    "Host the late show. The door opens with synthetic-value-of-the-studio-door.";
+  told "the edited text, its group's, and no secret"
+    (Some
+       (`Assoc
+         [ "keeper", `String "Host the late show. The door opens with [REDACTED]."
+         ; "group", `String "Read the queue first."
+         ]));
+  save_in_masc ~base_path "config/groups/radio.toml" "[group\n";
+  untold "no half of it while the group's file does not read";
+  declare ~group:"nobody" "Host the late show.";
+  untold "nor while its group has no file";
+  declare ~group:"Not a group id" "Host the show at noon.";
+  untold "nor while what it names is no group id"
 ;;
 
 let write_registered_masc_catalog base_path =
@@ -805,7 +857,9 @@ let test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema 
 let test_judge_effect_prompt_comes_from_registry () =
   Prompt_registry.set_markdown_dir
     (Masc_test_deps.source_path "config/prompts");
-  match Worker.For_testing.system_prompt ~tells_place:false with
+  match
+    Worker.For_testing.system_prompt ~tells_place:false ~tells_instructions:false
+  with
   | Error detail -> fail ("Gate judgment prompt unavailable: " ^ detail)
   | Ok prompt ->
     check bool "prompt is non-empty" true (String.trim prompt <> "");
@@ -825,6 +879,7 @@ let test_judge_effect_prompt_comes_from_registry () =
       (Prompt_registry.render_prompt_template Prompt_names.judge_effect
          [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker
          ; "destination", ""
+         ; "keeper_instructions", ""
          ])
       (Ok prompt);
     (* A field name, not wording: the judge reads who sent a message under
@@ -876,6 +931,8 @@ let suites =
     , [ test_case "typed judgments" `Quick test_parse_typed_judgments
       ; test_case "invalid judgment fails loud" `Quick test_invalid_judgment_fails_loud
       ; test_case "exact context bundle" `Quick test_context_bundle_is_exact
+      ; test_case "the judge is told what the Keeper is there to do" `Quick
+            test_the_judge_is_told_what_the_keeper_is_there_to_do
       ; test_case "host context identifies registered clone" `Quick
             test_host_context_identifies_registered_clone_and_destination_state
       ; test_case "host context reads repositories from remote syntax and gh --repo" `Quick

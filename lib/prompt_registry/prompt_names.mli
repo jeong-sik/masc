@@ -13,8 +13,10 @@ val judge_board : string
 
 val judge_effect : string
 (** Approve, deny, or escalate one exact Keeper external effect. Variables:
-    [input_speaker], the text of {!judge_input_speaker}, and [destination], the
-    text of {!judge_destination} where a place is told. *)
+    [input_speaker], the text of {!judge_input_speaker}, [destination], the
+    text of {!judge_destination} where a place is told, and
+    [keeper_instructions], the text of {!judge_keeper_instructions} where they
+    are told. *)
 
 val judge_input_speaker : string
 (** What the host's mark on a user message says about who sent it. The judges
@@ -24,6 +26,10 @@ val judge_input_speaker : string
 val judge_destination : string
 (** What the host tells the same two judges of the place where a call leaves its
     words. A judge that is told no place does not get this text either. *)
+
+val judge_keeper_instructions : string
+(** What the Keeper's instructions say to the judge of {!judge_effect}, and what
+    they leave open. A judge that is shown none does not get this text either. *)
 
 val judge_tool_call : string
 (** What a patch's judge is told before it judges one tool call. Variables:

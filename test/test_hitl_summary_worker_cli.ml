@@ -7,6 +7,8 @@ module Q = Masc.Keeper_approval_queue
 module QT = Keeper_approval_queue_rules_types
 
 module Worker = Masc.Hitl_summary_worker
+module Request = Masc.Hitl_summary_request
+module Runs = Masc.Exact_lane_run_registry
 
 module Original = Masc.Hitl_judge_original
 module Slot_scheduler = Llm_provider.Slot_scheduler
@@ -329,10 +331,10 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
        | _ -> fail "the cli summary did not complete the durable attempt")
 ;;
 
-(* A judge that is told no place reads nothing of places, not even their field. *)
-let test_a_place_is_explained_where_the_row_has_one () =
+(* A judge that is not shown a field reads nothing of it, not even its name. *)
+let test_a_field_is_explained_where_the_question_has_it () =
   run_eio @@ fun ~sw:_ ~net ~clock ->
-  with_temp_dir "hitl-cli-place" @@ fun base_path ->
+  with_temp_dir "hitl-cli-field" @@ fun base_path ->
   Fun.protect
     ~finally:Q.For_testing.reset_runtime_state
     (fun () ->
@@ -342,7 +344,7 @@ let test_a_place_is_explained_where_the_row_has_one () =
        with_cli_runtimes @@ fun () ->
        publish_unreachable_lane_with_cli ~cli_only:true
          ~official_clients:[ cli_primary ]
-         ~source:"hitl-cli-place" ();
+         ~source:"hitl-cli-field" ();
        let text_for entry =
          let told = ref None in
          let runner ~runtime:_ ~system_prompt ~output_schema:_ ~prompt:_ =
@@ -362,15 +364,77 @@ let test_a_place_is_explained_where_the_row_has_one () =
          | Some text -> text
        in
        let holds affix text = Astring.String.is_infix ~affix text in
-       let place = `Assoc [ "place", `String "masc" ] in
-       check bool "what a place means, for a call that says its place" true
-         (holds
-            (Prompt_registry.get_prompt Prompt_names.judge_destination)
-            (text_for (pending_entry ~destination:place ~base_path ())));
-       check bool "nothing of places, for a call that does not" false
-         (holds
-            ("`" ^ Masc.Keeper_gate.destination_key ^ "`")
-            (text_for (pending_entry ~input_tag:"no place" ~base_path ()))))
+       let explained field ~slot ~told ~untold =
+         let name = "`" ^ field ^ "`" and meaning = Prompt_registry.get_prompt slot in
+         check bool (slot ^ " names its field") true (holds name meaning);
+         check bool ("what " ^ field ^ " means, for a question that has it") true
+           (holds meaning (text_for told));
+         check bool ("nothing of " ^ field ^ ", for a question that does not") false
+           (holds name (text_for untold))
+       in
+       explained Masc.Keeper_gate.destination_key ~slot:Prompt_names.judge_destination
+         ~told:
+           (pending_entry ~destination:(`Assoc [ "place", `String "masc" ]) ~base_path ())
+         ~untold:(pending_entry ~input_tag:"no place" ~base_path ());
+       declare_keeper ~base_path ~instructions:"Host the evening show." "declared";
+       explained Request.instructions_key ~slot:Prompt_names.judge_keeper_instructions
+         ~told:(pending_entry ~keeper_name:"declared" ~base_path ())
+         ~untold:(pending_entry ~input_tag:"no declaration" ~base_path ()))
+;;
+
+(* The row keeps no copy of the instructions and their file can change, so the
+   record of the run is where a verdict leads back to what the judge read. *)
+let test_a_run_records_the_instructions_that_the_judge_read () =
+  run_eio @@ fun ~sw ~net:_ ~clock ->
+  with_temp_dir "hitl-cli-record" @@ fun base_path ->
+  Fun.protect
+    ~finally:Q.For_testing.reset_runtime_state
+    (fun () ->
+       install_queue base_path;
+       Prompt_registry.set_markdown_dir
+         (Masc_test_deps.source_path "config/prompts");
+       with_cli_runtimes @@ fun () ->
+       publish_unreachable_lane_with_cli ~cli_only:true
+         ~official_clients:[ cli_primary ]
+         ~source:"hitl-cli-record" ();
+       let keeper_name = "recorded-host" in
+       let declare instructions = declare_keeper ~base_path ~instructions keeper_name in
+       declare "Host the evening show.";
+       let asked = ref "" in
+       let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt =
+         asked := prompt;
+         declare "Host the late show.";
+         Ok (Yojson.Safe.to_string (judgment_json "approve"))
+       in
+       let finished = ref false in
+       (match
+          Worker.For_testing.spawn_with_queue_ops
+            ~queue_ops:(exact_queue_ops ())
+            ~cli_runner:runner
+            ~sw
+            ~entry:(pending_entry ~keeper_name ~base_path ())
+            ~on_summary:ignore
+            ~on_finish:(fun (_ : Worker.finish_outcome) -> finished := true)
+            ()
+        with
+        | Ok Worker.Worker_forked -> ()
+        | Error detail -> fail detail);
+       await_condition ~clock ~failure:"the judge did not finish" (fun () -> !finished);
+       let runs = Runs.global () in
+       let recorded (run : Runs.run) =
+         if String.equal run.actor keeper_name
+         then
+           Runs.get runs ~run_id:run.run_id
+           |> Option.map (fun (run : Runs.run) ->
+             let (Runs.Exact_input payload) = run.input in
+             Yojson.Safe.Util.member Request.instructions_key payload)
+         else None
+       in
+       check bool "the judge reads the text of the moment it is asked" true
+         (Astring.String.is_infix ~affix:"Host the evening show." !asked);
+       check (list yojson) "what the judge read, not what the file says now"
+         [ `Assoc [ "keeper", `String "Host the evening show." ] ]
+         (List.filter_map recorded (Runs.list_runs runs)))
 ;;
 
 (* A body the provider parser cannot read is a failure of the provider's
@@ -897,8 +961,10 @@ let suites =
             (fun () -> test_cli_slot_answers_after_catalog_exhaustion ())
       ; test_case "CLI-only Host Gate completes its durable judgment" `Quick
             (fun () -> test_cli_slot_answers_after_catalog_exhaustion ~cli_only:true ())
-      ; test_case "a place is explained where the row has one" `Quick
-            test_a_place_is_explained_where_the_row_has_one
+      ; test_case "a field is explained where the question has it" `Quick
+            test_a_field_is_explained_where_the_question_has_it
+      ; test_case "a run records the instructions that the judge read" `Quick
+            test_a_run_records_the_instructions_that_the_judge_read
       ; test_case "an invalid provider response runs the CLI slot" `Quick
             test_invalid_provider_response_runs_cli
       ; test_case

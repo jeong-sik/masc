@@ -124,15 +124,44 @@ let drop_thinking_blocks ?(keep_newest = 0) context =
   stripped, !dropped
 ;;
 
-let project_context_bundle ~host_context ~keep_newest ~(entry : pending_approval) =
+let instructions_key = "keeper_instructions"
+
+let instructions_told = Json_util.assoc_member_opt instructions_key
+
+(* The judge weighs whether a call belongs to the work this Keeper was given.
+   Tasks and Goals say so for some of that work. The rest is written in the
+   Keeper's instructions, and without them the judge asked a person whether a
+   radio host may host the radio. Read when the judge is asked: the row holds no
+   copy, and the text in force is the one that counts. *)
+let declared_instructions (entry : pending_approval) =
+  let read () =
+    Keeper_declared_instructions.read
+      ~base_path:entry.audit_base_path
+      ~keeper_name:entry.keeper_name
+  in
+  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
+  | Ok { keeper; group } ->
+    let group = Option.map (fun text -> "group", `String text) group in
+    [ instructions_key, `Assoc (("keeper", `String keeper) :: Option.to_list group) ]
+  | Error detail ->
+    Log.Keeper.warn
+      ~keeper_name:entry.keeper_name
+      "the judge of a call is not told what this Keeper is there to do: %s"
+      detail;
+    []
+;;
+
+let project_context_bundle ~host_context ~instructions ~keep_newest
+      ~(entry : pending_approval) =
   let request_identity =
-    [ "keeper_name", `String entry.keeper_name
-    ; "tool_name", `String entry.tool_name
-    ; "turn_id", Json_encode.int_opt entry.turn_id
-    ; "task_id", Json_encode.string_opt entry.task_id
-    ; "goal_id", Json_encode.string_opt entry.goal_id
-    ; "input", entry.input
-    ]
+    [ "keeper_name", `String entry.keeper_name ]
+    @ instructions
+    @ [ "tool_name", `String entry.tool_name
+      ; "turn_id", Json_encode.int_opt entry.turn_id
+      ; "task_id", Json_encode.string_opt entry.task_id
+      ; "goal_id", Json_encode.string_opt entry.goal_id
+      ; "input", entry.input
+      ]
     @
     (* When the Gate ran the request boxed first, the judge is
        shown what the box refused -- the status and the program's own stderr
@@ -195,6 +224,7 @@ let rec redact_json_atoms ~redact_text = function
 
 let capture_context_bundle ~(entry : pending_approval) =
   let host_context = Keeper_gate_host_context.for_approval entry in
+  let instructions = declared_instructions entry in
   let keep_newest =
     match entry.request_context with
     | Some _ -> File_setting.(read judge_thinking_blocks)
@@ -220,7 +250,7 @@ let capture_context_bundle ~(entry : pending_approval) =
     let masked = redact_text printed in
     name, (if String.equal printed masked then value else `String masked)
   in
-  match project_context_bundle ~host_context ~keep_newest ~entry with
+  match project_context_bundle ~host_context ~instructions ~keep_newest ~entry with
   | `Assoc fields -> `Assoc (List.map redact_field fields)
   | value -> value
 ;;

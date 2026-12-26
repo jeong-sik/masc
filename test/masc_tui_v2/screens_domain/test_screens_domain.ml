@@ -3326,11 +3326,11 @@ let test_sandbox_d5_progressive_disclosure () =
     { empty_snap with volume_gc_report = Some (`Assoc [ "left_volumes", `Assoc fields ]) }
   in
   let left_volumes fields =
-    with_left_volumes fields
-    |> Sandbox_inspection.left_volumes
+    let snap = with_left_volumes fields in
+    let layout = Sandbox_inspection.summary_layout ~wide:false snap in
+    Sandbox_inspection.left_volumes snap
     |> Option.map (fun state ->
-      let _, warning = Infra_sandboxes_view.left_volumes_notice ~lang:Say.Lang_en state in
-      state, warning)
+      state, List.exists snd layout.volume_lines)
   in
   let counts count size_bytes size_unknown records_not_read =
     [ "count", `Int count; "size_bytes", `Int size_bytes; "size_unknown", `Int size_unknown;
@@ -3365,6 +3365,31 @@ let test_sandbox_d5_progressive_disclosure () =
         ];
     }
   in
+  let busy_partial =
+    let report =
+      `Assoc
+        [ "left_volumes", `Assoc (counts 3 measured.size_bytes 1 2)
+        ; "outcome", `String "failed"
+        ; "reason", `String "no image" ]
+    in
+    { catalog_unavail_snap with
+      microvm_declared = 1;
+      microvm_running = 1;
+      microvm_guests = [ guest ];
+      host_storage = Some alert_storage;
+      volume_gc_report = Some report }
+  in
+  List.iter
+    (fun wide ->
+      let layout = Sandbox_inspection.summary_layout ~wide busy_partial in
+      Alcotest.(check bool) "a partial count does not mask a disk alert" true layout.storage_first;
+      Alcotest.(check bool) "only the independent GC outcome remains" true
+        (layout.gc_details =
+           Some (`Assoc [ "outcome", `String "failed"; "reason", `String "no image" ]));
+      Alcotest.(check bool) "an unread record without other GC details" true
+        ((Sandbox_inspection.summary_layout ~wide (with_left_volumes (counts 0 0 0 1))).gc_details
+         = None))
+    [ true; false ];
   let catalog_unavail_wide =
     Sandbox_inspection.summary_layout ~wide:true
       catalog_unavail_snap
@@ -3408,11 +3433,12 @@ let test_sandbox_d5_progressive_disclosure () =
                           (Say.lang_code lang))
                 grid)
             [ Say.Lang_ko; Say.Lang_en ])
-        [ (140, 40); (90, 28) ])
+        [ (140, 40); (100, 28); (90, 28) ])
     [
       ("Sandboxes/empty", empty_snap);
       ("Sandboxes/records-unread", with_left_volumes (counts 0 0 0 1));
       ("Sandboxes/partial", with_left_volumes (counts 3 measured.size_bytes 1 2));
+      ("Sandboxes/partial-with-alert", busy_partial);
       ( "Sandboxes/vm-alert"
       , {
           empty_snap with

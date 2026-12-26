@@ -74,6 +74,13 @@ module Strict : sig
   val lstat_any : string -> version option
   val same_version : version -> version -> bool
 
+  val settled : now:float -> version -> bool
+  (** Whether the file's last change is far enough before [now] that a later
+      change gets a different version. File clocks move in steps, so two
+      writes within one step leave the same times, and a value read between
+      them would pass for the second. A read that began at [now] saw all of a
+      settled version. *)
+
   type 'a t
   type read_stamp
 
@@ -84,9 +91,9 @@ module Strict : sig
   val load_regular :
     'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
   (** Like {!load}, following symlinks via [Unix.stat] and caching only regular
-      files ([Unix.S_REG]) whose full {!version} matches before and after
-      [decode]. Errors, missing paths, and non-regular entries are never kept
-      and drop any stale cached entry for [path]. *)
+      files ([Unix.S_REG]) whose full {!version} was {!settled} when the read
+      began and matches after [decode]. Errors, missing paths, and non-regular
+      entries are never kept and drop any stale cached entry for [path]. *)
 
   val load_lstat_regular :
     'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
@@ -101,7 +108,8 @@ module Strict : sig
   val stamp_regular : 'a t -> string -> read_stamp option
   (** Capture the current invalidation epoch and regular-file {!version} before
       reading [path] manually. Pair with {!remember_regular} after a successful
-      decode. *)
+      decode. [None] when what this read finds must not be kept: [path] is not
+      a regular file, or its version is not {!settled}. *)
 
   val remember_regular : 'a t -> string -> read_stamp -> 'a -> unit
   (** Publish [value] for [path] only when [stat_regular path] still matches

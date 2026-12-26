@@ -31,7 +31,6 @@ let commit config path document =
   | Error refusal -> raise (Sys_error (lease_commit_refusal_to_string refusal))
   | Ok (Error detail) -> raise (Sys_error detail)
   | Ok (Ok {mirror_error}) ->
-      note_workspace_state_written ();
       Option.iter (fun detail ->
         Log.Workspace.warn "workspace state committed but local mirror failed: %s" detail)
         mirror_error

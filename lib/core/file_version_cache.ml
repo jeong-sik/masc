@@ -220,6 +220,13 @@ module Strict = struct
     | exception Unix.Unix_error _ -> None
   ;;
 
+  (* Wider than one step of the coarsest file clock in use (4 ms on ext4). *)
+  let settle_window_s = 0.05
+
+  let settled ~now version =
+    now -. version.mtime >= settle_window_s && now -. version.ctime >= settle_window_s
+  ;;
+
   let same_version left right =
     left.device = right.device
     && left.inode = right.inode
@@ -337,6 +344,7 @@ module Strict = struct
 
   let rec load_slow ~inspect t path ~decode =
     let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
+    let now = Unix.gettimeofday () in
     let current = inspect path in
     match lookup t path ~seen current with
     | None -> load_slow ~inspect t path ~decode
@@ -349,7 +357,8 @@ module Strict = struct
          | Ok value, Some before ->
            completion :=
              (match inspect path with
-              | Some after when same_version before after -> Publish value
+              | Some after when same_version before after ->
+                if settled ~now before then Publish value else Leave_unfilled
               | Some _ | None -> File_changed)
          | Ok _, None | Error _, (Some _ | None) -> ());
         decoded)
@@ -411,9 +420,11 @@ module Strict = struct
 
   let stamp_regular t path =
     let stamp_forget_gen = Atomic.get t.forget_gen in
-    Option.map
-      (fun stamp_version -> { stamp_version; stamp_forget_gen })
-      (stat_regular path)
+    let now = Unix.gettimeofday () in
+    match stat_regular path with
+    | Some stamp_version when settled ~now stamp_version ->
+      Some { stamp_version; stamp_forget_gen }
+    | Some _ | None -> None
   ;;
 
   let remember_regular t path stamp value =

@@ -83,124 +83,30 @@ module Application_store = Keeper_approval_rule_application_store
 
 let rule_identity_matches = Application_store.rule_identity_matches
 
-type rules_file_stamp =
-  { rfs_dev : int
-  ; rfs_ino : int
-  ; rfs_size : int
-  ; rfs_mtime : float
-  ; rfs_ctime : float
-  ; rfs_perm : int
-  ; rfs_uid : int
-  ; rfs_gid : int
-  }
-
-let equal_rules_file_stamp a b =
-  a.rfs_dev = b.rfs_dev
-  && a.rfs_ino = b.rfs_ino
-  && a.rfs_size = b.rfs_size
-  && Float.equal a.rfs_mtime b.rfs_mtime
-  && Float.equal a.rfs_ctime b.rfs_ctime
-  && a.rfs_perm = b.rfs_perm
-  && a.rfs_uid = b.rfs_uid
-  && a.rfs_gid = b.rfs_gid
-;;
-
-let rules_lstat_regular path =
-  match Unix.lstat path with
-  | st ->
-    (match st.Unix.st_kind with
-     | Unix.S_REG ->
-       Some
-         { rfs_dev = st.Unix.st_dev
-         ; rfs_ino = st.Unix.st_ino
-         ; rfs_size = st.Unix.st_size
-         ; rfs_mtime = st.Unix.st_mtime
-         ; rfs_ctime = st.Unix.st_ctime
-         ; rfs_perm = st.Unix.st_perm
-         ; rfs_uid = st.Unix.st_uid
-         ; rfs_gid = st.Unix.st_gid
-         }
-     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-       None)
-  | exception Unix.Unix_error _ -> None
-;;
-
-let rules_stamp_is_settled ~now stamp =
-  now -. stamp.rfs_mtime > 0.05 && now -. stamp.rfs_ctime > 0.05
-;;
-
-let rules_cache_max_entries = 32
-let rules_cache_mu = Stdlib.Mutex.create ()
-let rules_cache_forget_gen = Atomic.make 0
-
-let rules_cache : (string, rules_file_stamp * Application_store.t) Hashtbl.t =
-  Hashtbl.create 8
-;;
-
-let forget_rules_cache path =
-  Stdlib.Mutex.protect rules_cache_mu (fun () ->
-    Atomic.incr rules_cache_forget_gen;
-    Hashtbl.remove rules_cache path)
+let kept : Application_store.t File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
 let load_rule_store_unlocked ~base_path () =
   let path = rules_path ~base_path () in
-  let now_before = Unix.gettimeofday () in
-  let start_gen = Atomic.get rules_cache_forget_gen in
-  let before = rules_lstat_regular path in
-  let cached =
-    match before with
-    | Some stamp when rules_stamp_is_settled ~now:now_before stamp ->
-      Stdlib.Mutex.protect rules_cache_mu (fun () ->
-        match Hashtbl.find_opt rules_cache path with
-        | Some (cached_stamp, store) when equal_rules_file_stamp cached_stamp stamp ->
-          Some store
-        | Some _ | None -> None)
-    | Some _ | None -> None
+  let refused ~reason:drop_reason reason =
+    report_rules_read_drop ~reason:drop_reason ~path ~detail:reason;
+    Error { path; reason }
   in
-  match cached with
-  | Some store ->
-    (match Eio_guard.execution_context () with
-     | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-     | Eio_guard.Non_eio -> ());
-    Ok store
-  | None ->
-    let rejected reason =
-      report_rules_read_drop ~reason:Read_drop_reason.Invalid_payload ~path ~detail:reason;
-      Error { path; reason }
-    in
-    (try
-       if not (Sys.file_exists path) then Ok Application_store.empty
-       else
-         match Safe_ops.read_json_file_safe path with
-         | Ok json ->
-           (match Application_store.of_yojson json with
-            | Ok store ->
-              (match before, rules_lstat_regular path with
-               | Some s1, Some s2
-                 when rules_stamp_is_settled ~now:now_before s1
-                      && equal_rules_file_stamp s1 s2
-                      && rules_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
-                 Stdlib.Mutex.protect rules_cache_mu (fun () ->
-                   if Atomic.get rules_cache_forget_gen = start_gen
-                   then (
-                     if
-                       Hashtbl.length rules_cache >= rules_cache_max_entries
-                       && not (Hashtbl.mem rules_cache path)
-                     then Hashtbl.clear rules_cache;
-                     Hashtbl.replace rules_cache path (s2, store)))
-               | (Some _ | None), (Some _ | None) -> ());
-              Ok store
-            | Error reason -> rejected reason)
-         | Error reason ->
-           report_rules_read_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail:reason;
-           Error { path; reason }
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       let reason = Printexc.to_string exn in
-       report_rules_read_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail:reason;
-       Error { path; reason })
+  try
+    File_version_cache.Strict.load_lstat_regular kept path ~decode:(fun () ->
+      if not (Sys.file_exists path)
+      then Ok Application_store.empty
+      else (
+        match Safe_ops.read_json_file_safe path with
+        | Error reason -> refused ~reason:Read_drop_reason.Entry_load_error reason
+        | Ok json ->
+          (match Application_store.of_yojson json with
+           | Ok store -> Ok store
+           | Error reason -> refused ~reason:Read_drop_reason.Invalid_payload reason)))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> refused ~reason:Read_drop_reason.Entry_load_error (Printexc.to_string exn)
 ;;
 
 let load_rules_unlocked ~base_path () =
@@ -213,14 +119,8 @@ let save_rule_store_unlocked ~base_path store : (unit, rule_store_error) result 
   try
     Fs_compat.mkdir_p (Filename.dirname path);
     let json = Application_store.to_yojson store in
-    match
-      Fun.protect
-        ~finally:(fun () -> forget_rules_cache path)
-        (fun () ->
-          Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json))
-    with
-    | Ok () -> Ok ()
-    | Error reason -> Error { path; reason }
+    Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json)
+    |> Result.map_error (fun reason -> { path; reason })
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Error { path; reason = Printexc.to_string exn }
@@ -277,11 +177,7 @@ let upsert_rule_with_save
       let persist ~rule_id ~settlement outcome rules =
         let receipt : Application_store.receipt = { application; rule_id; settlement } in
         let next = { Application_store.rules; applications = receipt :: store.applications } in
-        match
-          Fun.protect
-            ~finally:(fun () -> forget_rules_cache (rules_path ~base_path ()))
-            (fun () -> save ~base_path next)
-        with
+        match save ~base_path next with
         | Ok () -> Ok outcome
         | Error error ->
           Otel_metric_store.inc_counter Keeper_metrics.(to_string ApprovalQueueFailures)

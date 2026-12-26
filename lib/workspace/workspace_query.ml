@@ -209,12 +209,6 @@ let stamp_of_unix_stats (stat : Unix.stats) =
   ; qfs_gid = stat.st_gid
   }
 
-let query_stat_regular_opt path =
-  match Unix.lstat path with
-  | stat when stat.Unix.st_kind = Unix.S_REG -> Some (stamp_of_unix_stats stat)
-  | _ -> None
-  | exception Unix.Unix_error _ -> None
-
 type dir_stat_observation =
   | Dir_present of query_file_stat_stamp
   | Dir_missing
@@ -233,15 +227,11 @@ let observe_dir_stat path =
 let query_stat_is_settled ~now stamp =
   now -. stamp.qfs_mtime > 0.05 && now -. stamp.qfs_ctime > 0.05
 
-let agent_file_cache_mu = Stdlib.Mutex.create ()
-let agent_file_cache : (string, query_file_stat_stamp * Masc_domain.agent) Hashtbl.t =
-  Hashtbl.create 64
-let agent_file_cache_max = 512
+let kept_agents : Masc_domain.agent File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:512 ()
 
-let message_file_cache_mu = Stdlib.Mutex.create ()
-let message_file_cache : (string, query_file_stat_stamp * Masc_domain.message) Hashtbl.t =
-  Hashtbl.create 256
-let message_file_cache_max = 1024
+let kept_messages : Masc_domain.message File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:1024 ()
 
 type cached_message_dir =
   { cmd_stamp : query_file_stat_stamp
@@ -321,59 +311,39 @@ let is_filesystem_backend config =
    An open() that failed under fd pressure is not a loss and is
    logged without the data-integrity counter. *)
 let load_agents_from_dir config dir ~include_inactive =
-  let use_cache = is_filesystem_backend config in
-  let now = if use_cache then Time_compat.now () else 0.0 in
   let yield_meter = Eio_guard.create_yield_meter ~interval:16 () in
   let dropped = ref 0 in
+  let read path =
+    match read_agent_if_present config path with
+    | Ok (Some agent) -> Ok agent
+    | Ok None -> Error None
+    | Error error -> Error (Some error)
+  in
   let load name =
     Eio_guard.yield_step yield_meter;
     let path = Filename.concat dir name in
-    let cached_agent =
-      if not use_cache then None
-      else
-        match query_stat_regular_opt path with
-        | Some stamp when query_stat_is_settled ~now stamp ->
-          Stdlib.Mutex.protect agent_file_cache_mu (fun () ->
-            match Hashtbl.find_opt agent_file_cache path with
-            | Some (cached_stamp, agent) when equal_query_file_stat_stamp cached_stamp stamp ->
-              Some agent
-            | Some _ | None -> None)
-        | Some _ | None -> None
+    let read_agent =
+      if is_filesystem_backend config
+      then
+        File_version_cache.Strict.load_lstat_regular kept_agents path ~decode:(fun () -> read path)
+      else read path
     in
-    match cached_agent with
-    | Some agent ->
+    match read_agent with
+    | Ok agent ->
       if include_inactive || agent.status <> Masc_domain.Inactive then Some agent else None
-    | None ->
-      let now_before = if use_cache then Time_compat.now () else 0.0 in
-      let before = if use_cache then query_stat_regular_opt path else None in
-      (match read_agent_if_present config path with
-       | Ok None -> None
-       | Ok (Some agent) ->
-         (if use_cache then
-            match before, query_stat_regular_opt path with
-            | Some s1, Some s2
-              when query_stat_is_settled ~now:now_before s1
-                   && equal_query_file_stat_stamp s1 s2
-                   && query_stat_is_settled ~now:(Time_compat.now ()) s2 ->
-              Stdlib.Mutex.protect agent_file_cache_mu (fun () ->
-                if Hashtbl.length agent_file_cache >= agent_file_cache_max
-                   && not (Hashtbl.mem agent_file_cache path)
-                then Hashtbl.clear agent_file_cache;
-                Hashtbl.replace agent_file_cache path (s2, agent))
-            | _ -> ());
-         if include_inactive || agent.status <> Masc_domain.Inactive then Some agent else None
-       | Error (Agent_fd_pressure exn) ->
-         incr dropped;
-         Log.Workspace.warn "agent listing skipped %s under fd pressure: %s"
-           path (Printexc.to_string exn);
-         None
-       | Error (Agent_read_error detail) ->
-         incr dropped;
-         Safe_ops.report_persistence_read_drop_counted
-           ~surface:agents_persistence_surface
-           ~reason:Read_drop_reason.Entry_load_error
-           ~path ~detail;
-         None)
+    | Error None -> None
+    | Error (Some (Agent_fd_pressure exn)) ->
+      incr dropped;
+      Log.Workspace.warn "agent listing skipped %s under fd pressure: %s"
+        path (Printexc.to_string exn);
+      None
+    | Error (Some (Agent_read_error detail)) ->
+      incr dropped;
+      Safe_ops.report_persistence_read_drop_counted
+        ~surface:agents_persistence_surface
+        ~reason:Read_drop_reason.Entry_load_error
+        ~path ~detail;
+      None
   in
   match list_leaf_json_names config dir with
   | Error _ as error -> error
@@ -783,41 +753,11 @@ let load_message_dir_entries config msgs_path =
       | Ok names -> Dir_entries_uncached_raw (Array.of_list names)
       | Error detail -> raise (Sys_error detail)
 
-let read_cached_message config ~use_cache ~now path =
-  let cached =
-    if not use_cache then None
-    else
-      match query_stat_regular_opt path with
-      | Some stamp when query_stat_is_settled ~now stamp ->
-        Stdlib.Mutex.protect message_file_cache_mu (fun () ->
-          match Hashtbl.find_opt message_file_cache path with
-          | Some (cached_stamp, msg) when equal_query_file_stat_stamp cached_stamp stamp ->
-            Some msg
-          | Some _ | None -> None)
-      | Some _ | None -> None
-  in
-  match cached with
-  | Some msg -> Ok msg
-  | None ->
-    let now_before = if use_cache then Time_compat.now () else 0.0 in
-    let before = if use_cache then query_stat_regular_opt path else None in
-    let json = read_json config path in
-    (match message_of_yojson json with
-     | Ok msg ->
-       (if use_cache then
-          match before, query_stat_regular_opt path with
-          | Some s1, Some s2
-            when query_stat_is_settled ~now:now_before s1
-                 && equal_query_file_stat_stamp s1 s2
-                 && query_stat_is_settled ~now:(Time_compat.now ()) s2 ->
-            Stdlib.Mutex.protect message_file_cache_mu (fun () ->
-              if Hashtbl.length message_file_cache >= message_file_cache_max
-                 && not (Hashtbl.mem message_file_cache path)
-              then Hashtbl.clear message_file_cache;
-              Hashtbl.replace message_file_cache path (s2, msg))
-          | _ -> ());
-       Ok msg
-     | Error _ as err -> err)
+let read_message config path =
+  let decode () = message_of_yojson (read_json config path) in
+  if is_filesystem_backend config
+  then File_version_cache.Strict.load_lstat_regular kept_messages path ~decode
+  else decode ()
 
 (** Read most-recent messages without parsing the entire history directory.
 
@@ -847,8 +787,6 @@ let collect_from_sorted_entries config ~msgs_path ~since_seq ~limit ~scan ~warn_
   let len = Array.length entries in
   if limit <= 0 || len = 0 || fst (Array.unsafe_get entries 0) <= since_seq then []
   else
-    let use_cache = is_filesystem_backend config in
-    let now = if use_cache then Time_compat.now () else 0.0 in
     let yield_meter = Eio_guard.create_yield_meter ~interval:16 () in
     match scan with
     | Newest_window ->
@@ -861,7 +799,7 @@ let collect_from_sorted_entries config ~msgs_path ~since_seq ~limit ~scan ~warn_
           else begin
             Eio_guard.yield_step yield_meter;
             let path = Filename.concat msgs_path name in
-            match read_cached_message config ~use_cache ~now path with
+            match read_message config path with
             | Ok msg when msg.seq > since_seq -> loop (idx + 1) (msg :: acc)
             | Ok _ | Error _ -> loop (idx + 1) acc
             | exception (Eio.Cancel.Cancelled _ as e) -> raise e
@@ -882,7 +820,7 @@ let collect_from_sorted_entries config ~msgs_path ~since_seq ~limit ~scan ~warn_
           else begin
             Eio_guard.yield_step yield_meter;
             let path = Filename.concat msgs_path name in
-            match read_cached_message config ~use_cache ~now path with
+            match read_message config path with
             | Ok msg when msg.seq > since_seq && predicate msg ->
               loop (idx + 1) (remaining - 1) (msg :: acc)
             | Ok _ | Error _ -> loop (idx + 1) remaining acc
@@ -913,8 +851,6 @@ let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_labe
          (match candidates with
           | [] -> []
           | _ ->
-            let use_cache = is_filesystem_backend config in
-            let now = if use_cache then Time_compat.now () else 0.0 in
             let yield_meter = Eio_guard.create_yield_meter ~interval:16 () in
             let rec loop acc = function
               | [] -> List.rev acc
@@ -923,7 +859,7 @@ let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_labe
                 else begin
                   Eio_guard.yield_step yield_meter;
                   let path = Filename.concat msgs_path name in
-                  match read_cached_message config ~use_cache ~now path with
+                  match read_message config path with
                   | Ok msg when msg.seq > since_seq -> loop (msg :: acc) rest
                   | Ok _ | Error _ -> loop acc rest
                   | exception (Eio.Cancel.Cancelled _ as e) -> raise e
@@ -999,8 +935,6 @@ let get_messages_after config ~since_seq ~limit ~keep =
     let count = count_entries_above_since_seq entries ~since_seq in
     if count = 0 then []
     else
-      let use_cache = is_filesystem_backend config in
-      let now = if use_cache then Time_compat.now () else 0.0 in
       let yield_meter = Eio_guard.create_yield_meter ~interval:16 () in
       let rec loop idx remaining acc =
         if idx < 0 || remaining = 0 then List.rev acc
@@ -1008,7 +942,7 @@ let get_messages_after config ~since_seq ~limit ~keep =
           Eio_guard.yield_step yield_meter;
           let _, name = Array.unsafe_get entries idx in
           let path = Filename.concat msgs_path name in
-          match read_cached_message config ~use_cache ~now path with
+          match read_message config path with
           | Ok msg when msg.seq > since_seq && keep msg ->
             loop (idx - 1) (remaining - 1) (msg :: acc)
           | Ok _ | Error _ -> loop (idx - 1) remaining acc

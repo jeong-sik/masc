@@ -76,8 +76,6 @@ val runtime_config_path_result : ?runtime_config_path:string -> unit -> (string,
 
 val load_file_result : string -> (string, string) result
 
-val forget_config_observation_cache : string -> unit
-
 val runtime_parse_errors_to_string : Runtime_toml.parse_error list -> string
 
 val with_runtime_config_lock_using :

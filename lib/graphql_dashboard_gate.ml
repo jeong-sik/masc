@@ -290,15 +290,6 @@ type gate_channel =
 
 (* ── Versioned warm caches ───────────────────────────────────────────────── *)
 
-let gate_mode_cache : (Keeper_gate_mode.t * bool) File_version_cache.Strict.t =
-  File_version_cache.Strict.create ~max_entries:64 ()
-;;
-
-let approval_rules_cache :
-    Rules_types.approval_rule list File_version_cache.Strict.t =
-  File_version_cache.Strict.create ~max_entries:64 ()
-;;
-
 let audit_write_gen : int Atomic.t = Atomic.make 0
 
 let (_audit_written_sub : unit -> unit) =
@@ -329,8 +320,6 @@ let recent_resolved_cache_misses_count : int Atomic.t = Atomic.make 0
 
 module For_testing = struct
   let clear_caches () =
-    File_version_cache.Strict.clear gate_mode_cache;
-    File_version_cache.Strict.clear approval_rules_cache;
     Stdlib.Mutex.protect resolved_cache_mu (fun () ->
       Hashtbl.clear resolved_cache);
     Atomic.set recent_resolved_cache_misses_count 0
@@ -531,29 +520,9 @@ let read_judge_lane () : judge_lane =
        Judge_lane_available { lane_id; slots = List.map Registry.lane_slot_id slots })
 ;;
 
-let read_gate_mode_raw ~force ~path ~read_fn ~absent :
-    (Keeper_gate_mode.t * bool, string) result =
-  if force then File_version_cache.Strict.forget gate_mode_cache path;
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    File_version_cache.Strict.forget gate_mode_cache path;
-    Ok (absent, false)
-  | { Unix.st_kind = Unix.S_REG; _ } ->
-    File_version_cache.Strict.load_lstat_regular gate_mode_cache path
-      ~decode:(fun () ->
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ())))
-  | { Unix.st_kind =
-        Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
-    ; _
-    } ->
-    File_version_cache.Strict.forget gate_mode_cache path;
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ()))
-  | exception Unix.Unix_error _ ->
-    File_version_cache.Strict.forget gate_mode_cache path;
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ()))
+let read_gate_mode ~path ~read_fn : (Keeper_gate_mode.t * bool, string) result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Result.map (fun mode -> mode, Sys.file_exists path) (read_fn ()))
 ;;
 
 let project_mode_status ~base_path ~topology_readiness = function
@@ -588,20 +557,16 @@ let project_mode_status ~base_path ~topology_readiness = function
       }
 ;;
 
-let read_hitl_status ~base_path ~force : hitl_status =
+let read_hitl_status ~base_path : hitl_status =
   let ws_raw =
-    read_gate_mode_raw
-      ~force
+    read_gate_mode
       ~path:(Keeper_gate_path.mode ~base_path)
       ~read_fn:(fun () -> Keeper_gate_mode.read ~base_path)
-      ~absent:Keeper_gate_mode.Auto_judge
   in
   let ext_raw =
-    read_gate_mode_raw
-      ~force
+    read_gate_mode
       ~path:(Keeper_gate_path.external_mode ~base_path)
       ~read_fn:(fun () -> Keeper_gate_mode.read_external ~base_path)
-      ~absent:Keeper_gate_mode.default_external
   in
   let topology_cache = ref None in
   let topology_readiness () =
@@ -677,32 +642,10 @@ let sort_rules_newest_first rules =
     rules
 ;;
 
-let read_approval_rules ~base_path ~force : rules_result =
-  let path = Keeper_gate_path.always_allowed ~base_path in
-  if force then File_version_cache.Strict.forget approval_rules_cache path;
-  let load_uncached () =
+let read_approval_rules ~base_path : rules_result =
+  let loaded =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Rules.list_rules ~base_path () |> Result.map sort_rules_newest_first)
-  in
-  let loaded =
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      File_version_cache.Strict.forget approval_rules_cache path;
-      Ok []
-    | { Unix.st_kind = Unix.S_REG; _ } ->
-      File_version_cache.Strict.load_lstat_regular
-        approval_rules_cache
-        path
-        ~decode:load_uncached
-    | { Unix.st_kind =
-          Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
-      ; _
-      } ->
-      File_version_cache.Strict.forget approval_rules_cache path;
-      load_uncached ()
-    | exception Unix.Unix_error _ ->
-      File_version_cache.Strict.forget approval_rules_cache path;
-      load_uncached ()
   in
   match loaded with
   | Ok rules -> Rules_ready rules
@@ -907,7 +850,7 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
       read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
   in
   let approval_rules =
-    match reader, read_approval_rules ~base_path ~force with
+    match reader, read_approval_rules ~base_path with
     | Decides_requests _, rules -> rules
     | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
     | Reads_keepers reads_keeper, Rules_ready rules ->
@@ -916,7 +859,7 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
            (fun (rule : Rules_types.approval_rule) -> reads_keeper rule.keeper_name)
            rules)
   in
-  let hitl = read_hitl_status ~base_path ~force in
+  let hitl = read_hitl_status ~base_path in
   { generated_at = Masc_domain.now_iso ()
   ; note = gate_note
   ; approval_queue

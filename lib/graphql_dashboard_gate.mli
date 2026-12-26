@@ -2,9 +2,8 @@
     ([Query.dashboardGate]).
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
-    [masc.server]. Warm reads reuse versioned {!File_version_cache.Strict} and
-    audit-generation caches; cold reads offload disk I/O via
-    {!Domain_pool_ref.submit_io_or_inline}. *)
+    [masc.server]. Decided requests are kept until the approval audit changes;
+    disk reads run through {!Domain_pool_ref.submit_io_or_inline}. *)
 
 (** Whose rows an answer holds. *)
 type reader =

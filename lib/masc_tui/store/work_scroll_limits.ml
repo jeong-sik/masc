@@ -23,7 +23,7 @@ let task_max_scroll ~bp ~theme rect (m : Model.t) =
   | None -> 0
   | Some task ->
       let { Work_panes.detail; _ } = Work_panes.tasks ~bp rect m in
-      Task_detail_layout.of_task ~bp (Surface_frame.ui_card_inner detail) m.work task
+      Task_detail_layout.of_task ~lang:m.lang ~bp (Surface_frame.ui_card_inner detail) m.work task
       |> Task_detail_layout.max_scroll ~theme
 
 let gate_rules_max_scroll ~bp rect (m : Model.t) =

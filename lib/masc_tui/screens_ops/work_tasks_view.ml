@@ -64,7 +64,7 @@ let task_fact_text ~(theme : Theme.t) ~(model : Model.t) (tk : Wire_tasks.task)
         | Some notice, None -> (notice, theme.status_attention)
         | None, None -> ("", theme.text_muted)
       in
-      (say ~ko:"검증 증거" ~en:"Evidence", value, ink, None)
+      (say ~ko:"제출한 증거" ~en:"Submitted", value, ink, None)
 
 let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
@@ -400,7 +400,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               Work_json_card.draw_in grid ~inner:d_inner ~theme ~model (Task tk)
           | Some tk ->
               let layout =
-                Task_detail_layout.of_task ~bp d_inner model.work tk
+                Task_detail_layout.of_task ~lang:model.lang ~bp d_inner model.work tk
               in
               if not (Rect.is_empty layout.title) then begin
                 let who_sub =
@@ -428,7 +428,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 (fun ({ heading; body; markdown } : Task_detail_layout.description) ->
                   if not (Rect.is_empty heading) then
                     Card.draw_hairline ~pad_x:0 ~bg:card_bg
-                      ~label:(Ops_common.say model ~ko:"설명" ~en:"Description")
+                      ~label:(Ops_common.say model ~ko:"작업 내용" ~en:"Task details")
                       grid ~rect:content ~y:heading.y ~theme;
                   let scroll = Int.max 0 model.work.detail_scroll_offset in
                   let total_md =
@@ -503,8 +503,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                             ~bg:card_bg ~label_w:12
                             ~key:
                               (Ops_common.say model ~ko:"성공 조건" ~en:"Measure")
-                            ~value:g.measure ~val_fg:theme.text_secondary ();
-                          incr y
+                            ~value:g.measure ~val_fg:theme.text_secondary ()
                         end
                     | Some _ | None -> ())
                 | Wire_tasks.Unlinked ->
@@ -517,23 +516,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                            ~style:(Typography.whisper ~bg:card_bg theme)
                            (Ops_common.say model
                               ~ko:"Goal 미연결 · 완료 시 Candle 미귀속"
-                              ~en:"Unlinked · unattributed Candle on completion"));
-                      incr y
-                    end);
-                (match Work_store.verification_for_task ~task:tk model.work with
-                | Some v when !y < bot && v.completion_contract <> [] ->
-                    List.iter
-                      (fun item ->
-                        if !y < bot then begin
-                          Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                            ~bg:card_bg ~label_w:12
-                            ~key:
-                              (Ops_common.say model ~ko:"완료 계약"
-                                 ~en:"Contract")
-                            ~value:item ~val_fg:theme.text_secondary ();
-                          incr y
-                        end)
-                      (List.take 3 v.completion_contract)
-                | Some _ | None -> ())
+                              ~en:"Unlinked · unattributed Candle on completion"))
+                    end)
               end
       end

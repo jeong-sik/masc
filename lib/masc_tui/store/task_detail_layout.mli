@@ -32,7 +32,14 @@ type t = {
       (** What a short description leaves is for the Task's context. *)
 }
 
+val has_description : Wire_tasks.task -> bool
+(** A task with criteria has content to inspect even without a description. *)
+
+val description_for : lang:Say.lang -> Wire_tasks.task -> Rect.t -> description option
+(** The scrollable requirements and description shared by the detail card and Dive. *)
+
 val of_task :
+  lang:Say.lang ->
   bp:Masc_tui_ui.Layout.breakpoint ->
   Rect.t ->
   Work_store.t ->

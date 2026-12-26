@@ -64,7 +64,47 @@ let facts work (task : Wire_tasks.task) =
   Started :: Goal_link
   :: List.filter_map Fun.id [ outcome; evidence work task ]
 
-let of_task ~bp (inner : Rect.t) (work : Work_store.t) (task : Wire_tasks.task) =
+let criteria (task : Wire_tasks.task) =
+  match task.contract with
+  | None | Some { completion_contract = []; required_evidence = [] } -> None
+  | Some _ as contract -> contract
+
+let has_description (task : Wire_tasks.task) =
+  Option.is_some task.description || Option.is_some (criteria task)
+
+(* Both cards scroll the original requirements together with the task text.
+   Put the free-form Markdown last so an open code fence cannot hide them. *)
+let description_for ~lang (task : Wire_tasks.task) (area : Rect.t) =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  let items label = function
+    | [] -> []
+    | values ->
+        let bullet text = "- " ^ Text_util.sanitize_literal_line text in
+        [ String.concat "\n" (("### " ^ label) :: List.map bullet values) ]
+  in
+  let sections =
+    match criteria task with
+    | None -> Option.to_list task.description
+    | Some contract ->
+        items (say ~ko:"완료 조건" ~en:"Completion criteria") contract.completion_contract
+        @ items (say ~ko:"필요한 증거" ~en:"Required evidence") contract.required_evidence
+        @ (match task.description with
+           | None -> []
+           | Some text -> [ "### " ^ say ~ko:"설명" ~en:"Description" ^ "\n\n" ^ text ])
+  in
+  match sections with
+  | [] -> None
+  | _ :: _ when area.h <= 0 -> None
+  | _ :: _ ->
+      let heading, body =
+        Rect.split_v area ~top_h:(if area.h >= 3 then 1 else 0)
+      in
+      let markdown =
+        Chat_tool_output.rewrite_masc_links_for_markdown (String.concat "\n\n" sections)
+      in
+      Some { heading; body; markdown }
+
+let of_task ~lang ~bp (inner : Rect.t) (work : Work_store.t) (task : Wire_tasks.task) =
   let take rows rect = Rect.split_v rect ~top_h:rows in
   let content = Detail_text.ops_pad_content ~bp inner in
   let title, rest =
@@ -76,14 +116,8 @@ let of_task ~bp (inner : Rect.t) (work : Work_store.t) (task : Wire_tasks.task) 
     let rows, rest = take (List.length facts) rest in
     (List.mapi (fun i fact -> ({ rows with y = rows.y + i; h = 1 }, fact)) facts, rest)
   in
-  let description, below =
-    match task.description with
-    | Some text when rest.h > 0 ->
-        let heading, body = take (if rest.h >= 3 then 1 else 0) rest in
-        let markdown = Chat_tool_output.rewrite_masc_links_for_markdown text in
-        (Some { heading; body; markdown }, body)
-    | Some _ | None -> (None, rest)
-  in
+  let description = description_for ~lang task rest in
+  let below = match description with None -> rest | Some d -> d.body in
   { content; title; facts; description; below }
 
 let max_scroll ~theme { description; _ } =

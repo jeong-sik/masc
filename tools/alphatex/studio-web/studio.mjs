@@ -13,6 +13,7 @@ import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection,
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { practiceControls } from './practice.mjs'
+import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
 import { showGpEditor } from './gp-editor.mjs'
@@ -383,6 +384,7 @@ export function mountStudio(host, bridge) {
     }
     arrangement.position(tick)
     notation.position(tick, follow)
+    backing.position()
     ui.seek.value = String(tick)
     // The page does not turn under a drag, which would carry its notes along.
     if (follow && !roll.dragging() && (tick < first || tick >= first + song.ppq * span())) {
@@ -444,6 +446,7 @@ export function mountStudio(host, bridge) {
     stopTake()
     player.stop()
     practice.stopped()
+    backing.position()
     made = null
     if (song && reset) updateTime(0, true)
     enter('idle')
@@ -475,6 +478,9 @@ export function mountStudio(host, bridge) {
       seek(startTick)
       play()
     },
+  })
+  const backing = backingTrack(ui, {
+    player, adjust, fail, state: () => ({ song, timing, tick, maxTick }),
   })
   function resetLoop() {
     loop = null
@@ -1353,6 +1359,7 @@ export function mountStudio(host, bridge) {
   function install(s) {
     notePlayer.stop()
     stop(false)
+    backing.project(s.id)
     waveEditor?.deactivate()
     if (song?.id !== s.id || song.revision !== s.revision) range = rangeAnchor = rangeFocus = undefined
     song = s
@@ -2161,6 +2168,7 @@ export function mountStudio(host, bridge) {
     stopObservingGestures()
     window.removeEventListener('beforeunload', beforeUnload)
     stop(false)
+    backing.destroy()
     for (const one of [player, notePlayer, takePlayer, samples]) one?.close()
     waveEditor?.close()
     cubaseView?.close()

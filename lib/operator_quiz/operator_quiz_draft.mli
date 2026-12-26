@@ -15,6 +15,7 @@ type t = {
   topic : string;
   header : string;
   prompt : string;
+  explanation : string;  (** The teaching note kept with the key, never in the ask. *)
   mode : mode;
   choices : choice list;
   key : string list;

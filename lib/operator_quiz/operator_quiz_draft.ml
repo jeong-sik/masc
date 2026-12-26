@@ -15,6 +15,7 @@ type t = {
   topic : string;
   header : string;
   prompt : string;
+  explanation : string;
   mode : mode;
   choices : choice list;
   key : string list;
@@ -77,6 +78,7 @@ let of_json value =
   let* topic = text fields "topic" in
   let* header = text fields "header" in
   let* prompt = text fields "prompt" in
+  let* explanation = text fields "explanation" in
   let* mode = Result.bind (member fields "mode") mode_of in
   let* choices = Result.bind (member fields "choices") (a_list "choices") in
   let* choices = Masc_result_list.map choice_of choices in
@@ -89,7 +91,7 @@ let of_json value =
     | [] -> Ok None
     | [ item_id ] -> Ok (Some item_id)
     | _ :: _ :: _ -> Error "reask_of names more than one item" in
-  Ok { topic; header; prompt; mode; choices; key; rubric; sources; reask_of }
+  Ok { topic; header; prompt; explanation; mode; choices; key; rubric; sources; reask_of }
 
 (* -- The check: proofs/quiz_questions/QuizQuestionLaws.v. -- *)
 
@@ -136,6 +138,7 @@ let check draft ~material ~known =
   match Laws.check String.equal Json.is_blank quotes_nothing record_of holds taken_from same_cite sources_of
           { Laws.words; way_to_answer; choices; key = draft.key; points = draft.rubric; quotes = draft.sources;
             asks_again = draft.reask_of } with
+  | Laws.Fit _ when Json.is_blank draft.explanation -> Error "the explanation is blank"
   | Laws.Fit sources -> Ok { sources; reask = draft.reask_of }
   | Laws.Unfit fault -> Error (why_unfit fault)
 
@@ -163,4 +166,5 @@ let posed draft ~session_id ~ask_id ~question_id ~item_id sources : Event.Posed.
       ( common @ [ "mode", `String mode; "free_text", choices_only;
                    "choices", `List (List.map choice_json draft.choices) ],
         Key.Choices draft.key ) in
-  { session_id; ask_id; question_id; item_id; topic = draft.topic; question; key; sources }
+  { session_id; ask_id; question_id; item_id; topic = draft.topic; question; key; sources;
+    explanation = Some draft.explanation }

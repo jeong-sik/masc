@@ -90,6 +90,14 @@ function settle(): void {
   }
 }
 
+// Far down a page a browser leaves such boxes empty until somebody scrolls there, and a picture is taken without scrolling.
+// This sheet does not come with the page that is given out.
+function drawAll(): void {
+  const all = new CSSStyleSheet()
+  all.replaceSync('*:not([hidden]) { content-visibility: visible !important }')
+  document.adoptedStyleSheets.push(all)
+}
+
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
   if (!e) return null
@@ -159,6 +167,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     const { loaderId, errorText } = await page.call('Page.navigate', { url: HERE })
     if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
     while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
+    await page.run(drawAll)
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {

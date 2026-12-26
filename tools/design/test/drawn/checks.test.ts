@@ -38,6 +38,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `<p style="width:6em;padding:1em;background:${DARK};color:${PALE};white-space:nowrap">Words that run out of it</p>`],
   ['a line whose last word lies on its own colour', ['contrast'],
     `<p style="width:max-content;background:linear-gradient(90deg, ${PALE} 85%, ${DARK} 85%)">This line can be read as far as its last word goes</p>`],
+  ['pale words so far down that a browser draws them only when somebody comes there', ['contrast'],
+    `<div style="height:3000px"></div><p style="content-visibility:auto;color:#d8d0c4">${TEXT}</p>`],
   ['a word that stands with a third to a half of its strokes on a bar of its own colour', ['contrast.large'],
     `<div style="height:30px;background:${DARK}"></div><b style="display:block;margin-top:-11px;font-size:24px;line-height:1">Bean</b>`],
   ['a veil in the colour of the page over a text', ['contrast'], under(`<i style="position:absolute;inset:0;background:${PALE};opacity:.8"></i>`)],

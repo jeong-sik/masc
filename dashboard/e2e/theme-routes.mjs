@@ -7,6 +7,7 @@ import { entityPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { missingPortraits } from './theme-fixtures.mjs'
+import { waitForColours } from './theme-inspection.mjs'
 import { documentId } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
 
@@ -91,11 +92,10 @@ async function readBrowserTabs(page, main) {
 // Use the real foreground and fill of the mounted content. A root attribute
 // and an inherited custom property alone cannot distinguish an unstyled page.
 async function measure(target) {
-  return target.evaluate(async element => {
-    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-    await new Promise(resolve => requestAnimationFrame(resolve))
-    await Promise.all(element.getAnimations().filter(animation => animation instanceof CSSTransition)
-      .map(animation => animation.finished))
+  await target.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }),
+    undefined, wait)
+  await waitForColours(target)
+  return target.evaluate(element => {
     const rect = element.getBoundingClientRect()
     const left = Math.max(0, rect.left)
     const top = Math.max(0, rect.top)

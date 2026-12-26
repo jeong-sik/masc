@@ -251,8 +251,8 @@ try {
       errors.push(error instanceof Error ? error.stack : String(error))
     }
   }
-  assert.deepEqual([...fixtures.missing], [], 'Provide every API response requested by the example views')
-  assert.deepEqual(errors, [])
+  assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
+    'Check the example responses and the browser scenarios')
 } finally {
   await browser?.close()
   fixtures.close()

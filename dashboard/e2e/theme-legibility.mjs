@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { ROUTE } from '../src/routes/paths.ts'
+import { waitForColours } from './theme-inspection.mjs'
 
 const fields = new Map([
   [ROUTE.workTasks, '.wk-filter-search'],
@@ -29,9 +30,9 @@ export async function checkLegibility(main, path) {
   }
   const selector = fields.get(path)
   if (!selector) return
-  const reading = await main.locator(selector + ':visible').first().evaluate(async input => {
-    await Promise.all(input.getAnimations().filter(effect => effect instanceof CSSTransition)
-      .map(effect => effect.finished))
+  const inputField = main.locator(selector + ':visible').first()
+  await waitForColours(inputField)
+  const reading = await inputField.evaluate(input => {
     const field = getComputedStyle(input)
     const hint = getComputedStyle(input, '::placeholder')
     const context = document.createElement('canvas').getContext('2d')

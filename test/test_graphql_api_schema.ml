@@ -323,11 +323,11 @@ let test_permission_set_narrowing_denies_reads () =
     ; "memoryDiff"
     ; "taskInspection"
     ; "laneAddons"
+    ; "laneAddonAsks"
     ; "laneAddonPackageCatalog"
     ; "laneAddonPackagePreview"
     ; "laneAddonSlice"
     ; "laneAddonActionStatus"
-    ; "laneAddonAsks"
     ; "tuiPreferences"
     ];
   List.iter

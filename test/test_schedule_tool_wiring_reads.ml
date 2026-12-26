@@ -301,21 +301,25 @@ let test_lane_schedules_follow_installation_visibility () =
   with_two_readers config
   @@ fun ~member ~admin ->
   let store = Lane_addon_store.of_config config in
-  let schedule installation_id visibility =
+  let schedule ?(records = []) installation_id visibility =
     let instance_id = installation_id ^ "-instance" in
     let max_reply_bytes = 4096 in
     let resources = `Assoc [ "max_reply_bytes", `Int max_reply_bytes ] in
+    let grants = match records with [] -> [] | _ -> [ "records", `List records ] in
     let binding =
       `Assoc
         [ "instance_id", `String instance_id
         ; "run_id", `String (installation_id ^ "-run")
-        ; "package", `Assoc [ "resources", resources ]
         ; "observation_seq", `Int 0
+        ; "binding", `Assoc (("sources", `List []) :: grants)
+        ; "package", `Assoc
+            [ "state_storage", `String "ephemeral"
+            ; "resources", resources
+            ]
         ; ( "configuration"
           , Lane_addon_retained_binding.configuration_owner_json
               { id = installation_id; source_path = installation_id ^ ".toml"; revision = "1" } )
         ; "visibility", Lane_addon_visibility.visibility_to_json visibility
-        ; "binding", `Assoc []
         ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
         ; "lifecycle", Lane_addon_lifecycle.state_to_json Lane_addon_lifecycle.Attached
         ; "execution_authority", `Null
@@ -343,6 +347,10 @@ let test_lane_schedules_follow_installation_visibility () =
   schedule "personal" (Lane_addon_visibility.Keeper_only "personal");
   schedule "operator" Lane_addon_visibility.Operator_only;
   schedule "shared" Lane_addon_visibility.Shared;
+  (* A saved installation with a wider recorded audience still contains
+     operator material when its worker could read workspace records. *)
+  schedule ~records:[ `Assoc [ "source_id", `String "course"; "kind", `String "tasks" ] ]
+    "quiz" Lane_addon_visibility.Shared;
   let check_reads keeper_caller expected =
     let listed =
       dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
@@ -356,10 +364,10 @@ let test_lane_schedules_follow_installation_visibility () =
             (`Assoc [ "schedule_id", `String schedule_id ])
         in
         check bool schedule_id (List.mem schedule_id expected) (Tool_result.is_success result))
-      [ "sched-operator"; "sched-personal"; "sched-shared" ]
+      [ "sched-operator"; "sched-personal"; "sched-quiz"; "sched-shared" ]
   in
   check_reads member [ "sched-personal"; "sched-shared" ];
-  check_reads admin [ "sched-operator"; "sched-shared" ];
+  check_reads admin [ "sched-operator"; "sched-quiz"; "sched-shared" ];
   check_reads Keeper_access.Operator_keeper_turn [ "sched-shared" ]
 ;;
 

@@ -891,6 +891,17 @@ describe('workspaces/infra', () => {
               location: { kind: 'repo', repo_id: 'repo-masc', path: 'lib/example.ml' },
               change: { kind: 'edit', before: 'let x = 1\n', after: 'let x = 2\n', replace_all: false },
               succeeded: true,
+            }, {
+              // A write aimed at `repos/repo-masc/` itself: refused, and logged with an empty path.
+              at: 1_700_000_100,
+              keeper: 'code-reviewer-sister',
+              turn: null,
+              task_id: null,
+              execution_id: null,
+              line_evidence: null,
+              location: { kind: 'repo', repo_id: 'repo-masc', path: '' },
+              change: { kind: 'write', content: 'text' },
+              succeeded: false,
             }],
           },
         })
@@ -909,7 +920,8 @@ describe('workspaces/infra', () => {
       expect(fileLine()?.textContent).toContain('example.ml')
     })
     expect(seenUrls).toContain('/api/v1/ide/repository-activity?repo_id=repo-masc&window_hours=24')
-    expect(fileLine()!.getAttribute('title')).toBe('lib/example.ml')
+    expect([...container.querySelectorAll('.rp-file-toggle')].map((line) => line.getAttribute('title')))
+      .toEqual(['lib/example.ml', './'])
     // A file is one closed line; its writes and their diffs open on request.
     expect(container.textContent).not.toContain('+let x = 2')
     fileLine()!.click()

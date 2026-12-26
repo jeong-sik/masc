@@ -526,12 +526,14 @@ function decodeFileChange(change: Record<string, unknown>, where: string): FileC
 
 function decodeRepoActivityChange(row: Record<string, unknown>, where: string): RepoActivityChange {
   if (typeof row.succeeded !== 'boolean') throw new Error(`${where}: succeeded is not a boolean`)
+  const path = expectRequiredStringField(expectRequiredRecordField(row, 'location', where), 'path', where)
   return {
     at: expectRequiredNumberField(row, 'at', where),
     keeper: expectRequiredStringField(row, 'keeper', where),
     turn: row.turn === null ? null : expectRequiredNumberField(row, 'turn', where),
     task_id: expectNullableStringField(row, 'task_id', where),
-    path: expectRequiredStringField(expectRequiredRecordField(row, 'location', where), 'path', where),
+    // A Keeper that tried to write the repository's own folder: the path inside the repository is empty.
+    path: path === '' ? './' : path,
     change: decodeFileChange(expectRequiredRecordField(row, 'change', where), where),
     succeeded: row.succeeded,
   }

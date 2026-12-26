@@ -36,7 +36,8 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Page | Foundation_text | Parts | Report | Outline
+(** The first two belong to a design, and the others to a draft. *)
+type what = Brief | Answers | Page | Foundation_text | Parts | Report | Outline
 
 type read = { subject : Address.t option; what : what option; from : int }
 
@@ -47,16 +48,21 @@ type look = {
   scale : int;
 }
 
+type show =
+  | Ask of { design : string; drafts : int list; question : string }
+  | Take_back of { design : string; round : int; because : string }
+
 (** With the arguments by which the same call is known when it comes again. *)
 type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
   | Look of look
+  | Show of show
 
 type export = {
   name : string;
-  keeps : bool;  (** A call can keep a new draft. *)
+  keeps : bool;  (** A call can write something down. *)
   says : string;
   takes : asked Argument_shape.t;
 }
@@ -73,8 +79,8 @@ val edit_name : string
 val to_read : ?what:what -> ?from:int -> string -> string
 (** Of an address. *)
 
-val to_read_on : from:int -> string
-(** In the list of designs. *)
+val to_read_on : ?what:what -> from:int -> unit -> string
+(** In a list of all designs. *)
 
 val to_look : ?frame:string -> string list -> string
 

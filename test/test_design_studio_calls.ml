@@ -238,7 +238,7 @@ let declares_observation_effects ~sw folder =
     | None -> Alcotest.fail "missing effects declaration" in
   List.iter (fun (name, expected) ->
       Alcotest.(check bool) name true (List.assoc_opt name effects = Some expected))
-    [ "design_draw", May_change; "design_edit", May_change;
+    [ "design_draw", May_change; "design_edit", May_change; "design_show", May_change;
       "design_read", Reads_only; "design_look", Reads_only ]
 
 let looking_changes_nothing ~sw folder =

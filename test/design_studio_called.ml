@@ -62,7 +62,7 @@ let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.sta
   let inside name = Bytes.create (Filename.concat folder name) in
   let clock = clock () and played = create (knows ~kept:(inside "kept") ~drawn:(inside "drawn")) in
   let kit = Kit.create ~sw ~state:folder ~folder:shared ~browser:None ~start:(begins played)
-      ~now:(fun () -> clock.time) ~sleep:(sleep clock) in
+      ~now:(fun () -> clock.time) ~chance:(Fun.const 0) ~sleep:(sleep clock) in
   { clock; played; kit = kit (); worker = State.create kit ~guide:"how to write a page" ~max_reply_bytes }
 
 type told = { text : string; pictures : string list; refused : bool }

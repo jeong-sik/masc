@@ -115,3 +115,24 @@ it('has what was said of a draft at the same place of the one that was made from
   expect(word.closest('figure')?.getAttribute('aria-label')).toBe('시안 2')
   expect([word.style.left, word.style.top]).toEqual(['120px', '340px'])
 })
+
+it('takes to the next draft only the words that the studio has', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 900))
+  between = (_, body) => (JSON.stringify(body).includes('빼 주세요')
+    ? Promise.resolve(Response.json({ status: 'failed_before_effect', result: { code: 'refused', message: '여기에는 남길 수 없습니다.' } }))
+    : undefined)
+  openAt(designDraftLink(board, 'slow-bread', 1))
+  for (const say of ['빼 주세요', '더 크게']) {
+    await press('그림에 말 남기기')
+    await press(say)
+    await screen.findByRole('button', { name: `남긴 말: ${say}` })
+  }
+  await press('남긴 말: 빼 주세요')
+  await screen.findByText(/여기에는 남길 수 없습니다/)
+  cleanup()
+
+  openAt(designDraftLink(board, 'slow-bread', 2))
+  await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
+  expect(screen.queryByRole('button', { name: /^앞 시안에 남긴 말: 빼 주세요/ })).toBeNull()
+  expect(screen.getByRole('button', { name: '남긴 말: 빼 주세요' }).dataset.way).toBe('refused')
+})

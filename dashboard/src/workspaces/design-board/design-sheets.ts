@@ -29,10 +29,15 @@ export function useSheets(
   const frame = shown?.name ?? ''
   const known = board.store.design(lot.design).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
+  const pinning = usePinning(board, lot.design)
   const beforeOf = (draft: number): Sheet['before'] => {
     const from = drafts.find(({ n }) => n === draft)?.from
-    const shot = drafts.find(({ n }) => n === from)?.shots.find(one => one.frame === frame)
-    return typeof from === 'number' && shot !== undefined ? { draft: from, shot } : undefined
+    const before = drafts.find(({ n }) => n === from)
+    const shot = before?.shots.find(one => one.frame === frame)
+    if (before === undefined || shot === undefined) return undefined
+    // Nobody could act on a word that did not get there. The draft that it was left on says so.
+    const words = wordsOn(pinning.words, before.n, frame).filter(({ way }) => way.kind === 'kept')
+    return words.length > 0 ? { words, shot } : undefined
   }
   const sheets = lot.order.map((draft, index) => ({
     draft, ...named(draft, index), shot: shotOf(lot, draft, frame), before: beforeOf(draft),
@@ -41,12 +46,10 @@ export function useSheets(
 
   const tall = Math.max(1, ...shots.map(shot => shot.height))
   const stand = useStand({ count: sheets.length, chosen, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
-  const pinning = usePinning(board, lot.design)
 
   // The pictures of the frame on display come first. The rest are there before anybody turns to them, and so is a draft
   // before, when a word was left on it.
-  const earlier = sheets.flatMap(({ before }) =>
-    (before !== undefined && wordsOn(pinning.words, before.draft, frame).length > 0 ? before.shot.picture : []))
+  const earlier = sheets.flatMap(({ before }) => before?.shot.picture ?? [])
   const pictures = [...picturesIn(lot, [shown, ...frames.filter(one => one !== shown)]), ...earlier]
   useEffect(() => board.shelf.want(pictures), [board.shelf, pictures.join()])
   return { sheets, frames, frame, setFrame, tall, stand, pinning }

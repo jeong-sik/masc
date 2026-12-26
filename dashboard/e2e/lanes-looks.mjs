@@ -692,6 +692,58 @@ async function capturedRelease(page, id) {
   assert.deepEqual(await page.evaluate(() => window.probe.measure().opening), [last.thing])
 }
 
+async function reportIdentity(page, engine) {
+  const width = 1040, height = 600
+  await page.setViewportSize({ width, height })
+  await page.evaluate(() => window.probe.show('btop', 4, 1))
+  const sender = page.locator('#stage .flow .nm span').first()
+  for (const same of [true, false, true]) {
+    const label = same ? 'sender가 보낸 소식…' : '읽을 소식…'
+    const target = await page.evaluate(text => window.probe.rename(text), label)
+    const text = await sender.textContent()
+    const box = await sender.boundingBox()
+    record({label: 'sender-' + engine, target, text, box})
+    assert.equal(text, 'sender')
+    assert.ok(box && box.width > 0 && box.height > 0)
+  }
+  await page.evaluate(() => window.probe.show('machine', 4, 1))
+  for (const count of [null, 12, 0, null]) {
+    await page.evaluate(n => window.probe.rename('소식…', n), count)
+    const shown = await page.locator('#stage .mod .number').first().evaluate(el => ({
+      text: el.textContent, unknown: el.classList.contains('unknown'), width: el.getBoundingClientRect().width,
+    }))
+    record({label:'count-' + engine, count, ...shown})
+    assert.equal(shown.unknown, count === null)
+    assert.equal(shown.text, count === null ? '모름' : String(count))
+    assert.ok(shown.width > 0)
+  }
+  for (const id of ['cult', 'glass', 'ink']) {
+    await page.evaluate(id => window.probe.show(id, 16, 5), id)
+    const caption = page.locator(id === 'cult' ? '#stage .say' : '#stage .words').first()
+    const sequence = []
+    for (const title of ['오늘의 소식…', '모두가전해준소식'.repeat(6), '오늘의 소식…']) {
+      const target = await page.evaluate(title => window.probe.rename(title), title)
+      const observed = await caption.evaluate(el => {
+        const {x,y,width,height,right,bottom} = el.getBoundingClientRect()
+        return { visible: !el.hidden, text: el.hidden ? null : el.textContent, x,y,width,height,right,bottom,
+          excess: el.scrollWidth - el.clientWidth }
+      })
+      sequence.push(observed)
+      record({label:'caption-' + engine + '-' + id, title, target, ...observed})
+      if (observed.visible) await page.screenshot({ path:join(out,engine+'-caption-'+id+'.png') })
+      assert.ok(target.box && target.errors.length === 0, id + ' has no focus target')
+    }
+    try {
+      assert.equal(sequence[0].visible, false, id + ' repeated a complete flow title')
+    assert.equal(sequence[2].visible, false, id + ' left a stale caption')
+    assert.equal(sequence[1].visible, true, id + ' omitted a clipped title')
+    assert.ok(sequence[1].text.includes('모두가전해준소식'.repeat(6)))
+    const {x,y,right,bottom,excess} = sequence[1]
+      assert.ok(x >= 0 && y >= 0 && right <= width && bottom <= height && excess <= 1, id + ' caption outside')
+    } catch (error) { report.failures.push(engine + ' ' + id + ' title: ' + error.message) }
+  }
+}
+
 async function liveQuestion(page, engine) {
   for (const [width, height] of [[1304, 730], [1040, 504]]) {
     await page.setViewportSize({width, height})
@@ -816,6 +868,8 @@ async function run(engine, url, tab) {
     })
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
+    try { await isolated(browser, url, page => reportIdentity(page, engine.name())) }
+    catch (error) { report.failures.push(engine.name() + ' identity: ' + error.message); console.error(error) }
     try { await isolated(browser, url, page => liveQuestion(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' question: ' + error.message); console.error(error) }
     if (engine !== chromium) {

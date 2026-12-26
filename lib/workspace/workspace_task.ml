@@ -140,6 +140,7 @@ let project_task_release_to_todo
       ~module_name
   =
   let backlog_version = persistence.committed_revision in
+  protect_backlog_commit_settlement @@ fun () ->
   let run_post_commit label f =
     try
       f ();
@@ -551,6 +552,7 @@ let link_task_execution_artifacts_r
                 point. *)
              let new_backlog = { backlog with tasks = new_tasks } in
              write_backlog config new_backlog;
+             protect_backlog_commit_settlement @@ fun () ->
              let execution_link_fields =
                (match String_util.option_trim session_id with
                 | Some session_id -> [ "session_id", `String session_id ]

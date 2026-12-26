@@ -141,7 +141,8 @@ val write_backlog_result :
 
 (** Runs what follows a saved backlog to its end, although the caller may be
     cancelled meanwhile. The caller meets the cancellation at its next
-    checkpoint. *)
+    checkpoint. A saved Task change is recorded through this: nothing writes
+    its history row or its activity event later. *)
 val protect_backlog_commit_settlement : (unit -> 'a) -> 'a
 
 (** Publish new Goal membership and its Task snapshot under the caller's

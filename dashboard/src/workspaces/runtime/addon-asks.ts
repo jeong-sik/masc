@@ -7,9 +7,8 @@ import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { LaneAddonAskRow } from './types'
 
 /** The installation and the dialog share one draft and one in-flight submission. */
-export function AddonAskCard({ ask, isAdmin, canAnswer, onRecorded }: {
+export function AddonAskCard({ ask, canAnswer, onRecorded }: {
   ask: LaneAddonAskRow
-  isAdmin: boolean
   canAnswer: boolean
   onRecorded?: (notice: string | null) => void
 }) {
@@ -52,11 +51,6 @@ export function AddonAskCard({ ask, isAdmin, canAnswer, onRecorded }: {
           ${answered.kind === 'missing' && html`
             <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>답하지 않은 질문이 ${answered.questionIds.length}개 있습니다.</span>
           `}
-        </div>
-      `}
-      ${!isAdmin && html`
-        <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">
-          Add-on 질문 응답 제출은 관리자 전용입니다.
         </div>
       `}
     </div>

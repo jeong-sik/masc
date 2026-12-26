@@ -325,7 +325,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
-      loadAddonAsks(reason),
+      hasAdminAddonAccess() ? loadAddonAsks(reason) : Promise.resolve(),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -438,7 +438,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
     const unsubResync = subscribeObserverResync(recover)
-    const stopFollowing = watchAddonAsks()
+    const stopFollowing = isAdmin ? watchAddonAsks() : null
 
     return () => {
       mountedRef.current = false
@@ -446,11 +446,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       unsubFrames()
       unsubReconnect()
       unsubResync()
-      stopFollowing()
+      stopFollowing?.()
       catalogAbortRef.current?.abort()
       previewAbortRef.current?.abort()
     }
-  }, [epoch, canUseAddons])
+  }, [epoch, canUseAddons, isAdmin])
 
   const instances: readonly LaneAddonInstanceRow[] =
     addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances)
@@ -472,7 +472,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }, [instances, retainedInstances])
   const configuration = addonsObs.kind === 'value' ? addonsObs.data.configuration ?? null : null
   const payload = addonsObs.kind === 'value' ? addonsObs.data : null
-  const asks = asksObs.kind === 'value' ? asksObs.data.asks : undefined
+  const asks = isAdmin && asksObs.kind === 'value' ? asksObs.data.asks : undefined
   const rack = useMemo(() => payload === null ? null : rackOf({
     ...payload,
     configuration: payload.configuration ?? null,
@@ -2028,6 +2028,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
             installationId=${study.target.declarationId} canAdmin=${canAdminAddons} studyZone=${study.zone} />
         </div>
       `}
+      ${!isAdmin && html`
+        <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">Add-on 질문과 답안은 운영자만 볼 수 있습니다.</div>
+      `}
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
@@ -2035,14 +2038,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </div>
           ${scopedAsks.visible.map((ask) => {
             const key = addonAskKey(ask)
-            if (ask.study && isAdmin) return html`
+            if (ask.study) return html`
               <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
             `
             return html`
               <${AddonAskCard}
                 key=${key}
                 ask=${ask}
-                isAdmin=${isAdmin}
                 canAnswer=${canAdminAddons}
                 onRecorded=${(notice: string | null) => {
                   if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })
@@ -2090,7 +2092,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             onInspect=${props.onInspect} onCatalog=${() => void loadCatalog()} />`
         : html`<div role="status">브라우저 탭은 공유 워커에서만 확인할 수 있습니다.</div>`)}
 
-      ${asksObs.kind === 'failed' && html`
+      ${isAdmin && asksObs.kind === 'failed' && html`
         <div className="ap-error" role="alert">Add-on 질문 조회 실패: ${asksObs.error.message}</div>
       `}
 

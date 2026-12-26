@@ -46,7 +46,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
       ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
       <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
     </div>`}
-    ${!ask.study ? html`<${AddonAskCard} ask=${ask} isAdmin=${true}
+    ${!ask.study ? html`<${AddonAskCard} ask=${ask}
       canAnswer=${!editingLocked || sending} />` : html`
       <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
         <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>

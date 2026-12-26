@@ -241,13 +241,14 @@ it('forgets what one session put down when another takes over', async () => {
   await waitFor(async () => expect((await words()).value).toBe(''))
 })
 
-it('shows a question to a session that may not answer it', async () => {
+it('reads the rack without requesting the operator’s questions as a member', async () => {
   asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
   const view = openTab('worker')
-  const card = await view.findByTestId('lane-addon-ask')
-  expect(within(card).getByRole('button', { name: 'Label str' }).matches(':disabled')).toBe(true)
-  expect(within(card).queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
-  expect(card.textContent).toContain('관리자 전용')
+  const requested = () => vi.mocked(globalThis.fetch).mock.calls.map(([input]) => String(input))
+  await waitFor(() => expect(requested().some(isLaneAddonsRelayUrl)).toBe(true))
+  expect(requested()).not.toContain('/api/v1/lane-addons/asks')
+  expect(view.queryByTestId('lane-addon-ask')).toBeNull()
+  expect(answered).toEqual([])
 })
 
 it.each([

@@ -43,12 +43,12 @@ async function mount(base) {
   return { host, paper, selected, surface, face }
 }
 
-async function sample({ paper, selected }) {
-  // Reduced motion still transitions colours briefly. Wait for the score,
-  // then compare rendered RGBA values without animating a reference element.
-  await Promise.all(paper.getAnimations({ subtree: true })
-    .filter(animation => animation instanceof CSSTransition)
-    .map(animation => animation.finished))
+function sample({ paper, selected }) {
+  // A new inherited colour can replace a child's transition. Its old
+  // finished promise rejects even if the replacement paints correctly.
+  // Sample the first frame with no pending or running transitions.
+  if (paper.getAnimations({ subtree: true }).some(effect => effect instanceof CSSTransition &&
+      (effect.pending || effect.playState === 'running'))) return false
   const style = selector => getComputedStyle(paper.querySelector(selector))
   const bar = style('.is-selected .ms-sheet-range')
   const head = style('[data-part=staff].is-picked .ms-sheet-hit')
@@ -91,13 +91,18 @@ export async function checkMusicScore(page, choose, directory, size) {
   await page.route(url + '**', serveScore)
   const sheet = await page.addStyleTag({ url: url + 'studio-web/studio.css' })
   const score = await page.evaluateHandle(mount, url)
+  const read = async () => {
+    const frame = await page.waitForFunction(sample, score)
+    try { return await frame.jsonValue() }
+    finally { await frame.dispose() }
+  }
   const capture = name => page.locator('.ms-score-surface').screenshot({
     path: join(directory, size + '-score-' + name + '.png'), animations: 'disabled',
   })
   try {
     for (const id of THEME_PRESETS) {
       await choose(id)
-      const result = await score.evaluate(sample)
+      const result = await read()
       await capture(id)
       assert.equal(result.preset, id === 'system' ? result.system : id)
       assert(result.selected, 'Preserve the picked note on ' + id)
@@ -107,12 +112,12 @@ export async function checkMusicScore(page, choose, directory, size) {
     }
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    const high = await score.evaluate(sample)
+    const high = await read()
     await capture('high-contrast')
     assert.deepEqual(high.actual, high.expected)
     assert.deepEqual(high.stroke, high.expected.ink)
     await page.emulateMedia({ forcedColors: 'active', contrast: 'more' })
-    const forced = await score.evaluate(sample)
+    const forced = await read()
     await capture('forced-colors')
     assert(forced.selected)
     assert(forced.stroke)
@@ -120,7 +125,7 @@ export async function checkMusicScore(page, choose, directory, size) {
     assert.deepEqual(forced.widths, ['2px', '2px', '2px'])
     await page.emulateMedia({ forcedColors: 'none', contrast: 'no-preference' })
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
-    const restored = await score.evaluate(sample)
+    const restored = await read()
     assert(restored.selected)
     assert.equal(restored.stroke, null)
     assert.deepEqual(restored.actual, restored.expected)

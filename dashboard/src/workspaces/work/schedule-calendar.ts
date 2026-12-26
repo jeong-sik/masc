@@ -1,12 +1,12 @@
 /**
  * The days and times a rule names on a calendar.
  *
- * A cron rule is read as `Schedule_domain` reads it, so the runs named here before it is saved are the runs the server
- * will keep: five fields of numbers, 7 for Sunday as well as 0, and a day that must match both the date and the week
- * day when one of the two starts with `*`, or either when neither does.
+ * A cron rule is read as `Schedule_domain` reads it: five fields of numbers, 7 for Sunday as well as 0,
+ * and a day that must match both the date and the week day when one of the two starts with `*`,
+ * or either when neither does.
  */
 import { MS_PER_DAY, SECONDS_PER_MINUTE } from '../../lib/format-time'
-import { MINUTE_MS } from './schedule-zone'
+import { firstInstant, wallTime, type CalendarZone } from './schedule-zone'
 
 /** The days of a week by cron's numbers, in the order a week is read here. */
 export const WEEK_DAYS = [1, 2, 3, 4, 5, 6, 0] as const
@@ -84,7 +84,7 @@ export function readCron(expression: string): CalendarRule | null {
 const LONGEST_MONTHS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
 
 /** Whether some day will match. Every date that exists falls on every week day in the end. */
-function hasDay({ weekDays, date }: CalendarRule): boolean {
+export function hasDay({ weekDays, date }: CalendarRule): boolean {
   return weekDays.length > 0 && (date === null || date.either
     || date.months.some((month) => date.dates.some((day) => day <= (LONGEST_MONTHS[month - 1] ?? 0))))
 }
@@ -96,16 +96,30 @@ function isOn({ weekDays, date }: CalendarRule, day: Date): boolean {
   return date.months.includes(day.getUTCMonth() + 1) && (date.either ? onDate || onWeekDay : onDate && onWeekDay)
 }
 
-/** The first `count` instants after `after` that a rule names, on a clock `offset` minutes ahead of UTC. */
-export function calendarRuns(rule: CalendarRule, offset: number, after: number, count: number): readonly number[] {
+// A date can match yet always fall in a gap, e.g. 02:00 on the second Sunday of March in New York.
+// Preview a full 400-year cycle of weekdays and leap days without a run before giving up.
+const GREGORIAN_CYCLE_MS = 146_097 * MS_PER_DAY
+
+/** The preview starts on the chosen civil date, which may itself have no midnight or no instants at all. */
+export function calendarRuns(
+  rule: CalendarRule, zone: CalendarZone, after: number, count: number, from: string | null,
+): readonly number[] {
   const runs: number[] = []
   if (rule.times.length === 0 || !hasDay(rule)) return runs
-  const shift = offset * MINUTE_MS
-  for (let day = Math.floor((after + shift) / MS_PER_DAY) * MS_PER_DAY; runs.length < count; day += MS_PER_DAY) {
+  const localNow = wallTime(after, zone)
+  const today = Math.floor(localNow / MS_PER_DAY) * MS_PER_DAY
+  const start = from === null ? today : Math.max(today, Date.parse(`${from}T00:00:00Z`))
+  let last = start + GREGORIAN_CYCLE_MS
+  for (let day = start; day <= last && runs.length < count; day += MS_PER_DAY) {
     if (!isOn(rule, new Date(day))) continue
     for (const second of rule.times) {
-      const at = day + second * 1000 - shift
-      if (at > after && runs.length < count) runs.push(at)
+      const wall = day + second * 1000
+      if (wall <= localNow) continue
+      const at = firstInstant(wall, zone)
+      if (at === null || at <= after) continue
+      runs.push(at)
+      if (runs.length === count) return runs
+      last = day + GREGORIAN_CYCLE_MS
     }
   }
   return runs

@@ -11,11 +11,11 @@
 import { daysAhead, MS_PER_DAY, readInstantMs, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
 import {
-  calendarRuns, cronFields, cronNumbers, cronWeekDays, inWeekOrder, readCron, sameDays, WEEK_DAYS, WORK_DAYS,
+  calendarRuns, cronFields, cronNumbers, cronWeekDays, hasDay, inWeekOrder, readCron, sameDays, WEEK_DAYS, WORK_DAYS,
   type CalendarRule, type WeekDay,
 } from './schedule-calendar'
 import type { ScheduleRow } from './schedule-observation'
-import { hereZone, MINUTE_MS, zoneDay, zoneOffset } from './schedule-zone'
+import { calendarZone, hereZone, MINUTE_MS, zoneDay } from './schedule-zone'
 
 /** More times a day than this do not fit the ruler as handles; such a rule stays text. */
 export const MAX_TIMES_A_DAY = 6
@@ -85,9 +85,10 @@ function newWhen(now: number): WhenDraft {
 
 /** The day somebody chose for a stored rule to start on: its next run is later than the rule's own. */
 function storedStart(when: WeeklyWhen | CronWhen, due: number | null, now: number): string | null {
-  const offset = zoneOffset(when.zone)
+  if (due === null || due <= now) return null
+  const zone = calendarZone(when.zone)
   const [next] = nextRuns(when, now, 1) ?? []
-  return offset === null || due === null || next === undefined || due <= next ? null : zoneDay(due, offset)
+  return zone === null || next === undefined || due <= next ? null : zoneDay(due, zone)
 }
 
 function storedWhen(row: Pick<ScheduleRow, 'repeat' | 'nextDueAt' | 'dueAt'>, now: number): WhenDraft | null {
@@ -239,31 +240,29 @@ export function nextRuns(when: When, now: number, count: number): readonly numbe
     case 'weekly':
     case 'cron': {
       const rule = when.kind === 'weekly' ? weeklyRule(when) : readCron(when.expression)
-      const offset = zoneOffset(when.zone)
-      if (rule === null || offset === null) return null
-      const start = when.from === null ? now : Math.max(now, Date.parse(`${when.from}T00:00:00Z`) - offset * MINUTE_MS - 1)
-      return calendarRuns(rule, offset, start, count)
+      const zone = calendarZone(when.zone)
+      return rule === null || zone === null ? null : calendarRuns(rule, zone, now, count, when.from)
     }
   }
 }
 
 /** The arguments the schedule tools take for it, or what is still missing. */
 function whenArguments(when: When, now: number): Result<Record<string, unknown>, string> {
-  const [next] = nextRuns(when, now, 1) ?? []
-  const due = next === undefined ? undefined : new Date(next).toISOString()
   switch (when.kind) {
     case 'once':
-      return due === undefined
-        ? err('이미 지난 시각입니다. 앞으로 올 시각을 고르세요.')
-        : ok({ recurrence_kind: 'one_shot', due_at_iso: due })
-    case 'every':
+      return when.at > now
+        ? ok({ recurrence_kind: 'one_shot', due_at_iso: new Date(when.at).toISOString() })
+        : err('이미 지난 시각입니다. 앞으로 올 시각을 고르세요.')
+    case 'every': {
       if (when.seconds === null) return err('반복 간격을 적으세요.')
-      return due === undefined
+      const [next] = nextRuns(when, now, 1) ?? []
+      return next === undefined
         ? err('간격이 너무 깁니다. 더 짧게 적으세요.')
-        : ok({ recurrence_kind: 'interval', recurrence_interval_sec: when.seconds, due_at_iso: due })
+        : ok({ recurrence_kind: 'interval', recurrence_interval_sec: when.seconds, due_at_iso: new Date(next).toISOString() })
+    }
     case 'weekly': {
       if (when.days.length === 0) return err('요일을 하나 이상 고르세요.')
-      return startingOn(when, due, isDaily(when)
+      return startingOn(when, isDaily(when)
         ? {
             recurrence_kind: 'daily',
             recurrence_hour: when.hours[0],
@@ -274,20 +273,17 @@ function whenArguments(when: When, now: number): Result<Record<string, unknown>,
     }
     case 'cron': {
       const expression = when.expression.trim()
-      return expression === ''
-        ? err('cron 규칙을 적으세요.')
-        : startingOn(when, due, { recurrence_kind: 'cron', recurrence_cron: expression })
+      if (expression === '') return err('cron 규칙을 적으세요.')
+      const rule = readCron(expression)
+      if (rule === null || !hasDay(rule)) return err('실행할 날짜와 시각이 있는지 cron 규칙을 확인하세요.')
+      return startingOn(when, { recurrence_kind: 'cron', recurrence_cron: expression })
     }
   }
 }
 
-/** The server starts a calendar rule on its next day by itself, so the first run is sent only for a chosen day. */
-function startingOn({ zone, from }: CalendarPlace, due: string | undefined, rule: Record<string, unknown>): Result<Record<string, unknown>, string> {
-  const zoned = { ...rule, recurrence_timezone: zone }
-  if (from === null) return ok(zoned)
-  return due === undefined
-    ? err('시작 날짜 뒤에 실행할 시각을 찾지 못했습니다. 규칙을 확인하세요.')
-    : ok({ ...zoned, due_at_iso: due })
+/** The server uses its own zone data to choose the first instant, just as it will for later runs. */
+function startingOn({ zone, from }: CalendarPlace, rule: Record<string, unknown>): Result<Record<string, unknown>, string> {
+  return ok({ ...rule, recurrence_timezone: zone, ...(from === null ? {} : { recurrence_start_date: from }) })
 }
 
 /** A schedule's time while a person sets it. */

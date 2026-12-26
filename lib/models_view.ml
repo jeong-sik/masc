@@ -31,7 +31,6 @@ type order =
   ; steps : step list
   ; answers_now : position option
   ; resumes_at : float option
-  ; fusion_seats : string list
   ; goes_on_to_spare : bool
   ; spare_unreached : int list
   }
@@ -361,7 +360,7 @@ let positions_of steps =
        steps)
 ;;
 
-let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.order) =
+let order_view ~now ~step_of readings (order : Runtime_schema.order) =
   let steps = List.mapi (step_of ~place:(Runtime_schema.Order order.id)) order.steps in
   let positions = positions_of steps in
   let answers_now, resumes_at =
@@ -376,7 +375,6 @@ let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.o
     ; steps
     ; answers_now
     ; resumes_at
-    ; fusion_seats = fusion_seats_of order.id
     ; goes_on_to_spare = false
     ; spare_unreached = []
     }
@@ -674,41 +672,6 @@ let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions
   }
 ;;
 
-(* The Fusion seats of the text last read, with the route each names. To read
-   them takes a parse of the whole file, and a screen reads this view again
-   whenever an account's usage moves. *)
-type seat_routes =
-  { of_revision : Runtime_config_projection.config_source_revision
-  ; routes : ((string * Fusion_policy.seat_kind * string) list, string) result
-  }
-
-let last_seat_routes : seat_routes option Atomic.t = Atomic.make None
-
-let seat_routes_of ({ source_text; source_revision; path = _ } : Runtime_config_projection.config_observation) =
-  match Atomic.get last_seat_routes with
-  | Some { of_revision; routes } when of_revision = source_revision -> routes
-  | Some _ | None ->
-    let routes =
-      let* toml = Runtime_config_text.lane_edit_toml source_text in
-      Fusion_config.seat_routes_of_toml toml
-      |> Result.map_error Fusion_config.config_error_message
-    in
-    Atomic.set last_seat_routes (Some { of_revision = source_revision; routes });
-    routes
-;;
-
-(* The Fusion seats that name an order. Fusion reads its seats from the file at
-   each call. A file or a section it cannot read names no seat here, and Fusion
-   says so itself. *)
-let fusion_seats settings (on_disk : (Runtime_config_projection.config_observation, string) result) =
-  match Result.bind on_disk seat_routes_of with
-  | Error (_ : string) -> fun (_ : string) -> []
-  | Ok routes ->
-    fun order ->
-      Runtime_config_text.lane_references settings routes ~lane_id:order
-      |> Runtime_config_text.fusion_seats
-;;
-
 (* The settings a screen shows, and the text they were read from. *)
 let source
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
@@ -762,7 +725,6 @@ let load ~now ~(config : Workspace.config) ~described ~asked =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime_config_file.load_config_observation () in
   let* revision, settings = source snapshot on_disk in
-  let fusion_seats_of = fusion_seats settings on_disk in
   let readings = read_runtimes ~now snapshot.rs_runtimes in
   let is_on account =
     Option.fold
@@ -773,9 +735,7 @@ let load ~now ~(config : Workspace.config) ~described ~asked =
   let step_of ~place index step =
     step_view ~is_on ~refusals:snapshot.rs_order_refusals readings ~place index step
   in
-  let drawn =
-    List.map (order_view ~now ~step_of ~fusion_seats_of readings) settings.orders.declared
-  in
+  let drawn = List.map (order_view ~now ~step_of readings) settings.orders.declared in
   let positions = List.map (fun ((order : order), positions) -> order.name, positions) drawn in
   let named id = if List.mem_assoc id positions then Some id else None in
   let spare = Option.bind settings.spare_lane_id named in

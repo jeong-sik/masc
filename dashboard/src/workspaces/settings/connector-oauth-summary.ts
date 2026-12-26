@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ScanLine, Search } from 'lucide-react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -114,6 +114,12 @@ export function ConnectorOAuthSummary({
 }) {
   useKeeperIdentityConnections(true)
   const read = useLastIdentityConnections(readKeeperIdentityConnections())
+  // The roster can have read them a moment ago. Opening the list asks again: a switch made elsewhere is not announced.
+  // An older answer is already being read again by now, which its mark tells.
+  useEffect(() => {
+    const last = readKeeperIdentityConnections()
+    if (last.kind === 'value' && !last.stale) void loadKeeperIdentityConnections('manual')
+  }, [])
   const failure = identityConnectionsFailure(read)
   const preference = timelinePreferenceKey(authSession.value)
   const key = preference && preference + '.settings.keeper'

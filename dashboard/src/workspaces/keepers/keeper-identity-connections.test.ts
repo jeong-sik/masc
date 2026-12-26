@@ -14,7 +14,7 @@ import {
   setKeeperIdentitySwitch,
 } from '../../core/keeper-oauth-flow'
 import { extractObserverTopics, observerFrame, resetObserverStateForTests } from '../../core/observer'
-import { fetchRelayQuery } from '../../core/relay-environment'
+import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { observedValue, resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -38,6 +38,7 @@ import type { KeeperRosterItem } from './types'
 vi.mock(import('../../core/relay-environment'), async (importOriginal) => ({
   ...(await importOriginal()),
   fetchRelayQuery: vi.fn(),
+  fetchRelaySnapshot: vi.fn(),
 }))
 
 vi.mock(import('../../core/transport'), async (importOriginal) => ({
@@ -95,7 +96,7 @@ async function primeConnections(
 ): Promise<void> {
   listKeepers(names)
   await resourceCache.fetch<KeeperIdentityConnections>(
-    keeperIdentityConnectionsKey(names),
+    keeperIdentityConnectionsKey(names.map(keeper)),
     async () => ok({ byKeeper }),
   )
 }
@@ -123,7 +124,7 @@ function listKeepers(names: readonly string[], observerInstance: string | null =
 }
 
 function answerWith(rows: readonly unknown[]): void {
-  vi.mocked(fetchRelayQuery).mockResolvedValue(ok({ keeperIdentityConnections: rows }) as never)
+  vi.mocked(fetchRelaySnapshot).mockResolvedValue(ok({ keeperIdentityConnections: rows }) as never)
 }
 
 describe('Keeper identity connections', () => {
@@ -133,7 +134,7 @@ describe('Keeper identity connections', () => {
     resetPortraitCacheForTests()
     resetShellStateForTests()
     resourceCache.clearAll()
-    vi.mocked(fetchRelayQuery).mockReset()
+    vi.mocked(fetchRelaySnapshot).mockReset()
     vi.mocked(readKeeperRosterSources).mockReset()
     authSession.value = makeSignedInSession({ role: 'admin' })
   })
@@ -141,23 +142,6 @@ describe('Keeper identity connections', () => {
   afterEach(() => {
     cleanup()
     resourceCache.clearAll()
-  })
-
-  it('cancels all pending Relay subscriptions for a replaced instance, even after intervening roster changes', async () => {
-    const pending: { signal: AbortSignal | undefined; finish: () => void }[] = []
-    vi.mocked(fetchRelayQuery).mockImplementation((_query, _vars, opts) => new Promise(resolve => {
-      pending.push({ signal: opts?.signal, finish: () => resolve(ok({ keeperIdentityConnections: [] }) as never) })
-    }))
-    listKeepers(['alpha'], 'first')
-    const one = loadKeeperIdentityConnections('mount')
-    listKeepers(['alpha', 'beta'], 'first')
-    const two = loadKeeperIdentityConnections('mount')
-    listKeepers(['alpha'], 'second')
-    const three = loadKeeperIdentityConnections('mount')
-    expect(pending.map(call => call.signal?.aborted)).toEqual([true, true, false])
-    for (const call of pending.reverse()) call.finish()
-    await Promise.all([one, two, three])
-    expect(readKeeperIdentityConnections().kind).toBe('value')
   })
 
   it('is loading, not absent, while the roster read is out', () => {
@@ -183,7 +167,7 @@ describe('Keeper identity connections', () => {
     answerWith([{ keeper: 'alpha', connections: [] }])
     const second = await loadKeeperIdentityConnections('mount')
     expect(second.kind === 'value' && second.data.byKeeper.get('alpha')).toEqual([])
-    expect(fetchRelayQuery).toHaveBeenCalledTimes(2)
+    expect(fetchRelaySnapshot).toHaveBeenCalledTimes(2)
   })
 
   it('reads on, off and unreadable, and refuses a row it cannot read', () => {
@@ -281,7 +265,7 @@ describe('Keeper identity connections', () => {
 
   it('asks for the listed Keepers, and again only when they change or on a manual read', async () => {
     answerWith([{ keeper: 'alpha', connections: [] }])
-    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.map((call) => (call[1] as { keepers: string[] }).keepers)
+    const asked = () => vi.mocked(fetchRelaySnapshot).mock.calls.map((call) => (call[1] as { keepers: string[] }).keepers)
 
     listKeepers(['beta', 'alpha'])
     await loadKeeperIdentityConnections('mount')
@@ -299,9 +283,9 @@ describe('Keeper identity connections', () => {
   })
 
   it('asks about a roster that changed while the first read was still out', async () => {
-    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.map((call) => (call[1] as { keepers: string[] }).keepers)
+    const asked = () => vi.mocked(fetchRelaySnapshot).mock.calls.map((call) => (call[1] as { keepers: string[] }).keepers)
     const answers: ((rows: readonly unknown[]) => void)[] = []
-    vi.mocked(fetchRelayQuery).mockImplementation(() => new Promise((resolve) => {
+    vi.mocked(fetchRelaySnapshot).mockImplementation(() => new Promise((resolve) => {
       answers.push((rows) => resolve(ok({ keeperIdentityConnections: rows }) as never))
     }))
 
@@ -322,7 +306,7 @@ describe('Keeper identity connections', () => {
 
   it('gives a list on screen the last answer of the same server until a changed roster has one of its own', async () => {
     let answer!: (result: unknown) => void
-    vi.mocked(fetchRelayQuery).mockImplementation(() => new Promise((resolve) => { answer = resolve as typeof answer }))
+    vi.mocked(fetchRelaySnapshot).mockImplementation(() => new Promise((resolve) => { answer = resolve as typeof answer }))
     const rows = (...names: string[]) =>
       ok({ keeperIdentityConnections: names.map((name) => ({ keeper: name, connections: [] })) })
     const List = (_: { turn: number }) => {
@@ -374,7 +358,7 @@ describe('Keeper identity connections', () => {
   })
 
   it('reads again after this session changes a Keeper\'s attachments, wherever the call is made', async () => {
-    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const asked = () => vi.mocked(fetchRelaySnapshot).mock.calls.length
     const Marks = () => {
       useKeeperIdentityConnections(true)
       return null
@@ -392,7 +376,7 @@ describe('Keeper identity connections', () => {
     await waitFor(() => expect(asked()).toBe(3))
     await disconnectKeeperOAuth('alpha', 'github')
     await waitFor(() => expect(asked()).toBe(4))
-    const read = resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey(['alpha']))
+    const read = resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey([keeper('alpha')]))
     await waitFor(() => expect(read?.kind === 'value' && read.stale).toBe(false))
 
     // A call the server refused changed nothing, so nothing is read again.
@@ -406,7 +390,7 @@ describe('Keeper identity connections', () => {
 
   it('reads again when a change lands while the read it outdates is still out', async () => {
     const answers: (() => void)[] = []
-    vi.mocked(fetchRelayQuery).mockImplementation(() => new Promise((resolve) => {
+    vi.mocked(fetchRelaySnapshot).mockImplementation(() => new Promise((resolve) => {
       answers.push(() => resolve(ok({ keeperIdentityConnections: [{ keeper: 'alpha', connections: [] }] }) as never))
     }))
     const Marks = () => {
@@ -426,14 +410,14 @@ describe('Keeper identity connections', () => {
     await waitFor(() => expect(answers).toHaveLength(3))
     answers[2]?.()
     await waitFor(() => {
-      const read = resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey(['alpha']))
+      const read = resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey([keeper('alpha')]))
       expect(read?.kind === 'value' && !read.stale).toBe(true)
     })
     expect(answers).toHaveLength(3)
   })
 
   it('keeps the marks through a refresh that fails, says so without asking again, and reads on request', async () => {
-    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const asked = () => vi.mocked(fetchRelaySnapshot).mock.calls.length
     const github = (state: string) => [{ keeper: 'alpha', connections: [{ providerId: 'github', providerLabel: 'GitHub', state, detail: null }] }]
     const Screen = () => {
       useKeeperIdentityConnections(true)
@@ -450,7 +434,7 @@ describe('Keeper identity connections', () => {
     // The read after a switch meets a server that is down. A hook that followed the kept value would ask
     // without end, so past a few answers the server stops answering and the count below fails instead.
     const down = err({ kind: 'http', status: 502, code: 'bad_gateway', message: 'Bad Gateway', retryable: true })
-    vi.mocked(fetchRelayQuery).mockImplementation(
+    vi.mocked(fetchRelaySnapshot).mockImplementation(
       () => (asked() > 5 ? new Promise<never>(() => {}) : Promise.resolve(down as never)),
     )
     vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
@@ -471,17 +455,17 @@ describe('Keeper identity connections', () => {
   })
 
   it('reads again after a change when the last read failed with nothing to keep', async () => {
-    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const asked = () => vi.mocked(fetchRelaySnapshot).mock.calls.length
     const Marks = () => {
       useKeeperIdentityConnections(true)
       return null
     }
     listKeepers(['alpha'])
-    vi.mocked(fetchRelayQuery).mockResolvedValue(
+    vi.mocked(fetchRelaySnapshot).mockResolvedValue(
       err({ kind: 'http', status: 502, code: 'bad_gateway', message: 'Bad Gateway', retryable: true }) as never,
     )
     render(html`<${Marks} />`)
-    const read = () => resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey(['alpha']))
+    const read = () => resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey([keeper('alpha')]))
     await waitFor(() => expect(read()?.kind).toBe('failed'))
     expect(asked()).toBe(1)
 
@@ -493,7 +477,7 @@ describe('Keeper identity connections', () => {
   })
 
   it('reads again when the server announces an OAuth attempt of a Keeper', async () => {
-    const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
+    const asked = () => vi.mocked(fetchRelaySnapshot).mock.calls.length
     const Marks = () => {
       useKeeperIdentityConnections(true)
       return null
@@ -518,6 +502,6 @@ describe('Keeper identity connections', () => {
     listKeepers(['alpha'])
     authSession.value = makePlayerSession()
     expect((await loadKeeperIdentityConnections('mount')).kind).toBe('absent')
-    expect(fetchRelayQuery).not.toHaveBeenCalled()
+    expect(fetchRelaySnapshot).not.toHaveBeenCalled()
   })
 })

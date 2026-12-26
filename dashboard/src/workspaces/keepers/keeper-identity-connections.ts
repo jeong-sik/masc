@@ -6,8 +6,8 @@
  * Keeper. The server reads the identity catalogs and the switch list, the same record the Config tab reads,
  * and nothing is stored for it.
  *
- * The read is taken when the workspace or its list of services opens, when the listed Keepers change, and
- * after a change:
+ * The read is taken when the workspace or its list of services opens, when the listed Keepers or their owners
+ * change, and after a change:
  * - this session attaches, detaches, switches or refreshes a service (`KEEPER_IDENTITY_TOPIC`), wherever
  *   the call is made;
  * - the server announces that an OAuth login attempt of a Keeper started, ended or expired
@@ -34,11 +34,13 @@ import {
   KEEPER_OAUTH_ATTEMPTS_DATASET,
   keeperIdentityChanges,
 } from '../../core/keeper-oauth-flow'
-import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
+import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { observedAbsent, observedLoading, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { keeperOwnershipKey } from './keeper-access'
 import { readKeeperRosterSources } from './keeper-roster-read'
+import type { KeeperRosterItem } from './types'
 import { decodeFailed } from '../../core/transport'
 
 const keeperIdentityConnectionsQuery = graphql`
@@ -68,12 +70,16 @@ export async function readPersonalConnections(keepers: readonly string[], signal
 const CONNECTIONS_KEY_PREFIX = 'keepers:identity-connections:'
 
 /**
- * The cache entry of one set of Keeper names, whatever order the roster lists them in. Each set has its
+ * The cache entry of one set of Keepers, whatever order the roster lists them in. Each set has its
  * own entry, so an answer about one roster is never taken for the answer about another and a read that is
- * still out when the roster changes is not joined by the read for the new names.
+ * still out when the roster changes is not joined by the read for the new names. Whose a Keeper is belongs to
+ * the set: the server answers nothing about one that this session may not read.
  */
-export function keeperIdentityConnectionsKey(keepers: readonly string[], observerInstance: string | null = null): string {
-  return CONNECTIONS_KEY_PREFIX + JSON.stringify([observerInstance, [...keepers].sort()])
+export function keeperIdentityConnectionsKey(
+  keepers: readonly Pick<KeeperRosterItem, 'name' | 'ownership'>[], observerInstance: string | null = null,
+): string {
+  const listed = keepers.map(({ name, ownership }) => JSON.stringify([name, keeperOwnershipKey(ownership)])).sort()
+  return CONNECTIONS_KEY_PREFIX + JSON.stringify([observerInstance, listed])
 }
 
 const SIGNED_OUT = 'signed_out'
@@ -81,10 +87,6 @@ const ROSTER_NOT_READ = 'roster_not_read'
 
 /** How long a read answers a workspace that opens again without asking the server. */
 const CONNECTIONS_TTL_MS = 60_000
-
-// Relay can join identical variables even across different resource-cache
-// keys. Track only in-flight subscriptions, never the connection data.
-const pending = new Map<string, { instance: string | null; signal: AbortSignal }>()
 
 export type IdentityConnectionState =
   /** Attached, and the Keeper's turns are handed the service's tools. */
@@ -146,9 +148,9 @@ export function decodeKeeperIdentityConnections(
 function listedConnections() {
   const { roster } = readKeeperRosterSources()
   if (roster.kind !== 'value') return null
-  const keepers = roster.data.rows.map(keeper => keeper.name)
+  const { rows } = roster.data
   const instance = roster.data.observerInstance ?? null
-  return { keepers, instance, key: keeperIdentityConnectionsKey(keepers, instance) }
+  return { keepers: rows.map(keeper => keeper.name), instance, key: keeperIdentityConnectionsKey(rows, instance) }
 }
 
 /**
@@ -162,22 +164,16 @@ export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Obse
   return resourceCache.fetch<KeeperIdentityConnections>(
     listed.key,
     async (signal) => {
-      for (const [key, running] of pending) {
-        if (running.instance !== listed.instance && !running.signal.aborted) resourceCache.clearKey(key)
-      }
-      pending.set(listed.key, { instance: listed.instance, signal })
-      try {
-        const res = await fetchRelayQuery<KeeperIdentityConnectionsQuery>(
-          keeperIdentityConnectionsQuery,
-          { keepers: listed.keepers },
-          { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-        )
-        if (!res.ok) return res
-        const byKeeper = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
-        return byKeeper.ok ? ok({ byKeeper: byKeeper.value }) : err(decodeFailed(byKeeper.error))
-      } finally {
-        if (pending.get(listed.key)?.signal === signal) pending.delete(listed.key)
-      }
+      // The question names the Keepers and not whose they are. Any other read would join the same question that
+      // is still out, and take an answer from before one changed hands.
+      const res = await fetchRelaySnapshot<KeeperIdentityConnectionsQuery>(
+        keeperIdentityConnectionsQuery,
+        { keepers: listed.keepers },
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, noStore: true },
+      )
+      if (!res.ok) return res
+      const byKeeper = decodeKeeperIdentityConnections(res.value.keeperIdentityConnections)
+      return byKeeper.ok ? ok({ byKeeper: byKeeper.value }) : err(decodeFailed(byKeeper.error))
     },
     { ttlMs: CONNECTIONS_TTL_MS, topics: [KEEPER_IDENTITY_TOPIC, KEEPER_OAUTH_ATTEMPTS_DATASET], reason },
   )

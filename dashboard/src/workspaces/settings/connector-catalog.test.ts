@@ -9,6 +9,8 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { loadKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
+import type { KeeperRosterItem } from '../keepers/types'
 import { decodeCatalogCheck } from './connector-catalog-check'
 import { recentCalls } from './connector-health-calls'
 import { ConnectorOAuthSummary } from './connector-oauth-summary'
@@ -142,9 +144,9 @@ const changes = {
 }
 
 /** The Keepers on the roster, as the screen around the list reads them. The services are read for these. */
-const listKeepers = (...names: readonly string[]) =>
-  resourceCache.fetch(keeperRosterSources.listing, async () =>
-    ok({ rows: names.map(name => ({ name })), observerInstance: null }), { reason: 'manual' })
+const listRows = (rows: readonly Pick<KeeperRosterItem, 'name' | 'ownership'>[]) =>
+  resourceCache.fetch(keeperRosterSources.listing, async () => ok({ rows, observerInstance: null }), { reason: 'manual' })
+const listKeepers = (...names: readonly string[]) => listRows(names.map(name => ({ name })))
 
 describe('per-account diagnostics of the MCP services', () => {
   const original = globalThis.fetch
@@ -288,6 +290,49 @@ describe('per-account diagnostics of the MCP services', () => {
     await refresh(view)
     await waitFor(() => expect(view.queryByText('Google Drive')).toBeNull())
     expect(view.queryByText('다시 불러오기')).toBeNull()
+  })
+
+  it('offers a Keeper as soon as this session may read it, though the roster listed it before', async () => {
+    let visible = ['haru']
+    fixture({ visible: () => visible })
+    const view = render(cards())
+    await view.findByText('Google Drive')
+    const picker = view.getByLabelText('MCP 서비스의 Keeper')
+    expect(picker.textContent).not.toContain('luna')
+    visible = ['haru', 'luna']
+    await act(async () => { await listRows([{ name: 'haru' }, { name: 'luna', ownership: { kind: 'operator' } }]) })
+    await waitFor(() => expect(picker.textContent).toContain('luna'))
+  })
+
+  it('takes no answer from before a Keeper changed hands for the one about it', async () => {
+    const { services } = fixture()
+    let answer!: (response: Response) => void
+    services.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    const view = render(cards())
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(1))
+    await act(async () => { await listRows([{ name: 'haru' }, { name: 'luna', ownership: { kind: 'operator' } }]) })
+    await act(async () => answer(Response.json({ data: { keeperIdentityConnections: [{ keeper: 'haru', connections: [] }] } })))
+    await waitFor(() => expect(view.getByLabelText('MCP 서비스의 Keeper').textContent).toContain('luna'))
+  })
+
+  it('asks once when the last answer is an old one', async () => {
+    const { services } = fixture()
+    await loadKeeperIdentityConnections('mount')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000)
+    const view = render(cards())
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(2))
+    await view.findByRole('button', { name: '새로고침' })
+    expect(services).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks when the list is opened, though the roster has just read the services', async () => {
+    let state: 'ON' | 'OFF' = 'ON'
+    fixture({ driveState: () => state })
+    await loadKeeperIdentityConnections('mount')
+    state = 'OFF'
+    const view = render(cards())
+    expect(drives(view)).toEqual(['on', 'on'])
+    await waitFor(() => expect(drives(view)).toEqual(['off', 'off']))
   })
 
   it.each(Object.entries(changes))('keeps the list and an opened account while it reads again after %s', async (_, change) => {

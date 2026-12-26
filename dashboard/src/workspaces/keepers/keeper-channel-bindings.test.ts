@@ -228,7 +228,7 @@ describe('Keeper channel bindings', () => {
       .map((id) => ({ providerId: id, providerLabel: id, state: { kind: 'on' } }))
     listKeepers(['alpha', 'beta'])
     await resourceCache.fetch<KeeperIdentityConnections>(
-      keeperIdentityConnectionsKey(['alpha', 'beta']),
+      keeperIdentityConnectionsKey(['alpha', 'beta'].map(keeper)),
       async () => ok({ byKeeper: new Map([['alpha', services], ['beta', services]]) }),
     )
     await primeBindings([FLEET[0], FLEET[1]])

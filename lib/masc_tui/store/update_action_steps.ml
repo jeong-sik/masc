@@ -528,39 +528,13 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
     | None -> []
     | Some raw -> (
         let theme = Theme.of_preset m.theme_preset in
-        let bp =
-          match m.breakpoint with
-          | Model.Wide -> Masc_tui_ui.Layout.Wide
-          | Model.Standard -> Masc_tui_ui.Layout.Standard
-          | Model.Compact -> Masc_tui_ui.Layout.Compact
-          | Model.Micro -> Masc_tui_ui.Layout.Micro
+        let bp = Surface_frame.ui_bp m in
+        let detail =
+          (Knowledge_panes.artifacts ~bp (Surface_frame.ui_body_rect m) m).panes.detail
         in
-        let br =
-          Rect.make ~x:0 ~y:0 ~w:(Pane_layout.inner_body_width m)
-            ~h:(Pane_layout.inner_body_height m)
+        let width =
+          max 1 (Surface_frame.ui_pad_content ~bp (Surface_frame.ui_card_inner detail)).w
         in
-        let body_after_bar =
-          match
-            Masc_tui_ui.Layout.split_v br
-              [ Masc_tui_ui.Layout.Fixed 1; Masc_tui_ui.Layout.Flex 1 ]
-          with
-          | [ _; b ] -> b
-          | _ -> br
-        in
-        let right_rect =
-          if Model.is_zoomed_active m then body_after_bar
-          else
-            let left_ratio =
-              Sidebar_layout.effective_split_ratio_for_width ~total_w:body_after_bar.w
-                ~base:0.44 m
-            in
-            snd
-              (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                 ~left_ratio ~top_ratio:0.48 bp body_after_bar)
-        in
-        let inner_w = max 0 (right_rect.w - 2) in
-        let pad_x = Masc_tui_ui.Layout.card_pad_x_for_width bp inner_w in
-        let width = max 1 (inner_w - (2 * pad_x)) in
         let is_json = Knowledge_documents_store.is_json_artifact a in
         match
           (m.knowledge.artifact_view_mode, Wire_artifacts.artifact_format_of_entry a)

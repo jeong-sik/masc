@@ -390,7 +390,14 @@ let focusable_pane_count m =
                       else 1)
               | Nav.Work_candle_scorecard -> 2
               | Nav.Work_harness -> 2)
-          | Nav.Knowledge -> 2
+          | Nav.Knowledge -> (
+              match m.Model.knowledge.active_tab with
+              | Nav.Knowledge_board
+              | Nav.Knowledge_wiki
+              | Nav.Knowledge_artifacts
+              | Nav.Knowledge_memory ->
+                  2
+              | Nav.Knowledge_studio -> 1)
           | Nav.Keepers ->
               if Model.is_personal_keepers_mode m then
                 if inner_body_width m >= 88 then 2 else 1
@@ -434,7 +441,9 @@ let focusable_pane_count m =
           | Nav.Infra -> (
               match m.Model.infra.active_tab with
               | Nav.Infra_sandboxes ->
-                  if inner_body_width m >= 100 then 2 else 1
+                  if Infra_panes.sandbox_cards_fit_beside ~width:(inner_body_width m)
+                  then 2
+                  else 1
               | Nav.Infra_code -> 2
               | Nav.Infra_activity_logs ->
                   if m.Model.infra.acting_rail_open
@@ -459,31 +468,6 @@ let split_v_ratio ~(gap : int) (r : Rect.t) (ratio : float) : Rect.t * Rect.t =
   let bh = max 0 (avail - th) in
   ( Rect.make ~x:r.x ~y:r.y ~w:r.w ~h:th
   , Rect.make ~x:r.x ~y:(r.y + th + gap) ~w:r.w ~h:bh )
-
-(* The Connectors screen draws the connector list above the selected
-   connector's bindings in its left column, and the mouse hit test splits that
-   column the same way. A card needs five rows; when two cards and their gap do
-   not fit, only the one [show_bindings] names is drawn. *)
-let connector_card_min_h = 5
-let connector_split_min_h = (2 * connector_card_min_h) + 1
-
-let connector_column_rects ~bp ~show_bindings m (rect : Rect.t) =
-  if rect.h >= connector_split_min_h then
-    let list_h =
-      Masc_tui_ui.Layout.adaptive_list_height
-        ~items:(List.length (Runtime_connectors_store.filtered_connectors m.Model.runtime))
-        ~min_h:connector_card_min_h
-        ~max_h:(Int.max connector_card_min_h (rect.h / 2))
-        ()
-    in
-    match
-      Masc_tui_ui.Layout.split_v_bp bp rect
-        [ Masc_tui_ui.Layout.Fixed list_h; Masc_tui_ui.Layout.Flex 1 ]
-    with
-    | [ list; bindings ] -> (list, bindings)
-    | _ -> (rect, Rect.empty)
-  else if show_bindings then (Rect.empty, rect)
-  else (rect, Rect.empty)
 
 let pane_rects m =
   let br = body_rect m in
@@ -540,8 +524,7 @@ let pane_rects m =
           [ l; r ]
         else [ br ]
     | Some (Nav.Tool_inspector _) ->
-        let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:br.h in
-        let t, b = split_v_fixed ~gap:gap_v br top_h in
+        let t, b = Runtime_panes.inspected_tool ~bp:(layout_breakpoint m) br in
         [ t; b ]
     | Some (Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _) ->
         [ br ]
@@ -631,20 +614,7 @@ let pane_rects m =
         | Nav.Work ->
             Work_panes.in_focus_order ~bp:(layout_breakpoint m) br m
         | Nav.Knowledge ->
-            let base, min_ratio, max_ratio, top_ratio =
-              match m.Model.knowledge.active_tab with
-              | Nav.Knowledge_board -> (0.48, 0.24, 0.72, 0.54)
-              | Nav.Knowledge_wiki -> (0.38, 0.24, 0.62, 0.48)
-              | Nav.Knowledge_artifacts -> (0.44, 0.24, 0.72, 0.48)
-              | Nav.Knowledge_memory -> (0.48, 0.24, 0.72, 0.48)
-              | Nav.Knowledge_studio -> (0.48, 0.24, 0.72, 0.48)
-            in
-            let left_ratio =
-              Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base ~min_ratio
-                ~max_ratio m
-            in
-            let a, b = split2 ~left_ratio ~top_ratio br in
-            [ a; b ]
+            Knowledge_panes.in_focus_order ~bp:(layout_breakpoint m) br m
         | Nav.Keepers ->
             if Model.is_personal_keepers_mode m then
               let l, r = split_h_ratio ~gap:gap_h br 0.36 in
@@ -661,70 +631,18 @@ let pane_rects m =
                 let rl, rr = split_keeper_inner m.Model.fleet.keeper_dive_tab r in
                 [ l; rl; rr ]
               else [ l; r ]
-        | Nav.Runtime -> (
-            let base, top_ratio =
-              match m.Model.runtime.active_tab with
-              | Nav.Runtime_models
-              | Nav.Runtime_job_runs
-              | Nav.Runtime_efficiency_spend ->
-                  (0.48, 0.48)
-              | Nav.Runtime_tools_usage -> (
-                  match m.Model.runtime.tools_subview with
-                  | Runtime_state.Tools_prompts_presets -> (0.46, 0.48)
-                  | Runtime_state.Tools_usage_calls -> (0.62, 0.48)
-                  | Runtime_state.Tools_keeper_skills
-                  | Runtime_state.Tools_quality_gate ->
-                      (0.52, 0.50)
-                  | Runtime_state.Tools_catalog_tree -> (0.48, 0.48))
-              | Nav.Runtime_connectors -> (0.50, 0.52)
-              | Nav.Runtime_addons_browser -> (0.52, 0.50)
-            in
-            let left_ratio =
-              Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base m
-            in
-            let a, b = split2 ~left_ratio ~top_ratio br in
-            match m.Model.runtime.active_tab with
-            | Nav.Runtime_connectors ->
-                let list, bindings =
-                  connector_column_rects ~bp:(layout_breakpoint m)
-                    ~show_bindings:(Int.equal m.Model.nav.Model.pane_index 1) m a
-                in
-                [ list; bindings; b ]
-            | Nav.Runtime_models
-            | Nav.Runtime_efficiency_spend
-            | Nav.Runtime_job_runs
-            | Nav.Runtime_tools_usage
-            | Nav.Runtime_addons_browser ->
-                [ a; b ])
+        | Nav.Runtime -> Runtime_panes.in_focus_order ~bp:(layout_breakpoint m) br m
         | Nav.Infra -> (
             match m.Model.infra.active_tab with
             | Nav.Infra_sandboxes ->
-                let top_h =
-                  Sandbox_inspection.summary_height ~wide:(br.w >= 100) m.Model.infra
-                in
-                let _, body = split_v_fixed ~gap:gap_v br top_h in
-                let a, b =
-                  split_h_ratio ~gap:gap_h body
-                    (Sidebar_layout.effective_split_ratio_for_width ~total_w:body.w ~base:0.60 m)
-                in
-                [ a; b ]
-            | Nav.Infra_activity_logs when n = 3 -> (
-                let left_r, mid_r =
-                  Sidebar_layout.activity_logs_three_pane_ratios ~total_w:br.w m
-                in
-                match
-                  Masc_tui_ui.Layout.split_h ~gap:gap_h br
-                    [
-                      Masc_tui_ui.Layout.Ratio left_r;
-                      Masc_tui_ui.Layout.Ratio mid_r;
-                      Masc_tui_ui.Layout.Flex 1;
-                    ]
-                with
-                | [ left; mid; right ] -> [ left; mid; right ]
-                | _ ->
-                    let left, rest = split_h_ratio ~gap:gap_h br left_r in
-                    let mid, right = split_h_ratio ~gap:gap_h rest 0.64 in
-                    [ left; mid; right ])
+                let panes = Infra_panes.sandboxes ~bp:(layout_breakpoint m) br m in
+                [ panes.list; panes.detail ]
+            | Nav.Infra_code ->
+                let panes = Infra_panes.code ~bp:(layout_breakpoint m) br m in
+                [ panes.list; panes.detail ]
+            | Nav.Infra_activity_logs ->
+                let panes = Activity_log_layout.panes ~bp:(layout_breakpoint m) br m in
+                panes.entries :: panes.detail :: Option.to_list panes.acting
             | Nav.Infra_repos_changes when n = 3 ->
                 let ratio =
                   Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
@@ -732,21 +650,12 @@ let pane_rects m =
                 let left, right = split_h_ratio ~gap:gap_h br ratio in
                 let l_top, l_bot = split_v_ratio ~gap:gap_v left 0.52 in
                 [ l_top; l_bot; right ]
-            | Nav.Infra_code ->
-                let left_ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.32 m
-                in
-                let a, b = split2 ~left_ratio ~top_ratio:0.42 br in
-                [ a; b ]
-            | Nav.Infra_activity_logs ->
-                let left_ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.62 m
-                in
-                let a, b = split2 ~left_ratio ~top_ratio:0.56 br in
-                [ a; b ]
             | Nav.Infra_repos_changes ->
                 let left_ratio =
                   Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.42 m
                 in
                 let a, b = split2 ~left_ratio ~top_ratio:0.46 br in
                 [ a; b ]))
+
+let pane_at m ~x ~y =
+  List.find_index (fun pane -> Rect.contains pane ~x ~y) (pane_rects m)

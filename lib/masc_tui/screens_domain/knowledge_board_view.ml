@@ -795,11 +795,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
      any client-filtered non-signal rows, never mixing in `/` search exclusions. *)
   let hidden_verify = server_filtered_out + local_non_signal in
   let verify_count = server_filtered_out + verify_count_in_posts in
-  let filter_rect, body_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ f; b ] -> (f, b)
-    | _ -> (Rect.empty, rect)
-  in
+  let panes = Knowledge_panes.board ~bp rect model in
   let signal_lbl =
     if k.board_signal_only && hidden_verify > 0 then
       let hv = Int.to_string hidden_verify in
@@ -874,7 +870,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         };
       ]
   in
-  ignore (H.draw_pills ~grid ~rect:filter_rect ~theme pills);
+  ignore (H.draw_pills ~grid ~rect:panes.bar ~theme pills);
   let groups = Knowledge_board_store.group_succession_chains filtered in
   let display_posts =
     List.concat_map
@@ -906,17 +902,9 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Some _ | None -> selected_list_post
   in
   if Model.is_zoomed_active model then
-    draw_board_preview ~grid ~cache ~rect:body_rect ~theme ~bp ~lang ~now_unix
+    draw_board_preview ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~now_unix
       ~model ~k selected_post ~focused:(Pane_focus.body_has_focus model)
   else
-    let list_rect, preview_rect =
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
-          model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.54 bp body_rect
-    in
     let list_title =
       let n_s = Int.to_string filtered_len in
       if k.board_signal_only then
@@ -977,7 +965,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           match parts with [] -> None | _ :: _ -> Some (String.concat " · " parts)
     in
     let list_inner =
-      Card.draw ~cache grid ~rect:list_rect ~theme
+      Card.draw ~cache grid ~rect:panes.list ~theme
         (H.card_spec ?subtitle:feed_meta_sub ~focused:(Pane_focus.pane_focused model 0)
            ~hotkey:(Say.resolve lang space_hint)
            list_title)
@@ -1270,5 +1258,5 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
            H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp feed_rect)
              ~theme ~lang obs)
     end;
-    draw_board_preview ~grid ~cache ~rect:preview_rect ~theme ~bp ~lang
+    draw_board_preview ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang
       ~now_unix ~model ~k selected_post ~focused:(Pane_focus.pane_focused model 1)

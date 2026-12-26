@@ -22,7 +22,6 @@ type pill = {
 }
 
 val default_caps : Presenter.capabilities
-val is_wide_split : Rect.t -> bool
 val layout_bp : model:Model.t -> rect:Rect.t -> Layout.breakpoint
 val body_rect : bp:Layout.breakpoint -> Rect.t -> Rect.t
 val pad_x : bp:Layout.breakpoint -> Rect.t -> int

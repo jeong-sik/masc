@@ -701,11 +701,7 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let lang = model.lang in
   let k = model.knowledge in
   let now_unix = model.freshness.last_wall_unix in
-  let top_rect, body_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ a; b ] -> (a, b)
-    | _ -> (Rect.empty, rect)
-  in
+  let panes = Knowledge_panes.memory ~bp rect model in
   let scope_label =
     match k.memory_diff_keeper with
     | None -> Say.resolve lang (Say.make ~ko:"범위: 월드" ~en:"Scope: World")
@@ -790,7 +786,7 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ]
   in
   ignore
-    (H.draw_pills ~grid ~rect:top_rect ~theme
+    (H.draw_pills ~grid ~rect:panes.bar ~theme
        ~right_hint:
          (Say.resolve lang
             (Say.make ~ko:"[v] 하위뷰 · [M] 차트 · [w] 기간"
@@ -816,16 +812,9 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           draw_memory_subview_card ~grid ~cache ~rect ~theme ~bp ~lang ~k ~focused
   in
   if Model.is_zoomed_active model || diagram_open then
-    draw_right ~rect:body_rect ~focused:(Pane_focus.body_has_focus model)
-  else
-    let left_rect, right_rect =
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.48
-          model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.48 bp body_rect
-    in
-    draw_world_and_librarian ~grid ~cache ~rect:left_rect ~theme ~bp ~lang
+    draw_right ~rect:panes.detail ~focused:(Pane_focus.body_has_focus model)
+  else begin
+    draw_world_and_librarian ~grid ~cache ~rect:panes.list ~theme ~bp ~lang
       ~auth_session:model.auth_session ~k ~focused:(Pane_focus.pane_focused model 0);
-    draw_right ~rect:right_rect ~focused:(Pane_focus.pane_focused model 1)
+    draw_right ~rect:panes.detail ~focused:(Pane_focus.pane_focused model 1)
+  end

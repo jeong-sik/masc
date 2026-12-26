@@ -38,8 +38,6 @@ val activity_logs_three_pane_ratios : total_w:int -> Model.t -> float * float
 
 val keeper_split_left_width : total_w:int -> gap:int -> Model.t -> int
 
-val tool_inspector_top_height : body_h:int -> int
-
 val adjust_sidebar_width : delta:int -> Model.t -> Model.t
 
 val adjust_split_ratio : delta:float -> Model.t -> Model.t

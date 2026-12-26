@@ -79,26 +79,8 @@ let draw ~(model : Model.t) ~cache
                ~en:"Browser Clients & Open Tabs")))
   in
   if not (Rect.is_empty right_inner) then begin
-    let issues_h =
-      if browser_issues <> [] && right_inner.h >= 12 then
-        Int.min 3 (List.length browser_issues)
-      else 0
-    in
-    let main_h = Int.max 0 (right_inner.h - issues_h) in
-    let clients_h =
-      if main_h <= 0 then 0 else Int.min main_h (Int.max 4 ((main_h * 45) / 100))
-    in
-    let tabs_h = Int.max 0 (main_h - clients_h) in
-    let clients_rect =
-      Rect.make ~x:right_inner.x ~y:right_inner.y ~w:right_inner.w ~h:clients_h
-    in
-    let issues_rect =
-      Rect.make ~x:right_inner.x ~y:(right_inner.y + clients_h) ~w:right_inner.w
-        ~h:issues_h
-    in
-    let tabs_rect =
-      Rect.make ~x:right_inner.x ~y:(right_inner.y + clients_h + issues_h)
-        ~w:right_inner.w ~h:tabs_h
+    let { Runtime_panes.clients = clients_rect; issues = issues_rect; tabs = tabs_rect } =
+      Runtime_panes.browser right_inner rt
     in
     (* Top: Clients table *)
     (match rt.browser_lane with
@@ -222,7 +204,7 @@ let draw ~(model : Model.t) ~cache
          H.draw_observed_placeholder ~grid
            ~rect:(H.pad_content ~bp clients_rect) ~theme ~lang obs);
     (* Optional inventoryIssues warning rails *)
-    if issues_h > 0 then begin
+    if issues_rect.h > 0 then begin
       let pad_r = H.pad_content ~bp issues_rect in
       let iy = ref pad_r.y and ibot = Rect.bottom pad_r in
       List.iter
@@ -239,10 +221,10 @@ let draw ~(model : Model.t) ~cache
                     iss.kind iss.message));
             incr iy
           end)
-        (List.take issues_h browser_issues)
+        (List.take issues_rect.h browser_issues)
     end;
     (* Bottom: Per-Tab Listing for selected client *)
-    if tabs_h >= 2 then begin
+    if tabs_rect.h >= 2 then begin
       let pad_x = H.pad_x ~bp tabs_rect in
       let sel_cl_label =
         match Runtime_browser_store.selected_browser_client rt with

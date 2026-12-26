@@ -13,45 +13,6 @@ type row =
    pane width, unified view stays cleaner and more readable. *)
 let side_by_side_min_cols = 120
 
-let effective_diff_pane_width ?(zoomed = false) ?(viewport_rows = 40)
-    ?(sidebar_width = 24) ?(left_ratio = 0.32) ~viewport_cols ~sidebar_docked () =
-  let cols = max 0 viewport_cols in
-  let rows = max 0 viewport_rows in
-  let bp = Masc_tui_ui.Layout.classify_viewport ~cols ~rows in
-  let outer_margin = Masc_tui_ui.Layout.outer_margin bp in
-  let full_w =
-    if outer_margin > 0 && cols > outer_margin * 2 then
-      cols - (outer_margin * 2)
-    else cols
-  in
-  let sidebar_width = max 18 (min 36 sidebar_width) in
-  let sidebar_gap = 1 in
-  let body_w =
-    if sidebar_docked && full_w >= sidebar_width + 20 then
-      max 0 (full_w - sidebar_width - sidebar_gap)
-    else full_w
-  in
-  let left_ratio =
-    if not (Float.is_finite left_ratio) then 0.32
-    else Float.max 0.20 (Float.min 0.72 left_ratio)
-  in
-  let right_w =
-    if zoomed then body_w
-    else
-      match bp with
-      | Masc_tui_ui.Layout.Compact | Masc_tui_ui.Layout.Micro -> body_w
-      | Masc_tui_ui.Layout.Wide | Masc_tui_ui.Layout.Standard ->
-          let gap = Masc_tui_ui.Layout.card_gap_x bp in
-          let avail = max 0 (body_w - gap) in
-          let left_w =
-            int_of_float (Float.floor (float_of_int avail *. left_ratio))
-          in
-          max 0 (avail - left_w)
-  in
-  let inner_w = max 0 (right_w - 2) in
-  let pad_x = Masc_tui_ui.Layout.card_pad_x_for_width bp inner_w in
-  max 0 (inner_w - (2 * pad_x))
-
 let side_by_side ~cols = cols >= side_by_side_min_cols
 
 (* Deletions and additions of one change block, newest first. *)

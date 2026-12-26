@@ -35,44 +35,6 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
             max_scroll_in (Wiki_card_layout.summary bp inner).markdown s.summary
         | None -> 0)
 
-let code_right_pane_line_count (m : Model.t) : int =
-  let c = m.infra.code in
-  let length_of rows = Option.fold ~none:0 ~some:List.length rows in
-  match c.right_mode with
-  | Infra_store.Code_file -> (
-      match Infra_store.open_file_for_current m.infra with
-      | Some f -> List.length (String.split_on_char '\n' f.content)
-      | None -> 0)
-  | Infra_store.Code_search_results -> 0
-  | Infra_store.Code_lsp_results -> List.length (Infra_store.lsp_hover_lines m.infra)
-  | Infra_store.Code_git_status -> (
-      match Infra_store.code_answer m.infra c.git_status with
-      | Some status -> 2 + List.length status.changes
-      | None -> 0)
-  | Infra_store.Code_git_branches ->
-      length_of (Infra_store.code_answer m.infra c.git_branches)
-  | Infra_store.Code_git_worktrees ->
-      length_of (Infra_store.code_answer m.infra c.git_worktrees)
-  | Infra_store.Code_git_blame ->
-      length_of
-        (Option.map snd (Infra_store.code_file_answer m.infra c.git_blame))
-  | Infra_store.Code_git_log ->
-      length_of (Option.map snd (Infra_store.code_file_answer m.infra c.git_log))
-  | Infra_store.Code_review ->
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width
-          ~total_w:(Pane_layout.inner_body_width m) ~base:0.32 m
-      in
-      let diff_cols =
-        Code_review_layout.effective_diff_pane_width
-          ~zoomed:(Model.is_zoomed_active m) ~viewport_rows:m.viewport.rows
-          ~sidebar_width:(Sidebar_layout.effective_sidebar_width m)
-          ~left_ratio
-          ~viewport_cols:m.viewport.cols
-          ~sidebar_docked:(Sidebar_layout.sidebar_docked m) ()
-      in
-      List.length (Infra_store.review_diff_rows ~cols:diff_cols m.infra)
-
 let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
     (k : Knowledge_state.t) =
   let inner = Surface_frame.ui_card_inner rect in
@@ -106,44 +68,18 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
         let avail_h = max 1 (bottom - !y) in
         max 0 (Knowledge_memory_store.memory_diff_line_count k - avail_h)
 
-(* The Wiki tab's cards, laid out as [Knowledge_wiki_view.render_wiki] draws
-   them. *)
-let wiki_preview_frame (m : Model.t) =
-  Wiki_card_layout.frame ~split_ratio_delta:m.nav.split_ratio_delta
-    ~show_tab_strip:
-      (Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_wiki m.knowledge)
-    ~zoomed:(Model.is_zoomed_active m) (Surface_frame.ui_bp m) (Surface_frame.ui_body_rect m)
-
 let knowledge_detail_max_scroll (m : Model.t) =
   let bp = Surface_frame.ui_bp m in
   let br = Surface_frame.ui_body_rect m in
   let theme = Theme.of_preset m.theme_preset in
   let k = m.knowledge in
-  let body_after_bar =
-    match
-      Masc_tui_ui.Layout.split_v br
-        [ Masc_tui_ui.Layout.Fixed 1; Masc_tui_ui.Layout.Flex 1 ]
-    with
-    | [ _; b ] -> b
-    | _ -> br
-  in
   let zoomed = Model.is_zoomed_active m in
   match k.active_tab with
   | Nav.Knowledge_board -> (
       match Knowledge_board_store.board_detail_post k with
       | None -> 0
       | Some p ->
-          let right_rect =
-            if zoomed then body_after_bar
-            else
-              let left_ratio =
-                Sidebar_layout.effective_split_ratio_for_width ~total_w:body_after_bar.w
-                  ~base:0.48 m
-              in
-              snd
-                (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                   ~left_ratio ~top_ratio:0.54 bp body_after_bar)
-          in
+          let right_rect = (Knowledge_panes.board ~bp br m).detail in
           match k.thread_view with
           | Knowledge_state.Thread_comments -> (
               let content =
@@ -211,39 +147,12 @@ let knowledge_detail_max_scroll (m : Model.t) =
               let eff_h = if has_indicator then rem - 1 else rem in
               max 0 (total_lines - max 1 eff_h))
   | Nav.Knowledge_wiki ->
-      wiki_preview_max_scroll ~bp ~theme ~lang:m.lang (wiki_preview_frame m) k
+      wiki_preview_max_scroll ~bp ~theme ~lang:m.lang (Knowledge_panes.wiki ~bp br m) k
   | Nav.Knowledge_artifacts -> (
       match Knowledge_documents_store.selected_artifact k with
       | None -> 0
       | Some a ->
-          let artifacts_body =
-            if
-              Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
-              && br.h >= Wiki_card_layout.doc_tab_strip_min_h
-            then
-              match
-                Masc_tui_ui.Layout.split_v br
-                  [
-                    Masc_tui_ui.Layout.Fixed 1;
-                    Masc_tui_ui.Layout.Fixed 1;
-                    Masc_tui_ui.Layout.Flex 1;
-                  ]
-              with
-              | [ _; _; b ] -> b
-              | _ -> body_after_bar
-            else body_after_bar
-          in
-          let right_rect =
-            if zoomed then artifacts_body
-            else
-              let left_ratio =
-                Sidebar_layout.effective_split_ratio_for_width ~total_w:artifacts_body.w
-                  ~base:0.44 m
-              in
-              snd
-                (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-                   ~left_ratio ~top_ratio:0.48 bp artifacts_body)
-          in
+          let right_rect = (Knowledge_panes.artifacts ~bp br m).panes.detail in
           let inner = Surface_frame.ui_card_inner right_rect in
           let band_h = if inner.h >= 7 then 2 else 1 in
           let content =
@@ -302,17 +211,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
           max 0 (total_rows - doc_h))
   | Nav.Knowledge_studio -> 0
   | Nav.Knowledge_memory -> (
-      let right_rect =
-        if zoomed then body_after_bar
-        else
-          let left_ratio =
-            Sidebar_layout.effective_split_ratio_for_width ~total_w:body_after_bar.w
-              ~base:0.48 m
-          in
-          snd
-            (Masc_tui_ui.Layout.adaptive_split_2 ~stack_on_compact:true
-               ~left_ratio ~top_ratio:0.48 bp body_after_bar)
-      in
+      let right_rect = (Knowledge_panes.memory ~bp br m).detail in
       match k.memory_subview with
       | Knowledge_state.Mem_diff_flow ->
           memory_right_pane_max_scroll ~bp ~rect:right_rect k

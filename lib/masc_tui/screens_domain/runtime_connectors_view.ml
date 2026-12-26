@@ -411,13 +411,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
-  let left_rect, right_rect =
-    let left_ratio =
-      Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.50 model
-    in
-    Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-      ~top_ratio:0.52 bp rect
-  in
+  let panes = Runtime_panes.connectors ~bp rect model in
   let sel_conn_names_sub =
     match Runtime_connectors_store.selected_connector rt with
     | Some c -> (
@@ -438,18 +432,13 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let list_focused = Pane_focus.pane_focused model 0 in
   let bindings_focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
-  let list_rect, bindings_rect =
-    Pane_layout.connector_column_rects ~bp
-      ~show_bindings:(Int.equal model.nav.pane_index 1)
-      model left_rect
-  in
-  if not (Rect.is_empty bindings_rect) then
-    draw_connector_bindings ~model ~cache ~rect:bindings_rect ~theme ~bp
+  if not (Rect.is_empty panes.bindings) then
+    draw_connector_bindings ~model ~cache ~rect:panes.bindings ~theme ~bp
       ~focused:bindings_focused grid;
   let left_inner =
-    if Rect.is_empty list_rect then Rect.empty
+    if Rect.is_empty panes.list then Rect.empty
     else
-      Card.draw ~cache grid ~rect:list_rect ~theme
+      Card.draw ~cache grid ~rect:panes.list ~theme
         (H.card_spec ?subtitle:sel_conn_names_sub ~focused:list_focused
            ~hotkey:
              (Say.resolve lang
@@ -599,7 +588,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
                 ~en:(Printf.sprintf "PARTIAL %d · [r]" (List.length failures))))
   in
   let right_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
+    Card.draw ~cache grid ~rect:panes.detail ~theme
       (H.card_spec
          ~badge:mcp_badge
          ~focused:(Pane_focus.pane_focused model 2)

@@ -12,8 +12,6 @@ type pill = {
 }
 
 let default_caps = Presenter.default_capabilities
-let is_wide_split (rect : Rect.t) = rect.w >= 100
-
 let layout_bp ~(model : Model.t) ~(rect : Rect.t) =
   let cols = Int.max model.viewport.cols rect.w in
   let rows = Int.max model.viewport.rows rect.h in

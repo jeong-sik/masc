@@ -557,12 +557,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
               , idx.lint.orphans )
         | None -> None)
   in
-  let frame =
-    Wiki_card_layout.frame
-      ~split_ratio_delta:model.nav.split_ratio_delta
-      ~show_tab_strip:(Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_wiki k)
-      ~zoomed:(Model.is_zoomed_active model) bp rect
-  in
+  let frame = Knowledge_panes.wiki ~bp rect model in
   let bar_rect = frame.bar in
   let lint_hint_str =
     match lint_summary with

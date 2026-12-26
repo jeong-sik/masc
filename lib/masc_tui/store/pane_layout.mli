@@ -20,20 +20,13 @@ val sidebar_rect : Model.t -> Rect.t option
 
 val body_rect : Model.t -> Rect.t
 
-val connector_column_rects :
-  bp:Masc_tui_ui.Layout.breakpoint ->
-  show_bindings:bool ->
-  Model.t ->
-  Rect.t ->
-  Rect.t * Rect.t
-(** The connector list and binding list rectangles of the Connectors screen's
-    left column. Too short for both, the one [show_bindings] names gets the
-    whole column and the other is empty. *)
-
 val pane_rects : Model.t -> Rect.t list
 (** Exact screen rectangles of interactive panes in focus index order
     ([0 .. focusable_pane_count m - 1]) for SSOT mouse hit-testing across 2/3/4
     pane and compact vertical stacked layouts. *)
+
+val pane_at : Model.t -> x:int -> y:int -> int option
+(** The pane drawn at that cell, or [None] between and around the panes. *)
 
 val composer_rect : Model.t -> Rect.t option
 (** Exact bottom composer rectangle matching [Chrome.compute_layout], or

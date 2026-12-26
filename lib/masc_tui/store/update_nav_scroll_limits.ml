@@ -346,28 +346,9 @@ let memory_reading_max_scroll (m : Model.t) =
             | Nav.Knowledge
               when Nav.equal_knowledge_tab m.knowledge.active_tab
                      Nav.Knowledge_memory ->
-                let body_after_bar =
-                  match
-                    Masc_tui_ui.Layout.split_v br
-                      [ Masc_tui_ui.Layout.Fixed 1; Masc_tui_ui.Layout.Flex 1 ]
-                  with
-                  | [ _; b ] -> b
-                  | _ -> br
-                in
-                let right_rect =
-                  if Model.is_zoomed_active m then body_after_bar
-                  else
-                    let left_ratio =
-                      Sidebar_layout.effective_split_ratio_for_width
-                        ~total_w:body_after_bar.w ~base:0.48 m
-                    in
-                    snd
-                      (Masc_tui_ui.Layout.adaptive_split_2
-                         ~stack_on_compact:true ~left_ratio ~top_ratio:0.48
-                         bp body_after_bar)
-                in
                 let content =
-                  right_rect |> Surface_frame.ui_card_inner |> Surface_frame.ui_pad_content ~bp
+                  (Knowledge_panes.memory ~bp br m).detail
+                  |> Surface_frame.ui_card_inner |> Surface_frame.ui_pad_content ~bp
                 in
                 (content.w, content.h)
             | Nav.Pulse
@@ -415,15 +396,7 @@ let dive_max_scroll (m : Model.t) active =
   let theme = Theme.of_preset m.theme_preset in
   match active with
   | Nav.Tool_inspector tool_name ->
-      let top_h = Sidebar_layout.tool_inspector_top_height ~body_h:br.h in
-      let meta_rect =
-        match
-          Masc_tui_ui.Layout.split_v_bp bp br
-            [ Masc_tui_ui.Layout.Fixed top_h; Masc_tui_ui.Layout.Flex 1 ]
-        with
-        | a :: _ -> a
-        | [] -> br
-      in
+      let meta_rect, _ = Runtime_panes.inspected_tool ~bp br in
       let mc = Surface_frame.ui_card_inner meta_rect |> Surface_frame.ui_pad_content ~bp in
       if Rect.is_empty mc then 0
       else

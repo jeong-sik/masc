@@ -422,21 +422,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
   let art_n =
     match Observed.to_option k.artifacts with Some xs -> List.length xs | None -> 0
   in
-  let show_doc_tabs =
-    Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
-  in
-  let bar_rect, tab_strip_rect, body_rect =
-    if show_doc_tabs && rect.h >= Wiki_card_layout.doc_tab_strip_min_h then
-      match
-        Layout.split_v rect [ Layout.Fixed 1; Layout.Fixed 1; Layout.Flex 1 ]
-      with
-      | [ a; b; c ] -> (a, b, c)
-      | _ -> (Rect.empty, Rect.empty, rect)
-    else
-      match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-      | [ a; b ] -> (a, Rect.empty, b)
-      | _ -> (Rect.empty, Rect.empty, rect)
-  in
+  let { Knowledge_panes.doc_tabs; panes } = Knowledge_panes.artifacts ~bp rect model in
   let mode_lbl =
     match k.artifact_view_mode with
     | `Document -> Say.resolve lang (Say.make ~ko:"[v] 문서 뷰" ~en:"[v] Doc View")
@@ -463,30 +449,22 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
   in
   let zoomed = Model.is_zoomed_active model in
   ignore
-    (H.draw_pills ~grid ~rect:bar_rect ~theme
+    (H.draw_pills ~grid ~rect:panes.bar ~theme
        ~right_hint:
          (Say.resolve lang
             (Say.make ~ko:"< / > 리비전 · [c] 확인 · [P] 공유 · [Y] URL"
                ~en:"< / > Rev · [c] Check · [P] Share · [Y] URL"))
        pills);
-  Knowledge_doc_tabs_view.draw_doc_tab_strip ~grid ~rect:tab_strip_rect ~theme ~lang
+  Knowledge_doc_tabs_view.draw_doc_tab_strip ~grid ~rect:doc_tabs ~theme ~lang
     ~tab:Nav.Knowledge_artifacts k;
   let sel_art = Knowledge_documents_store.selected_artifact k in
   if zoomed then
-    draw_rich_artifact_pane ~grid ~cache ~rect:body_rect ~theme ~bp ~lang ~k
+    draw_rich_artifact_pane ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~k
       ~scroll:k.detail_scroll_offset ~show_published_fallback:true
       ~focused:(Pane_focus.body_has_focus model) sel_art
   else
-    let left_rect, right_rect =
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:body_rect.w ~base:0.44
-          model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.48 bp body_rect
-    in
     let left_inner =
-      Card.draw ~cache grid ~rect:left_rect ~theme
+      Card.draw ~cache grid ~rect:panes.list ~theme
         (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
            ~hotkey:
              (Say.resolve lang
@@ -627,6 +605,6 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp left_inner)
             ~theme ~lang obs
     end;
-    draw_rich_artifact_pane ~grid ~cache ~rect:right_rect ~theme ~bp ~lang ~k
+    draw_rich_artifact_pane ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~k
       ~scroll:k.detail_scroll_offset ~show_published_fallback:false
       ~focused:(Pane_focus.pane_focused model 1) sel_art

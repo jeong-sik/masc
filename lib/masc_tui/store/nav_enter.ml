@@ -512,22 +512,8 @@ let enter_plan (m : Model.t) : enter_plan =
                 match m.infra.code.active_file_path with
                 | None -> Enter_noop
                 | Some path ->
-                    let left_ratio =
-                      Sidebar_layout.effective_split_ratio_for_width
-                        ~total_w:(Pane_layout.inner_body_width m) ~base:0.32 m
-                    in
-                    let diff_cols =
-                      Code_review_layout.effective_diff_pane_width
-                        ~zoomed:(Model.is_zoomed_active m)
-                        ~viewport_rows:m.viewport.rows
-                        ~sidebar_width:(Sidebar_layout.effective_sidebar_width m)
-                        ~left_ratio
-                        ~viewport_cols:m.viewport.cols
-                        ~sidebar_docked:(Sidebar_layout.sidebar_docked m) ()
-                    in
-                    let rows =
-                      Infra_store.review_diff_rows ~cols:diff_cols m.infra
-                    in
+                    let cols = (Infra_scroll_limits.code_text_rect m).w in
+                    let rows = Infra_store.review_diff_rows ~cols m.infra in
                     Enter_code_jump_match
                       {
                         scope;

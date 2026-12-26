@@ -256,26 +256,16 @@ let render_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
            ~focused:(Pane_focus.body_has_focus model) ~columns rows)
   end
 
-let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
+let render_keeper_skills ~grid ~cache ~(panes : Pane_split.t) ~(theme : Theme.t)
     ~bp ~(model : Model.t) =
   let lang = model.lang in
   let rt = model.runtime in
   let sel_keeper = Model.tools_surface_keeper model in
-  let left_rect, right_rect =
-    if Model.is_zoomed_active model then
-      (Rect.empty, rect)
-    else
-      let left_ratio =
-        Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.52 model
-      in
-      Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-        ~top_ratio:0.50 bp rect
-  in
   let k_sub =
     match sel_keeper with Some k -> "@" ^ k | None -> "—"
   in
   let left_inner =
-    Card.draw ~cache grid ~rect:left_rect ~theme
+    Card.draw ~cache grid ~rect:panes.list ~theme
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0) ~subtitle:k_sub
          ~hotkey:(Say.resolve lang (Say.make ~ko:"[↑↓] 스크롤" ~en:"[↑↓] Scroll"))
          (Say.resolve lang
@@ -397,7 +387,7 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     else None
   in
   let right_inner =
-    Card.draw ~cache grid ~rect:right_rect ~theme
+    Card.draw ~cache grid ~rect:panes.detail ~theme
       (H.card_spec ~focused:(Pane_focus.detail_pane_focused ~detail_index:1 model)
          ?hotkey:skill_hotkey
          (Say.resolve lang
@@ -409,98 +399,77 @@ let render_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     match rt.skills with
     | Observed.Value { data = sk; _ } ->
         let filtered_sf = Runtime_skills_store.filtered_skill_surfaces rt in
-        let y = ref rc.y and bot = Rect.bottom rc in
-        if !y < bot then begin
-          let rev_s =
-            match sk.snapshot_revision with Some r -> " · rev " ^ r | None -> ""
-          in
-          ignore
-            (H.put_clipped ~grid ~clip:rc ~x:rc.x ~y:!y ~max_w:rc.w
-               ~style:(H.anchor_style ~theme ())
-               (Printf.sprintf "State: %s%s · %d skills · %d shadows · %d rejected"
-                  sk.state rev_s (List.length filtered_sf)
-                  (List.length sk.shadows) (List.length sk.rejections)));
-          incr y
-        end;
-        if sk.rejections <> [] && !y < bot then begin
-          Card.draw_left_rail ~tone:Theme.Status_critical grid ~x:rc.x ~y:!y
-            ~h:1 ~theme;
-          ignore
-            (H.put_clipped ~grid ~clip:rc ~x:(rc.x + 2) ~y:!y
-               ~max_w:(Int.max 0 (rc.w - 2))
-               ~style:(H.status_style ~theme Theme.Status_critical)
-               ("Rejected: "
-                ^ H.redact_secrets_in_text
-                    (String.concat "; " (List.take 3 sk.rejections))));
-          incr y
-        end;
-        if sk.shadows <> [] && !y < bot then begin
-          Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:rc.x ~y:!y
-            ~h:1 ~theme;
-          ignore
-            (H.put_clipped ~grid ~clip:rc ~x:(rc.x + 2) ~y:!y
-               ~max_w:(Int.max 0 (rc.w - 2))
-               ~style:(H.status_style ~theme Theme.Status_attention)
-               ("Shadowed: " ^ String.concat ", " (List.take 4 sk.shadows)));
-          incr y
-        end;
-        if rc.h >= 8 && !y < bot then incr y;
-        if !y < bot then begin
-          H.draw_divider ~grid ~rect:rc ~y:!y ~theme
+        let rows = Runtime_panes.skills rc sk in
+        let put ~(row : Rect.t) ~dx ~style text =
+          H.put_clipped ~grid ~clip:row ~x:(row.x + dx) ~y:row.y
+            ~max_w:(Int.max 0 (row.w - dx)) ~style text
+        in
+        let warn ~(row : Rect.t) tone text =
+          if not (Rect.is_empty row) then begin
+            Card.draw_left_rail ~tone grid ~x:row.x ~y:row.y ~h:1 ~theme;
+            ignore (put ~row ~dx:2 ~style:(H.status_style ~theme tone) text)
+          end
+        in
+        let revision =
+          Option.fold sk.snapshot_revision ~none:"" ~some:(fun r -> " · rev " ^ r)
+        in
+        ignore
+          (put ~row:rows.state ~dx:0
+             ~style:(H.anchor_style ~theme ())
+             (Printf.sprintf "State: %s%s · %d skills · %d shadows · %d rejected"
+                sk.state revision (List.length filtered_sf)
+                (List.length sk.shadows) (List.length sk.rejections)));
+        warn ~row:rows.rejected Theme.Status_critical
+          ("Rejected: "
+          ^ H.redact_secrets_in_text (String.concat "; " (List.take 3 sk.rejections)));
+        warn ~row:rows.shadowed Theme.Status_attention
+          ("Shadowed: " ^ String.concat ", " (List.take 4 sk.shadows));
+        if not (Rect.is_empty rows.heading) then
+          H.draw_divider ~grid ~rect:rows.heading ~y:rows.heading.y ~theme
             ~label:(Say.resolve lang (Say.make ~ko:"스킬 목록" ~en:"Skill Surfaces"))
             ();
-          incr y
-        end;
-        let sel_idx =
-          Int.max 0 (Int.min (List.length filtered_sf - 1) rt.skill_selected_index)
-        in
+        let total = List.length filtered_sf in
+        let selected = Text_util.clamp_index total rt.skill_selected_index in
         let skip =
           Int.min
-            (Int.max 0 (List.length filtered_sf - Int.max 1 (bot - !y)))
+            (Int.max 0 (total - Int.max 1 rows.list.h))
             (Int.max 0 rt.skill_scroll_offset)
         in
-        let pane1_focused =
-          Pane_focus.detail_pane_focused ~detail_index:1 model
-        in
+        let list_focused = Pane_focus.detail_pane_focused ~detail_index:1 model in
         List.iteri
-          (fun rel_i (sf : Wire_skills.skill_surface_entry) ->
-            let abs_i = skip + rel_i in
-            if !y < bot then begin
-              let is_sel = Int.equal abs_i sel_idx in
-              let kind_tone =
-                match sf.kind with
-                | Wire_skills.Skill_instruction -> Theme.Status_ok
-                | Wire_skills.Skill_unavailable -> Theme.Status_attention
-              in
-              let prefix =
-                if is_sel && pane1_focused then "▸ "
-                else if is_sel then "· "
-                else "  "
-              in
-              let tag = Printf.sprintf "%s[%s] " prefix (Wire_skills.skill_surface_kind_label sf.kind) in
-              let adv =
-                H.put_clipped ~grid ~clip:rc ~x:rc.x ~y:!y ~max_w:17
-                  ~style:(H.status_style ~theme ~attrs:Attr.bold kind_tone) tag
-              in
-              let extra =
-                match (sf.error, sf.summary) with
-                | Some e, _ -> " · err: " ^ H.redact_secrets_in_text e
-                | None, Some s ->
-                    " · " ^ H.redact_secrets_in_text (H.sanitize_single_line s)
-                | None, None -> ""
-              in
-              let row_style =
-                if is_sel && pane1_focused then
-                  H.accent_style ~theme ~attrs:Attr.bold ()
-                else H.text_style ~theme ()
-              in
-              ignore
-                (H.put_clipped ~grid ~clip:rc ~x:(rc.x + adv) ~y:!y
-                   ~max_w:(Int.max 0 (rc.w - adv))
-                   ~style:row_style (sf.reference ^ extra));
-              incr y
-            end)
-          (List.drop skip filtered_sf)
+          (fun i (sf : Wire_skills.skill_surface_entry) ->
+            let row = { rows.list with y = rows.list.y + i; h = 1 } in
+            let is_selected = Int.equal (skip + i) selected in
+            let kind_tone =
+              match sf.kind with
+              | Wire_skills.Skill_instruction -> Theme.Status_ok
+              | Wire_skills.Skill_unavailable -> Theme.Status_attention
+            in
+            let mark =
+              if is_selected && list_focused then "▸ "
+              else if is_selected then "· "
+              else "  "
+            in
+            let adv =
+              H.put_clipped ~grid ~clip:row ~x:row.x ~y:row.y ~max_w:17
+                ~style:(H.status_style ~theme ~attrs:Attr.bold kind_tone)
+                (Printf.sprintf "%s[%s] " mark (Wire_skills.skill_surface_kind_label sf.kind))
+            in
+            let about =
+              match (sf.error, sf.summary) with
+              | Some e, _ -> " · err: " ^ H.redact_secrets_in_text e
+              | None, Some s ->
+                  " · " ^ H.redact_secrets_in_text (H.sanitize_single_line s)
+              | None, None -> ""
+            in
+            ignore
+              (put ~row ~dx:adv
+                 ~style:
+                   (if is_selected && list_focused then
+                      H.accent_style ~theme ~attrs:Attr.bold ()
+                    else H.text_style ~theme ())
+                 (sf.reference ^ about)))
+          (List.take rows.list.h (List.drop skip filtered_sf))
     | ( Observed.Loading _
       | Observed.Absent
       | Observed.Unreported
@@ -512,11 +481,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let rt = model.runtime in
-  let bar_rect, body_rect =
-    match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
-    | [ a; b ] -> (a, b)
-    | _ -> (Rect.empty, rect)
-  in
+  let bar_rect, body_rect = Pane_split.under_bar rect in
   let pills =
     [
       {
@@ -608,8 +573,11 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   | Runtime_state.Tools_catalog_tree ->
       render_catalog_tree ~grid ~cache ~rect:body_rect ~theme ~bp ~model
   | Runtime_state.Tools_keeper_skills ->
-      render_keeper_skills ~grid ~cache ~rect:body_rect ~theme ~bp ~model
+      render_keeper_skills ~grid ~cache ~theme ~bp ~model
+        ~panes:(Runtime_panes.keeper_skills ~bp rect model)
   | Runtime_state.Tools_quality_gate ->
-      Runtime_quality_gate_view.render ~model ~cache ~rect:body_rect ~theme ~bp grid
+      Runtime_quality_gate_view.render ~model ~cache ~theme ~bp grid
+        ~panes:(Runtime_panes.quality_gate ~bp rect model)
   | Runtime_state.Tools_prompts_presets ->
-      Runtime_prompts_view.render ~model ~cache ~rect:body_rect ~theme ~bp grid
+      Runtime_prompts_view.render ~model ~cache ~theme ~bp grid
+        ~panes:(Runtime_panes.prompts_presets ~bp rect model)

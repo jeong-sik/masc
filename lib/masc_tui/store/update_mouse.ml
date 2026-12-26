@@ -133,27 +133,12 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                       drafts = Drafts.set_focus false m.drafts;
                     }
                   in
-                  let panes = Pane_layout.focusable_pane_count m0 in
-                  let rects = Pane_layout.pane_rects m0 in
-                  let hit_pane =
-                    let rec find i = function
-                      | [] -> None
-                      | r :: rest ->
-                          if Rect.contains r ~x:gx ~y:gy then Some i
-                          else find (i + 1) rest
-                    in
-                    find 0 rects
-                  in
-                  let next_pane =
-                    match hit_pane with
-                    | Some idx -> Int.min (Int.max 0 (panes - 1)) idx
-                    | None ->
-                        if panes <= 1 || body_r.w <= 0 then 0
-                        else if gx < body_r.x + (body_r.w / 2) then 0
-                        else Int.min (panes - 1) 1
+                  let pane_index =
+                    Option.value (Pane_layout.pane_at m0 ~x:gx ~y:gy)
+                      ~default:m0.nav.pane_index
                   in
                   ( Nav_clamp.clamp_for_pane
-                      { m0 with nav = { m0.nav with pane_index = next_pane } }
+                      { m0 with nav = { m0.nav with pane_index } }
                   , [] )
                 else
                   match Pane_layout.composer_rect m with
@@ -220,16 +205,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
           let m_base = cancel_edit m_target in
           let hit_pane =
             if Option.is_some m_base.nav.overlay then None
-            else
-              let rects = Pane_layout.pane_rects m_base in
-              let n = Pane_layout.focusable_pane_count m_base in
-              let rec find i = function
-                | [] -> None
-                | r :: rest ->
-                    if i < n && Rect.contains r ~x:gx ~y:gy then Some i
-                    else find (i + 1) rest
-              in
-              find 0 rects
+            else Pane_layout.pane_at m_base ~x:gx ~y:gy
           in
           match hit_pane with
           | Some idx when not (Int.equal idx m_base.nav.pane_index) ->

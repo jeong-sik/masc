@@ -135,11 +135,12 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
 test('what parts make of each other leads back to whoever wrote it', PATIENT, async t => {
   // One part asks for another twice, and one is nothing but another.
   await leadBack(t, await studio(t, {
-    html: '<main><h1>Bread</h1><day-list day="Thu"><p>Closed at noon</p></day-list><last-row></last-row></main>',
+    html: '<main><h1>Bread</h1><day-list day="Thu"><p>Closed at noon</p></day-list><last-row></last-row><day-box><last-row></last-row></day-box></main>',
     parts: {
       'day-list': '<section><day-row day="{day}">Rye</day-row><day-row day="{day}"><slot>Oat</slot></day-row></section>',
       'day-row': '<div><b>{day}</b> <span><slot>Nothing</slot></span> <i>{price=free}</i></div>',
       'last-row': '<day-row day="{day=Sat}">Fig</day-row>',
+      'day-box': '<section><slot></slot></section>',
     },
   }, ['390']), {
     'what the page gives a part, which hands it on': { edits: [{ in: 'e3', old: 'Thu', new: 'Fri' }] },
@@ -147,6 +148,8 @@ test('what parts make of each other leads back to whoever wrote it', PATIENT, as
     'something given that stands beside the part now': { edits: [{ move: 'e4', where: 'before', of: 'e3' }] },
     'what one part gives another': { edits: [{ in: 'day-list', old: 'Rye', new: 'Fig' }] },
     'a slot that is gone': { edits: [{ in: 'day-row', old: '<slot>Nothing</slot>', new: '' }] },
+    'a slot that is gone, for which a part was given': { edits: [{ in: 'day-box', old: '<slot></slot>', new: '' }] },
+    'a part that stands now where there is no slot for it': { edits: [{ move: 'e3', where: 'last', of: 'e5' }] },
     'what is given by a part that is nothing but another one': { edits: [{ in: 'last-row', old: 'Fig', new: 'Plum' }] },
     'what the page gives that one': { edits: [{ in: 'e5', old: '<last-row>', new: '<last-row day="Sun">' }] },
     'what that one says while nothing is given': { edits: [{ in: 'last-row', old: 'Sat', new: 'Sun' }] },

@@ -56,29 +56,60 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
   Alcotest.(check (option string)) "the failure's message"
     (Some "The operation could not complete.") (buffer failed).last_error
 
-(* Bytes of a response that a later one replaced change no text, and they still
-   say which operation the stream serves. *)
-let test_a_replaced_response_only_names_the_operation () =
+let test_a_replaced_response_cannot_name_the_operation () =
   let apply chunk fleet =
     Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-r" chunk fleet
   in
+  let buffer (fleet : Fleet_state.t) = Fleet_state.String_map.find "alpha" fleet.chat_streams in
   let text ~operation_id ~stream_scope delta =
     let owner = Wire_chat_journal.Observed_response { content_generation = 1; stream_scope } in
     Wire_chat_stream.Chunk_text_delta { operation_id; delta; owner }
   in
-  let fleet =
+  let delayed =
+    let operation_id = Some "op-old" in
+    let owner : Wire_chat_journal.response_owner = { content_generation = 1; stream_scope = 1 } in
+    [ "text", text ~operation_id ~stream_scope:1 "The first answer."
+    ; "thinking", Wire_chat_stream.Chunk_thinking_delta { operation_id; owner; delta = "old" }
+    ; "snapshot", Wire_chat_stream.Chunk_thinking_snapshot { operation_id; owner; snapshot = "old" }
+    ; "tool", Wire_chat_stream.Chunk_tool_start
+        { operation_id; tool_use_id = "call-old"; provider_tool_call_id = None;
+          stream_scope = Some 1; tool_name = "Read"; args_preview = None }
+    ]
+  in
+  let deliver_delayed fleet =
+    List.fold_left
+      (fun fleet (kind, chunk) ->
+        let next = apply chunk fleet in
+        Alcotest.(check (option string)) ("late " ^ kind ^ " keeps the operation")
+          (buffer fleet).operation_id (buffer next).operation_id;
+        next)
+      fleet delayed
+  in
+  let unnamed =
     Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"req-r"
       (Model.initial ~auth_session:Rbac.admin_session ()).fleet
     |> apply (Wire_chat_stream.Chunk_run_started { operation_id = None })
     |> apply
          (Wire_chat_stream.Chunk_model_response_start
             { operation_id = None; content_generation = 1; stream_scope = 2 })
-    |> apply (text ~operation_id:None ~stream_scope:2 "The second answer.")
-    |> apply (text ~operation_id:(Some "op-r") ~stream_scope:1 "The first answer.")
+    |> apply (text ~operation_id:None ~stream_scope:2 "The second")
+    |> deliver_delayed
   in
-  let buffer = Fleet_state.String_map.find "alpha" fleet.chat_streams in
-  Alcotest.(check string) "the later response stays" "The second answer." buffer.text;
-  Alcotest.(check (option string)) "the operation is known" (Some "op-r") buffer.operation_id
+  let operation_id = Some "op-live" in
+  let live =
+    unnamed
+    |> apply (text ~operation_id ~stream_scope:2 " answer.")
+    |> deliver_delayed
+    |> apply (Wire_chat_stream.Chunk_continuation_checkpoint
+                { operation_id; request_id = Some "req-r"; message = "Continuing" })
+    |> buffer
+  in
+  Alcotest.(check (option string)) "current text names the operation" operation_id live.operation_id;
+  Alcotest.(check string) "only current text appears" "The second answer." live.text;
+  Alcotest.(check string) "no old thinking" "" live.thinking;
+  Alcotest.(check bool) "no old tool" true (List.is_empty live.tools);
+  Alcotest.(check (option string)) "the current operation's checkpoint reaches the request"
+    (Some "Continuing") live.checkpoint_notice
 
 (* 8. Verifier regressions: P1-3 asks scope, P1-4 tx guards & /btw EOF,
       P1-5 routes & goal confirmation dive, P1-6 overlay keys & blocking gates,
@@ -1725,8 +1756,8 @@ let suites =
             `Quick test_busy_enter_queues_and_steer_cuts_only_own_request
       ; Alcotest.test_case "a settled head keeps the stream open until the run's end" `Quick
             test_settled_head_keeps_the_stream_open_until_the_run_end
-      ; Alcotest.test_case "a replaced response only names the operation" `Quick
-            test_a_replaced_response_only_names_the_operation
+      ; Alcotest.test_case "a replaced response cannot name the operation" `Quick
+            test_a_replaced_response_cannot_name_the_operation
       ; Alcotest.test_case "words before an approval leave the open stream" `Quick
             test_words_before_an_approval_leave_the_open_stream
       ; Alcotest.test_case "a cancelled run settles without an error" `Quick

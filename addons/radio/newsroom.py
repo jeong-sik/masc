@@ -12,6 +12,7 @@ from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from radio_tools import NEWSROOM_ACTIONS
 import reserve_desk
 from reserve_desk import offer_music
+import show_songs
 
 
 def _readable_lead(air: AirEngine, actor: str | None, item_id: str, channel: str | None) -> dict:
@@ -149,8 +150,12 @@ async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_ef
     action = require_enum(args["action"], "action", NEWSROOM_ACTIONS)
     if action == "offer_music":
         return offer_music(air, actor, args, mark_effect)
+    if action == show_songs.ACTION:
+        return air.show_songs.choose(actor, args, mark_effect)
     if "track_id" in args:
         raise Refusal("invalid_fields", "Only offer_music accepts track_id")
+    if "songs" in args:
+        raise Refusal("invalid_fields", f"Only {show_songs.ACTION} accepts songs")
     if action in BRIEF_ACTIONS:
         report = await air.briefs.handle(actor, args, mark_effect)
         if action == "brief":

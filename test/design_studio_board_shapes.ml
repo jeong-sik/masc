@@ -70,9 +70,9 @@ let round = closed (that (function
 
 let card = closed (
     let+ design = need "design" text and+ _ = need "brief" any_text and+ _ = need "owner" any_text
-    and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ _ = need "releases" nothing_in_it
+    and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ releases = need "releases" (many text)
     and+ _ = need "at" number in
-    Printf.sprintf "%s: %d drafts, the last one is %d" design drafts last.n)
+    Printf.sprintf "%s: %d drafts, the last one is %d. Out: %s" design drafts last.n (String.concat " " releases))
 
 let next = may "next_offset" from_one
 
@@ -88,17 +88,28 @@ let pin = closed (
     let there = String.concat " " (Option.to_list mark @ Option.to_list on) in
     id, Printf.sprintf "%d at %s (%d, %d) [%s]: %s" draft frame x y there say)
 
+let release = closed (
+    let chosen = closed (
+        let+ who = need "who" any_text and+ round = need "round" from_one and+ _ = need "at" number in
+        Printf.sprintf "%s in round %d" who round) in
+    let+ version = need "version" text and+ draft = need "draft" from_one and+ kind = need "kind" (word "kind")
+    and+ _ = need "at" number and+ who = need "who" any_text and+ chosen = need "chosen" (or_null chosen)
+    and+ tar = need "tar" Words.sha and+ bytes = need "bytes" from_one in
+    let chosen = Option.value chosen ~default:"nobody" in
+    Printf.sprintf "%s %s, draft %d by %s, chosen by %s" version kind draft who chosen, (tar, bytes))
+
 let readers = need "readers" (many any_text)
 
 type story = {
-  drafts : draft list; rounds : string list; pins : (int * string) list; let_in : string list; next : int option }
+  drafts : draft list; rounds : string list; pins : (int * string) list; releases : (string * (string * int)) list;
+  let_in : string list; next : int option }
 
 let story = closed (
     let+ _ = need "design" text and+ _ = need "brief" any_text and+ _ = need "lang" any_text
     and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ let_in = readers
     and+ drafts = need "drafts" (many draft) and+ rounds = need "rounds" (many round)
-    and+ pins = need "pins" (many pin) and+ _ = need "releases" nothing_in_it and+ next = next in
-    { drafts; rounds; pins; let_in; next })
+    and+ pins = need "pins" (many pin) and+ releases = need "releases" (many release) and+ next = next in
+    { drafts; rounds; pins; releases; let_in; next })
 
 type piece = { media : string; bytes : int; from : int; base64 : string; next : int option }
 

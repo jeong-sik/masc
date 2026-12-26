@@ -77,7 +77,7 @@ let board_images (m : Model.t) =
               comments
         | Some _ | None -> []
       in
-      post.attachments @ on_comments
+      Wire_board.given_attachments (post.attachments @ on_comments)
       |> List.filter (fun (attachment : Wire_attachment.t) ->
              Wire_attachment.is_raster_image_mime attachment.mime_type)
       |> List.map Wire_chat_history.retained_image_of_attachment
@@ -220,6 +220,11 @@ let action (m : Model.t) norm =
            || on_runtime Nav.Runtime_addons_browser
            || on_keeper_sandbox () ->
         Some Keymap.Probe_sandbox
+    | Some "B"
+      when no_inspector
+           && Nav.equal_workspace m.nav.workspace Nav.Work
+           && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline ->
+        Some Keymap.Block_goal
     | Some "g"
       when no_inspector
            && Nav.equal_workspace m.nav.workspace Nav.Work

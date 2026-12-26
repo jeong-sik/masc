@@ -51,16 +51,13 @@ let decode_float_bits_hex (hex : string) : (float, string) result =
 let is_valid_prefix prefix =
   String.length prefix > 0 && not (String.contains prefix ':')
 
-let encode_key_cursor codec key =
-  if not (is_valid_prefix codec.prefix) then
-    invalid_arg "Graphql_relay_connection.encode_key_cursor: invalid prefix"
-  else
-    let payload = codec.encode_key key in
-    Base64.encode_string (codec.prefix ^ ":" ^ payload)
+let cursor_of_text ~prefix text =
+  if not (is_valid_prefix prefix) then
+    invalid_arg "Graphql_relay_connection.cursor_of_text: invalid prefix"
+  else Base64.encode_string (prefix ^ ":" ^ text)
 
-let decode_key_cursor codec cursor =
-  if not (is_valid_prefix codec.prefix) then
-    Error "Invalid cursor prefix"
+let text_of_cursor ~prefix cursor =
+  if not (is_valid_prefix prefix) then Error "Invalid cursor prefix"
   else
     match Base64.decode cursor with
     | Error _ -> Error "Invalid Base64 cursor"
@@ -71,17 +68,20 @@ let decode_key_cursor codec cursor =
           (match String.index_opt decoded ':' with
            | None -> Error "Cursor missing type separator"
            | Some sep ->
-               let actual_prefix = String.sub decoded 0 sep in
-               if not (String.equal actual_prefix codec.prefix) then
+               if not (String.equal (String.sub decoded 0 sep) prefix) then
                  Error
-                   (Printf.sprintf "Cursor prefix mismatch: expected %S"
-                      codec.prefix)
+                   (Printf.sprintf "Cursor prefix mismatch: expected %S" prefix)
                else
-                 let payload =
-                   String.sub decoded (sep + 1)
-                     (String.length decoded - sep - 1)
-                 in
-                 codec.decode_key payload)
+                 Ok
+                   (String.sub decoded (sep + 1)
+                      (String.length decoded - sep - 1)))
+
+let encode_key_cursor codec key =
+  cursor_of_text ~prefix:codec.prefix (codec.encode_key key)
+
+let decode_key_cursor codec cursor =
+  let* text = text_of_cursor ~prefix:codec.prefix cursor in
+  codec.decode_key text
 
 let bounds codec ~first ~last ~after ~before =
   let validate arg = function
@@ -102,9 +102,8 @@ let bounds codec ~first ~last ~after ~before =
   let* upper = decode "before" before in
   Ok (lower, upper)
 
-(* A window is a prefix of [rows]. Offset and keyset cursors differ only in
-   how they locate it. Relay applies [first] before [last], but both page
-   flags use the length before either cut. *)
+(* A window is a prefix of [rows]. Relay applies [first] before [last], but
+   both page flags use the length before either cut. *)
 type 'a window = {
   rows : 'a list;
   length : int;
@@ -133,7 +132,7 @@ let page ~first ~last ~total_count ~cursor window =
     | [] -> []
     | _ :: _ when index = front -> []
     | node :: rest ->
-        let cursor = cursor index node in
+        let cursor = cursor node in
         { node; cursor } :: emit (index + 1) rest
   in
   let edges = emit skip (List.drop skip window.rows) in
@@ -196,7 +195,7 @@ let apply_keyset { codec; first; last; lower; upper } ~key_of items =
              let removed_after = List.exists (fun n -> not (precedes n)) items in
              { rows; length = List.length rows; removed_before; removed_after })
   in
-  let cursor _ node = encode_key_cursor codec (key_of node) in
+  let cursor node = encode_key_cursor codec (key_of node) in
   page ~first ~last ~total_count ~cursor window
 
 let slice_by_key ~codec ~key_of ?first ?after ?last ?before items =

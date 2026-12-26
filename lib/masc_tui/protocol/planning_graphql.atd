@@ -192,6 +192,7 @@ type goal_verification_result = [
 ] <ocaml repr="classic">
 
 type goal = {
+  id : string;
   goal_id <json name="goalId"> : string;
   criterion_revision <json name="criterionRevision"> : string;
   title : string;

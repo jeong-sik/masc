@@ -107,16 +107,19 @@ type gate_rule = {
   expires_at : float option;
 }
 
+type gate_decision_kind =
+  | Gate_approved
+  | Gate_rejected
+
 type gate_resolved_row = {
   id : string;
   event : string;
   keeper : string;
   tool : string;
   decision : string;
-  decision_kind : string option;
+  decision_kind : gate_decision_kind;
   decision_reason : string option;
   decision_source : string option;
-  authorization_source : string option;
   actor : string option;
   ts : float;
 }
@@ -383,16 +386,6 @@ let decode_gql_gate_rule
       expires_at;
     }
 
-type gate_decision_kind =
-  | Gate_approved
-  | Gate_rejected_or_other of string
-
-let classify_gate_decision (r : gate_resolved_row) =
-  let raw = Option.value r.decision_kind ~default:r.decision in
-  match String.lowercase_ascii (String.trim raw) with
-  | "approve" | "approved" | "allow" -> Gate_approved
-  | other -> Gate_rejected_or_other other
-
 let decode_gql_gate_resolved
     (r : Dashboard_gate_graphql_t.dashboard_gate_resolved_approval) =
   let* id =
@@ -416,8 +409,8 @@ let decode_gql_gate_resolved
   in
   let decision_kind =
     match r.decision_kind with
-    | Dashboard_gate_graphql_t.Decision_approve -> Some "approve"
-    | Dashboard_gate_graphql_t.Decision_reject -> Some "reject"
+    | Dashboard_gate_graphql_t.Decision_approve -> Gate_approved
+    | Dashboard_gate_graphql_t.Decision_reject -> Gate_rejected
   in
   let decision_source =
     match r.decision_source with
@@ -435,7 +428,6 @@ let decode_gql_gate_resolved
       decision_kind;
       decision_reason = Option.bind r.decision_reason gql_gate_nonblank_opt;
       decision_source;
-      authorization_source = None;
       actor = Option.bind r.actor gql_gate_nonblank_opt;
       ts;
     }

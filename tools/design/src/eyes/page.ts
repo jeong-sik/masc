@@ -1,37 +1,70 @@
-// What a drawing turned out to be, read from the laid-out page. Scripts of the
-// drawing are off there, and so are timers: it only reads.
+// What a drawing turned out to be, read from the laid-out page. Nothing of its
+// own runs there, and no timer does: it only reads.
+import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
-import { inside, type Meant } from './inside.ts'
+import { breaks } from './breaks.ts'
+import { readHeldOpen } from './held-open.ts'
+import { inside } from './inside.ts'
+import { readUnmoved, type Unmoved } from './keyframes.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
-import { type Block, type Line, readWords, type Words } from './words.ts'
+import { type Pattern, patternOf } from './nodes.ts'
+import { setting } from './setting.ts'
+import { readTooWide } from './too-wide.ts'
+import { readTyped } from './typed.ts'
+import { readUnread, type Unread } from './unread.ts'
+import { type Block, type Line, readWords, type Writing } from './words.ts'
 
-export type { Box, Control, Figure } from './boxes.ts'
-export type { Meant, Rect } from './inside.ts'
+export type { Area, Control, Figure, Picture } from './boxes.ts'
 export type { Meeting } from './meetings.ts'
-export type { Block, Line, Point } from './words.ts'
+export type { Block, Line, Point, Writing } from './words.ts'
 
 export interface Facts extends Boxes {
   readonly width: number
   readonly height: number
-  /** How far the page runs past the right edge of the screen. */
+  /** How far the page runs past the edge of the screen: the right one, or the left where it is written from the right. */
   readonly spill: number
-  readonly page: string
+  /** What makes it run so far, the widest first. */
+  readonly tooWide: readonly string[]
+  /** Where `min-width: 0` alone makes such a page fit. */
+  readonly heldOpen: readonly string[]
+  /** It begins at its right side and goes on to the left. */
+  readonly back: boolean
+  /** Where it ends, if it cannot be scrolled down. */
+  readonly end: number | null
+  /** The colour that everything stands on, and what lies over that colour. */
+  readonly page: Hex
+  readonly behind: Pattern | undefined
   readonly lines: readonly Line[]
+  /** What stands in the fields of a form. */
+  readonly typed: readonly Writing[]
   readonly meetings: readonly Meeting[]
-  /** By the place that a fault names. */
-  readonly meant: Readonly<Record<string, Meant>>
+  /** What authors wrote into data-meant, by the place that it holds for, the nearest first. */
+  readonly meant: Readonly<Record<string, readonly string[]>>
+  /** Each of these as it is written, by the place. */
+  readonly marked: readonly { readonly at: string; readonly say: string }[]
   readonly blocks: readonly Block[]
-  readonly families: Words['families']
+  /** The names of animations that no @keyframes has. */
+  readonly unmoved: readonly Unmoved[]
+  /** What stands on the page and is in none of the above. */
+  readonly unread: readonly Unread[]
 }
 
-export function readPage(): Facts {
-  const tools = inside(), words = readWords(tools), { points, meetings } = readMeetings(words), { root, width } = tools
+/** `lost` is the attribute that holds the address of a picture that was taken out of the page. `inside` says what the others hold. */
+export function readPage(mark: string, lost: string, held: string): Facts {
+  const tools = inside(mark, held), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
+  // Those that the lines were set on. A canvas of the page itself stands in its body.
+  for (const sheet of document.head.querySelectorAll('canvas')) sheet.remove()
+  // A page that cannot be scrolled sideways cuts off what runs past its edge.
+  const spill = tools.stays ? 0 : Math.max(0, root.scrollWidth - width)
   return {
-    width, height: Math.ceil(root.scrollHeight), page: tools.hex(tools.ground),
-    // A page that cannot be scrolled sideways cuts off what runs past its edge.
-    spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width),
-    lines: words.lines.map((l, i) => ({ ...l, ...points[i]! })), meetings, blocks: words.blocks, families: words.families,
-    ...readBoxes(tools), meant: tools.meant,
+    width, height: Math.ceil(root.scrollHeight), end: tools.end, page: tools.hex(tools.under(document.body) ?? tools.ground),
+    behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
+    spill, back: tools.back,
+    lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
+    ...readBoxes(tools, words.lines, lost), unmoved: readUnmoved(tools),
+    unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
+    marked: tools.marked(), meant: tools.meant,
+    heldOpen: spill ? readHeldOpen(tools) : [], tooWide: spill ? readTooWide(tools) : [],
   }
 }
-readPage.uses = [inside, readWords, readMeetings, readBoxes]
+readPage.uses = [inside, setting, breaks, readWords, readMeetings, readTyped, readBoxes, readUnmoved, readUnread, patternOf, readHeldOpen, readTooWide]

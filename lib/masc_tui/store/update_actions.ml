@@ -155,6 +155,7 @@ let rec execute_action ~now (m : Model.t) action =
   | Keymap.Interrupt_turn -> Update_action_requests.interrupt_turn ~now m
   | Keymap.Delete_selected -> Update_action_requests.delete_selected ~now m
   | Keymap.Link_task_goal -> Update_action_requests.link_task_goal ~now m
+  | Keymap.Block_goal -> block_selected_goal ~now m
   | Keymap.Keeper_wake_or_online -> Update_action_requests.keeper_wake_or_online ~now m
   | Keymap.Keeper_stop_armed -> Update_action_requests.keeper_stop_armed ~now m
   | Keymap.Quit_app -> Update_action_focus.quit_app ~now m

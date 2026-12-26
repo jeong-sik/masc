@@ -1,17 +1,18 @@
 module Board = Design_studio_board
 module Bytes = Design_studio_bytes
+module Carried = Design_studio_carried
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
-module Engine = Design_studio_engine
-module Jobs = Design_studio_jobs
+module Exports = Design_studio_exports
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
-module Protocol = Design_studio_protocol
+module Places = Design_studio_places
+module Ports = Design_studio_ports
+module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module S = Mcp_protocol.Mcp_types
 module Store = Design_studio_store
-module Tools = Design_studio_tools
 module Words = Design_studio_words
 
 open Result.Syntax
@@ -36,7 +37,7 @@ let kinds = Argument_shape.(
     let reads fields = let+ reading = fields in Read reading in
     let does fields = let+ act = fields in Do act in
     let from key = let+ from = may key count in Option.value from ~default:0 in
-    let design = need "design" Tools.of_a_design and from_one = whole ~least:1 ~most:largest in
+    let design = need "design" Exports.of_a_design and from_one = whole ~least:1 ~most:largest in
     let a_keeper = checked (fun name ->
         if blank_at_an_end name then Error "must be the name of a Keeper, without blanks around it" else Ok name) text in
     let place = let+ draft = need "draft" from_one and+ frame = need "frame" text and+ x = need "x" count
@@ -54,7 +55,7 @@ let kinds = Argument_shape.(
 let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
-  Tools.tool Lane_addon_call_context.operator_tool
+  Ports.tool Lane_addon_call_context.operator_tool
     "Read the designs and what people said, leave words at a place of a picture, or let a Keeper in."
     (Argument_shape.schema action)
 
@@ -85,80 +86,61 @@ let found (kit : Kit.t) find ~none =
 
 let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"그런 디자인이 없습니다."
 
-(* -- Pictures. -- *)
+(* -- Pictures, and the files of a release. -- *)
 
 (* Four letters of base64 are three bytes. *)
 let longest_piece = 1024 * 1024
 let bytes_of_a_piece = longest_piece / 4 * 3
 
-let bytes_of (kit : Kit.t) sha = match Drawings.file kit.drawings sha with
-  | Ok bytes -> Ok bytes
-  (* What a person was shown is kept, also when the drawings are thrown away. *)
-  | Error (_ : string) ->
-    Result.map_error (fun why ->
-        prerr_endline (Printf.sprintf "Design Studio cannot show the picture %s: it %s" sha why);
-        { code = Missing; message = "그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." })
-      (Bytes.get kit.kept sha)
+let kept (kit : Kit.t) sha ~none =
+  Result.map_error (fun why ->
+      prerr_endline (Printf.sprintf "Design Studio cannot show %s: it %s" sha why);
+      { code = Missing; message = none }) (Bytes.get kit.kept sha)
 
-let picture kit sha ~from : (Yojson.Safe.t, refusal) result =
-  let* bytes = bytes_of kit sha in
-  let whole = String.length bytes in
+let picture (kit : Kit.t) sha =
+  let* bytes = match Drawings.file kit.drawings sha with
+    | Ok bytes -> Ok bytes
+    (* What a person was shown is kept, also when the drawings are thrown away. *)
+    | Error (_ : string) ->
+      kept kit sha ~none:"그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." in
   match Image_format.of_bytes bytes with
+  | Some format -> Ok (Image_format.wire_mime format, bytes)
   | None -> refused Invalid "그림이 아닙니다."
-  | Some _ when from >= whole -> refused Invalid "그림은 그 앞에서 끝납니다."
-  | Some format ->
+
+let tar kit sha =
+  Result.map (fun bytes -> Carried.media, bytes) (kept kit sha ~none:"내보낸 파일을 읽지 못했습니다.")
+
+let piece (kit : Kit.t) sha ~from : (Yojson.Safe.t, refusal) result =
+  let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
+  let* media, bytes = if went_out then tar kit sha else picture kit sha in
+  let whole = String.length bytes in
+  if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다."
+  else
     let next = Int.min whole (from + bytes_of_a_piece) in
-    Ok (`Assoc ([ "sha", `String sha; "type", `String (Image_format.wire_mime format); "bytes", `Int whole;
-                  "from", `Int from; "base64", `String (Base64.encode_string (String.sub bytes from (next - from))) ]
+    Ok (`Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
+                  "base64", `String (Base64.encode_string (String.sub bytes from (next - from))) ]
                 @ if next < whole then [ "next", `Int next ] else []))
 
 (* -- Words at a place of a picture. -- *)
 
-(* The host lets in one call at a time, so every Keeper waits as long. *)
-let seconds_a_person_waits = 1.
-
-(* The engine may be starting. *)
-let seconds_for_a_place = 120.
-
-(* The words are on the disk already. What lies there is written down beside
-   them when the engine has said it, also when the call has ended. *)
-let what_lies_there (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (shown : Protocol.shown) =
-  let name = string_of_int pin.id in
-  let until = Engine.after kit.engine seconds_for_a_place in
-  let ask () = match Engine.ask kit.engine ~until (Protocol.place ~facts:shown.facts ~x ~y) with
-    | Error trouble ->
-      prerr_endline ("Design Studio could not ask what lies under a pin: " ^ Engine.words_of trouble);
-      None
-    | Ok (mark, words) ->
-      let there = { Pins.mark; words } in
-      (match Pins.lies_on kit.store pin there with
-       | Ok () -> Jobs.forget kit.places name
-       (* The store tells its own trouble. *)
-       | Error (_ : string) -> ());
-      Some there in
-  Option.join (Jobs.ask kit.places name ~until:(Engine.after kit.engine seconds_a_person_waits) ask)
-
-let picture_at (kit : Kit.t) (design : Designs.t) draft frame =
-  match Drawings.state kit.drawings { draft; brief = design.brief } with
-  | Drawings.Drawn drawn -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown
-  | Being_drawn | Not_drawn _ | Never_drawn -> None
+(* The board shows up to twenty of them in one answer, and the host takes none
+   that is longer than the package says. *)
+let longest_words = 10_000
 
 let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) say =
+  let* () =
+    if String_util.utf8_length say <= longest_words then Ok ()
+    else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." longest_words) in
   let* design = design_called kit name in
   let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
-  let picture = picture_at kit design draft frame in
-  let is_on_it = match picture with
+  let is_on_it = match Places.picture kit design draft frame with
     | Some { width; height; _ } -> x < width && y < height
     (* What a person was shown stays before them, also when the drawing is gone. *)
     | None -> List.mem frame draft.frames in
   if not is_on_it then refused Missing "그런 자리가 없습니다."
   else
     let+ pin = was_written (Pins.put kit.store ~design:name place say ~now:(kit.now ())) in
-    let there = match pin.there, picture with
-      | Some there, _ -> Some there
-      | None, Some shown -> what_lies_there kit pin shown
-      | None, None -> None in
-    Board.pin { pin with there }
+    Board.pin (Places.of_one kit design pin)
 
 let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
   let* was_there = was_written (Pins.take_away kit.store ~design:name id ~now:(kit.now ())) in
@@ -182,7 +164,7 @@ let read kit = function
   | Design { design; from } ->
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
-  | Picture { sha; from } -> picture kit sha ~from
+  | Picture { sha; from } -> piece kit sha ~from
 
 let act kit = function
   | Pin { design; place; say } -> pin kit design place say

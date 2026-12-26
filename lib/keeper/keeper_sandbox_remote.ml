@@ -67,8 +67,8 @@ let microvm_guest_local_unavailable_reason =
    Each arm below is one return branch of [runner]: the class is decided
    where the branch is, never read back out of the message text. The record
    is a projection kept with the endpoint's shared state for the life of
-   this process. Dispatches are indexed by Keeper, while the endpoint view
-   can read the most recent dispatch across Keepers. A restart empties it. *)
+   this process, under the name of the Keeper whose lane sent it. A restart
+   empties it. *)
 type dispatch_failure =
   | Not_sent
   | Local_timeout
@@ -117,8 +117,6 @@ type lane_report =
   ; last_dispatch : dispatch_record option
   }
 
-type dispatch_scope = Endpoint_dispatch | Keeper_dispatch of string
-
 (* What one answered [--probe] said, kept whole so that no reader sees a
    protocol major from one probe beside a release from another. [observed_at]
    is when this process got the answer: the answer is kept for the life of the
@@ -159,12 +157,6 @@ type probe_completion =
   ; result : (Exec_ssh_protocol.major, preflight_failure) result
   }
 
-(* Who sent a dispatch: one Keeper's lane, or a group check run. No Keeper
-   owns a check run, so check runs share one entry. *)
-type dispatcher =
-  | Keeper_dispatcher of string
-  | Check_dispatcher
-
 type shared_state =
   { semaphore : Eio.Semaphore.t
   ; probe_lock : Cross_context_mutex.t
@@ -194,9 +186,8 @@ type shared_state =
     (* One atomic latest result, plus the last comparable boot observation.
        Failures do not erase the last boot, and cannot be hidden by the
        separate protocol-negotiation cache. *)
-  ; last_dispatches : (dispatcher * dispatch_record) list Atomic.t
-    (* One most recent dispatch per Keeper and one for check runs, newest
-       endpoint dispatch first. *)
+  ; last_dispatches : (string * dispatch_record) list Atomic.t
+    (* Each Keeper's most recent dispatch, under the Keeper's name. *)
   }
 
 (* Runner values are rebuilt per typed dispatch, while the active-request
@@ -436,12 +427,13 @@ let of_docker_exec
 
 (* ── Transport argv ──────────────────────────────────────────────────── *)
 
-let openssh_prefix (o : openssh) =
+(* For a command that opens a connection of its own, which checks the key and
+   the pinned host key again. *)
+let own_connection = [ "-o"; "ControlMaster=no"; "-o"; "ControlPath=none" ]
+
+let openssh_prefix ?(control = own_connection) (o : openssh) =
   let endpoint = o.endpoint in
-  (* Reusing an authenticated master skips new identity/pin checks after a
-     credential file replacement. Independent connections also avoid the
-     ControlPath Unix-socket path limit. Only the endpoint's dedicated hosts
-     file supplies host trust. *)
+  (* Only the endpoint's dedicated hosts file supplies host trust. *)
   [ o.ssh_bin
   ; "-T"
   ; "-F"
@@ -468,18 +460,27 @@ let openssh_prefix (o : openssh) =
   ; "GlobalKnownHostsFile=none"
   ; "-o"
   ; Printf.sprintf "ConnectTimeout=%d" endpoint.connect_timeout_sec
-  ; "-o"
-  ; "ControlMaster=no"
-  ; "-o"
-  ; "ControlPath=none"
-  ; "-o"
-  ; "ServerAliveInterval=15"
-  ; "-o"
-  ; "ServerAliveCountMax=2"
-  ; "-p"
-  ; string_of_int endpoint.port
-  ; endpoint.user ^ "@" ^ endpoint.host
   ]
+  @ control
+  @ [ "-o"
+    ; "ServerAliveInterval=15"
+    ; "-o"
+    ; "ServerAliveCountMax=2"
+    ; "-p"
+    ; string_of_int endpoint.port
+    ; endpoint.user ^ "@" ^ endpoint.host
+    ]
+;;
+
+(* The shim's command on an OpenSSH endpoint, for its login shell. *)
+let openssh_shim (endpoint : Exec_ssh_endpoint.t) =
+  match endpoint.tenant with
+  | None -> shim_command
+  | Some tenant ->
+    Printf.sprintf "env %s=%s %s"
+      Exec_ssh_protocol.shim_config_env_var
+      (Filename.quote tenant.shim_config)
+      (Filename.quote tenant.shim_path)
 ;;
 
 (* [c.prefix] ends at the guest name (and, on a runtime that needs one, its
@@ -509,15 +510,7 @@ let carrier t =
   match t.transport with
   | Openssh o ->
     let prefix = openssh_prefix o in
-    let command =
-      match o.endpoint.tenant with
-      | None -> shim_command
-      | Some tenant ->
-        Printf.sprintf "env %s=%s %s"
-          Exec_ssh_protocol.shim_config_env_var
-          (Filename.quote tenant.shim_config)
-          (Filename.quote tenant.shim_path)
-    in
+    let command = openssh_shim o.endpoint in
     Ssh_client
       { request = prefix @ [ Printf.sprintf "echo %s && exec %s" ready_line command ]
       ; probe = prefix @ [ command ^ " " ^ probe_flag ]
@@ -649,7 +642,26 @@ let local_wall_budget t timeout_sec =
 
 (* How long an endpoint's first answer may take: ssh's own limit for
    connecting, then the login and the start of the remote command. *)
-let preflight_timeout_sec t = float_of_int t.connect_timeout_sec +. 5.0
+let first_answer_sec ~connect_timeout_sec = float_of_int connect_timeout_sec +. 5.0
+let preflight_timeout_sec t = first_answer_sec ~connect_timeout_sec:t.connect_timeout_sec
+
+let create_ssh_connections ~sw ~clock ~cwd ~on_change ({ endpoint; _ } as o : openssh) =
+  Keeper_ssh_connection.create ~sw ~clock ~cwd ~on_change
+    ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
+    ~limits:
+      (Keeper_ssh_connection.limits
+         ~opens_within_sec:(first_answer_sec ~connect_timeout_sec:endpoint.connect_timeout_sec))
+    { Keeper_ssh_connection.ssh = (fun ~control -> openssh_prefix ~control o)
+    ; open_command = Printf.sprintf "%s %s && exec cat" (openssh_shim endpoint) probe_flag
+    ; identity_file = o.identity_file
+    ; known_hosts_file = o.known_hosts_file
+    }
+;;
+
+let sessions_on_one_connection (endpoint : Exec_ssh_endpoint.t) =
+  let connection = 1 and probe = 1 in
+  endpoint.max_concurrent_sessions + probe + connection
+;;
 
 let dispatch_overhead_sec t =
   match t.transport with
@@ -1078,13 +1090,11 @@ let ask_probe t =
 
 let run_probe t = Result.map_error preflight_failure_text (ask_probe t)
 
-let rec record_dispatch (shared : shared_state) ~dispatcher record =
+let rec record_dispatch (shared : shared_state) ~keeper_name record =
   let previous = Atomic.get shared.last_dispatches in
-  let remaining =
-    List.filter (fun (sender, _) -> sender <> dispatcher) previous
-  in
-  if not (Atomic.compare_and_set shared.last_dispatches previous ((dispatcher, record) :: remaining))
-  then record_dispatch shared ~dispatcher record
+  let remaining = List.remove_assoc keeper_name previous in
+  if not (Atomic.compare_and_set shared.last_dispatches previous ((keeper_name, record) :: remaining))
+  then record_dispatch shared ~keeper_name record
 ;;
 
 (* A request that was not sent and a transport failure are the endpoint not
@@ -1101,48 +1111,51 @@ let lane_standing_of_dispatch ~endpoint = function
      | Shim_refused | Remote_timeout | Trailer_disagreement -> Lane_answering { at })
 ;;
 
-let dispatcher_of : type lane. lane remote -> dispatcher =
-  fun t ->
-  match t.principal with
-  | Keeper_principal keeper -> Keeper_dispatcher keeper.keeper_name
-  | Check_principal -> Check_dispatcher
-;;
-
-let record_dispatch_for t record =
-  record_dispatch t.shared ~dispatcher:(dispatcher_of t) record;
+(* No Keeper owns a check run, so nothing keeps its dispatch. *)
+let record_dispatch_for : type lane. lane remote -> dispatch_record -> unit =
+  fun t record ->
+  (match t.principal with
+   | Keeper_principal keeper ->
+     record_dispatch t.shared ~keeper_name:keeper.keeper_name record
+   | Check_principal -> ());
   set_lane_standing_for t (lane_standing_of_dispatch ~endpoint:t.name record)
 ;;
 
-let report_shared ~scope ~lane ~endpoint (shared : shared_state) =
-  let probe = (Atomic.get shared.probe_observations).latest in
-  let dispatches = Atomic.get shared.last_dispatches in
-  let last_dispatch =
-    match scope with
-    | Endpoint_dispatch ->
-      (match dispatches with [] -> None | (_, record) :: _ -> Some record)
-    | Keeper_dispatch keeper_name ->
-      List.find_opt (fun (sender, _) -> sender = Keeper_dispatcher keeper_name) dispatches
-      |> Option.map snd
-  in
-  { lane; endpoint; probe; last_dispatch }
+let latest_probe (shared : shared_state) =
+  (Atomic.get shared.probe_observations).latest
+;;
+
+let report_shared ~keeper_name ~lane ~endpoint (shared : shared_state) =
+  { lane
+  ; endpoint
+  ; probe = latest_probe shared
+  ; last_dispatch = List.assoc_opt keeper_name (Atomic.get shared.last_dispatches)
+  }
 ;;
 
 let report (t : t) =
-  report_shared ~scope:(Keeper_dispatch (keeper t).keeper_name)
+  report_shared ~keeper_name:(keeper t).keeper_name
     ~lane:(lane_prefix t.transport) ~endpoint:t.name t.shared
 ;;
 
-let report_openssh ~scope ~base_path (o : openssh) =
+let observed_openssh ~base_path (o : openssh) =
   let identity = openssh_identity ~base_path o in
-  let shared =
-    Stdlib.Mutex.protect shared_states_mu (fun () -> Hashtbl.find_opt shared_states identity)
-  in
-  match shared with
+  Stdlib.Mutex.protect shared_states_mu (fun () -> Hashtbl.find_opt shared_states identity)
+;;
+
+let report_openssh ~keeper_name ~base_path (o : openssh) =
+  match observed_openssh ~base_path o with
   | Some shared ->
-    report_shared ~scope ~lane:"remote_ssh" ~endpoint:o.endpoint.name shared
+    report_shared ~keeper_name ~lane:"remote_ssh" ~endpoint:o.endpoint.name shared
   | None ->
     { lane = "remote_ssh"; endpoint = o.endpoint.name
     ; probe = Probe_not_asked; last_dispatch = None }
+;;
+
+let openssh_probe ~base_path (o : openssh) =
+  match observed_openssh ~base_path o with
+  | Some shared -> latest_probe shared
+  | None -> Probe_not_asked
 ;;
 
 (* Whether to ask this endpoint's shim for the acceptance frame: only a shim

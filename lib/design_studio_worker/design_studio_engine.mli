@@ -4,7 +4,8 @@
     question that is open already is not asked a second time.
 
     When the engine ends under an open question, the question is asked once more.
-    One that stays open too long ends the engine. *)
+    One that stays open too long ends the engine, and so does nobody asking
+    anything for 15 minutes or more. *)
 
 module Protocol = Design_studio_protocol
 
@@ -35,6 +36,10 @@ val is_final : ('a, trouble) result -> bool
 (** Two drawings are held against each other only when the same ones made both. *)
 type maker = { engine : string; browser : string }
 
+val wake : t -> unit
+(** Starts it when it does not run, and waits for nothing: the first start takes
+    a while. *)
+
 val after : t -> float -> unit Eio.Promise.t Lazy.t
 (** So many seconds from when somebody first waits for it. *)
 
@@ -42,10 +47,12 @@ val ask : t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol.question -> ('a, t
 (** The answer is waited for until then, whatever the engine is busy with, its
     start included. The question goes on after that. *)
 
+val answered : t -> 'a Protocol.question -> ('a, trouble) result
+(** The answer is waited for until it is there. *)
+
 val drawn_by : t -> 'a Protocol.question -> ('a * maker, trouble) result
-(** A question that needs the browser, and who answered it. The answer is waited
-    for until it is there. Without a browser the engine is started again:
-    somebody may have installed one. *)
+(** The same for a question that needs the browser, with who answered it. Without
+    a browser the engine is started again: somebody may have installed one. *)
 
 val stop : t -> unit
 (** Ends the engine, which takes its browser with it. *)

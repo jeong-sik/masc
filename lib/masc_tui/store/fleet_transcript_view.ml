@@ -201,7 +201,6 @@ let mark_stale_all t =
     turns = Observed.invalidate t.Fleet_state.turns;
     turns_background_refresh = false;
     turn_records = Fleet_state.String_map.map Observed.invalidate t.Fleet_state.turn_records;
-    fleet_reading = Observed.invalidate t.Fleet_state.fleet_reading;
     chat_histories = Fleet_state.String_map.map Observed.invalidate t.Fleet_state.chat_histories;
     chat_queues = Fleet_state.String_map.map (fun q -> { q with Fleet_state.read = Observed.invalidate q.Fleet_state.read }) t.Fleet_state.chat_queues;
     cut_replies = Fleet_state.Operation_map.map Observed.invalidate t.Fleet_state.cut_replies;

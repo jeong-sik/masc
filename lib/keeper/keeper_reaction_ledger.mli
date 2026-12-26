@@ -25,7 +25,6 @@ type stimulus_kind =
   | Workspace_message
       (** A committed workspace message named this Keeper. *)
   | Delegate_completed
-  | Composition_completed
   | Fork_completed
   | Check_run_finished
   | Tool_result_ready
@@ -178,7 +177,6 @@ type event_queue_reaction_evidence =
           turn the stimulus started has reached its boundary. *)
   ; event_queue_ack_seen : bool
   ; event_queue_cancelled_seen : bool
-  ; stimulus_recorded_at : float option
   ; turn_started_recorded_at : float option
   ; turn_finished_recorded_at : float option
   ; event_queue_ack_recorded_at : float option

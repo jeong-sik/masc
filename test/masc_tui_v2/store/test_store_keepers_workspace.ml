@@ -1333,6 +1333,29 @@ let suites =
                   Alcotest.(check string) "multi-page content accumulated cleanly"
                     "PART0\nPART1\n" content
               | _ -> Alcotest.fail "expected accumulated eof=true Tool_result_page");
+              (* A result that may be old is read from its first page again. *)
+              let first_again =
+                Keeper_context_store.tool_result_for_selected_call
+                  (Keeper_context_store.get_keeper ~keeper m_tc2.keeper_context)
+              in
+              (match
+                 Option.map
+                   (fun first ->
+                     Keeper_context_store.mark_stale_all m_tc4.keeper_context
+                     |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
+                          ~execution_id:"exec-big" first
+                     |> Keeper_context_store.get_keeper ~keeper
+                     |> Keeper_context_store.tool_result_for_execution
+                          ~execution_id:"exec-big")
+                   first_again
+               with
+              | Some
+                  (Observed.Value
+                     { data = Wire_keeper_tool_calls.Tool_result_page { content; _ };
+                       freshness = Observed.Fresh; _ }) ->
+                  Alcotest.(check string) "the pages read past it stay"
+                    "PART0\nPART1\n" content
+              | _ -> Alcotest.fail "expected the whole result, fresh again");
               (* Bounded 32-entry LRU eviction *)
               let kc_lru =
                 List.init 35 (fun i -> Printf.sprintf "lru-%02d" i)

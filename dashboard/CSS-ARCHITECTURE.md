@@ -39,6 +39,14 @@ Keep the illustrations free of status and text. Dashboard themes and the
 Lanes scene picker have independent catalogues and preferences. They share
 font assets under `src/assets/fonts/`.
 
+[Local palettes](docs/themes.md#내-팔레트) are stored under a separate key per ID.
+Tabs share the files and selection through the browser’s storage events.
+An unrelated preference edit never writes a palette file.
+A saved `palette:<id>` selects its base and maps five validated colours to
+the existing surface, foreground, accent and action tokens. Its id never
+selects a route, stylesheet or plug-in. Removing a palette leaves its base
+installed. Only a built-in preset can supply illustrations and motion.
+
 ## Styling a plug-in
 
 Theme sheets supply design tokens and style the shell and shared controls.
@@ -62,6 +70,17 @@ Keep the fallbacks for colour-only themes and high contrast. A separate
 iframe document owns its styles. A plug-in can mount after a theme change
 and unmount without registering a theme or changing user preferences.
 
+A sandboxed HTML artifact can opt in to shared surfaces with
+`<html data-masc-foundation="on" data-masc-surfaces>`. The spelling
+`"theme"` remains equivalent to `"on"`. Use `.masc-card` for a panel and
+`.masc-action` for an action. The preview copies the computed button and
+focus colours, panel gradient and shadow into the existing foundation layer.
+It keeps the sandbox and never copies an image URL. Author styles take priority.
+A shared link uses the reader’s light or dark colours without a dashboard
+texture. The six optional properties stay undefined there, so authored
+CSS fallbacks still work. Use `data-masc-foundation="off"` to keep the
+document independent.
+
 ## Browser check
 
 Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
@@ -69,7 +88,16 @@ on a ref containing the probe. It builds that ref, launches Chromium with
 fixture responses, and uploads the desktop and phone captures under
 `dashboard-looks-<commit>`. Screenshots illustrate the run. Interaction,
 image loading, computed contrast and selection persistence are checked in
-[the browser scenario](e2e/theme-gallery.mjs).
+[the browser scenario](e2e/theme-gallery.mjs). The route tour also opens
+an installed example add-on, the Patchbay and an opted-in HTML document.
+Each viewport's `routes/<size>/coverage.json` lists the measured colours,
+hit targets, capture theme, visible alerts and HTTP errors for each view.
+The profile scenario round-trips the example file and rejects a low-contrast
+palette before testing reload, high contrast, cancellation and removal.
+It also imports two files in separate tabs, edits the UI scale in the other
+tab, reloads and reads the rendered colours of the Patchbay and receipts
+under `dark` and `light` palettes. The light example uses #595959 on white
+to exercise secondary text near the 7:1 limit.
 
 For a focused run against the Vite development server, run
 `agent-check -- pnpm exec tsx e2e/theme-gallery.mjs` from `dashboard/` on the

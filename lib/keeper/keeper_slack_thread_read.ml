@@ -198,7 +198,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
   let author_name =
     match message.Rest.bot_id, message.Rest.user_id with
     | None, Some uid ->
-      (match user_name ~user_id:uid with
+      (match user_name ~team_id:message.Rest.team_id ~user_id:uid with
        | Some name when not (String.equal (String.trim name) "") ->
          [ "user_name", `String name ]
        | Some _ | None -> [])
@@ -212,7 +212,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
       ~user:(fun ~user_id ~label ->
         match label with
         | Some _ -> label
-        | None -> user_name ~user_id)
+        | None -> user_name ~team_id:None ~user_id)
       ~channel
       ~usergroup
   in
@@ -257,7 +257,7 @@ let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel ~usergrou
 ;;
 
 let result_fields ~channel_id ~thread_ts ~writer
-    ?(user_name = fun ~user_id:_ -> None)
+    ?(user_name = fun ~team_id:_ ~user_id:_ -> None)
     ?(usergroup = fun ~usergroup_id:_ -> None) ~channel page
   : (string * Yojson.Safe.t) list
   =
@@ -273,7 +273,7 @@ let result_fields ~channel_id ~thread_ts ~writer
 ;;
 
 let channel_result_fields ~channel_id ~writer
-    ?(user_name = fun ~user_id:_ -> None)
+    ?(user_name = fun ~team_id:_ ~user_id:_ -> None)
     ?(usergroup = fun ~usergroup_id:_ -> None) ~channel (page : Rest.channel_messages_ok)
   : (string * Yojson.Safe.t) list
   =

@@ -11,6 +11,7 @@ module Jobs = Design_studio_jobs
 module Names = Design_studio_names
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
+module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module Store = Design_studio_store
 module Tools = Design_studio_tools
@@ -24,6 +25,7 @@ type t = private {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
+  tars : (string, Engine.trouble) result Jobs.t;  (** The files of releases. *)
   places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;
@@ -50,16 +52,32 @@ val known : t -> keeper:string -> string -> (Designs.t * bool, Reply.refusal) re
 val entered : t -> keeper:string -> string -> (Designs.t, Reply.refusal) result
 val not_let_in : Designs.t -> Reply.refusal
 
+val release : t -> Designs.t -> Design_records_laws.version -> (Releases.t, Reply.refusal) result
+
 val draft : t -> keeper:string -> Tools.at_draft -> (Designs.t * Drafts.t, Reply.refusal) result
+(** To go on from it: only a Keeper that comes into the design does that. *)
+
+val to_give_out : t -> keeper:string -> Tools.at_draft -> (Designs.t * Drafts.t, Reply.refusal) result
+(** A draft that a person chose is there for every Keeper to give out. To read
+    it and to go on from it takes the same as before. *)
+
+(** A draft for somebody who looks at it or wears it. What went out is open to
+    every Keeper. [address] is the one that the call has: the draft that a
+    release was made of may be closed to the caller. *)
+type seen = { design : Designs.t; draft : Drafts.t; address : string }
+
+val seen : t -> keeper:string -> Tools.at_draft -> (seen, Reply.refusal) result
+
 val address : Drafts.t -> string
 val words : t -> Drafts.t -> (Words.t, Reply.refusal) result
 
 val worn : t -> keeper:string -> Tools.at_draft -> (string * Foundation.t, Reply.refusal) result
-(** The foundation of a draft, and its address. *)
+(** The foundation of a draft that is seen, and the address of that draft. *)
 
-val wearing : t -> keeper:string -> string -> (Drafts.t list, Reply.refusal) result
-(** The drafts that were given the whole foundation of the one with this
-    address, of the designs that this Keeper comes into. *)
+val wearing : t -> keeper:string -> string list -> (Drafts.t list, Reply.refusal) result
+(** The drafts that were given the whole foundation of the one with these
+    addresses, its own and those of its releases, of the designs that this
+    Keeper comes into. *)
 
 (** What helps when the engine gives no answer. *)
 type remedy =
@@ -69,7 +87,14 @@ type remedy =
 
 val remedy : Engine.trouble -> remedy
 
+val refusal : Engine.trouble -> Reply.refusal
+
 val ask : t -> 'a Protocol.question -> ('a, Reply.refusal) result
+
+val ask_for_long :
+  t -> ('a, Engine.trouble) result Jobs.t -> 'a Protocol.question -> ('a, Engine.trouble) result option
+(** [None]: it takes longer than this call. The work goes on, and whoever asks
+    the same later hears what came of it. *)
 
 val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result
 (** As a drawing names them. Those that are known are named so already. *)

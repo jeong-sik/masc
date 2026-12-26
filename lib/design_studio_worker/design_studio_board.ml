@@ -1,3 +1,4 @@
+module Address = Design_studio_address
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
@@ -7,6 +8,8 @@ module Judge = Design_studio_judge
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
+module Question = Design_studio_question
+module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module Report = Design_studio_report
 module Rounds = Design_studio_rounds
@@ -95,14 +98,12 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
 
 (* -- What people were asked. -- *)
 
-let nameless = "이름 없는 사람"
-
 let answer ({ said; because; words; who; at } : Rounds.answer) : Yojson.Safe.t =
   let draft = match said with
     | This n -> [ "draft", `Int n ]
     | Alike | None_of_them | In_words -> [] in
   `Assoc ([ "answer", `String (Rounds.said_text said); "because", texts (List.map Foundation.facet_text because);
-            "words", `String words; "who", `String (Option.value who ~default:nameless); "at", `Float at ] @ draft)
+            "words", `String words; "who", `String (Question.called who); "at", `Float at ] @ draft)
 
 let round ({ design; round; ask; question; lot; differ; shown; who; at; state } : Rounds.t) : Yojson.Safe.t =
   let answer, withdrawn = match state with
@@ -115,14 +116,25 @@ let round ({ design; round; ask; question; lot; differ; shown; who; at; state } 
            "shown", Rounds.shown_json shown; "who", `String who; "at", `Float at; "answer", answer;
            "withdrawn", withdrawn ]
 
+(* -- What went out. -- *)
+
+let version (release : Releases.t) = Address.version release.version
+
+let release ({ draft; kind; chosen; tar; bytes; who; at; _ } as release : Releases.t) : Yojson.Safe.t =
+  let choice ({ round; who; at } : Rounds.choice) =
+    `Assoc [ "who", `String (Question.called who); "round", `Int round; "at", `Float at ] in
+  `Assoc [ "version", `String (version release); "draft", `Int draft; "kind", `String (Releases.kind_text kind);
+           "at", `Float at; "who", `String who; "chosen", or_null choice chosen; "tar", `String tar; "bytes", `Int bytes ]
+
 (* -- All designs. -- *)
 
-type card = { design : Designs.t; last : Drafts.t; drafts : int }
+type card = { design : Designs.t; last : Drafts.t; drafts : int; releases : Releases.t list }
 
 (* The whole brief stands at the design. *)
-let card kit { design; last; drafts } : Yojson.Safe.t =
+let card kit { design; last; drafts; releases } : Yojson.Safe.t =
   `Assoc [ "design", `String design.name; "brief", `String (Reply.clipped design.brief); "owner", `String design.owner;
-           "drafts", `Int drafts; "last", draft kit design last; "releases", `List []; "at", `Float last.at ]
+           "drafts", `Int drafts; "last", draft kit design last; "releases", texts (List.map version releases);
+           "at", `Float last.at ]
 
 let is_open (round : Rounds.t) = match round.state with
   | Rounds.Open -> true
@@ -132,8 +144,9 @@ let cards db =
   let* newest = Drafts.newest_of_each db in
   Masc_result_list.map (fun ((last : Drafts.t), drafts) ->
       let* found = Designs.find db last.design in
-      let+ design = Option.to_result found ~none:(last.design ^ " has drafts and is not written down") in
-      { design; last; drafts }) newest
+      let* design = Option.to_result found ~none:(last.design ^ " has drafts and is not written down") in
+      let+ releases = Releases.of_design db last.design in
+      { design; last; drafts; releases }) newest
 
 let front (kit : Kit.t) ~from =
   let+ asked, all = Store.read kit.store (fun db ->
@@ -157,16 +170,17 @@ let pin ({ id; place = { draft; frame; x; y }; say; at; there; design = _ } : Pi
             "at", `Float at ] @ on)
 
 let design (kit : Kit.t) (design : Designs.t) ~from =
-  let+ drafts, rounds, pins, readers = Store.read kit.store (fun db ->
+  let+ drafts, rounds, pins, releases, readers = Store.read kit.store (fun db ->
       let* drafts = Drafts.of_design db design.name in
       let* rounds = Rounds.of_design db design.name in
       let* pins = Pins.of_design db design.name in
+      let* releases = Releases.of_design db design.name in
       let+ readers = Designs.readers db design.name in
-      drafts, rounds, pins, readers) in
+      drafts, rounds, pins, releases, readers) in
   let drafts, more_drafts = page drafts ~from and rounds, more_rounds = page rounds ~from in
-  let pins, more_pins = page pins ~from in
+  let pins, more_pins = page pins ~from and releases, more_releases = page releases ~from in
   `Assoc ([ "design", `String design.name; "brief", `String design.brief; "lang", `String design.lang;
             "frames", texts design.frames; "owner", `String design.owner; "readers", texts readers;
             "drafts", `List (List.map (draft kit design) drafts); "rounds", `List (List.map round rounds);
-            "pins", `List (List.map pin pins); "releases", `List [] ]
-          @ next ~from (more_drafts || more_rounds || more_pins))
+            "pins", `List (List.map pin pins); "releases", `List (List.map release releases) ]
+          @ next ~from (more_drafts || more_rounds || more_pins || more_releases))

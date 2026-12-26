@@ -328,7 +328,7 @@ let remember_snapshot ~stat path state =
    [after_commit] has returned, so a publication that raised is published by
    the next replay.
 
-   The maintenance tick delivers answered Asks and finished compositions
+   The maintenance tick delivers answered Asks
    through [enqueue_stimulus_once_result], and its Ask pass replays every
    answered Ask whose Keeper is not running, on every tick. A replay that
    finds its source queued changes nothing, but the strict path could not tell bytes this process confirmed from bytes that followed a
@@ -2158,7 +2158,7 @@ let plan_first_projection ~owner ~history ~current ~next ~result (transfer : acc
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Tool_result_ready _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-  | Composition_completed _ | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
+  | Check_run_finished _ | Fork_completed _ -> Ok (fun () -> Ok ())
 ;;
 
 let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =

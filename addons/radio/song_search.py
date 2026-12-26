@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import zip_longest
 import logging
 import math
 import re
@@ -38,6 +39,12 @@ def _catalog_id(source: TrackSource, ref: str) -> str | None:
             return spotify_track_uri(ref)
         case _:
             return None
+
+
+def _look_up_songs(air: AirEngine, *pages: list[dict]) -> None:
+    """Collects what is written about the songs a host is most likely to choose: the first of each list."""
+    if air.song_cards:
+        air.song_cards.look_for([one["id"] for row in zip_longest(*pages) for one in row if one])
 
 
 async def _mirror_asset_to_catalog(
@@ -264,6 +271,7 @@ async def search_songs(
         if _can_cross_link(search):
             await _cross_link_top(air, search, tracks[:5], st.country)
         unified = unified_song_choices(air, tracks, files, ch_id)
+        _look_up_songs(air, unified)
         return {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified, **gaps.reply()}
     # The faster search may now have an obsolete label, play count
     # or reservation. Project both pages from the same final read.
@@ -292,6 +300,7 @@ async def search_songs(
         await _cross_link_top(air, search, (first + second)[:6], st.country)
     first_choices = unified_song_choices(air, first, files, ch_id)
     second_choices = unified_song_choices(air, second, files, ch_id)
+    _look_up_songs(air, first_choices, second_choices)
 
     def response(query, rows, missed):
         return {"query": query, "count": len(rows), "tracks": rows, **missed.reply()}

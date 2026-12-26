@@ -1524,9 +1524,11 @@ authenticated prompt API to set the override and read back its source and
 effective value. Do not edit managed prompt copies directly. Per-Keeper
 `keeper.instructions` remains a separate source.
 
-Installing a binary and restarting does not necessarily update existing built-in
-skills: startup leaves existing packages from another release in place and keeps
-local modifications. For an authorized package update, run the deployed binary's
+Server start does not update existing built-in skills: it leaves packages from
+another release in place and keeps local modifications. `scripts/install.sh`
+(without `--no-seed`) and `scripts/install-local-build.sh` update those of the
+workspace they install for. For another workspace, or when a binary was put in
+place another way, run the deployed binary's
 `masc init --skills-only --base-path BASE`
 and inspect each package's result. Kept operator changes need review before an
 explicit revision-pinned replacement; follow [builtin Skill updates](guides/builtin-skill-updates.md).
@@ -1664,8 +1666,11 @@ operator pause and shutdown still prevent execution. The global
 The periodic interval is `heartbeat.interval_sec` in `runtime.toml`, and a
 saved value holds at once. While nothing comes, the next waits are twice and
 then four times as long. The shipped 1800 seconds make that 30 minutes, 1 hour,
-then every 2 hours. Wake hints do
-not reset its pending deadline or create work by themselves. A completed
+then every 2 hours. By default, an idle Keeper sees a new Task at its next
+wake. A Patchbay cable from `task_created` with `wake = "now"` requests an
+immediate wake for the selected Keeper when the Task matches its filter.
+Check that connection before sending a message to hand the Task over.
+Wake hints do not reset the pending deadline or create work by themselves. A completed
 turn serves a schedule once every entry in its final dispatched batch has
 a confirmed acknowledgement. The next self-wake is one base interval after
 completion. If the same turn also reacted to a message, that next self-wake
@@ -1724,11 +1729,11 @@ selected schedule's run ledger. Times in both clients include the date and UTC o
 To investigate a delayed Job, ask GraphQL for the exact schedule,
 `scheduledAutomation(scheduleId: "<id>")`:
 
-- `lastWake.dispatchReceipt` records dispatch-time acceptance. An enqueued wake or an
-  `awaiting_ack` value there does not establish current consumption.
-  `masc_schedule_get` returns the same receipt as `last_wake.dispatch_receipt`
-  and, next to it, `last_wake.current_consumption`: the reaction ledger reading
-  that `lastWake.keeperReactionEvidence.status` gives in capitals.
+- `lastWake.dispatchReceipt` names what the dispatch handed over. An enqueued wake
+  does not establish current consumption. `masc_schedule_get` returns the whole
+  receipt as `last_wake.dispatch_receipt`, whose `awaiting_ack` does not establish
+  it either, and, next to it, `last_wake.current_consumption`: the reaction ledger
+  reading that `lastWake.keeperReactionEvidence.status` gives in capitals.
 - `keeperQueueEvidence` binds the current pending/consumed observation to the
   schedule instance, occurrence due time and payload digest.
 - `lastWake.keeperReactionEvidence` separates turn start, turn finish and queue ACK.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { THEME_PRESETS } from '../src/lib/appearance-names.ts'
+import { ACCENT_IDS } from '../src/lib/user-prefs.ts'
 import { checkStudioCanvases } from './theme-music-canvases.mjs'
 
 // The gallery has no running Music lane. Give its page the same editor
@@ -68,6 +69,8 @@ function sample({ paper, selected }) {
     page: [getComputedStyle(paper).backgroundColor, '--bg-1'],
     ink: [getComputedStyle(paper).color, '--fg-1'],
     staff: [style('.ms-sheet-rules line').stroke, '--fg-3'],
+    barNumber: [style('.is-selected .ms-sheet-bar-number').fill, '--brass-1'],
+    notehead: [style('[data-part=staff].is-picked .ms-sheet-glyph').fill, '--brass-1'],
     note: [head.fill, '--selection-bg'],
     ring: [head.stroke, '--focus'],
     halo: [tab.stroke, '--selection-bg'],
@@ -82,6 +85,7 @@ function sample({ paper, selected }) {
     expected[name] = rgba(palette.getPropertyValue(token))
   }
   return { actual, expected, preset: document.documentElement.dataset.themePreset,
+    accent: document.documentElement.dataset.accent,
     system: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark',
     selected: selected.isConnected && selected.classList.contains('is-picked'),
     stroke: bar.stroke === 'none' ? null : rgba(bar.stroke), widths: [bar, head, cursor].map(item => item.strokeWidth) }
@@ -101,6 +105,27 @@ export async function checkMusicScore(page, choose, directory, size) {
   const capture = name => page.locator('.ms-score-surface').screenshot({
     path: join(directory, size + '-score-' + name + '.png'), animations: 'disabled',
   })
+  const checkAccents = async initial => {
+    const appearance = page.getByTestId('account-appearance')
+    const accents = ACCENT_IDS.filter(id => id !== initial.accent).concat(initial.accent)
+    let previous = initial
+    for (const accent of accents) {
+      await appearance.locator(`[data-accent-option="${accent}"]`).click()
+      await page.locator(`html[data-accent="${accent}"]`).waitFor()
+      const result = await read()
+      const name = initial.preset + '-' + accent
+      await capture(name)
+      assert.equal(result.preset, initial.preset)
+      assert.equal(result.accent, accent)
+      assert(result.selected, 'Keep the same picked note on ' + name)
+      assert.deepEqual(result.actual, result.expected, 'Match the Dashboard accent on ' + name)
+      assert.notDeepEqual(result.actual.notehead, previous.actual.notehead)
+      assert.notDeepEqual(result.actual.playhead, previous.actual.playhead)
+      previous = result
+    }
+    assert.deepEqual(previous.actual, initial.actual)
+    console.info(size, initial.preset, 'Music Studio bar number, notehead and playhead follow account accents', accents)
+  }
   try {
     for (const id of THEME_PRESETS) {
       await choose(id)
@@ -111,6 +136,7 @@ export async function checkMusicScore(page, choose, directory, size) {
       assert.notDeepEqual(result.actual.page, result.actual.ink)
       assert.deepEqual(result.actual, result.expected, 'Match the Dashboard palette on ' + id)
       assert.equal(result.stroke, null)
+      if (id === 'dark' || id === 'light') await checkAccents(result)
     }
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))

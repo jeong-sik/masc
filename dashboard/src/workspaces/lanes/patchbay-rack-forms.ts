@@ -74,6 +74,7 @@ export interface RackForms {
 export function useRackForms(input: {
   readonly isAdmin: boolean
   readonly draft: PatchbayPatch | null
+  readonly hasPendingRule: boolean
   readonly closePopover: () => void
 }): RackForms {
   const { isAdmin, draft } = input
@@ -89,19 +90,22 @@ export function useRackForms(input: {
   const renameDescription = renaming?.description ?? renameBase?.description ?? ''
 
   const inputRef = useRef<HTMLInputElement>(null)
-  // The rule editor attaches this ref only for an unfinished edit and
-  // releases it on apply, cancel or loss of edit access.
-  const [ruleField, pendingRuleField] = useState<HTMLSelectElement | null>(null)
-  const hasPendingRule = ruleField !== null
+  // A field can be between mounts. Only the selection decides whether
+  // a save or a move would leave the rule behind.
+  const { hasPendingRule } = input
+  const ruleField = useRef<HTMLSelectElement | null>(null)
+  const pendingRuleField = useCallback((field: HTMLSelectElement | null) => {
+    ruleField.current = field
+  }, [])
   const hasText = (renaming !== null && (renameName !== renameBase?.name || renameDescription !== renameBase?.description))
     || hasNewPatchInput(newPatch)
     || (newGroup !== null && hasGroupInput(newGroup))
   const keepRule = () => {
-    if (!ruleField) return false
+    if (!hasPendingRule) return false
     input.closePopover()
-    const section = ruleField.closest('details')
+    const section = ruleField.current?.closest('details')
     if (section) section.open = true
-    ruleField.focus()
+    ruleField.current?.focus()
     pushShellToast('입력 중인 승인 규칙에서 「패치에 추가」 또는 「취소」를 선택해 주세요.', 'info')
     return true
   }

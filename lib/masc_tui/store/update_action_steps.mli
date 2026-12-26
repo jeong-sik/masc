@@ -52,6 +52,8 @@ val step_settings_pane_lr :
 val goal_action_on_approve :
   now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 
+val block_selected_goal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+
 val goal_action_on_stop :
   now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 

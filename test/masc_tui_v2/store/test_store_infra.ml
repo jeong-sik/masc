@@ -992,6 +992,86 @@ let test_a_hidden_secret_does_not_lengthen_the_detail () =
   Alcotest.(check bool) "the detail is longer than its pane" true (scrolls_to hidden > 0);
   Alcotest.(check int) "it ends at the last drawn row" (scrolls_to hidden) (scrolls_to sent)
 
+(* Most log lines are at the info level, so the newest of every level hold few of the ones
+   a level filter is for. The filter reads its own, and they stay its own: other screens
+   show the lines of every level. *)
+let test_a_log_filter_has_lines_of_its_own () =
+  let line ?(level = Wire_infra.Log_info) seq : Wire_infra.system_log_entry =
+    { seq
+    ; ts = "2026-12-26T00:00:00Z"
+    ; level
+    ; source = "server"
+    ; module_name = "http"
+    ; message = "line"
+    ; keeper = Some "alpha"
+    ; turn_id = None
+    ; category = None
+    ; details = `Null
+    }
+  in
+  let error = line ~level:Wire_infra.Log_error in
+  let answer ?level lines (m : Model.t) =
+    fst
+      (Update.step ~now:t1 m
+         (Msg.Http_reply
+            { epoch = m.epoch; reply = Msg.Reply_system_logs { level; result = Ok lines } }))
+  in
+  let streams ?(reset = false) entries (m : Model.t) =
+    Update.step ~now:t1 m
+      (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_log_frame { reset; entries } })
+  in
+  let levels_read cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_get { req = Cmd.Get_system_logs { level; _ }; _ } -> Some level
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let rec filter_to_errors (m : Model.t) =
+    let next, cmds = Update.step ~now:t1 m (Msg.Key_event (char_key " ")) in
+    match Infra_store.log_level next.infra with
+    | Some Wire_infra.Log_error -> (next, cmds)
+    | Some (Wire_infra.Log_debug | Wire_infra.Log_info | Wire_infra.Log_warn) ->
+        filter_to_errors next
+    | None -> Alcotest.fail "no press filters to errors"
+  in
+  let seqs = List.map (fun (entry : Wire_infra.system_log_entry) -> entry.seq) in
+  let check_lines what expected (m : Model.t) =
+    Alcotest.(check (list int)) what expected (seqs (Infra_store.visible_logs m.infra))
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let every_level =
+    answer [ line 903; error 902; line 901 ]
+      { m0 with
+        nav = { m0.nav with workspace = Nav.Infra }
+      ; infra = Infra_store.set_tab Nav.Infra_activity_logs m0.infra
+      }
+  in
+  let filtered, cmds = filter_to_errors every_level in
+  Alcotest.(check bool) "the filter reads its level" true
+    (levels_read cmds = [ Some Wire_infra.Log_error ]);
+  check_lines "until then it shows what the tab has" [ 902 ] filtered;
+  let older = answer ~level:Wire_infra.Log_error [ error 902; error 40; error 7 ] filtered in
+  check_lines "its answer reaches further back" [ 902; 40; 7 ] older;
+  Alcotest.(check (list int)) "the lines of every level stay" [ 903; 902; 901 ]
+    (seqs older.infra.logs);
+  check_lines "the answer to another filter is left out" [ 902; 40; 7 ]
+    (answer ~level:Wire_infra.Log_warn [ line ~level:Wire_infra.Log_warn 5 ] older);
+  let busy, _ =
+    streams (List.init Infra_store.max_logs (fun i -> line (2000 - i))) older
+  in
+  check_lines "newer lines of other levels push none of them out" [ 902; 40; 7 ] busy;
+  let failed, _ = streams [ error 2001 ] busy in
+  check_lines "a new line it lets through goes on top" [ 2001; 902; 40; 7 ] failed;
+  let restarted, cmds = streams ~reset:true [ line 1; line 0 ] failed in
+  Alcotest.(check bool) "a stream that starts over makes it read again" true
+    (levels_read cmds = [ Some Wire_infra.Log_error ]);
+  check_lines "and it keeps its lines until the answer" [ 2001; 902; 40; 7 ] restarted;
+  let off, cmds = Update.step ~now:t1 older (Msg.Key_event (char_key " ")) in
+  Alcotest.(check bool) "without a filter there is nothing to read" true
+    (levels_read cmds = []);
+  check_lines "every level is there again" [ 903; 902; 901 ] off
+
 let suites =
   [ ( "infra"
     , [ Alcotest.test_case "Sandbox fleet denial clears cached selection"
@@ -1010,6 +1090,8 @@ let suites =
             `Quick test_the_copy_of_an_event_is_what_its_detail_shows
       ; Alcotest.test_case "a hidden secret does not lengthen the detail"
             `Quick test_a_hidden_secret_does_not_lengthen_the_detail
+      ; Alcotest.test_case "a log filter has lines of its own" `Quick
+            test_a_log_filter_has_lines_of_its_own
       ; Alcotest.test_case
             "Infra_store @keeper activity log filter and off-tab sync" `Quick
             (fun () ->
@@ -1090,6 +1172,25 @@ let suites =
                 (Infra_store.log_filter_text s);
               Alcotest.(check (list int))
                 "filters case-insensitively on keeper and text" [ 1 ] (seqs s);
+              let chosen =
+                { (Infra_store.empty
+                   |> Infra_store.apply_log_snapshot entries
+                   |> Infra_store.set_tab Nav.Infra_activity_logs)
+                  with selected_index = 1 }
+              in
+              let chosen_log (t : Infra_store.t) =
+                match List.nth_opt (Infra_store.visible_timeline t) t.selected_index with
+                | Some (Infra_store.Entry_log log) -> Some log.seq
+                | Some (Infra_store.Entry_event _) | None -> None
+              in
+              Alcotest.(check (option int)) "the reader chose the second log" (Some 2)
+                (chosen_log chosen);
+              Alcotest.(check (option int)) "lists read again leave it chosen" (Some 2)
+                (chosen_log
+                   (Infra_store.apply_log_snapshot
+                      (mk_log ~seq:9 ~keeper:"bob" ~message:"new" :: entries) chosen
+                    |> Infra_store.apply_activity_events_backfill
+                         [ record 1_900_000_000 (Some "keeper") (Other "board.action") ]));
               let s_all_alice = Infra_store.set_filter "@alice" s in
               Alcotest.(check (list int))
                 "matches both alice and ALICE in seq descending order" [ 2; 1 ]

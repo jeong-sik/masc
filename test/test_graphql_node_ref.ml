@@ -37,7 +37,8 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Attachment id
     | Repository id
     | Published_artifact id -> id
-    | Keeper_group group -> Keeper_group_ref.to_field group
+    | Keeper_group (Keeper_group_ref.Named name) -> "named " ^ name
+    | Keeper_group Keeper_group_ref.Ungrouped -> "ungrouped"
     | Board (Post id) -> Board_types.Post_id.to_string id
     | Board (Comment id) -> Board_types.Comment_id.to_string id
     | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
@@ -258,18 +259,6 @@ let test_decode_refuses_other_text () =
     ; ("Keeper with a slash", Base64.encode_string "Keeper:a/b")
     ]
 
-let test_keeper_group_field_is_the_group_id () =
-  List.iter
-    (fun (group_name, field) ->
-      Alcotest.(check string)
-        field field
-        Graphql_node_ref.Keeper_group_ref.(
-          to_field (of_group_name group_name)))
-    [ (Some "ops", "named:ops")
-    ; (Some "ungrouped", "named:ungrouped")
-    ; (None, "ungrouped")
-    ]
-
 (* An answer as text, so a check names the case that differs. *)
 let show_answer show = function
   | Ok values -> "Ok " ^ show values
@@ -337,8 +326,6 @@ let () =
             test_two_columns_are_path_segments
         ; Alcotest.test_case "decode refuses other text" `Quick
             test_decode_refuses_other_text
-        ; Alcotest.test_case "the KeeperGroup field is its groupId" `Quick
-            test_keeper_group_field_is_the_group_id
         ] )
     ; ( "answers"
       , [ Alcotest.test_case "answer_one maps each case" `Quick

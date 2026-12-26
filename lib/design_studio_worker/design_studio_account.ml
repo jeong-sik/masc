@@ -1,3 +1,4 @@
+module Address = Design_studio_address
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
@@ -77,6 +78,38 @@ let not_drawn address = function
     [ Printf.sprintf "%s shows it, and %s says what came of it" (Tools.to_look [ address ])
         (Tools.to_read address ~what:Tools.Report) ]
 
+let undone address ~so trouble =
+  let why, more = not_drawn address trouble in
+  let say = String.concat "\n" (Printf.sprintf "%s. %s is not drawn: %s." so address why :: more) in
+  match trouble with
+  | Drawings.Goes_on ->
+    Reply.Down (Printf.sprintf "%s yet: %s is still being drawn. Send the same call again." so address)
+  | Flawed _ -> Wrong say
+  | Records _ -> Down say
+  | Unanswered trouble ->
+    (match Kit.remedy trouble with
+     | Another_text _ -> Wrong say
+     | Another_try | The_operator -> Down say)
+
+(* -- A draft in a few words. -- *)
+
+let origin (draft : Drafts.t) =
+  let parent = Option.map (fun n -> "from " ^ Address.draft draft.design n) draft.parent in
+  let took = List.map (fun (facet, address) ->
+      Printf.sprintf "%s of %s" (Foundation.facet_text facet) address) draft.took in
+  let wears = Option.map (fun address -> "foundation of " ^ address) draft.wears in
+  ("by " ^ draft.who) :: Option.to_list parent @ took @ Option.to_list wears
+
+let state (kit : Kit.t) (design : Designs.t) draft =
+  match Drawings.state kit.drawings { draft; brief = design.brief } with
+  | Drawings.Being_drawn -> "being drawn"
+  | Never_drawn -> "not drawn yet"
+  | Not_drawn trouble -> "not drawn: " ^ fst (not_drawn (Kit.address draft) trouble)
+  | Drawn drawn ->
+    let own = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn) in
+    let kept = List.filter (fun (judged : Judge.judged) -> judged.verdict = Judge.Kept) own in
+    Printf.sprintf "%d of %d promises kept, %d to fix" (List.length kept) (List.length own) (Judge.faults drawn)
+
 (* -- What is otherwise. -- *)
 
 (* The drawings of both at the same frames. *)
@@ -85,7 +118,7 @@ let facts_of_both (before : Protocol.drawn) (after : Protocol.drawn) =
       Option.map (fun (first : Protocol.shown) -> first.facts, shown.facts)
         (List.find_opt (fun (first : Protocol.shown) -> String.equal first.frame shown.frame) before.shown)) after.shown
 
-let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
+let compared (kit : Kit.t) ({ design; draft; address } : Kit.seen) n made =
   let records = Store.read kit.store (fun db ->
       let* parent = Drafts.find db ~design:draft.design n in
       let+ change = Drafts.change db ~design:draft.design draft.n in
@@ -95,7 +128,7 @@ let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
   | None, (Some _ | None) | Some _, None -> Error "its records are gone"
   | Some parent, Some change ->
     let asked draft = { Drawings.draft; brief = design.brief } in
-    let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read (Kit.address draft) ~what:Tools.Report) in
+    let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read address ~what:Tools.Report) in
     let unanswered why trouble = match Kit.remedy trouble with
       | Another_text _ -> why
       | Another_try -> later why
@@ -116,14 +149,15 @@ let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
            (Engine.ask kit.engine ~until:kit.until (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
        after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 
-let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch =
-  let address = Kit.address draft in
-  let made = Drawings.make kit.drawings { draft; brief = design.Designs.brief } ~fetch ~until:kit.until in
-  match made, draft.parent with
+(* The draft before the one that went out may be closed to whoever reads a release. *)
+let of_draft (kit : Kit.t) ({ design; draft; address } as seen : Kit.seen) ~fetch =
+  let made = Drawings.make kit.drawings { draft; brief = design.brief } ~fetch ~until:kit.until in
+  let parent = if String.equal address (Kit.address draft) then draft.parent else None in
+  match made, parent with
   | Error _, (Some _ | None) | Ok _, None -> { address; made; since = None }
   | Ok there, Some n ->
-    let parent = Design_studio_address.draft draft.design n in
-    (match compared kit design draft n there with
+    let parent = Address.draft draft.design n in
+    (match compared kit seen n there with
      | Ok (after, since) ->
        { address; made = Ok after; since = Some { parent; came = Ok since } }
      | Error why -> { address; made; since = Some { parent; came = Error why } })

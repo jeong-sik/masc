@@ -104,20 +104,6 @@ let test_task_id_path_traversal () =
     | Ok _ -> Alcotest.fail (Printf.sprintf "Expected error for path traversal '%s'" s)
   ) cases
 
-(* ===== Safe_float Tests ===== *)
-
-let test_safe_float_normal () =
-  let f = Validation.Safe_float.validate 3.14 ~name:"pi" in
-  Alcotest.(check (float 0.001)) "normal float" 3.14 f
-
-let test_safe_float_nan () =
-  let f = Validation.Safe_float.validate Float.nan ~name:"nan_test" in
-  Alcotest.(check (float 0.001)) "nan becomes 0" 0.0 f
-
-let test_safe_float_infinity () =
-  let f = Validation.Safe_float.validate Float.infinity ~name:"inf_test" in
-  Alcotest.(check (float 0.001)) "infinity becomes 0" 0.0 f
-
 (* ===== Rejection Stats Tests ===== *)
 
 let test_rejection_stats () =
@@ -149,10 +135,6 @@ let tests = [
   Alcotest.test_case "task_id valid" `Quick test_task_id_valid;
   Alcotest.test_case "task_id empty" `Quick test_task_id_empty;
   Alcotest.test_case "task_id path traversal" `Quick test_task_id_path_traversal;
-  (* Safe_float *)
-  Alcotest.test_case "safe_float normal" `Quick test_safe_float_normal;
-  Alcotest.test_case "safe_float nan" `Quick test_safe_float_nan;
-  Alcotest.test_case "safe_float infinity" `Quick test_safe_float_infinity;
   Alcotest.test_case "agent_id allows dots" `Quick test_agent_id_allows_dots;
   Alcotest.test_case "agent_id still refuses dot traversal" `Quick
     test_agent_id_dot_traversal_still_refused;

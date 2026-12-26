@@ -43,12 +43,6 @@ module Keeper_group_ref : sig
 
   val of_group_name : string option -> t
   (** [Some name] is [Named name]. [None] is [Ungrouped]. *)
-
-  val to_field : t -> string
-  (** ["named:<name>"] for [Named name], ["ungrouped"] for [Ungrouped]. A
-      [KeeperGroup] serves this text as [groupId] and writes it as the field of
-      its global id. The [named:] tag keeps a group literally named
-      ["ungrouped"] apart from the Keepers that declare no group. *)
 end
 
 (** One Board object that implements [Node]. *)
@@ -122,6 +116,13 @@ val decode : string -> node_ref option
     accepts. An id {!encode} does not write is
     refused, such as one with unused Base64 padding bits set, or one that
     escapes a character a column holds as it is. *)
+
+val decode_goal : string -> string option
+(** The Goal's domain id. {!decode} for an input that names a Goal and nothing
+    else. *)
+
+val decode_board : string -> board option
+(** {!decode} for an input that names a Board object and nothing else. *)
 
 (** What a Node type's [load] answers for one domain id, after the type's
     [authorize] admitted the caller. [node(id:)] answers [Found] with the

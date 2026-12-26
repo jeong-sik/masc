@@ -61,7 +61,8 @@ import {
   activeTheme,
   contrastHidesArtwork,
 } from '../lib/user-prefs'
-import { DENSITY_NAME, isPictureTheme, THEMES, THEME_PRESETS, type ThemePreset } from '../lib/appearance-names'
+import { DENSITY_NAME, isPictureTheme } from '../lib/appearance-names'
+import { selectedChoice, themeMenu } from '../lib/local-palettes'
 import {
   closeCommandPalette,
   commandPaletteOpen,
@@ -100,12 +101,13 @@ const GROUP_NAME = {
 
 const menuName = (workspace: WorkspaceId): string => resolveCopy(WORKSPACE_NAV_BY_ID[workspace].labelCopy)
 
-function announceTheme(theme: ThemePreset): void {
-  const name = resolveCopy(THEMES[theme].name)
-  const hidden = isPictureTheme(theme) && contrastHidesArtwork.peek()
+function announceTheme(): void {
+  const choice = selectedChoice(userPrefs.peek())
+  const name = resolveCopy(choice.name)
+  const hidden = (isPictureTheme(choice.base) || choice.key !== choice.base) && contrastHidesArtwork.peek()
   pushShellToast(resolveCopy({
-    ko: hidden ? `${name} 테마를 골랐습니다. 대비 설정에 따라 그림은 숨깁니다.` : `${name} 테마를 적용했습니다.`,
-    en: hidden ? `${name} selected. Contrast settings hide the artwork.` : `${name} theme applied.`,
+    ko: hidden ? `${name} 테마를 골랐습니다. 대비 설정에 따라 그림과 팔레트는 숨깁니다.` : `${name} 테마를 적용했습니다.`,
+    en: hidden ? `${name} selected. Contrast settings hide the artwork and palette.` : `${name} theme applied.`,
   }), 'info')
 }
 
@@ -259,19 +261,20 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       keywords: ['theme', 'switch', 'dark', 'light', 'paper', 'slate', '테마', '라이트', '다크'],
       group: 'Theme',
       run: () => {
-        announceTheme(toggleThemeMode())
+        toggleThemeMode()
+        announceTheme()
       },
     },
-    ...THEME_PRESETS.map((theme) => ({
+    ...themeMenu(currentPrefs.palettes).map(({ key: theme, name, keywords }) => ({
       id: `theme:preset-${theme}`,
-      label: `${resolveCopy({ ko: '테마', en: 'Theme' })} · ${resolveCopy(THEMES[theme].name)}`,
+      label: `${resolveCopy({ ko: '테마', en: 'Theme' })} · ${resolveCopy(name)}`,
       category: resolveCopy(GROUP_NAME.Theme),
-      keywords: ['theme', '테마', theme, THEMES[theme].name.ko, THEMES[theme].name.en, ...THEMES[theme].keywords],
+      keywords: ['theme', '테마', theme, name.ko, name.en, ...keywords],
       group: 'Theme' as const,
       subtitle: currentPrefs.theme === theme ? resolveCopy({ ko: '사용 중', en: 'Current' }) : undefined,
       run: () => {
         updateUserPrefs({ theme })
-        announceTheme(theme)
+        announceTheme()
       },
     })),
     {

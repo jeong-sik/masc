@@ -20,6 +20,7 @@ let long_text =
 let goal phase : Wire_goals.goal =
   {
     id = "goal";
+    node_id = "node-goal";
     title = "Goal";
     phase;
     priority = 1;
@@ -122,10 +123,9 @@ let gate ~decisions : Wire_gate.gate_snapshot =
       keeper = "alpha";
       tool = (if i = decisions - 1 then last_line else "tool");
       decision = "approve";
-      decision_kind = None;
+      decision_kind = Wire_gate.Gate_approved;
       decision_reason = None;
       decision_source = None;
-      authorization_source = None;
       actor = None;
       ts = float_of_int (decisions - i);
     }

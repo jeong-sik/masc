@@ -280,7 +280,10 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
                   let status =
                     if meta.paused
                     then Keeper_status_runtime.paused_status
-                    else Keeper_status_runtime.keeper_surface_status ~diagnostic
+                    else
+                      Keeper_status_runtime.keeper_health_state
+                        ~meta ~lifecycle:registry_lifecycle
+                      |> Keeper_status_runtime.keeper_surface_status
                   in
                   let pipeline_stage =
                     if meta.paused
@@ -307,7 +310,7 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
                          , `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
                          )
                        ; "status", `String status
-                         (* [status] is folded from this diagnostic. *)
+                         (* The display word for the health in this diagnostic. *)
                        ; "diagnostic", diagnostic
                        ; "paused", `Bool meta.paused
                        ; "pause_state", `String (if meta.paused then "paused" else "active")

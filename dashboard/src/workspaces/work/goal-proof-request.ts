@@ -1,5 +1,6 @@
 import { parseUniqueJson } from '../../lib/json-unique'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
+import { transitionReceipt } from './goal-transition'
 import type { GoalItem } from './types'
 
 interface ExpectedVerification {
@@ -99,14 +100,11 @@ export function previousReferences(value: unknown, goalId: string, expected: Exp
 }
 
 export function proofReceipt(value: unknown, goalId: string, request: ProofRequest): string | null {
-  // The HTTP tool route wraps Tool_result.message in an activity response.
-  if (!isRecord(value) || value.ok !== true || typeof value.message !== 'string') return null
-  let result: unknown
-  try { result = parseUniqueJson(value.message) } catch { return null }
-  if (!isRecord(result) || result.status !== 'ok' || result.goal_id !== goalId || result.action !== request.action
-    || !isRecord(result.goal) || result.goal.id !== goalId || result.goal.phase !== 'verifying'
-    || !isRecord(result.verification) || result.verification.goal_id !== goalId) return null
-  const { completion, submitted_evidence: submitted } = result.verification
+  const receipt = transitionReceipt(value, goalId, request.action)
+  if (!receipt || receipt.goal.phase !== 'verifying') return null
+  const { verification } = receipt.result
+  if (!isRecord(verification) || verification.goal_id !== goalId) return null
+  const { completion, submitted_evidence: submitted } = verification
   if (!isRecord(completion) || completion.state !== 'proof_pending' || !isNonBlank(completion.request_id)
     || !isRecord(completion.criterion) || completion.criterion.revision !== request.expected_verification.criterion_revision) return null
   if (request.evidence_refs !== undefined) {

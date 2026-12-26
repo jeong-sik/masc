@@ -1336,6 +1336,113 @@ body {
   padding-inline: 20px;
 }
 
+/* ---- The page beside the song ---- */
+
+.notes {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  gap: 24px 42px;
+  padding: 28px max(20px, calc((100% - 1240px) / 2)) 32px;
+  border-bottom: 1px solid var(--border);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.notes-cover .mark {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 14px;
+}
+
+.notes-song h2 {
+  margin: 14px 0 2px;
+  font: 400 1.5rem/1.3 var(--display);
+}
+
+.notes-song p {
+  margin: 0;
+}
+
+.notes-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 0 42px;
+  align-items: start;
+}
+
+.notes-page {
+  padding-bottom: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.notes-page summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font: 400 1.25rem/1.35 var(--display);
+}
+
+.notes-page blockquote,
+.notes-page > p {
+  margin: 0;
+  line-height: 1.75;
+}
+
+.notes-page > .notes-by {
+  margin-top: 8px;
+  clear: both;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.notes-page figure {
+  float: left;
+  width: 128px;
+  margin: 5px 18px 8px 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.notes-page figure .mark {
+  width: 100%;
+  height: auto;
+}
+
+.notes-page .rows li {
+  display: grid;
+  grid-template-columns: 3.6em minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.notes-when {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .notes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notes-song {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 0 16px;
+  }
+
+  .notes-cover {
+    grid-row: 1 / 3;
+  }
+
+  .notes-song h2 {
+    margin: 0;
+    align-self: end;
+  }
+}
+
 /* ---- A past programme, line by line ---- */
 
 .replay {
@@ -1499,6 +1606,7 @@ body {
   width: 44px;
   height: 44px;
   border-radius: 10px;
+  object-fit: cover;
 }
 
 .rows {
@@ -1786,6 +1894,7 @@ body.is-mini .nacre-scene,
 body.is-mini .nacre-tide,
 body.is-mini .hero-cabinet,
 body.is-mini .band-drawer,
+body.is-mini .notes,
 body.is-mini .pearl {
   display: none !important;
 }

@@ -58,14 +58,18 @@ describe('AlphaTex score rendering, theme palette, profile switching, diagnostic
     Object.defineProperty(el, 'clientWidth', { value: 0, configurable: true })
     expect(measureScoreRenderWidth(el)).toBe(560)
 
-    document.documentElement.setAttribute('data-theme', 'dark')
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    el.style.setProperty('--brass-1', '#83ceec')
     const darkPalette = resolveAlphaTabThemePalette(el)
     expect(darkPalette.isLight).toBe(false)
+    expect(darkPalette.barNumber).toBe('#83ceec')
     expect(darkPalette.mainGlyph).toBeTruthy()
     expect(darkPalette.staffLine).toBeTruthy()
 
     document.documentElement.setAttribute('data-theme', 'light')
+    el.style.setProperty('--brass-1', '#8f3320')
     const lightPalette = resolveAlphaTabThemePalette(el)
+    expect(lightPalette.barNumber).toBe('#8f3320')
     expect(lightPalette.isLight).toBe(true)
     expect(lightPalette.mainGlyph).not.toBe(darkPalette.mainGlyph)
 
@@ -282,8 +286,8 @@ describe('Pele 33-type diagram support & theme variables', () => {
   it('repaints an open diagram when only the picture is hidden and restored', async () => {
     const style = document.createElement('style')
     style.textContent = `
-      .rich-code-card { --fg-1: #111111; }
-      html[data-dashboard-look="ink"] .rich-code-card { --fg-1: #203e54; }
+      .rich-code-card { --fg-1: #111111; --brass-1: #875012; }
+      html[data-dashboard-look="ink"] .rich-code-card { --fg-1: #203e54; --brass-1: #911a2b; }
     `
     document.head.append(style)
     const root = document.documentElement
@@ -293,17 +297,17 @@ describe('Pele 33-type diagram support & theme variables', () => {
         <${RichCodePreviewCard} kind="diagram" lang="mermaid" source=${'flowchart LR\n  A --> B'} />
       `)
       const image = await view.findByRole('img', {}, { timeout: 10000 })
-      const foreground = () => {
+      const colors = () => {
         const url = image.getAttribute('src') ?? ''
         const xml = decodeURIComponent(url.slice(url.indexOf(',') + 1))
         const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').querySelector('svg')
-        return svg?.style.getPropertyValue('--pele-fg')
+        return [svg?.style.getPropertyValue('--pele-fg'), svg?.style.getPropertyValue('--pele-accent')]
       }
-      expect(foreground()).toBe('#203e54')
+      expect(colors()).toEqual(['#203e54', '#911a2b'])
       await act(async () => { delete root.dataset.dashboardLook })
-      expect(foreground()).toBe('#111111')
+      expect(colors()).toEqual(['#111111', '#875012'])
       await act(async () => { root.dataset.dashboardLook = 'ink' })
-      expect(foreground()).toBe('#203e54')
+      expect(colors()).toEqual(['#203e54', '#911a2b'])
     } finally {
       style.remove()
     }

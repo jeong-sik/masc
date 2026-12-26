@@ -46,7 +46,7 @@ export function readStyles(): Written[] {
       const own = outside(value)
       if (COLOURED.test(property)) for (const c of [...(own.match(COLOUR) ?? []), ...named(own.replace(COLOUR, ' '))]) add('colour', c, property, at)
       if ((property === 'font-size' || property === 'font') && /\d(px|rem|em|pt|vw)/.test(own) && !/var\(/.test(value)) add('size', value.trim(), property, at)
-      if (property === 'font-family' && !/var\(/.test(value) && !/^(inherit|initial|unset)$/.test(value.trim())) add('face', value.trim(), property, at)
+      if (property === 'font-family' && !/var\(/.test(value) && !/^(inherit|initial|unset|revert|revert-layer)$/.test(value.trim())) add('face', value.trim(), property, at)
       if (/^(transition|animation)(-duration)?$/.test(property)) for (const t of own.match(/\b\d*\.?\d+m?s\b/g) ?? []) if (!/^0m?s$/.test(t)) add('time', t, property, at)
     }
   }

@@ -1003,27 +1003,10 @@ let test_keeper_wake_consumer_records_wake_receipt () =
     (row |> member "nextDueAt" = `Null);
   let wake = row |> member "lastWake" in
   check string "the wake succeeded" "SUCCEEDED" (wake |> member "status" |> to_string);
-  let receipt = wake |> member "dispatchReceipt" in
-  check string "receipt kind" "KEEPER_WAKE_ENQUEUED" (receipt |> member "kind" |> to_string);
-  check string "receipt occurrence awaits ack" "awaiting_ack"
-    (receipt |> member "occurrenceStatus" |> to_string);
-  check string "receipt activation is deferred" "deferred"
-    (receipt |> member "activationStatus" |> to_string);
-  check string "receipt activation reason is typed" "owner_unknown"
-    (receipt |> member "activationReason" |> to_string);
-  check string "receipt keeper" "schedule-keeper"
-    (receipt |> member "keeperName" |> to_string);
-  check string "receipt stimulus is the occurrence" occurrence_id
-    (receipt |> member "stimulusId" |> to_string);
-  let queue_evidence = row |> member "keeperQueueEvidence" in
+  check string "receipt kind" "KEEPER_WAKE_ENQUEUED"
+    (wake |> member "dispatchReceipt" |> member "kind" |> to_string);
   check string "the wake is in its Keeper's queue" "MATCHED_PENDING"
-    (queue_evidence |> member "status" |> to_string);
-  check string "queue evidence keeper" "schedule-keeper"
-    (queue_evidence |> member "keeperName" |> to_string);
-  check string "queue evidence matched bucket" "pending"
-    (queue_evidence |> member "matchedBucket" |> to_string);
-  check int "queue evidence pending count" 1
-    (queue_evidence |> member "pendingCount" |> to_int)
+    (row |> member "keeperQueueEvidence" |> member "status" |> to_string)
 ;;
 
 let test_routed_schedule_carries_occurrence_destination_to_keeper () =

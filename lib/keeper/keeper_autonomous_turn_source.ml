@@ -88,14 +88,8 @@ let check_raw_trace_identity
 
 (* Parse the declared ledger rows once per Keeper turn. Duplicate canonical
    ids and conflicting invocation coordinates stay ambiguous. *)
-let is_top_level_execution = function
-  | `Assoc fields -> not (List.mem_assoc "composition_node_id" fields)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
-;;
-
 type execution_row =
   { record_kind : string option
-  ; top_level : bool
   ; keeper : string option
   ; trace_id : string option
   ; session_id : string option
@@ -110,7 +104,7 @@ type execution_row =
 let execution_row_of_json row : execution_row =
   let str key = Json_util.get_string row key in
   let int key = Json_util.get_int row key in
-  { record_kind = str "record_kind"; top_level = is_top_level_execution row
+  { record_kind = str "record_kind"
   ; keeper = str "keeper"
   ; trace_id = str "trace_id"; session_id = str "session_id"
   ; turn_kind = str "turn_kind"; keeper_turn_id = int "keeper_turn_id"
@@ -125,8 +119,6 @@ let executions_for_turn (record : Turn_record.t) execution_rows =
       (match row.turn, row.planned_index with
        | Some turn, Some planned_index when turn >= 0 && planned_index >= 0
            && row.record_kind = Some "tool_call"
-           (* A child marker of any JSON type excludes the row. *)
-           && row.top_level
            && row.keeper = Some record.keeper
            && row.trace_id = Some record.trace_id
            && row.session_id = Some record.trace_id

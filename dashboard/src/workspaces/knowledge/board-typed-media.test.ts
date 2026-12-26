@@ -3,22 +3,19 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks } from '../../components/attachments/board-typed-media'
+import { BoardMediaCards, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks, type PlayableMedia } from '../../components/attachments/board-typed-media'
 import { authSession } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
-import { decodeBoardPost } from './types'
 
 const SHA = 'c'.repeat(64)
 
-function rawPost(attachments: unknown) {
-  return { id: 'post-typed-1', title: '데모', body: '들어보세요', author: 'sangsu', meta: { attachments } }
-}
+const linked = (kind: PlayableMedia['kind'], url: string, label = url): PlayableMedia =>
+  ({ kind, label, source: { kind: 'url', url } })
+const stored = (kind: PlayableMedia['kind'], label: string, sha256 = SHA, bytes = 4): PlayableMedia =>
+  ({ kind, label, source: { kind: 'artifact', sha256, bytes } })
+const draw = (...media: readonly PlayableMedia[]) => render(html`<${BoardMediaCards} media=${media} />`)
 
-const STORED_WAV = {
-  kind: 'audio',
-  artifact: { _blob: { sha256: SHA, bytes: 4, mime: 'application/octet-stream', preview: '' } },
-  name: 'take-1.wav',
-}
+const STORED_WAV = stored('audio', 'take-1.wav')
 
 /** 960 samples of silence with a 0.5 pulse across the second half (bars 48..95 of 96). */
 const SECOND_HALF_PULSE = (() => {
@@ -80,8 +77,7 @@ async function loadStoredAudioView() {
     createObjectURL: vi.fn(() => 'blob:stored-audio'),
     revokeObjectURL: vi.fn(),
   }))
-  const post = decodeBoardPost(rawPost([STORED_WAV]))
-  const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+  const view = draw(STORED_WAV)
   fireEvent.click(view.getByText('불러오기'))
   await waitFor(() => {
     expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('blob:stored-audio')
@@ -115,31 +111,11 @@ afterEach(() => {
 })
 
 describe('Board typed audio and MIDI attachments', () => {
-  it('decodes audio and midi from meta.attachments and leaves image out', () => {
-    const post = decodeBoardPost(rawPost([
-      STORED_WAV,
-      { kind: 'midi', url: 'https://example.com/theme.mid' },
-      { kind: 'image', url: 'https://example.com/a.png' },
-      { kind: 'audio', url: 'http://example.com/insecure.mp3' },
-    ]))
-
-    expect(post?.typedMedia).toEqual([
-      { kind: 'audio', label: 'take-1.wav', source: { kind: 'artifact', sha256: SHA, bytes: 4 } },
-      {
-        kind: 'midi',
-        label: 'https://example.com/theme.mid',
-        source: { kind: 'url', url: 'https://example.com/theme.mid' },
-      },
-    ])
-    expect(post?.attachments).toEqual([])
-  })
 
   it('gives a URL audio entry playback controls without fetching it first', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const post = decodeBoardPost(rawPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }]))
-
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(linked('audio', 'https://example.com/a.mp3'))
 
     const audio = view.container.querySelector('audio')
     expect(audio?.getAttribute('src')).toBe('https://example.com/a.mp3')
@@ -155,9 +131,7 @@ describe('Board typed audio and MIDI attachments', () => {
       createObjectURL: vi.fn(() => 'blob:stored-audio'),
       revokeObjectURL: vi.fn(),
     }))
-    const post = decodeBoardPost(rawPost([STORED_WAV]))
-
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(STORED_WAV)
     fireEvent.click(view.getByText('불러오기'))
 
     await waitFor(() => {
@@ -170,8 +144,7 @@ describe('Board typed audio and MIDI attachments', () => {
     const before = authSession.value
     authSession.value = makePlayerSession()
     try {
-      const post = decodeBoardPost(rawPost([STORED_WAV, { kind: 'audio', url: 'https://example.com/a.mp3' }]))
-      const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+      const view = draw(STORED_WAV, linked('audio', 'https://example.com/a.mp3'))
 
       expect(view.container.querySelector('audio')).toBeNull()
       expect(view.queryByText('불러오기')).toBeNull()
@@ -185,9 +158,7 @@ describe('Board typed audio and MIDI attachments', () => {
 
   it('does not blame admin login for an external server refusing a MIDI URL', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })))
-    const post = decodeBoardPost(rawPost([{ kind: 'midi', url: 'https://example.com/theme.mid' }]))
-
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(linked('midi', 'https://example.com/theme.mid'))
     fireEvent.click(view.getByText('불러오기'))
 
     await waitFor(() => {
@@ -198,9 +169,7 @@ describe('Board typed audio and MIDI attachments', () => {
 
   it('says so when the stored file needs admin', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })))
-    const post = decodeBoardPost(rawPost([STORED_WAV]))
-
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(STORED_WAV)
     fireEvent.click(view.getByText('불러오기'))
 
     await waitFor(() => {
@@ -213,47 +182,12 @@ describe('Board typed audio and MIDI attachments', () => {
 const YOUTUBE_URL = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
 
 describe('Board typed video and YouTube attachments', () => {
-  const storedMp4 = {
-    kind: 'video',
-    artifact: { _blob: { sha256: 'd'.repeat(64), bytes: 4, mime: 'video/mp4', preview: '' } },
-    name: 'take-1.mp4',
-  }
-
-  it('decodes video and youtube entries and leaves image, link and file kinds out', () => {
-    const post = decodeBoardPost(rawPost([
-      { kind: 'video', url: 'https://example.com/a.mp4' },
-      { kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' },
-      { kind: 'image', url: 'https://example.com/a.png' },
-      { kind: 'external_link', url: 'https://example.com/' },
-      { kind: 'file', url: 'https://example.com/a.pdf' },
-    ]))
-
-    expect(post?.typedMedia).toEqual([
-      {
-        kind: 'video',
-        label: 'https://example.com/a.mp4',
-        source: { kind: 'url', url: 'https://example.com/a.mp4' },
-      },
-      {
-        kind: 'youtube',
-        label: 'Big Buck Bunny',
-        source: { kind: 'url', url: YOUTUBE_URL },
-      },
-    ])
-    expect(post?.attachments).toEqual([])
-  })
-
-  it('does not take a stored file for a YouTube entry', () => {
-    const post = decodeBoardPost(rawPost([storedMp4, { kind: 'youtube', artifact: storedMp4.artifact }]))
-
-    expect(post?.typedMedia.map((media) => media.kind)).toEqual(['video'])
-  })
+  const storedMp4 = stored('video', 'take-1.mp4', 'd'.repeat(64))
 
   it('shows a YouTube URL as a click-to-play card that loads nothing before the click', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const post = decodeBoardPost(rawPost([{ kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' }]))
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(linked('youtube', YOUTUBE_URL, 'Big Buck Bunny'))
 
     expect(view.container.querySelector('[data-testid="board-typed-youtube"]')).not.toBeNull()
     expect(view.container.querySelector('iframe')).toBeNull()
@@ -268,8 +202,7 @@ describe('Board typed video and YouTube attachments', () => {
 
   it('keeps a YouTube URL the strict parser rejects as a plain link card', () => {
     const url = 'https://www.youtube.com/playlist?list=PL1'
-    const post = decodeBoardPost(rawPost([{ kind: 'youtube', url }]))
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(linked('youtube', url))
 
     expect(view.queryByTestId('youtube-play-btn')).toBeNull()
     expect(view.container.querySelector('iframe')).toBeNull()
@@ -280,8 +213,7 @@ describe('Board typed video and YouTube attachments', () => {
   it('gives a URL video entry a player that does not fetch it first', () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
-    const post = decodeBoardPost(rawPost([{ kind: 'video', url: 'https://example.com/a.mp4' }]))
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(linked('video', 'https://example.com/a.mp4'))
 
     const video = view.container.querySelector('video')
     expect(video?.getAttribute('src')).toBe('https://example.com/a.mp4')
@@ -298,8 +230,7 @@ describe('Board typed video and YouTube attachments', () => {
       createObjectURL: vi.fn(() => 'blob:stored-video'),
       revokeObjectURL: vi.fn(),
     }))
-    const post = decodeBoardPost(rawPost([storedMp4]))
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(storedMp4)
     expect(view.container.querySelector('video')).toBeNull()
 
     fireEvent.click(view.getByText('불러오기'))
@@ -315,13 +246,10 @@ describe('Board typed video and YouTube attachments', () => {
   it('offers no player for non-member sessions on video and YouTube, and enables playback for signed-in members', () => {
     const before = authSession.value
     try {
-      const post = decodeBoardPost(rawPost([
-        { kind: 'video', url: 'https://example.com/a.mp4' },
-        { kind: 'youtube', url: YOUTUBE_URL },
-      ]))
+      const media = [linked('video', 'https://example.com/a.mp4'), linked('youtube', YOUTUBE_URL)]
 
       authSession.value = makePlayerSession()
-      const lockedView = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+      const lockedView = draw(...media)
       expect(lockedView.container.querySelector('video')).toBeNull()
       expect(lockedView.container.querySelector('iframe')).toBeNull()
       expect(lockedView.queryByTestId('youtube-play-btn')).toBeNull()
@@ -333,7 +261,7 @@ describe('Board typed video and YouTube attachments', () => {
       cleanup()
 
       authSession.value = makeSignedInSession({ role: 'worker' })
-      const memberView = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+      const memberView = draw(...media)
       expect(memberView.container.querySelector('video')?.getAttribute('src')).toBe('https://example.com/a.mp4')
       expect(memberView.queryByTestId('youtube-play-btn')).not.toBeNull()
     } finally {
@@ -360,8 +288,7 @@ describe('Board stored audio waveform', () => {
     expect(Math.max(...heights.slice(WAVEFORM_BAR_COUNT / 2))).toBe(50)
 
     // A URL entry is never fetched by us, so it stays without a waveform.
-    const urlPost = decodeBoardPost(rawPost([{ kind: 'audio', url: 'https://example.com/a.mp3' }]))
-    const urlView = render(html`<${BoardTypedMediaList} media=${urlPost!.typedMedia} />`)
+    const urlView = draw(linked('audio', 'https://example.com/a.mp3'))
     expect(urlView.container.querySelector('audio')).not.toBeNull()
     // Scoped to this render: queries search all of document.body, which
     // still holds the stored entry's waveform above.
@@ -420,13 +347,7 @@ describe('Board stored audio waveform', () => {
       createObjectURL: vi.fn(() => 'blob:big-audio'),
       revokeObjectURL: vi.fn(),
     }))
-    const big = {
-      kind: 'audio',
-      artifact: { _blob: { sha256: 'd'.repeat(64), bytes: WAVEFORM_MAX_FILE_BYTES + 1, mime: 'audio/wav', preview: '' } },
-      name: 'big.wav',
-    }
-    const post = decodeBoardPost(rawPost([big]))
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(stored('audio', 'big.wav', 'd'.repeat(64), WAVEFORM_MAX_FILE_BYTES + 1))
     fireEvent.click(view.getByText('불러오기'))
     await waitFor(() => {
       expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('blob:big-audio')
@@ -544,13 +465,7 @@ describe('Board stored audio waveform', () => {
   it('never draws a waveform for a stored MIDI attachment', async () => {
     const { decodeAudioData } = stubOfflineAudioContext([SECOND_HALF_PULSE])
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array([77, 84, 104, 100]))))
-    const midi = {
-      kind: 'midi',
-      artifact: { _blob: { sha256: 'e'.repeat(64), bytes: 4, mime: 'audio/midi', preview: '' } },
-      name: 'a-minor.mid',
-    }
-    const post = decodeBoardPost(rawPost([midi]))
-    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    const view = draw(stored('midi', 'a-minor.mid', 'e'.repeat(64)))
     fireEvent.click(view.getByText('불러오기'))
     await waitFor(() => {
       // The bytes reach the MIDI player; garbage bytes end in its own error card.

@@ -45,9 +45,8 @@ exception Task_archive_failed of string
     [tasks-archive.json], and non-terminal tasks a prior buggy pass stranded
     in the archive are restored to the live backlog. Age uses the recorded
     completion or cancellation instant, including its time-zone offset.
-    Old workspace messages
-    and backend pubsub are left alone. Scheduled maintenance calls this; the
-    manual [masc_gc] tool calls {!gc} for the full pass.
+    Old workspace messages are left alone. Scheduled maintenance calls this;
+    the manual [masc_gc] tool calls {!gc} for the full pass.
 
     Non-terminal tasks — including [AwaitingVerification] obligations — are
     never archived; a completion authority must still be able to commit a
@@ -87,9 +86,7 @@ val archive_terminal_tasks :
        that could not be restored unambiguously. Pending delivery and
        unremoved outbox markers preserve the committed receipt. Only
        confirmed old documents in the selected store can expire. An
-       ambiguous read, age or removal is reported separately}
-    {- run the backend pubsub retention cleanup (a no-op for the filesystem
-       backend)}}
+       ambiguous read, age or removal is reported separately}}
 
     Archived tasks are appended to [tasks-archive.json] via
     {!Workspace_task_id.append_archive_tasks}; restored tasks are removed from

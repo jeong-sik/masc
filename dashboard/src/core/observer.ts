@@ -131,11 +131,8 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   provider_standing: ['provider', 'quota', 'keeper', keeperRosterSources.listing],
   provider_usage: ['provider', 'quota'],
   verification_requests: ['verification', 'goal', 'goals', 'task', 'tasks'],
-  board: ['board', 'board_post', 'board_comment'],
-  board_changed: ['board', 'board_post', 'board_comment'],
-  'notifications/board': ['board', 'board_post', 'board_comment'],
-  board_post: ['board', 'board_post'],
-  board_comment: ['board', 'board_comment'],
+  board_changed: ['board'],
+  'notifications/board': ['board'],
   channel_gate: ['approval'],
   memory: ['memory', 'world_memory'],
   world_memory: ['memory', 'world_memory'],
@@ -153,7 +150,6 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   // Every runtime config commit, from any writer. The raw `runtime_config`
   // dataset comes only from the candle config routes.
   runtime_config_changed: ['runtime_config'],
-  runtime_probe: ['runtime_probe', 'runtime'],
   // The dataset an observation commit announces is plural; the Add-ons cache
   // entries listen on `lane_addon`.
   lane_addons: ['lane_addon'],

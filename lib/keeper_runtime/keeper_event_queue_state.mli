@@ -80,7 +80,6 @@ type projected_source_kind = Keeper_event_queue_state_core.projected_source_kind
   | Source_task_cancelled
   | Source_workspace_message
   | Source_delegate_completed
-  | Source_composition_completed
   | Source_fork_completed
   | Source_check_run_finished
   | Source_tool_result_ready
@@ -441,7 +440,7 @@ type schedule_occurrence_state =
       (** Transfer committed here; the target Keeper has not received it yet. *)
   | Occurrence_transferred_to of string
   | Occurrence_completed of occurrence_terminal_evidence
-  | Occurrence_cancelled of string * occurrence_terminal_evidence
+  | Occurrence_cancelled of occurrence_terminal_evidence
 
 type schedule_occurrence_source =
   | Full_source of Keeper_event_queue.stimulus

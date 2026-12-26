@@ -1,7 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { createOperationDescriptor } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import inboxGoalConfirmationsQuery from '../../__generated__/InboxGoalConfirmationsQuery.graphql'
+import workflowsTabQuery from '../../__generated__/WorkflowsTabQuery.graphql'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -290,16 +290,16 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
     expect(within(disclosure).queryByTestId('goal-proof-run-dropped')).toBeNull()
   })
 
-  it('draws no run when the Inbox writes a newer verdict without its run', async () => {
+  it('draws no run when another screen writes a newer verdict without its run', async () => {
     const run = reviewRun('vrun-g', completed(committed, 'REJECTED', 'Two rows missing'))
     const { view } = await openGoal([goal('g', { verification: refuted('g', run) })], 'g')
     const disclosure = view.getByTestId('goal-verification-evidence-disclosure')
     expect(within(disclosure).getByTestId('goal-proof-run')).toBeTruthy()
 
-    // The Inbox query writes the same verdict record and leaves its run link.
+    // The query of the Lanes list writes the same verdict record and leaves its run link.
     const newer: Fixture = { ...verdict('g', null), requestId: 'vr-g-2', verificationRunId: 'vrun-g-2' }
     act(() => {
-      getRelayEnvironment().commitPayload(createOperationDescriptor(inboxGoalConfirmationsQuery, {}), {
+      getRelayEnvironment().commitPayload(createOperationDescriptor(workflowsTabQuery, {}), {
         planning: {
           __typename: 'PlanningSnapshot',
           goals: [goal('g', {

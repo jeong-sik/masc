@@ -26,15 +26,15 @@ val run_schedule_runner_tick :
     before any normal tick; after its first success never recover active
     Running occurrences again, including after a normal tick error or crash.
     Record its start, run it with the production consumer, record its outcome
-    (success, error or crash), then announce the schedules if a reader may now
-    read something else: another runner status, other holds, or a store write
-    of this tick. The returned immutable state preserves the held set on
-    failure and settlement progress from both success and error returns.
+    (success, error or crash), then announce the schedules if it changed the
+    holds the schedule list reports. The returned immutable state preserves the
+    held set on failure and settlement progress from both success and error
+    returns.
     Progress is captured before clock, telemetry, owner-resume and
     announcement effects: failures in those effects cannot discard new
     settlement intents. Pending intents
     retry only their original store verdict, never consumer delivery. Startup
-    recovery failures use the same error/crash status and announcement.
+    recovery failures use the same error/crash status.
     Cancellation propagates. *)
 
 val run_periodic_task_gc : Workspace.config -> days:int -> unit
@@ -42,8 +42,7 @@ val run_periodic_task_gc : Workspace.config -> days:int -> unit
     run by the maintenance loop: first due at startup, then every
     24h of uptime, independent of the JSONL-prune outcome. Terminal tasks
     older than [days] move to [tasks-archive.json]; non-terminal tasks are
-    never archived, and old workspace messages and backend pubsub are never
-    touched. Failures are logged here and never propagate to the cleanup
+    never archived, and old workspace messages are never touched. Failures are logged here and never propagate to the cleanup
     loop. *)
 
 val recover_keeper_msg_requests_on_startup :

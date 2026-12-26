@@ -1578,3 +1578,68 @@ Proof.
 Qed.
 
 End About_shown.
+
+(** The station's unattended reserve uses an external recording that
+    a presenter has played. A known unavailable video is never announced.
+    A station that requires automatic playback also needs a usable video
+    among the catalog's sources of this recording. *)
+Definition reserve_source (s : source) : bool :=
+  match s with
+  | Apple_music | Spotify | Youtube => true
+  | Soundcloud | Vault | Local => false
+  end.
+
+Definition may_announce (s : source) (blocked automatic_only video : bool) : bool :=
+  reserve_source s && negb blocked && (negb automatic_only || video).
+
+Theorem an_unavailable_upload_stays_off_the_reserve :
+  forall s automatic_only video, may_announce s true automatic_only video = false.
+Proof. intros. unfold may_announce. destruct (reserve_source s); reflexivity. Qed.
+
+Theorem the_station_only_announces_supported_sources :
+  forall s blocked automatic_only video, may_announce s blocked automatic_only video = true <->
+    (s = Apple_music \/ s = Spotify \/ s = Youtube) /\ blocked = false /\
+    (automatic_only = true -> video = true).
+Proof.
+  intros s blocked automatic_only video. unfold may_announce.
+  destruct s, blocked, automatic_only, video; cbn; intuition discriminate.
+Qed.
+
+(** Which address a supplied catalogue entry designates. A choice can
+    itself be a refusal. A malformed explicit field is still present and
+    cannot silently yield to an unrelated video in an older export. *)
+Definition seed_reference {X : Type}
+    (spotify apple soundcloud id url video : option X) : option X :=
+  newer spotify (newer apple (newer soundcloud (newer id (newer url video)))).
+
+Theorem a_dedicated_entry_has_priority :
+  forall (X : Type) (s a c id url video : option X),
+    newer s (newer a c) <> None ->
+    seed_reference s a c id url video = newer s (newer a c).
+Proof. intros X [s|] [a|] [c|] id url video H; cbn in *; congruence. Qed.
+
+Theorem an_identifier_precedes_an_old_video :
+  forall (X : Type) (id : X) url video,
+    seed_reference None None None (Some id) url video = Some id.
+Proof. reflexivity. Qed.
+
+Theorem an_address_precedes_an_old_video :
+  forall (X : Type) (url : X) video,
+    seed_reference None None None None (Some url) video = Some url.
+Proof. reflexivity. Qed.
+
+(** A path in the local library comes from the folder scanner alone. *)
+Definition seed_source (declared : option source) (actual : source) : bool :=
+  negb (same_source actual Local) &&
+    match declared with None => true | Some named => same_source named actual end.
+
+Theorem a_seed_never_introduces_a_local_path :
+  forall declared, seed_source declared Local = false.
+Proof. reflexivity. Qed.
+
+Theorem a_declared_provider_must_match :
+  forall named actual, seed_source (Some named) actual = true -> named = actual.
+Proof.
+  intros named actual H. unfold seed_source in H. apply andb_true_iff in H.
+  apply same_source_is_equality. exact (proj2 H).
+Qed.

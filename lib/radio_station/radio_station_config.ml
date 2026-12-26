@@ -592,6 +592,9 @@ let of_toml text =
     let* document = table whole_file document in
     of_document document
 
+let music_choice_required station =
+  station.station_music = On_failure && station.require_station_music_choice
+
 let load path =
   let* text = Radio_station_file.read path ~most:most_bytes in
   let* text = Option.to_result text ~none:(path ^ " is not there") in

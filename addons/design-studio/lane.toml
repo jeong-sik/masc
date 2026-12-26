@@ -1,5 +1,5 @@
 id = "design-studio"
-revision = "0.2.0"
+revision = "0.3.0"
 title = "Design Studio"
 ui_category = "voice_media"
 runtime = "host_process"
@@ -19,9 +19,12 @@ operator = true
 
 [world.tools]
 invocation = "host_context"
-export = ["design_draw", "design_edit", "design_read", "design_look", "design_show"]
+export = ["design_draw", "design_edit", "design_read", "design_look", "design_show", "design_release"]
 read_tools = ["design_read", "design_look"]
 hooks = ["validate_input"]
+
+[world.skills]
+directory = "skills"
 
 [world.outputs.drafts]
 lanes = ["design/drafts"]
@@ -32,11 +35,15 @@ lanes = ["design/to-choose"]
 [world.outputs.picks]
 lanes = ["design/picks"]
 
+[world.outputs.releases]
+lanes = ["design/releases"]
+
 [resources]
-max_reply_bytes = 4194304
+# A release goes out as one file. The host keeps files of up to 32 MiB, and base64 makes them a third longer.
+max_reply_bytes = 50331648
 
 [interface]
-presentation = '''{"description":"Keeper 가 그린 디자인 시안과 사람에게 물은 것입니다.","readings":[
+presentation = '''{"description":"Keeper가 그린 디자인 시안, 사람에게 물은 것, 내보낸 릴리스입니다.","readings":[
   {"lane_id":"design/drafts","path":["design"],"label":"디자인","format":"text"},
   {"lane_id":"design/drafts","path":["draft"],"label":"시안","unit":"번","format":"number"},
   {"lane_id":"design/to-choose","path":["design"],"label":"디자인","format":"text"},
@@ -44,6 +51,10 @@ presentation = '''{"description":"Keeper 가 그린 디자인 시안과 사람�
   {"lane_id":"design/picks","path":["design"],"label":"디자인","format":"text"},
   {"lane_id":"design/picks","path":["draft"],"label":"고른 시안","unit":"번","format":"number"},
   {"lane_id":"design/picks","path":["because"],"label":"까닭","format":"text"},
-  {"lane_id":"design/picks","path":["words"],"label":"한 말","format":"text"}
+  {"lane_id":"design/picks","path":["words"],"label":"한 말","format":"text"},
+  {"lane_id":"design/releases","path":["design"],"label":"디자인","format":"text"},
+  {"lane_id":"design/releases","path":["version"],"label":"판","format":"text"},
+  {"lane_id":"design/releases","path":["draft"],"label":"시안","unit":"번","format":"number"},
+  {"lane_id":"design/releases","path":["chosen"],"label":"고른 사람","format":"text"}
 ]}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

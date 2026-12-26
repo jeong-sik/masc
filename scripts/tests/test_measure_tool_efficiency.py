@@ -114,7 +114,7 @@ class RotatedSegments(Ledger):
         self.assertEqual(summary["identical_rereads"]["calls"], 2)
 
     def test_skips_unparsable_lines_and_other_record_kinds(self):
-        other = dict(call("Execute"), record_kind="composition_run")
+        other = dict(call("Execute"), record_kind="lifecycle_event")
         self.write("05.jsonl", [call("Read"), other], extra_lines=["{not json", ""])
         summary = self.summary()
         self.assertEqual(summary["rows"], 1)

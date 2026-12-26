@@ -34,9 +34,15 @@
   masc.server
   masc.fs_compat))
 
+; `dune build @check` runs the two emitters below. They are bytecode because
+; @check compiles every module to bytecode anyway: a native emitter made it
+; compile masc, masc.server and all they use a second time, with ocamlopt.
+; Dune runs no plain `.bc` file, so the mode is byte_complete.
+
 (executable
  (name emit_agui_fixtures)
  (modules emit_agui_fixtures)
+ (modes byte_complete)
  (libraries
   custom_name_cases
   agui_frame_cases
@@ -73,6 +79,7 @@
 (executable
  (name emit_agui_responses)
  (modules emit_agui_responses)
+ (modes byte_complete)
  (libraries agui_response_cases))
 
 (test

@@ -6,6 +6,7 @@ module Config = Radio_station.Config
 module Database = Radio_store.Database
 module Db = Addon_database
 module Lineup = Radio_station.Lineup
+module Stage = Radio_store.Stage
 
 let ok = function Ok value -> value | Error reason -> Alcotest.fail reason
 
@@ -193,6 +194,86 @@ let test_listener_reply ~state ~file:_ =
     Alcotest.(check (option string)) "the queued segment is retained" (Some "queued-reply") kept.request.rq_reply;
     Alcotest.(check int) "the queued refusal marks no effect" 1 !effects)
 
+let with_stage state act =
+  let stage = ok (Stage.open_ ~state) in
+  Fun.protect ~finally:(fun () -> Stage.close stage) (fun () -> act stage)
+
+type close_after = Stop_recorded | Cues_ended | Stop_acknowledged
+
+(* The station and the stage have separate commits. Open a second connection
+   as the stage producer, so the test sees only committed changes. *)
+let test_stop_recovery close_after ~state ~file =
+  let channel = "studio" and at = 12.5 and original_end = 60. in
+  let cue_id = String.make 64 in
+  let playing = cue_id 'a' and scheduled = cue_id 'b' in
+  let other = cue_id 'c' and later = cue_id 'd' in
+  let hub act =
+    Db.using (Sqlite3.db_open ~mode:`NO_CREATE (Filename.concat state "broadcast.sqlite3")) act
+  in
+  let put id channel started =
+    hub (fun db ->
+      let count = ok (Db.change db
+        "INSERT INTO stage_cues(cue_id, channel_id, mode, title, actor, audio_asset, \
+         speakers, chyron, started, until, created_at) \
+         VALUES(?1, ?2, 'audio', 'test', 'host', ?1, '[]', '[]', ?3, ?4, ?3)"
+        [ Db.text id; Db.text channel; Db.real started; Db.real original_end ]) in
+      Alcotest.(check int) "one cue entered the stage" 1 count)
+  in
+  let check_end label id expected =
+    let observed = hub (fun db ->
+      ok (Result.bind (Db.rows db "SELECT until FROM stage_cues WHERE cue_id = ?"
+        [ Db.text id ] (fun row -> Db.real_at row 0)) Db.only)) in
+    Alcotest.(check (float 0.)) label expected observed
+  in
+  let check_stops expected =
+    check_end "the playing cue" playing expected;
+    check_end "the scheduled cue" scheduled expected;
+    check_end "the other channel" other original_end
+  in
+  let pending stage =
+    Alcotest.(check bool) "a pending stop prevents a stale clock reading" true
+      (Result.is_error (Stage.has_audio stage ~channel ~at))
+  in
+  with_stage state (fun stage ->
+    put playing channel 10.;
+    put scheduled channel 40.;
+    put other "elsewhere" 10.;
+    let db = Stage.database stage in
+    let clear writer = Stage.clear stage writer ~channel ~at in
+    let rolled_back = Database.transaction db (fun writer ->
+      Alcotest.(check int) "both cues would stop" 2 (ok (clear writer));
+      Error "the queue change failed") in
+    Alcotest.(check bool) "the change rolled back" true (Result.is_error rolled_back);
+    ok (Stage.settle stage);
+    check_stops original_end;
+    Alcotest.(check bool) "the original cue still plays" true (ok (Stage.has_audio stage ~channel ~at));
+    Alcotest.(check int) "the stop commits with two cue identities" 2 (ok (Database.transaction db clear));
+    pending stage;
+    check_stops original_end;
+    match close_after with
+    | Stop_recorded -> ()
+    | Cues_ended ->
+        (* Let the real stage commit, then abort only the acknowledgement. *)
+        change_file file "CREATE TRIGGER refuse_ack BEFORE DELETE ON meta \
+                          BEGIN SELECT RAISE(ABORT, 'acknowledgement interrupted'); END";
+        Alcotest.(check bool) "the caller learns that acknowledgement failed" true
+          (Result.is_error (Stage.settle stage));
+        change_file file "DROP TRIGGER refuse_ack";
+        check_stops at;
+        pending stage
+    | Stop_acknowledged ->
+        ok (Stage.settle stage);
+        Alcotest.(check bool) "the acknowledged channel is silent" false
+          (ok (Stage.has_audio stage ~channel ~at)));
+  put later channel 13.;
+  with_stage state (fun stage ->
+    check_stops at;
+    Alcotest.(check bool) "the station reopens without pending stops" false
+      (ok (Stage.has_audio stage ~channel ~at));
+    ok (Stage.settle stage);
+    check_end "a retry leaves the new cue alone" later original_end;
+    Alcotest.(check bool) "the new cue plays" true (ok (Stage.has_audio stage ~channel ~at:14.)))
+
 let () =
   let case name test = Alcotest.test_case name `Quick (in_folder test) in
   Alcotest.run "radio store"
@@ -200,5 +281,8 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
+      "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
+                 case "reopen after ending the cues" (test_stop_recovery Cues_ended);
+                 case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
       "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]

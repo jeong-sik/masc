@@ -6,8 +6,6 @@ type surface =
   | Instruction of
       { reference : Skill_reference.t
       ; profile : Keeper_skill_observability.profile
-      ; diagnostics : string list
-            (** Why the entry projects with a problem; empty when it does not. *)
       }
   | Unavailable of
       { reference : Skill_reference.t

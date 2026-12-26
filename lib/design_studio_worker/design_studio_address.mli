@@ -23,9 +23,11 @@ val marks : (string * string) Argument_shape.t
 (** An element that is in two drafts: its mark in the first and in the second. *)
 
 val draft : string -> int -> string
-val element : string -> int -> string -> string
 val version : Design_records_laws.version -> string
 val release : string -> Design_records_laws.version -> string
+
+val element : string -> string -> string
+(** With the address of its draft, or of a release, and its mark. *)
 
 val words_of_a_name : string -> string list option
 (** The words between the hyphens of [slow-bread]. [None] when another

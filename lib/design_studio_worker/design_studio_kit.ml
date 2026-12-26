@@ -9,7 +9,9 @@ module Jobs = Design_studio_jobs
 module Names = Design_studio_names
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
+module Releases = Design_studio_releases
 module Reply = Design_studio_reply
+module Rounds = Design_studio_rounds
 module Store = Design_studio_store
 module Tools = Design_studio_tools
 module Words = Design_studio_words
@@ -23,6 +25,7 @@ type t = {
   engine : Engine.t;
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
+  tars : (string, Engine.trouble) result Jobs.t;
   places : Pins.there option Jobs.t;
   folder : string option;
   now : unit -> float;
@@ -39,9 +42,10 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:(inside "fonts") ~browser in
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
-  let looks = Jobs.create ~sw ~is_final:Engine.is_final and places = Jobs.create ~sw ~is_final:(Fun.const false) in
+  let looks = Jobs.create ~sw ~is_final:Engine.is_final and tars = Jobs.create ~sw ~is_final:Engine.is_final in
+  let places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
-    { store; names; kept; engine; drawings; looks; places; folder; now; chance;
+    { store; names; kept; engine; drawings; looks; tars; places; folder; now; chance;
       until = Engine.after engine seconds_for_a_call }
 
 (* What the disk says names folders of this machine. That is for the log. *)
@@ -75,42 +79,82 @@ let entered kit ~keeper name =
 
 (* -- What an address stands for. -- *)
 
+type seen = { design : Designs.t; draft : Drafts.t; address : string }
+
 let address (draft : Drafts.t) = Address.draft draft.design draft.n
+
+let release kit (design : Designs.t) version =
+  let* releases = records kit (fun db -> Releases.of_design db design.name) in
+  match List.find_opt (fun (release : Releases.t) -> release.version = version) releases with
+  | Some release -> Ok release
+  | None ->
+    Error (Reply.Wrong (Printf.sprintf "There is no %s. %s." (Address.release design.name version)
+        (match releases with
+         | newest :: _ -> "The newest release is " ^ Releases.address newest
+         | [] -> "Nothing of the design went out yet")))
+
+let number_of kit design = function
+  | Address.Number n -> Ok n
+  | Version version -> Result.map (fun (release : Releases.t) -> release.draft) (release kit design version)
+
+let made_of kit (design : Designs.t) which =
+  let* n = number_of kit design which in
+  let* found = records kit (fun db -> Drafts.find db ~design:design.name n) in
+  match found with
+  | Some draft -> Ok draft
+  | None ->
+    let* newest = records kit (fun db -> Drafts.newest_of db design.name) in
+    Error (Reply.Wrong (Printf.sprintf "There is no %s. %s." (Address.draft design.name n)
+        (match newest with
+         | Some newest -> "The newest draft is " ^ Address.draft design.name newest
+         | None -> "The design has no draft yet")))
 
 let draft kit ~keeper { Tools.design; which } =
   let* design = entered kit ~keeper design in
-  match which with
-  | Address.Version version ->
-    Error (Reply.Wrong (Printf.sprintf "There is no release %s." (Address.release design.name version)))
-  | Number n ->
-    let* found = records kit (fun db -> Drafts.find db ~design:design.name n) in
-    (match found with
-     | Some draft -> Ok (design, draft)
-     | None ->
-       let* newest = records kit (fun db -> Drafts.newest_of db design.name) in
-       Error (Reply.Wrong (Printf.sprintf "There is no %s. %s." (Address.draft design.name n)
-           (match newest with
-            | Some newest -> "The newest draft is " ^ Address.draft design.name newest
-            | None -> "The design has no draft yet"))))
+  Result.map (fun draft -> design, draft) (made_of kit design which)
+
+let to_give_out kit ~keeper { Tools.design; which } =
+  let* design, may_enter = known kit ~keeper design in
+  let* () =
+    if may_enter then Ok ()
+    else
+      let* n = number_of kit design which in
+      let* choice = records kit (fun db -> Rounds.choice db ~design:design.name n) in
+      match choice with
+      | Some _ -> Ok ()
+      | None ->
+        Error (Reply.Wrong (Printf.sprintf "Nobody chose %s. %s is a design of %s, and you were not let in, so you can \
+                                            give out only what a person chose: %s says what that is."
+                              (Address.draft design.name n) design.name design.owner
+                              (Tools.to_read design.name ~what:Tools.Answers))) in
+  Result.map (fun draft -> design, draft) (made_of kit design which)
+
+let seen kit ~keeper { Tools.design; which } =
+  let* design, may_enter = known kit ~keeper design in
+  let* address = match which with
+    | Address.Version version -> Ok (Address.release design.name version)
+    | Number n -> if may_enter then Ok (Address.draft design.name n) else Error (not_let_in design) in
+  Result.map (fun draft -> { design; draft; address }) (made_of kit design which)
 
 let words kit (draft : Drafts.t) =
   Result.map_error (fun why -> Reply.Down (Printf.sprintf "%s cannot be read: %s." (address draft) why))
     (Words.get kit.kept draft.words)
 
 let worn kit ~keeper at =
-  let* _, draft = draft kit ~keeper at in
+  let* { draft; address; design = _ } = seen kit ~keeper at in
   let* words = words kit draft in
   match words.foundation with
-  | Some foundation -> Ok (address draft, foundation)
-  | None -> Error (Reply.Wrong (Printf.sprintf "%s has no foundation." (address draft)))
+  | Some foundation -> Ok (address, foundation)
+  | None -> Error (Reply.Wrong (Printf.sprintf "%s has no foundation." address))
 
-(* Not even the name of a design is told to a Keeper that may not enter it. *)
-let wearing kit ~keeper address =
+(* This list names no design that the Keeper may not enter. What people were
+   asked, and what they chose, is told to everybody. *)
+let wearing kit ~keeper addresses =
   records kit (fun db ->
-      let* all = Drafts.wearing db address in
+      let* all = Masc_result_list.map (Drafts.wearing db) addresses in
       let+ designs = Designs.open_to db ~keeper in
       List.filter (fun (draft : Drafts.t) ->
-          List.exists (fun (design : Designs.t) -> String.equal design.name draft.design) designs) all)
+          List.exists (fun (design : Designs.t) -> String.equal design.name draft.design) designs) (List.concat all))
 
 (* -- The engine. -- *)
 
@@ -129,15 +173,21 @@ let remedy = function
   | Starting | Not_yet | Took_too_long _ | Broke_off _ -> Another_try
   | Not_here _ | Another_build _ -> The_operator
 
-let ask kit question =
-  Result.map_error (fun trouble ->
-      let down more =
-        Reply.Down (Printf.sprintf "%s. %s" (String.capitalize_ascii (Engine.words_of trouble)) more) in
-      match remedy trouble with
-      | Another_text no -> Reply.Wrong (String.concat "\n" (List.map String.capitalize_ascii no.say))
-      | Another_try -> down "Send the same call again."
-      | The_operator -> down Reply.for_the_operator)
-    (Engine.ask kit.engine ~until:kit.until question)
+let refusal trouble =
+  let down more =
+    Reply.Down (Printf.sprintf "%s. %s" (String.capitalize_ascii (Engine.words_of trouble)) more) in
+  match remedy trouble with
+  | Another_text no -> Reply.Wrong (String.concat "\n" (List.map String.capitalize_ascii no.say))
+  | Another_try -> down "Send the same call again."
+  | The_operator -> down Reply.for_the_operator
+
+let ask kit question = Result.map_error refusal (Engine.ask kit.engine ~until:kit.until question)
+
+let ask_for_long kit jobs question =
+  let name = Bytes.name (Protocol.text question) in
+  let answer = Jobs.ask jobs name ~until:kit.until (fun () -> Engine.answered kit.engine question) in
+  Option.iter (fun answer -> if not (Engine.is_final answer) then Jobs.forget jobs name) answer;
+  answer
 
 let frames kit ~known given =
   if List.for_all (fun frame -> List.mem frame known) given then Ok given

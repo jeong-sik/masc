@@ -523,6 +523,10 @@ val apply_tool_result :
   t
 
 val mark_stale_all : t -> t
+
+val close_opened : t -> t
+(** Go back to the newest page of every Keeper's turn flow. *)
+
 val mark_keeper_context_stale : keeper:string -> t -> t
 val mark_keeper_tool_calls_stale : keeper:string -> t -> t
 val mark_metrics_stale : ?keeper:string -> t -> t

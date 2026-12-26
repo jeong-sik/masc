@@ -54,7 +54,6 @@ import {
   goalChoiceLabel,
   goalSelectChoices,
   readWorkspacePrecondition,
-  toExpectedWorkspaceBody,
   type TaskFilterChip,
   type TaskItem,
   type TaskStatus,
@@ -789,7 +788,7 @@ export function TasksTab(props: TasksTabProps) {
     const res = await apiMutate<unknown>(
       'POST',
       `/api/v1/tasks/${encodeURIComponent(task.id)}/link-goal`,
-      { goal_id: targetGoalId, expected_workspace: toExpectedWorkspaceBody(wsRes.value) },
+      { goal_id: targetGoalId, expected_workspace: wsRes.value },
     )
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
@@ -817,7 +816,7 @@ export function TasksTab(props: TasksTabProps) {
     }
     const body: Record<string, unknown> = {
       task_id: task.id,
-      expected_workspace: toExpectedWorkspaceBody(wsRes.value),
+      expected_workspace: wsRes.value,
     }
     if (cancelReason.trim()) body.reason = cancelReason.trim()
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/cancel', body)
@@ -991,6 +990,7 @@ export function TasksTab(props: TasksTabProps) {
               </select>
             </div>
           </div>
+          <p className="wk-muted-sm">기본적으로 쉬는 Keeper는 다음에 깨어날 때 이 Task를 봅니다. 패치베이에서 ‘작업 생성’을 ‘바로’로 연결하면 조건에 맞을 때 Keeper를 깨웁니다. 연결이 없다면 메시지로 바로 맡길 수 있습니다.</p>
           ${createError && html`<div className="wk-notice wk-notice--err" role="alert">${createError}</div>`}
           <div className="wk-actions">
             <input

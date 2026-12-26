@@ -1,5 +1,5 @@
 (** What a Keeper reads: one text of at most {!most} bytes, since some clients
-    cut a longer one, and pictures beside it. *)
+    cut a longer one, and pictures and files beside it. *)
 
 module S = Mcp_protocol.Mcp_types
 
@@ -22,8 +22,17 @@ type picture = {
   instead : string;  (** What to say when it finds no room. *)
 }
 
-type answer = { parts : part list; pictures : picture list }
+(** The host keeps it, and a Keeper copies it to wherever it works. *)
+type file = {
+  called : string;  (** Its path. *)
+  media : string;
+  bytes : string;
+  instead : string;
+}
 
+type answer = { parts : part list; pictures : picture list; files : file list }
+
+val only : part list -> answer
 val lines : string list -> answer
 
 val some : string list -> string
@@ -46,12 +55,12 @@ val for_the_operator : string
 val call : string -> (string * Yojson.Safe.t) list -> string
 (** A call of a tool, as a Keeper writes it. *)
 
-val start_of : long -> (int, string) result
-(** The byte that it can begin at: letters stay whole. *)
+val one_text : string -> string -> from:int -> call:(int -> string) -> (answer, refusal) result
+(** A text under its title, from this byte on. Letters stay whole. *)
 
 val result :
   ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> (answer, refusal) result -> S.tool_result
-(** A picture that finds no room in the reply gives way to its words. *)
+(** A picture or a file that finds no room in the reply gives way to its words. *)
 
 val observed : (Yojson.Safe.t, string) result -> S.tool_result
 (** For the host. *)

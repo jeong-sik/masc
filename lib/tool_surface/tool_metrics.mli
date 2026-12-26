@@ -1,20 +1,18 @@
 
 (** Per-tool timing metrics
 
-    Collects duration and success/failure counts from
-    {!Tool_result.result} values and computes percentile latencies.
+    Counts each tool's calls, deferrals and failures from
+    {!Tool_result.result} values and computes the 95th percentile of their
+    durations.
 
     @since 2.95.0
 *)
 
-(** Latencies over the finite, non-negative measurements for a tool.
+(** The 95th percentile over the finite, non-negative measurements for a tool.
     A non-empty sample includes genuine zeroes. *)
 type latency = {
   observed_count : int;
-  p50_ms : float;
   p95_ms : float;
-  p99_ms : float;
-  mean_ms : float;
 }
 
 (** Invocation counts include calls with unavailable durations. [latency]
@@ -22,7 +20,6 @@ type latency = {
 type tool_stats = {
   tool_name : string;
   call_count : int;
-  success_count : int;
   deferred_count : int;
   failure_count : int;
   latency : latency option;
@@ -61,13 +58,13 @@ val replace_samples : ((sample -> unit) -> ('a, 'error) result) -> ('a, 'error) 
     Returns [None] if no calls have been recorded. *)
 val stats_for : string -> tool_stats option
 
-(** [all_stats ()] returns an immutable metrics snapshot sorted by call count
-    descending. Repeated and concurrent reads reuse the snapshot until
-    [record], [replace_samples], or [clear] changes the metrics. *)
+(** [all_stats ()] returns an immutable metrics snapshot, one row for each
+    tool. Repeated and concurrent reads reuse the snapshot until [record],
+    [replace_samples], or [clear] changes the metrics. *)
 val all_stats : unit -> tool_stats list
 
 val duration_observed_count : tool_stats -> int
-(** Number of calls contributing to all four latency statistics. *)
+(** Number of calls with a measured duration. *)
 
 (** [clear ()] resets all metrics (for testing). *)
 val clear : unit -> unit

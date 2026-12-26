@@ -10,6 +10,7 @@ type error = Unavailable of string | Invalid_original of string | Conflict of st
 let error_to_string = function Unavailable d | Invalid_original d | Conflict d -> d
 let worker_error = function
   | W.Store_unavailable d | Execution_pending d -> Unavailable d
+  | Owner_exited as error -> Unavailable (W.error_to_string error)
   | Original_invalid d -> Invalid_original d
   | (Destination_mismatch _ | Authority_unavailable _ | Question_changed | Authority_changed _) as error ->
     Conflict (W.error_to_string error)

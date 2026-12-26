@@ -33,5 +33,5 @@ val schema : string -> Masc_domain.tool_schema
 val path_params : string -> string list
 (** [path_params name] is the [path_params] of [name]'s embedded definition —
     the params it declares [role = "path"] — or [[]] when the tree holds no
-    definition for [name] (an attached service tool, a composition, a name
-    that is not a built-in). *)
+    definition for [name] (an attached service tool, a name that is not a
+    built-in). *)

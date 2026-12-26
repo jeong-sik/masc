@@ -161,6 +161,9 @@ type chat_stream_chunk =
     }
   | Chunk_ignored
 
+val awaiting_approval_label : string
+(** The [status_label] of a call that waits for a person's approval. *)
+
 val decode_chat_stream_chunk : Yojson.Safe.t -> (chat_stream_chunk, string) result
 (** Decode real server AG-UI SSE frames ([CUSTOM], [RUN_STARTED],
     [TEXT_MESSAGE_CONTENT], [TOOL_CALL_*], [RUN_FINISHED], [RUN_ERROR]) as well

@@ -295,7 +295,18 @@ let reread_board (m : Model.t) =
   let e = m.epoch in
   let ws = m.nav.workspace in
   let knowledge =
-    { m.knowledge with board = Observed.invalidate m.knowledge.board }
+    {
+      m.knowledge with
+      board = Observed.invalidate m.knowledge.board;
+      (* The feed's answer reads a stale open thread again. A thread the server
+         refused for good stays refused: every read of it adds an incident. *)
+      active_thread =
+        (match m.knowledge.active_thread with
+         | (Observed.Value _ | Observed.Loading _) as thread ->
+             Observed.invalidate thread
+         | (Observed.Failed _ | Observed.Absent | Observed.Unreported) as thread ->
+             thread);
+    }
   in
   let cmds =
     match ws with
@@ -303,11 +314,7 @@ let reread_board (m : Model.t) =
         [
           get_cmd e
             (Cmd.Get_board_feed
-               {
-                 filter = Knowledge_board_store.board_filter knowledge;
-                 limit = Some 50;
-                 offset = None;
-               });
+               { filter = Knowledge_board_store.board_filter knowledge });
         ]
     | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
   in
@@ -768,11 +775,10 @@ let apply_dataset_notice (m : Model.t)
      model_metrics and a telemetry observation from every such notice, and
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
-     takes its frames from its own stream. The two Play notices,
-     the runtime alerts notice and the runtime probe notice name data
-     this client draws on no screen. *)
+     takes its frames from its own stream. The two Play notices and the
+     runtime alerts notice name data this client draws on no screen. *)
   | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
-  | `Runtime_alerts | `Runtime_probe ->
+  | `Runtime_alerts ->
       (m, [])
 
 let apply_tui_dataset (m : Model.t) = function
@@ -816,7 +822,7 @@ let apply_observation_changed ~now (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
   match payload.topic with
-  | `Logs | `Runtime_probe -> (m, [])
+  | `Logs -> (m, [])
   (* A source the Shell reads changed. *)
   | `Shell -> (m, [ get_cmd e Cmd.Get_dashboard_shell ])
   | `Runtime_resolved -> refresh_scene (reread_runtime_resolved m)
@@ -1704,7 +1710,8 @@ let apply_sse_event ~now (m : Model.t) = function
       in
       ({ m with fleet }, [])
   | Msg.Sse_log_frame frame ->
-      ({ m with infra = Infra_store.apply_log_frame frame m.infra }, [])
+      let next = { m with infra = Infra_store.apply_log_frame frame m.infra } in
+      (next, if frame.reset then View_fetches.level_logs_fetches next else [])
   | Msg.Sse_machine_publication (subscription, publication) ->
       if Option.is_none (Model.active_machine_view m) then (m, [])
       else
@@ -1752,7 +1759,15 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
     | Subscriptions.Stream_observer ->
         { m with freshness = { m.freshness with observer = freshness } }
     | Subscriptions.Stream_fleet ->
-        { m with freshness = { m.freshness with fleet = freshness } }
+        let fleet =
+          match freshness with
+          | Health.Connecting | Health.Reconnecting _ | Health.Disconnected _
+          | Health.Workspace_mismatch _ ->
+              Fleet_turns.mark_fleet_reading_stale m.fleet
+          (* A quiet stream is still the connection that told the reading. *)
+          | Health.Live _ | Health.Stale _ -> m.fleet
+        in
+        { m with fleet; freshness = { m.freshness with fleet = freshness } }
     | Subscriptions.Stream_model_metrics
     | Subscriptions.Stream_tool_metrics_series
     | Subscriptions.Stream_logs _
@@ -2219,6 +2234,10 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
             ~source:(Health.Source_keeper keeper) ~context err { m with fleet; drafts } in
         (next, inc_cmds @ (if rejected then [hist_cmd next.epoch] else reads next.epoch))
 
+(* The screen stopped taking frames, for example behind an editor, and the UI
+   bus let its oldest ones go. The connection held, so no handshake recovers
+   them. Nobody knows what they announced, so every answer may be old: a hidden
+   screen reads when it opens, and the one in front reads now. *)
 let apply_stream_gap ~now dropped (m : Model.t) =
   if dropped <= 0 then (m, [])
   else
@@ -2236,8 +2255,8 @@ let apply_stream_gap ~now dropped (m : Model.t) =
     in
     let summary =
       Say.make
-        ~ko:(Printf.sprintf "스트림 버퍼 초과로 %d건 생략됨" dropped)
-        ~en:(Printf.sprintf "Stream buffer overflow: %d events skipped" dropped)
+        ~ko:(Printf.sprintf "알림 %d건을 놓쳐 화면을 다시 읽습니다" dropped)
+        ~en:(Printf.sprintf "Missed %d updates · reading the screen again" dropped)
     in
     let incidents, _ =
       Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
@@ -2251,4 +2270,19 @@ let apply_stream_gap ~now dropped (m : Model.t) =
       { m with infra; incidents }
       |> Model.with_toast ~now ~level:Model.Toast_warning summary
     in
-    keeper_turns_changed next
+    let next, turns_reads = keeper_turns_changed next in
+    let next =
+      Model.mark_all_answers_stale
+        {
+          next with
+          fleet = await_roster ~now next.fleet;
+          infra = Infra_store.forget_log_cursor next.infra;
+        }
+    in
+    let next, reads =
+      refresh_scene (next, View_fetches.fetches_after_lost_notices next)
+    in
+    let turns_reads =
+      if Cmd.reads Cmd.Get_keeper_turns reads then [] else turns_reads
+    in
+    (next, turns_reads @ reads @ read_oauth_attempts next)

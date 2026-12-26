@@ -190,6 +190,10 @@ val of_toml : string -> (t, string) result
 val credit : t -> string -> string
 (** The public name of a participant, or their handle without a credit. *)
 
+val music_choice_required : t -> bool
+(** A presenter must specify a choice only when the station supplies
+    music on failure and the operator has required the choice. *)
+
 val load : string -> (t, string) result
 (** {!of_toml} of a file. Refused: a file or a folder on its path that
     belongs to another user or that others can write, a symbolic link, and

@@ -2,11 +2,18 @@ open Result.Syntax
 module String_set = Lane_addon_inventory.String_set
 
 (* RFC-0497 layer one: what section 4.1 would delete from one whole reading,
-   with the instances this process holds or cleans up at [now]. *)
+   with the instances this process holds or cleans up at [now]. The first
+   observation of a new worker is compared with the last one its installation
+   made ([Lane_addon_instance_record.commit_output]), so the instance that
+   made it stays until a newer one has observed. *)
 let superseded_count ~now ~(held : Lane_addon_inventory.held) (reading : Lane_addon_retained_binding.retained_reading) =
+  let last_observed = Lane_addon_retained_binding.Installation_map.fold
+    (fun _ (last : Lane_addon_retained_binding.retained_binding) ids -> String_set.add last.instance_id ids)
+    (Lane_addon_retained_binding.last_observed reading.Lane_addon_retained_binding.readable) String_set.empty in
   Lane_addon_superseded.plan
     ~now_ms:(Int64.of_float (now *. 1000.))
-    ~live:(fun id -> String_set.mem id held.running || String_set.mem id held.recovering)
+    ~live:(fun id -> String_set.mem id held.running || String_set.mem id held.recovering
+      || String_set.mem id last_observed)
     ~owner_faulted:(fun (o : Lane_addon_superseded.owner) ->
       Lane_addon_retained_binding.blocking_faults ~id:o.id ~source_path:o.source_path reading.Lane_addon_retained_binding.faults <> [])
     (List.map (fun (binding : Lane_addon_retained_binding.retained_binding) ->

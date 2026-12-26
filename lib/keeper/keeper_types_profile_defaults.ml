@@ -46,8 +46,7 @@ type keeper_profile_defaults = {
      Absent and explicit [] both deny nothing, so unlike [skill_names] this is
      a plain list. The capability surface drops the descriptor entirely: the
      tool is neither listed to the model nor present in the turn's dispatch
-     bundle. Composition skills still gate through [skill_names]; this axis is
-     for the ordinary built-ins that have no other per-keeper selection. *)
+     bundle. *)
   tool_deny : string list;
   (* Remote MCP servers this keeper's official client connects to next to
      masc's own, from [[keeper.tools.mcp_servers]]. Their calls do not pass

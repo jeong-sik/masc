@@ -1,5 +1,4 @@
-(** Server_routes_http_routes_verification — HTTP routes for Task verification
-    and Goal confirmation.
+(** Server_routes_http_routes_verification — HTTP routes for Task verification.
 
     - [GET /api/v1/verification/evidence] — token-bound CanAdmin evidence for
       an exact Task and verification submission, including historical requests.
@@ -15,29 +14,6 @@ type operator_verdict_request =
   ; verdict : Masc_domain.completion_verdict
   ; notes : string
   }
-
-(** [GET|POST /api/v1/goals/confirmation] failures. [Confirmation_rejected]
-    is the caller's 400 ([{ok:false, error}]); [Goal_store_unavailable] is
-    503 with the envelope ({!Goal_unavailable_envelope.to_yojson}).
-    [Proof_backend_unavailable] is a separate 503 with an error message. *)
-type confirmation_error =
-  | Confirmation_rejected of string
-  | Goal_store_unavailable of Goal_store.unavailable
-  | Proof_backend_unavailable of Goal_verification.authority_backend_error
-
-(** These helpers do not authenticate requests. Each transport must run the
-    token-bound CanAdmin gate and validate the GET workspace precondition
-    before calling them. *)
-val read_goal_confirmation :
-  config:Workspace.config -> operator_id:string -> Httpun.Request.t ->
-  (Yojson.Safe.t, confirmation_error) result
-
-val commit_goal_confirmation_body :
-  config:Workspace.config -> operator_id:string -> string ->
-  (Yojson.Safe.t, confirmation_error) result
-
-val goal_confirmation_response :
-  (Yojson.Safe.t, confirmation_error) result -> Httpun.Status.t * Yojson.Safe.t
 
 (** [POST /api/v1/tasks/:id/link-goal] failures. Validation and workspace
     precondition errors map to 400/409; assignment failures preserve the typed
@@ -83,9 +59,6 @@ module For_testing : sig
     config:Workspace.config -> operator_id:string -> Yojson.Safe.t ->
     (Workspace.transition_outcome, Masc_domain.masc_error) result
 
-  val commit_goal_confirmation_json : config:Workspace.config -> operator_id:string ->
-    Yojson.Safe.t -> (Yojson.Safe.t, confirmation_error) result
-  val confirmation_error_to_string : confirmation_error -> string
   val parse_operator_verdict_json :
     Yojson.Safe.t -> (operator_verdict_request, string) result
 

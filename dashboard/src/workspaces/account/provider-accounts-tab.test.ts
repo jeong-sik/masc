@@ -829,7 +829,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     render(html`<${AccountWorkspace} subroute="providers" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => graphqlOperation(u) === 'ProviderAccountsReadQuery')).toBe(true)
-      expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
+      const section = container.querySelector('[data-testid="personal-provider-accounts-section"]')
+      expect(section?.querySelector('[data-testid="person-connect-list"]')).toBeTruthy()
+      expect(section?.querySelector('[data-testid="person-connect-row"]')).toBeNull()
+      expect(section?.querySelector('[data-testid="person-connect-list"] button')).toBeNull()
     })
   })
 

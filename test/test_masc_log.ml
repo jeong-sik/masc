@@ -103,7 +103,6 @@ let test_entry_to_json_keeper_name_none_serializes_system () =
     details = `Null;
     category = None;
     diagnostic_kind = None;
-    diagnostic_recorded = true;
   } in
   let json = Log.Ring.entry_to_json entry in
   let keeper_name_val =
@@ -138,7 +137,6 @@ let test_entry_to_json_diagnostic_kind_wire_shape () =
     details = `Null;
     category = None;
     diagnostic_kind = None;
-    diagnostic_recorded = true;
   } in
   let json_none = Log.Ring.entry_to_json base in
   Alcotest.(check bool) "None always emits diagnostic_kind key on the wire" true
@@ -306,7 +304,6 @@ let test_restore_preserves_serialized_diagnostics () =
           details = `Null;
           category = None;
           diagnostic_kind;
-          diagnostic_recorded = true;
         }
       |> Yojson.Safe.to_string
     in
@@ -351,23 +348,17 @@ let test_restore_preserves_serialized_diagnostics () =
       Log.Ring.recent ~limit:10 ~module_filter:module_name ~order:`Oldest_first ()
     in
     Alcotest.(check int) "six entries restored" 6 (List.length restored);
-    let check_entry idx expected_kind expected_recorded =
+    let check_entry idx expected_kind =
       let (e : Log.Ring.entry) = List.nth restored idx in
       Alcotest.(check bool) (Printf.sprintf "entry %d diagnostic_kind" idx) true
-        (e.diagnostic_kind = expected_kind);
-      Alcotest.(check bool) (Printf.sprintf "entry %d diagnostic_recorded" idx)
-        expected_recorded e.diagnostic_recorded
+        (e.diagnostic_kind = expected_kind)
     in
-    check_entry 0 None false;
-    check_entry 1 (Some (Log.External_signal Log.Sigterm)) true;
-    check_entry 2 (Some (Log.External_signal Log.Sigint)) true;
-    check_entry 3 (Some Log.Agent_decode_failure) true;
-    check_entry 4 None true;
-    check_entry 5 None false;
-    Log.emit Log.Info ~module_name "live post-restore entry";
-    let live = newest_entry ~module_name in
-    Alcotest.(check bool) "live entry has diagnostic_recorded=true" true
-      live.diagnostic_recorded)
+    check_entry 0 None;
+    check_entry 1 (Some (Log.External_signal Log.Sigterm));
+    check_entry 2 (Some (Log.External_signal Log.Sigint));
+    check_entry 3 (Some Log.Agent_decode_failure);
+    check_entry 4 None;
+    check_entry 5 None)
 
 let test_publication_hook_observes_actual_ring_overwrite () =
   Console_sink.For_testing.set_writer (Some (fun _ -> ()));

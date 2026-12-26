@@ -126,9 +126,7 @@ val reaction_projection_status_of_string
 val reaction_projection_status_strings : string list
 
 (** The schedule runner's own [status], as [/health] reports it under
-    [schedule_runner] and the schedule list reports it beside its rows. The
-    runner re-reads what it holds only on a tick that succeeds, so a reader of
-    a hold needs this word to know whether that hold is still being checked. *)
+    [schedule_runner]. *)
 type runner_status =
   | Runner_not_started  (** No tick has run in this process yet. *)
   | Runner_running  (** A tick is in flight. *)
@@ -139,7 +137,6 @@ type runner_status =
   | Runner_ok  (** The newest tick succeeded, recently and without failures. *)
 
 val runner_status_to_string : runner_status -> string
-val runner_status_of_string : string -> (runner_status, decode_error) result
 
 (** Selector for whose schedules a listing reads: the caller on either side of
     a schedule, the Keeper a schedule wakes, the actor that scheduled it, or

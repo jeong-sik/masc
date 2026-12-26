@@ -1,6 +1,6 @@
 (** What failed when a terminal tool effect failed.
 
-    The active cases name their producer's failure. Leaf strings are messages
+    Each case names its producer's failure. Leaf strings are messages
     for people (a tool's own message, agent-core's detail); no code reads them
     to decide anything.
 
@@ -12,12 +12,7 @@
     [masc.runtime] (official-client transports) and [Keeper_internal_error],
     both of which sit below the keeper library that produces it. *)
 
-(** A composition failure previously recorded in a receipt or deferred lane.
-    Only the wire decoder can construct its contents. *)
-type recorded_composition
-
 type t =
-  | Recorded_composition of recorded_composition
   | Tool_failed of
       { internal_tool_name : string
       ; message : string

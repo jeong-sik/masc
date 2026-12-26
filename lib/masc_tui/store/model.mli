@@ -92,7 +92,7 @@ type nav_state = {
   help_scroll_offset : int;
   help_filter_query : string;
   queue_scroll_offset : int;
-  btw_scroll_offset : int;
+  dialog_scroll_offset : int;
   palette_scroll_offset : int;
   modal_edit_cursor : int;
   return_overlay : Nav.overlay option;
@@ -190,6 +190,10 @@ type inline_modal_state = {
   note_prefill_id : int option;
   (** [Some id] allows that note read to seed this open draft. [None] means
       there is no eligible prefill, including after an operator edit. *)
+  goal_standing : Wire_goal_confirmation.standing option;
+  (** What proves the Goal of a [Nav.Goal_confirm] dialog. [None] until the
+      read sent for that Goal when the dialog opened has answered, and in
+      every other dialog. *)
   error : string option;
 }
 
@@ -497,7 +501,12 @@ val rebuild_attention : t -> t
 (** Recompute Channel 1 {!Attention.t} from authoritative work/knowledge
     slices without touching Channel 2 live health or Channel 3 incidents. *)
 
+val mark_all_answers_stale : t -> t
+(** Every answer of a read may be old. What the person opened stays open. *)
+
 val mark_all_domains_stale : t -> t
+(** {!mark_all_answers_stale}, and what the person opened closes. After a new
+    handshake it may belong to another workspace or another session. *)
 
 val selected_sandbox_keeper : t -> string option
 

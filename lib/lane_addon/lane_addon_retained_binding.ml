@@ -207,6 +207,22 @@ let split_retained values =
     | Ok binding -> binding :: readable, faults
     | Error fault -> readable, fault :: faults) ([], []) values in
   { readable = List.rev readable; faults = List.rev faults }
+module Installation_map = Map.Make (struct
+  type t = string * string
+  let compare = Stdlib.compare
+end)
+(* Instance ids sort by their time, so the greatest that has observed is the
+   latest. *)
+let last_observed bindings =
+  List.fold_left (fun last (binding : retained_binding) ->
+    match binding.binding_owner, binding.superseded.Lane_addon_superseded.identity with
+    | Some owner, Lane_addon_superseded.Minted _ when binding.committed > 0 ->
+        Installation_map.update (binding.run_id, owner.id) (function
+          | Some (latest : retained_binding) as kept
+              when String.compare latest.instance_id binding.instance_id >= 0 -> kept
+          | Some _ | None -> Some binding) last
+    | (Some _ | None), (Lane_addon_superseded.Minted _ | Lane_addon_superseded.Unminted) -> last)
+    Installation_map.empty bindings
 let authorize_retained_read ~keeper_caller ~bindings ~access json =
   let* fields = Lane_addon_json.object_ json in
   let* id = Lane_addon_json.text fields "instance_id" in

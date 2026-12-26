@@ -25,7 +25,7 @@ import { useThemeRevision } from '../../lib/use-theme-revision'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createIsland, type Island } from '../../lib/island'
 import { ChatPreviewModal, previewTrigger } from '../primitives/chat-preview-modal'
-import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
+import { AlphaTexScoreView, isLightHost, resolveCssColorToRgba } from './alphatab-score'
 import { copyToClipboard } from './copyable-code'
 import { parseChartFenceJson } from '../../lib/chart-block'
 import { StructuredChartView } from './structured-chart'
@@ -52,15 +52,6 @@ export function richCodeKind(tag: string): RichCodeKind | null {
   if (ALPHATEX_FENCE_TAGS.has(lower)) return 'alphatex'
   if (lower === 'chart') return 'chart'
   return null
-}
-
-function isLightHost(host: HTMLElement | null): boolean {
-  if (typeof document === 'undefined') return false
-  const attr = host?.closest('[data-theme]')?.getAttribute('data-theme')
-    ?? document.documentElement.getAttribute('data-theme')
-  if (attr === 'light') return true
-  if (attr === 'dark') return false
-  return false
 }
 
 const DARK_PELE_SERIES: readonly string[] = [
@@ -111,7 +102,7 @@ export function resolvePeleThemeVars(host: HTMLElement | null): Record<string, s
     '--pele-border': pick('--line-2', light ? '#cfc8bc' : '#413d37'),
     '--pele-surface': pick('--bg-3', light ? '#ece8df' : '#252320'),
     '--pele-surface-alt': pick('--bg-1', light ? '#ffffff' : '#141311'),
-    '--pele-accent': pick('--accent-brass-bright', light ? '#9a6b1b' : '#dfb160'),
+    '--pele-accent': pick('--brass-1', light ? '#9a6b1b' : '#dfb160'),
     '--pele-font': pickRaw('--font-sans', 'Pretendard, system-ui, sans-serif'),
     '--pele-font-mono': pickRaw('--font-mono', 'JetBrains Mono, ui-monospace, monospace'),
     '--pele-fg-on-dark': '#f5f2eb',

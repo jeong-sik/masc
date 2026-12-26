@@ -1,11 +1,10 @@
 name = "masc_run_list"
 domain = "work"
 description = """
-List task runs, most recently updated first. A row has task_id, agent_name, \
-plan_bytes (0 when no plan was written), created_at and updated_at; the plan \
-text is not in it. count is every run, shown the rows returned (at most \
-limit). Use it when starting a session to find abandoned work. masc_run_get \
-reads one run's plan; masc_run_init starts a new run."""
+List task runs, most recently updated first. Each row has task_id, \
+agent_name, revision, plan_bytes, created_at and updated_at. count is the \
+total number of runs. shown is the number returned (at most limit). \
+Read a plan with masc_run_get and its task_id and revision."""
 
 
 # Held back from the request until the model asks for it by name.

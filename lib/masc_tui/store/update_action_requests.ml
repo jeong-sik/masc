@@ -226,13 +226,8 @@ let context_primary_action ~now (m : Model.t) =
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
-      let rev, sha =
-        match Knowledge_documents_store.artifact_detail_for_entry art m.knowledge with
-        | Some d -> (d.artifact.revision, d.artifact.body.sha256)
-        | None -> (art.revision, art.body.sha256)
-      in
       let cur_check =
-        Knowledge_documents_store.artifact_check_for ~id:art.id ~revision:rev
+        Knowledge_documents_store.artifact_check_for ~id:art.id ~revision:art.revision
           m.knowledge
       in
       let checked =
@@ -260,8 +255,8 @@ let context_primary_action ~now (m : Model.t) =
                   {
                     expected_workspace;
                     id = art.id;
-                    revision = rev;
-                    body_sha256 = sha;
+                    revision = art.revision;
+                    body_sha256 = art.body.sha256;
                     checked;
                     expected_change_id;
                   };

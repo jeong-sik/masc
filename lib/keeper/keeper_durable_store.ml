@@ -861,9 +861,8 @@ let keeper_reaction_ledger_store =
   ; on_refusal =
       "a once-only wake of that keeper that the ledger does not already show \
        delivered is not queued, and its producer gets Stimulus_storage_error: \
-       connector attention reads the whole ledger, ask answers and \
-       composition completions read it from the UTC day of the answer or \
-       submission on. An unreadable schedule receipt blocks confirmation of \
+       connector attention reads the whole ledger, ask answers read \
+       it from the UTC day of the answer on. An unreadable schedule receipt blocks confirmation of \
        that occurrence. The rows stay on disk as they are"
   ; scan =
       (fun ~base_path ->

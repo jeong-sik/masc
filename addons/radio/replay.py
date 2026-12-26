@@ -16,14 +16,14 @@ from models import public_track
 # One rule for the list, a programme's lines and the recording. It keeps lines that
 # aired to the end and whose script is public; a retracted line has no text.
 # News was true for its hour, so a bulletin is not replayed.
-_SPOKEN = """s.kind='voice' AND s.status='finished' AND s.started_at >= :since
+SPOKEN = """s.kind='voice' AND s.status='finished' AND s.started_at >= :since
     AND s.audio_file IS NOT NULL AND s.programme_key IS NOT NULL AND TRIM(COALESCE(s.text, '')) != ''
     AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
     AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)"""
 
 
 @contextmanager
-def _archive(path: Path) -> Iterator[sqlite3.Connection]:
+def archive(path: Path) -> Iterator[sqlite3.Connection]:
     """A week of scripts takes long enough to read that the caller does it in a
     thread. That thread opens its own connection: the station's stays with its clock."""
     with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
@@ -33,12 +33,12 @@ def _archive(path: Path) -> Iterator[sqlite3.Connection]:
 
 def airings(path: Path, channel: str, since: float) -> list[dict]:
     """Each airing that still has a line to play, newest first. The title is the one it aired under."""
-    with _archive(path) as db:
+    with archive(path) as db:
         return [dict(row) for row in db.execute(
             f"""WITH aired AS (
                     SELECT s.programme_key AS id, MIN(s.started_at) AS started_at,
                            SUM(s.ends_at - s.started_at) AS seconds
-                      FROM segments s WHERE s.channel=:channel AND {_SPOKEN} GROUP BY s.programme_key)
+                      FROM segments s WHERE s.channel=:channel AND {SPOKEN} GROUP BY s.programme_key)
                 SELECT aired.*, (SELECT h.show_title FROM shifts h
                                   WHERE h.channel=:channel AND h.slot_start <= aired.started_at
                                     AND h.slot_end > aired.started_at) AS title
@@ -49,13 +49,13 @@ def airings(path: Path, channel: str, since: float) -> list[dict]:
 
 def lines(path: Path, channel: str, programme: str, since: float) -> list[dict]:
     """One airing in the order it aired: speech to play, and the songs between."""
-    with _archive(path) as db:
+    with archive(path) as db:
         rows = db.execute(
             f"""SELECT s.id, s.kind, s.speaker_name, s.is_panel, s.title, s.text, s.track_id, s.started_at,
                        s.ends_at - s.started_at AS duration
                   FROM segments s
                  WHERE s.channel=:channel AND s.programme_key=:programme AND s.started_at >= :since
-                   AND (s.kind='track' OR ({_SPOKEN}))
+                   AND (s.kind='track' OR ({SPOKEN}))
                  ORDER BY s.started_at, s.start_seq""",
             {"channel": channel, "programme": programme, "since": since},
         ).fetchall()
@@ -77,7 +77,7 @@ def lines(path: Path, channel: str, programme: str, since: float) -> list[dict]:
 def recording(db: sqlite3.Connection, segment: str, since: float) -> tuple[str, str] | None:
     """The channel and audio file of one line, while it may still be played."""
     row = db.execute(
-        f"SELECT s.channel, s.audio_file FROM segments s WHERE s.id=:segment AND {_SPOKEN}",
+        f"SELECT s.channel, s.audio_file FROM segments s WHERE s.id=:segment AND {SPOKEN}",
         {"segment": segment, "since": since},
     ).fetchone()
     return (row["channel"], row["audio_file"]) if row else None

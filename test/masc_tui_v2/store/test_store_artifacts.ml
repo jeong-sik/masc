@@ -874,7 +874,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
     (has_cmd
        (function
          | Cmd.Http_get
-             { req = Cmd.Get_artifact_detail { id = "art-beta"; revision = Some 3 }; _ } ->
+             { req = Cmd.Get_artifact_detail { id = "art-beta"; revision = None }; _ } ->
              true
          | _ -> false)
        cmds_art_b);

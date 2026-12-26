@@ -5,6 +5,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
+import { reason } from '../reason.ts'
 
 type Json = Record<string, unknown>
 interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
@@ -13,8 +14,10 @@ interface Waiting { method: string; sessionId: string | undefined; resolve: (res
 /** The browser ended, or the process that held one of its pages. */
 export class BrowserGone extends Error {}
 
-/** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names. */
-export type Work<A extends readonly unknown[], R> = ((...input: A) => R | Promise<R>) & { readonly uses?: readonly ((...input: never) => unknown)[] }
+/** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names, and all that those use. */
+export type Work<A extends readonly unknown[], R> = ((...input: A) => R | Promise<R>) & { readonly uses?: readonly Used[] }
+interface Used { (...input: never): unknown; readonly uses?: readonly Used[] }
+const withTheirs = (uses: readonly Used[] = []): Used[] => [...new Set(uses.flatMap(one => [one, ...withTheirs(one.uses)]))]
 
 export interface Page {
   call(method: string, params?: Json): Promise<Json>
@@ -49,8 +52,13 @@ const FLAGS = [
   // A frame with a sandbox lives in the process of its page, so that what is switched off for the page is off in there.
   // In a process of its own such a frame ran its scripts, and one that was written out in its page ended the browser.
   '--disable-features=IsolateSandboxedIframes',
-  // One picture of one drawing is the same on every run.
-  '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
+  // It has a mouse, wherever it runs. Without being told, a headless browser on a machine that has none passes over what a page keeps for `(hover: hover)`.
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
+  // Lets `drawAll` in rest.ts stop pictures that move, such as a GIF. The setting that does so for all of a page, `imageAnimationPolicy`, stops the clocks of its drawings too, before they have begun.
+  '--enable-blink-features=CSSImageAnimation',
+  // One picture of one drawing is the same on every run. A graphics card that paints it gives thousands of points another colour the next time, by one step,
+  // and one that a machine only imitates let whoever waited for the picture of a poster wait for minutes.
+  '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster', '--disable-gpu-rasterization',
   // A box that scrolls is drawn as a layer of its own, and a picture that does
   // not wait for all of them shows such a box without its words.
   '--run-all-compositor-stages-before-draw',
@@ -110,7 +118,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
     left()
   }
   // A program that never ran has no exit. One that was told to end has both.
-  child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
+  child.once('error', problem => { if (child.pid === undefined) end(reason(problem)) })
   child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
   write?.on('error', () => undefined)
 
@@ -176,7 +184,7 @@ export async function startBrowser(program: string, ending?: AbortSignal): Promi
         async run(work, ...input) {
           // What it finds comes back as text: the browser refuses to send an object that holds very many others.
           const { result, exceptionDetails } = await call('Runtime.evaluate',
-            { expression: `(async () => { const document = ${DOCUMENT}\n${(work.uses ?? []).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
+            { expression: `(async () => { const document = ${DOCUMENT}\n${withTheirs(work.uses).map(String).join('\n')}\nreturn JSON.stringify(await (${String(work)})(...${JSON.stringify(input)})) })()`, returnByValue: true, awaitPromise: true }) as
             { result?: { value?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return (result?.value === undefined ? undefined : JSON.parse(result.value)) as never

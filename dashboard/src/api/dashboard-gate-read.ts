@@ -37,7 +37,7 @@ import type {
   DashboardGateReadModeStatus_mode$data,
   DashboardGateReadModeStatus_mode$key,
 } from '../__generated__/DashboardGateReadModeStatus_mode.graphql'
-import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import type {
@@ -722,7 +722,7 @@ export function mapRelayDashboardGateQueue(
 }
 
 export async function readDashboardGateQueue(
-  opts: FetchRelayQueryOptions = {},
+  opts: FetchRelaySnapshotOptions = {},
 ): Promise<Result<RelayGateQueueDecodeResult, ApiError>> {
   const res = await fetchRelaySnapshot<DashboardGateQueueQuery>(
     dashboardGateQueueQuery,
@@ -733,7 +733,7 @@ export async function readDashboardGateQueue(
   return ok(mapRelayDashboardGateQueue(res.value?.dashboardGate?.approvalQueue))
 }
 
-export interface ReadDashboardGateSnapshotOptions extends FetchRelayQueryOptions {
+export interface ReadDashboardGateSnapshotOptions extends FetchRelaySnapshotOptions {
   readonly force?: boolean
   readonly limit?: number
   readonly windowMinutes?: number
@@ -755,6 +755,7 @@ export async function readDashboardGateRaw(
       timeoutMs: opts.timeoutMs,
       fetchImpl: opts.fetchImpl,
       environment: opts.environment,
+      noStore: opts.noStore,
     },
   )
   if (!res.ok) return res

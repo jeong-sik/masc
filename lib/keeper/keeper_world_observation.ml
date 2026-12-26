@@ -46,11 +46,9 @@ type pending_board_event_kind =
       answer_source_id : string option;
       input : answered_ask_input;
     }
-      (** A human answered a question this Keeper asked. Like
-          {!Composition_completed} the row carries the answer itself: the
-          asker has nowhere else to read it mid-cycle, and a wake with no
+      (** A human answered a question this Keeper asked. The row
+          carries the answer itself: the asker has nowhere else to read it mid-cycle, and a wake with no
           content is a wake it cannot act on. *)
-  | Composition_completed
   | Fork_completed of
       { completion : Keeper_event_queue.fork_completion
       ; made_in : Ids.Turn_ref.t option list
@@ -113,14 +111,12 @@ let same_board_event_identity (left : pending_board_event) (right : pending_boar
      | Work_event _, Work_event _ -> true
      | ( ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _
-         | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-         | Fork_completed _
+         | Delegate_completed _ | Ask_answered_row _ | Fork_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ | Work_event _ )
        , ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _
-         | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-         | Fork_completed _
+         | Delegate_completed _ | Ask_answered_row _ | Fork_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
          | Task_outcome _ | Task_cancelled _ | Work_event _ ) ) -> left.event_kind = right.event_kind
 ;;
@@ -141,7 +137,6 @@ let is_board_activity_event (event : pending_board_event) =
   (* Same shape: no Board post behind the id, and this block is the only one
      that renders the row, so leaving it out would wake the Keeper with an
      empty pending-events list. *)
-  | Composition_completed
   | Fork_completed _
   (* Ask stays reactive activity for intake/decision classification. Its typed
      payload is rendered once as ordinary user input rather than Board context. *)
@@ -161,7 +156,7 @@ let is_answered_ask_event (event : pending_board_event) =
   | Ask_answered_row _ -> true
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
   | Board_reaction_changed _ | Board_vote_cast _
-  | Delegate_completed _ | Composition_completed | Fork_completed _
+  | Delegate_completed _ | Fork_completed _
   | Schedule_due _ | External_attention _ | Completion_authority_rejected _
   | Task_outcome _ | Task_cancelled _ | Work_event _ -> false
 ;;
@@ -175,8 +170,7 @@ let webhook_received (event : pending_board_event) =
   | Work_event { received; _ } -> Option.map (fun quoted -> quoted.quoted_text) received
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
   | Board_reaction_changed _ | Board_vote_cast _
-  | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-  | Fork_completed _ | Schedule_due _ | External_attention _
+  | Delegate_completed _ | Ask_answered_row _ | Fork_completed _ | Schedule_due _ | External_attention _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> None
 ;;
 
@@ -189,7 +183,6 @@ let is_scheduled_automation_event (event : pending_board_event) =
   | Board_reaction_changed _
   | Board_vote_cast _
   | Delegate_completed _
-  | Composition_completed
   | Fork_completed _
   | Ask_answered_row _
   | External_attention _
@@ -208,7 +201,6 @@ let is_completion_authority_rejection_event (event : pending_board_event) =
   | Board_reaction_changed _
   | Board_vote_cast _
   | Delegate_completed _
-  | Composition_completed
   | Fork_completed _
   | Ask_answered_row _
   | Schedule_due _
@@ -225,7 +217,6 @@ let is_task_cancellation_event (event : pending_board_event) =
   match event.event_kind with
   | Task_cancelled _ -> true
   | Delegate_completed _
-  | Composition_completed
   | Fork_completed _
   | Ask_answered_row _
   | Board_post_created _
@@ -733,51 +724,6 @@ let event_row_text key vars ~fallback =
     fallback
 ;;
 
-(* An async composition this Keeper submitted has settled. It arrives as a
-   just-arrived board event for the same reason a delegation answer does: the
-   submitter is mid-cycle and reads its pending events, not a request store.
-   The Keeper is its own author here -- it submitted the work.
-
-   Resolve the exact canonical request when assembling the observation.
-   Selected results and their source reach the next prompt without copying
-   full intermediate node bodies into the durable queue. *)
-let pending_board_event_of_composition_completion
-      ~base_path:_
-      ~(keeper_name : string)
-      ~(arrived_at : float)
-      (cc : Keeper_event_queue.composition_completion)
-  : pending_board_event
-  =
-  let outcome =
-    match cc.cc_terminal with
-    | Keeper_event_queue.Composition_succeeded -> "succeeded"
-    | Keeper_event_queue.Composition_failed _ -> "failed"
-    | Keeper_event_queue.Composition_cancelled _ -> "cancelled"
-  in
-  let preview =
-    `Assoc
-      [ "request_id", `String cc.cc_request_id
-      ; "tool", `String cc.cc_tool
-      ; "outcome", `String outcome
-      ]
-    |> Yojson.Safe.to_string
-  in
-  { event_kind = Composition_completed
-  ; post_id = Keeper_event_queue.composition_completion_post_id cc
-  ; author = keeper_name
-    (* Joined rather than formatted: the ratchet counts a format literal as a
-       model-facing prose slot, and the three fields already say everything
-       the row states. *)
-  ; title = Some (String.concat " " [ cc.cc_tool; outcome; cc.cc_request_id ])
-  ; preview = Some preview
-  ; hearth = None
-  ; post_kind = Board.System_post
-  ; updated_at = arrived_at
-  ; explicit_mention = false
-  ; matched_targets = []
-  }
-;;
-
 let pending_board_event_of_fork ~keeper_name ~arrived_at ~made_in completion ~pocket =
   { event_kind = Fork_completed { completion; made_in }
   ; post_id = Keeper_event_queue.fork_completion_post_id completion
@@ -915,8 +861,7 @@ let pending_board_event_of_external_attention
 ;;
 
 (* A human answered a question this Keeper asked. The row carries the answer
-   itself for the same reason [Composition_completed] does: the asker has
-   nowhere else to read it mid-cycle, and a wake with no content is a wake it
+   itself: the asker has nowhere else to read it mid-cycle, and a wake with no content is a wake it
    cannot act on. Choice ids are resolved to labels here — the id is the
    durable identity, the label is what a reader understands. *)
 let ask_answer_line (ask : Keeper_ask.ask) (answer : Keeper_ask.answer) =
@@ -1314,14 +1259,6 @@ let pending_board_event_of_stimulus
          (pending_board_event_of_delegate_completion
             ~arrived_at:stimulus.arrived_at
             dc))
-  | Keeper_event_queue.Composition_completed cc ->
-    Ok
-      (Some
-         (pending_board_event_of_composition_completion
-            ~base_path
-            ~keeper_name:meta.name
-            ~arrived_at:stimulus.arrived_at
-            cc))
   | Keeper_event_queue.Bootstrap
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Hitl_resolved _
@@ -1851,8 +1788,8 @@ let keeper_cycle_decision
          | Keeper_stimulus_wake_policy.Now | Keeper_stimulus_wake_policy.At_tick -> true, carried)
       | Board_post_created _ | Board_post_updated _ | Board_comment_added _
       | Board_reaction_changed _ | Board_vote_cast _
-      | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-      | Fork_completed _ | Schedule_due _ | External_attention _
+      | Delegate_completed _ | Ask_answered_row _ | Fork_completed _ | Schedule_due _
+      | External_attention _
       | Completion_authority_rejected _ | Task_cancelled _ | Work_event _ -> wakes, carried)
       (false, false) observation.pending_board_events
   in
@@ -1869,8 +1806,8 @@ let keeper_cycle_decision
         true, carried
       | Board_post_created _ | Board_post_updated _ | Board_comment_added _
       | Board_reaction_changed _ | Board_vote_cast _
-      | Delegate_completed _ | Ask_answered_row _ | Composition_completed
-      | Fork_completed _ | Schedule_due _ | External_attention _
+      | Delegate_completed _ | Ask_answered_row _ | Fork_completed _ | Schedule_due _
+      | External_attention _
       | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> wakes, carried)
       (false, false) observation.pending_board_events
   in

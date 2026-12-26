@@ -403,8 +403,8 @@ let notices_during f =
 (* The patchbay rack reads the declarations each time it is asked, so the
    reconcile that finds a package's declarations changed tells the open racks
    to read again, and one that finds them as they were does not. The Add-ons
-   screen is told of the same changes, and of the first reading: until then it
-   has none to show. *)
+   screen is told of the same changes, of a refusal that came or went, and of
+   the first reading: until then it has none to show. *)
 let test_a_changed_declaration_is_announced () =
   with_fixture (fun clock config directory _root started ->
     let reconciled () = notices_during (fun () -> ignore (reconcile config directory)) in
@@ -418,17 +418,18 @@ let test_a_changed_declaration_is_announced () =
     ignore (save config (request ~revision:(text "source_revision" current) ~mode:"save"
       ~file_name:"observer.toml" (declaration ~value:"second" ())));
     check "the reading that finds it edited announces once" (1, 1) (reconciled ());
-    (* A file that does not parse names no package; the rack lists it as
-       refused. *)
+    (* A file that does not parse names no package, so the rack offers what it
+       did; the Add-ons screen lists the refusal. *)
     let typo = Filename.concat directory "typo.toml" in
     write typo "id = [";
-    check "the reading that finds a refused file announces once" (1, 1) (reconciled ());
+    check "the reading that finds a refused file tells the Add-ons screen alone" (0, 1) (reconciled ());
     check "a reading that finds the same refusal does not announce" (0, 0) (reconciled ());
     Sys.remove typo;
-    check "the reading that finds the refusal gone announces once" (1, 1) (reconciled ()))
+    check "the reading that finds the refusal gone tells the Add-ons screen alone" (0, 1) (reconciled ()))
 
 (* The real configuration pass removes a released instance that a newer
-   binding of the same owner supersedes, and folders no binding claims. *)
+   binding of the same owner supersedes once that newer one has observed, and
+   folders no binding claims. *)
 let test_superseded_instance_records_leave () = with_fixture (fun clock config directory root _started ->
   let store = Filename.concat root ".masc/lane-addons" in
   let at relative = Filename.concat store relative in
@@ -436,7 +437,9 @@ let test_superseded_instance_records_leave () = with_fixture (fun clock config d
   let attach () =
     write path (declaration ());
     ignore (reconcile config directory);
-    await clock (fun () -> live config <> []);
+    await clock (fun () -> match live config with
+      | [entry] -> member "observation_seq" entry |> Yojson.Safe.Util.to_int > 0
+      | [] | _ :: _ :: _ -> false);
     one_live config |> text "instance_id" in
   let folder folder = at (Lane_addon_store.instance_folder_path folder) in
   let fill relative =
@@ -467,6 +470,29 @@ let test_superseded_instance_records_leave () = with_fixture (fun clock config d
     (Sys.file_exists (at (Lane_addon_store.binding_path second)));
   check bool "the live instance keeps its actions" true (Sys.file_exists (folder second_actions));
   check string "the live instance is untouched" second (one_live config |> text "instance_id"))
+
+let test_unknown_world_is_an_observation_fault () =
+  with_fixture (fun clock config directory _root _started ->
+    write (Filename.concat directory "observer.toml") (declaration ());
+    ignore (reconcile config directory);
+    await clock (fun () -> match live config with
+      | [entry] -> member "observation_seq" entry |> Yojson.Safe.Util.to_int > 0
+      | _ -> false);
+    let id = text "instance_id" (one_live config) in
+    let path = Filename.concat (Lane_addon_store.directory ~masc_dir:(Workspace.masc_dir config))
+      (Lane_addon_store.binding_path id) in
+    let older = "01800000-0000-7000-8000-000000000001"
+    and newer = "01800000-0000-7000-8000-000000000002" in
+    let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc in
+    let row id fields = `Assoc (("instance_id", `String id) :: List.remove_assoc "instance_id" fields) in
+    let module Retained = Lane_addon_retained_binding in
+    let reading = Retained.split_retained
+      [row older fields; row newer (List.remove_assoc "run_id" fields)] in
+    check (Alcotest.list (option string)) "only the newer record has a read fault" [Some newer]
+      (List.map (fun (fault : Retained.retained_fault) -> fault.fault_instance) reading.faults);
+    check (Alcotest.list string) "the older world is still known" [older]
+      (Retained.last_observed reading.readable |> Retained.Installation_map.bindings
+       |> List.map (fun (_, (last : Retained.retained_binding)) -> last.instance_id)))
 
 let test_invalid_existing_source_can_be_repaired () = with_fixture (fun _clock config directory root _started ->
   let path = Filename.concat directory "broken.toml" in
@@ -1387,6 +1413,7 @@ let () = run "Lane declaration editing" ["webhook ingress",[
   test_case "a changed declaration is announced to the rack and the Add-ons screen" `Quick test_a_changed_declaration_is_announced;
   test_case "invalid source and missing package remain repairable" `Quick test_invalid_existing_source_can_be_repaired;
   test_case "superseded instance records leave in the configuration pass" `Quick test_superseded_instance_records_leave;
+  test_case "an observed binding with an unknown world is a read fault" `Quick test_unknown_world_is_an_observation_fault;
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;
   test_case "remove deletes a declaration in any state" `Quick test_remove_deletes_a_declaration_in_any_state;
   test_case "remove takes only the revision it names" `Quick test_remove_takes_only_the_revision_it_names;

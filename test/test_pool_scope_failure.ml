@@ -2,25 +2,28 @@ module Pool = Masc_http_client.Pool
 
 type request_mode = Buffered_request | Streaming_request
 
-let request mode pool ~clock ~url ~headers ~responses ~chunks =
+let request mode pool ~clock ~url ~headers ~body ~responses ~chunks =
   match mode with
   | Buffered_request ->
     (* No request timeout: a failed client scope must settle this wait. *)
-    Pool.request pool ~method_:`POST ~url ~headers ~body:"request" ()
+    Pool.request pool ~method_:`POST ~url ~headers ~body ()
   | Streaming_request ->
     Pool.request_streaming pool ~retention:Pool.Keep_body ~clock ~idle_timeout_sec:30.0
-      ~method_:`POST ~url ~headers ~body:"request"
+      ~method_:`POST ~url ~headers ~body
       ~on_response:(fun ~status:_ ~headers:_ -> incr responses)
       ~on_chunk:(fun chunk -> chunks := chunk :: !chunks) ()
     |> Result.map (function
       | Pool.Streamed { status; headers; body; _ } -> { Pool.status; headers; body }
       | Pool.Buffered response -> response)
 
-let start_server ~sw ~net requests =
+let start_server ?(max_size = 4096) ~sw ~net requests =
   let listener = Eio.Net.listen ~sw ~backlog:8 net
     (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
   let callback _ request body =
-    let body = Eio.Buf_read.(of_flow ~max_size:4096 body |> take_all) in
+    let body = Eio.Buf_read.(of_flow ~max_size body |> take_all) in
+    Alcotest.(check (option string)) "HTTP/1.1 request keeps its byte length"
+      (Some (string_of_int (String.length body)))
+      (Cohttp.Header.get (Cohttp.Request.headers request) "content-length");
     requests := (Cohttp.Request.resource request, body) :: !requests;
     Cohttp_eio.Server.respond_string ~status:`OK ~body:"healthy" ()
   in
@@ -39,17 +42,21 @@ let test_failed_scope mode () =
       Eio.Time.with_timeout_exn env#clock 5.0 (fun () ->
         Eio.Switch.run (fun sw ->
           let requests = ref [] in
-          let url = start_server ~sw ~net:env#net requests in
+          (* A partial final buffer on the replacement must leave the next
+             request intact when that connection is reused. *)
+          let large = String.init ((3 * Pool.client_config.body_buffer_size) + 1)
+              (fun i -> Char.chr (i mod 251)) in
+          let url = start_server ~max_size:(String.length large + 1) ~sw ~net:env#net requests in
           let pool = Pool.create ~sw ~env () in
           let responses = ref 0 in
           let chunks = ref [] in
-          let send headers =
-            request mode pool ~clock:env#clock ~url ~headers ~responses ~chunks
+          let send ~body headers =
+            request mode pool ~clock:env#clock ~url ~headers ~body ~responses ~chunks
           in
           (* httpun rejects this before enqueueing the request. Piaf's sending
              fiber fails, leaving no queued response callback to settle its
              caller. The pool must observe its owned client scope instead. *)
-          let failure = send [ "content-length", "-1" ] in
+          let failure = send ~body:"request" [ "content-length", "-1" ] in
           (match failure with
            | Ok _ -> Alcotest.fail "invalid body length unexpectedly succeeded"
            | Error (Pool.Exchange_failed message) ->
@@ -70,17 +77,16 @@ let test_failed_scope mode () =
             failed_stats.total_inflight;
           Alcotest.(check int) "failure occurred after client creation" 1
             failed_stats.create_count_total;
-          for _ = 1 to 2 do
-            match send [] with
+          List.iter (fun body ->
+            match send ~body [] with
             | Error error ->
               Alcotest.failf "pool did not recover: %s" (Pool.request_error_to_string error)
             | Ok response ->
               Alcotest.(check int) "later valid response status" 200 response.status;
-              Alcotest.(check string) "later valid response body" "healthy" response.body
-          done;
-          Alcotest.(check (list (pair string string)))
-            "only the two valid requests were dispatched"
-            [ "/request", "request"; "/request", "request" ] !requests;
+              Alcotest.(check string) "later valid response body" "healthy" response.body)
+            [ large; "request" ];
+          Alcotest.(check bool) "only the two valid requests arrived, in order and intact" true
+            (List.rev !requests = [ "/request", large; "/request", "request" ]);
           let recovered_stats = Pool.stats pool in
           Alcotest.(check int) "recovery creates a replacement client" 2
             recovered_stats.create_count_total;

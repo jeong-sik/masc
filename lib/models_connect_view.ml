@@ -43,7 +43,7 @@ type connectable =
   ; connected : int
   ; takes_another : bool
   ; suggested : Services.first_step option
-  ; offers : Runtime_model_offers.service
+  ; offers : Runtime_model_offers.t list
   }
 
 type t =
@@ -66,7 +66,7 @@ let account_of config (service : Services.t) entry =
       , Option.map (fun (known : Runtime_schema.provider) -> known.id) known )
 ;;
 
-let signed_in logins service source account ({ email; login; plan = _ } : Email.account) =
+let signed_in logins service source account ({ email; login } : Email.account) =
   let is_another other = not (Option.equal String.equal account (Some other)) in
   ( login
   , { service
@@ -305,7 +305,7 @@ let connectable
   ; connected = List.length accounts
   ; takes_another
   ; suggested = row.first_step
-  ; offers = Runtime_model_offers.of_service snapshot config row.service
+  ; offers = (Runtime_model_offers.of_service snapshot config row.service).models
   }
 ;;
 
@@ -322,9 +322,7 @@ let own_server config =
       List.length (accounts_of config (fun service -> not (Accounts.in_catalog service)))
   ; takes_another = true
   ; suggested = None
-    (* It is called like OpenAI's API, which has a field for a level, and nobody
-       lists what its models take. *)
-  ; offers = { models = []; unknown_model_efforts = Unsaid }
+  ; offers = []
   }
 ;;
 

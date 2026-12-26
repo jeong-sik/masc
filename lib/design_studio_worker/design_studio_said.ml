@@ -61,9 +61,18 @@ let choices asked = String.concat "\n" (List.concat_map choice asked)
 (* An element is named as other calls take it. *)
 let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _ } : Pins.t) =
   let on = match there with
-    | Some { mark = Some mark; words } -> [ Address.element design draft mark; Address.one_line words ]
+    | Some { mark = Some mark; words } ->
+      [ Address.element (Address.draft design draft) mark; Address.one_line words ]
     | Some { mark = None; words } -> [ Address.draft design draft; words ]
     | None -> [ Address.draft design draft ] in
   Printf.sprintf "%s, at %s (%d, %d): %s" (String.concat ", " on) frame x y (Address.one_line say)
 
 let pins all = String.concat "\n" (List.map pin all)
+
+let where_words_lie = "in px from the left and the top of the page"
+
+let left_there whose all ~call = match all with
+  | [] -> []
+  | _ :: _ ->
+    let title = Printf.sprintf "What people said at places of %s, %s:" whose where_words_lie in
+    [ Reply.Long { title = Some title; text = pins all; from = 0; call } ]

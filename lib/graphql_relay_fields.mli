@@ -1,11 +1,8 @@
-(** Relay schema common to ordinary, recursive and streaming connections. *)
+(** Relay schema common to every connection. *)
 module Schema = Gql_field_error.Schema
 module Relay = Graphql_relay_connection
 
 val page_info : unit -> ('ctx, Relay.page_info option) Schema.typ
-
-val edge_fields :
-  ('ctx, 'a option) Schema.typ -> ('ctx, 'a Relay.edge) Schema.field list
 
 val edge :
   prefix:string ->

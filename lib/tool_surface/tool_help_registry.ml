@@ -137,16 +137,13 @@ let derived_details_with_meta (meta : Tool_catalog.metadata) original =
         ^ String.concat "\n" (List.map (fun item -> "- " ^ item) extra_constraints);
       ]
 
-let links name = function
-  | Some (help : Tool_definition_toml.help) -> help.doc_refs, help.prompt_hints
-  | None -> [], help_prompt_hints name
-
-let references name = links name (toml_help name)
+let doc_refs name =
+  match toml_help name with
+  | Some (help : Tool_definition_toml.help) -> help.doc_refs
+  | None -> []
 
 let entry_of_schema (schema : Masc_domain.tool_schema) : help_entry =
-  let help = toml_help schema.name in
-  let doc_refs, prompt_hints = links schema.name help in
-  match help with
+  match toml_help schema.name with
   | Some (help : Tool_definition_toml.help) ->
       (* An authored [help] table is the whole entry: absent prose fields fall
          back to the schema derivation, absent lists stay empty rather than
@@ -170,8 +167,8 @@ let entry_of_schema (schema : Masc_domain.tool_schema) : help_entry =
           (match help.details_markdown with
            | Some text -> text
            | None -> derived_details_with_meta meta schema.description);
-        doc_refs;
-        prompt_hints;
+        doc_refs = help.doc_refs;
+        prompt_hints = help.prompt_hints;
         examples = help.examples;
         alternatives = help.alternatives;
       }
@@ -193,8 +190,8 @@ let entry_of_schema (schema : Masc_domain.tool_schema) : help_entry =
         when_to_use = default_when_to_use schema.name;
         key_constraints = constraints_from_meta meta;
         details_markdown = derived_details_with_meta meta schema.description;
-        doc_refs;
-        prompt_hints;
+        doc_refs = [];
+        prompt_hints = help_prompt_hints schema.name;
         examples = [];
         alternatives = [];
       }

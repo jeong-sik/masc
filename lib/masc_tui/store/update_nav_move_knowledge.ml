@@ -86,10 +86,7 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
             then
               [
                 Cmd.Http_get
-                  {
-                    epoch = m.epoch;
-                    req = Cmd.Get_artifact_detail { id = a.id; revision = Some a.revision };
-                  };
+                  { epoch = m.epoch; req = View_fetches.artifact_detail_req a next0 };
               ]
             else []
           in
@@ -115,7 +112,7 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
             (not (Option.equal String.equal prev_post_id (Some post_id)))
             || not thread_matches
           then
-            let req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 } in
+            let req = Cmd.Get_board_thread { post_id } in
             let knowledge' =
               Knowledge_board_store.mark_thread_loading
                 ~post_id

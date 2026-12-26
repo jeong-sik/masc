@@ -160,10 +160,6 @@ type stimulus =
       { operation : string
       ; keeper : string (** The Keeper that ran the delegated turn. *)
       }
-  | Composition of
-      { request : string
-      ; tool : string
-      }
   | Fork of { fork : string; receipt : string }
   | Check_run of { run : string }
   | Patchbay_event of { event : string }

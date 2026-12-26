@@ -27,6 +27,9 @@ val state_of_string : string -> Laws.state option
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val pending_tracks : Radio_store_database.t -> channel:string -> (string list, string) result
+(** All pending requests, even those already being answered. *)
+
 val unanswered :
   Radio_store_database.t -> ?channel:string -> ?since:float -> unit -> (kept list, string) result
 (** Those that still need somebody, in the order in which they came. *)

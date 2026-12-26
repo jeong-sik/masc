@@ -23,7 +23,7 @@ type memoized_verification_runs = {
 }
 
 type memoized_goal_verification_runs = {
-  mgvr_rows : Goal_verification_run_registry.row list;
+  mgvr_reviews : Goal_verification_run_registry.run list;
   mgvr_reviews_by_id : Goal_verification_run_registry.run Map.Make(String).t;
 }
 
@@ -76,10 +76,6 @@ type sources = {
   (* The cost window over the workspace's Keepers, for a window the caller
      named in minutes. The reader refuses a window outside its range. *)
   keeper_costs : window_minutes:int -> (Keeper_cost_view.t, string) result;
-  (* The runtime reachability probe the server's probe loop last found, and how
-     a read stands against it. [force] asks the loop for a new probe and still
-     answers the value it has. *)
-  runtime_probe : force:bool -> Runtime_probe_view.envelope;
   (* The tool-call series for the last [since_hours] hours in buckets of
      [width], optionally shifted to [utc_offset_min] and filtered to
      [tool_name]. *)
@@ -154,6 +150,8 @@ type live_ctx = {
     Dashboard_http_tool_quality.sampling ->
     (Dashboard_http_tool_quality.Summary.t, Gql_field_error.t) result;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
+  (* The Keepers the caller may read. *)
+  keeper_memory_health : unit -> Keeper_memory_health.row list;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -165,10 +163,14 @@ val taint_response_cache : live_ctx -> unit
 
 type ctx =
   | Introspection_only
-  | Live of live_ctx
+  | Live of { mutable live : live_ctx; start_over : unit -> live_ctx }
 
 val make_live_ctx :
   config:Workspace_utils.config -> caller:Auth_gate.authenticated -> sources:sources -> ctx
+
+val forget_reads : ctx -> unit
+(** What the request reads from here on is read again. What it may still read,
+    and what its answer rests on, carry over. *)
 
 val consume_entity_edge_budget : live_ctx -> int -> (unit, Gql_field_error.t) result
 

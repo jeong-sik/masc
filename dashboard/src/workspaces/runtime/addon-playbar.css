@@ -6,12 +6,14 @@
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
   color: var(--fg-1);
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 .addon-playbar h3, .addon-playbar p { margin: 0; }
-.addon-playbar h3 { color: var(--brass-fg); font-size: var(--fs-13); }
+.addon-playbar h3 { color: var(--brass-fg); font-family: var(--look-heading, inherit); font-size: var(--fs-13); }
 .addon-playbar-row, .addon-playbar-now, .addon-playbar-meter {
   display: flex;
   gap: var(--sp-2);

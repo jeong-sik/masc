@@ -564,17 +564,19 @@ let is_text_capture_active m =
         || models_types_text m
 
 (* A text field takes typed keys now. A form that was submitted and waits for
-   its reply is open and takes none, and neither does an [Inline_action]
-   overlay whose modal is gone. Closing those loses no text. The field of a
-   login on the Models screen is open for what its client may ask: while nothing
-   is written there, its end is what the person waits for. *)
+   its reply is open and takes none, and neither does a dialog without a field
+   or an [Inline_action] overlay whose modal is gone. Closing those loses no
+   text. The field of a login on the Models screen is open for what its client
+   may ask: while nothing is written there, its end is what the person waits
+   for. *)
 let is_typing_text m =
   is_text_capture_active m
   &&
   match m.Model.nav.Model.overlay with
   | Some (Nav.Inline_action _) -> (
       match m.Model.inline_modal with
-      | Some (modal : Model.inline_modal_state) -> not modal.Model.submitting
+      | Some (modal : Model.inline_modal_state) ->
+          (not modal.Model.submitting) && modal.Model.fields <> []
       | None -> false)
   | Some Nav.Ask_answer -> (
       match m.Model.ask_modal with
@@ -590,6 +592,29 @@ let is_typing_text m =
       | Nav.System_gate _ ) ->
       true
   | None -> not (models_takes_keys m && Models_store.awaits_login m.Model.runtime.models)
+
+let on_goal_card (m : Model.t) =
+  if Model.is_zoomed_active m then
+    match Pane_layout.focused_dive_pane m with
+    | Some (Work_dive_panes.Goal_tasks _) -> true
+    | Some (Goal_verifications _ | Raw_json _ | Task_description _
+           | Task_verification _ | Verification_card _)
+    | None -> false
+  else not (m.nav.pane_index = 1 && Pane_layout.work_pipeline_has_linked_card m)
+
+let can_block_goal (m : Model.t) (phase : Wire_goals.goal_phase) =
+  Nav.equal_workspace m.nav.workspace Nav.Work
+  && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
+  && Option.is_none m.nav.overlay
+  && Option.is_none (Model.active_inspector m)
+  && not (is_text_capture_active m || Sidebar_layout.sidebar_has_focus m)
+  && on_goal_card m
+  && Rbac.is_allowed m.auth_session Rbac.Workspace_write
+  && not (Observed.is_stale (Work_store.goals_read m.work))
+  &&
+  match phase with
+  | Executing | Verifying | Awaiting_confirmation | Paused _ -> true
+  | Blocked _ | Completed | Dropped -> false
 
 let is_keeper_lifecycle_surface m =
   (not (Model.is_personal_keepers_mode m))
@@ -639,4 +664,4 @@ let is_artifact_dive_search_active m =
   && (not (Sidebar_layout.sidebar_has_focus m))
   && not (String.equal (String.trim m.Model.knowledge.artifact_search_query) "")
 
-let focused_artifact m = Knowledge_documents_store.selected_artifact m.Model.knowledge
+let focused_artifact m = Knowledge_documents_store.shown_artifact m.Model.knowledge

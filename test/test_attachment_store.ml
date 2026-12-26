@@ -491,6 +491,15 @@ let test_put_dedup_wire_json_and_integrity () =
         (Filename.concat (Filename.concat (A.root_dir store) "blobs") shard)
         meta1.sha256
     in
+    let first = A.get_byte_range_chunks store ~id:meta1.id ~start:0 ~length:(String.length png)
+        ~chunk_bytes:1 |> Result.get_ok |> Option.get in
+    let replacement = bpath ^ ".replacement" in
+    Out_channel.with_open_bin replacement (fun oc ->
+      output_string oc (String.make (String.length png) 'x'));
+    Unix.rename replacement bpath;
+    (match (Option.get first.next_chunk) () with
+     | Error (A.Read_failed _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a continuation must reject a different file of the same length");
     let oc = open_out_bin bpath in
     output_string oc (png ^ "corrupt");
     close_out oc;
@@ -1255,7 +1264,26 @@ let test_video_aliases_limits_and_poster () =
     (match A.get_video_poster store ~meta:m_midi1 ~raw_bytes:minimal_midi with
      | Error (A.Not_an_image "audio/midi") -> ()
      | Ok _ | Error _ -> Alcotest.fail "expected Not_an_image on MIDI");
-    (* get_byte_range reads exact slice via seek_in and rejects out-of-bounds/negative *)
+    (* The single-slice reader and the streamed reader have the same bounds. *)
+    let read = A.get_byte_range_chunks store ~id:m_midi1.id in
+    let start = 1 and length = String.length minimal_midi - 2 in
+    List.iter (fun chunk_bytes ->
+      let rec drain acc (part : A.range_chunk) =
+        Alcotest.(check bool) "a nonempty range advances within the window" true
+          (String.length part.chunk_data > 0 && String.length part.chunk_data <= chunk_bytes);
+        let acc = part.chunk_data :: acc in
+        match part.next_chunk with
+        | None -> String.concat "" (List.rev acc)
+        | Some read -> drain acc (Result.get_ok (read ()))
+      in
+      let first = read ~start ~length ~chunk_bytes |> Result.get_ok |> Option.get in
+      Alcotest.(check string) "neither missing nor repeated bytes at a window boundary"
+        (String.sub minimal_midi start length) (drain [] first))
+      [ 1; 5; length; length + 1 ];
+    Alcotest.(check bool) "a non-advancing window is refused" true
+      (Result.is_error (read ~start ~length ~chunk_bytes:0));
+    Alcotest.(check (option string)) "the empty existence probe still works" (Some "")
+      (A.get_byte_range store ~id:m_midi1.id ~start:0 ~length:0 |> Result.get_ok);
     (match A.get_byte_range store ~id:m_midi1.id ~start:0 ~length:4 with
      | Ok (Some slice) -> Alcotest.(check string) "get_byte_range head" "MThd" slice
      | Ok None | Error _ -> Alcotest.fail "expected MThd head slice");

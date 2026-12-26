@@ -49,7 +49,7 @@ proofs/keeper_fork	MascKeeperFork	KeeperForkLaws.v	keeper_fork_laws	lib/keeper_s
 proofs/approved_effect	MascApprovedEffect	ApprovedEffectLaws.v	approved_effect_laws	lib/keeper	23
 proofs/runtime_walk	MascRuntimeWalk	RuntimeWalkLaws.v	runtime_walk_laws	lib/runtime_walk_laws	21
 proofs/failure_progress	MascFailureProgress	FailureProgressLaws.v	failure_progress_laws	lib/failure_progress_laws	42
-proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	48
+proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	51
 proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membership_laws	lib/group_membership_laws	17
 proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	127
 proofs/quiz_questions	MascQuizQuestions	QuizQuestionLaws.v	quiz_question_laws	lib/quiz_question_laws	4
@@ -70,7 +70,7 @@ proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comp
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
 proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	10
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	50
-proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	29
+proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	36
 proofs/radio_asks	MascRadioAsks	RadioAsksLaws.v	radio_asks_laws	lib/radio_asks_laws	11
 proofs/radio_briefs	MascRadioBriefs	RadioBriefsLaws.v	radio_briefs_laws	lib/radio_briefs_laws	16
 proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radio_shifts_laws	43
@@ -81,12 +81,13 @@ proofs/radio_panel	MascRadioPanel	RadioPanelLaws.v	radio_panel_laws	lib/radio_pa
 proofs/radio_requests	MascRadioRequests	RadioRequestsLaws.v	radio_requests_laws	lib/radio_requests_laws	16
 proofs/radio_news	MascRadioNews	RadioNewsLaws.v	radio_news_laws	lib/radio_news_laws	18
 proofs/radio_heard	MascRadioHeard	RadioHeardLaws.v	radio_heard_laws	lib/radio_heard_laws	14
-proofs/radio_scripts	MascRadioScripts	RadioScriptsLaws.v	radio_scripts_laws	lib/radio_scripts_laws	14
+proofs/radio_reserve	MascRadioReserve	RadioReserveLaws.v	radio_reserve_laws	lib/radio_reserve_laws	10
+proofs/radio_scripts	MascRadioScripts	RadioScriptsLaws.v	radio_scripts_laws	lib/radio_scripts_laws	18
 proofs/radio_reports	MascRadioReports	RadioReportsLaws.v	radio_reports_laws	lib/radio_reports_laws	9
 proofs/radio_audience	MascRadioAudience	RadioAudienceLaws.v	radio_audience_laws	lib/radio_audience_laws	22
 proofs/radio_calls	MascRadioCalls	RadioCallsLaws.v	radio_calls_laws	lib/radio_calls_laws	9
 proofs/radio_voices	MascRadioVoices	RadioVoicesLaws.v	radio_voices_laws	lib/radio_voices_laws	7
-proofs/radio_worker	MascRadioWorker	RadioWorkerLaws.v	radio_worker_laws	lib/radio_worker_laws	6
+proofs/radio_worker	MascRadioWorker	RadioWorkerLaws.v	radio_worker_laws	lib/radio_worker_laws	11
 proofs/radio_bulletins	MascRadioBulletins	RadioBulletinsLaws.v	radio_bulletins_laws	lib/radio_bulletins_laws	12
 proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radio_themes_laws	10
 proofs/radio_reel	MascRadioReel	RadioReelLaws.v	radio_reel_laws	lib/radio_reel_laws	10

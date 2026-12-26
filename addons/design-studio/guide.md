@@ -45,7 +45,8 @@ var(--title-size). A page without one is drawn too, but cannot be mixed with oth
   from. No reason is better than one made up.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
   line lead edges boxes nest screens radius shadows motion. Three to five are enough.
-- The words below are shared: designs that use them can wear each other's colours and letters.
+- The words below are shared: designs that use them can wear each other's colours and letters. What went
+  out of a design, such as ferry-ticket@1.0.0, is open to you: give it as `foundation`, or in `take`.
   colour  paper paper.alt ink ink.soft rule accent accent.ink
   type    title.face text.face title.weight head.weight text.weight title.lead text.lead title.track
   scale   title.size head.size lead.size text.size note.size
@@ -64,5 +65,10 @@ THEN
 - design_show puts one to five drafts before a person. Let them differ in what comes first and in how
   they are built; one page in three colours is one choice. The answer comes as that person's message.
   Then read the design: they may have left words at places of the pictures, too.
+- design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
+  components, pictures and fonts. They say who chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
+
+MORE is in the skill design-studio: directions when drafts come out alike, what gives a page its form, every
+line of a foundation, Korean type, cards, posters, slides and screens to work with.

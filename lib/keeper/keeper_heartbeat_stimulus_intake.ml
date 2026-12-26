@@ -135,8 +135,8 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
   | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-  | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Patchbay_event _ ->
+  | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Check_run_finished _
+  | Keeper_event_queue.Patchbay_event _ ->
   let read_result = pending_board_event_of_stimulus ~base_path ~meta_after_triage stim in
   match read_result with
   | Ok _ -> classify_pending_board_event_result read_result
@@ -253,7 +253,6 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _ ->
     (* No dedicated turn_reason: like the other async-completion wakes, the
@@ -409,24 +408,6 @@ let observe_single_heartbeat_stimulus
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Tool_result_ready _
     | Keeper_event_queue.Fork_completed _ ->
-      pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
-    | Keeper_event_queue.Composition_completed cc ->
-      (* Same shape as [Delegate_completed]: work this Keeper started and did
-         not wait for has settled, surfaced as a pending_board_event so this
-         turn acts on it instead of the Keeper having to remember the id. *)
-      (match cc.cc_terminal with
-       | Keeper_event_queue.Composition_failed _
-       | Keeper_event_queue.Composition_cancelled _ -> Log.Keeper.warn
-       | Keeper_event_queue.Composition_succeeded -> Log.Keeper.info)
-        "turn entry: composition result observed request_id=%s tool=%s \
-         outcome=%s (keeper=%s)"
-        cc.cc_request_id
-        cc.cc_tool
-        (match cc.cc_terminal with
-         | Keeper_event_queue.Composition_succeeded -> "succeeded"
-         | Keeper_event_queue.Composition_failed _ -> "failed"
-         | Keeper_event_queue.Composition_cancelled _ -> "cancelled")
-        meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Task_outcome _ ->
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
@@ -585,7 +566,6 @@ let row_owner ~base_path (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Task_cancelled _
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
@@ -688,7 +668,6 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Task_cancelled _
          | Keeper_event_queue.Workspace_message _
          | Keeper_event_queue.Delegate_completed _
-         | Keeper_event_queue.Composition_completed _
          | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
          | Keeper_event_queue.Fork_completed _
          | Keeper_event_queue.Task_outcome _
@@ -917,9 +896,8 @@ let reconcile_spent_source
   (* An answer that has arrived cannot be un-sent, so the selection stays worth
      a turn. *)
   | Delegate_completed _
-  (* A settled composition cannot un-settle, so the selection stays worth a
-     turn. *)
-  | Composition_completed _ | Check_run_finished _ | Fork_completed _
+  (* A settled run cannot un-settle, so the selection stays worth a turn. *)
+  | Check_run_finished _ | Fork_completed _
   (* The event happened; nothing settles the row elsewhere. *)
   | Patchbay_event _ ->
     Ok Selection_actionable
@@ -1038,8 +1016,8 @@ let intake_row (selection : Keeper_event_queue_state.pending_selection) =
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ | Bootstrap
   | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
+  | Workspace_message _ | Delegate_completed _ | Tool_result_ready _ | Check_run_finished _
+  | Task_outcome _ | Patchbay_event _ ->
     News (Keeper_event_queue.continuation_channel_of_payload selection.source.payload)
 
 let source_scope ~keeper_name selection =
@@ -1121,7 +1099,6 @@ let intake_for_wake
            | Keeper_event_queue.Task_cancelled _
            | Keeper_event_queue.Workspace_message _
            | Keeper_event_queue.Delegate_completed _
-           | Keeper_event_queue.Composition_completed _
            | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
            | Keeper_event_queue.Fork_completed _
            | Keeper_event_queue.Task_outcome _
@@ -1162,7 +1139,6 @@ let intake_for_wake
     | Keeper_event_queue.Task_cancelled _
     | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _
-    | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _
@@ -1368,7 +1344,9 @@ let intake_for_wake
              | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Connector_attention _
              | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Completion_authority_rejected _
              | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-             | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
+             | Keeper_event_queue.Delegate_completed _
+             | Keeper_event_queue.Tool_result_ready _
+             | Keeper_event_queue.Check_run_finished _
              | Keeper_event_queue.Fork_completed _
              | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
            in
@@ -1589,7 +1567,6 @@ let intake_for_wake
             | Keeper_world_observation.Work_event _
             | Keeper_world_observation.Delegate_completed _
             | Keeper_world_observation.Ask_answered_row _
-            | Keeper_world_observation.Composition_completed
             | Keeper_world_observation.Fork_completed _ ->
               Log.Keeper.info
                 "turn entry: promoted queued observation post_id=%s keeper=%s"

@@ -2,54 +2,79 @@
 
     Synchronous operations, except that {!list} waits for its pool job.
     Stores:
-    - run.json (metadata)
-    - plan.md
+    - run.json (committed plan and metadata)
+    - revisions/<number>.json (earlier records)
+    - plan.md (local projection)
 *)
 
 open Workspace_utils
+open Result.Syntax
 
 (** Run metadata *)
 type run_record = {
   task_id: string;
   agent_name: string option;
   plan: string;
+  previous_revision: int option;
   created_at: string;
   updated_at: string;
 }
 
 type error =
   | Invalid_task_id of { task_id : string; detail : string }
+  | Invalid_text of string
   | Missing_run of { task_id : string; path : string }
+  | Missing_revision of { task_id : string; revision : int }
   | Invalid_run of { task_id : string; path : string }
+  | Unreadable_run of string
+  | Publication_refused of lease_commit_refusal
   | Storage_failure of string
 
 let error_to_string = function
   | Invalid_task_id { task_id; detail } ->
     Printf.sprintf "Invalid task_id %S: %s" task_id detail
+  | Invalid_text field ->
+    Printf.sprintf "%s must be UTF-8 text without control characters other than newline, return or tab" field
   | Missing_run { task_id; path } ->
     Printf.sprintf
       "No execution run record exists yet for task %s (expected run.json at %s)."
       task_id path
+  | Missing_revision { task_id; revision } ->
+    Printf.sprintf "Task %s has no plan revision %d." task_id revision
   | Invalid_run { task_id; path } ->
-    Printf.sprintf
-      "Failed to parse run.json at %s (task %s) — file exists but \
-       run_record_of_json returned None; check schema drift or truncated write"
-      path task_id
-  | Storage_failure detail -> detail
+    Printf.sprintf "Invalid run record for task %s at %s" task_id path
+  | Publication_refused refusal -> lease_commit_refusal_to_string refusal
+  | Unreadable_run detail | Storage_failure detail -> detail
+
+(* A committed plan must be byte-for-byte the text that was accepted.
+   Reject anything the workspace JSON encoder would change. *)
+let preserves_text s = String.equal s (Safe_ops.sanitize_text_utf8 s)
 
 let validate_task_id task_id : (string, error) result =
   match Validation.Task_id.validate task_id with
   | Ok validated -> Ok (Validation.Task_id.to_string validated)
   | Error detail -> Error (Invalid_task_id { task_id; detail })
 
-let run_record_to_json (r : run_record) : Yojson.Safe.t =
-  `Assoc [
+let revision run = Option.fold ~none:0 ~some:succ run.previous_revision
+
+let record_fields (r : run_record) = [
     ("task_id", `String r.task_id);
     ("agent_name", Json_encode.string_opt r.agent_name);
     ("plan", `String r.plan);
     ("created_at", `String r.created_at);
     ("updated_at", `String r.updated_at);
   ]
+
+(* The initial record has no predecessor. Each later commit names the
+   archived record it replaced. The public number is derived from that link. *)
+let document run =
+  let fields = record_fields run in
+  match run.previous_revision with
+  | None -> `Assoc fields
+  | Some n -> `Assoc (("previous_revision", `Int n) :: fields)
+
+let run_record_to_json run =
+  `Assoc (("revision", `Int (revision run)) :: record_fields run)
 
 (** What {!list} found: every run there is, and the most recently updated
     ones. *)
@@ -64,6 +89,7 @@ let run_row_to_json (r : run_record) : Yojson.Safe.t =
   `Assoc [
     ("task_id", `String r.task_id);
     ("agent_name", Json_encode.string_opt r.agent_name);
+    ("revision", `Int (revision r));
     ("plan_bytes", `Int (String.length r.plan));
     ("created_at", `String r.created_at);
     ("updated_at", `String r.updated_at);
@@ -77,29 +103,44 @@ let run_listing_to_json (l : run_listing) : Yojson.Safe.t =
   ]
 
 let run_record_of_json (json : Yojson.Safe.t) : run_record option =
-  let task_id = Safe_ops.json_string_opt "task_id" json in
-  let created_at = Safe_ops.json_string_opt "created_at" json in
-  let updated_at = Safe_ops.json_string_opt "updated_at" json in
-  match task_id, created_at, updated_at with
-  | Some task_id, Some created_at, Some updated_at ->
-    let agent_name = Safe_ops.json_string_opt "agent_name" json in
-    let plan = Safe_ops.json_string ~default:"" "plan" json in
-    Some { task_id; agent_name; plan; created_at; updated_at }
-  | _ ->
-    Otel_metric_store.inc_counter Otel_metric_store.metric_error_events ~labels:[("type", "parsing")] ();
-    Log.Misc.error "run_of_json: missing required fields (task_id=%s created_at=%s updated_at=%s)"
-      (match task_id with Some s -> s | None -> "(absent)")
-      (match created_at with Some s -> s | None -> "(absent)")
-      (match updated_at with Some s -> s | None -> "(absent)");
-    None
+  let ( let* ) = Option.bind in
+  let* fields = Json_decode_fields.object_fields ~context:"task run"
+      ~required:["task_id"; "created_at"; "updated_at"; "agent_name"; "plan"]
+      ~optional:["previous_revision"] json |> Result.to_option in
+  let* task_id = Safe_ops.json_string_opt "task_id" json in
+  let* created_at = Safe_ops.json_string_opt "created_at" json in
+  let* updated_at = Safe_ops.json_string_opt "updated_at" json in
+  let* plan = Safe_ops.json_string_opt "plan" json in
+  let* agent_name = match List.assoc_opt "agent_name" fields with
+    | Some `Null -> Some None
+    | Some (`String name) -> Some (Some name)
+    | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None -> None in
+  let* previous_revision = match List.assoc_opt "previous_revision" fields with
+    | None -> Some None
+    | Some (`Int n) when n >= 0 && n < max_int -> Some (Some n)
+    | Some _ -> None in
+  if List.for_all preserves_text [task_id; plan; created_at; updated_at]
+     && Option.for_all preserves_text agent_name then
+    Some { task_id; agent_name; plan; created_at; updated_at; previous_revision }
+  else None
 
 let runs_dirname = "runs"
 
 let runs_dir (config : config) =
   Filename.concat (masc_dir config) runs_dirname
 
+(* Backend keys use ':' between path components. '~' is outside the task
+   alphabet, so each namespace separator can be encoded in one byte. *)
+let task_component = String.map (function ':' -> '~' | c -> c)
+
+let task_of_component entry =
+  let task_id = String.map (function '~' -> ':' | c -> c) entry in
+  if String.equal (task_component task_id) entry
+  then Result.to_option (validate_task_id task_id)
+  else None
+
 let run_dir (config : config) task_id =
-  Filename.concat (runs_dir config) task_id
+  Filename.concat (runs_dir config) (task_component task_id)
 
 let run_json_path config task_id =
   Filename.concat (run_dir config task_id) "run.json"
@@ -107,141 +148,115 @@ let run_json_path config task_id =
 let plan_path config task_id =
   Filename.concat (run_dir config task_id) "plan.md"
 
-let ensure_run_dir config task_id =
-  let dir = run_dir config task_id in
-  if not (Sys.file_exists dir) then mkdir_p dir
+let revision_path config task_id n =
+  Filename.concat (Filename.concat (run_dir config task_id) "revisions") (string_of_int n ^ ".json")
 
-let read_text_file path =
-  if Sys.file_exists path then
-    Fs_compat.load_file path
-  else
-    ""
+let save config path run =
+  match write_json_commit_result config path (document run) with
+  | Error detail -> Error (Storage_failure detail)
+  | Ok { mirror_error } ->
+    Option.iter (fun detail -> Log.Misc.warn "run metadata committed; %s" detail) mirror_error;
+    Ok ()
 
-let write_text_file path content =
-  mkdir_p (Filename.dirname path);
-  Fs_compat.save_file path content
+let read_record config ~task_id path =
+  let invalid = Invalid_run { task_id; path } in
+  match read_json_doc config path with
+  | Error (Json_doc_unreadable detail) -> Error (Unreadable_run detail)
+  | Error (Json_doc_unparsable _ | Json_doc_blank) -> Error invalid
+  | Ok None -> Ok None
+  | Ok (Some json) ->
+    match run_record_of_json json with
+    | Some run when String.equal run.task_id task_id -> Ok (Some run)
+    | Some _ | None -> Error invalid
 
-let write_run config (run : run_record) =
-  match validate_task_id run.task_id with
-  | Error _ as err -> err
-  | Ok task_id ->
-    let run = { run with task_id } in
-    let path = run_json_path config task_id in
-    match write_json_commit_result config path (run_record_to_json run) with
-    | Error detail -> Error (Storage_failure detail)
-    | Ok { mirror_error } ->
-      Option.iter
-        (fun detail -> Log.Misc.warn "run metadata committed; %s" detail)
-        mirror_error;
-      Ok ()
+let current config task_id = read_record config ~task_id (run_json_path config task_id)
 
-let read_run config task_id : (run_record, error) result =
-  match validate_task_id task_id with
-  | Error _ as err -> err
-  | Ok task_id ->
-    let path = run_json_path config task_id in
-    if not (path_exists config path) then
-      Error (Missing_run { task_id; path })
-    else
-      match run_record_of_json (read_json config path) with
-      | Some r -> Ok r
-      | None ->
-        Error (Invalid_run { task_id; path })
+let read_run config task_id =
+  let* task_id = validate_task_id task_id in
+  let* found = current config task_id in
+  Option.to_result ~none:(Missing_run {task_id; path = run_json_path config task_id}) found
 
-(* Every writer of [run.json] runs inside this lock: the two that replace the
-   record ([init], the bootstrap in [get]) and the one that rewrites its plan
-   ([update_plan]). A replacement that ran beside a plan update could land
-   between that update's read and its write, and the update then wrote back the
-   record it had read, undoing the replacement. *)
 let with_run_lock config ~task_id f =
-  with_file_lock config (run_json_path config task_id) f
-
-(* The caller holds the [run.json] lock. *)
-let create_run_locked config ~task_id ~agent_name : (run_record, error) result =
-  ensure_initialized config;
-  ensure_run_dir config task_id;
-  let created_at = Masc_domain.now_iso () in
-  let run = {
-    task_id;
-    agent_name;
-    plan = "";
-    created_at;
-    updated_at = created_at;
-  } in
-  (* Create default files *)
-  let plan_file = plan_path config task_id in
-  if not (path_exists config plan_file) then
-    write_text_file plan_file "# Run Plan\n\n";
-  write_run config run |> Result.map (fun () -> run)
-
-let locked_run_result config ~task_id f : (run_record, string) result =
-  try with_run_lock config ~task_id f |> Result.map_error error_to_string with
+  try with_file_lock config (run_json_path config task_id) f with
   | Eio.Cancel.Cancelled _ as e -> raise e
-  | e -> Error (Printexc.to_string e)
+  | e -> Error (Storage_failure (Printexc.to_string e))
 
-(** Initialize run for task *)
-let init config ~task_id ~agent_name : (run_record, string) result =
-  match validate_task_id task_id with
-  | Error err -> Error (error_to_string err)
-  | Ok task_id ->
-    locked_run_result config ~task_id (fun () ->
-      create_run_locked config ~task_id ~agent_name)
+(* Only run.json publishes a new revision. Until that write succeeds the
+   additional copy has the same number as the head. A retry can replace it
+   without hiding any earlier revision. Never read the Markdown projection
+   to decide what committed. *)
+let publish config ~previous run =
+  let* previous_revision = match previous with
+    | None -> Ok None
+    | Some prior ->
+      let n = revision prior in
+      if n = max_int then Error (Storage_failure "run revision number exhausted")
+      else
+        let+ () = save config (revision_path config prior.task_id n) prior in
+        Some n in
+  let next = { run with previous_revision } in
+  Fs_compat.save_file (plan_path config next.task_id) next.plan;
+  let+ () = save config (run_json_path config next.task_id) next in
+  next
 
-(** Update plan.
+let commit_locked config ~previous run =
+  let path = run_json_path config run.task_id in
+  match commit_under_held_lease config path (fun () -> publish config ~previous run) with
+  | Error refusal -> Error (Publication_refused refusal)
+  | Ok result -> result
 
-    The read_run → modify → write_run sequence is a read-modify-write
-    on [run.json]; two concurrent callers (different fibers handling
-    [tool_run] MCP requests for the same task) would each read the
-    same snapshot and the later writer would overwrite the earlier
-    [plan] update.  Wrapped in a [with_file_lock] on [run.json] to
-    serialise those writes.  The [plan.md] mirror at [plan_path] is a
-    single full-content overwrite, so it does not need a separate
-    lock — writing the mirror and the [run.json] record inside the
-    same critical section keeps them consistent. *)
-let update_plan config ~task_id ~content : (run_record, error) result =
-  match validate_task_id task_id with
-  | Error _ as err -> err
-  | Ok task_id ->
-    (try
-       with_run_lock config ~task_id (fun () ->
-         match read_run config task_id with
-         | Error e -> Error e
-         | Ok run ->
-             let updated = { run with plan = content; updated_at = Masc_domain.now_iso () } in
-             let path = plan_path config task_id in
-             write_text_file path content;
-             write_run config updated |> Result.map (fun () -> updated))
-     with
-     | Eio.Cancel.Cancelled _ as e -> raise e
-     | e -> Error (Storage_failure (Printexc.to_string e)))
+let create_run_locked config ~task_id ~agent_name ~previous =
+  let* () =
+    if Option.for_all preserves_text agent_name then Ok () else Error (Invalid_text "agent_name") in
+  ensure_initialized config;
+  mkdir_p (run_dir config task_id);
+  let created_at = Masc_domain.now_iso () in
+  commit_locked config ~previous
+    { task_id; agent_name; plan = ""; previous_revision = None; created_at; updated_at = created_at }
 
-(** Get run details. Missing runs are bootstrapped so resume/read paths do
-    not block autonomous keeper turns before any explicit masc_run_init call. *)
-let get ?agent_name config ~task_id : (Yojson.Safe.t, string) result =
-  match validate_task_id task_id with
-  | Error err -> Error (error_to_string err)
-  | Ok task_id ->
-    (* The existence check and the creation share one critical section, so a run
-       another caller creates and plans in between is read, not replaced. *)
-    let read_or_create_run () =
-      locked_run_result config ~task_id (fun () ->
-        if path_exists config (run_json_path config task_id) then
-          read_run config task_id
-        else
-          create_run_locked config ~task_id ~agent_name)
-    in
-    match read_or_create_run () with
-    | Error e -> Error e
-    | Ok run ->
-      let plan_content =
-        let text = read_text_file (plan_path config task_id) in
-        if text = "" then run.plan else text
-      in
-      let json = `Assoc [
-        ("run", run_record_to_json run);
-        ("plan", `String plan_content);
-      ] in
-      Ok json
+let init config ~task_id ~agent_name =
+  let* task_id = validate_task_id task_id in
+  with_run_lock config ~task_id (fun () ->
+    let* previous = current config task_id in
+    create_run_locked config ~task_id ~agent_name ~previous)
+
+let update_plan config ~task_id ~revise =
+  let* task_id = validate_task_id task_id in
+  with_run_lock config ~task_id (fun () ->
+    let* run = read_run config task_id in
+    let plan = revise run in
+    if not (preserves_text plan) then Error (Invalid_text "plan")
+    else commit_locked config ~previous:(Some run)
+      { run with plan; updated_at = Masc_domain.now_iso () })
+
+(* Selecting an explicit revision never creates a run. Capture the head
+   once: older records cannot be replaced once that head is committed. *)
+let select config ~task_id ~number =
+  let* head = current config task_id in
+  match head with
+  | None -> Error (Missing_revision { task_id; revision = number })
+  | Some run when number < 0 || number > revision run ->
+    Error (Missing_revision { task_id; revision = number })
+  | Some run when number = revision run -> Ok run
+  | Some _ ->
+    let path = revision_path config task_id number in
+    let* saved = read_record config ~task_id path in
+    match saved with
+    | Some run when revision run = number -> Ok run
+    | Some _ | None -> Error (Invalid_run { task_id; path })
+
+let get ?agent_name ?revision config ~task_id =
+  let* task_id = validate_task_id task_id in
+  let+ run = match revision with
+    | Some number -> select config ~task_id ~number
+    | None ->
+      with_run_lock config ~task_id (fun () ->
+        let* found = current config task_id in
+        match found with
+        | Some run -> Ok run
+        | None -> create_run_locked config ~task_id ~agent_name ~previous:None)
+  in
+  `Assoc [("run", run_record_to_json run); ("plan", `String run.plan)]
 
 (* Most recently updated first. A timestamp that does not parse sorts after
    every one that does, so the run still shows and the order stays total. Equal
@@ -263,12 +278,13 @@ let list config ~limit : run_listing =
   if not (Sys.file_exists dir) then
     { total = 0; shown = [] }
   else
-    let entries = Sys.readdir dir |> Array.to_list in
+    let entries = Sys.readdir dir |> Array.to_list |> List.filter_map task_of_component in
     let runs = List.filter_map (fun task_id ->
-      let path = run_json_path config task_id in
-      if path_exists config path then
-        run_record_of_json (read_json config path)
-      else None
+      match current config task_id with
+      | Ok run -> run
+      | Error error ->
+        Log.Misc.warn "cannot list task run: %s" (error_to_string error);
+        None
     ) entries in
     let newest =
       runs

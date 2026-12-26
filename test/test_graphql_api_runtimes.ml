@@ -2,57 +2,14 @@ open Test_graphql_api_fixture
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 
-module Graphql_mounted_fields = Masc.Graphql_mounted_fields
-
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 
-module Runtime_probe_view = Masc.Runtime_probe_view
 
-let write_event_bus_contracts bus =
-  let module Metrics = Masc.Otel_metric_store in
-  let labels capacity =
-    [ "bus", bus
-    ; "purpose", "projection"
-    ; "capacity", string_of_int capacity
-    ; "overflow", "drop_oldest"
-    ]
-  in
-  Metrics.set_gauge Metrics.metric_bus_subscribers ~labels:[ "bus", bus ] 3.;
-  Metrics.set_gauge Metrics.metric_bus_subscriber_depth ~labels:(labels 16) 2.;
-  Metrics.set_gauge Metrics.metric_bus_subscriber_depth ~labels:(labels 32) 4.;
-  Metrics.inc_counter Metrics.metric_bus_subscriber_dropped
-    ~labels:(List.rev (labels 16)) ~delta:0. ();
-  Metrics.set_gauge Metrics.metric_agent_core_bus_capacity
-    ~labels:(List.rev (labels 32)) 64.
-
-let check_event_bus_contracts bus snapshot =
-  let open Yojson.Safe.Util in
-  let buses = snapshot |> member "eventBus" |> to_list in
-  let row = List.find (fun row -> row |> member "bus" |> to_string = bus) buses in
-  let contracts =
-    row |> member "contracts" |> to_list
-    |> List.map (fun c ->
-           ( (c |> member "capacity" |> to_int, c |> member "depth" |> to_int)
-           , ( c |> member "droppedTotal" |> to_int_option
-             , c |> member "capacityTotal" |> to_int_option ) ))
-  in
-  Alcotest.(check (list (pair (pair int int) (pair (option int) (option int)))))
-    "join all labels in any order and preserve zero, missing and contract order"
-    [ (16, 2), (Some 0, None); (32, 4), (None, Some 64) ] contracts
-
-(* 16. Query.runtimeObservables serves all sampled metric families, decimal-string store
-       byte counts, partial/unavailable enum reasons, and RBAC denies Player. *)
-let test_runtime_observables_query_and_coverage () =
-  List.iter
-    (fun (s : Otel_metrics.sample) ->
-      Alcotest.(check bool)
-        ("sample " ^ s.name ^ " is served")
-        true
-        (List.exists (String.equal s.name)
-           Graphql_mounted_fields.runtime_observable_served_metric_names))
-    (Masc.Otel_runtime_observables.For_testing.samples ());
+(* 16. Query.runtimeObservables serves decimal-string store byte counts,
+       partial/unavailable enum reasons, and RBAC denies Player. *)
+let test_runtime_observables_query () =
   with_workspace @@ fun ~base_path ~config ->
   let obs_root = Filename.concat base_path "obs-root" in
   let logs_dir = Filename.concat obs_root "logs" in
@@ -72,32 +29,14 @@ let test_runtime_observables_query_and_coverage () =
       if Sys.file_exists blob_link then Unix.unlink blob_link)
     (fun () ->
       Masc.Otel_runtime_observables.For_testing.reset_store_cache ();
-      let before =
-        exec_ok ~config ~allow_mutations:false
-          "{ runtimeObservables { providerDiagnosticFailuresTotal } }" in
-      let fields = Yojson.Safe.Util.(before |> member "data" |> member "runtimeObservables" |> to_assoc) in
-      Alcotest.(check bool) "the provider counter is present but unobserved before startup" true
-        (List.assoc_opt "providerDiagnosticFailuresTotal" fields = Some `Null);
       ignore
         (Masc.Otel_runtime_observables.For_testing.write_samples_to_store
            ~elapsed:(fun () -> 50.0) ~wall_time:(fun () -> 50.0)
            ~masc_root:obs_root ()
           : int);
-      let bus = "runtime-observables-projection" in
-      write_event_bus_contracts bus;
       let query =
         {|{
             runtimeObservables {
-              lastWriteUnixtime
-              ageSeconds
-              consoleSink { queueDepth droppedTotal }
-              transitionAudit { queueDepth }
-              fd {
-                open
-                limit
-                activeOperations { kind count }
-                resourceErrors { kind error count }
-              }
               stores {
                 store
                 observedAt
@@ -109,12 +48,6 @@ let test_runtime_observables_query_and_coverage () =
                   ... on RuntimeStoreUnavailable { reason }
                 }
               }
-              eventBus {
-                bus
-                subscribers
-                contracts { purpose capacity overflow depth droppedTotal capacityTotal }
-              }
-              pool { idle inflight reuseTotal evictTotal evictFailureTotal createTotal }
             }
           }|}
       in
@@ -123,11 +56,6 @@ let test_runtime_observables_query_and_coverage () =
         exec_ok ~config ~allow_mutations:false query
         |> member "data" |> member "runtimeObservables"
       in
-      Alcotest.(check bool) "lastWriteUnixtime > 0" true
-        ((snap |> member "lastWriteUnixtime" |> to_float) > 0.0);
-      Alcotest.(check bool) "ageSeconds >= 0" true
-        ((snap |> member "ageSeconds" |> to_float) >= 0.0);
-      check_event_bus_contracts bus snap;
       let stores = snap |> member "stores" |> to_list in
       let find_store name =
         match
@@ -172,8 +100,7 @@ let test_runtime_observables_query_and_coverage () =
         ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
         ; ( "verificationRequests"
           , "{ verificationRequests(view: ALL) { truncated } }" )
-        ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
-        ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+        ; ("runtimeObservables", "{ runtimeObservables { __typename } }")
         ; ("dashboardShell", "{ dashboardShell { generatedAt } }")
         ])
 
@@ -636,190 +563,6 @@ let test_runtime_resolved_query () =
              then Some (l |> member "order" |> to_string)
              else None)
            lanes))
-
-(* Query.runtimeProbe hands the probe the server's loop last found over as
-   typed fields: the refresh state, the overall status, each provider's outcome
-   and its transport are enum values, a provider that was not asked says
-   reachable null, the value's age is null before a probe has landed, and
-   [force] reaches the reader as the caller wrote it (inline, as a variable, or
-   left out, which is false). A caller without CanReadState gets an error
-   and the reader is never asked. *)
-let test_runtime_probe_query () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let provider runtime_id ~transport ~status ~http_status ~latency_ms ~error :
-      Runtime_probe_view.provider =
-    { runtime_id
-    ; provider_id = "p-" ^ runtime_id
-    ; provider_display_name = "Provider"
-    ; model_id = "m"
-    ; model_api_name = "m-api"
-    ; protocol = "openai"
-    ; runtime_kind = "http"
-    ; transport
-    ; auth_kind = "env"
-    ; credential_required = true
-    ; auth_present = true
-    ; status
-    ; http_status
-    ; latency_ms
-    ; model_count = None
-    ; content_type = None
-    ; downloaded_bytes = None
-    ; endpoint_url = None
-    ; probe_url = None
-    ; error
-    ; checked_at = "2026-12-12T00:00:00Z"
-    }
-  in
-  let probe =
-    Runtime_probe_view.probe_of_providers
-      ~source:"runtime.toml"
-      ~checked_at:"2026-12-12T00:00:00Z"
-      ~default_runtime_id:(Some "rt-up")
-      [ provider "rt-up" ~transport:Runtime_probe_view.Http
-          ~status:Runtime_probe_view.Reachable
-          ~http_status:(Some 200) ~latency_ms:(Some 12.5) ~error:None
-      ; provider "rt-down" ~transport:Runtime_probe_view.Http
-          ~status:Runtime_probe_view.Network_error
-          ~http_status:None ~latency_ms:(Some 5000.0)
-          ~error:(Some "connection refused")
-      ; provider "rt-cli" ~transport:Runtime_probe_view.Cli
-          ~status:Runtime_probe_view.Skipped_cli
-          ~http_status:None ~latency_ms:None ~error:None
-      ]
-  in
-  let asked = ref [] in
-  let reader ~force : Runtime_probe_view.envelope =
-    asked := force :: !asked;
-    { generated_at = "2026-12-12T00:00:01Z"
-    ; refreshed_at_unix = Some 1790000000.0
-    ; cache_ttl_sec = 30.0
-    ; cache_age_sec = (if force then None else Some 12.5)
-    ; cache_hit = not force
-    ; refresh_state =
-        (if force then Runtime_probe_view.Refresh_warming_up
-         else Runtime_probe_view.Refresh_fresh)
-    ; probe
-    }
-  in
-  let selection =
-    "generatedAt cacheTtlSec cacheAgeSec cacheHit refreshState probe { status \
-     probeOk summary { runtimes probed reachable failed skipped \
-     defaultRuntimeId } providers { runtimeId transport status reachable \
-     httpStatus latencyMs error checkedAt } errors observations limitations }"
-  in
-  let errors json =
-    match json |> member "errors" with `Null -> [] | e -> to_list e
-  in
-  let answered =
-    exec_ok ~config ~runtime_probe:reader
-      (Printf.sprintf "{ runtimeProbe { %s } }" selection)
-  in
-  Alcotest.(check int) "an answered read has no errors" 0
-    (List.length (errors answered));
-  let read = answered |> member "data" |> member "runtimeProbe" in
-  let found = read |> member "probe" in
-  Alcotest.(check (list bool)) "a read that does not say force is not forced"
-    [ false ] !asked;
-  Alcotest.(check string) "the refresh state is an enum value" "FRESH"
-    (read |> member "refreshState" |> to_string);
-  Alcotest.(check (float 0.0)) "the age is the reader's" 12.5
-    (read |> member "cacheAgeSec" |> to_float);
-  Alcotest.(check bool) "cacheHit is the reader's" true
-    (read |> member "cacheHit" |> to_bool);
-  Alcotest.(check string) "some failed and one answered is degraded" "DEGRADED"
-    (found |> member "status" |> to_string);
-  Alcotest.(check bool) "a failure clears probeOk" false
-    (found |> member "probeOk" |> to_bool);
-  let summary = found |> member "summary" in
-  Alcotest.(check (list int)) "the counts the view derived"
-    [ 3; 2; 1; 1; 1 ]
-    (List.map
-       (fun k -> summary |> member k |> to_int)
-       [ "runtimes"; "probed"; "reachable"; "failed"; "skipped" ]);
-  Alcotest.(check string) "the default runtime" "rt-up"
-    (summary |> member "defaultRuntimeId" |> to_string);
-  let by_id id =
-    List.find
-      (fun p -> p |> member "runtimeId" |> to_string = id)
-      (found |> member "providers" |> to_list)
-  in
-  let up = by_id "rt-up" and down = by_id "rt-down" and cli = by_id "rt-cli" in
-  Alcotest.(check string) "a provider's outcome is an enum value" "REACHABLE"
-    (up |> member "status" |> to_string);
-  Alcotest.(check int) "its http status" 200 (up |> member "httpStatus" |> to_int);
-  Alcotest.(check string) "a refused connection" "NETWORK_ERROR"
-    (down |> member "status" |> to_string);
-  Alcotest.(check bool) "a failed provider says reachable false" true
-    (down |> member "reachable" = `Bool false);
-  Alcotest.(check string) "the error text" "connection refused"
-    (down |> member "error" |> to_string);
-  Alcotest.(check string) "the transport is an enum value" "CLI"
-    (cli |> member "transport" |> to_string);
-  Alcotest.(check string) "a provider the probe did not call" "SKIPPED_CLI"
-    (cli |> member "status" |> to_string);
-  Alcotest.(check bool) "a provider that was not asked says reachable null"
-    true
-    (cli |> member "reachable" = `Null);
-  Alcotest.(check bool) "and has no http status" true
-    (cli |> member "httpStatus" = `Null);
-  asked := [];
-  let forced =
-    exec_ok ~config ~runtime_probe:reader
-      (Printf.sprintf "{ runtimeProbe(force: true) { %s } }" selection)
-  in
-  Alcotest.(check (list bool)) "force: true reaches the reader" [ true ] !asked;
-  let warming = forced |> member "data" |> member "runtimeProbe" in
-  Alcotest.(check string) "the refresh state before a probe landed" "WARMING_UP"
-    (warming |> member "refreshState" |> to_string);
-  Alcotest.(check bool) "no value yet has no age" true
-    (warming |> member "cacheAgeSec" = `Null);
-  asked := [];
-  let by_variable =
-    exec_ok ~config ~runtime_probe:reader
-      ~variables_json:(`Assoc [ ("f", `Bool true) ])
-      (Printf.sprintf "query Q($f: Boolean) { runtimeProbe(force: $f) { %s } }"
-         selection)
-  in
-  Alcotest.(check int) "a force given as a variable answers" 0
-    (List.length (errors by_variable));
-  ignore
-    (exec_ok ~config ~runtime_probe:reader
-       (Printf.sprintf "{ runtimeProbe(force: false) { %s } }" selection));
-  Alcotest.(check (list bool)) "a variable and an explicit false reach the reader"
-    [ true; false ] (List.rev !asked);
-  (* A forced read wakes the probe loop, so a caller the gate turns away must
-     not reach the reader. *)
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let player = { worker with Auth_gate.role = Masc_domain.Player } in
-  let ps_id =
-    id_or_fail "ps_id" (Authz_types.Permission_set_id.of_string "ps-no-read-state")
-  in
-  let narrowed =
-    make_worker_caller
-      ~narrowing:
-        (Auth.Narrowed_by
-           { permission_set_id = ps_id
-           ; name = "tasks-write-only"
-           ; permissions =
-               Authz_permission_set_event.Permissions.of_list
-                 [ Masc_domain.CanAddTask ]
-           })
-      ()
-  in
-  asked := [];
-  List.iter
-    (fun (label, caller) ->
-      let denied =
-        exec_ok ~config ~caller ~runtime_probe:reader
-          (Printf.sprintf "{ runtimeProbe(force: true) { %s } }" selection)
-      in
-      Alcotest.(check bool) (label ^ " is refused") true
-        (List.length (errors denied) >= 1);
-      Alcotest.(check (list bool)) (label ^ " never reaches the reader") []
-        !asked)
-    [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
 
 (* Query.runtimeMetrics exposes bucketMinutes, attributedReadings and per-runtime
    readingCount from Runtime_metrics_history and Model_inference_metrics. *)
@@ -1373,8 +1116,8 @@ let test_runtime_accounts_query () =
 let suites =
   let open Alcotest in
   [ ( "runtimeObservables"
-    , [ test_case "served metric coverage, decimal byte strings, store enums, and player RBAC"
-            `Quick test_runtime_observables_query_and_coverage
+    , [ test_case "decimal byte strings, store enums, and player RBAC"
+            `Quick test_runtime_observables_query
       ] )
   ; ( "runtime"
     , [ test_case "mcpClients sorting, timestamp provenance, node round-trip"
@@ -1387,10 +1130,6 @@ let suites =
   ; ( "runtimeAccounts"
     , [ test_case "lists the accounts typed, with their windows or since when they have been silent"
             `Quick test_runtime_accounts_query
-      ] )
-  ; ( "runtimeProbe"
-    , [ test_case "hands the loop's probe over typed and passes force through"
-            `Quick test_runtime_probe_query
       ] )
   ; ( "runtimeMetrics"
     , [ test_case "exposes bucketMinutes, attributedReadings and per-runtime readingCount"

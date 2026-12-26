@@ -1,6 +1,6 @@
 /**
  * Playback for the audio, MIDI, video and YouTube entries of a Board post's
- * typed `attachments` argument (`meta.attachments`). These are not workspace
+ * typed `attachments` argument (`BoardPost.media`). These are not workspace
  * attachments: an entry is an https URL or a Tool_blob_store sha256, so they
  * do not go through `<AttachmentGallery>` and its same-origin media paths.
  *
@@ -35,7 +35,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import type { BoardTypedMedia } from '../../api/board'
+import { graphql, useFragment } from 'react-relay'
+import type {
+  BoardPostMediaKind,
+  BoardTypedMedia_media$data,
+  BoardTypedMedia_media$key,
+} from '../../__generated__/BoardTypedMedia_media.graphql'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { parseYoutubeUrl } from '../../lib/keeper-media'
@@ -44,6 +49,72 @@ import { MidiScorePlayer } from '../common/alphatab-score'
 import { YoutubeEmbedCard } from './attachment-cards'
 import { formatAttachmentBytes } from './validation'
 import { formatAudioTime } from './audio-waveform'
+
+const mediaFragment = graphql`
+  fragment BoardTypedMedia_media on BoardPostMedia @relay(plural: true) {
+    __typename
+    ... on BoardPostMediaArtifact {
+      kind
+      name
+      sha256
+      bytes
+    }
+    ... on BoardPostMediaUrl {
+      kind
+      name
+      url
+    }
+  }
+`
+
+export interface PlayableMedia {
+  readonly kind: 'audio' | 'midi' | 'video' | 'youtube'
+  readonly label: string
+  readonly source:
+    | { readonly kind: 'url'; readonly url: string }
+    | { readonly kind: 'artifact'; readonly sha256: string; readonly bytes: number }
+}
+
+function playerOf(kind: BoardPostMediaKind): PlayableMedia['kind'] | null {
+  switch (kind) {
+    case 'AUDIO': return 'audio'
+    case 'MIDI': return 'midi'
+    case 'VIDEO': return 'video'
+    case 'YOUTUBE': return 'youtube'
+    case 'IMAGE':
+    case 'EXTERNAL_LINK':
+    case 'FILE':
+    case 'SCORE':
+      return null
+    default: {
+      const unnamed: '%future added value' = kind
+      void unnamed
+      return null
+    }
+  }
+}
+
+function playable(entry: BoardTypedMedia_media$data[number]): readonly PlayableMedia[] {
+  switch (entry.__typename) {
+    case 'BoardPostMediaUrl': {
+      const kind = playerOf(entry.kind)
+      if (kind === null) return []
+      return [{ kind, label: entry.name || entry.url, source: { kind: 'url', url: entry.url } }]
+    }
+    case 'BoardPostMediaArtifact': {
+      const kind = playerOf(entry.kind)
+      // A YouTube entry is a link to a video hosted elsewhere. A stored file is not one and could not play.
+      if (kind === null || kind === 'youtube') return []
+      const { sha256, bytes } = entry
+      return [{ kind, label: entry.name || `sha256:${sha256.slice(0, 12)}`, source: { kind: 'artifact', sha256, bytes } }]
+    }
+    default: {
+      const unnamed: '%other' = entry.__typename
+      void unnamed
+      return []
+    }
+  }
+}
 
 // Decoding draws the whole file into PCM memory, so stored audio above this
 // budget keeps the plain player. URL audio is never fetched by us, and MIDI
@@ -111,7 +182,7 @@ async function decodeWaveformPeaks(buffer: ArrayBuffer): Promise<number[] | null
   }
 }
 
-async function fetchMediaBytes(source: BoardTypedMedia['source'], signal: AbortSignal): Promise<ArrayBuffer> {
+async function fetchMediaBytes(source: PlayableMedia['source'], signal: AbortSignal): Promise<ArrayBuffer> {
   // The workspace token goes only to this server, never to an external URL.
   const response = source.kind === 'artifact'
     ? await fetch(resolveWorkspaceUrl(`/api/v1/artifact-bytes/${source.sha256}`), {
@@ -170,7 +241,7 @@ function BoardTypedMediaCard({
   media,
   workspaceEpoch,
 }: {
-  readonly media: BoardTypedMedia
+  readonly media: PlayableMedia
   readonly workspaceEpoch: number
 }) {
   const [bytes, setBytes] = useState<Uint8Array | null>(null)
@@ -192,7 +263,7 @@ function BoardTypedMediaCard({
   const { kind, label, source } = media
   const playable = canAccessMemberWorkspace(authSession.value)
   if (kind === 'youtube') {
-    // `typedMediaOf` lets only a URL through for YouTube.
+    // `playable` lets only a URL through for YouTube.
     return source.kind === 'url'
       ? html`<${BoardTypedYoutubeCard} label=${label} url=${source.url} playable=${playable} />`
       : null
@@ -371,11 +442,11 @@ function BoardTypedMediaCard({
   `
 }
 
-export function BoardTypedMediaList({
+export function BoardMediaCards({
   media,
   workspaceEpoch = currentSessionEpoch(),
 }: {
-  readonly media: readonly BoardTypedMedia[]
+  readonly media: readonly PlayableMedia[]
   readonly workspaceEpoch?: number
 }) {
   if (media.length === 0) return null
@@ -392,4 +463,10 @@ export function BoardTypedMediaList({
       </div>
     </div>
   `
+}
+
+/** The entries that play. The rest are not drawn here. */
+export function BoardTypedMediaList(props: { readonly media: BoardTypedMedia_media$key }) {
+  const media = useFragment(mediaFragment, props.media)
+  return html`<${BoardMediaCards} media=${media.flatMap(playable)} />`
 }

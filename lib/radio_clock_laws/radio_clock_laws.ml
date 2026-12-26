@@ -1136,3 +1136,8 @@ let world_of scale now hold0 cut0 p f r o active ends =
   (seconds o.of_song); w_news = (seconds o.of_news); w_report =
   (seconds o.of_report); w_part = (seconds o.of_part); w_ambience =
   o.of_ambience; w_listener = listener }
+
+(** val stage_audio : bool -> bool -> bool -> bool -> bool -> bool -> bool **)
+
+let stage_audio audio apple spotify video shown local_video =
+  (||) ((||) ((||) ((||) audio apple) spotify) ((&&) video shown)) local_video

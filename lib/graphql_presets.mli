@@ -9,18 +9,11 @@ val model_request_value_typ :
 val model_job_lack_typ :
   (Graphql_request_context.ctx, Models_view.job_lack option) Gql_field_error.Schema.typ
 
-type preset_prompt_file_row =
-  { ppf_key : string
-  ; ppf_path : string option
-  ; ppf_source : Prompt_registry_types.prompt_source
-  }
-
 type preset_detail_found =
   { pdf_snapshot : Prompt_preset.snapshot
   ; pdf_directory : string
   ; pdf_saved_settings : (bool, string) result
   ; pdf_jobs_back_to_default : Prompt_preset.back_to_default list option
-  ; pdf_prompt_files : preset_prompt_file_row list
   ; pdf_default_prompts : Prompt_preset.default_comparison
   }
 

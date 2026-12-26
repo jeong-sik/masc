@@ -761,7 +761,6 @@
   test_keeper_toml
   test_runtime_toml_overrides
   test_runtime_provider_auth_headers
-  test_dashboard_runtime_probe_nonblocking
   test_keeper_tool_policy_masc_surface
   test_keeper_capability_probe
   test_keeper_provider_subcall
@@ -814,7 +813,6 @@
   test_keeper_tool_call_sse_io_preview
   test_keeper_tool_descriptor_registry_integrity
   test_keeper_skill_catalog
-  test_keeper_tool_kind
   test_voice_command_descriptor_parity
   test_disk_hygiene_script
   test_run_local_script
@@ -1144,7 +1142,6 @@
   test_keeper_toml
   test_runtime_toml_overrides
   test_runtime_provider_auth_headers
-  test_dashboard_runtime_probe_nonblocking
   test_keeper_tool_policy_masc_surface
   test_keeper_capability_probe
   test_keeper_provider_subcall
@@ -1200,7 +1197,6 @@
   test_observability_redact
   test_keeper_tool_call_sse_io_preview
   test_keeper_tool_descriptor_registry_integrity
-  test_keeper_tool_kind
   test_voice_command_descriptor_parity
   test_disk_hygiene_script
   test_run_local_script
@@ -1926,7 +1922,6 @@
   test_dashboard_keeper_cost_aggregates
   test_keeper_tool_call_view
   test_keeper_activity_summary
-  test_runtime_probe_view
   test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
@@ -2055,7 +2050,6 @@
   test_dashboard_keeper_cost_aggregates
   test_keeper_tool_call_view
   test_keeper_activity_summary
-  test_runtime_probe_view
   test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
@@ -2187,7 +2181,7 @@
   masc.agent_core.digest
   masc.tool_metrics_store
   masc.json_encode)
- (deps ../bin/main_eio.exe fixtures/skill-ledger-async-actions.json
+ (deps ../bin/main_eio.exe
   (source_tree %{workspace_root}/config/prompts)))
 
 ; Task moves reach the Task observer after the backlog lock, in commit order.
@@ -2811,7 +2805,6 @@
 (include stanzas/test_patchbay_run_from_a_tool_call.inc)
 (include stanzas/test_patchbay_patch_owner.inc)
 (include stanzas/test_patchbay_stateless_routing.inc)
-(include stanzas/test_graphql_patchbay_jack_parts.inc)
 (include stanzas/test_patchbay_templates.inc)
 (include stanzas/test_patchbay_scenarios_walk.inc)
 (include stanzas/test_patchbay_workshop_templates.inc)
@@ -3477,7 +3470,7 @@
 (test
  (name test_graphql_spec_validation)
  (modules test_graphql_spec_validation)
- (libraries masc_test_deps masc.goal_measure graphql_parser))
+ (libraries masc_test_deps graphql_parser))
 
 (include stanzas/test_graphql_goal_verification_run_links.inc)
 (include stanzas/test_graphql_gate.inc)
@@ -3546,6 +3539,11 @@
  (name test_tui_graphql_keeper_costs)
  (modules test_tui_graphql_keeper_costs)
  (libraries masc_test_deps masc_tui_core masc_tui_protocol yojson))
+
+(test
+ (name test_tui_graphql_keeper_memory_health)
+ (modules test_tui_graphql_keeper_memory_health)
+ (libraries masc_test_deps masc_tui_protocol yojson))
 
 (test
  (name test_tui_graphql_keeper_tool_calls)
@@ -4163,6 +4161,7 @@
 (include stanzas/test_graphql_runtime_tools_usage.inc)
 (include stanzas/test_graphql_logs_and_keeper_memory.inc)
 (include stanzas/test_graphql_ops_core.inc)
+(include stanzas/test_graphql_goal_confirmation.inc)
 (include stanzas/test_graphql_lane_addons.inc)
 (include stanzas/test_graphql_merged_activity.inc)
 
@@ -5060,7 +5059,7 @@
 (test
  (name test_lane_addon_store_query)
  (modules test_lane_addon_store_query)
- (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest masc.fs_compat))
+ (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest masc.fs_compat file_cache_fixture))
 
 (test
  (name test_lane_addon_resource_events)
@@ -5883,6 +5882,9 @@
 (include stanzas/test_design_studio_trouble.inc)
 (include stanzas/test_design_studio_rounds.inc)
 (include stanzas/test_design_studio_board.inc)
+(include stanzas/test_design_studio_releases.inc)
+(include stanzas/test_design_studio_went_out.inc)
+(include stanzas/test_design_studio_pack.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

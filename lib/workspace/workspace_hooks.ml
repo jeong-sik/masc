@@ -260,7 +260,7 @@ let tool_assigned_fn
 (** Wall-clock latency of a successfully committed
     [Workspace_broadcast.broadcast], including
     [next_seq] (state.json file lock + read + write), agent.json read
-    for the cache-invariant check, msg.json write, [backend_publish],
+    for the cache-invariant check, msg.json write,
     [emit_message_activity], and the [on_broadcast_mention] callback.
     Labelled by [msg_type] so [cache_invalidated] follow-ups (which
     skip the agent.json read + use the rewritten content) are

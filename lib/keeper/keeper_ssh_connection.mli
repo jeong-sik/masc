@@ -52,6 +52,9 @@ type ended =
   ; said : string  (** What [ssh -M] wrote to its stderr. *)
   }
 
+val ended_to_string : ended -> string
+(** Why, for a person, and then what [ssh -M] said. *)
+
 type change =
   | Opened of Exec_ssh_protocol.probe
   | Not_opened of ended
@@ -86,6 +89,8 @@ type no_lease =
   | No_connection of ended
       (** It could not be opened, or was over before it could be used. *)
 
+val no_lease_to_string : no_lease -> string
+
 val borrow : sw:Eio.Switch.t -> t -> (lease, no_lease) result
 (** The open connection, or the next one once it has opened, until [sw]
     finishes. Reads both files first, so a replaced key counts from the next
@@ -118,6 +123,10 @@ type outcome =
       ; stdout : string
       ; stderr : string
       }  (** The request was written and this host lost the [ssh -S]. *)
+
+val refused : outcome -> bool
+(** The connection was up and could not run the command: the machine refused
+    the session, or the socket is gone. Nothing was sent. *)
 
 val run :
   lease ->

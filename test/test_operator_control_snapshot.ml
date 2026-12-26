@@ -569,9 +569,6 @@ let test_failing_keeper_is_probed_and_stays_recoverable () =
     (failing |> member "recoverable" |> to_bool);
   Alcotest.(check bool) "its keepalive is still running" true
     (failing |> member "keepalive_running" |> to_bool);
-  Alcotest.(check string) "its status word stays active: it is still turning"
-    "active"
-    (Keeper_status_runtime.keeper_surface_status ~diagnostic:failing);
   Alcotest.(check string) "the same keeper in Running is sent a message"
     "direct_message"
     (running |> member "next_action_path" |> to_string);

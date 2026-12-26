@@ -42,17 +42,6 @@ let execution_to_string = function
   | Terminal -> "terminal"
 ;;
 
-type tool_kind =
-  | Atomic_tool
-  | Composition_tool
-  | Async_composition_tool
-
-let tool_kind_to_string = function
-  | Atomic_tool -> "atomic"
-  | Composition_tool -> "composition"
-  | Async_composition_tool -> "async_composition"
-;;
-
 type identity_validation =
   | Validate_once_before_translation
   | Validate_once_after_translation
@@ -162,7 +151,6 @@ type t =
   ; schema_check : schema_check
   ; model_output_projection : Tool_output.model_projection
   ; execution : execution
-  ; tool_kind : tool_kind
   ; policy : policy
   ; executor : executor
   ; backend : backend
@@ -618,7 +606,6 @@ let descriptor
       ~input_schema
       ?(model_output_projection = Tool_output.default_model_projection)
       ?(ordinary_execution_mode = Serial)
-      ?(tool_kind = Atomic_tool)
       ~policy
       ~executor
       ~backend
@@ -740,7 +727,6 @@ let descriptor
   ; schema_check = check_input_schema ~tool_name:internal_name input_schema
   ; model_output_projection
   ; execution
-  ; tool_kind
   ; policy
   ; executor
   ; backend
@@ -2702,7 +2688,6 @@ let route_evidence_json d =
      ; "sandbox", `String (sandbox_to_string d.sandbox)
      ; "runtime_handler", `String (runtime_handler_to_string d.runtime_handler)
      ; "execution", `String (execution_to_string d.execution)
-     ; "tool_kind", `String (tool_kind_to_string d.tool_kind)
      ; "receipt_labels", receipt_labels_json d
      ; "eval_tags", eval_tags_json d
      ]
@@ -2737,7 +2722,6 @@ let discovery_fields d =
    ; "sandbox", `String (sandbox_to_string d.sandbox)
    ; "runtime_handler", `String (runtime_handler_to_string d.runtime_handler)
    ; "execution", `String (execution_to_string d.execution)
-   ; "tool_kind", `String (tool_kind_to_string d.tool_kind)
    ; "policy", discovery_policy_json d.policy
    ; "schema_shape", Tool_input_validation.schema_shape_json d.input_schema
    ]

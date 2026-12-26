@@ -2,8 +2,8 @@
     (RFC a-window-summary-starts-from-counted-facts §3.2).
 
     Every number is counted from the tool-call ledger and the turn log.
-    Only [Tool_call] rows are calls: a [Composition_run] sums calls already
-    counted and a [Lifecycle_event] is a step inside one, so both are left out.
+    Only [Tool_call] rows are calls: a [Lifecycle_event] is a step inside one,
+    so it is left out.
     Nothing here judges a count: how a turn ended is the turn log's own value,
     and the lists are ordered by how many calls they hold. *)
 
@@ -69,8 +69,8 @@ type t =
   }
 
 val calls : Keeper_tool_call_view.row list -> Keeper_tool_call_view.row list
-(** The rows that record a tool call, in order. Composition runs and
-    lifecycle events are not calls and are not counted. *)
+(** The rows that record a tool call, in order. Lifecycle events are
+    not calls and are not counted. *)
 
 val count :
   keeper:string ->

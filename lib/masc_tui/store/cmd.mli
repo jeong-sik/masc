@@ -54,13 +54,11 @@ type get_request =
       (** The PNG a machine view draws after its stream announced a frame. *)
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
-  | Get_board_feed of {
-      filter : Wire_board.Feed_filter.t;
-      limit : int option;
-      offset : int option;
-    }
+  | Get_board_feed of { filter : Wire_board.Feed_filter.t }
+      (** The one read of the slot that Pulse and the Board tab both draw. Every
+          caller asks for the same number of posts. *)
   | Get_board_hearths
-  | Get_board_thread of { post_id : string; comment_limit : int option }
+  | Get_board_thread of { post_id : string }
   | Get_wiki_index
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }
@@ -226,7 +224,7 @@ type get_request =
   | Get_preset_show of { name : string }
   (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_goal_confirmation of { goal_id : string }
+  | Get_goal_confirmation of { goal_id : string; node_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
       instance_id : string;
@@ -271,7 +269,10 @@ type post_request =
       note : string option;
       expected_workspace : Wire_common.expected_workspace;
     }
-  | Post_goal_confirmation of Wire_goals.goal_confirmation_request
+  | Post_goal_confirmation of {
+      goal_id : string;
+      proof : Wire_goal_confirmation.proof;
+    }
   | Post_verification_verdict of {
       task_id : string;
       verification_id : string;

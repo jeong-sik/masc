@@ -163,6 +163,25 @@ let test_resolve_event_identity_maps_author_names () =
    | Slack_gateway_state.Message_create { user_name; _ } ->
      check (option string) "no directory keeps the raw absence" None user_name
    | _ -> fail "message event mapped to another variant");
+  with_temp_base "slack-connect-names" (fun base_dir ->
+    let observe sender_team_id user_name =
+      let incoming = match event with
+        | Slack_gateway_state.Message_create m ->
+          Slack_gateway_state.Message_create { m with team_id = Some "TLOCAL"; sender_team_id; user_name }
+        | _ -> fail "not a message" in
+      match Server_slack_names.remember_resolved_names ~base_dir incoming with
+      | Slack_gateway_state.Message_create m ->
+        check (option string) "rendering keeps the actual writer team" sender_team_id m.sender_team_id;
+        m.user_name
+      | _ -> fail "the event kind changed"
+    in
+    let local = Some "TLOCAL" and remote = Some "TREMOTE" in
+    check (option string) "local name" (Some "local") (observe local (Some "local"));
+    check (option string) "no guess from installation" None (observe remote None);
+    check (option string) "name from Slack Connect" (Some "remote") (observe remote (Some "remote"));
+    check (option string) "local fallback" (Some "local") (observe local None);
+    check (option string) "remote fallback" (Some "remote") (observe remote None);
+    check (option string) "unknown team" None (observe None None));
   (* A channel's first mention names its writer too. *)
   let mention =
     Slack_gateway_state.App_mention

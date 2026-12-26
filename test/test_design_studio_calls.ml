@@ -218,28 +218,28 @@ let a_long_text_is_read_to_its_end ~sw folder =
 
 let a_picture_without_room_is_named ~sw folder =
   let run = start ~sw folder ~max_reply_bytes:4_000 in
-  let { text; pictures; refused } = call run "design_draw" (("page", string (String.make 6_000 'x')) :: List.remove_assoc "page" first) in
-  Alcotest.(check bool) "the draft is kept" false refused;
+  let { text; pictures; _ } =
+    does run "design_draw" (("page", string (String.make 6_000 'x')) :: List.remove_assoc "page" first) in
   texts "no picture" [] pictures;
   has text "design_look {\"of\":[\"slow-bread/1\"],\"frame\":\"390\"}"
 
 let declares_observation_effects ~sw folder =
   let open Lane_addon_call_context in
   let port = List.find_opt (fun (tool : Mcp_protocol.Mcp_types.tool) ->
-      String.equal tool.name effects_tool) Tools.all in
+      String.equal tool.name effects_tool) Ports.all in
   (match port with
    | Some tool when supports_effects_tool tool.input_schema -> ()
    | _ -> Alcotest.fail "worker did not opt in to the effects port");
   let run = start ~sw folder in
   let response = State.answer run.worker effects_tool (Some (`Assoc [])) in
-  let listed = List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) Tools.all in
+  let listed = List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) Ports.all in
   let effects = match response.structured_content with
     | Some json -> ok (effects_of_json ~listed json)
     | None -> Alcotest.fail "missing effects declaration" in
   List.iter (fun (name, expected) ->
       Alcotest.(check bool) name true (List.assoc_opt name effects = Some expected))
     [ "design_draw", May_change; "design_edit", May_change; "design_show", May_change;
-      "design_read", Reads_only; "design_look", Reads_only ]
+      "design_release", May_change; "design_read", Reads_only; "design_look", Reads_only ]
 
 let a_closed_design_is_not_told_of ~sw folder =
   let run = start ~sw folder in

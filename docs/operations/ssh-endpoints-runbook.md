@@ -72,6 +72,19 @@ describe prior probes and dispatches; they are not a new authentication check.
 Keepers. Independent authentication adds a connection handshake per command;
 there is no workspace-relative Unix control socket or idle SSH master.
 
+The server's requests to an endpoint are about to share one connection
+(`docs/rfc/RFC-an-ssh-connection-is-opened-once-and-used-again.md`). sshd then
+has to take two SSH sessions more than `max_concurrent_sessions` at once on
+that connection: one for the readiness probe and the connection's own.
+`MaxSessions` in its `sshd_config` sets the limit, and sshd's default of 10 fits
+the default of 8. Bootstrap probes that capacity and warns if it falls short
+or cannot be measured. Provisioning continues with the current independent
+connections. On an endpoint that is already registered, look yourself:
+
+```sh
+sudo sshd -T | grep -i maxsessions
+```
+
 ## 2. Build the static shim
 
 Release installations include `masc-exec-ssh-bootstrap` beside `masc`.
@@ -157,10 +170,12 @@ The bootstrap then:
    host that will not be provisioned needs it removed there;
 4. uploads and installs the shim and `/etc/masc-exec-shim.conf`;
 5. records the remote shim probe under `/usr/local/share/masc/`;
-6. prepares `remote_root/<keeper>` for every `--keeper` and
+6. probes whether one connection takes `max_concurrent_sessions` + 2 SSH
+   sessions and warns if capacity falls short or cannot be measured;
+7. prepares `remote_root/<keeper>` for every `--keeper` and
    `--github-token-file` name; when a token is supplied, creates `.config/gh`
    there and sends the token only on SSH stdin;
-7. for each supplied token, writes its value to
+8. for each supplied token, writes its value to
    `.masc/ssh/redaction/<keeper>.token` at 0600 so
    output redaction knows it, without adding it to any execution environment.
 
@@ -175,7 +190,7 @@ with `--replace-host-key`. Never use that flag merely to clear a mismatch.
 
 ### Keeper directory mode
 
-Step 6 makes `remote_root/<keeper>` mode `0700`, owned by the endpoint user.
+Step 7 makes `remote_root/<keeper>` mode `0700`, owned by the endpoint user.
 The server's hourly workspace cleanup
 (`workspace_cleanup.remote`) depends on that mode. It runs as
 the endpoint user and reads `/proc` to find processes inside an entry. In a

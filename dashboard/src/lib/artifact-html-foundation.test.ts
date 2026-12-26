@@ -21,6 +21,93 @@ function parseTable(htmlSnippet: string): HTMLTableElement {
   return doc.querySelector('table') as HTMLTableElement
 }
 
+describe('HTML artifact surfaces', () => {
+  const surfaces = {
+    '--cta-bg': '#112233', '--cta-fg': '#fff', '--cta-bg-hover': '#123456', '--focus': '#13579b',
+    '--look-shadow': '0 1px 0 #aaa', '--look-panel': 'linear-gradient(#fff, #ccc)',
+  }
+  const custom = '<style>body { background: var(--cta-bg, #eee); color: var(--focus, #123) }</style>'
+  const page = (attrs: string) => `<html ${attrs}><head>${custom}</head><body>
+    <article class="masc-card"><details><summary class="masc-action">기록</summary></details></article>
+  </body></html>`
+
+  // jsdom does not resolve var() inside a layer. Inspect the parsed declarations
+  // and match the actual screen selectors against the prepared document.
+  function styles(html: string) {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(doc.querySelector('style[data-masc-artifact-foundation]')?.textContent ?? '')
+    const layer = Array.from(sheet.cssRules).find(rule => rule instanceof CSSLayerBlockRule)
+    if (!layer) throw new Error('Missing foundation layer')
+    const rules = Array.from(layer.cssRules)
+    const root = rules.find(rule => rule instanceof CSSStyleRule && rule.selectorText === ':root')
+    if (!(root instanceof CSSStyleRule)) throw new Error('Missing foundation root')
+    const screen = rules.flatMap(rule => rule instanceof CSSMediaRule ? Array.from(rule.cssRules) : [])
+    const applies = (selector: string, property: string) => {
+      const target = doc.querySelector(selector)
+      if (!target) throw new Error('Missing ' + selector)
+      return screen.some(rule => rule instanceof CSSStyleRule &&
+        rule.style.getPropertyValue(property) !== '' && target.matches(rule.selectorText))
+    }
+    return { tokens: root.style, applies }
+  }
+
+  it.each(['on', 'theme'])('adds dashboard surfaces when %s explicitly requests them', mode => {
+    const root = document.documentElement
+    for (const [key, value] of Object.entries(surfaces)) root.style.setProperty(key, value)
+    root.style.setProperty('--look-panorama', 'url(/dashboard/custom.svg)')
+    const prepared = prepareArtifactHtmlPreviewWithMeta(page(`data-masc-foundation="${mode}" data-masc-surfaces`))
+    const { tokens, applies } = styles(prepared.html)
+    expect(prepared.colorPreserving).toBe(false)
+    // Parse both sides as stylesheets. The CSSOM can omit whitespace
+    // between a length and the hash token in a shadow.
+    const reference = new CSSStyleSheet()
+    reference.replaceSync(`:root { ${root.style.cssText} }`)
+    const expected = reference.cssRules[0]
+    if (!(expected instanceof CSSStyleRule)) throw new Error('Missing input rule')
+    for (const key of Object.keys(surfaces)) {
+      const value = expected.style.getPropertyValue(key).trim()
+      expect(value).not.toBe('')
+      expect(tokens.getPropertyValue(key).trim()).toBe(value)
+    }
+    expect(applies('.masc-action', 'display')).toBe(true)
+    expect(applies('.masc-card', 'box-shadow')).toBe(true)
+    expect(prepared.html).not.toContain('custom.svg')
+  })
+
+  it.each(['', 'data-masc-foundation="on"', 'data-masc-foundation="theme"', 'data-masc-surfaces',
+    'data-masc-foundation="other" data-masc-surfaces'])('leaves author fallbacks available with <%s>', attrs => {
+    const html = prepareArtifactHtmlPreview(page(attrs), { colorScheme: 'dark', tokens: surfaces })
+    const { tokens, applies } = styles(html)
+    for (const key of Object.keys(surfaces)) expect(tokens.getPropertyValue(key)).toBe('')
+    expect(applies('.masc-action', 'display')).toBe(false)
+    expect(applies('.masc-card', 'box-shadow')).toBe(false)
+  })
+
+  it('keeps author colours when only the optional names occur and honours off', () => {
+    const prepared = prepareArtifactHtmlPreviewWithMeta(custom + '<p>문서</p>', { colorScheme: 'dark', tokens: surfaces })
+    expect(prepared.colorPreserving).toBe(true)
+    const { tokens } = styles(prepared.html)
+    expect(tokens.getPropertyValue('--focus')).toBe('')
+    expect(tokens.getPropertyValue('--cta-bg')).toBe('')
+    const off = page('data-masc-foundation="off" data-masc-surfaces')
+    expect(prepareArtifactHtmlPreview(off)).toBe(off)
+  })
+
+  it('leaves missing or unsafe surfaces to the component defaults', () => {
+    const raw = page('data-masc-foundation="ON" data-masc-surfaces')
+    for (const value of ['url(/external.svg)', 'image-set("/external.png" 1x)']) {
+      document.documentElement.style.setProperty('--look-panel', value)
+      expect(readArtifactFoundationTheme().tokens['--look-panel']).toBeUndefined()
+      const html = prepareArtifactHtmlPreview(raw, { colorScheme: 'light', tokens: { '--look-panel': value } })
+      const { tokens, applies } = styles(html)
+      expect(tokens.getPropertyValue('--look-panel')).toBe('')
+      expect(tokens.getPropertyValue('--cta-bg')).toBe('')
+      expect(applies('.masc-action', 'display')).toBe(true)
+    }
+  })
+})
+
 describe('readArtifactFoundationTheme', () => {
   it('keeps the preset brightness when a preview only receives the preset', () => {
     const target = document.documentElement

@@ -19,7 +19,7 @@ import {
 import { currentSessionEpoch } from '../../core/auth'
 import { isWorkspaceRasterMime } from '../../lib/keeper-media'
 import { DocumentPreviewCard, type DocumentPreviewCardProps } from '../../workspaces/knowledge/document-page-viewer'
-import type { HwpEditorOriginContext } from '../../workspaces/knowledge/hwp-editor-modal'
+import type { PublishEditedCopy } from '../../workspaces/knowledge/hwp-editor-modal'
 import { WorkspaceChatImage } from '../chat/workspace-image'
 import {
   AudioAttachmentCard,
@@ -33,7 +33,8 @@ export interface AttachmentGalleryProps {
   readonly attachments: readonly AttachmentRef[]
   readonly workspaceEpoch?: number
   readonly compact?: boolean
-  readonly originContext?: HwpEditorOriginContext
+  /** Posts an edited copy of a document where the gallery stands. */
+  readonly publishEdited?: PublishEditedCopy
   readonly hwpStudioUrl?: string
   readonly onImportedDraft?: DocumentPreviewCardProps['onImportedDraft']
   readonly onHwpSaved?: DocumentPreviewCardProps['onHwpSaved']
@@ -44,7 +45,7 @@ export function AttachmentGallery({
   attachments,
   workspaceEpoch = currentSessionEpoch(),
   compact = false,
-  originContext,
+  publishEdited,
   hwpStudioUrl,
   onImportedDraft,
   onHwpSaved,
@@ -102,7 +103,7 @@ export function AttachmentGallery({
                 <${DocumentPreviewCard}
                   key=${key}
                   attachment=${att}
-                  originContext=${originContext}
+                  publishEdited=${publishEdited}
                   hwpStudioUrl=${hwpStudioUrl}
                   onImportedDraft=${onImportedDraft}
                   onHwpSaved=${onHwpSaved}

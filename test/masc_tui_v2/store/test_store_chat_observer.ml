@@ -1421,9 +1421,9 @@ let suites =
                 true
                 (Chat_live_phase.stream_reply_already_persisted
                    [ persisted_tool_row ] buf_tool_only);
-              (* (e) seen_positions stays bounded at Fleet_chat_stream.max_seen_positions by pruning oldest. *)
+              (* (e) seen_positions stays bounded at Chat_stream_buffer.max_seen_positions by pruning oldest. *)
               let overflow = 10 in
-              let total_seqs = Fleet_chat_stream.max_seen_positions + overflow in
+              let total_seqs = Chat_stream_buffer.max_seen_positions + overflow in
               let fleet_bounded =
                 let rec loop i fl =
                   if i > total_seqs then fl
@@ -1447,7 +1447,7 @@ let suites =
                 Fleet_state.String_map.find keeper fleet_bounded.chat_streams
               in
               Alcotest.(check int) "seen_positions cardinal capped at max_seen_positions"
-                Fleet_chat_stream.max_seen_positions
+                Chat_stream_buffer.max_seen_positions
                 (Fleet_state.Position_set.cardinal buf_bounded.seen_positions);
               Alcotest.(check bool) "oldest seq pruned when exceeding max_seen_positions"
                 false (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:1) buf_bounded.seen_positions);

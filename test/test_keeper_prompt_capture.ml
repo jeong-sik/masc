@@ -479,9 +479,7 @@ let test_rarely_changing_blocks_come_first () =
   before Block_id.Memory_os_recall Block_id.Dynamic_context;
   before Block_id.Memory_os_recall Block_id.Librarian_working_context;
   before Block_id.Librarian_working_context Block_id.Dynamic_context;
-  before Block_id.Memory_os_recall Block_id.Temporal_summary;
-  before Block_id.Skill_compositions Block_id.Dynamic_context;
-  before Block_id.Skill_compositions Block_id.Temporal_summary
+  before Block_id.Memory_os_recall Block_id.Temporal_summary
 ;;
 
 (* The recall body changes only when the set of carried memories does, so it
@@ -543,8 +541,7 @@ let test_the_meter_sits_behind_every_block_but_the_operator_note () =
       | Block_id.Goals_awaiting_proof | Block_id.Constitution_amendments
       | Block_id.Temporal_summary | Block_id.Memory_os_recall
       | Block_id.Librarian_working_context | Block_id.Recalled_memory
-      | Block_id.Recalled_memory_status | Block_id.Skill_compositions
-      | Block_id.Arrived_stimuli ->
+      | Block_id.Recalled_memory_status | Block_id.Arrived_stimuli ->
         Alcotest.(check bool)
           (Printf.sprintf "%s is assembled before the meter" (Block_id.to_string block))
           true

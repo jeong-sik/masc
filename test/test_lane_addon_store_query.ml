@@ -184,6 +184,7 @@ let unchanged_bindings_are_not_parsed_again () = with_store (fun root store ->
   (* More than the 256 entries a cache holds by default. *)
   let ids = List.init 300 (Printf.sprintf "binding-%d") in
   List.iter (fun id -> write (path id) (bytes id 1)) ids;
+  File_cache_fixture.await_settled (List.map path ids);
   let reading () = (unwrap (Store.read_bindings store)).readable in
   let inventory () = List.map snd (Store.binding_inventory ~root).records in
   let first = reading () and first_inventory = inventory () in

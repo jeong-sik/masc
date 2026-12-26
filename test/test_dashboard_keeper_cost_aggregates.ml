@@ -753,14 +753,10 @@ let test_cache_telemetry () =
         ~now_ts:now
     in
     let alpha = row_of full "cache-alpha" in
-    check (option int) "alpha cache_read_tokens" (Some 600) alpha.cache_read_tokens;
-    check (option int) "alpha cache_creation_tokens" (Some 150) alpha.cache_creation_tokens;
     (* Paired-only cache_hit_pct: 600 / 1000 = 60.0%, NOT diluted by turn 2's 500 input tokens *)
     check (option (float 0.0001)) "alpha cache_hit_pct" (Some 60.0) alpha.cache_hit_pct;
     let beta = row_of full "sub-beta" in
     (* Never fabricate 0.0 when cache telemetry is unreported *)
-    check (option int) "cache read tokens is unknown" None beta.cache_read_tokens;
-    check (option int) "cache creation tokens is unknown" None beta.cache_creation_tokens;
     check (option (float 0.0001)) "cache hit pct is unknown" None beta.cache_hit_pct;
     check samples "alpha reported one cost and left one out"
       { reported = 1; unreported = 1; unread = 0 } alpha.cost_samples;
@@ -909,14 +905,25 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
   in
   let unrep = row_of full "snap-unreported" in
   check (option int) "unreported keeper input_tokens summed" (Some 2400) unrep.total_input_tokens;
-  check (option int) "cache read tokens is unknown" None unrep.cache_read_tokens;
-  check (option int) "cache creation tokens is unknown" None unrep.cache_creation_tokens;
   check (option (float 0.0001)) "cache hit pct is unknown" None unrep.cache_hit_pct;
   let rep = row_of full "snap-reported" in
-  check (option int) "reported keeper cache_read_tokens" (Some 750) rep.cache_read_tokens;
-  check (option int) "cache creation tokens is unknown" None rep.cache_creation_tokens;
   check (option (float 0.0001)) "reported keeper cache_hit_pct = 75.0" (Some 75.0)
     rep.cache_hit_pct;
+  (* The cache reads and writes each stored row says. *)
+  let stored_cache_counts keeper_name =
+    Dated_jsonl.read_recent
+      (Keeper_types_support.keeper_metrics_store config keeper_name) 10
+    |> List.map (fun row ->
+         let open Yojson.Safe.Util in
+         let usage = row |> member "usage" in
+         ( usage |> member "cache_read_tokens" |> to_int_option
+         , usage |> member "cache_creation_tokens" |> to_int_option ))
+  in
+  let cache_counts = list (pair (option int) (option int)) in
+  check cache_counts "an unreported cache count is stored as null"
+    [ None, None; None, None ] (stored_cache_counts "snap-unreported");
+  check cache_counts "only the reported cache count is stored"
+    [ Some 750, None ] (stored_cache_counts "snap-reported");
   check samples "both unreported-cache turns reported their cost"
     { reported = 2; unreported = 0; unread = 0 } unrep.cost_samples;
   check samples "the reported-cache turn reported its cost"

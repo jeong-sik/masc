@@ -38,8 +38,6 @@ type t = { configuration : configuration; ledger : ledger }
 val project : goal_id:string -> Candle_event.t list -> payout
 (** Interpret a validated ledger view without reading or writing external state. *)
 
-val failure_reason_text : failure_reason -> string
-
 val to_yojson : goal_id:string -> t -> Yojson.Safe.t
 (** An execution result is [not_observed]: the ledger does not index every
     original model request and cannot prove whether one was dispatched. *)

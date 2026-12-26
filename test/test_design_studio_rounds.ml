@@ -23,7 +23,7 @@ let is_refused what ?keeper run arguments = is what true (call ?keeper run "desi
 
 let listing ?after run =
   let after = Option.to_list (Option.map (fun name -> "after", string name) after) in
-  Option.get (structured (State.answer run.worker Tools.host_requests (Some (`Assoc after))))
+  Option.get (structured (State.answer run.worker Ports.host_requests (Some (`Assoc after))))
 
 let listed ?after run = ok (Host.page_of_json ~after (listing ?after run))
 let names ?after run = List.map Host.request_id (listed ?after run)
@@ -36,7 +36,7 @@ let questions run = match listed run with
 let delivers run name result =
   let arguments : Yojson.Safe.t = `Assoc [ "request_id", string name; "result", `Assoc result ] in
   Option.map (fun answer -> ok (Host.accepted_of_json answer))
-    (structured (State.answer run.worker Tools.host_result (Some arguments)))
+    (structured (State.answer run.worker Ports.host_result (Some arguments)))
 
 (* What is shown to everybody. *)
 let shown run : Lane.output = ok (Lane.output_of_json (Option.get (structured (observed run))))
@@ -80,7 +80,7 @@ let state run = List.map stands (rounds run)
 (* It checks every call before the worker sees it, and lets no worker in whose
    schemas it cannot read. *)
 let the_host_can_check_what_tools_take ~sw:_ (_ : string) =
-  let taken = List.map (fun (export : Tools.export) -> export.name, Argument_shape.schema export.takes) Tools.exports in
+  let taken = List.map (fun (export : Exports.t) -> export.name, Argument_shape.schema export.takes) Exports.all in
   List.iter (fun (name, schema) ->
       is name true (Result.is_ok (Masc.Lane_addon_action.validate_value_schema schema)))
     ((Operator.tool.name, Operator.tool.input_schema) :: taken)
@@ -126,9 +126,10 @@ let an_answer_counts_once ~sw folder =
   is "the same question can be asked again" true (delivers run (List.hd (names run)) in_words = Some true);
   texts "and words pick no draft"
     [ "the-owner words 1번이 좋은데 색만 바꿔 주세요"; "the-owner 2 colour 제목은 작게요" ] (state run);
-  texts "a bell rings for each question, and for an answer that takes a draft"
+  ignore (does run "design_release" [ "draft", string "slow-bread/2" ] : told);
+  texts "a bell rings for each question, for an answer that takes a draft, and for a release"
     [ "design/drafts slow-bread/2"; "design/drafts slow-bread/1"; "design/to-choose slow-bread:2";
-      "design/to-choose slow-bread:1"; "design/picks slow-bread:1:answer" ] (rows run)
+      "design/to-choose slow-bread:1"; "design/picks slow-bread:1:answer"; "design/releases slow-bread@1.0.0" ] (rows run)
 
 let a_design_has_one_open_question ~sw folder =
   let run = two_drafts ~sw folder in
@@ -140,6 +141,8 @@ let a_design_has_one_open_question ~sw folder =
     | _ -> Alcotest.fail "the host hears of three things" in
   is "an answer that came first" true (delivers run (snd before) (ended "already_answered") = Some true);
   texts "is waited for" [ "open"; "taken back: 새 물음으로 바꿨습니다." ] (state run);
+  (* The host stops at a request that it finds again right after it has settled it. *)
+  texts "and the host does not hear of the withdrawal again" [ fst before; after ] (names run);
   let answer = match listed run with
     | Host.Ask { questions; _ } :: _ -> answered questions [ "which", chose "none"; "why", Skipped; "words", Skipped ]
     | _ -> Alcotest.fail "the first question is not listed" in

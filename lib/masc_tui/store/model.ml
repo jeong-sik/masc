@@ -79,7 +79,7 @@ type nav_state = {
   help_scroll_offset : int;
   help_filter_query : string;
   queue_scroll_offset : int;
-  btw_scroll_offset : int;
+  dialog_scroll_offset : int;
   palette_scroll_offset : int;
   modal_edit_cursor : int;
   return_overlay : Nav.overlay option;
@@ -171,6 +171,7 @@ type inline_modal_state = {
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
   note_prefill_id : int option;
+  goal_standing : Wire_goal_confirmation.standing option;
   error : string option;
 }
 
@@ -461,7 +462,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
         help_scroll_offset = 0;
         help_filter_query = "";
         queue_scroll_offset = 0;
-        btw_scroll_offset = 0;
+        dialog_scroll_offset = 0;
         palette_scroll_offset = 0;
         modal_edit_cursor = 0;
         return_overlay = None;
@@ -818,7 +819,7 @@ let rebuild_attention m =
   let fleet = Fleet_roster.set_attention_names attention_names m.fleet in
   { m with attention; fleet }
 
-let mark_all_domains_stale m =
+let mark_all_answers_stale m =
   {
     m with
     fleet = Fleet_transcript_view.mark_stale_all m.fleet;
@@ -830,6 +831,16 @@ let mark_all_domains_stale m =
     config = Config_store.mark_stale_all m.config;
     account = Account_store.mark_stale m.account;
     personal_keepers = Personal_keepers_store.mark_stale m.personal_keepers;
+  }
+
+let mark_all_domains_stale m =
+  let m = mark_all_answers_stale m in
+  {
+    m with
+    keeper_context = Keeper_context_store.close_opened m.keeper_context;
+    work = Work_store.close_opened m.work;
+    knowledge = Knowledge_documents_store.clear_pending_artifact_revision m.knowledge;
+    runtime = { m.runtime with pending_addon_decl_path = None };
   }
 
 let selected_sandbox_keeper m =

@@ -165,9 +165,6 @@ exact-body-timeout-s = 1200.0
 max-concurrent = 4
 admission-priority-run-limit = 3
 
-[services.glm-coding.account.healthcheck]
-path = "/models"
-
 # Undocumented; Z.AI's own coding plugin calls it.
 [services.glm-coding.account.usage-read]
 shape = "zai-quota-limit"
@@ -208,9 +205,6 @@ endpoint = "https://ollama.com/v1"
 connect-timeout-s = 600.0
 exact-body-timeout-s = 1200.0
 
-[services.ollama_cloud.account.healthcheck]
-path = "/models"
-
 # docs.ollama.com/api/balance
 [services.ollama_cloud.account.usage-read]
 shape = "ollama-balance"
@@ -228,9 +222,6 @@ first-step = { model = "deepseek-v4.1-flash", effort = "high" }
 protocol = "openai-compatible-http"
 endpoint = "https://opencode.ai/zen/go/v1"
 exact-body-timeout-s = 1200.0
-
-[services.opencode_go.account.healthcheck]
-path = "/models"
 
 # Without it the API answers 400 MissingSessionID.
 [services.opencode_go.account.headers]
@@ -292,9 +283,6 @@ protocol = "openai-compatible-http"
 endpoint = "https://openrouter.ai/api/v1"
 exact-body-timeout-s = 1200.0
 
-[services.openrouter.account.healthcheck]
-path = "/models"
-
 # OpenRouter names the calling app by these.
 [services.openrouter.account.headers]
 HTTP-Referer = "https://github.com/jeong-sik/masc"
@@ -330,9 +318,6 @@ first-step = { model = "deepseek-flash", effort = "high" }
 protocol = "openai-compatible-http"
 endpoint = "https://api.deepseek.com"
 exact-body-timeout-s = 1200.0
-
-[services.deepseek.account.healthcheck]
-path = "/models"
 
 # api-docs.deepseek.com/api/get-user-balance
 [services.deepseek.account.usage-read]
@@ -403,9 +388,6 @@ connect-timeout-s = 1200.0
 exact-body-timeout-s = 1200.0
 max-concurrent = 4
 
-[services.tinker.account.healthcheck]
-path = "/models"
-
 # --- Servers that ask no key ------------------------------------------------
 
 # Which models it has is the server's to say, so no first step is stated.
@@ -417,9 +399,6 @@ protocol = "ollama-http"
 endpoint = "http://127.0.0.1:11434"
 exact-body-timeout-s = 1200.0
 max-concurrent = 1
-
-[services.ollama.account.healthcheck]
-path = "/api/tags"
 
 [own-server.account]
 protocol = "openai-compatible-http"

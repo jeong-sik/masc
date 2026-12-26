@@ -9,6 +9,5 @@ type 'ctx types = {
 }
 
 val make : unit -> 'ctx types
-(** Construct once per schema. Reuse [stat] for attributed sandbox calls,
-    whole-window totals and ranked tools. The same field definitions project
-    each bucket's summary with its own start time. *)
+(** Construct once per schema. Reuse [stat] for attributed sandbox calls and
+    whole-window totals. *)

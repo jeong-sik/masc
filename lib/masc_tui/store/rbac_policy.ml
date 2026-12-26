@@ -378,7 +378,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Task_cancel _
   | Nav.Task_link_goal _
   | Nav.Repo_add_form
-  | Nav.Goal_confirmation_proof
+  | Nav.Goal_confirm _
   | Nav.Memory_act_form
   | Nav.Github_token_form _
   | Nav.Board_delete_post _
@@ -602,6 +602,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Refresh_browser_tabs ->
       Rbac.Workspace_read
   | Keymap.Draft_wardrobe_request
+  | Keymap.Block_goal
   | Keymap.Focus_composer
   | Keymap.Submit_steer
   | Keymap.Submit_followup
@@ -1057,6 +1058,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Toggle_memory_chart
   | Keymap.Interrupt_turn
   | Keymap.Link_task_goal
+  | Keymap.Block_goal
   | Keymap.Keeper_wake_or_online
   | Keymap.Keeper_stop_armed
   | Keymap.Ask_code_name

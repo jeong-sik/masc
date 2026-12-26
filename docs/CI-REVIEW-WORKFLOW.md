@@ -140,13 +140,18 @@ Run full stack regression manually when the combined changes warrant it.
 Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
 run URL. Stack size and time of day do not trigger a full run. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
-After a restack, the second run can reuse the first run's active or successful
-test job only for the same merge commit and comparison base. The `changes`
-summary links the first run. It uses `actions: read` to check the earlier
-job. If the job was skipped, used a different base or cannot be verified,
-the second run tests the selected suites. When both runs select suites
-before either test job exists, both run the tests. If the first run later fails or is
-cancelled, rerun all jobs of the second run to select suites again.
+After a restack, two runs can check the same PR merge ref, merge commit and
+comparison base. For each optional job (OCaml suites and dashboard), the
+second run checks whether the first run has queued, started or passed that
+job. The `changes` summary links the first run. A skipped copy is named
+`dashboard (duplicate)` so the merge sweep still sees the real `dashboard`
+result if it fails later. The required checks keep their own results.
+
+The lookup uses `actions: read`. Missing, skipped, failed or ambiguous jobs
+are checked again. If both runs select work before either job exists, both
+run the tests. If the first job is cancelled or fails after the lookup, rerun
+all jobs of the second run to run its tests independently. Manual dispatch
+and reruns always run the selected checks themselves.
 
 Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
 starts no test job. If selection fails, the optional

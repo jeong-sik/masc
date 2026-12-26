@@ -1,13 +1,5 @@
 (** Root fields and Nodes whose types live in a module of their own, given this API's request context and permission check. *)
 
-(** {1 Runtime observables metric coverage} *)
-
-val runtime_observable_served_metric_names : string list
-(** Every [Otel_metric_store] store-cell name served by
-    [Query.runtimeObservables]. Coverage tests assert that every sample the
-    [Otel_runtime_observables] store writer lands appears here so a new sample
-    family cannot ship invisible. *)
-
 (** {1 Request entry points} *)
 
 val with_lane_cover_generator_for_test :
@@ -62,6 +54,9 @@ val web_push_query_fields :
 
 val board_bundle : Graphql_request_context.ctx Graphql_board.bundle
 
+val board_mutation_fields :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+
 val board_post_memories_field : (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field
 
 val gate_bundle : Graphql_request_context.ctx Graphql_gate.bundle
@@ -84,7 +79,11 @@ val runtime_tools_usage_query_fields :
 val logs_and_keeper_memory_bundle :
   Graphql_request_context.ctx Graphql_logs_and_keeper_memory.bundle
 
-val ops_core_bundle : Graphql_request_context.ctx Graphql_ops_core.bundle
+val ops_core_query_fields :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+
+val goal_mutation_fields :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
 
 val lane_addons_bundle : Graphql_request_context.ctx Graphql_lane_addons.bundle
 

@@ -19,7 +19,7 @@ let matches form kind =
       | Nav.Gate_reject _ | Nav.Verification_reject _ | Nav.Harness_overrule _
       | Nav.Task_cancel _ | Nav.Goal_drop _ | Nav.Schedule_form | Nav.Connector_form
       | Nav.Repo_add_form | Nav.Board_new_post | Nav.Board_goal_proposal
-      | Nav.Goal_confirmation_proof | Nav.Memory_act_form | Nav.Wiki_edit_form
+      | Nav.Goal_confirm _ | Nav.Memory_act_form | Nav.Wiki_edit_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _ | Nav.Ma_provider_verify_form _

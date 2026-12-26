@@ -132,7 +132,7 @@ let selected_result (selection : Keeper_event_queue_state.pending_selection) =
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Fork_completed _
+  | Delegate_completed _ | Fork_completed _
   | Check_run_finished _ | Task_outcome _ | Patchbay_event _ -> None
 ;;
 

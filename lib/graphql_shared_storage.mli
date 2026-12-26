@@ -16,6 +16,7 @@ type authorized =
 
 val make_grant_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  start_mutation:('ctx -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list
 (** Candidate, Add-on, and preset queries plus grant, preset-registration,
     S3/R2 registration/probe, and removal mutations. All require administrator

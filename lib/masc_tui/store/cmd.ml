@@ -47,13 +47,9 @@ type get_request =
   | Get_machine_screen of Wire_machine_stream.subscription
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
-  | Get_board_feed of {
-      filter : Wire_board.Feed_filter.t;
-      limit : int option;
-      offset : int option;
-    }
+  | Get_board_feed of { filter : Wire_board.Feed_filter.t }
   | Get_board_hearths
-  | Get_board_thread of { post_id : string; comment_limit : int option }
+  | Get_board_thread of { post_id : string }
   | Get_wiki_index
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }
@@ -209,7 +205,7 @@ type get_request =
   | Get_presets
   | Get_preset_show of { name : string }
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_goal_confirmation of { goal_id : string }
+  | Get_goal_confirmation of { goal_id : string; node_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
       instance_id : string;
@@ -254,7 +250,10 @@ type post_request =
       note : string option;
       expected_workspace : Wire_common.expected_workspace;
     }
-  | Post_goal_confirmation of Wire_goals.goal_confirmation_request
+  | Post_goal_confirmation of {
+      goal_id : string;
+      proof : Wire_goal_confirmation.proof;
+    }
   | Post_verification_verdict of {
       task_id : string;
       verification_id : string;
@@ -746,6 +745,8 @@ let provider_accounts_read (account : Account_store.t) =
 let integrations_read (account : Account_store.t) =
   Get_auth_integrations (account.integrations_generation + 1)
 
+let board_feed_posts = 50
+
 let get_request_path = function
   | Get_health -> Wire_common.health_path
   | Get_auth_whoami -> Wire_common.auth_whoami_path
@@ -783,14 +784,10 @@ let get_request_path = function
   | Get_machine_screen { source; _ } -> Wire_machine_stream.screen_path source
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_candle.candle_ledger_path ?limit ()
-  | Get_board_feed
-      { filter = { Wire_board.Feed_filter.sort_by; hearth; signal_only }; limit; offset } ->
-      Wire_board.board_list_path
-        ~sort_by:(Wire_board.board_sort_to_string sort_by)
-        ?hearth ~signal_only ?limit ?offset ()
+  | Get_board_feed { filter } ->
+      Wire_board.board_list_path filter ~limit:board_feed_posts
   | Get_board_hearths -> Wire_board.board_hearths_path
-  | Get_board_thread { post_id; comment_limit } ->
-      Wire_board.board_post_path ~post_id ?comment_limit ()
+  | Get_board_thread { post_id } -> Wire_board.board_post_path ~post_id
   | Get_wiki_index -> Wire_wiki.wiki_index_path
   | Get_wiki_page { page } -> Wire_wiki.wiki_page_path ~page
   | Get_wiki_log { limit } -> Wire_wiki.wiki_log_path ~limit
@@ -951,8 +948,8 @@ let get_request_path = function
   | Get_preset_show { name } -> Wire_presets.preset_show_path ~name
   | Get_exact_lane_run_detail { run_id } ->
       Wire_lane_runs.exact_lane_run_detail_path ~run_id
-  | Get_goal_confirmation { goal_id } ->
-      Wire_goals.goal_confirmation_get_path ~goal_id
+  | Get_goal_confirmation { node_id; _ } ->
+      Wire_goal_confirmation.read_path ~node_id
   | Get_lane_addon_declaration { source_path } ->
       Wire_lane_addons.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id } ->
@@ -967,7 +964,7 @@ let post_request_path = function
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution _ -> "/api/v1/dashboard/gate/resolve"
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ -> Wire_goals.goal_confirmation_path
+  | Post_goal_confirmation _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1193,7 +1190,7 @@ let post_request_body = function
   | Post_goal_transition { goal_id; action; note; expected_workspace } ->
       Wire_goals.encode_goal_transition ~goal_id ~action ~note
         ~expected_workspace
-  | Post_goal_confirmation req -> Wire_goals.encode_goal_confirmation req
+  | Post_goal_confirmation { proof; _ } -> Wire_goal_confirmation.confirm_body proof
   | Post_verification_verdict { task_id; verification_id; verdict; notes } ->
       Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes

@@ -108,7 +108,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     world.schedules = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlRequest(input, init)
-      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { edges: world.posts.map((node) => ({ node })), unreadableSources: [] } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
       }
@@ -384,7 +384,7 @@ describe('shell notifications · feeds to badge to panel', () => {
       requested.push(url)
       const gql = parseGraphqlRequest(input, init)
       if (gql) operations.push(gql.op)
-      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { edges: world.posts.map((node) => ({ node })), unreadableSources: [] } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
       }
@@ -411,21 +411,33 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(requested.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
   })
 
-  it('derives board notification fallback title from body first line and ignores AUTOMATION/SYSTEM posts', async () => {
+  it('tells a post written while comments cannot be read, and nothing that was only missing meanwhile', async () => {
+    let unreadableSources: readonly string[] = []
+    const answer = fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlRequest(input, init)?.op !== 'FeedBoardPostsQuery') return answer(input, init)
+      return json({ data: { boardPosts: { edges: world.posts.map((node) => ({ node })), unreadableSources } } })
+    }))
+    const whole = [{ ...post('p-1', T0), replyCount: 3 }, post('p-2', T0)]
+    world.posts = whole
+    await refreshShellNotifications('manual')
+
     world.posts = [post('p-1', T0)]
+    unreadableSources = ['POSTS', 'COMMENTS']
+    await refreshShellNotifications('manual')
+    world.posts = whole
+    unreadableSources = []
     await refreshShellNotifications('manual')
     expect(shellNotifications.value).toEqual([])
 
-    world.posts = [
-      post('p-untitled', T2, { title: '   ', body: '첫 줄 요약입니다\n둘째 줄' }),
-      post('p-auto', T2, { postKind: 'AUTOMATION' }),
-      post('p-sys', T2, { postKind: 'SYSTEM' }),
-      post('p-1', T0),
-    ]
+    world.posts = [post('p-3', T1), post('p-1', T0), post('p-2', T0)]
+    unreadableSources = ['COMMENTS']
     await refreshShellNotifications('manual')
-    expect(shellNotifications.value.map((n) => ({ id: n.id, body: n.body }))).toEqual([
-      { id: 'board:post:p-untitled', body: '첫 줄 요약입니다' },
-    ])
+    expect(shellNotifications.value.map((item) => item.id)).toEqual(['board:post:p-3'])
+    world.posts = [post('p-3', T1), ...whole]
+    unreadableSources = []
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value.map((item) => item.id)).toEqual(['board:post:p-3'])
   })
 
   it('keeps prior task snapshot without bogus notifications when Query.tasks returns TasksBacklogUnavailable', async () => {
@@ -433,7 +445,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     let tasksUnavailable = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const gql = parseGraphqlRequest(input, init)
-      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (gql?.op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { edges: world.posts.map((node) => ({ node })), unreadableSources: [] } } })
       if (gql?.op === 'FeedTasksQuery') {
         return json({
           data: {

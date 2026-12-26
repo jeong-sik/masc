@@ -21,61 +21,23 @@ let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
   let config = Config_store.cancel_edit_field m.config in
   ({ m with nav; drafts; config; inline_modal = Some modal }, [])
 
-let open_goal_confirmation_proof_modal (m : Model.t) ~(goal_id : string)
-    ~(criterion_revision : string) =
-  let m, cmds =
-    open_custom_inline_modal ~kind:Nav.Goal_confirmation_proof m
-    [
-      {
-        key = "confirm_goal_id";
-        label = Say.make ~ko:"목표 ID" ~en:"Goal ID";
-        value = goal_id;
-        required = true;
-        secret = false;
-      };
-      {
-        key = "confirm_criterion_revision";
-        label = Say.make ~ko:"기준 리비전 (criterion_revision)" ~en:"Criterion revision";
-        value = criterion_revision;
-        required = true;
-        secret = false;
-      };
-      {
-        key = "confirm_request_id";
-        label =
-          Say.make ~ko:"서버 발급 request_id (GET /goals/confirmation)"
-            ~en:"Server-issued request_id (GET /goals/confirmation)";
-        value = "";
-        required = true;
-        secret = false;
-      };
-      {
-        key = "confirm_verification_run_id";
-        label =
-          Say.make ~ko:"서버 발급 verification_run_id"
-            ~en:"Server-issued verification_run_id";
-        value = "";
-        required = true;
-        secret = false;
-      };
-      {
-        key = "confirm_operator_id";
-        label =
-          Say.make ~ko:"운영자 ID (expected_operator_id)"
-            ~en:"Operator ID (expected_operator_id)";
-        value = "";
-        required = true;
-        secret = false;
-      };
-    ]
-  in
-  (* The manual fields stay for operators who prefer typing the proof, but
-     the authoritative values already live on the server: fetch them and let
-     the reply fill the blanks, so the common path is Enter-to-confirm. *)
-  let fetch =
-    Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_goal_confirmation { goal_id } }
-  in
-  (m, cmds @ [ fetch ])
+let open_goal_confirm_modal (m : Model.t) (g : Wire_goals.goal) =
+  let kind = Nav.Goal_confirm { goal_id = g.id } in
+  let next, cmds = Nav_forms.open_inline_modal m kind in
+  match next.inline_modal with
+  | Some modal when Nav.equal_inline_action_kind modal.kind kind ->
+      ( next
+      , cmds
+        @ [
+            Cmd.Http_get
+              {
+                epoch = m.epoch;
+                req =
+                  Cmd.Get_goal_confirmation
+                    { goal_id = g.id; node_id = g.node_id };
+              };
+          ] )
+  | Some _ | None -> (next, cmds)
 
 let open_memory_act_modal (m : Model.t) ~(keeper_default : string) =
   open_custom_inline_modal ~kind:Nav.Memory_act_form m

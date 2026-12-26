@@ -9,7 +9,7 @@
 
 import { graphql } from 'relay-runtime'
 import type { KeeperToolApprovalsQuery } from '../__generated__/KeeperToolApprovalsQuery.graphql'
-import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelaySnapshotOptions } from '../core/relay-environment'
 import { SERVER_BOOTING_CODE } from '../core/server-boot'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
@@ -87,7 +87,7 @@ export interface KeeperToolApprovalRow {
 }
 
 export async function readKeeperToolApprovals(
-  opts: FetchRelayQueryOptions,
+  opts: FetchRelaySnapshotOptions,
 ): Promise<Result<readonly KeeperToolApprovalRow[], ApiError>> {
   const res = await fetchRelaySnapshot<KeeperToolApprovalsQuery>(keeperToolApprovalsQuery, {}, opts)
   if (!res.ok) return res

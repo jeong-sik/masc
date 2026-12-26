@@ -19,7 +19,7 @@ let confirmed port desk observation answer =
     let summary = match (desk : Laws.desk) with
       | Settings -> Some "Radio station settings"
       | Voices -> Some "Radio voice settings"
-      | Listeners | Shifts | Request_reply -> None in
+      | Configure | Listeners | Shifts | Request_reply -> None in
     let fields = match (observation : Laws.observation) with
       | Reads_only -> [ Call.operator_effect Reads_only ]
       | Observe | Reload -> [] in

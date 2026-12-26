@@ -264,8 +264,7 @@ let test_turn_finished_closes_the_interval_the_start_opened () =
     check (option (float 0.)) (label ^ " keeps its recorded time")
       (Some (row |> member "recorded_at_unix" |> to_float)) recorded_at
   in
-  check_observed "stimulus" evidence.stimulus_seen evidence.stimulus_recorded_at
-    (List.nth rows 0);
+  check bool "stimulus was observed" true evidence.stimulus_seen;
   check_observed "turn start" evidence.turn_started_seen evidence.turn_started_recorded_at
     (List.nth rows 1);
   check_observed "turn finish" (Option.is_some evidence.turn_finished)
@@ -802,8 +801,8 @@ let test_fleet_board_pending_is_not_certified_by_same_post () =
     | Board_routing_pending _ | Board_attention _ | Bootstrap | Schedule_due _
     | Connector_attention _ | Hitl_resolved _ | Ask_answered _
     | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-    | Workspace_message _ | Delegate_completed _ | Composition_completed _
-    | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+    | Workspace_message _ | Delegate_completed _ | Tool_result_ready _
+    | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
       fail "board fixture has a non-board payload" in
   let original = comment "comment-a" and other = comment "comment-b" in
   check bool "different comments are different queue identities" false
@@ -853,8 +852,8 @@ let test_fleet_schedule_occurrence_payload_identity () =
       | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
       | Connector_attention _ | Hitl_resolved _ | Ask_answered _
       | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-      | Workspace_message _ | Delegate_completed _ | Composition_completed _
-      | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+      | Workspace_message _ | Delegate_completed _ | Tool_result_ready _
+      | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
         fail "schedule fixture has a non-schedule payload" in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name original;
     let module P = Keeper_event_queue_persistence in
@@ -915,8 +914,8 @@ let test_fleet_duplicate_scheduled_queue_entries_require_attention () =
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Connector_attention _ | Hitl_resolved _ | Ask_answered _
     | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-    | Workspace_message _ | Delegate_completed _ | Composition_completed _
-    | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+    | Workspace_message _ | Delegate_completed _ | Tool_result_ready _
+    | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
       fail "schedule fixture has a non-schedule payload" in
   let malformed_immediate = malformed_occurrence original in
   let malformed_low = malformed_occurrence other in
@@ -961,8 +960,8 @@ let test_fleet_ambiguous_ledger_id_requires_attention () =
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Connector_attention _ | Hitl_resolved _ | Ask_answered _
     | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-    | Workspace_message _ | Delegate_completed _ | Composition_completed _
-    | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
+    | Workspace_message _ | Delegate_completed _ | Tool_result_ready _
+    | Check_run_finished _ | Fork_completed _ | Patchbay_event _ ->
       fail "schedule fixture has a non-schedule payload" in
   let board = board_stimulus ~post_id:"shared-post" () in
   List.iter (fun (label, stimuli, expected_attention) ->

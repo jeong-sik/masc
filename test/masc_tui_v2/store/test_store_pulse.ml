@@ -806,15 +806,16 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       nav = { m_board.nav with workspace = Nav.Knowledge };
       knowledge = Knowledge_store.set_tab Nav.Knowledge_board m_board.knowledge }
   in
-  let _, cmds =
-    Update.step ~now:t0 m_board
+  let saved_hot (m : Model.t) =
+    Update.step ~now:t0 m
       (Msg.Http_reply
          {
-           epoch = m_board.epoch;
+           epoch = m.epoch;
            reply =
              Msg.Reply_tui_preferences (Ok { server_prefs with board_sort = Some "hot" });
          })
   in
+  let m_hot, cmds = saved_hot m_board in
   Alcotest.(check int) "the saved sort asks for the Board again" 1
     (List.length
        (List.filter
@@ -826,7 +827,14 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
                 ; _ } ->
                 true
             | _ -> false) [@warning "-4"])
-          (Cmd.flatten cmds)))
+          (Cmd.flatten cmds)));
+  let m_chosen =
+    { m_hot with knowledge = Knowledge_board_store.cycle_board_sort m_hot.knowledge }
+  in
+  let m_again, _ = saved_hot m_chosen in
+  Alcotest.(check bool) "hearing the same saved sort again keeps the one chosen since" true
+    (Wire_board.equal_board_sort m_chosen.knowledge.board_sort_by
+       m_again.knowledge.board_sort_by)
 
 (* The server sends a snapshot although it could not read a Keeper's settings
    or find its endpoint, and the counts leave that Keeper out. *)

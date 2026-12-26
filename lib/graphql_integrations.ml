@@ -180,11 +180,6 @@ let setup_account_read_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (a : Runtime_account_email.account) ->
             Runtime_account_email.to_string a.email)
-      ; Schema.field "plan"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (a : Runtime_account_email.account) -> a.plan)
       ]
 
 let setup_account_unread_cause_name = function

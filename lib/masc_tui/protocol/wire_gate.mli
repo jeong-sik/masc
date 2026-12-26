@@ -93,7 +93,7 @@ type gate_rule = {
 
 type gate_decision_kind =
   | Gate_approved
-  | Gate_rejected_or_other of string
+  | Gate_rejected
 
 type gate_resolved_row = {
   id : string;
@@ -101,15 +101,12 @@ type gate_resolved_row = {
   keeper : string;
   tool : string;  (** As [tool_name] of {!gate_pending}. *)
   decision : string;
-  decision_kind : string option;
+  decision_kind : gate_decision_kind;
   decision_reason : string option;
   decision_source : string option;
-  authorization_source : string option;
   actor : string option;
   ts : float;
 }
-
-val classify_gate_decision : gate_resolved_row -> gate_decision_kind
 
 type gate_snapshot = {
   generated_at : string option;

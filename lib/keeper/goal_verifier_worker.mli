@@ -35,6 +35,10 @@ type error =
       (** The same question meets another lookup authority or answer format.
           The attempt is refused before dispatch; its next attempt asks with
           the current authority. *)
+  | Owner_exited
+      (** An execution that ended had left the attempt dispatched, as a killed
+          server does. That end is now recorded and no reviewer was asked; the
+          next attempt asks. *)
   | Execution_pending of string
 val error_to_string : error -> string
 
@@ -137,7 +141,10 @@ val request_retry :
     child.
     An ordinary wake or judgment grants no retry. An active or unknown dispatch
     returns [Execution_pending], so the caller cannot report a new retry as
-    accepted while its original result is unresolved. *)
+    accepted while its original result is unresolved.
+    [Execution_pending], [Question_changed] and [Authority_unavailable] say that
+    this request kept nothing. After any other error it may have kept the next
+    attempt. *)
 
 val original : retained -> Goal_verifier_original.t
 val run_identity : retained -> run_identity

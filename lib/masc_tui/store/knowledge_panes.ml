@@ -1,19 +1,27 @@
 open Masc_tui_core
+open Masc_tui_protocol
 
 let board ~bp = Pane_split.tab ~bp ~beside:0.48 ~over:0.54
 
 type board_feed = {
   hearths : Rect.t;
   rule : Rect.t;
+  unread : Rect.t;
   posts : Rect.t;
 }
 
 let row_if shown rect = Rect.split_v rect ~top_h:(if shown then 1 else 0)
 
-let board_feed (inner : Rect.t) =
+let board_feed (inner : Rect.t) (k : Knowledge_state.t) =
+  let partly_read =
+    match Observed.to_option k.board with
+    | Some { Wire_board.unreadable_sources = _ :: _; _ } -> true
+    | Some { Wire_board.unreadable_sources = []; _ } | None -> false
+  in
   let hearths, rest = row_if (inner.h >= 4) inner in
-  let rule, posts = row_if (inner.h >= 6) rest in
-  { hearths; rule; posts }
+  let rule, rest = row_if (inner.h >= 6) rest in
+  let unread, posts = row_if partly_read rest in
+  { hearths; rule; unread; posts }
 
 let memory ~bp rect (m : Model.t) =
   let k = m.knowledge in

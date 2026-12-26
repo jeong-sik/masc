@@ -94,7 +94,7 @@ let memory_health_keeper ~now ~keeper
                 row m.knowledge;
           }
         , [] )
-  | Error err ->
+  | Error err -> (
       let active_keeper =
         match Model.active_inspector m with
         | Some _ ->
@@ -131,16 +131,23 @@ let memory_health_keeper ~now ~keeper
           }
         else m
       in
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:
-            (Say.make ~ko:"Keeper 기억 상태 조회"
-               ~en:"Keeper memory health fetch")
-          err m_failed
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      match err with
+      | Msg.Http_error { status = 403; _ } ->
+          (* This Keeper's Memory is not the person's to read. The pane that
+             asked says so, and nothing is wrong with the server. *)
+          (m_failed, [])
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+      | Msg.Decode_error _ ->
+          let next, cmds =
+            Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+              ~context:
+                (Say.make ~ko:"Keeper 기억 상태 조회"
+                   ~en:"Keeper memory health fetch")
+              err m_failed
+          in
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (Msg.http_error_summary err) next
+          , cmds ))
 
 let workspace_memory_ledger ~now
     (result : (Wire_workspace_memory.workspace_memory_ledger,

@@ -36,7 +36,7 @@ type memoized_verification_runs = {
 }
 
 type memoized_goal_verification_runs = {
-  mgvr_rows : Goal_verification_run_registry.row list;
+  mgvr_reviews : Goal_verification_run_registry.run list;
   mgvr_reviews_by_id : Goal_verification_run_registry.run StringMap.t;
 }
 
@@ -99,10 +99,6 @@ type sources = {
   (* The cost window over the workspace's Keepers, for a window the caller
      named in minutes. The reader refuses a window outside its range. *)
   keeper_costs : window_minutes:int -> (Keeper_cost_view.t, string) result;
-  (* The runtime reachability probe the server's probe loop last found, and how
-     a read stands against it. [force] asks the loop for a new probe and still
-     answers the value it has. *)
-  runtime_probe : force:bool -> Runtime_probe_view.envelope;
   (* The tool-call series for the last [since_hours] hours in buckets of
      [width], optionally shifted to [utc_offset_min] and filtered to
      [tool_name]. *)
@@ -175,6 +171,7 @@ type live_ctx = {
     Dashboard_http_tool_quality.sampling ->
     (Dashboard_http_tool_quality.Summary.t, Gql_field_error.t) result;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
+  keeper_memory_health : unit -> Keeper_memory_health.row list;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -188,7 +185,7 @@ let taint_response_cache (live : live_ctx) =
 
 type ctx =
   | Introspection_only
-  | Live of live_ctx
+  | Live of { mutable live : live_ctx; start_over : unit -> live_ctx }
 
 (* One request asks a question twice: before its pool job and in it. *)
 let answer_each_once read =
@@ -202,33 +199,36 @@ let answer_each_once read =
         answer
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
-  let models_metrics =
-    answer_each_once (fun (window_minutes, bucket_minutes) ->
-      sources.models_metrics ~window_minutes ~bucket_minutes)
-  in
-  let keeper_costs =
-    answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
-  in
-  let tool_series =
-    answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->
-      sources.tool_series ~since_hours ~width ?utc_offset_min ?tool_name ())
-  in
-  let tasks_cache = ref None in
-  let load_tasks () =
-    memoize "tasks" tasks_cache (fun () -> Graphql_goal_ledgers.load_tasks_uncached config)
-  in
-  let pending_approvals_lookup =
-    lazy
-      (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-         ~base_path:config.base_path)
-  in
-  let goal_links_lookup =
-    lazy (Graphql_goal_ledgers.project_goal_links config pending_approvals_lookup load_tasks)
-  in
-  let goal_activity_lookup =
-    lazy (Graphql_goal_ledgers.project_goal_activity config goal_links_lookup)
-  in
-  Live
+  let entity_edge_resolutions = ref 0 in
+  let response_cache_stamps = ref [] in
+  let response_cache_taint = ref false in
+  let start_over () =
+    let models_metrics =
+      answer_each_once (fun (window_minutes, bucket_minutes) ->
+        sources.models_metrics ~window_minutes ~bucket_minutes)
+    in
+    let keeper_costs =
+      answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+    in
+    let tool_series =
+      answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->
+        sources.tool_series ~since_hours ~width ?utc_offset_min ?tool_name ())
+    in
+    let tasks_cache = ref None in
+    let load_tasks () =
+      memoize "tasks" tasks_cache (fun () -> Graphql_goal_ledgers.load_tasks_uncached config)
+    in
+    let pending_approvals_lookup =
+      lazy
+        (Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+           ~base_path:config.base_path)
+    in
+    let goal_links_lookup =
+      lazy (Graphql_goal_ledgers.project_goal_links config pending_approvals_lookup load_tasks)
+    in
+    let goal_activity_lookup =
+      lazy (Graphql_goal_ledgers.project_goal_activity config goal_links_lookup)
+    in
     {
       workspace_config = config;
       candle_request = Graphql_candle.create_request config;
@@ -277,10 +277,23 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
           Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.board_post_memories" (fun () ->
             Graphql_board_post_memories.read ~base_path:config.base_path
               ~reads_keeper:sources.reads_keeper ~reader:sources.board_reader));
-      entity_edge_resolutions = ref 0;
-      response_cache_stamps = ref [];
-      response_cache_taint = ref false;
+      keeper_memory_health =
+        answer_each_once (fun () ->
+          Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.keeper_memory_health"
+            (fun () -> Keeper_memory_health.read_fleet ~base_path:config.base_path)
+          (* The names come from the read itself, so each is judged after it. *)
+          |> List.filter (fun (row : Keeper_memory_health.row) ->
+            sources.reads_keeper row.health.keeper_id));
+      entity_edge_resolutions;
+      response_cache_stamps;
+      response_cache_taint;
     }
+  in
+  Live { live = start_over (); start_over }
+
+let forget_reads = function
+  | Introspection_only -> ()
+  | Live request -> request.live <- request.start_over ()
 
 let max_entity_edge_resolutions = 2000
 
@@ -339,26 +352,28 @@ let load_verification_runs_memoized (live : live_ctx) :
 
 (* One in-memory read of the registry per request. [Goal_verification_run_registry.get]
    would fold the whole JSONL file for every id; this registry keeps each row
-   whole in memory, so the listed row is the row [get] would return. *)
+   whole in memory, so the listed row is the row [get] would return. A
+   skipped scan is not a review run and names no Goal, so it is left out. *)
 let load_goal_verification_runs_memoized (live : live_ctx) :
     memoized_goal_verification_runs =
   memoize "goal_verification_runs" live.goal_verification_runs_cache (fun () ->
-      let mgvr_rows =
+      let mgvr_reviews =
         Goal_verification_run_registry.list_runs
           (Goal_verification_run_registry.global ())
+        |> List.filter_map (function
+             | Goal_verification_run_registry.Review run -> Some run
+             | Goal_verification_run_registry.Scan_skipped _ -> None)
       in
       let mgvr_reviews_by_id =
         List.fold_left
-          (fun acc -> function
-            | Goal_verification_run_registry.Review run ->
-                StringMap.add run.run_id run acc
-            | Goal_verification_run_registry.Scan_skipped _ -> acc)
-          StringMap.empty mgvr_rows
+          (fun acc (run : Goal_verification_run_registry.run) ->
+            StringMap.add run.run_id run acc)
+          StringMap.empty mgvr_reviews
       in
-      { mgvr_rows; mgvr_reviews_by_id })
+      { mgvr_reviews; mgvr_reviews_by_id })
 
 (* The review run a verdict or a global id names, while the registry still
-   holds it. A skipped scan is not a review run, so its id finds nothing. *)
+   holds it. *)
 let retained_review_run (live : live_ctx) ~run_id =
   StringMap.find_opt run_id
     (load_goal_verification_runs_memoized live).mgvr_reviews_by_id
@@ -399,4 +414,4 @@ let keepers_reader (live : live_ctx) : Graphql_keepers.authorized =
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
-  | Live live -> live
+  | Live { live; _ } -> live

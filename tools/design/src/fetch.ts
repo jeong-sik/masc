@@ -3,6 +3,7 @@
 // down on this machine, so what a sheet says is told to nobody.
 import { families, type Family } from './faces.ts'
 import { type FontFolder, same, type Style, styleFor, type Unfetched } from './fonts.ts'
+import { reason } from './reason.ts'
 import { type Font, glyphOf, openFont } from './sfnt.ts'
 import type { Wanted } from './wanted.ts'
 
@@ -22,18 +23,18 @@ export function styleOf(filename: string, family: Family): Style | undefined {
   return weight === null || weight === undefined ? undefined : { weight: String(weight), italic: !!single![2] }
 }
 
-async function get(url: string): Promise<Buffer> {
-  const ask = () => fetch(url, { signal: AbortSignal.timeout(PATIENCE) })
+async function get(url: string, ending: AbortSignal | undefined): Promise<Buffer> {
+  const ask = () => fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(PATIENCE), ...(ending ? [ending] : [])]) })
   // A lost connection is tried once more: a picture in another font is worth little.
   const answer = await ask().catch(ask)
   if (!answer.ok) throw new Error(`${new URL(url).host} answered ${answer.status}`)
   return Buffer.from(await answer.arrayBuffer())
 }
 
-/** What went wrong. A failed fetch keeps it in its cause. */
-function reason(problem: unknown): string {
-  if (!(problem instanceof Error)) return String(problem)
-  return problem.cause instanceof Error ? `${problem.message}, ${problem.cause.message}` : problem.message
+/** Which file of the folder it was stands in the log alone. */
+function unusable(problem: unknown): never {
+  console.error(`the font folder cannot be used: ${String(problem)}`)
+  throw new Error(`the font folder cannot be used, ${reason(problem)}`)
 }
 
 interface Listing { readonly manifest: { readonly files: readonly { filename: string; contents: string }[]; readonly fileRefs: readonly { filename: string; url: string }[] } }
@@ -67,18 +68,19 @@ function* stylesOf(family: Family, { weights, italic }: Wanted): Generator<Style
   }
 }
 
-export function openFetcher(folder: FontFolder): Fetcher {
+/** Nothing is fetched any longer once `ending` says so, and whoever waits for it is told why. */
+export function openFetcher(folder: FontFolder, ending?: AbortSignal): Fetcher {
   /** The files that these words need, each fetched where the folder does not have it and `may` allows it. */
   const complete = async (family: Family, wanted: Wanted, may: boolean): Promise<Font[]> => {
     const there: { style: Style; font: Font | undefined }[] = []
     for (const style of stylesOf(family, wanted)) {
-      const font = await folder.find(family, style)
+      const font = await folder.find(family, style).catch(unusable)
       if (!font && !may) throw new Error(`a draft brings in ${FAMILIES} families at most, and the one that asked for it names more`)
       there.push({ style, font })
     }
     const cached = there.flatMap(({ font }) => font ? [font] : [])
     if (cached.length === there.length) return cached
-    const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family))).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
+    const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family), ending)).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
     const licence = manifest.files.find(f => /^(OFL|LICENSE|UFL)\.txt$/i.test(f.filename))?.contents
     return Promise.all(there.map(async ({ style, font }) => {
       if (font) return font
@@ -87,8 +89,8 @@ export function openFetcher(folder: FontFolder): Fetcher {
       const ref = styled.find(r => r.filename.includes('-VariableFont_')) ?? styled[0]
       if (!ref) throw new Error(`the font service has no file for weight ${style.weight}${style.italic ? ' italic' : ''}`)
       if (!ref.url.startsWith(FILES)) throw new Error(`the font service names a file that is not its own: ${ref.url.slice(0, 100)}`)
-      const fresh = openFont(await get(ref.url))
-      await folder.add(family, style, fresh, licence)
+      const fresh = openFont(await get(ref.url, ending))
+      await folder.add(family, style, fresh, licence).catch(unusable)
       return fresh
     }))
   }
@@ -111,6 +113,8 @@ export function openFetcher(folder: FontFolder): Fetcher {
           if (!font) throw new Error(`no style was requested for ${family.family}`)
           return new Set([...letters].filter(letter => !glyphOf(font, letter)))
         }).catch((problem: unknown) => {
+          // What this program did not wait for is not missing.
+          ending?.throwIfAborted()
           const why = reason(problem)
           folder.miss(family, why); missing.push({ family: family.family, why })
           return letters

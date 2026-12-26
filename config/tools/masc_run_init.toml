@@ -1,9 +1,9 @@
 name = "masc_run_init"
 domain = "work"
 description = """
-Create an execution memory directory to track the run plan.
-
-The directory is .masc/runs/{task_id}/. Call when starting work on a claimed task to enable structured progress tracking. After init, use masc_run_plan to set approach and masc_run_get to review."""
+Start a blank plan for a claimed task. Its first record is revision 0. \
+Calling init again starts a new blank revision and keeps earlier versions. \
+Use masc_run_get instead to resume the current plan, or masc_run_plan to write it."""
 
 
 # Held back from the request until the model asks for it by name.

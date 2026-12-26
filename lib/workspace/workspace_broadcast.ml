@@ -247,9 +247,6 @@ let emit_message_activity config ~from_agent ~content ~mention
         ~tags:[ "message"; "mention" ] ()
   | None | Some _ -> ()
 
-let broadcast_channel config =
-  Printf.sprintf "broadcast:%s:default" (project_prefix config)
-
 type mention_handler = broadcast_delivery -> mention_delivery
 
 let on_broadcast_mention : mention_handler Atomic.t =
@@ -865,12 +862,6 @@ let commit_broadcast ?trace_context ?request_id ?on_committed ~fleet_delivery ~m
           request_id
           seq
           (String.length stored_content));
-       (match backend_publish config ~channel:(broadcast_channel config)
-           ~message:(Yojson.Safe.to_string (message_to_yojson msg)) with
-        | Ok _ -> ()
-        | Error ((Backend_types.NotFound _ | Backend_types.AlreadyExists _
-                 | Backend_types.IOError _ | Backend_types.InvalidKey _) as e) ->
-          Log.Misc.error "broadcast publish failed: %s" (Backend_types.show_error e));
        emit_message_activity config ~from_agent:stored_agent ~content:stored_content
          ~mention ();
        let mention_delivery =

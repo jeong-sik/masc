@@ -43,18 +43,10 @@ module Task_id : sig
   type t
 
   val validate : string -> (t, string) result
-  (** Validates [a-zA-Z0-9._-]+ with an optional single [:] namespace, length
-      1–64. Dots are admitted because names carry them (edgar.a.poe); a
-      leading dot is not. Path separators are rejected. Quoted or otherwise
-      malformed values are rejected unchanged. *)
+  (** Validates [A-Za-z0-9_:-]+, length 1–128. A dot is rejected, which
+      {!Id_shape} admits inside a name, and so is a path separator. Quoted or
+      otherwise malformed values are rejected unchanged. Logs and records each
+      rejection. *)
 
   val to_string : t -> string
-end
-
-(** {1 Numeric validation} *)
-
-module Safe_float : sig
-  val validate : float -> name:string -> float
-  (** Map [NaN] / [Inf] to [0.0] with a WARN log; pass through
-      otherwise. *)
 end

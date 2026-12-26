@@ -174,21 +174,6 @@ let draw_proof pen ~scroll
         (Say.make ~ko:"제출 증거" ~en:"Submitted Evidence");
       draw_submitted pen body request
 
-let keys_of_phase phase =
-  let say ko en = Say.make ~ko ~en in
-  let zoom = ("Enter/z", say "확대" "Zoom") in
-  let pause = ("x", say "일시정지" "Pause") in
-  match phase with
-  | Wire_goals.Awaiting_confirmation ->
-      [ ("a", say "완료 확정" "Confirm"); zoom; pause ]
-  | Wire_goals.Paused _ ->
-      [ ("a", say "재개" "Resume"); zoom; ("x", say "중단" "Drop") ]
-  | Wire_goals.Blocked _ -> [ ("a", say "차단 해제" "Unblock"); zoom; pause ]
-  | Wire_goals.Completed | Wire_goals.Dropped ->
-      [ ("a", say "다시 열기" "Reopen"); zoom ]
-  | Wire_goals.Executing | Wire_goals.Verifying ->
-      [ zoom; ("c", say "검증 요청" "Verify"); pause ]
-
 let draw_actions pen (actions : Rect.t) phase =
   if not (Rect.is_empty actions) then begin
     let bg = background pen in
@@ -199,9 +184,7 @@ let draw_actions pen (actions : Rect.t) phase =
       (Ops_common.draw_keycap_bar pen.grid
          ~rect:{ actions with y = Rect.bottom actions - 1; h = 1 }
          ~theme:pen.theme ~bg
-         (List.map
-            (fun (key, label) -> (key, Say.resolve pen.model.lang label))
-            (keys_of_phase phase)))
+         (Work_goal_zoomed_view.phase_keys pen.model phase))
   end
 
 let draw grid ~theme ~(model : Model.t) ~inner ~warnings (g : Wire_goals.goal)

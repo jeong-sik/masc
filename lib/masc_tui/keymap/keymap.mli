@@ -115,6 +115,7 @@ type action =
   | Interrupt_turn
   | Delete_selected
   | Link_task_goal
+  | Block_goal
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app

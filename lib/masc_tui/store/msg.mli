@@ -267,10 +267,6 @@ type http_reply =
     }
       (** [filter] is the one the request was sent with. Two feeds with
           different filters can be out at once. *)
-  | Reply_board_feed_meta of {
-      filter : Wire_board.Feed_filter.t;
-      meta : Wire_board.board_feed_meta;
-    }
   | Reply_board_hearths of
       (Wire_board.board_hearth_entry list, http_error) result
   | Reply_board_thread of {
@@ -280,7 +276,6 @@ type http_reply =
         , http_error )
         result;
     }
-  | Reply_board_thread_meta of Wire_board.board_thread_meta
   | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
   | Reply_board_vote of { post_id : string; result : (unit, http_error) result }
@@ -335,7 +330,7 @@ type http_reply =
       result : (Wire_keeper_memory.keeper_memory_activity, http_error) result;
     }
   | Reply_keeper_memory_health of
-      (Wire_keeper_memory_health.keeper_memory_health_fleet, http_error) result
+      (Wire_keeper_memory_health.keeper_memory_health_row list, http_error) result
   | Reply_memory_act of {
       keeper : string;
       result : (Wire_world_memory.memory_act_answer, http_error) result;
@@ -554,7 +549,10 @@ type http_reply =
       repo_id : string;
       result : (Wire_infra.repository_activity, http_error) result;
     }
-  | Reply_system_logs of (Wire_infra.system_log_entry list, http_error) result
+  | Reply_system_logs of {
+      level : Wire_infra.log_level option;
+      result : (Wire_infra.system_log_entry list, http_error) result;
+    }
   (* Config & Generic Mutations *)
   | Reply_tui_preferences of (Wire_config.tui_preferences, http_error) result
   | Reply_config_schema of {
@@ -801,7 +799,7 @@ type http_reply =
     }
   | Reply_goal_confirmation of {
       goal_id : string;
-      result : (Wire_goals.goal_confirmation_proof, http_error) result;
+      result : (Wire_goal_confirmation.standing, http_error) result;
     }
   | Reply_lane_addon_declaration of {
       source_path : string;

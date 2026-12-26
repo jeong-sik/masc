@@ -51,12 +51,15 @@
     and CORS headers, errors included. *)
 type delivery =
   | Dashboard
-  (** A browser of this installation, or a member through the account
-      server: an immutable private cache and the admitted CORS headers. *)
+  (** A browser of this installation or a member through the account
+      server. Inline audio and video use [private, no-store] so that
+      playback seeks return to the attachment reader. Other responses
+      keep the immutable private cache. *)
   | Shared_read
   (** The shared route: [private, no-store] and no CORS header. *)
 
 val attachment_security_headers :
+  ?playback:bool ->
   delivery ->
   etag:string ->
   disposition:string ->
@@ -64,7 +67,7 @@ val attachment_security_headers :
   (string * string) list
 (** The headers of a response with attachment bytes: [nosniff], the sandbox
     content security policy, the [ETag], the cache and CORS headers of the
-    delivery and the disposition. *)
+    delivery and the disposition. [playback] marks raw inline media. *)
 
 (** The query of a byte read. *)
 type fetch_query =

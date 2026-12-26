@@ -114,8 +114,15 @@ let set_timetable db id timetable ~at =
            Db.real at; Db.text (if show.sh_reads then "reading" else "hosted"); Db.text_or_null about.music_editor ]))
     timetable
 
+type trouble = Records of string | Incompatible of string
+
+let assemble db station =
+  let records result = Result.map_error (fun why -> Records why) result in
+  let merge result = Result.map_error (fun why -> Incompatible why) result in
+  let* pop_ups = records (pop_ups db) in
+  let* station = merge (Lineup.with_pop_ups station pop_ups) in
+  let* timetables = records (timetables db) in
+  merge (Lineup.with_timetables station timetables)
+
 let on_air db station =
-  let* pop_ups = pop_ups db in
-  let* station = Lineup.with_pop_ups station pop_ups in
-  let* timetables = timetables db in
-  Lineup.with_timetables station timetables
+  Result.map_error (function Records why | Incompatible why -> why) (assemble db station)

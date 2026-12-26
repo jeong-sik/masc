@@ -766,42 +766,6 @@ let test_v25_data_pipeline_decoders () =
        (Wire_planning.decode_planning_graphql ~observed_at:t0
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
-  Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true
-    (let p = Wire_board.board_list_path ~signal_only:true () in
-     let needle = "%22excludeSystem%22%3Atrue" in
-     let plen = String.length p in
-     let nlen = String.length needle in
-     let rec find i =
-       if i + nlen > plen then false
-       else if String.equal (String.sub p i nlen) needle then true
-       else find (i + 1)
-     in
-     String.starts_with ~prefix:"/graphql?query=" p && find 0);
-  let verify_feed =
-    expect_ok "decode Verify: post with isSignal=false"
-      (Wire_board.decode_board_feed ~observed_at:t0
-         (parse_json
-            {|{
-              "data": {
-                "boardPosts": {
-                  "posts": [{
-                    "postId": "p-v", "author": "masc-verifier", "authorKarma": 0,
-                    "title": "Verify: task-123", "body": "ok",
-                    "postKind": "SYSTEM", "visibility": "PUBLIC", "audience": null,
-                    "isSignal": false, "hearth": "verification", "pinned": false,
-                    "votes": 0, "replyCount": 0,
-                    "createdAt": 1795250000.0, "updatedAt": 1795250000.0,
-                    "closed": null, "flair": null, "reactions": [], "attachments": [],
-                    "metaJson": null, "successionChainRootId": null, "chainDepth": 0
-                  }],
-                  "count": 1, "hasMore": false, "sortBy": "RECENT", "signalOnly": false,
-                  "filteredOutCount": 0, "signalScanTruncated": false
-                }
-              }
-            }|}))
-  in
-  let verify_post = List.hd verify_feed.posts in
-  Alcotest.(check bool) "Verify: post classified as non-signal" false verify_post.is_signal;
   (* #143 P1-3: quote-aware split_dotted_segments & P2-6 generic binding tags *)
   Alcotest.(check (list string)) "quote-aware split_dotted_segments"
     [ "models"; "gpt-5.6" ]
@@ -1515,18 +1479,7 @@ let test_wave3_live_wire_codecs () =
        (Wire_infra.decode_git_diff
           (parse_json {|{ "has_changes": true, "unified": [], "no_hunk_change": { "kind": "mode_changed", "old_mode": "100644" } }|})));
 
-  (* Surface 4: Memory Health, Ledger, Context, Facts Tree, Journal *)
-  let mhf =
-    expect_ok "decode_keeper_memory_health_fleet"
-      (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
-         (parse_json {|{ "schema": "keeper.memory_os.current_health.v19", "generated_at": 1795254000.0, "keepers": [{ "keeper_id": "alpha", "revision": 5, "updated_at": 1795254000.0, "facts": 30, "observed_facts": 20, "derived_facts": 10, "support_invalidations": 1, "snapshot_bytes": 4096, "added": 2, "removed": 0, "snapshot_present": true, "age_bins": null, "facts_by_hour": [], "librarian_failures": 0, "vision_ingest_errors": 0, "read_error": null, "source_revision": 1, "source_facts": 3, "source_invalidations": 0, "source_snapshot_bytes": 512, "source_snapshot_present": true, "source_read_error": null, "alerts": [{ "severity": "warn", "code": "stale_digest", "target": "alpha", "label": "Stale", "message": "digest lag" }] }] }|}))
-  in
-  let total_facts, _, total_alerts, warn_alerts, _ =
-    Wire_keeper_memory_health.memory_health_fleet_totals mhf
-  in
-  Alcotest.(check int) "fleet memory total_facts" 30 total_facts;
-  Alcotest.(check int) "fleet memory total_alerts" 1 total_alerts;
-  Alcotest.(check int) "fleet memory warn_alerts" 1 warn_alerts;
+  (* Surface 4: Memory Ledger, Context, Facts Tree, Journal *)
   let wml =
     expect_ok "decode_workspace_memory_ledger"
       (Wire_workspace_memory.decode_workspace_memory_ledger

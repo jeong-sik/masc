@@ -240,6 +240,15 @@ let test_connection_changes () =
   Alcotest.(check bool) "a new page observation may change the address" true
     (observed {active with advertises_page = true})
 
+let read_impact key =
+  Yojson.Safe.from_string
+    {|{"installation_id":"a & b","source_revision":"source-a & b","desired_revision":"desired-a & b",
+       "complete":false,"items":[{"kind":"patch_in","name":"capture","detail":null,"effect":"provided"},
+       {"kind":"patch","name":"cable","detail":"other","effect":"dependent"},
+       {"kind":"storage","name":"records","detail":null,"effect":"retained"},
+       {"kind":"page","name":"https://example.test/page","detail":"Inspector","effect":"provided"}]}|}
+  |> Wire_addon_impact.decode_installation key
+
 let test_routes () =
   let route req = Cmd.get_request_path req in
   Alcotest.(check string) "current inventory excludes retained" "/api/v1/lane-addons?include_retained=false"
@@ -248,20 +257,13 @@ let test_routes () =
     (route Get_addon_history);
   Alcotest.(check string) "installation is one URL parameter" "/api/v1/lane-addons/impact?installation_id=a%20%26%20b"
     (route (Get_addon_impact target));
-  let body = Yojson.Safe.from_string
-      {|{"installation_id":"a & b","source_revision":"source-a & b","desired_revision":"desired-a & b",
-         "complete":false,"items":[{"kind":"patch_in","name":"capture","detail":null,"effect":"provided"},
-         {"kind":"patch","name":"cable","detail":"other","effect":"dependent"},
-         {"kind":"storage","name":"records","detail":null,"effect":"retained"},
-         {"kind":"page","name":"https://example.test/page","detail":"Inspector","effect":"provided"}]}|} in
-  let decode key = Wire_addon_impact.decode_installation key body in
   Alcotest.(check bool) "same revision, typed disconnection and retention" true
-    (match decode target with
+    (match read_impact target with
      | Ok impact -> not impact.complete && List.map (fun (item : Wire_addon_impact.item) -> item.change)
                        impact.items = [Provided; Dependent; Retained; Provided]
      | Error _ -> false);
   Alcotest.(check bool) "different desired revision fails" true
-    (Result.is_error (decode { target with desired_revision = "another" }));
+    (Result.is_error (read_impact { target with desired_revision = "another" }));
   let logs ?(missed = 1) installation row =
     `Assoc [ "source", `String "system_log_daily_files";
              "query", `Assoc ["installation", `String installation; "unreadable_rows", `Int missed];
@@ -292,16 +294,34 @@ let test_routes () =
      | Ok _ -> false
      | Error _ -> false)
 
+let log_row ?(message = current.instance_id) seq instance =
+  `Assoc ["seq", `Int seq; "ts", `String "2026-12-26T01:00:00Z"; "level", `String "info";
+          "source", `String "server"; "module", `String "LaneAddon"; "message", `String message;
+          "details", `Assoc (["installation_id", `String active.id] @
+            Option.to_list (Option.map (fun id -> "instance_id", `String id) instance))]
+
+let receive_logs journal expected entries =
+  let open Runtime_addon_detail in
+  let body = `Assoc ["source", `String "system_log_daily_files";
+                     "query", `Assoc ["installation", `String active.id; "unreadable_rows", `Int 0];
+                     "entries", `List entries] in
+  let logs = match Wire_addon_impact.decode_logs expected body with
+    | Ok logs -> logs | Error reason -> Alcotest.fail reason in
+  let answered, _ = reply journal
+      (Reply_addon_logs { target = expected; started_at = now; result = Ok logs }) in
+  match answered.runtime.addon_detail with
+  | Some (Journal (held, slot)) when held = expected ->
+      (match display slot with
+       | Current data ->
+           let groups = log_groups answered.runtime data |> List.map (fun (group, rows) ->
+             group, List.map (fun (entry : Wire_infra.system_log_entry) -> entry.seq) rows) in
+           answered, groups
+       | Checking | Outdated | Unavailable _ | Not_read -> Alcotest.fail "journal not current")
+  | Some (Journal _ | Impact _) | None -> Alcotest.fail "wrong journal"
+
 let test_log_runs () =
   let open Runtime_addon_detail in
   let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
-  let log_row seq instance =
-    `Assoc ["seq", `Int seq; "ts", `String "2026-12-26T01:00:00Z"; "level", `String "info";
-            "source", `String "server"; "module", `String "LaneAddon";
-            "message", `String current.instance_id;
-            "details", `Assoc (["installation_id", `String active.id] @
-              Option.to_list (Option.map (fun id -> "instance_id", `String id) instance))]
-  in
   let events = [log_row 6 (Some previous.instance_id); log_row 5 None;
                 log_row 4 (Some current.instance_id); log_row 3 (Some "other");
                 log_row 2 (Some previous.instance_id); log_row 1 (Some current.instance_id)] in
@@ -309,21 +329,7 @@ let test_log_runs () =
     let journal, cmds = press view "L" in
     Alcotest.(check bool) "read the selected owner's journal" true
       (has journal (Get_addon_logs expected) cmds);
-    let body = `Assoc ["source", `String "system_log_daily_files";
-                       "query", `Assoc ["installation", `String active.id; "unreadable_rows", `Int 0];
-                       "entries", `List entries] in
-    let logs = match Wire_addon_impact.decode_logs expected body with
-      | Ok logs -> logs | Error reason -> Alcotest.fail reason in
-    let answered, _ = reply journal
-        (Reply_addon_logs { target = expected; started_at = now; result = Ok logs }) in
-    match answered.runtime.addon_detail with
-    | Some (Journal (held, slot)) when held = expected ->
-        (match display slot with
-         | Current data ->
-             log_groups answered.runtime data |> List.map (fun (group, rows) ->
-               group, List.map (fun (entry : Wire_infra.system_log_entry) -> entry.seq) rows)
-         | Checking | Outdated | Unavailable _ | Not_read -> Alcotest.fail "journal not current")
-    | Some (Journal _ | Impact _) | None -> Alcotest.fail "wrong journal"
+    snd (receive_logs journal expected entries)
   in
   Alcotest.(check bool) "current run first, newest first inside each run, never infer from text" true
     (show loaded (Registered target) events =
@@ -337,6 +343,54 @@ let test_log_runs () =
   Alcotest.(check bool) "no match in the window never promotes a different run" true
     (show history past [log_row 1 (Some "current")] =
        [Selected_run "older", []; Run "current", [1]])
+
+let test_restart_during_log_read () =
+  let open Runtime_addon_detail in
+  (* Keep the actual pane available in verbose test logs. Only requests,
+     selection and ownership decisions determine whether the test passes. *)
+  let trace stage model =
+    Format.eprintf "Add-on pane (%s)@." stage;
+    Runtime_addon_detail.lines ~width:72 model
+    |> List.iter (fun (row : Detail_text.styled_line) -> Format.eprintf "  %s@." row.text)
+  in
+  let loaded, cmds = load (initial Rbac.admin_session) [active; disabled] in
+  Alcotest.(check bool) "requested the selected installation's impact" true
+    (has loaded (Get_addon_impact target) cmds);
+  let impact = match read_impact target with Ok data -> data | Error reason -> Alcotest.fail reason in
+  let shown, _ = reply loaded (Reply_addon_impact {target; started_at = now; result = Ok impact}) in
+  Alcotest.(check bool) "contributions belong to this revision" true
+    (match shown.runtime.addon_detail with
+     | Some (Impact (held, slot)) -> held = target && display slot = Current impact
+     | Some (Journal _) | None -> false);
+  trace "impact" shown;
+  let owner = Wire_addon_impact.Registered target in
+  let pending, cmds = press shown "L" in
+  Alcotest.(check bool) "request logs before the restart" true (has pending (Get_addon_logs owner) cmds);
+  let replacement = { current with instance_id = "replacement" } in
+  let updated = { active with instance_id = Some replacement.instance_id } in
+  let snapshot = { (inventory [disabled; updated]) with instances = [manual; replacement] } in
+  let restarted, cmds = reply pending (Reply_lane_addons (Ok snapshot)) in
+  Alcotest.(check bool) "keep the same installation read across replacement and reorder" true
+    (Runtime_addons_store.inspected_instance restarted.runtime = Some replacement
+     && not (has restarted (Get_addon_logs owner) cmds));
+  let other = Wire_addon_impact.Registered (Wire_addon_impact.target disabled) in
+  let waiting, _ = reply restarted (Reply_addon_logs {
+    target = other; started_at = now; result = Ok { unreadable_rows = 0; entries = [] } }) in
+  Alcotest.(check bool) "a reply for the neighbouring installation leaves the read pending" true
+    (waiting.runtime.addon_detail = restarted.runtime.addon_detail);
+  let before = [log_row ~message:"configuration edited" 2 None;
+                log_row ~message:"previous worker stopped" 1 (Some current.instance_id)] in
+  let late, groups = receive_logs waiting owner before in
+  Alcotest.(check bool) "no earlier event belongs to the new worker" true
+    (groups = [Selected_run replacement.instance_id, []; No_run_id, [2]; Run current.instance_id, [1]]);
+  trace "late reply" late;
+  let refreshing, cmds = press late "r" in
+  Alcotest.(check bool) "refresh the same installation" true (has refreshing (Get_addon_logs owner) cmds);
+  let after = log_row ~message:"replacement ready" 3 (Some replacement.instance_id) :: before in
+  let refreshed, groups = receive_logs refreshing owner after in
+  Alcotest.(check bool) "only the new event belongs to the replacement" true
+    (groups = [Selected_run replacement.instance_id, [3]; No_run_id, [2]; Run current.instance_id, [1]]);
+  trace "refresh" refreshed
 
 let test_detach () =
   let receipt id fields =
@@ -601,4 +655,5 @@ let () =
       "detail", [ Alcotest.test_case "records by selected run" `Quick test_log_runs;
                   Alcotest.test_case "stale and refreshing counts" `Quick test_display;
                   Alcotest.test_case "permissions and response identity" `Quick test_detail;
-                  Alcotest.test_case "typed read boundaries" `Quick test_routes ] ]
+                  Alcotest.test_case "typed read boundaries" `Quick test_routes;
+                  Alcotest.test_case "worker replacement during a log read" `Quick test_restart_during_log_read ] ]

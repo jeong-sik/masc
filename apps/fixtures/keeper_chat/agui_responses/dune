@@ -18,7 +18,7 @@
   failed_in_turn.sse.gen)
  (action
   (run
-   %{exe:../../../../test/keeper_chat_wire/emit_agui_responses.exe}
+   %{exe:../../../../test/keeper_chat_wire/emit_agui_responses.bc.exe}
    %{targets})))
 
 (rule

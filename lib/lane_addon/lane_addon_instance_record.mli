@@ -10,11 +10,14 @@ val install_observation_committed_observer :
     written. It is called on the committing fiber after the write's mutex is
     released, so it must return quickly. [output_ids] are the package's
     declared outputs whose selected rows differ from the instance's
-    observation before this one ({!Lane_addon_types.changed_outputs}); the
-    first observation of an instance is compared with no rows. An observation
-    that changed no output is not announced. An instance attached with no
-    declaration is not announced, and a commit whose fiber is cancelled in the
-    write is not announced either. *)
+    observation before this one ({!Lane_addon_types.changed_outputs}). For the
+    first observation of an instance they are the outputs that select rows,
+    without those that select the same Lanes and the same rows in the last
+    observation its installation made before. All of them are named when there
+    is no such observation or it cannot be read. An observation that changed no
+    output is not announced. An instance attached with no declaration is not
+    announced, and a commit whose fiber is cancelled in the write is not
+    announced either. *)
 
 type binding_writer = store:Lane_addon_store.t -> instance_id:string -> Yojson.Safe.t ->
   (unit, Lane_addon_store.binding_write_error) result

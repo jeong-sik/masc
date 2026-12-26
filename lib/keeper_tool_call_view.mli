@@ -66,7 +66,6 @@ type row =
   ; file_target : file_target option
   ; record_kind : Keeper_tool_call_log.record_kind
         (** What the row records. Only [Tool_call] is a call; a
-            [Composition_run] sums calls already in the log, and a
             [Lifecycle_event] is a step inside one. A row with no
             [record_kind] is a [Tool_call], as {!Keeper_tool_call_log.log_call}
             writes by default. *)

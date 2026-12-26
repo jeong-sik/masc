@@ -337,7 +337,6 @@ let mark_stale_all ~now t =
     exact_lane_runs = Observed.invalidate t.Runtime_state.exact_lane_runs;
     exact_run_detail = Observed.invalidate t.Runtime_state.exact_run_detail;
     addon_declaration_doc = Observed.invalidate t.Runtime_state.addon_declaration_doc;
-    pending_addon_decl_path = None;
     addon_last_action_receipt =
       Observed.invalidate t.Runtime_state.addon_last_action_receipt;
     addon_slice = Observed.invalidate t.Runtime_state.addon_slice;

@@ -1,0 +1,99 @@
+/** Narrows the Board to one Hearth or one sub-board. */
+
+import type { ChangeEvent } from 'react'
+import { graphql, useFragment } from 'react-relay'
+import type { BoardHearths_query$data, BoardHearths_query$key } from '../../../__generated__/BoardHearths_query.graphql'
+import { html } from '../../../lib/html'
+
+const hearthsFragment = graphql`
+  fragment BoardHearths_query on Query {
+    boardHearths {
+      name
+      count
+    }
+    boardSubBoards {
+      __typename
+      ... on BoardSubBoardsReady {
+        subBoards {
+          slug
+          name
+          description
+          postCount
+        }
+      }
+      ... on BoardSubBoardsUnavailable {
+        detail
+      }
+    }
+  }
+`
+
+interface Place {
+  readonly value: string
+  readonly label: string
+  readonly count: number
+}
+
+interface SubBoardPlace extends Place {
+  /** What the sub-board says it is for. */
+  readonly about: string
+}
+
+function subBoardPlaces(answer: BoardHearths_query$data['boardSubBoards']): {
+  readonly places: readonly SubBoardPlace[]
+  readonly failure: string | null
+} {
+  switch (answer.__typename) {
+    case 'BoardSubBoardsReady':
+      return {
+        places: answer.subBoards.map(({ slug, name, description, postCount }) => ({
+          value: slug, label: name === slug ? `/${slug}` : `/${slug} ${name}`, about: description, count: postCount,
+        })),
+        failure: null,
+      }
+    case 'BoardSubBoardsUnavailable':
+      return { places: [], failure: answer.detail }
+    default: {
+      const unnamed: '%other' = answer.__typename
+      void unnamed
+      return { places: [], failure: '이 화면이 모르는 답입니다. 화면을 새로고침하세요.' }
+    }
+  }
+}
+
+export function BoardHearths(props: {
+  /** `null` while the server has not told them: the pick, and the way back to all of them, are there. */
+  readonly query: BoardHearths_query$key | null
+  readonly picked: string
+  readonly onPick: (hearth: string) => void
+}) {
+  const { picked, onPick } = props
+  const told = useFragment(hearthsFragment, props.query)
+  const subBoards = told ? subBoardPlaces(told.boardSubBoards) : { places: [], failure: null }
+  const places: readonly Place[] = [
+    ...[...told?.boardHearths ?? []]
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .map(({ name, count }) => ({ value: name, label: `#${name}`, count })),
+    ...subBoards.places,
+  ]
+  // A Hearth and a sub-board can have the same name.
+  const about = subBoards.places.find((place) => place.value === picked)?.about ?? ''
+  return html`
+    ${(places.length > 0 || picked !== '') && html`
+      <select
+        className="kn-select kn-hearth-select"
+        aria-label="Hearth"
+        value=${picked}
+        onChange=${(event: ChangeEvent<HTMLSelectElement>) => onPick(event.currentTarget.value)}
+      >
+        <option value="">전체 Hearth</option>
+        ${picked !== '' && !places.some((place) => place.value === picked) && html`<option value=${picked}>${picked}</option>`}
+        ${places.map((place) => html`<option key=${place.label} value=${place.value}>${place.label} (${place.count})</option>`)}
+      </select>
+    `}
+    ${about !== '' && html`<p className="kn-body-sm">${about}</p>`}
+    ${subBoards.failure !== null && html`
+      <p className="kn-notice kn-notice--err" role="alert">Sub-board 목록 조회 실패: ${subBoards.failure}</p>
+    `}
+  `
+}

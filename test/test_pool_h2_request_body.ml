@@ -2,7 +2,7 @@ module Pool = Masc_http_client.Pool
 
 (* Exercise the production body through Piaf after an HTTP/1.1 upgrade,
    without certificates or external services. Only this fixture enables h2c;
-   the production pool negotiates HTTP/2 over TLS instead. *)
+   the production pool uses HTTP/1.1. *)
 let line flow =
   let byte = Cstruct.create 1 in
   let out = Buffer.create 80 in
@@ -93,7 +93,7 @@ let test_upload length () =
   Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn env#clock 5. (fun () ->
       Eio.Switch.run (fun sw ->
-        let payload = String.make length 'x' in
+        let payload = String.init length (fun i -> Char.chr (i mod 251)) in
         let url, uploads = start_server ~sw env payload in
         let config = { Piaf.Config.default with h2c_upgrade = true } in
         let client =

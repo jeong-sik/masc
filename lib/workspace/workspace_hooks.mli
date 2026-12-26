@@ -292,12 +292,14 @@ val verification_notify_submit_fn :
    claim:Masc_domain.verification_claim ->
    unit) Atomic.t
 
-(** Notify the system LLM completion-authority lane after the task status and
-    verification request have both committed. [task] is the same immutable
-    submission snapshot used for preparation, commit and producer notification.
-    The callback must not be a
-    Keeper wake-up or a Keeper task action; it only schedules the typed
-    out-of-band authority review. *)
+(** Tell the system LLM completion-authority lane that a submission may have
+    been saved. It is called once the save has begun, however the steps after it
+    end, so the lane reviews only what it finds awaiting in the backlog. A save
+    that answers an error calls nothing. [task] is the same immutable submission
+    snapshot used for preparation, commit and producer notification. The backlog
+    lock is held and the caller may already be cancelled, so the callback must
+    not wait for anything. It must not be a Keeper wake-up or a Keeper task
+    action either; it only schedules the typed out-of-band authority review. *)
 val verification_submitted_fn :
   (Workspace_utils_backend_setup.config ->
    task:Masc_domain.task ->
@@ -305,11 +307,12 @@ val verification_submitted_fn :
    verification_id:string ->
    unit) Atomic.t
 
-(** Notify the goal verifier lane after a durable
-    verification request committed on the goal ledger — the [Proof_pending]
-    row written before the phase enters [Verifying]. The
+(** Tell the goal verifier lane that a review may be waiting for it: a request
+    committed its [Proof_pending] row, or a repeated request ended after it may
+    have kept the next attempt. The lane reviews only what it finds pending. The
     goal-side analogue of {!verification_submitted_fn}: the callback only
-    schedules the out-of-band review; it is never a Keeper wake-up. *)
+    schedules the out-of-band review; it is never a Keeper wake-up. The caller
+    may already be cancelled, so the callback must not wait for anything. *)
 val goal_verification_pending_fn :
   (Workspace_utils_backend_setup.config -> goal_id:string -> unit) Atomic.t
 
@@ -339,7 +342,10 @@ val verification_notify_verdict_fn :
    decision:[ `Approve of string | `Reject of string ] ->
    unit) Atomic.t
 
-(** Acceleration hint for either verdict after its delivery obligation commits.
-    The runtime owns retries; an absent callback never loses the obligation. *)
+(** Acceleration hint for either verdict. It is called as the call that began to
+    save the verdict ends, so the delivery takes only what it finds pending in
+    the backlog. The caller may already be cancelled, so the callback must not
+    wait for anything. The runtime owns retries; an absent callback never loses
+    the obligation. *)
 val rejection_delivery_requested_fn :
   (Workspace_utils_backend_setup.config -> unit) Atomic.t

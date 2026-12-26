@@ -65,8 +65,17 @@
   color: var(--brass-1);
 }
 
-/* A transparent button lets the pattern cross its label. Keep the fill on
-   the control so tinted status buttons still have their own background. */
+/* Opaque fields keep the panorama out of placeholder text. */
+:root:is([data-dashboard-look], [data-local-palette]) {
+  --field-bg: var(--bg-1);
+  --field-bg-hover: var(--bg-2);
+}
+
+:root:is([data-dashboard-look], [data-local-palette]) :where(input, textarea)::placeholder {
+  color: var(--input-placeholder);
+  opacity: 1;
+}
+
 :root[data-dashboard-look] .btn-ghost {
   --button-ghost-bg: var(--bg-2);
   --button-ghost-bg-hover: var(--bg-3);

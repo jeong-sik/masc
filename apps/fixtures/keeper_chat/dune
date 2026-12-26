@@ -8,7 +8,7 @@
  (with-stdout-to
   agui_frames.json.gen
   (run
-   %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe}
+   %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.bc.exe}
    json
    %{dep:../../../lib/keeper_chat_wire/keeper_chat_wire.atd})))
 
@@ -16,7 +16,7 @@
  (with-stdout-to
   agui_frames.sse.gen
   (run
-   %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.exe}
+   %{exe:../../../test/keeper_chat_wire/emit_agui_fixtures.bc.exe}
    sse
    %{dep:../../../lib/keeper_chat_wire/keeper_chat_wire.atd})))
 

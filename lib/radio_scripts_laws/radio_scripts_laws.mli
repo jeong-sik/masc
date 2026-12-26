@@ -111,3 +111,9 @@ val may_recall : string -> string -> answer -> bool
 type waiting = { wt_speaker : string option; wt_news : bool }
 
 val only_news : string option -> waiting list -> bool
+
+val reviewed_intro : script -> string -> int -> int -> bool
+
+val full_hearing : int -> int -> int -> int -> int -> int -> bool
+
+val reusable : bool -> bool -> bool -> bool -> bool

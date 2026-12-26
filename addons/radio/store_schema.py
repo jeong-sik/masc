@@ -391,6 +391,22 @@ CREATE TABLE IF NOT EXISTS programme_briefs (
 
 CREATE INDEX IF NOT EXISTS idx_programme_brief_day ON programme_briefs(slot_start);
 
+-- The songs a team wants for one show. A list books nothing.
+CREATE TABLE IF NOT EXISTS show_songs (
+    channel TEXT NOT NULL,
+    slot_start INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    slot_end INTEGER NOT NULL,
+    programme TEXT NOT NULL,
+    track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    chosen_by TEXT NOT NULL,
+    chosen_at REAL NOT NULL,
+    PRIMARY KEY(channel, slot_start, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_show_songs_end ON show_songs(slot_end);
+
 CREATE TABLE IF NOT EXISTS newsroom_items (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',

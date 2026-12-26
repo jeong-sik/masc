@@ -973,12 +973,18 @@ let get_bytes t ~id =
   | Ok sha256 -> read_bytes_by_validated_sha256 t ~id sha256
 ;;
 
-let get_byte_range t ~id ~start ~length =
+type range_chunk =
+  { chunk_data : string
+  ; next_chunk : (unit -> (range_chunk, get_error) result) option
+  }
+
+let get_byte_range_chunks t ~id ~start ~length ~chunk_bytes =
   let open Result.Syntax in
   match parse_id id with
   | Error _ -> Error (Invalid_id id)
   | Ok sha256 ->
-    if start < 0 || length < 0
+    if chunk_bytes <= 0 then Error (Read_failed "byte range chunk size must be positive")
+    else if start < 0 || length < 0
     then Error (Read_failed (Printf.sprintf "invalid byte range start=%d length=%d" start length))
     else (
       let* meta_opt = read_meta_by_validated_sha256 t ~id sha256 in
@@ -994,42 +1000,40 @@ let get_byte_range t ~id ~start ~length =
                   start
                   length
                   meta.bytes))
-        else (
+        else
           let path = blob_path t sha256 in
-          match Unix.lstat path with
-          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-          | exception Unix.Unix_error (code, fn, arg) ->
-            Error (Read_failed (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
-          | { Unix.st_kind =
-                Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-            ; _
-            } ->
-            Error (Read_failed (Printf.sprintf "blob %s is not a regular file" path))
-          | { Unix.st_kind = Unix.S_REG; st_size; _ } ->
-            if st_size <> meta.bytes
-            then
-              Error
-                (Integrity_mismatch
-                   { id
-                   ; expected = Printf.sprintf "size:%d" meta.bytes
-                   ; actual = Printf.sprintf "size:%d" st_size
-                   })
-            else if length = 0
-            then Ok (Some "")
-            else (
-              try
-                let ic = open_in_bin path in
-                Fun.protect
-                  ~finally:(fun () -> close_in_noerr ic)
-                  (fun () ->
-                     seek_in ic start;
-                     Ok (Some (really_input_string ic length)))
-              with
-              | End_of_file ->
-                Error (Read_failed (Printf.sprintf "unexpected EOF reading range from %s" path))
-              | Sys_error msg -> Error (Read_failed msg)
-              | Unix.Unix_error (code, fn, arg) ->
-                Error (Read_failed (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))))))
+          let rec read previous offset remaining =
+            let max_bytes = min remaining chunk_bytes in
+            match Fs_compat.load_owned_regular_file_range
+                    ~ownership_root:t.base_path ~offset ~max_bytes path with
+            | Error error ->
+              Error (Read_failed (Fs_compat.owned_regular_file_read_error_to_string error))
+            | Ok None -> Ok None
+            | Ok (Some { content; snapshot }) ->
+              if snapshot.file_size <> meta.bytes then
+                Error (Integrity_mismatch
+                  { id; expected = Printf.sprintf "size:%d" meta.bytes
+                  ; actual = Printf.sprintf "size:%d" snapshot.file_size })
+              else if Option.exists
+                  (fun held -> not (Fs_compat.equal_owned_regular_file_snapshot held snapshot)) previous
+              then Error (Read_failed "attachment changed while sending a byte range")
+              else if String.length content <> max_bytes then
+                Error (Read_failed "short read while sending a byte range")
+              else
+                let next_chunk =
+                  if remaining = max_bytes then None
+                  else Some (fun () ->
+                    let* next = read (Some snapshot) (offset + max_bytes) (remaining - max_bytes) in
+                    Option.to_result ~none:(Read_failed "attachment removed while sending a byte range") next)
+                in
+                Ok (Some { chunk_data = content; next_chunk })
+          in
+          read None start length)
+;;
+
+let get_byte_range t ~id ~start ~length =
+  Result.map (Option.map (fun chunk -> chunk.chunk_data))
+    (get_byte_range_chunks t ~id ~start ~length ~chunk_bytes:(max 1 length))
 ;;
 
 let remove_file_if_exists path =

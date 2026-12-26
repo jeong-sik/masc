@@ -13,6 +13,8 @@ val move_chat_scroll : ?max_scroll:int -> delta:int -> Fleet_state.t -> Fleet_st
 val reset_chat_scroll : Fleet_state.t -> Fleet_state.t
 
 val mark_stale_all : Fleet_state.t -> Fleet_state.t
+(** Every answer of a read may be old. The fleet's reading stays as it is: no
+    read asks for it ({!Fleet_turns.mark_fleet_reading_stale}). *)
 
 val turn_records_for :
   keeper:string -> Fleet_state.t -> Wire_turn_context_fill.keeper_turn_records Observed.t

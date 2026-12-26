@@ -509,7 +509,7 @@ export interface KeeperToolCallEntry {
   /** Display filter hint only. Read the execution page for the actual view. */
   readonly hasMcpView?: boolean
   readonly ts: number
-  readonly record_kind: 'tool_call' | 'composition_run' | 'lifecycle_event'
+  readonly record_kind: 'tool_call' | 'lifecycle_event'
   readonly keeper: string
   readonly tool: string
   readonly duration_ms: number

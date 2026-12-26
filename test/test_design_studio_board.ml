@@ -60,7 +60,7 @@ let questions_and_what_became_of_them ~sw folder =
   hears Alike "글자만 달라요"; hears None_of_them "둘 다 어두워요"; hears In_words "간판을 보고 오세요";
   shows (ask [ 1; 2 ]);
   let waiting, cards, designs, next = reads run Board.front "board" [] in
-  let card = "slow-bread: 2 drafts, the last one is 2" in
+  let card = "slow-bread: 2 drafts, the last one is 2. Out: " in
   texts "one waits for a person" [ "6 open" ] waiting;
   texts "with its design" [ card ] (List.map snd cards);
   texts "and all designs are there" [ card ] designs;
@@ -115,18 +115,41 @@ let a_long_story_comes_in_pages ~sw folder =
     (List.map (fun (draft : Board.draft) -> draft.n) (one.drafts @ other.drafts));
   is "and that is all" true (other.next = None)
 
-let a_picture_comes_in_pieces ~sw folder =
-  let run = start ~sw ~max_reply_bytes:(4 * 1024 * 1024) folder in
-  let picture = "RIFF\x00\x00\x00\x00WEBPVP8 " ^ String.init 1_700_000 (fun at -> Char.chr (at * at mod 251)) in
-  let sha = ok (Bytes.put run.kit.kept picture) in
+let in_pieces run sha ~says =
   let rec from at =
     let { Board.media; bytes; from = begins; base64; next } =
       reads run Board.piece "picture" [ "sha", string sha; "from", `Int at ] in
-    check "each says what it is of" (Printf.sprintf "image/webp, %d bytes, from %d" (String.length picture) at)
+    check "each says what it is of" (Printf.sprintf "%s, from %d" says at)
       (Printf.sprintf "%s, %d bytes, from %d" media bytes begins);
     is "one answer has room for it" true (String.length base64 <= 1024 * 1024);
     Base64.decode_exn base64 ^ Option.fold next ~none:"" ~some:from in
-  is "together they are the picture" true (String.equal picture (from 0))
+  from 0
+
+let a_picture_comes_in_pieces ~sw folder =
+  let run = start ~sw ~max_reply_bytes:(4 * 1024 * 1024) folder in
+  let picture = "RIFF\x00\x00\x00\x00WEBPVP8 " ^ String.init 1_700_000 (fun at -> Char.chr (at * at mod 251)) in
+  let sha = ok (Bytes.put run.kit.kept picture) and says = Printf.sprintf "image/webp, %d bytes" (String.length picture) in
+  is "together they are the picture" true (String.equal picture (in_pieces run sha ~says))
+
+let what_went_out_comes_with_its_files ~sw folder =
+  let run = two_drafts ~sw folder in
+  let goes_out () = ignore (does run "design_release" [ "draft", string "slow-bread/1" ] : told) in
+  goes_out ();
+  ignore (does run "design_show" (ask [ 1; 2 ]) : told);
+  let asked = Option.get (ok (Store.read run.kit.store (fun db -> Rounds.open_of db "slow-bread"))) in
+  let answer = { Rounds.said = This 1; because = []; words = ""; who = None; at = 7. } in
+  ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.);
+  goes_out ();
+  let releases = (story run).releases in
+  texts "each says who had chosen it" [
+    "1.0.1 patch, draft 1 by bakery, chosen by 이름 없는 사람 in round 1";
+    "1.0.0 first, draft 1 by bakery, chosen by nobody" ] (List.map fst releases);
+  let _, _, designs, _ = reads run Board.front "board" [] in
+  texts "the design has both" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1 1.0.0" ] designs;
+  Fs_compat.remove_tree (Filename.concat folder "drawn");
+  List.iter (fun (_, (tar, bytes)) ->
+      let files = in_pieces run tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
+      is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)))) releases
 
 let words_stay_at_their_place ~sw folder =
   let run = two_drafts ~sw folder in
@@ -153,7 +176,20 @@ let words_wait_for_nothing ~sw folder =
   is "a person sees that they are kept" true (Option.is_some (answer ()));
   answers slow.played (last slow.played).id (`Assoc [ "mark", string "e1"; "say", string "h1" ]);
   settle ();
-  texts "and later what lies there" [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) []: 더 크게" ] (left slow)
+  texts "and later what lies there" [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) []: 더 크게" ] (left slow);
+  let again = start ~sw folder in
+  ignore (does again "design_read" [ "of", string "slow-bread" ] : told);
+  texts "and what lay there without an engine, once a Keeper reads it"
+    [ "1 at 390 (195, 40) [e1 h1]: 더 작게"; "1 at 390 (195, 40) [e1 h1]: 더 크게" ] (left again)
+
+(* The board shows twenty at a time. *)
+let the_longest_words_have_room ~sw folder =
+  let run = two_drafts ~sw folder and long = String.concat "" (List.init 10_000 (Fun.const "빵")) in
+  for y = 1 to 20 do
+    ignore (changes run Board.pin "pin" (("say", string long) :: ("y", `Int y) :: List.remove_assoc "y" at_a_place)
+            : int * string)
+  done;
+  Alcotest.(check int) "in one answer" 20 (List.length (story run).pins)
 
 let a_keeper_is_let_in ~sw folder =
   let run = two_drafts ~sw folder in
@@ -183,6 +219,7 @@ let a_refusal_is_an_answer ~sw folder =
     "a text", run, action "picture" [ "sha", string text ];
     "a long answer", narrow, slow_bread;
     "no words", run, pin "say" (string " ");
+    "words without an end", run, pin "say" (string (String.make 10_001 'a'));
     "a draft that is not there", run, pin "draft" (`Int 9);
     "a frame that is not there", run, pin "frame" (string "700");
     "a place beside the page", run, pin "x" (`Int 390);
@@ -201,8 +238,10 @@ let () =
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;
+      test "what went out, with its files" what_went_out_comes_with_its_files;
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [
       test "leaves words at a place" words_stay_at_their_place;
       test "waits for nothing" words_wait_for_nothing;
+      test "can write a lot" the_longest_words_have_room;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

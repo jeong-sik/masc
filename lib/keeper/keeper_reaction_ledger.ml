@@ -34,7 +34,6 @@ let stimulus_kind_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Task_cancelled _ -> Task_cancelled
   | Keeper_event_queue.Workspace_message _ -> Workspace_message
   | Keeper_event_queue.Delegate_completed _ -> Delegate_completed
-  | Keeper_event_queue.Composition_completed _ -> Composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Tool_result_ready
   | Keeper_event_queue.Fork_completed _ -> Fork_completed
   | Keeper_event_queue.Check_run_finished _ -> Check_run_finished
@@ -61,7 +60,7 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
       | Keeper_event_queue.Task_cancelled _
       | Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Delegate_completed _
-      | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
+      | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
       | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Task_outcome _
       | Keeper_event_queue.Patchbay_event _ )
@@ -76,7 +75,6 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
        | Task_cancelled
        | Workspace_message
        | Delegate_completed
-       | Composition_completed
        | Fork_completed | Check_run_finished | Tool_result_ready
        | Patchbay_event ) as kind) ) ->
     digest_id
@@ -233,7 +231,6 @@ let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
   | Keeper_event_queue.Task_cancelled _
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Patchbay_event _ -> Ok ()
@@ -334,15 +331,6 @@ let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
        | Keeper_event_queue.Delegate_replied _ -> "replied"
        | Keeper_event_queue.Delegate_no_reply -> "no_reply"
        | Keeper_event_queue.Delegate_failed _ -> "failed")
-  | Keeper_event_queue.Composition_completed cc ->
-    Printf.sprintf
-      "keeper_composition_completed request_id=%s tool=%s outcome=%s"
-      cc.cc_request_id
-      cc.cc_tool
-      (match cc.cc_terminal with
-       | Keeper_event_queue.Composition_succeeded -> "succeeded"
-       | Keeper_event_queue.Composition_failed _ -> "failed"
-       | Keeper_event_queue.Composition_cancelled _ -> "cancelled")
   | Keeper_event_queue.Tool_result_ready ready ->
     "tool_result_ready receipt_id=" ^ ready.tr_receipt_id
   | Keeper_event_queue.Fork_completed completion ->
@@ -372,7 +360,6 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
     | Keeper_event_queue.Task_cancelled _ -> None
     | Keeper_event_queue.Workspace_message _ -> None
     | Keeper_event_queue.Delegate_completed _ -> None
-    | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Patchbay_event _ -> None
@@ -613,7 +600,6 @@ type event_queue_reaction_evidence =
   ; turn_finished : Turn_disposition.t option
   ; event_queue_ack_seen : bool
   ; event_queue_cancelled_seen : bool
-  ; stimulus_recorded_at : float option
   ; turn_started_recorded_at : float option
   ; turn_finished_recorded_at : float option
   ; event_queue_ack_recorded_at : float option
@@ -648,7 +634,7 @@ let max_recorded_at current candidate =
 ;;
 
 type event_queue_reaction_evidence_accumulator =
-  { mutable stimulus_recorded_at : float option
+  { mutable stimulus_seen : bool
   ; mutable turn_started_recorded_at : float option
   ; mutable turn_finished_recorded_at : float option
   ; mutable turn_finished_disposition : Turn_disposition.t option
@@ -662,7 +648,7 @@ type event_queue_reaction_evidence_accumulator =
   }
 
 let empty_event_queue_reaction_evidence_accumulator () =
-  { stimulus_recorded_at = None
+  { stimulus_seen = false
   ; turn_started_recorded_at = None
   ; turn_finished_recorded_at = None
   ; turn_finished_disposition = None
@@ -704,9 +690,7 @@ let note_event_queue_reaction_evidence_row ~keeper_name accumulator row =
     accumulator.latest_recorded_at
       <- max_recorded_at accumulator.latest_recorded_at recorded_at;
     (match current_row with
-     | Current_stimulus _ ->
-       accumulator.stimulus_recorded_at
-         <- max_recorded_at accumulator.stimulus_recorded_at recorded_at
+     | Current_stimulus _ -> accumulator.stimulus_seen <- true
      | Current_reaction { reaction = Turn_started_reaction; _ } ->
        accumulator.turn_started_recorded_at
          <- max_recorded_at accumulator.turn_started_recorded_at recorded_at
@@ -740,12 +724,11 @@ let event_queue_reaction_evidence_of_accumulator
   let evidence =
     { keeper_name
     ; stimulus_id
-    ; stimulus_seen = Option.is_some accumulator.stimulus_recorded_at
+    ; stimulus_seen = accumulator.stimulus_seen
     ; turn_started_seen = Option.is_some accumulator.turn_started_recorded_at
     ; turn_finished = accumulator.turn_finished_disposition
     ; event_queue_ack_seen = Option.is_some accumulator.event_queue_ack_recorded_at
     ; event_queue_cancelled_seen = Option.is_some accumulator.event_queue_cancelled_recorded_at
-    ; stimulus_recorded_at = accumulator.stimulus_recorded_at
     ; turn_started_recorded_at = accumulator.turn_started_recorded_at
     ; turn_finished_recorded_at = accumulator.turn_finished_recorded_at
     ; event_queue_ack_recorded_at = accumulator.event_queue_ack_recorded_at
@@ -786,9 +769,10 @@ let unique_stimulus_ids stimulus_ids =
    file identities and surfaces strict directory/open/read failures.
 
    What is kept per Keeper: the cursors, and one accumulator per stimulus the
-   ledger holds. Not the ledger: an accumulator keeps six timestamps, two
-   counts, a reason and the event ids seen for that one stimulus. Each observed
-   kind is determined by its recorded timestamp.
+   ledger holds. Not the ledger: an accumulator keeps whether the stimulus was
+   recorded, five timestamps, a turn disposition, two counts, a reason and the
+   event ids seen for that one stimulus. A reaction was observed when its
+   timestamp is set.
 
    Keeping only the stimuli somebody asked about cost a whole ledger read for
    each new wake, since a stimulus asked about for the first time cannot be
@@ -1666,7 +1650,7 @@ let board_stimulus_token metadata stimulus_kind =
   | Task_cancelled
   | Workspace_message
   | Delegate_completed
-  | Composition_completed | Fork_completed | Check_run_finished
+  | Fork_completed | Check_run_finished
   | Tool_result_ready | Patchbay_event -> None
 ;;
 
@@ -1765,7 +1749,7 @@ let summarize_rows ~keeper_name ~pending_queue rows =
        | Board_signal | Bootstrap | Connector_attention
        | Hitl_resolved | Ask_answered | Completion_authority_rejected
        | Task_outcome | Task_cancelled | Workspace_message | Delegate_completed
-       | Composition_completed | Tool_result_ready | Fork_completed
+       | Tool_result_ready | Fork_completed
        | Check_run_finished
        | Patchbay_event -> false
   in
@@ -2067,7 +2051,7 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
                   | Connector_attention _ | Hitl_resolved _
                   | Ask_answered _ | Completion_authority_rejected _ | Task_outcome _
                   | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-                  | Composition_completed _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
+                  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _
                   | Patchbay_event _ ->
                     (* A non-scheduled selection can carry the same canonical
                        ledger ID as a scheduled one; its presence makes the

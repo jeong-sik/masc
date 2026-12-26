@@ -10,6 +10,59 @@
   :root[data-dashboard-look]:not([data-reduce-motion="on"]) .ap-stage::before {
     animation: var(--look-arrival) 1100ms var(--ease-out) backwards;
   }
+
+  /* Animate the marks when a section becomes active. Their hit boxes,
+     focus rings and labels stay still throughout the change. */
+  :root[data-dashboard-look="glass"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-facet 540ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="cult"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::after {
+    transform-origin: top;
+    animation: dl-wax 660ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="btop"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-trace 390ms steps(7);
+  }
+
+  :root[data-dashboard-look="machine"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
+    animation: dl-detent 270ms var(--ease-out);
+  }
+
+  :root[data-dashboard-look="ink"]:not([data-reduce-motion="on"]) .ap-subtab.is-active::after {
+    transform-origin: left;
+    animation: dl-stroke 420ms var(--ease-out);
+  }
+}
+
+@keyframes dl-facet {
+  from { transform: perspective(5rem) rotateY(-90deg); }
+  50% { transform: perspective(5rem) rotateY(25deg); filter: brightness(1.6); }
+  to { transform: perspective(5rem) rotateY(0); }
+}
+
+@keyframes dl-wax {
+  from { transform: scaleY(0); }
+  64% { transform: scaleY(1.12); }
+  86% { transform: scaleY(0.93); }
+}
+
+@keyframes dl-trace {
+  from { clip-path: inset(0 0 100%); }
+  to { clip-path: inset(0); }
+}
+
+@keyframes dl-detent {
+  from { translate: 0 -3px; }
+  52% { translate: 0 2px; }
+  72% { translate: 0 -1px; }
+}
+
+@keyframes dl-stroke {
+  from { transform: scale(0, 0.4); }
+  48% { transform: scale(0.64, 1.25); }
+  to { transform: scale(1); }
 }
 
 @keyframes dl-prism {

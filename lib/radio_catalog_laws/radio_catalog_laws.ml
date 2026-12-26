@@ -535,3 +535,34 @@ let shortlisted ready =
                           taken) more)
               else shortlisted0 ready0 enough most taken more
   in shortlisted0 ready
+
+(** val reserve_source : source -> bool **)
+
+let reserve_source = function
+| Apple_music -> true
+| Spotify -> true
+| Youtube -> true
+| Soundcloud -> false
+| Vault -> false
+| Local -> false
+
+(** val may_announce : source -> bool -> bool -> bool -> bool **)
+
+let may_announce s blocked automatic_only video =
+  (&&) ((&&) (reserve_source s) (negb blocked))
+    ((||) (negb automatic_only) video)
+
+(** val seed_reference :
+    'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1
+    option -> 'a1 option **)
+
+let seed_reference spotify apple soundcloud id url video =
+  newer spotify (newer apple (newer soundcloud (newer id (newer url video))))
+
+(** val seed_source : source option -> source -> bool **)
+
+let seed_source declared0 actual =
+  (&&) (negb (same_source actual Local))
+    (match declared0 with
+     | Some named0 -> same_source named0 actual
+     | None -> true)

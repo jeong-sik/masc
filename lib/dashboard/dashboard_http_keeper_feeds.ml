@@ -40,13 +40,12 @@ let token_reading_of_row json =
   | Some _
   | None -> Unread
 
-(* Cache token fields ([cache_read_tokens], [cache_creation_tokens]) are
-   optional additive integers inside [usage]. Absent or [null] stays
-   [Unreported] so cache telemetry is never fabricated as 0. *)
-let cache_token_reading_of_row field json =
+(* [cache_read_tokens] is an optional additive integer inside [usage]. Absent
+   or [null] stays [Unreported] so a cache share is never fabricated as 0. *)
+let cache_read_reading_of_row json =
   match Json_util.assoc_member_opt "usage" json with
   | Some (`Assoc _ as usage) ->
-      (match Json_util.assoc_member_opt field usage with
+      (match Json_util.assoc_member_opt "cache_read_tokens" usage with
        | Some (`Int value) when value >= 0 -> Reported value
        | Some `Null | None -> Unreported
        | Some _ -> Unread)
@@ -109,7 +108,6 @@ type timed_row =
       ; cost : float reading
       ; tokens : token_counts reading
       ; cache_read : int reading
-      ; cache_creation : int reading
       }
   | Unread_turn of { ts : float }
       (** A row that may have been a turn, at a readable time, whose kind or
@@ -153,8 +151,7 @@ let add_file_row rows = function
                     ; latency_ms = float_of_int latency_ms
                     ; cost = cost_reading_of_row json
                     ; tokens = token_reading_of_row json
-                    ; cache_read = cache_token_reading_of_row "cache_read_tokens" json
-                    ; cache_creation = cache_token_reading_of_row "cache_creation_tokens" json
+                    ; cache_read = cache_read_reading_of_row json
                     }
                 in
                 { rows with timed = sample :: rows.timed }
@@ -305,8 +302,6 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let window_sec = window_seconds window_minutes in
   let cost = empty_tally 0.0 in
   let tokens = empty_tally { input = 0; output = 0; total = 0 } in
-  let cache_read = empty_tally 0 in
-  let cache_creation = empty_tally 0 in
   let paired_cache_read = ref 0 in
   let paired_cache_input = ref 0 in
   let paired_cache_samples = ref 0 in
@@ -338,8 +333,6 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
                           ; total = sum.total + counts.total
                           })
                         sample.tokens;
-                      add_reading cache_read ~add:( + ) sample.cache_read;
-                      add_reading cache_creation ~add:( + ) sample.cache_creation;
                       (match sample.tokens, sample.cache_read with
                        | Reported { input; _ }, Reported read when input > 0 ->
                            paired_cache_read := !paired_cache_read + read;
@@ -373,8 +366,6 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   ; total_input_tokens = reported_sum tokens (fun sum -> sum.input)
   ; total_output_tokens = reported_sum tokens (fun sum -> sum.output)
   ; total_tokens = reported_sum tokens (fun sum -> sum.total)
-  ; cache_read_tokens = reported_sum cache_read Fun.id
-  ; cache_creation_tokens = reported_sum cache_creation Fun.id
   ; cache_hit_pct
   ; tokens_samples = sample_counts tokens
   ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency

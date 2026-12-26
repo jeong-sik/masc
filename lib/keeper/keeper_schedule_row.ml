@@ -7,7 +7,7 @@ let origin ~own (stimulus : Keeper_event_queue.stimulus) =
   | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
+  | Delegate_completed _ | Tool_result_ready _
   | Check_run_finished _ | Fork_completed _ | Task_outcome _ -> Tick.Unrelated
 ;;
 

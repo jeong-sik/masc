@@ -1,6 +1,7 @@
 // Pictures side by side in one. A long page is cut into columns, so that a
 // reader who sees only so many pixels sees more of the letters.
 import type { Browser } from './eyes/browser.ts'
+import type { Region } from './eyes/look.ts'
 
 export interface Sized { readonly picture: Buffer; readonly width: number; readonly height: number }
 export interface Cell extends Sized { readonly label: string }
@@ -63,4 +64,57 @@ export async function side(browser: Browser, cells: readonly Cell[]): Promise<Si
     figure { margin: 0; }
     figcaption { height: ${labels}px; font: 600 ${Math.round(20 / scale)}px/${labels}px system-ui; color: #111; white-space: nowrap; overflow: hidden; }`
   return shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, wide, high + labels + GAP * 2, scale)
+}
+
+/** A picture, or a part of one, as it is or blurred. */
+interface Glimpse extends Cell {
+  /** Of a part: how large the whole picture is in the same measure, and where in it the part begins. */
+  readonly within?: Region
+  readonly blur?: number
+}
+
+export interface Sheet extends Sized {
+  /** At how much of its size the smallest of the pictures is shown, and the largest. */
+  readonly shown: readonly [least: number, most: number]
+}
+
+/**
+ * Pictures in sets, such as one before something happened and one after it. As
+ * many of these sets stand in a row as find room. One that finds none in a row
+ * of its own is made smaller, and all of them are where there are too many.
+ */
+export async function sets(browser: Browser, all: readonly (readonly Glimpse[])[]): Promise<Sheet> {
+  // In the widest of the fonts that systems have for their own words, a letter of a label takes 0.7 of its size.
+  const NEAR = 8, STEP = 0.95, LETTER = 14
+  const fitted = all.map(set => {
+    const between = NEAR * (set.length - 1), wide = set.reduce((sum, { width }) => sum + width, 0)
+    return { set, between, fits: Math.min(1, (EDGE - 2 * GAP - between) / wide) }
+  })
+  const lay = (scale: number) => {
+    let x = GAP, y = GAP, high = 0, width = 0
+    const cells = fitted.flatMap(({ set, between, fits }) => {
+      const drawn = set.map(({ picture, label, width, height, within = { x: 0, y: 0, width, height }, blur = 0 }, i) => {
+        const by = fits * scale, w = Math.max(1, Math.floor(width * by)), h = Math.max(1, Math.floor(height * by))
+        // A label goes on over the next picture where that has none.
+        return { picture, label, within, by, blur: blur * by, w, h, room: set[i + 1]?.label === '' ? w : Math.max(w, label.length * LETTER) }
+      })
+      const wide = drawn.reduce((sum, { room }) => sum + room, between)
+      if (x > GAP && x + wide > EDGE - GAP) { x = GAP; y += high + GAP; high = 0 }
+      const placed = drawn.map(one => { const at = { ...one, x, y }; x += one.room + NEAR; return at })
+      x += GAP - NEAR
+      width = Math.max(width, x)
+      high = Math.max(high, ...drawn.map(({ h }) => LABEL + h))
+      return placed
+    })
+    return { cells, width, height: y + high + GAP }
+  }
+  let scale = 1, sheet = lay(scale)
+  while (sheet.height > EDGE || sheet.width * sheet.height > PIXELS) { scale *= STEP; sheet = lay(scale) }
+  const { cells, width, height } = sheet, sizes = fitted.map(({ fits }) => fits * scale)
+  // What is seen through a blurred pane keeps its edges. A picture that is blurred itself mixes there with what is around it.
+  const figures = cells.map(({ picture, label, within, by, blur, x, y, w, h }) => `<figure style="left:${x}px;top:${y}px"><figcaption>${escaped(label)}</figcaption>` +
+    `<div style="width:${w}px;height:${h}px;background:url(${url(picture)}) ${-within.x * by}px ${-within.y * by}px/${within.width * by}px ${within.height * by}px no-repeat">${blur ? `<div style="height:100%;backdrop-filter:blur(${blur}px)"></div>` : ''}</div></figure>`)
+  const style = `body { margin: 0; background: #c8c8c8; } figure { position: absolute; margin: 0; }
+    figcaption { height: ${LABEL}px; font: 600 20px/${LABEL}px system-ui; color: #111; white-space: nowrap; }`
+  return { ...(await shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, width, height, 1)), shown: [Math.min(...sizes), Math.max(...sizes)] }
 }

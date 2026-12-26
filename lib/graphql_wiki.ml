@@ -71,6 +71,7 @@ let make_bundle (type ctx)
        parent:string ->
        field:string ->
        (authorized, Gql_field_error.t) result)
+    ~(start_mutation : ctx -> field:string -> (authorized, Gql_field_error.t) result)
   : ctx bundle =
   let make_connection_typ ~prefix
       (node_typ : (ctx, 'a option) Schema.typ) :
@@ -372,21 +373,6 @@ let make_bundle (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (l : Wiki_lint_page.t) ->
               List.map Wiki_lint_page.finding_view l.findings)
-        ]
-
-  (* The wiki index reads through [Wiki_index_page.read]. Canonical page nodes,
-     their detail, keyset pages and facets all project that one analysis. *)
-  let wiki_unreadable_page_typ =
-    Schema.obj "WikiUnreadablePage"
-      ~fields:
-        [ Schema.field "file"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.file)
-        ; Schema.field "reason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.reason)
         ]
 
   (* ------------------------------------------------------------------------- *)
@@ -823,6 +809,8 @@ let make_bundle (type ctx)
             { wiki_base_path = base_path; wiki_value = Wiki_page_summary row }))
     |> Result.map_error Gql_field_error.failed
 
+  (* The wiki index reads through [Wiki_index_page.read]. Canonical page nodes,
+     their detail, keyset pages and facets all project that one analysis. *)
   type wiki_index_view =
     { wiki_index_base : string
     ; wiki_index : Wiki_index_page.t
@@ -911,12 +899,6 @@ let make_bundle (type ctx)
                    | Some facet_source -> Some { facet_source; facet_count = count }
                    | None -> None)
                 view.wiki_index.sources)
-        ; Schema.field "unreadablePages"
-            ~typ:
-              (Schema.non_null
-                 (Schema.list (Schema.non_null wiki_unreadable_page_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ view -> view.wiki_index.unreadable_pages)
         ; Schema.field "lint"
             ~typ:(Schema.non_null wiki_lint_typ)
             ~args:Arg.[]
@@ -1147,7 +1129,7 @@ let make_bundle (type ctx)
           Arg.
             [ Arg.arg "input" ~typ:(Arg.non_null save_wiki_page_input_typ) ]
         ~resolve:(fun info () input ->
-          match authorize info.ctx ~parent:"Mutation" ~field:"saveWikiPage" with
+          match start_mutation info.ctx ~field:"saveWikiPage" with
           | Error msg -> Error msg
           | Ok auth ->
             let config = auth.config in

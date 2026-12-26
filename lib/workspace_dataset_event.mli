@@ -100,10 +100,6 @@ type dataset =
       (** What [Query.keeperCosts] answers for its longest window: a Keeper
           metrics row other than a heartbeat was written, or a kept row or day
           file left the window. *)
-  | Runtime_probe
-      (** The server's runtime probe, which [Query.runtimeProbe] answers,
-          landed: a probe a forced read asked for, or a periodic one whose
-          findings differ from the last probe. *)
   | Runtime_metrics
       (** What [Query.runtimeMetrics] answers: a Keeper decision row or a cost
           ledger row was written, or a kept row or cost day file left its
@@ -113,9 +109,9 @@ type dataset =
           screen, or an installation that offers the screen came, went or
           failed. No frame bytes travel in this event. *)
   | Memory_health of { keeper : string }
-      (** An input of [keeper]'s row in
-          [GET /api/v1/dashboard/keeper-memory-health] was written. A reader
-          reads that row alone ([?keeper=]); a Keeper that left has no row. *)
+      (** An input of [keeper]'s memory health ([Query.keeperMemoryHealth]) or
+          of its Memory writer's row changed
+          ({!Server_memory_health_broadcast}). Readers read the health again. *)
   | World_memory
       (** The workspace memory inventory's durable ledger or a constituent
           Keeper memory changed. Readers revalidate the inventory after this
@@ -162,9 +158,9 @@ type dataset =
           change, or a change in the server's own tools the rack offers.
           The Add-on declaration reconcile
           ({!Lane_addon_configuration_pass.reconcile_configuration}) sends it when a
-          package's declarations, the files the load refused, or the load's
-          completeness changed. A save through the server wakes the
-          reconcile; a hand edit waits for the next maintenance beat. *)
+          package's declarations changed, not when only the files the load
+          refused did. A save through the server wakes the reconcile; a hand
+          edit waits for the next maintenance beat. *)
 
 val event_type : string
 

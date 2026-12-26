@@ -2108,11 +2108,9 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
                      | Tool_result.Effect_outcome_unknown )
                  ; _
                  } as failure) ->
-              (* A composition may be statically ordinary yet fail after a
-                 nested effect.  Producer-owned aggregate evidence outranks
-                 the outer success-completion declaration: allowing the
-                 provider to retry would repeat an already-applied or
-                 indeterminate effect. *)
+              (* The producer's evidence outranks the success-completion
+                 declaration: allowing the provider to retry would repeat an
+                 already-applied or indeterminate effect. *)
               Some
                 (Terminal_tool_boundary
                    { tool_name = tool.schema.name

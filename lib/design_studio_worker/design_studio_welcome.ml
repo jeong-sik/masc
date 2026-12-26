@@ -1,11 +1,13 @@
 module Address = Design_studio_address
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
+module Engine = Design_studio_engine
 module Kit = Design_studio_kit
 module Reply = Design_studio_reply
 module Rounds = Design_studio_rounds
 module Said = Design_studio_said
 module Tools = Design_studio_tools
+module Went_out = Design_studio_went_out
 
 open Result.Syntax
 
@@ -57,9 +59,13 @@ let entered (kit : Kit.t) ~keeper ~from =
     [ Reply.Long { title = Some "The designs that you may enter:"; text; from = 0; call };
       Lines (older more (Tools.to_read_on ~from:(from + List.length lines) ())) ]
 
-let answer kit ~guide ~keeper ~from =
+let answer (kit : Kit.t) ~guide ~keeper ~from =
   let* entered = entered kit ~keeper ~from in
-  if from > 0 then Ok { Reply.parts = entered; pictures = [] }
-  else
-    let+ chosen = chosen kit in
-    { Reply.parts = chosen @ (Reply.Lines [ guide ] :: entered); pictures = [] }
+  if from > 0 then Ok (Reply.only entered)
+  else begin
+    (* Whoever reads how to write a page is about to draw one. *)
+    Engine.wake kit.engine;
+    let* chosen = chosen kit in
+    let+ went_out = Went_out.newest kit in
+    Reply.only (chosen @ (Reply.Lines (went_out @ [ guide ]) :: entered))
+  end

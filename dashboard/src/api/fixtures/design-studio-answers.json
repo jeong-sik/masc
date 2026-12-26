@@ -39,7 +39,7 @@
           "promises": [],
           "why": "Keeper가 이 시안을 다시 보면 그립니다."
         },
-        "releases": [],
+        "releases": ["2.0.0", "1.1.0", "1.0.1", "1.0.0"],
         "at": 1798243500.25
       }
     },
@@ -64,7 +64,7 @@
           "promises": [],
           "why": "Keeper가 이 시안을 다시 보면 그립니다."
         },
-        "releases": [],
+        "releases": ["2.0.0", "1.1.0", "1.0.1", "1.0.0"],
         "at": 1798243500.25
       }
     ],
@@ -205,7 +205,21 @@
       { "id": 2, "draft": 1, "frame": "390", "x": 2, "y": 860, "say": "여기는 비워 두세요", "at": 1798243570.5 },
       { "id": 1, "draft": 2, "frame": "390", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" }
     ],
-    "releases": [],
+    "releases": [
+      { "version": "2.0.0", "draft": 5, "kind": "major", "at": 1798243750.25, "who": "bakery", "chosen": null, "tar": "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d", "bytes": 18432 },
+      { "version": "1.1.0", "draft": 2, "kind": "minor", "at": 1798243700.25, "who": "bakery", "chosen": null, "tar": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c", "bytes": 20480 },
+      {
+        "version": "1.0.1",
+        "draft": 1,
+        "kind": "patch",
+        "at": 1798243650.25,
+        "who": "bakery",
+        "chosen": { "who": "operator", "round": 1, "at": 1798243555.5 },
+        "tar": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+        "bytes": 10240
+      },
+      { "version": "1.0.0", "draft": 1, "kind": "first", "at": 1798243540.25, "who": "bakery", "chosen": null, "tar": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a", "bytes": 10240 }
+    ],
     "next_offset": 20
   },
   "picture": { "sha": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "type": "image/webp", "bytes": 1000000, "from": 0, "base64": "UklGRg==", "next": 786432 },

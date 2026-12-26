@@ -14,3 +14,8 @@ Print Assumptions what_is_done_keeps_nothing.
 Print Assumptions an_answer_is_shown_with_consent.
 Print Assumptions an_answer_is_heard_as_accepted.
 Print Assumptions no_words_of_the_presenter_wait.
+
+Print Assumptions an_author_cannot_clear_their_own_reserve.
+Print Assumptions clearance_precedes_the_introduction.
+Print Assumptions the_recording_finished_before_the_cut.
+Print Assumptions no_substitute_inherits_approval.

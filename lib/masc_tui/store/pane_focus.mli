@@ -4,6 +4,9 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+val can_block_goal : Model.t -> Wire_goals.goal_phase -> bool
+(** [B] applies to the Goal in focus, never to the Goal behind a verification. *)
+
 val is_keeper_lifecycle_surface : Model.t -> bool
 (** [true] iff no overlay, Micro/too-small viewport gate, text-capture input,
     or sidebar focus is active and the operator is on [4 Keepers] (where bare
@@ -110,11 +113,12 @@ val is_text_capture_active : Model.t -> bool
 
 val is_typing_text : Model.t -> bool
 (** {!is_text_capture_active}, less a form that was submitted and waits for its
-    reply, an [Inline_action] overlay with no modal behind it, and a login on the
-    Models screen that nothing is being written for. Where
+    reply, a dialog without a field, an [Inline_action] overlay with no modal
+    behind it, and a login on the Models screen that nothing is being written
+    for. Where
     {!Typing_guard} starts: closing a field that takes typed keys is what turns
     the next letters into hotkeys. *)
 
 val focused_artifact : Model.t -> Wire_artifacts.artifact_entry option
 (** Authoritative artifact for [Nav.Media_viewer] rendering, scrolling, and
-    actions: returns [Knowledge_documents_store.selected_artifact m.knowledge]. *)
+    actions: returns [Knowledge_documents_store.shown_artifact m.knowledge]. *)

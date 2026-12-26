@@ -260,9 +260,8 @@ let make_rich_model ~lang ~cols ~rows =
       score = 3;
       comment_count = 2;
       author_karma = Observed.known ~observed_at:now_mono 14;
-      succession_chain_root_id = Some "chain-wkbl";
-      chain_depth = Some 22;
-      is_signal = true;
+      line = Some { Wire_board.root_id = "chain-wkbl"; position = 22; length = 22 };
+      extras = None;
       pinned = false;
       typed_media = [];
       attachments = [];
@@ -275,7 +274,7 @@ let make_rich_model ~lang ~cols ~rows =
       title = "WKBL 조정 타래 (21) — 선행 점검";
       author = "wkbl-growth";
       created_at_unix = now_unix -. 3600.0;
-      chain_depth = Some 21;
+      line = Some { Wire_board.root_id = "chain-wkbl"; position = 21; length = 22 };
     }
   in
   let p3 : Wire_board.board_post =
@@ -292,9 +291,8 @@ let make_rich_model ~lang ~cols ~rows =
       score = 5;
       comment_count = 1;
       author_karma = Observed.unreported;
-      succession_chain_root_id = None;
-      chain_depth = None;
-      is_signal = true;
+      line = None;
+      extras = None;
       pinned = false;
       typed_media = [];
       attachments = [];
@@ -314,9 +312,8 @@ let make_rich_model ~lang ~cols ~rows =
       score = 0;
       comment_count = 0;
       author_karma = Observed.absent;
-      succession_chain_root_id = None;
-      chain_depth = None;
-      is_signal = false;
+      line = None;
+      extras = None;
       pinned = false;
       typed_media = [];
       attachments = [];
@@ -326,8 +323,8 @@ let make_rich_model ~lang ~cols ~rows =
     [
       {
         id = "c-1";
-        post_id = "p-chain-22";
         parent_id = None;
+        audience_label = None;
         author = "code-reviewer";
         body = "#54340 on-head review posted cleanly.";
         created_at_unix = now_unix -. 540.0;
@@ -701,9 +698,8 @@ let make_rich_model ~lang ~cols ~rows =
     |> Knowledge_board_store.apply_board ~observed_at:now_mono
          {
            posts = [ p1; p2; p3; p_noise ];
-           count = 4;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
     |> Knowledge_board_store.apply_thread ~observed_at:now_mono (p1, comments)
     |> Knowledge_documents_store.apply_wiki_index ~observed_at:now_mono wiki_index
@@ -1751,7 +1747,9 @@ let test_a_list_that_was_not_read_is_not_counted () =
       (Screen_knowledge.render
          ~model:
            { m with
-             knowledge = Knowledge_store.set_tab Nav.Knowledge_board m.knowledge })
+             knowledge =
+               { (Knowledge_store.set_tab Nav.Knowledge_board m.knowledge) with
+                 board_signal_only = false } })
   in
   List.iter
     (fun pill ->
@@ -2712,8 +2710,8 @@ let test_wave2_tools_artifacts_board_renders () =
   let c1 : Wire_board.board_comment =
     {
       id = "c-1";
-      post_id = p_root.id;
       parent_id = None;
+      audience_label = None;
       author = "alpha";
       body = "Top level comment";
       created_at_unix = 1795252000.0;
@@ -2724,8 +2722,8 @@ let test_wave2_tools_artifacts_board_renders () =
   let c2 : Wire_board.board_comment =
     {
       id = "c-2";
-      post_id = p_root.id;
       parent_id = Some "c-1";
+      audience_label = None;
       author = "beta";
       body = "Nested reply comment";
       created_at_unix = 1795252010.0;
@@ -3042,6 +3040,89 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
     [ ("zoomed 140x40", 140, 40, true, 0); ("split 220x50", 220, 50, false, 1) ];
   check_max_scroll "summary only, split 220x50"
     (model ~cols:220 ~rows:50 ~zoomed:false ~pane_index:1 ~loaded:false)
+
+(* The reader's place can lie past the end of this pane: a zoomed pane has fewer
+   rows, the media view reads further down, and a revision can be shorter. *)
+let test_artifact_pane_past_its_end_shows_its_last_row () =
+  let artifact revision : Wire_artifacts.artifact_entry =
+    {
+      id = "art-report";
+      revision;
+      title = "Report";
+      summary = "";
+      author = "alpha";
+      created_at_unix = now_unix;
+      body = { sha256 = "sha"; bytes = 0; mime = "text/html" };
+    }
+  in
+  let row revision : Wire_artifacts.artifact_revision_summary =
+    { revision; title = "Report"; summary = ""; format = `Html; author = "alpha";
+      created_at_unix = None; sha256 = "sha"; bytes = 0; mime_type = "text/html";
+      preview = None; task_id = None; goal_id = None }
+  in
+  let read revision ~paragraphs (m : Model.t) =
+    let words = String.concat " " (List.init 60 (Fun.const "word")) in
+    let detail : Wire_artifacts.published_artifact_detail =
+      {
+        artifact = artifact revision;
+        content =
+          String.concat ""
+            (List.init paragraphs (fun i -> Printf.sprintf "<p>%d %s</p>" i words));
+        revisions = List.init revision (fun i -> row (revision - i));
+        sharing = None;
+      }
+    in
+    { m with
+      knowledge =
+        Knowledge_documents_store.apply_artifact_detail ~observed_at:now_mono detail
+          m.knowledge }
+  in
+  let press ?(mods = Input_decoder.no_mods) key (m : Model.t) =
+    fst (Update.step ~now:now_mono m (Msg.Key_event { key; mods }))
+  in
+  let m0 =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let at_the_end : Model.t =
+    { m0 with
+      nav = { m0.nav with workspace = Nav.Knowledge; pane_index = 1 };
+      knowledge =
+        Knowledge_state.empty
+        |> Knowledge_store.set_tab Nav.Knowledge_artifacts
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:now_mono [ artifact 1 ] }
+    |> read 1 ~paragraphs:200
+    |> press Input_decoder.End
+  in
+  (* The list of revisions follows the text, the oldest one last. *)
+  let shows_its_last_row label (m : Model.t) =
+    let w = Pane_layout.inner_body_width m and h = Pane_layout.inner_body_height m in
+    let grid = Cell_grid.create ~cols:(w + 1) ~rows:(h + 1) in
+    Screen_knowledge.render ~model:m ~cache:(Card.Cache.create ())
+      ~rect:(Rect.make ~x:1 ~y:1 ~w ~h) grid;
+    Alcotest.(check bool) label true
+      (contains_sub ~needle:"r1 · Report" ~haystack:(grid_all_text grid))
+  in
+  shows_its_last_row "at the end" at_the_end;
+  shows_its_last_row "a shorter revision" (read 2 ~paragraphs:20 at_the_end);
+  let zoomed =
+    { at_the_end with nav = { at_the_end.nav with zoomed = true; pane_index = 0 } }
+  in
+  shows_its_last_row "zoomed" zoomed;
+  let last_place = Knowledge_scroll_limits.knowledge_detail_max_scroll zoomed in
+  Alcotest.(check int) "the first step up leaves the last row" (last_place - 1)
+    (press Input_decoder.Up zoomed).knowledge.detail_scroll_offset;
+  let in_media_view =
+    zoomed |> press (Input_decoder.Char "M") |> press Input_decoder.End
+  in
+  Alcotest.(check bool) "the media view reads further down" true
+    (in_media_view.knowledge.detail_scroll_offset > last_place);
+  shows_its_last_row "back from the media view"
+    (press Input_decoder.Escape in_media_view);
+  shows_its_last_row "from the media view to the menu"
+    (press
+       ~mods:{ Input_decoder.ctrl = true; alt = false; shift = false }
+       (Input_decoder.Char "b") in_media_view)
 
 let test_screen_file_peek_classify_modes () =
   let describe_mode = function
@@ -3547,6 +3628,120 @@ let test_put_clipped_keeps_spaces () =
   Alcotest.check shown "a line break and the indent after it" (5, (Some 2, Some 4))
     (drawn "  a\n\n      b")
 
+(* A closed post. A row of the list does not name the later post. *)
+let closed_for closed_successor : Wire_board.board_post_extras =
+  {
+    audience_label = None;
+    closed_by = Some "alpha";
+    closed_successor;
+    flair_label = None;
+    reactions = None;
+  }
+
+let closed_post : Wire_board.board_post =
+  {
+    id = "p-closed";
+    title = "Release v1";
+    body = "First note";
+    author = "alpha";
+    hearth = None;
+    post_kind = Some Wire_board.Human_post;
+    visibility = Some Wire_board.Vis_public;
+    created_at_unix = now_unix;
+    updated_at_unix = None;
+    score = 0;
+    comment_count = 0;
+    author_karma = Observed.unreported;
+    line = None;
+    extras = Some (closed_for None);
+    pinned = false;
+    attachments = [];
+    typed_media = [];
+  }
+
+let board_with ?(unreadable_sources = []) ~zoomed post =
+  let m =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  {
+    m with
+    nav = { m.nav with workspace = Nav.Knowledge; zoomed };
+    knowledge =
+      Knowledge_board_store.apply_board ~observed_at:now_mono
+        { Wire_board.posts = [ post ]; has_more = false; unreadable_sources }
+        m.knowledge;
+  }
+
+let after_its_thread post comments (m : Model.t) =
+  {
+    m with
+    knowledge =
+      Knowledge_board_store.apply_thread ~observed_at:now_mono (post, comments)
+        m.knowledge;
+  }
+
+let board_shows needle model =
+  let grid =
+    render_into ~cols:140 ~rows:40 (fun ~cache ~rect grid ->
+        Screen_knowledge.render ~model ~cache ~rect grid)
+  in
+  assert_grid_invariants ~label:"Board" grid;
+  contains_sub ~needle ~haystack:(grid_all_text grid)
+
+let test_a_closed_post_leads_to_the_later_one () =
+  let read =
+    { closed_post with extras = Some (closed_for (Some "Release v2")) }
+  in
+  Alcotest.(check bool) "once its thread is read" true
+    (board_shows "Release v2"
+       (after_its_thread read [] (board_with ~zoomed:true closed_post)))
+
+let test_a_file_that_cannot_be_given_is_told () =
+  let not_given attachment_id detail =
+    [ Wire_board.Not_given { attachment_id; detail } ]
+  in
+  let post =
+    { closed_post with attachments = not_given "att_1" "no such file" }
+  in
+  let comment : Wire_board.board_comment =
+    {
+      id = "c-1";
+      parent_id = None;
+      author = "beta";
+      body = "See the log";
+      audience_label = None;
+      created_at_unix = now_unix;
+      score = 0;
+      attachments = not_given "att_2" "damaged file";
+    }
+  in
+  let m = after_its_thread post [ comment ] (board_with ~zoomed:true post) in
+  Alcotest.(check bool) "the post says why" true (board_shows "no such file" m);
+  Alcotest.(check bool) "so does the comment under it" true
+    (board_shows "damaged file" m);
+  Alcotest.(check bool) "and the comment on its own" true
+    (board_shows "damaged file"
+       {
+         m with
+         knowledge = Knowledge_board_store.toggle_thread_view m.knowledge;
+       })
+
+let test_the_list_says_what_was_not_read () =
+  let partial =
+    board_with ~unreadable_sources:[ Wire_board.Source_posts ] ~zoomed:false
+      closed_post
+  in
+  match
+    Masc_tui_screens_core.Render_util.unread_board_note partial.knowledge.board
+  with
+  | None -> Alcotest.fail "a feed with an unread source has a note"
+  | Some note ->
+      let shows_note = board_shows (Say.resolve Say.Lang_en note) in
+      Alcotest.(check bool) "beside the rows" true (shows_note partial);
+      Alcotest.(check bool) "and nothing when all of it was read" false
+        (shows_note (board_with ~zoomed:false closed_post))
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -3561,6 +3756,14 @@ let () =
           Alcotest.test_case
             "Wiki card scroll and > match the drawn card (zoomed, rail, summary)"
             `Quick test_wiki_card_scroll_matches_the_drawn_card;
+          Alcotest.test_case "a place past the end of an artifact shows its last row"
+            `Quick test_artifact_pane_past_its_end_shows_its_last_row;
+          Alcotest.test_case "Board: a closed post leads to the later one"
+            `Quick test_a_closed_post_leads_to_the_later_one;
+          Alcotest.test_case "Board: a file that cannot be given is told" `Quick
+            test_a_file_that_cannot_be_given_is_told;
+          Alcotest.test_case "Board: the list says what was not read" `Quick
+            test_the_list_says_what_was_not_read;
         ] );
       ( "runtime"
       , [

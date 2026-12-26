@@ -112,9 +112,7 @@ let test_work_tab_reads_the_board () =
   let asks_for_the_board (m : Model.t) =
     sent_get
       (Cmd.Get_board_feed
-         { filter = Knowledge_board_store.board_filter m.knowledge;
-           limit = Some 50;
-           offset = None })
+         { filter = Knowledge_board_store.board_filter m.knowledge })
       (View_fetches.fetches_for_current_view ~force:false m)
   in
   Alcotest.(check bool) "an unread Board is asked for" true
@@ -123,7 +121,7 @@ let test_work_tab_reads_the_board () =
     { work_tab with
       knowledge =
         Knowledge_board_store.apply_board ~observed_at:t0
-          { posts = []; count = 0; sort_by = "hot"; signal_only = false }
+          { posts = []; has_more = false; unreadable_sources = [] }
           work_tab.knowledge }
   in
   Alcotest.(check bool) "a Board in hand is not asked for again" false
@@ -578,6 +576,10 @@ let test_shop_receipts_follow_the_buyer () =
   let _, after_denial = settle_with denied_notified denied_generation (Error (http_error 403)) in
   Alcotest.(check int) "an access denial is not retried by the deferred event" 0
     (List.length (asking (Cmd.flatten after_denial)));
+  let missed, missed_cmds = Update.step ~now:t1 browsed (Msg.Stream_gap 1) in
+  Alcotest.(check bool) "a missed notice reads the open book again and leaves what is open" true
+    (List.length (asking (Cmd.flatten missed_cmds)) = 1
+     && selected missed = selected browsed && missed.work.preview_item = Some item);
   let closed, _ = press browsed "%" in
   let reopened, next_generation = open_book closed in
   Alcotest.(check bool) "reopen reads again, late reply cannot resurrect old purchases" true

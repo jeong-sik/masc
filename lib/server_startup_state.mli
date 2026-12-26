@@ -108,8 +108,8 @@ val fail_lazy_task : batch:lazy_batch -> task:string -> error:string -> unit
 val mark_degraded : error:string -> unit
 
 (** The workspace path as the operator gave it to this server, before
-    normalization; [None] before bootstrap records it. Health and dashboard
-    path diagnostics report it as [input_base_path]. *)
+    normalization; [None] before bootstrap records it. The health path
+    diagnostics report it as [input_base_path]. *)
 val note_input_base_path : string option -> unit
 
 val input_base_path : unit -> string option

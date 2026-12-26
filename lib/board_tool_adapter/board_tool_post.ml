@@ -79,54 +79,28 @@ type post_creation_progress =
   | Creation_committed of Board.post_creation
   | Creation_failed of Board.Post_publication_failure.t
 
-(* The stored files a post or a comment names, made durable. The id of a file is
-   not a permission to show it to everyone: [reader] must be able to read each. *)
 let parse_and_promote_attachment_ids ~reader ~base_path args : (string list, string) result =
   let open Result.Syntax in
+  let malformed = "attachment_ids must be an array of canonical att_<64hex> strings" in
   let fields =
     match args with
     | `Assoc fields -> fields
     | _ -> []
   in
-  match List.assoc_opt "attachment_ids" fields with
-  | None | Some `Null -> Ok []
-  | Some (`List items) ->
-    let rec loop seen acc = function
-      | [] -> Ok (List.rev acc)
-      | `String raw :: rest ->
-        let id = String.trim raw in
-        let* _sha =
-          Attachment_store.parse_id id
-          |> Result.map_error (fun detail ->
-               Printf.sprintf "invalid attachment_id %S: %s" id detail)
-        in
-        if List.exists (String.equal id) seen
-        then loop seen acc rest
-        else loop (id :: seen) (id :: acc) rest
-      | _ :: _ -> Error "attachment_ids must be an array of canonical att_<64hex> strings"
-    in
-    let* ids = loop [] [] items in
-    (match
-       Attachment_store.promote_to_durable
-         (Attachment_store.create ~base_path)
-         ~readers:(Board_access.names reader)
-         ~id:Fun.id
-         ids
-     with
-     | Ok () -> Ok ids
-     | Error (Attachment_store.Not_readable id) ->
-       Error
-         (Printf.sprintf
-            "attachment_id %S is not in this caller's attachments (absent, or a \
-             temporary file of a Keeper the caller does not see)"
-            id)
-     | Error (Attachment_store.Promote_failed { item = id; error }) ->
-       Error
-         (Printf.sprintf
-            "failed to keep attachment_id %S: %s"
-            id
-            (Attachment_store.get_error_to_string error)))
-  | Some _ -> Error "attachment_ids must be an array of canonical att_<64hex> strings"
+  let* ids =
+    match List.assoc_opt "attachment_ids" fields with
+    | None | Some `Null -> Ok []
+    | Some (`List items) ->
+      List.fold_right
+        (fun item ids ->
+           match item with
+           | `String id -> Result.map (List.cons id) ids
+           | _ -> Error malformed)
+        items
+        (Ok [])
+    | Some _ -> Error malformed
+  in
+  Board_tool_attachment.promote_uploads ~reader ~base_path ids
 ;;
 
 let handle_post_create ?origin ~reader ~tool_name ~start_time args : Tool_result.result =

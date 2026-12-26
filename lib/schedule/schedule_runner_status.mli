@@ -76,8 +76,7 @@ type snapshot =
   }
 
 type held_occurrence =
-  { signal : Schedule_runner.wake_signal
-  ; reason : Schedule_runner.hold_reason
+  { reason : Schedule_runner.hold_reason
       (** Why the successful tick that saw this hold held it back
           ({!Schedule_runner.held.reason}). *)
   ; observed_at : float
@@ -113,8 +112,8 @@ val held_occurrence :
   schedule_instance_id:string ->
   schedule_id:string ->
   held_occurrence option
-(** The occurrence of this schedule instance that the newest successful tick
-    held back, if it held one, with the time that tick decided it. The same
+(** Why the newest successful tick held back an occurrence of this schedule
+    instance, if it held one, with the time that tick decided it. The same
     [held] list [/health] reports, looked up for one schedule row so a reader
     of the schedule list does not rebuild the hold from the keeper queue. *)
 
@@ -123,9 +122,7 @@ val status :
   ?stale_after_sec:float ->
   snapshot ->
   Schedule_contract_values.runner_status
-(** The status word {!snapshot_to_yojson} writes. A caller that reports the
-    status on its own passes the same [now] and [stale_after_sec] as the
-    caller of {!snapshot_to_yojson}, so both say the same word. *)
+(** The status word {!snapshot_to_yojson} writes. *)
 
 val snapshot_to_yojson :
   ?now:float -> ?stale_after_sec:float -> snapshot -> Yojson.Safe.t

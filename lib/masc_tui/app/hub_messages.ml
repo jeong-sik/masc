@@ -50,10 +50,15 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
   | Sse_hub.Freshness { stream; freshness } ->
       let sid = stream_id_of_kind stream in
       let delivery =
-        match freshness with
-        | Health.Workspace_mismatch _ -> Hub_receipt
-        | Health.Connecting | Health.Live _ | Health.Reconnecting _
-        | Health.Stale _ | Health.Disconnected _ ->
+        match (stream, freshness) with
+        (* A reading is as old as the connection that told it, so the screen
+           takes both in the order they came. *)
+        | Sse_hub.Stream_spec.Fleet, _ | _, Health.Workspace_mismatch _ -> Hub_receipt
+        | ( ( Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Model_metrics
+            | Sse_hub.Stream_spec.Tool_metrics_series | Sse_hub.Stream_spec.Logs _
+            | Sse_hub.Stream_spec.Machine _ )
+          , ( Health.Connecting | Health.Live _ | Health.Reconnecting _
+            | Health.Stale _ | Health.Disconnected _ ) ) ->
             Hub_snapshot (Executor_bus.Key_freshness (epoch, sid))
       in
       let receipt = (delivery, Msg.Sse_freshness { epoch; stream = sid; freshness }) in
@@ -70,11 +75,11 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
       | Sse_hub.Stream_spec.Logs _ | Sse_hub.Stream_spec.Machine _ ->
           [ receipt ])
   | Sse_hub.Observer_handshake hs ->
-      [ (Hub_event, Msg.Sse_event { epoch; event = Msg.Sse_observer_handshake hs }) ]
+      [ (Hub_receipt, Msg.Sse_event { epoch; event = Msg.Sse_observer_handshake hs }) ]
   | Sse_hub.Observer_delivery delivery ->
       [ (Hub_event, Msg.Sse_event { epoch; event = Msg.Sse_observer_delivery delivery }) ]
   | Sse_hub.Fleet_event fleet_ev ->
-      [ (Hub_event, Msg.Sse_event { epoch; event = Msg.Sse_fleet fleet_ev }) ]
+      [ (Hub_receipt, Msg.Sse_event { epoch; event = Msg.Sse_fleet fleet_ev }) ]
   | Sse_hub.Raw_frame { stream; name; frame } -> (
       match stream with
       | Sse_hub.Stream_spec.Logs _ -> (

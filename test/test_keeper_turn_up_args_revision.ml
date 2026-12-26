@@ -1360,29 +1360,35 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
 
 let test_initial_configuration_excludes_concurrent_writers () =
   with_persisting_context @@ fun ctx ->
+  let lock_timeout_s = 5. in
+  Eio.Time.with_timeout_exn ctx.clock lock_timeout_s @@ fun () ->
   let base_path = ctx.config.Workspace.base_path in
-  let attempted, publish_attempt = Eio.Promise.create () in
-  let finished, publish_finished = Eio.Promise.create () in
   let writer_entered = ref false in
   let initialized = Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
     (fun ~runtime_config_path ->
       Fs_compat.save_file runtime_config_path "before";
-      Eio.Fiber.fork ~sw:ctx.sw (fun () ->
-        Eio.Promise.resolve publish_attempt ();
-        let result = Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
-          writer_entered := true;
-          Fs_compat.save_file runtime_config_path "after";
-          Ok ()) in
-        Eio.Promise.resolve publish_finished result);
-      Eio.Promise.await attempted;
-      check int "initial owner and blocked writer both hold lock entries" 2
-        (File_lock_eio.For_testing.holders_and_waiters ~lock_path:(runtime_config_path ^ ".lock"));
+      let lock_path = runtime_config_path ^ ".lock" in
+      let participants () = File_lock_eio.For_testing.holders_and_waiters ~lock_path in
+      check int "initial publication holds the config lock" 1 (participants ());
+      let writer =
+        Eio.Fiber.fork_promise ~sw:ctx.sw (fun () ->
+          Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
+            writer_entered := true;
+            Fs_compat.save_file runtime_config_path "after";
+            Ok ()))
+      in
+      (* Resolving the lock path can suspend before the writer registers. *)
+      let owner_and_waiter = 2 in
+      while not (Eio.Promise.is_resolved writer) && participants () < owner_and_waiter do
+        Eio.Fiber.yield ()
+      done;
+      check int "the writer is waiting on the same lock" owner_and_waiter (participants ());
       check bool "writer cannot enter during initial publication" false !writer_entered;
       check string "initial readers see original bytes" "before"
         (Fs_compat.load_file runtime_config_path);
-      runtime_config_path) in
-  let runtime_path = match initialized with Ok path -> path | Error detail -> fail detail in
-  (match Eio.Promise.await finished with Ok () -> () | Error detail -> fail detail);
+      runtime_config_path, writer) in
+  let runtime_path, writer = match initialized with Ok pair -> pair | Error detail -> fail detail in
+  (match Eio.Promise.await_exn writer with Ok () -> () | Error detail -> fail detail);
   check bool "writer proceeds after initial publication" true !writer_entered;
   check string "subsequent reader sees completed writer" "after" (Fs_compat.load_file runtime_path)
 ;;

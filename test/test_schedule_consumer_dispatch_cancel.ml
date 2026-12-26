@@ -234,18 +234,12 @@ let test_cancelled_schedule_enqueued_wake_is_removed_at_cancel_boundary () =
      |> Keeper_event_queue.length);
   let row = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
   let open Yojson.Safe.Util in
-  let queue_evidence = row |> member "keeperQueueEvidence" in
-  (* Cancel propagation: the queue evidence must now report the cancelled
-     schedule with no pending remainder — the enqueued utterance left the
-     durable queue at the cancel boundary. *)
+  (* The exact retired receipt remains visible after pending removal. *)
   check string "cancelled schedule wake has durable cancellation evidence"
     "MATCHED_TERMINAL_CANCELLED"
-    (queue_evidence |> member "status" |> to_string);
+    (row |> member "keeperQueueEvidence" |> member "status" |> to_string);
   check string "the row says the schedule is cancelled" "CANCELLED"
     (row |> member "status" |> to_string);
-  (* The exact retired receipt remains visible after pending removal. *)
-  check int "retained wake no longer counts in pending" 0
-    (queue_evidence |> member "pendingCount" |> to_int);
   (* Disposition at the cancel boundary (task-1198): the in-flight wake row
      itself must be terminal, not left [Wake_running] forever. In this
      scenario the runner already settled the occurrence to [succeeded]
@@ -732,7 +726,7 @@ let test_ordinary_admission_respects_schedule_history () =
     let check_final base_path =
       match Schedule_wake_evidence.resolve ~base_path ~keeper_name
               ~stimulus_id:source.post_id with
-      | Ok (Terminal_cancelled_at (owner, _, _, Terminal_evidence_recorded)) when cancelled ->
+      | Ok (Terminal_cancelled_at (owner, _, Terminal_evidence_recorded)) when cancelled ->
         check string "cancellation belongs to the owner" keeper_name owner
       | Ok (Terminal_completed_at (owner, _, Terminal_evidence_recorded)) when not cancelled ->
         check string "completion belongs to the owner" keeper_name owner

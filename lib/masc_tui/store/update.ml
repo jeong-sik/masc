@@ -894,27 +894,31 @@ let clear_work_reads (work : Work_store.t) =
    - Personal Keeper mutations also lose their replies. Release their guards
      and reconcile the conversation after the handshake.
    - The same Keeper and path can name a file in another workspace, so the
-     File inspector forgets its body and reads again. *)
+     File inspector forgets its body and reads again.
+   - The fleet's stream closes with its epoch, and the word that it closed is
+     dropped with it. The reading it told waits for the next stream.
+   - A Goal confirmation shows a proof the previous process read, or waits
+     for an answer the epoch guard drops, so its dialog closes. *)
 let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   if Epoch.equal before.epoch after.epoch then after
   else
-    let clear_harness_overlay =
+    let close_dialog_of_old_process =
       (function
-        | Some (Nav.Inline_action (Nav.Harness_overrule _)) -> None
+        | Some (Nav.Inline_action (Nav.Harness_overrule _ | Nav.Goal_confirm _)) -> None
         | overlay -> overlay) [@warning "-4"]
     in
     let nav =
       {
         after.nav with
-        overlay = clear_harness_overlay after.nav.overlay;
-        return_overlay = clear_harness_overlay after.nav.return_overlay;
+        overlay = close_dialog_of_old_process after.nav.overlay;
+        return_overlay = close_dialog_of_old_process after.nav.return_overlay;
       }
     in
     let inline_modal =
       Option.bind after.inline_modal
         (fun (modal : Model.inline_modal_state) ->
           (match modal.kind with
-          | Nav.Harness_overrule _ -> None
+          | Nav.Harness_overrule _ | Nav.Goal_confirm _ -> None
           | _ -> Some { modal with submitting = false; note_prefill_id = None })
           [@warning "-4"])
     in
@@ -997,6 +1001,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
           Fleet_chat_stream.detach_chat_streams
             { after.fleet with worked = Fleet_state.String_map.empty }
           |> Fleet_turns.clear_turn_preview_updates
+          |> Fleet_turns.mark_fleet_reading_stale
           |> Fleet_roster.clear_roster_read_order;
         drafts = Drafts.detach_streams ~now after.drafts;
         attention = Attention.clear_all_in_flight after.attention;
@@ -1244,13 +1249,13 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
       let knowledge = List.fold_left reserve m.knowledge flat_cmds in
       if knowledge == m.knowledge then m else { m with knowledge }
 
-(* The shell, the Keeper roster and turns, the config schema, a chat history and the
-   selected repository's changes start with no answer. Planner, SSE and reply
-   paths all send their GETs, so each is reserved here once it is sent
-   ([Observed.reserve]). A slot with an answer keeps it while it is re-read. A
-   slot with none, an absence or a failure waits on that read, and so does one
-   still waiting on a read from an earlier epoch, whose reply is dropped. A
-   read of this epoch still out stays. *)
+(* The shell, the Keeper roster and turns, the config schema, a chat history,
+   the open Board thread and the selected repository's changes start with no
+   answer. Planner, SSE and reply paths all send their GETs, so each is reserved
+   here once it is sent ([Observed.reserve]). A slot with an answer keeps it
+   while it is re-read. A slot with none, an absence or a failure waits on that
+   read, and so does one still waiting on a read from an earlier epoch, whose
+   reply is dropped. A read of this epoch still out stays. *)
 let reserve_first_reads ~now (m : Model.t) flat_cmds =
   let reserve (m : Model.t) cmd =
     (match cmd with
@@ -1302,6 +1307,9 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                 The authorized command still owns the response. *)
              let infra = Infra_store.request_keeper_sandbox ~keeper ~now m.infra in
              if infra == m.infra then m else { m with infra }
+         | Cmd.Get_board_thread { post_id } ->
+             { m with
+               knowledge = Knowledge_board_store.reserve_thread ~post_id ~read m.knowledge }
          | Cmd.Get_repository_activity { repo_id } ->
              let infra = Infra_store.reserve_repo_activity ~read ~repo_id m.infra in
              if infra == m.infra then m else { m with infra }

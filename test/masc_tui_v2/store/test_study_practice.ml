@@ -22,6 +22,26 @@ let enter = press Keymap.Input.Enter
 let tab = press Keymap.Input.Tab
 let count (m : Model.t) = Study_session.completed m.runtime.study_session
 
+let test_selected_miss () =
+  let earlier = card "another" Skipped in
+  let missed = card "selected" Incorrect in
+  let selected attempt =
+    let reading, reads = Study_window.show (Snapshot target) (session Nav.Pulse) in
+    let report = { (report [earlier; attempt]) with round = [card "first" Correct; missed] } in
+    let round, _ = answer reading (request reads) (Results report) in
+    round |> press Keymap.Input.Right |> tab
+  in
+  let exercise = selected missed in
+  Alcotest.(check bool) "Tab recalls the selected miss with the answer hidden" true
+    (shown exercise = Some "selected" && not exercise.runtime.study_session.revealed);
+  let back = exercise |> flip |> tab in
+  Alcotest.(check bool) "the same attempt stays selected on the way back" true
+    (shown back = Some "selected" && not back.runtime.study_session.revealed);
+  List.iter (fun changed ->
+    Alcotest.(check (option string)) "do not focus another attempt or a different ruling"
+      (Some "another") (shown (selected changed)))
+    [{ missed with observed_at = 2. }; { missed with judgment_id = Some "later" }]
+
 let test_practice () =
   let initial = load target [card "a" Incorrect; card "b" Skipped] (session Nav.Pulse) in
   let review = initial |> enter |> tab |> enter in

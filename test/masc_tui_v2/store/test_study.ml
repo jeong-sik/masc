@@ -328,6 +328,8 @@ let () =
       "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;
                  Alcotest.test_case "recover a quiz when the answer reply gets lost" `Quick test_uncertain_answer;
                  Alcotest.test_case "answer, grade changes and recall" `Quick test_answers_and_review;
+                 Alcotest.test_case "recall the selected miss in the same round"
+                   `Quick Test_study_practice.test_selected_miss;
                  Alcotest.test_case "local review, repeat, finish and restart"
                    `Quick Test_study_practice.test_practice;
                  Alcotest.test_case "practice follows current lessons in one sheet"

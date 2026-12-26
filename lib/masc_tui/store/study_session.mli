@@ -38,5 +38,8 @@ val confirm : t -> t
 
 val move : int -> t -> t
 val toggle_section : t -> t
+(** Stay on the selected attempt when it is also in the other section.
+    An amended or repeated item does not select the old answer. *)
+
 val turn_over : t -> t
 val scroll_by : max_scroll:int -> int -> t -> t

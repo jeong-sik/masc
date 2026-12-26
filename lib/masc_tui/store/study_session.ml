@@ -103,7 +103,18 @@ let move delta t =
 
 let toggle_section t =
   let section = match t.section with Round -> Review | Review -> Round in
-  select None { t with section }
+  let next = { t with section } in
+  let item = match current t with
+    | None -> None
+    | Some { card; _ } ->
+        let same (other : Wire_study.card) =
+          String.equal card.item_id other.item_id
+          && Float.equal card.observed_at other.observed_at
+          && Option.equal String.equal card.judgment_id other.judgment_id
+          && card.verdict = other.verdict in
+        if List.exists same (cards next) then Some card.item_id else None
+  in
+  select item next
 
 let turn_over t =
   match t.section, current t with

@@ -90,14 +90,18 @@ let question ~(judge : Patchbay_judges.judge) ~turn ~call =
     |> Result.map snd
   in
   let* input_speaker = render ~required:[] Prompt_names.judge_input_speaker [] in
-  (* An operator who rewrites the prompt may leave out what the marks mean. A
-     judge without its instructions, the turn or the call has nothing to
-     judge. *)
+  let* destination = render ~required:[] Prompt_names.judge_destination [] in
+  (* An operator who rewrites the prompt may leave out what the marks or the
+     places mean. A judge without its instructions, the turn or the call has
+     nothing to judge. *)
   let* system =
     render
       ~required:[ "instructions" ]
       Prompt_names.judge_tool_call
-      [ "instructions", judge.instructions; "input_speaker", input_speaker ]
+      [ "instructions", judge.instructions
+      ; "input_speaker", input_speaker
+      ; "destination", destination
+      ]
   in
   let+ message =
     render

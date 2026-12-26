@@ -5,9 +5,12 @@ let system_prompt () =
   let* input_speaker =
     Prompt_registry.render_prompt_template Prompt_names.judge_input_speaker []
   in
+  let* destination =
+    Prompt_registry.render_prompt_template Prompt_names.judge_destination []
+  in
   Prompt_registry.render_prompt_template
     Prompt_names.judge_effect
-    [ "input_speaker", input_speaker ]
+    [ "input_speaker", input_speaker; "destination", destination ]
 ;;
 
 (* The contract sentence lives in the keeper.hitl_summary.output_contract

@@ -199,6 +199,7 @@ let handle_web_search_with_outcome
     ?gate_grant
     ~operation:network_read_gate_operation
     ~effect_kind:(network_read_effect replay)
+    ~destination:Keeper_call_destination.nowhere
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
@@ -236,6 +237,7 @@ let handle_web_fetch_with_outcome
     ?gate_grant
     ~operation:network_read_gate_operation
     ~effect_kind:(network_read_effect replay)
+    ~destination:Keeper_call_destination.nowhere
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
@@ -404,6 +406,7 @@ let handle_voice_with_outcome
       ?gate_grant
       ~operation
       ~effect_kind:Keeper_tool_effect_vocabulary.(kind (voice name))
+      ~destination:Keeper_call_destination.speakers
       ~input
       ~call_summary
       (fun _ -> continue ())
@@ -703,6 +706,7 @@ let code_query_authorize
     ?gate_grant
     ~operation:Keeper_gate.code_query_gate_operation
     ~effect_kind:Keeper_tool_effect_vocabulary.queries_code
+    ~destination:Keeper_call_destination.nowhere
     ~input
     ~call_summary
     (fun _ -> continue ())
@@ -958,6 +962,7 @@ let handle_masc_keeper_with_outcome
       ?gate_grant
       ~operation
       ~effect_kind:Keeper_tool_effect_vocabulary.(kind (keeper operation))
+      ~destination:Keeper_call_destination.nowhere
       ~input
       ~call_summary:None
       continue

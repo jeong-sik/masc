@@ -59,6 +59,18 @@ val with_destination :
 (** Resolve only calls whose effect depends on a destination. A caller can
     keep the destination with the effect for the whole human review. *)
 
+(** Where a call leaves its words, when its tool or its input says so. The
+    effect of these calls is the same wherever that is. *)
+type place =
+  | Discord_thread  (** The channel that [keeper_surface_start_thread] opens one in. *)
+  | Document  (** What [keeper_artifact_publish] publishes. *)
+  | Draft
+      (** The draft of a published document. Only the action [publish] of
+          [keeper_artifact_draft] leaves words that others read. *)
+  | Speakers  (** What [keeper_voice_speak] says aloud. *)
+
+val place : Keeper_tool_descriptor.t -> Yojson.Safe.t -> place option
+
 val landing :
   continuation:Keeper_continuation_channel.t option ->
   Keeper_surface_post.post_target ->

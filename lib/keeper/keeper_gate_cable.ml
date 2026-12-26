@@ -96,7 +96,8 @@ let read (request : Keeper_gate_types.request) =
      | Some _ | None -> Laws.Wired wired)
 ;;
 
-let evidence (request : Keeper_gate_types.request) =
+let evidence ?destination (request : Keeper_gate_types.request) =
+  let destination = Option.bind destination (fun look -> look ()) in
   let keep_newest = File_setting.(read judge_thinking_blocks) in
   let refused_by_person =
     Keeper_approval_queue.person_refusal
@@ -134,12 +135,14 @@ let evidence (request : Keeper_gate_types.request) =
              |> Keeper_tool_approval_policy.mask_secret_keys
                   ~scoped_review:(Keeper_gate_types.is_scoped_review request.operation) )
          ]
-         @ Json_util.string_field_if_present "refused_by_person" refused_by_person)
+         @ Json_util.string_field_if_present "refused_by_person" refused_by_person
+         @ Option.to_list
+             (Option.map (fun place -> Keeper_gate_types.destination_key, place) destination))
     in
     masked turn, masked call)
 ;;
 
-let ask_judge (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =
+let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =
   match Atomic.get installed with
   | None ->
     Log.Keeper.error
@@ -151,7 +154,7 @@ let ask_judge (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =
   | Some host ->
     (match
        Runtime_tool_withdrawal.wait (fun () ->
-         let turn, call = evidence request in
+         let turn, call = evidence ?destination request in
          host.judge
            ~base_path:request.base_path
            ~keeper_name:request.keeper_name
@@ -176,7 +179,7 @@ let unless_withdrawn (ended : ended) : ended =
      | None -> Laws.Call_stops (Laws.Stop_unjudged Patchbay_judges.Call_withdrawn))
 ;;
 
-let decide ~permitted ~waiting (request : Keeper_gate_types.request) =
+let decide ?destination ~permitted ~waiting (request : Keeper_gate_types.request) =
   let call_id = "call_" ^ Random_id.uuid_v7 () in
   match
     Laws.decide
@@ -188,7 +191,7 @@ let decide ~permitted ~waiting (request : Keeper_gate_types.request) =
       waiting
       request.effect_kind
       (fun { Laws.tc_id = { patch_id; _ }; tc_judge = judge; _ } ->
-         ask_judge request ~call_id ~patch_id ~judge)
+         ask_judge ?destination request ~call_id ~patch_id ~judge)
       (fun () -> read request)
       (* The same call can be made twice at once and be judged twice. The other
          judgment may have left it to a person by now. *)

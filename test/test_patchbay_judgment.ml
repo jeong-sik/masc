@@ -330,6 +330,8 @@ let test_every_model_is_told_the_same () =
   check_holds "the judge's own instructions" judge.instructions system;
   check_holds "what the marks on the messages of the turn mean"
     (Prompt_registry.get_prompt Prompt_names.judge_input_speaker) system;
+  check_holds "what the places mean that a call can go to"
+    (Prompt_registry.get_prompt Prompt_names.judge_destination) system;
   check_holds "the turn, with its tags escaped" "when is the release &lt;today&gt;?" prompt;
   check_holds "the call, with its quotes left alone"
     {|"arguments":{"text":"tomorrow &amp; &lt;later&gt;"}|} prompt;

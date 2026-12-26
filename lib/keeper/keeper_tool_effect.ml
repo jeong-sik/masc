@@ -21,9 +21,15 @@ let workspace = Before_call [ L.Workspace ]
 
 type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
 
-type handling = Fixed of t | Addressed of destination
+type place = Discord_thread | Document | Draft | Speakers
+
+type handling =
+  | Fixed of t
+  | Placed of t * place
+  | Addressed of destination
 
 let classify ~command_writers ~file_writers (descriptor : D.t) input =
+  let placed place kind writers = Placed (known kind writers, place) in
   let known kind writers = Fixed (known kind writers) in
   let name = descriptor.D.internal_name in
   match descriptor.D.runtime_handler with
@@ -53,8 +59,8 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   | D.Tool_peer_artifact -> Fixed (V.peer_artifact input)
   (* The blob store keeps no producer of a file. *)
   | D.Tool_artifact_read -> known L.Within unknown
-  | D.Tool_artifact_draft -> Fixed (V.artifact_draft input)
-  | D.Tool_artifact_publish -> Fixed (V.artifact_publish input)
+  | D.Tool_artifact_draft -> Placed (V.artifact_draft input, Draft)
+  | D.Tool_artifact_publish -> Placed (V.artifact_publish input, Document)
   | D.Tool_skill_publish | D.Tool_skill_update | D.Tool_memory_retract
   | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove ->
     known L.Persists nothing
@@ -66,8 +72,12 @@ let classify ~command_writers ~file_writers (descriptor : D.t) input =
   | D.Tool_surface_post -> Addressed (Surface `Post)
   | D.Tool_surface_react -> Addressed (Surface `Reaction)
   | D.Tool_surface_slack_session -> Addressed (Surface `Slack_session)
-  | D.Tool_surface_start_thread -> known V.starts_thread nothing
-  | D.Tool_voice_dispatch -> Fixed (V.voice name)
+  | D.Tool_surface_start_thread -> placed Discord_thread V.starts_thread nothing
+  | D.Tool_voice_dispatch ->
+    let module Voice = Keeper_tool_voice_runtime in
+    (match Voice.command_of_string name with
+     | Some Voice.Speak -> Placed (V.voice name, Speakers)
+     | Some (Voice.Clip | Voice.Listen | Voice.Agent) | None -> Fixed (V.voice name))
   | D.Tool_task_dispatch -> Fixed (V.task name)
   | D.Tool_board_dispatch -> Fixed (V.board name)
   | D.Tool_masc_task_dispatch -> Fixed (V.masc_task name)
@@ -116,21 +126,28 @@ let of_call ~sandbox:(profile, mode) descriptor input =
     if Keeper_sandbox_remote_lane.names_shared_tmp profile ~path ~cwd then unknown else workspace
   in
   match classify ~command_writers ~file_writers descriptor input with
-  | Fixed res -> res
+  | Fixed res | Placed (res, _) -> res
   | Addressed _ -> Known { effect_kind = At_handler; writers = nothing }
 ;;
 
+(* Reading just the kind, or the place, needs no sandbox facts about whose text
+   comes in. *)
+let handling =
+  classify
+    ~command_writers:(fun ~stored_stdin:(_ : bool) -> At_handler)
+    ~file_writers:(fun ~path:(_ : string) ~cwd:(_ : string option) -> At_handler)
+;;
+
 let with_destination ~fixed ~resolve descriptor input =
-  (* Reading just the kind needs no sandbox facts about whose text comes in. *)
-  match
-    classify
-      ~command_writers:(fun ~stored_stdin:(_ : bool) -> At_handler)
-      ~file_writers:(fun ~path:(_ : string) ~cwd:(_ : string option) -> At_handler)
-      descriptor
-      input
-  with
+  match handling descriptor input with
   | Addressed destination -> resolve destination
-  | Fixed known -> fixed (V.kind known)
+  | Fixed known | Placed (known, _) -> fixed (V.kind known)
+;;
+
+let place descriptor input =
+  match handling descriptor input with
+  | Placed (_, place) -> Some place
+  | Fixed _ | Addressed _ -> None
 ;;
 
 let same_thread a b = Option.equal String.equal a b

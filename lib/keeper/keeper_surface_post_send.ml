@@ -8,6 +8,7 @@ let with_connector_post_gate_execution
       ?gate_context
       ?gate_grant
       ~effect_kind
+      ~destination
       ~input
       ~call_summary
       prepare
@@ -20,6 +21,7 @@ let with_connector_post_gate_execution
     ?gate_grant
     ~operation:Keeper_gate.connector_post_gate_operation
     ~effect_kind
+    ~destination
     ~input
     ~call_summary
     prepare
@@ -145,9 +147,15 @@ let replay_connector_post_with_senders
          (Printf.sprintf "%s send partly applied: %s" connector detail))
   in
   fun replay ->
+  let target = connector_post_replay_target replay in
   let effect_kind =
-    Keeper_tool_effect.post_effect ~continuation:continuation_channel
-      (connector_post_replay_target replay)
+    Keeper_tool_effect.post_effect ~continuation:continuation_channel target
+  in
+  let place =
+    Keeper_call_destination.post
+      ~base_path:config.Workspace.base_path
+      ~keeper_name:meta.name
+      (Keeper_surface_post.delivery_target_of_post_target target)
   in
   let discord_post ~still_wanted ~input ~channel_id ~content
       ~mention_user_ids ~files ~reply_to_message_id =
@@ -158,6 +166,7 @@ let replay_connector_post_with_senders
       ?gate_context
       ?gate_grant
       ~effect_kind
+      ~destination:place
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
@@ -379,7 +388,7 @@ let replay_connector_post_with_senders
   | Replay_native_post {input;route;content} ->
     Keeper_external_gate.with_external_gate_execution ~config ~meta ?continuation_channel
       ?gate_context ?gate_grant ~operation:Keeper_gate.connector_post_gate_operation
-      ~effect_kind ~input
+      ~effect_kind ~destination:place ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun _ ->
     let observe =
@@ -449,6 +458,7 @@ let replay_connector_post_with_senders
       ?gate_context
       ?gate_grant
       ~effect_kind
+      ~destination:place
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->

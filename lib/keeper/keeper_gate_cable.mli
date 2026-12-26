@@ -82,6 +82,7 @@ type 'permission answer =
   | Taken of Keeper_gate_types.taken_call * ended
 
 val decide :
+  ?destination:Keeper_gate_types.destination_look ->
   permitted:(unit -> 'permission option) ->
   waiting:(unit -> open_question option) ->
   Keeper_gate_types.request ->
@@ -93,6 +94,7 @@ val decide :
     be read, and once more for a call that its judge let run.
 
     The judge is shown the call and the turn it belongs to, the turn as the Auto
-    Judge is. It is told when a person refused this very call, and why. Secret
-    values are masked in all of it. A judgment that is cancelled with
-    the caller's fiber has no answer and leaves no passage line. *)
+    Judge is. It is told when a person refused this very call, and why, and the
+    [destination] of the call. Secret values are masked in all of it. A judgment
+    that is cancelled with the caller's fiber has no answer and leaves no passage
+    line. *)

@@ -17,6 +17,10 @@ type request =
   ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
   }
 
+type destination_look = unit -> Yojson.Safe.t option
+
+let destination_key = "destination"
+
 (* Gate operation vocabulary — the strings the approval store keys on and
    the host replay engine dispatches on. The Gate owns them so that
    [replayable_operation], which decides what the deferred payload may

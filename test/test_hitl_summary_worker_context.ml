@@ -823,7 +823,9 @@ let test_judge_effect_prompt_comes_from_registry () =
       resolution.has_override;
     check (result string string) "the worker renders the registry's text"
       (Prompt_registry.render_prompt_template Prompt_names.judge_effect
-         [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker ])
+         [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker
+         ; "destination", Prompt_registry.get_prompt Prompt_names.judge_destination
+         ])
       (Ok prompt);
     (* A field name, not wording: the judge reads who sent a message under
        this key, so a renamed key must reach the prompt. *)
@@ -864,6 +866,7 @@ let test_judge_effect_prompt_comes_from_registry () =
         check bool ("the prompt names " ^ name) true
           (String_util.contains_substring prompt ("`" ^ name ^ "`")))
       ("request_context.initial.user_message_metadata"
+       :: ("request_context." ^ Masc.Keeper_gate.destination_key)
        :: "answered_asks"
        :: "requested_by"
        :: List.concat_map words (from (Speaker.Person Speaker.Owner)))

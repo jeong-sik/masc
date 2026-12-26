@@ -228,6 +228,7 @@ let test_a_stopped_management_call_began_nothing () =
           ~meta:(owner ())
           ~operation:"masc_keeper_down"
           ~effect_kind:Kind.Hands_off
+          ~destination:Masc.Keeper_call_destination.nowhere
           ~input:(`Assoc [])
           ~call_summary:None
           (fun () -> fail "the stopped call ran")
@@ -629,6 +630,88 @@ let test_what_the_judge_is_shown () =
       | judged -> failf "expected two judgments, got %d" (List.length judged)))
 ;;
 
+(* Finding out where a call goes can cost a request to a service, so the judge that
+   the call is shown to is the only one it is found out for. *)
+let test_the_judge_is_told_where_a_call_goes () =
+  with_gate (fun config base_path ->
+    set_mode config Mode.Auto_judge;
+    Cable.write ~base_path (for_posts ());
+    let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+    let place = `Assoc [ "place", `String "discord"; "name", `String "release" ] in
+    let looks = ref 0 in
+    let destination () =
+      incr looks;
+      Some place
+    in
+    Cable.with_host (fun () -> asks) (fun heard ->
+      let call = post ~base_path "to everyone" in
+      let id = approval_id (Gate.decide ~destination ~keeper_always_allow:false call) in
+      check json "the place" place (Cable.shown heard Gate.destination_key);
+      check bool "a person decides now" true (waits_for_person ~base_path id);
+      check string "the call waits for that person" "already asked"
+        (said (Gate.decide ~destination ~keeper_always_allow:false call));
+      check string "a call nobody judges"
+        (Gate.authorization_source_to_string Gate.Keeper_always_allow)
+        (said (Gate.decide ~destination ~keeper_always_allow:true (post ~base_path "to one")));
+      check int "looked at once" 1 !looks;
+      ignore (decide (post ~base_path "a call that leaves no words") : Gate.decision);
+      check json "no place" `Null (Cable.shown heard Gate.destination_key)))
+;;
+
+(* The Keeper's own tools, up to the Gate. The judge stops each call, so none is
+   sent. *)
+let test_the_tools_say_where_their_calls_go () =
+  with_gate (fun config base_path ->
+    Cable.write ~base_path (Cable.patch ~keeper:keeper_name ());
+    let channel = "100000000000000001" in
+    let (_ : Yojson.Safe.t) =
+      Channel_gate_discord_state.bind ~channel_id:channel ~keeper_name ~actor_name:"operator"
+      |> get Fun.id
+    in
+    Masc.Keeper_connector_names.remember ~base_dir:base_path ~connector:"discord"
+      ~scope:Masc.Keeper_connector_names.Channel ~id:channel ~name:"dev-review" ();
+    let meta = owner () in
+    let release_post _ ~draft:_ = Ok () in
+    let on_a_message =
+      [ "channel_id", `String channel; "message_id", `String "400000000000000001" ]
+    in
+    let react () =
+      Masc.Keeper_surface_react_tool.handle_surface_react_with_outcome ~config ~meta
+        ~args:
+          (`Assoc (("surface", `String "discord") :: ("emoji", `String "👀") :: on_a_message))
+        ()
+    in
+    let start_a_thread () =
+      Masc.Keeper_surface_thread_tool.handle_surface_start_thread_with_outcome ~config ~meta
+        ~release_post
+        ~args:(`Assoc (("name", `String "The plan") :: on_a_message))
+        ()
+    in
+    let post () =
+      Masc.Keeper_surface_post_tool.surface_post_with_outcome ~config ~meta ~release_post
+        ~args:
+          (`Assoc
+             [ "surface", `String "discord"
+             ; "channel_id", `String channel
+             ; "content", `String "Done."
+             ])
+        ()
+    in
+    let json = testable Yojson.Safe.pp Yojson.Safe.equal in
+    List.iter
+      (fun (label, call) ->
+         Cable.with_host (fun () -> stops) (fun heard ->
+           let (result : Masc.Keeper_tool_execution.t) = call () in
+           (match result.disposition with
+            | Tool_result.Failed _ -> ()
+            | Tool_result.Completed _ | Tool_result.Deferred _ ->
+              failf "%s was not stopped: %s" label result.raw_output);
+           check json label
+             (`Assoc [ "place", `String "discord"; "name", `String "dev-review" ])
+             (Cable.shown heard Gate.destination_key)))
+      [ "a reaction", react; "a thread", start_a_thread; "a post", post ])
+;;
+
 (* What the server answers the Gate with. Only the judge is a stand-in: its
    models run elsewhere. *)
 let test_the_servers_host_keeps_a_line_of_each_taken_call () =
@@ -727,6 +810,9 @@ let () =
             test_a_withdrawn_call_does_not_run
         ; test_case "a closed cable asks nobody" `Quick test_a_closed_cable_asks_nobody
         ; test_case "what the judge is shown" `Quick test_what_the_judge_is_shown
+        ; test_case "where the call goes" `Quick test_the_judge_is_told_where_a_call_goes
+        ; test_case "the tools say where their calls go" `Quick
+            test_the_tools_say_where_their_calls_go
         ; test_case "each taken call leaves a line" `Quick
             test_the_servers_host_keeps_a_line_of_each_taken_call
         ] )

@@ -122,7 +122,30 @@ let reason_of_submission reason
      | Already_asked -> reason)
 ;;
 
-let defer ?observation request reason =
+(* Only a judge is told the place, so a call that a person decides asks no
+   service where it goes. *)
+let judges_look reason (look : destination_look option) =
+  match reason with
+  | Judge_requested -> look
+  | Human_requested
+  | Auto_judge_unavailable _
+  | Mode_state_invalid _
+  | Already_asked
+  | Cable_handover _ -> None
+;;
+
+(* Neither does a call whose question is open already: its row keeps what the
+   judge was told first. *)
+let destination_for request reason look =
+  match judges_look reason look with
+  | None -> None
+  | Some look ->
+    (match open_request request with
+     | Ok None -> look ()
+     | Ok (Some _) | Error _ -> None)
+;;
+
+let defer ?observation ?destination request reason =
   let cable_handover =
     match reason with
     | Cable_handover handover -> Some handover
@@ -132,7 +155,13 @@ let defer ?observation request reason =
     | Mode_state_invalid _
     | Already_asked -> None
   in
-  let submission = submit ?observation ?cable_handover request in
+  let submission =
+    submit
+      ?observation
+      ?cable_handover
+      ?destination:(destination_for request reason destination)
+      request
+  in
   deferred_submission request (reason_of_submission reason submission) submission
 ;;
 
@@ -222,7 +251,8 @@ let classify_before_judge ?shell_ir (request : request) =
    payload remains its exact restricted result, including nonzero exits.
    Only setup/refusal or unavailable-box evidence retains the Judge; payload
    failure alone never requests effect permission or licenses replay. *)
-let decide_after_observation request ~observe =
+let decide_after_observation ?destination request ~observe =
+  let defer = defer ?destination in
   match observe with
   | None -> defer request Judge_requested
   | Some run ->
@@ -410,24 +440,47 @@ let allow_standing request ?rule_match source =
 ;;
 
 (* What the Gate answers when no patch has a say. *)
-let decide_by_configuration ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
+let decide_by_configuration
+      ~intent
+      ~read_mode
+      ?shell_ir
+      ?observe
+      ?destination
+      ~keeper_always_allow
+      request
+  =
   let notes, plan =
     plan_without_cycle_grant ~intent ~read_mode ?shell_ir ~keeper_always_allow request
   in
   List.iter (observe_rule_note request) notes;
   match plan with
   | Plan_allow (source, rule_match) -> allow_standing request ?rule_match source
-  | Plan_defer reason -> defer request reason
-  | Plan_observe -> decide_after_observation request ~observe
+  | Plan_defer reason -> defer ?destination request reason
+  | Plan_observe -> decide_after_observation ?destination request ~observe
 ;;
 
 (* A tool cable answers in place of the Gate mode, and of nothing else. What a
    person allowed for the whole Keeper or for this very call runs without a
    judge, so a Keeper that is always allowed has no patch read
    ([a_permission_already_given_stands] of proofs/tool_cable). *)
-let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request =
+let decide_without_cycle_grant
+      ~intent
+      ~read_mode
+      ?shell_ir
+      ?observe
+      ?destination
+      ~keeper_always_allow
+      request
+  =
   let by_configuration () =
-    decide_by_configuration ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request
+    decide_by_configuration
+      ~intent
+      ~read_mode
+      ?shell_ir
+      ?observe
+      ?destination
+      ~keeper_always_allow
+      request
   in
   let permitted () =
     let notes, rule = exact_rule request in
@@ -445,7 +498,7 @@ let decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_alw
   if keeper_always_allow
   then by_configuration ()
   else
-    match Keeper_gate_cable.decide ~permitted ~waiting request with
+    match Keeper_gate_cable.decide ?destination ~permitted ~waiting request with
     | Keeper_gate_cable.Not_taken -> by_configuration ()
     | Keeper_gate_cable.Permitted rule_match ->
       allow_standing request ~rule_match (Exact_always_rule rule_match.rule_id)
@@ -537,9 +590,13 @@ let review_grant_unavailable error =
 (* Submission can find a decision instead of a pending question. Only the
    queue's exact request match may retire that decision. A different call
    on the same wake must leave the original approval available. *)
-let defer_review ~authorize ~channel (request : request) =
+let defer_review ?destination ~authorize ~channel (request : request) =
   let module Grants = Keeper_approval_queue_grant in
-  let submitted = submit request in
+  let submitted =
+    submit
+      ?destination:(destination_for request (review_reason request.operation) destination)
+      request
+  in
   let reason = review_reason (waiting_operation request submitted) in
   let pending () = Ok (deferred_submission request reason submitted) in
   match submitted with
@@ -563,15 +620,19 @@ let defer_review ~authorize ~channel (request : request) =
       | Unverified -> Error Authority_unverified
       | Ineligible ->
         (* Close the stale grant using the durable one-shot transition. No
-           effect is released. Concurrent submissions share the replacement. *)
+           effect is released. Concurrent submissions share the replacement.
+           The place is looked up first: a service that answers slowly would
+           hold the call between the two without a grant or a question. *)
+        let place = Option.bind (judges_look reason destination) (fun look -> look ()) in
         match Grants.consume_review review with
         | Error error -> review_grant_unavailable error
         | Ok Consumption_not_matching -> Error Approval_not_applicable
         | Ok Consumption_already_committed -> remaining ()
-        | Ok (Consumption_committed _) -> Ok (defer request reason)
+        | Ok (Consumption_committed _) ->
+          Ok (defer ~destination:(fun () -> place) request reason)
 ;;
 
-let decide_review ?cycle_grant ~authorize (request : request) =
+let decide_review ?cycle_grant ?destination ~authorize (request : request) =
   if not (is_scoped_review request.operation) then Error Wrong_operation
   else
     match canonical_base_path request.base_path, review_channel request with
@@ -581,7 +642,7 @@ let decide_review ?cycle_grant ~authorize (request : request) =
     | Ok base_path, Some channel ->
       let request = { request with base_path; continuation_channel = Some channel } in
       match cycle_grant with
-      | None -> defer_review ~authorize ~channel request
+      | None -> defer_review ?destination ~authorize ~channel request
       | Some grant ->
         match Atomic.get grant.state with
         | Cycle_grant_consumed | Cycle_grant_carried _ -> Error Approval_not_applicable
@@ -616,7 +677,7 @@ let modes_decide (request : request) =
   Scoped_review_laws.modes_decide (review_operation request.operation)
 ;;
 
-let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =
+let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ?destination ~keeper_always_allow request =
   if not (modes_decide request) then Unavailable Human_review_required
   else
   match canonical_base_path request.base_path with
@@ -634,7 +695,14 @@ let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode
   | Cycle_grant_authorized (approval_id, grant_audit_receipt) ->
     allow_consumed request approval_id grant_audit_receipt
   | Cycle_grant_not_applicable ->
-    decide_without_cycle_grant ~intent ~read_mode ?shell_ir ?observe ~keeper_always_allow request
+    decide_without_cycle_grant
+      ~intent
+      ~read_mode
+      ?shell_ir
+      ?observe
+      ?destination
+      ~keeper_always_allow
+      request
   | Cycle_grant_temporarily_unavailable (approval_id, reason) ->
     record_cycle_grant_unavailable
       ~base_path:request.base_path
@@ -647,13 +715,14 @@ let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode
     Unavailable reason
 ;;
 
-let decide ?(intent = Keeper_tool_execute_typed_input.Auto) ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =
+let decide ?(intent = Keeper_tool_execute_typed_input.Auto) ?cycle_grant ?shell_ir ?observe ?destination ~keeper_always_allow request =
   decide_with_mode
     ~read_mode:Keeper_gate_mode.read
     ~intent
     ?cycle_grant
     ?shell_ir
     ?observe
+    ?destination
     ~keeper_always_allow
     request
 ;;

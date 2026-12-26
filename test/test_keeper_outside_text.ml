@@ -1240,6 +1240,55 @@ let test_judge_releases_a_chat_call () =
   | _ -> fail "Manual leaves the call to a person even after the judge approved it"
 ;;
 
+(* What a publish is given does not say whether its link opens for everybody. The
+   judge finds that beside the turn. *)
+let test_the_judge_is_told_where_a_held_call_goes () =
+  with_session ~persist:true ~ask:{|"posts_elsewhere"|} ~mode:Keeper_gate_mode.Auto_judge
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let said = ["user_message", `String "publish the plan"] in
+  let causal_context =
+    Some { Keeper_gate.turn_id = Some 1; origin = Keeper_approval_origin.unavailable
+         ; snapshot = `Assoc said }
+  in
+  let held_call title =
+    let input =
+      `Assoc ["title", `String title; "summary", `String "What comes next"
+             ; "format", `String "markdown"; "content", `String "# Plan"]
+    in
+    let approval = ref None in
+    let on_deferred ~approval_id = approval := approval_id in
+    (match
+       Outside.check turn ~identity_tool_index ~tool_name:"keeper_artifact_publish" ~input
+     with
+     | Ask review -> ignore (Outside.gate review ~causal_context ~on_deferred ())
+     | Reject detail -> fail detail
+     | Run -> fail "a web source requires approval");
+    match !approval with
+    | None -> fail "the call does not wait for an answer"
+    | Some id ->
+      (match
+         Queue.get_pending_entry_for_workspace ~base_path ~id
+         |> Result.map_error Result_row.storage_error_to_string |> ok
+       with
+       | Some entry -> entry.request_context
+       | None -> fail "the waiting call is gone")
+  in
+  let is = check (option (testable Yojson.Safe.pp Yojson.Safe.equal)) in
+  is "the judge" (Some (`Assoc (said @ ["destination", `Assoc ["place", `String "document"
+                                                              ; "open_link", `Bool false]])))
+    (held_call "Plan");
+  set_mode installation Keeper_gate_mode.Manual;
+  is "a person" (Some (`Assoc said)) (held_call "Another plan")
+;;
+
 (* Approvals that arrive together open one turn. Each call finds its own among
    them, whatever the order, and none of them runs a second call. *)
 let test_a_turn_makes_every_approved_call () =
@@ -1615,6 +1664,8 @@ let () =
               ; test_case "a wake survives an account outage" `Quick
                   (test_approved_review_waits_for_accounts ~resuming:true)
               ; test_case "the judge releases a chat call" `Quick test_judge_releases_a_chat_call
+              ; test_case "the judge is told where a held call goes" `Quick
+                  test_the_judge_is_told_where_a_held_call_goes
               ; test_case "one turn makes every approved call" `Quick
                   test_a_turn_makes_every_approved_call
               ; test_case "a manager speaks after the judge approved" `Quick

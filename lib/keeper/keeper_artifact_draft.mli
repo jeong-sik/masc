@@ -13,6 +13,10 @@ module Action : sig
       with the message the handler returns. *)
 end
 
+val published_document : Yojson.Safe.t -> string option
+(** The id of the document that gets a new version, when the input is a valid
+    [publish]. *)
+
 val handle :
   ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   base_path:string ->

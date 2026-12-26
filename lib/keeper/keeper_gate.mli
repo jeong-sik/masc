@@ -123,12 +123,17 @@ val observed_refusal :
     for the route the keeper's own boundary forecloses.
     [Observation_unavailable] always defers — no box could be built at all,
     which says nothing about what the request would have reached, network
-    isolation included. *)
+    isolation included.
+
+    [destination] is where the call leaves its words. The judge of a cable and
+    the Auto Judge are told it. {!Keeper_external_gate}, which every call to a
+    connector goes through, does not compile without one. *)
 val decide :
   ?intent:Keeper_tool_execute_typed_input.intent ->
   ?cycle_grant:cycle_grant ->
   ?shell_ir:Masc_exec.Shell_ir.t ->
   ?observe:(unit -> observation) ->
+  ?destination:destination_look ->
   keeper_always_allow:bool ->
   request ->
   decision
@@ -143,6 +148,7 @@ type review_refusal =
 
 val decide_review :
   ?cycle_grant:cycle_grant ->
+  ?destination:destination_look ->
   authorize:
     (answer:Keeper_approval_queue_grant.review_answer ->
      approved:Keeper_approval_queue_rules_types.pending_approval ->
@@ -152,7 +158,7 @@ val decide_review :
 (** Only for a {!Keeper_gate_types.scoped_review}. With no grant, park a
     request for one decision, under every Gate mode. {!Judge_first} asks the
     Auto Judge and leaves the row to a person when the judge cannot decide;
-    {!Person_only} waits for a person.
+    {!Person_only} waits for a person. The Auto Judge is told [destination].
     Resubmission checks a matching unspent decision outside the queue lock.
     [Unverified] leaves an unspent decision available and returns
     [Authority_unverified] without asking again. Only [Ineligible] makes

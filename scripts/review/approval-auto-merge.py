@@ -169,10 +169,6 @@ def pull(repo, number):
     return read(f'repos/{repo}/pulls/{number}')
 
 
-def top_pull(repo, number):
-    return select_top(repo, number)[0]
-
-
 def select_top(repo, number):
     seed = pull(repo, number)
     stack, live, opened = STACKS.membership(repo, seed, get=read, opened=lambda: open_pulls(repo))

@@ -1016,7 +1016,7 @@ let make_populated_model ~cols ~rows ~lang =
          {
            applied = false;
            dry_run = true;
-           target = "keeper:e-masc-the-leader";
+           target = "keepers/e-masc-the-leader.toml";
            changed = true;
            before_sha256 = "abc123";
            new_sha256 = "def456";

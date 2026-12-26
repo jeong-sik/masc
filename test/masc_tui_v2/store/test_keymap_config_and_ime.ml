@@ -294,7 +294,7 @@ let test_pillar1_keeper_config_and_settings_lr () =
                 {
                   applied = false;
                   dry_run = true;
-                  target = "keeper:alpha";
+                  target = "keepers/alpha.toml";
                   changed = true;
                   before_sha256 = "sha-old";
                   new_sha256 = "sha-new";

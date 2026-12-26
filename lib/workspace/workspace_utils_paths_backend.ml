@@ -97,6 +97,8 @@ let keepers_runtime_dir config =
    a caller with a config does not spell the directory itself. *)
 let dated_store_root config = Dated_jsonl.Store.root_of_base_path ~base_path:config.base_path
 
+let task_ledger config = Dated_jsonl.Store.at (dated_store_root config) Events
+
 (** Shared in-memory pubsub for FileSystem and Memory backends.
     All supported backends now share the same in-memory pubsub. *)
 let shared_pubsub = Backend_types.Pubsub_mem.create ()

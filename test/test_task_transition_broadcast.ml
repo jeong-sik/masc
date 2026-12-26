@@ -555,17 +555,17 @@ let cancellation_reasons emitted =
     (emitted ())
 ;;
 
-(* The durable transition row, read back through the reader the MCP events
-   resource uses. It is the one surface no hook sees: [log_event] appends the
+(* The durable transition row, read back as the Task's history. It is the one surface no hook sees: [log_event] appends the
    row to the workspace's events log, so the assertion reads that file. *)
 let transition_log_reasons config ~task_id =
-  Mcp_server.read_event_lines config ~limit:50
-  |> List.filter_map (fun line ->
-       let row = Yojson.Safe.from_string line in
-       let field name = Yojson.Safe.Util.member name row in
-       if field "type" = `String "task_transition" && field "task" = `String task_id
-       then Some (field "reason")
-       else None)
+  match Task.History.read config ~task_id with
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  | Ok { changes; unreadable_rows = _ } ->
+    List.filter_map
+      (fun row ->
+         let field name = Yojson.Safe.Util.member name row in
+         if field "type" = `String "task_transition" then Some (field "reason") else None)
+      changes
 ;;
 
 let cancelled_reason config ~task_id =
@@ -825,10 +825,7 @@ let test_submit_schedules_review_after_log_failure () =
   with_test_env (fun config ~baseline_seq:_ ->
     let task_id = "task-submit-log-failure" in
     seed config (make_task ~id:task_id ~status:(D.InProgress { assignee = owner; started_at = now }));
-    let dated =
-      Dated_jsonl.Store.(
-        dated_path_now (at (Workspace.dated_store_root config) Root.Events))
-    in
+    let dated = Dated_jsonl.Store.dated_path_now (Workspace.task_ledger config) in
     if Sys.file_exists dated.Dated_jsonl.Store.path then Unix.unlink dated.path;
     Unix.mkdir dated.path 0o755;
     let previous = Atomic.get Workspace_hooks.verification_submitted_fn in

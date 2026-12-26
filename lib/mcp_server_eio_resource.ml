@@ -1246,57 +1246,34 @@ let handle_read_resource_eio ~sender state id params =
               `List (List.rev !msgs))
         in
 
-        let read_events_lines_result ~limit =
-          try Ok (Mcp_server.read_event_lines config ~limit) with
-          | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-          | Unix.Unix_error (err, op, _) ->
-            Error
-              ( Mcp_error_code.Internal_error
-              , Printf.sprintf "Failed to read events resource (%s: %s)" op (Unix.error_message err) )
-          | Sys_error detail ->
-            Error
-              ( Mcp_error_code.Internal_error
-              , Printf.sprintf "Failed to read events resource: %s" detail )
+        (* Newest first. *)
+        let recent_events read ~limit =
+          run_blocking_resource_io (fun () ->
+            read (Dated_jsonl.open_store (Workspace.task_ledger config)) limit
+            |> Result.map List.rev
+            |> Result.map_error (fun error ->
+              Log.Server.error "events resource: %s" (Dated_jsonl.read_error_to_string error);
+              Mcp_error_code.Internal_error, "the events could not be read"))
         in
 
         let read_events_json ~limit =
-          run_blocking_resource_io (fun () ->
-            if limit <= 0 then Ok (`List [])
-            else
-              match read_events_lines_result ~limit with
-              | Error _ as err -> err
-              | Ok lines ->
-                let events =
-                  List.filter_map
-                    (fun line ->
-                       match Yojson.Safe.from_string line with
-                       | json -> Some json
-                       | exception Yojson.Json_error msg ->
-                         let preview =
-                           String_util.utf8_safe ~max_bytes:53 ~suffix:"..." line
-                           |> String_util.to_string
-                         in
-                         Log.legacy_traceln
-                           ~level:Log.Warn
-                           ~module_name:"MCP"
-                           (Printf.sprintf
-                              "[WARN] Failed to parse event JSON: %s (line: %s)"
-                              msg
-                              preview);
-                         None)
-                    lines
-                in
-                Ok (`List events))
+          recent_events (fun ledger -> Dated_jsonl.read_recent_result ledger) ~limit
+          |> Result.map (fun entries ->
+            `List
+              (List.filter_map
+                 (function
+                   | Dated_jsonl.Parsed row -> Some row
+                   | Dated_jsonl.Malformed_json { path; line_number = _; detail } ->
+                     Log.Server.warn "events resource: a row of %s is not JSON: %s" path detail;
+                     None)
+                 entries))
         in
 
         let read_events_markdown ~limit =
-          run_blocking_resource_io (fun () ->
-            if limit <= 0 then Ok "(no events)"
-            else
-              match read_events_lines_result ~limit with
-              | Error _ as err -> err
-              | Ok [] -> Ok "(no events)"
-              | Ok lines -> Ok (String.concat "\n" (List.map (fun line -> "- " ^ line) lines)))
+          recent_events (fun ledger -> Dated_jsonl.read_recent_lines_result ledger) ~limit
+          |> Result.map (function
+            | [] -> "(no events)"
+            | lines -> String.concat "\n" (List.map (fun (_, line) -> "- " ^ line) lines))
         in
 
         let read_wiki_resource ~is_json ~topic =

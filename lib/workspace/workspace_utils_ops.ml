@@ -798,10 +798,7 @@ let log_event config event_json =
   (* Two gmtime calls used to pick the month and the day, so a midnight
      between them filed the last day of one month under the next one's
      directory. [Jsonl_writer] runs one call behind both (#27143). *)
-  let dated =
-    Dated_jsonl.Store.dated_path_now
-      (Dated_jsonl.Store.at (dated_store_root config) Dated_jsonl.Store.Root.Events)
-  in
+  let dated = Dated_jsonl.Store.dated_path_now (task_ledger config) in
   let path = dated.Dated_jsonl.Store.path in
   (* A server that died inside an append leaves bytes after the last newline;
      this append cuts them under the file's lock, so the new row never joins

@@ -11,7 +11,7 @@ module Removal = Masc.Keeper_microvm_old_volume_removal
 
 let with_folders ~image use =
   let root = Unix.realpath (Filename.temp_dir "masc-volume-trial-" "") in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
+  T.with_cleanup ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let keeper_name =
       let unique = Uuidm.v4_gen (Random.State.make_self_init ()) () |> Uuidm.to_string in
       "trial-" ^ String.sub unique 0 18
@@ -60,6 +60,19 @@ let test_cleanup_scope () =
 ;;
 
 exception Interrupted
+exception Cleanup_failed
+
+let test_both_failures () =
+  let broken () = raise Cleanup_failed in
+  let interrupted () = raise Interrupted in
+  (match T.with_cleanup ~finally:broken interrupted with
+   | exception Eio.Exn.Multiple [ (Interrupted, _); (Cleanup_failed, _) ] -> ()
+   | _ -> Alcotest.fail "both errors must reach the caller");
+  Alcotest.check_raises "a cleanup failure also fails a successful trial" Cleanup_failed
+    (fun () -> T.with_cleanup ~finally:broken Fun.id);
+  Alcotest.check_raises "a successful cleanup preserves the original error" Interrupted
+    (fun () -> T.with_cleanup ~finally:Fun.id interrupted)
+;;
 
 let exercise (t : T.t) second =
   let { T.base_path; keeper_name; source; copy; image; other; _ } = t in
@@ -92,20 +105,27 @@ let exercise (t : T.t) second =
          ~base_path ~keeper_name ~created_at ~now:(fun () -> T.at) ~source ~image
          ~expected:(record ()) ~while_working:true)
   in
-  let write volume script = T.guest t ~volume ~write:true script in
-  let read volume script = T.guest t ~volume ~write:false script in
+  let write volume script = T.guest t ~volume (T.Write script) in
+  let read volume script = T.guest t ~volume (T.Read script) in
+  let ownership =
+    let keeper = T.keeper_identity () in
+    Printf.sprintf
+      {|test "$(id -u):$(id -g)" = "%s"
+test "$(stat -c '%%u:%%g:%%a' work)" = "%s:700"
+test "$(stat -c '%%u:%%g:%%a' work/shared)" = "%s:640"
+|}
+      keeper keeper keeper
+  in
   let original =
-    {|test "$(cat work/shared)" = original
+    ownership ^ {|test "$(cat work/shared)" = original
 test "$(cat .masc-volume-notes)" = retained
 test ! -e work/second
 test ! -e work/after-copy
 test ! -e unfinished|}
   in
-  write source
-    {|mkdir work
-printf original > work/shared
-printf retained > .masc-volume-notes|};
-  write other "mkdir work && printf independent > work/second";
+  List.iter (fun volume -> T.guest t ~volume T.Prepare) [ source; other ];
+  write source "printf original > work/shared && chmod 640 work/shared";
+  write other "printf independent > work/second";
   T.ok (Claims.add_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name:source
           ~image ~claimant:(Record.workspace_of ~base_path));
   T.ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:source);
@@ -118,7 +138,7 @@ printf retained > .masc-volume-notes|};
    | _ -> Alcotest.fail "the current source must be held");
   (* Stop at a deterministic boundary. The real target exists and has data,
      but the copy helper has not run. No clock or process-kill race. *)
-  (match make_copy (fun _ -> write copy "printf partial > unfinished"; raise Interrupted) with
+  (match make_copy (fun _ -> T.guest t ~volume:copy T.Leave_partial; raise Interrupted) with
    | exception Interrupted -> ()
    | _ -> Alcotest.fail "the interrupted destination was accepted");
   let pending = record () in
@@ -151,19 +171,20 @@ test ! -e work/after-copy|}
    | [ _, Removal.Failed detail ] -> Alcotest.fail detail
    | _ -> Alcotest.fail "only the old source should have been removed");
   boot base_path copy;
-  read copy {|test "$(cat work/after-copy)" = new && test "$(cat work/shared)" = original|};
+  read copy (ownership ^ {|test "$(cat work/after-copy)" = new && test "$(cat work/shared)" = original|});
   read other private_files;
   Printf.printf "Verified guest files and restart selections after deleting the old source.\n%!"
 ;;
 
 let live image =
+  if Unix.getuid () = 0 then invalid_arg "run as the non-root Keeper host user";
   if String.trim image = "" || String.starts_with ~prefix:"-" image
   then invalid_arg "expected an installed Apple sandbox image";
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Process_eio.init ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
       ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
-    Fun.protect ~finally:(fun () -> Process_eio.reset_for_testing (); Fs_compat.clear_fs ())
+    T.with_cleanup ~finally:(fun () -> Process_eio.reset_for_testing (); Fs_compat.clear_fs ())
       (fun () -> with_folders ~image (fun t second ->
         Printf.printf "Trial volumes: %s\n%!" (String.concat ", " (T.names t));
         T.with_volumes t (fun () -> exercise t second))));
@@ -178,6 +199,7 @@ let () =
       [ "isolation",
         [ Alcotest.test_case "no adoption or late create" `Quick test_no_adoption
         ; Alcotest.test_case "delete only a created and selected volume" `Quick test_cleanup_scope
+        ; Alcotest.test_case "report trial and cleanup failures" `Quick test_both_failures
         ]
       ]
 ;;

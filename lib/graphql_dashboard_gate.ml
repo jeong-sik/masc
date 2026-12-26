@@ -557,16 +557,16 @@ let project_mode_status ~base_path ~topology_readiness = function
       }
 ;;
 
-let read_hitl_status ~base_path : hitl_status =
+let read_hitl_status ~force ~base_path : hitl_status =
   let ws_raw =
     read_gate_mode
       ~path:(Keeper_gate_path.mode ~base_path)
-      ~read_fn:(fun () -> Keeper_gate_mode.read ~base_path)
+      ~read_fn:(fun () -> Keeper_gate_mode.read_with ~force ~base_path)
   in
   let ext_raw =
     read_gate_mode
       ~path:(Keeper_gate_path.external_mode ~base_path)
-      ~read_fn:(fun () -> Keeper_gate_mode.read_external ~base_path)
+      ~read_fn:(fun () -> Keeper_gate_mode.read_external_with ~force ~base_path)
   in
   let topology_cache = ref None in
   let topology_readiness () =
@@ -642,10 +642,10 @@ let sort_rules_newest_first rules =
     rules
 ;;
 
-let read_approval_rules ~base_path : rules_result =
+let read_approval_rules ~force ~base_path : rules_result =
   let loaded =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Rules.list_rules ~base_path () |> Result.map sort_rules_newest_first)
+      Rules.list_rules ~force ~base_path () |> Result.map sort_rules_newest_first)
   in
   match loaded with
   | Ok rules -> Rules_ready rules
@@ -850,7 +850,7 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
       read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
   in
   let approval_rules =
-    match reader, read_approval_rules ~base_path with
+    match reader, read_approval_rules ~force ~base_path with
     | Decides_requests _, rules -> rules
     | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
     | Reads_keepers reads_keeper, Rules_ready rules ->
@@ -859,7 +859,7 @@ let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapsh
            (fun (rule : Rules_types.approval_rule) -> reads_keeper rule.keeper_name)
            rules)
   in
-  let hitl = read_hitl_status ~base_path in
+  let hitl = read_hitl_status ~force ~base_path in
   { generated_at = Masc_domain.now_iso ()
   ; note = gate_note
   ; approval_queue

@@ -342,13 +342,13 @@ module Strict = struct
       Hashtbl.clear t.slots)
   ;;
 
-  let rec load_slow ~inspect t path ~decode =
+  let rec load_slow ~inspect ~on_hit t path ~decode =
     let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
     let now = Unix.gettimeofday () in
     let current = inspect path in
     match lookup t path ~seen current with
-    | None -> load_slow ~inspect t path ~decode
-    | Some (Kept value) -> Ok value
+    | None -> load_slow ~inspect ~on_hit t path ~decode
+    | Some (Kept value) -> on_hit (); Ok value
     | Some (Decode slot) ->
       let completion = ref Leave_unfilled in
       Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
@@ -364,7 +364,7 @@ module Strict = struct
         decoded)
   ;;
 
-  let load_with ~stat_fn ~inspect t path ~decode =
+  let load_with ~stat_fn ~inspect ~on_hit t path ~decode =
     match stat_fn path with
     | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
       Mutex.lock t.mutex;
@@ -372,27 +372,31 @@ module Strict = struct
        | { version = Some cached; value = Some value; readers = _ }
          when same_stats_version stats cached ->
          Mutex.unlock t.mutex;
+         on_hit ();
          Ok value
        | { version = Some _ | None; value = Some _ | None; readers = _ } ->
          Mutex.unlock t.mutex;
-         load_slow ~inspect t path ~decode
+         load_slow ~inspect ~on_hit t path ~decode
        | exception Not_found ->
          Mutex.unlock t.mutex;
-         load_slow ~inspect t path ~decode
+         load_slow ~inspect ~on_hit t path ~decode
        | exception exn ->
          let bt = Printexc.get_raw_backtrace () in
          Mutex.unlock t.mutex;
          Printexc.raise_with_backtrace exn bt)
-    | _stats -> load_slow ~inspect t path ~decode
-    | exception Unix.Unix_error _ -> load_slow ~inspect t path ~decode
+    | _stats -> load_slow ~inspect ~on_hit t path ~decode
+    | exception Unix.Unix_error _ -> load_slow ~inspect ~on_hit t path ~decode
   ;;
 
   let load_regular t path ~decode =
-    load_with ~stat_fn:Unix.stat ~inspect:stat_regular t path ~decode
+    load_with ~stat_fn:Unix.stat ~inspect:stat_regular ~on_hit:ignore t path ~decode
   ;;
 
-  let load_lstat_regular t path ~decode =
-    load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular t path ~decode
+  let load_lstat_regular ?(force = false) ?(on_hit = ignore) t path ~decode =
+    if force then (
+      forget t path;
+      decode ())
+    else load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular ~on_hit t path ~decode
   ;;
 
   let find_regular t path =

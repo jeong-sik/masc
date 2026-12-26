@@ -49,6 +49,8 @@ val runtime_config_path_missing_message : string
     that need to BRANCH on the condition use {!config_path} (or the typed
     results) rather than matching this sentence. *)
 
+val forget_config_observation_cache : string -> unit
+
 val load_config_observation :
   ?runtime_config_path:string -> unit -> (Runtime_config_projection.config_observation, string) result
 (** Load one immutable runtime.toml observation, including its exact source

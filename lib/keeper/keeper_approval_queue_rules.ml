@@ -87,14 +87,14 @@ let kept : Application_store.t File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
-let load_rule_store_unlocked ~base_path () =
+let load_rule_store_unlocked ?(force = false) ~base_path () =
   let path = rules_path ~base_path () in
   let refused ~reason:drop_reason reason =
     report_rules_read_drop ~reason:drop_reason ~path ~detail:reason;
     Error { path; reason }
   in
   try
-    File_version_cache.Strict.load_lstat_regular kept path ~decode:(fun () ->
+    File_version_cache.Strict.load_lstat_regular ~force kept path ~decode:(fun () ->
       if not (Sys.file_exists path)
       then Ok Application_store.empty
       else (
@@ -109,9 +109,9 @@ let load_rule_store_unlocked ~base_path () =
   | exn -> refused ~reason:Read_drop_reason.Entry_load_error (Printexc.to_string exn)
 ;;
 
-let load_rules_unlocked ~base_path () =
+let load_rules_unlocked ?force ~base_path () =
   Result.map (fun (store : Application_store.t) -> store.rules)
-    (load_rule_store_unlocked ~base_path ())
+    (load_rule_store_unlocked ?force ~base_path ())
 ;;
 
 let save_rule_store_unlocked ~base_path store : (unit, rule_store_error) result =
@@ -119,15 +119,16 @@ let save_rule_store_unlocked ~base_path store : (unit, rule_store_error) result 
   try
     Fs_compat.mkdir_p (Filename.dirname path);
     let json = Application_store.to_yojson store in
-    Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json)
+    Fun.protect ~finally:(fun () -> File_version_cache.Strict.forget kept path) (fun () ->
+      Fs_compat.save_file_atomic path (Yojson.Safe.pretty_to_string json))
     |> Result.map_error (fun reason -> { path; reason })
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Error { path; reason = Printexc.to_string exn }
 ;;
 
-let list_rules ~base_path () =
-  with_rules_read_lock (fun () -> load_rules_unlocked ~base_path ())
+let list_rules ?force ~base_path () =
+  with_rules_read_lock (fun () -> load_rules_unlocked ?force ~base_path ())
 ;;
 
 type rule_upsert_disposition =
@@ -177,7 +178,11 @@ let upsert_rule_with_save
       let persist ~rule_id ~settlement outcome rules =
         let receipt : Application_store.receipt = { application; rule_id; settlement } in
         let next = { Application_store.rules; applications = receipt :: store.applications } in
-        match save ~base_path next with
+        match
+          Fun.protect
+            ~finally:(fun () -> File_version_cache.Strict.forget kept (rules_path ~base_path ()))
+            (fun () -> save ~base_path next)
+        with
         | Ok () -> Ok outcome
         | Error error ->
           Otel_metric_store.inc_counter Keeper_metrics.(to_string ApprovalQueueFailures)

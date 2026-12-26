@@ -68,9 +68,18 @@ let config_observations
   File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
+let forget_config_observation_cache path =
+  File_version_cache.Strict.forget config_observations path
+;;
+
 let load_config_observation ?runtime_config_path () =
   let* path = runtime_config_path_result ?runtime_config_path () in
-  File_version_cache.Strict.load_lstat_regular config_observations path ~decode:(fun () ->
+  let on_hit () =
+    match Eio_guard.execution_context () with
+    | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+    | Eio_guard.Non_eio -> ()
+  in
+  File_version_cache.Strict.load_lstat_regular ~on_hit config_observations path ~decode:(fun () ->
     Result.map (config_observation ~path) (load_file_result path))
 ;;
 

@@ -191,6 +191,9 @@ let read_login_file path parse =
   | exception (Unix.Unix_error _ | Sys_error _ | End_of_file) -> Error Source_unavailable
 
 let read_login_file_cached cache path parse =
+  (match Eio_guard.execution_context () with
+   | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+   | Eio_guard.Non_eio -> ());
   File_version_cache.Strict.load_lstat_regular cache path ~decode:(fun () ->
     read_login_file path parse)
 

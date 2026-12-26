@@ -67,8 +67,8 @@ let kept : t File_version_cache.Strict.t =
   File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
-let read_lane ~file ~absent =
-  File_version_cache.Strict.load_lstat_regular kept file ~decode:(fun () ->
+let read_lane ~force ~file ~absent =
+  File_version_cache.Strict.load_lstat_regular ~force kept file ~decode:(fun () ->
     if not (Sys.file_exists file)
     then Ok absent
     else (
@@ -77,11 +77,14 @@ let read_lane ~file ~absent =
       | Error detail -> Error (Printf.sprintf "keeper Gate mode read failed: %s" detail)))
 ;;
 
-let read ~base_path = read_lane ~file:(path ~base_path) ~absent:default
+let read_with ~force ~base_path = read_lane ~force ~file:(path ~base_path) ~absent:default
+let read ~base_path = read_with ~force:false ~base_path
 
-let read_external ~base_path =
-  read_lane ~file:(external_path ~base_path) ~absent:default_external
+let read_external_with ~force ~base_path =
+  read_lane ~force ~file:(external_path ~base_path) ~absent:default_external
 ;;
+
+let read_external ~base_path = read_external_with ~force:false ~base_path
 
 type lane =
   { read_mode : base_path:string -> (t, string) result
@@ -110,9 +113,10 @@ let write_lane lane ~base_path ~actor ~previous ~replaced_read_error mode =
   Fs_compat.mkdir_p (Keeper_gate_path.dir ~base_path);
   let file = lane.file ~base_path in
   match
-    Fs_compat.save_file_atomic
-      file
-      (Yojson.Safe.pretty_to_string (state_json ~actor ~changed_at mode))
+    Fun.protect ~finally:(fun () -> File_version_cache.Strict.forget kept file) (fun () ->
+      Fs_compat.save_file_atomic
+        file
+        (Yojson.Safe.pretty_to_string (state_json ~actor ~changed_at mode)))
   with
   | Error detail -> Error (Printf.sprintf "keeper Gate mode write failed: %s" detail)
   | Ok () -> Ok { previous; current = mode; actor; changed_at; replaced_read_error }

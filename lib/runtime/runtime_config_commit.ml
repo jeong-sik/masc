@@ -221,7 +221,9 @@ let commit_checked_text_locked
     content
   =
   Fun.protect
-    ~finally:(fun () -> notify_config_commit_observers ~runtime_config_path)
+    ~finally:(fun () ->
+      Runtime_config_file.forget_config_observation_cache runtime_config_path;
+      notify_config_commit_observers ~runtime_config_path)
     (fun () ->
       commit_config_text_locked_attempt
         ?catalog

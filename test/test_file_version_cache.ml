@@ -469,6 +469,26 @@ let test_concurrent_hot_hits_and_in_place_forget_see_latest () =
   check int "decoded once after explicit forget" (runs_after_first + 1) !runs
 ;;
 
+let test_strict_lstat_force_and_hit_callback () =
+  with_file
+  @@ fun path ->
+  write path "one";
+  let_files_settle ();
+  let cache = File_version_cache.Strict.create () in
+  let runs = ref 0 in
+  let decode () = incr runs; Ok !runs in
+  let load ?force ?on_hit () =
+    match File_version_cache.Strict.load_lstat_regular ?force ?on_hit cache path ~decode with
+    | Ok count -> count
+    | Error () -> fail "strict decode failed"
+  in
+  check int "cold decode" 1 (load ~on_hit:(fun () -> fail "unexpected hit") ());
+  check_raises "a hit propagates a cancellation check" Exit (fun () ->
+    ignore (load ~on_hit:(fun () -> raise Exit) ()));
+  check int "forced decode bypasses warm value" 2
+    (load ~force:true ~on_hit:(fun () -> fail "forced read hit the cache") ())
+;;
+
 let test_strict_unchanged_and_chmod_invalidates () =
   with_file
   @@ fun path ->
@@ -638,7 +658,9 @@ let () =
             test_a_written_value_for_a_missing_file_is_not_kept
         ] )
     ; ( "strict"
-      , [ test_case "unchanged file cached and chmod 000 invalidates" `Quick
+      , [ test_case "lstat cache hit checks and force decodes" `Quick
+            test_strict_lstat_force_and_hit_callback
+        ; test_case "unchanged file cached and chmod 000 invalidates" `Quick
             test_strict_unchanged_and_chmod_invalidates
         ; test_case "lstat rejects symlinks while stat tracks target" `Quick
             test_strict_lstat_rejects_symlinks

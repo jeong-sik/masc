@@ -96,9 +96,10 @@ module Strict : sig
       entries are never kept and drop any stale cached entry for [path]. *)
 
   val load_lstat_regular :
-    'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
+    ?force:bool -> ?on_hit:(unit -> unit) -> 'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
   (** Like {!load_regular}, inspecting [path] with [Unix.lstat] so symbolic
-      links are never followed or cached. *)
+      links are never followed or cached. [force] evicts the cached value and
+      decodes directly. [on_hit] runs outside the lock before returning a hit. *)
 
   val find_regular : 'a t -> string -> 'a option
   (** Fast-path lookup for a regular file via [Unix.stat]: returns [Some value]

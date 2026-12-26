@@ -51,6 +51,10 @@ type start_date
 val start_date : string -> start_date option
 (** Read a Gregorian [YYYY-MM-DD] local date. *)
 
+val calendar_occurrence :
+  ?from_date:start_date -> now:float -> recurrence -> (float, Schedule_calendar.failure) result
+(** For a stored calendar rule, preserve the cause if repetition must stop. *)
+
 val first_due_after : ?from_date:start_date -> now:float -> recurrence -> float option
 (** First calendar occurrence strictly after [now] on or after the optional
     local day. [None] for [One_shot], [Interval], an unavailable zone, or

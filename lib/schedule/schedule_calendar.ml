@@ -52,12 +52,16 @@ module Zones = Map.Make (String)
    never cached. A restart picks up the new set of system rules. *)
 let zones = Atomic.make Zones.empty
 
+type failure =
+  | Unavailable_zone of { timezone : string; reason : string }
+  | No_future_occurrence
+
 let region name =
   match Zones.find_opt name (Atomic.get zones) with
-  | Some _ as found -> found
+  | Some clock -> Ok clock
   | None ->
     match Iana_zone.load name with
-    | Error _ -> None
+    | Error reason -> Error (Unavailable_zone { timezone = name; reason })
     | Ok zone ->
       let clock =
         { local_day = Iana_zone.local_day zone
@@ -68,10 +72,10 @@ let region name =
       let rec publish () =
         let previous = Atomic.get zones in
         match Zones.find_opt name previous with
-        | Some _ as found -> found
+        | Some found -> Ok found
         | None ->
           if Atomic.compare_and_set zones previous (Zones.add name clock previous)
-          then Some clock
+          then Ok clock
           else publish ()
       in
       publish ()
@@ -79,17 +83,17 @@ let region name =
 
 let resolve text =
   match key text with
-  | None -> None
+  | None -> Error (Unavailable_zone { timezone = text; reason = "invalid time zone" })
   | Some (Region name) -> region name
   | Some (Fixed offset) ->
-    Some
+    Ok
       { local_day = (fun instant -> day (float_of_int (instant + offset)))
       ; first = (fun ~local -> Some (local - offset))
       ; repeating_from = None
       }
 ;;
 
-let available text = Option.is_some (resolve text)
+let available text = Result.is_ok (resolve text)
 
 (* Calendar dates and weekdays repeat after 400 Gregorian years. Beyond
    the last explicit transition the TZif footer repeats with them. A cron
@@ -97,10 +101,11 @@ let available text = Option.is_some (resolve text)
 let cycle_days = 146_097
 
 let next ~from_date ~now ~timezone ~on_day ~times =
-  match resolve timezone with
-  | None -> None
-  | Some _ when not (Float.is_finite now) || now < 0. || now >= max_unix_seconds -> None
-  | Some clock ->
+  let open Result.Syntax in
+  let* clock = resolve timezone in
+  if not (Float.is_finite now) || now < 0. || now >= max_unix_seconds
+  then Error No_future_occurrence
+  else
     let today = clock.local_day (int_of_float now) in
     let start = Option.fold ~none:today ~some:(max today) from_date in
     let cycle_start = Option.fold ~none:start ~some:(max start) clock.repeating_from in
@@ -108,7 +113,7 @@ let next ~from_date ~now ~timezone ~on_day ~times =
        have passed. Both the local date and the instant need four digits. *)
     let last = min (day max_unix_seconds) (cycle_start + cycle_days) in
     let rec search date =
-      if date > last then None
+      if date > last then Error No_future_occurrence
       else
         let midnight = date * seconds_per_day in
         let candidate seconds =
@@ -120,7 +125,7 @@ let next ~from_date ~now ~timezone ~on_day ~times =
         if not (on_day (Unix.gmtime (float_of_int midnight))) then search (date + 1)
         else
           match List.find_map candidate times with
-          | Some _ as found -> found
+          | Some instant -> Ok instant
           | None -> search (date + 1)
     in
     search start

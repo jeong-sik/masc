@@ -272,16 +272,20 @@ type start_date = Schedule_calendar.date
 
 let start_date = Schedule_calendar.date
 
-let first_due_after ?from_date ~now = function
-  | One_shot | Interval _ -> None
+let calendar_occurrence ?from_date ~now = function
+  | One_shot | Interval _ -> Error Schedule_calendar.No_future_occurrence
   | Daily { hour; minute; second; timezone } ->
     Schedule_calendar.next ~from_date ~now ~timezone ~on_day:(fun _ -> true)
       ~times:[ second_of_day hour minute second ]
   | Cron { expression; timezone } ->
     match parse_cron_expression expression with
-    | Error _ -> None
-    | Ok spec when not (cron_has_possible_date spec) -> None
+    | Error _ -> Error Schedule_calendar.No_future_occurrence
+    | Ok spec when not (cron_has_possible_date spec) -> Error Schedule_calendar.No_future_occurrence
     | Ok spec ->
       Schedule_calendar.next ~from_date ~now ~timezone ~on_day:(cron_date_matches spec)
         ~times:(cron_times spec)
+;;
+
+let first_due_after ?from_date ~now recurrence =
+  Result.to_option (calendar_occurrence ?from_date ~now recurrence)
 ;;

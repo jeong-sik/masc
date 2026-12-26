@@ -215,6 +215,10 @@ let test_calendar_refusals () =
   let gaps = Cron { expression = "0 2 8-14 3 */7"; timezone = "America/New_York" } in
   check (option (float 0.)) "second Sunday at 02:00 never occurs" None
     (first_due_after ~now gaps);
+  (match calendar_occurrence ~now gaps with
+   | Error Schedule_calendar.No_future_occurrence -> ()
+   | Error (Schedule_calendar.Unavailable_zone _) -> fail "the New York clock is available"
+   | Ok _ -> fail "admitted a time inside the spring gap");
   reject gaps
 ;;
 

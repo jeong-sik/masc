@@ -14,13 +14,17 @@ val valid_key : string -> bool
 val available : string -> bool
 (** Whether the server can evaluate this clock. *)
 
+type failure =
+  | Unavailable_zone of { timezone : string; reason : string }
+  | No_future_occurrence
+
 val next
   :  from_date:date option
   -> now:float
   -> timezone:string
   -> on_day:(Unix.tm -> bool)
   -> times:int list
-  -> float option
+  -> (float, failure) result
 (** First instant strictly after [now], on or after the local [from_date].
-    [times] are sorted seconds since local midnight. Return [None] for
-    an unknown clock or when no instant fits. *)
+    [times] are sorted seconds since local midnight. Keep the zone reader's
+    failure distinct from a clock with no matching future occurrence. *)

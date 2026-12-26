@@ -107,7 +107,7 @@ function query(url, init) {
   }
 }
 
-async function answer(request, response, missing) {
+async function answer(request, response, missing, streams) {
   const url = new URL(request.url, 'http://fixture.invalid')
   const path = url.pathname
   const json = value => {
@@ -171,9 +171,12 @@ async function answer(request, response, missing) {
         }],
       })
     }
+    case '/api/v1/lane-addons/asks': return json({ asks: [] })
     case '/api/v1/auth/events':
       response.writeHead(200, observerHeaders)
       response.write(': connected\n\n')
+      streams.add(response)
+      response.once('close', () => streams.delete(response))
       return
   }
   let body = ''
@@ -187,8 +190,9 @@ async function answer(request, response, missing) {
 
 export async function themeFixtures() {
   const missing = new Set()
+  const streams = new Set()
   const server = createServer((req, res) => {
-    answer(req, res, missing).catch(error => {
+    answer(req, res, missing, streams).catch(error => {
       res.destroy(error)
       console.error(error)
       process.exitCode = 1
@@ -198,6 +202,11 @@ export async function themeFixtures() {
   await once(server, 'listening')
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
+    notify(change) {
+      if (!streams.size) throw new Error('No connected observer in the theme gallery')
+      const data = JSON.stringify({ type: 'workspace_dataset_changed', ...change })
+      for (const stream of streams) stream.write(`data: ${data}\n\n`)
+    },
     close() {
       server.close()
       server.closeAllConnections()

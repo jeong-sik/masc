@@ -25,6 +25,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_machine_screen _ -> Rbac.Machine_play
   (* Admin_only reads (CanAdmin browser/local operator session) *)
   | Cmd.Get_config_schema _
+  | Cmd.Get_study _
   | Cmd.Get_exact_lane_runs _
   | Cmd.Get_exact_lane_run_detail _
   | Cmd.Get_keeper_checkpoints _
@@ -617,6 +618,8 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Ask_select_choice _ ->
       Rbac.Workspace_write
   | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Open_settings
   | Keymap.Open_external_editor
   | Keymap.Probe_sandbox
@@ -812,7 +815,8 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
           match m.runtime.active_tab with
           | Nav.Runtime_addons_browser ->
               if m.runtime.addon_view = Browser && m.nav.pane_index = 1 then Rbac.Admin_only
-              else if Runtime_addons_store.selected_open_asks m.runtime <> [] then
+              else if Option.is_some (Runtime_addons_store.selected_question_to_answer
+                        ~session:m.auth_session m.runtime) then
                 Rbac.Admin_only
               else Rbac.Workspace_write
           | Nav.Runtime_models
@@ -1021,6 +1025,8 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Open_model_switcher
   | Keymap.Toggle_tool_details
   | Keymap.Open_queue_context
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Toggle_thinking
   | Keymap.Cycle_origin_mode
   | Keymap.Composer_kill_word

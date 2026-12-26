@@ -4,11 +4,13 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { inboxPendingCount, pendingAddonAsks, resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
+import { StudyHost } from '../../shell/study-host'
+import { studyWindow } from './study-session'
 
 /** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
 const question = (id: string, fields: Record<string, unknown> = {}) => ({
@@ -29,11 +31,13 @@ let record: () => Promise<Response>
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
+  bumpSessionEpoch()
   asks = []
   answered = []
   record = async () => {
     asks = asks.slice(1)
-    return json({ recorded: true })
+    const reply = answered.at(-1) as { declaration_id: string; ask_id: string; answers: readonly unknown[] }
+    return json({ recorded: true, declaration_id: reply.declaration_id, ask_id: reply.ask_id, answer_count: reply.answers.length })
   }
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -134,7 +138,7 @@ it('says before the answer whether it goes to the Keeper too, and afterwards whe
   asks = [forKeeper('alpha', true), forKeeper('beta', false)]
   record = async () => {
     asks = asks.slice(1)
-    return json({ recorded: true, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
+    return json({ recorded: true, declaration_id: 'table-alpha', ask_id: 'round-1', answer_count: 1, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
   }
   const view = openTab()
   const cards = await view.findAllByTestId('lane-addon-ask')
@@ -196,6 +200,53 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
   expect([pressed(), words().value, answered.length]).toEqual(['true', 'Run', 1])
 })
 
+it('reads a question once across the rack and shell and drops it from the queue after recording', async () => {
+  asks = [ask('table', 'The gate', [question('act')])]
+  const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input) === '/api/v1/lane-addons/asks')
+  const view = openTab()
+  const host = render(html`<${StudyHost} />`)
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(await within(host.container).findByRole('button', { name: '답하기' })).toBeTruthy()
+  expect(reads()).toHaveLength(1)
+  expect(inboxPendingCount.value).toBe(1)
+  expect(pendingAddonAsks.value[0]?.declaration_id).toBe('table')
+  fireEvent.input(card.getByRole('textbox'), { target: { value: 'Leave' } })
+  fireEvent.click(card.getByRole('button', { name: '질문 응답 제출' }))
+  await waitFor(() => expect(inboxPendingCount.value).toBe(0))
+  expect(reads()).toHaveLength(2)
+  expect(pendingAddonAsks.value).toHaveLength(0)
+  expect(view.queryByTestId('lane-addon-ask')).toBeNull()
+  expect(within(host.container).queryByRole('button')).toBeNull()
+})
+
+it('shares a draft and one submission with the dialog even when the account changes mid-request', async () => {
+  asks = [ask('table', '한 설치', [question('act')])]
+  let finish!: (response: Response) => void
+  record = () => new Promise((resolve) => { finish = resolve })
+  const view = openTab()
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  fireEvent.input(card.getByRole('textbox'), { target: { value: '남은 작업' } })
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('남은 작업')
+  const send = (scope: typeof card) => scope.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })
+  fireEvent.click(send(dialog))
+  expect(send(card).disabled).toBe(true)
+  fireEvent.click(send(card))
+  expect(answered).toHaveLength(1)
+  act(() => {
+    authSession.value = makeSignedInSession({ accountId: 'another-admin' })
+    bumpSessionEpoch()
+  })
+  await act(async () => {
+    finish(json({ recorded: true, declaration_id: 'table', ask_id: 'round-1', answer_count: 1 }))
+  })
+  expect(studyWindow.peek()).toBeNull()
+  await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox').value).toBe(''))
+  expect(answered).toHaveLength(1)
+})
+
 it('forgets what one session put down when another takes over', async () => {
   asks = [ask('table', 'The gate', [question('act')])]
   const view = openTab()
@@ -209,13 +260,17 @@ it('forgets what one session put down when another takes over', async () => {
   await waitFor(async () => expect((await words()).value).toBe(''))
 })
 
-it('shows a question to a session that may not answer it', async () => {
+it('lets a member read a shared question in the rack without sending or opening a draft', async () => {
   asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
   const view = openTab('worker')
-  const card = await view.findByTestId('lane-addon-ask')
-  expect(within(card).getByRole('button', { name: 'Label str' }).matches(':disabled')).toBe(true)
-  expect(within(card).queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
-  expect(card.textContent).toContain('관리자 전용')
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(card.getByRole('group', { name: 'Prompt ability' })).toBeTruthy()
+  const button = card.getByRole<HTMLButtonElement>('button', { name: 'Label str' })
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(card.queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
+  expect(studyWindow.value).toBeNull()
+  expect(answered).toEqual([])
 })
 
 it.each([

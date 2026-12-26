@@ -550,8 +550,7 @@ let reread_gate_tool_events (m : Model.t) =
   in
   (next, if shown then View_fetches.fetches_for_current_view next else [])
 
-(* The questions installed Add-ons ask the operator. Runtime and Pulse list
-   them. *)
+(* The footer announces pending questions in every workspace. *)
 let reread_lane_addon_asks (m : Model.t) =
   let runtime =
     {
@@ -559,15 +558,11 @@ let reread_lane_addon_asks (m : Model.t) =
       lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
     }
   in
-  let cmds =
-    match m.nav.workspace with
-    | Nav.Runtime | Nav.Pulse ->
-        [ get_cmd m.epoch (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
-    | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-  in
+  let req = Cmd.Get_lane_addon_asks { include_resolved = false } in
+  let cmds = if Rbac_policy.can_fetch_get m.auth_session req then [get_cmd m.epoch req] else [] in
   ({ m with runtime }, cmds)
 
-let reread_lane_addons (m : Model.t) =
+let reread_lane_addons ?(declarations = false) (m : Model.t) =
   let e = m.epoch in
   let ws = m.nav.workspace in
   let runtime =
@@ -575,11 +570,11 @@ let reread_lane_addons (m : Model.t) =
       m.runtime with
       lane_addons = Observed.invalidate m.runtime.lane_addons;
       addon_history = Observed.invalidate m.runtime.addon_history;
-      lane_addon_asks = Observed.invalidate m.runtime.lane_addon_asks;
       browser_lane = Observed.invalidate m.runtime.browser_lane;
     }
   in
-  let cmds =
+  let next = { m with runtime } in
+  let browser, addons =
     match ws with
     | Nav.Runtime ->
         let browser =
@@ -590,18 +585,20 @@ let reread_lane_addons (m : Model.t) =
           | Nav.Runtime_efficiency_spend -> false
         in
         let addons =
-          if Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_addons_browser
-             && Runtime_state.without_logs runtime.addon_view <> History && runtime.addon_view <> Catalog
-          then [ get_cmd e Cmd.Get_lane_addons;
-                 get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
-          else []
+          Nav.equal_runtime_tab runtime.active_tab Nav.Runtime_addons_browser
+          && Runtime_state.without_logs runtime.addon_view <> History
+          && runtime.addon_view <> Catalog
         in
-        if browser then get_cmd e Cmd.Get_browser_lane :: addons else addons
-    | Nav.Pulse ->
-        [ get_cmd e (Cmd.Get_lane_addon_asks { include_resolved = false }) ]
-    | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+        browser, addons
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> false, false
   in
-  ({ m with runtime }, cmds)
+  let next, cmds =
+    if declarations || addons || Nav.equal_workspace ws Nav.Pulse then
+      reread_lane_addon_asks next
+    else next, []
+  in
+  let cmds = if addons then get_cmd e Cmd.Get_lane_addons :: cmds else cmds in
+  next, (if browser then get_cmd e Cmd.Get_browser_lane :: cmds else cmds)
 
 (* The repository list and every repository detail turn stale: the notice
    names no repository, and a sync rewrites the catalog row a detail repeats.
@@ -755,7 +752,9 @@ let apply_dataset_notice (m : Model.t)
   | `Verification_requests -> reread_verification_requests m
   | `Candle_ledger -> reread_candle_ledger m
   | `Candle_shop_receipts -> reread_candle_shop_receipts m
-  | `Lane_addons | `Lane_addon_declarations | `Browser_observation -> reread_lane_addons m
+  | `Lane_addons -> Study_window.changed (reread_lane_addons m)
+  | `Lane_addon_declarations -> Study_window.changed (reread_lane_addons ~declarations:true m)
+  | `Browser_observation -> reread_lane_addons m
   | `Patchbay -> ({ m with runtime = Runtime_addons_store.invalidate_impact m.runtime }, [])
   | `Keeper_oauth_attempts -> (m, read_oauth_attempts ?keeper m)
   | `Repositories -> reread_repositories m
@@ -1667,7 +1666,7 @@ let apply_sse_event ~now (m : Model.t) = function
           { next with fleet; infra = Infra_store.forget_log_cursor next.infra }
           |> Model.mark_all_domains_stale
         in
-        (next, View_fetches.bootstrap_fetches next @ oauth_reads)
+        Study_window.changed (next, View_fetches.bootstrap_fetches next @ oauth_reads)
       else
         let fresh_connection =
           match hs.handshake.replay with

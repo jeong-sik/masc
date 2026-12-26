@@ -30,6 +30,8 @@ let change_name change =
   in
   let of_item =
     match item with
+    | Waiting.Installation_question { declaration_id; ask_id; _ } ->
+      Printf.sprintf "addon %s/%s" declaration_id ask_id
     | Waiting.Question { ask_id; keeper_name; prompts } ->
       Printf.sprintf "question %s of %s: %s" ask_id keeper_name (String.concat "|" prompts)
     | Waiting.Held_tool_call { approval_id; keeper_name; tool_name } ->
@@ -113,6 +115,38 @@ let test_a_question_is_told_from_the_asking_to_its_end () =
   |> ok Keeper_ask_store.withdraw_failure_to_string;
   expect "withdrawn" "ended question ask-1 of asker: Which way?";
   expect_quiet "nothing else changed"
+;;
+
+let test_installation_waits_have_distinct_destinations () =
+  with_workspace @@ fun ~clock ~base_path:_ ~config ->
+  let store = Lane_addon_store.of_config config in
+  let question =
+    Keeper_ask.question ~question_id:"q1" ~header:"Topic" ~prompt:"Private source"
+      ~choices:[] ~mode:Keeper_ask.Single ~free_text:(Keeper_ask.Free_text_allowed { hint = None })
+    |> ok Keeper_ask.invalid_question_to_string in
+  let record declaration_id =
+    Lane_addon_asks.ask ~declaration_id ~ask_id:"same" ~title:"Course" ~questions:[question]
+      ~asked_at:1000. () |> ok Fun.id |> Lane_addon_asks.record store |> ok Fun.id |> ignore in
+  watching ~clock ~config @@ fun ~expect ~expect_quiet ->
+  record "a";
+  expect "first installation" "began addon a/same";
+  record "b";
+  expect "unrelated question" "began addon b/same";
+  let waits () = Waiting.current ~config Waiting.Installation_questions |> ok Fun.id in
+  (match List.map Waiting.notice (waits ()) with
+   | [a; b] ->
+     check bool "the notices open different questions" true (a.path <> b.path && a.topic <> b.topic);
+     List.iter (fun (notice : Waiting.notice) ->
+       check string "the installation names the notice" "Course" notice.title;
+       check string "only the count is sent, without the question" "질문 1개가 도착했어요." notice.body)
+       [a; b]
+   | _ -> fail "lost a pending question");
+  ignore (Lane_addon_asks.withdraw store ~declaration_id:"a" ~ask_id:"same" ~reason:"withdrawn" ~now:1001.
+    |> ok Fun.id);
+  expect "only this installation closes" "ended addon a/same";
+  match waits () with
+  | [Waiting.Installation_question {declaration_id = "b"; _}] -> expect_quiet "the second question stays open"
+  | _ -> fail "the open installation is missing"
 ;;
 
 (* A push service that never answers keeps its teller in one call; the
@@ -284,7 +318,7 @@ let test_the_dashboard_rows_say_which_waits_are_pushed () =
     | Ok items ->
       List.map
         (function
-          | Waiting.Question { ask_id; _ } -> ask_id
+          | Waiting.Installation_question { ask_id; _ } | Waiting.Question { ask_id; _ } -> ask_id
           | Waiting.Held_tool_call { approval_id; _ } | Waiting.Gate_request { approval_id; _ } ->
             approval_id
           | Waiting.Goal_confirmation { goal_id; _ } -> goal_id)
@@ -471,6 +505,7 @@ let () =
     [ ( "told"
       , [ test_case "a question, from the asking to its end" `Quick
             test_a_question_is_told_from_the_asking_to_its_end
+        ; test_case "independent installation waits" `Quick test_installation_waits_have_distinct_destinations
         ; test_case "a held tool call, until it is decided" `Quick
             test_a_held_tool_call_is_told_until_it_is_decided
         ; test_case "a Gate request no judge takes" `Quick

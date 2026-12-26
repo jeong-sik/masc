@@ -961,6 +961,35 @@ let load_record_with ~what ~sync_file ~sync_parent t relative =
   | Record_missing -> Ok None
   | Record_current json -> Ok (Some json)
   | Record_republished -> Error "retained file changed during verification"
+
+(* Cursors for collections without an append log name immutable record
+   positions. A worker may present a cursor, never an arbitrary evidence
+   address. Only the preservation link for this grant can authorize a read. *)
+let cursor_link ~scope hash =
+  let key = Agent_core_sha256.hex
+      (Yojson.Safe.to_string (`List [`String "record-cursor"; scope; `String hash])) in
+  sharded_path preserved_directory (key ^ ".json") key
+
+let keep_record_cursor t ~scope positions =
+  let* reference = write_blob t (Yojson.Safe.to_string positions) in
+  let* _, hash = retained_address reference in
+  let* () = write t (cursor_link ~scope hash) (Yojson.Safe.to_string (evidence_to_json reference)) in
+  Ok hash
+
+let read_record_cursor t ~scope hash =
+  if not (String_util.is_lowercase_sha256_hex hash) then Ok None
+  else
+    let* link = load_record_with ~what:"record cursor" ~sync_file:Unix.fsync ~sync_parent:Unix.fsync t
+        (cursor_link ~scope hash) in
+    match link with
+    | None -> Ok None
+    | Some json ->
+      let* reference = evidence_of_json json in
+      if reference <> blob_reference_of_hash Json hash then Error "record cursor reference mismatch"
+      else
+        let* bytes = read_blob t reference in
+        protect (fun () -> Ok (Some (Yojson.Safe.from_string bytes)))
+
 let load_action_with ~sync_file ~sync_parent t ~instance_id ~request_id =
   load_record_with ~what:"action receipt" ~sync_file ~sync_parent t (action_path ~instance_id ~request_id)
 let load_action = load_action_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync

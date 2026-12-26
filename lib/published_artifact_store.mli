@@ -72,6 +72,10 @@ val read_share : base_path:string -> id:string -> (Published_artifact_share.snap
 (** An interrupted first change may be settled under the publication lock
     before its snapshot can be read. A reported uncertain change can therefore
     take effect during a subsequent read. *)
+val revisions_with_share : base_path:string -> id:string ->
+  (Published_artifact_share.snapshot * Published_artifact.revision list, share_error) result
+(** The operator's revision metadata and current sharing status read under
+    the same lock. A body read still checks access at its own selection. *)
 val read_with_share : base_path:string -> id:string -> revision:int option -> allow_private:bool ->
   ([ `Private | `Allowed of Published_artifact_share.snapshot * Published_artifact.t * Published_artifact.revision * string ],
    [ `Share of share_error | `Artifact of error ]) result

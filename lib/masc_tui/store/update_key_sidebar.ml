@@ -14,6 +14,8 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Open_account
   | Keymap.Open_incidents
   | Keymap.Open_queue_context
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Open_help
   | Keymap.Open_keeper_switcher
   | Keymap.Open_model_switcher

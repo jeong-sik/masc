@@ -8,14 +8,29 @@ let caps = Presenter.default_capabilities
 
 (* ---------- Dedicated Question/Ask Answer Modal ---------- *)
 
-let ask_modal_rect ~(rect : Rect.t) =
-  let max_w = Int.max 0 (rect.w - 2) in
-  let max_h = Int.max 0 (rect.h - 2) in
-  let desired_w = Int.max 66 (rect.w * 3 / 4) in
-  let w = Int.min max_w (Int.min 96 desired_w) in
-  let desired_h = Int.max 16 (rect.h - 4) in
-  let h = Int.min max_h (Int.min 32 desired_h) in
-  Rect.centered ~outer:rect ~w ~h
+let render_study grid ~cache ~rect ~theme (model : Model.t) =
+  let modal_rect = Study_layout.modal_rect ~rect in
+  let view = Study_layout.layout ~modal_rect model in
+  let badge = Option.map (fun text ->
+    { Card.glyph = None; text; tone = Some Theme.Status_active }) view.badge in
+  let hotkey =
+    if view.max_scroll = 0 then "Esc"
+    else Printf.sprintf "↕ %d/%d  Esc" (view.offset + 1) (view.max_scroll + 1)
+  in
+  let spec = { (Card.default_spec ~title:view.title) with
+    focused = true; badge; hotkey = Some hotkey; footer_hint = Some view.hint }
+  in
+  ignore (Card.draw ~cache grid ~rect:modal_rect ~theme spec);
+  let style = function
+    | Study_layout.Heading -> Typography.accent ~bold:true theme
+    | Prompt -> Typography.anchor theme
+    | Text -> Typography.primary theme
+    | Caption -> Typography.structure theme
+    | Status tone -> Typography.status ~bold:true theme tone
+  in
+  List.iteri (fun i (kind, line) ->
+    ignore (Cell_grid.put_text ~clip:view.content grid ~x:view.content.x
+              ~y:(view.content.y + i) ~style:(style kind) line)) view.visible
 
 let split_graphemes_for_caret ~max_w ~cursor text =
   let norm_text, clusters = Grapheme.segment text in
@@ -66,27 +81,30 @@ let split_graphemes_for_caret ~max_w ~cursor text =
 let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
   match model.ask_modal with
+  | None when Study_window.active model -> render_study grid ~cache ~rect ~theme model
   | None -> ()
   | Some modal ->
-      let modal_r = ask_modal_rect ~rect in
+      let modal_r = Study_layout.modal_rect ~rect in
       if Rect.is_empty modal_r then ()
       else
         let lang = model.lang in
         let q_count = List.length modal.ask.questions in
-        let live_status = Ask_modal_draft.ask_live_status model modal.ask.ask_id in
+        let live_status = Ask_modal_draft.ask_live_status model modal in
         let all_done = Ask_modal_draft.ask_modal_all_answered modal in
+        let from_addon = Option.is_some modal.lane_addon_declaration_id in
+        let recovery = Study_window.recovery model in
         let title =
-          Say.resolve lang
-            (Say.make
-               ~ko:(Printf.sprintf "@%s · 질문 답변" modal.ask.keeper)
-               ~en:(Printf.sprintf "@%s · Answer Ask" modal.ask.keeper))
+          if from_addon then modal.ask.keeper
+          else Say.resolve lang
+            (Say.make ~ko:("@" ^ modal.ask.keeper ^ " · 질문 답변")
+               ~en:("@" ^ modal.ask.keeper ^ " · Answer Ask"))
         in
         let is_sending =
           modal.submitting
           || Ask_modal_draft.equal_ask_live_status live_status Model.Ask_live_in_flight
         in
         let badge_tone =
-          match live_status with
+          if recovery = Checking then Theme.Status_active else match live_status with
           | Model.Ask_live_closed -> Theme.Status_critical
           | Model.Ask_live_in_flight -> Theme.Status_attention
           | Model.Ask_live_open ->
@@ -101,7 +119,8 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (Int.max 1 q_count)
         in
         let hotkey =
-          match live_status with
+          if recovery = Checking then "Esc" else match live_status with
+          | Model.Ask_live_closed when from_addon -> "Esc"
           | Model.Ask_live_closed ->
               Say.resolve lang
                 (Say.make ~ko:"[C] 대화 · [Esc] 닫기"
@@ -118,10 +137,22 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               Say.resolve lang
                 (Say.make ~ko:"[Enter] 확정 · [Esc] 선택으로"
                    ~en:"[Enter] Confirm · [Esc] Back")
+          | Model.Ask_live_open when from_addon ->
+              Say.resolve lang
+                (Say.make ~ko:"[Enter] 확인/제출 · [Esc] 닫기" ~en:"[Enter] Confirm/Submit · [Esc] Close")
           | Model.Ask_live_open ->
               Say.resolve lang
                 (Say.make ~ko:"[Enter] 확인/제출 · [C] 대화 · [Esc] 닫기"
                    ~en:"[Enter] Confirm/Submit · [C] Chat · [Esc] Close")
+        in
+        let footer_hint =
+          if Ask_modal_draft.escape_discards_draft modal && (not is_sending || recovery = Checking)
+          then Some (Say.resolve lang (Say.make ~ko:"[Esc] 닫으면 초안 삭제"
+                                        ~en:"[Esc] Discard draft and close"))
+          else if Option.is_some (Study_window.next_question model) then
+            let key = "[" ^ Masc_tui_keymap.Keymap.question_key ^ "] " in
+            Some (key ^ Say.resolve lang (Say.make ~ko:"다음 질문 묶음" ~en:"Next set of questions"))
+          else None
         in
         let inner =
           Card.draw ~cache grid ~rect:modal_r ~theme
@@ -135,6 +166,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     tone = Some badge_tone;
                   };
               hotkey = Some hotkey;
+              footer_hint;
               focused = true;
               elevated = true;
             }
@@ -171,7 +203,20 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               incr y
             end
           in
-          (match live_status with
+          (match recovery with
+          | Checking ->
+              draw_banner ~tone:Theme.Status_active
+                (Say.resolve lang (Say.make ~ko:"이 퀴즈의 답안 기록을 확인 중입니다."
+                                     ~en:"Checking the recorded answer for this quiz."))
+          | Check_record ->
+              let key = "[" ^ Masc_tui_keymap.Keymap.review_key ^ "] " in
+              let check = Say.resolve lang (Say.make ~ko:"이 퀴즈 기록 확인" ~en:"Check this quiz") in
+              let reason = match modal.error with
+                | Some message -> Chat_secrets.scrub_secrets_in_text (Say.resolve lang message)
+                | None -> Say.resolve lang (Say.make ~ko:"종료된 퀴즈" ~en:"Quiz closed")
+              in
+              draw_banner ~tone:Theme.Status_attention (key ^ check ^ " · " ^ reason)
+          | Unavailable -> match live_status with
           | Model.Ask_live_closed ->
               draw_banner ~tone:Theme.Status_critical
                 (Say.resolve lang
@@ -492,7 +537,11 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               if footer_h > 0 && body_bot < bot then begin
                 let fr = Rect.make ~x:x0 ~y:body_bot ~w:content_w ~h:1 in
                 let hint =
-                  match live_status with
+                  if recovery = Checking then
+                    Say.resolve lang (Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close")
+                  else match live_status with
+                  | Model.Ask_live_closed when from_addon ->
+                      Say.resolve lang (Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close")
                   | Model.Ask_live_closed ->
                       Say.resolve lang
                         (Say.make ~ko:"[C] Keeper 대화 · [Esc] 닫기"
@@ -543,9 +592,9 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           @ [
                               Say.resolve lang
                                 (Say.make ~ko:"[^↵] 전체제출" ~en:"[^↵] Submit");
-                              Say.resolve lang
-                                (Say.make ~ko:"[C] 대화" ~en:"[C] Chat");
                             ]
+                          @ (if from_addon then []
+                             else [Say.resolve lang (Say.make ~ko:"[C] 대화" ~en:"[C] Chat")])
                         in
                         String.concat " · " parts
                 in

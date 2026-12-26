@@ -6,7 +6,7 @@ let visibility_to_json = function
   | Shared -> `Assoc ["kind", `String "shared"]
   | Operator_only -> `Assoc ["kind", `String "operator"]
   | Keeper_only keeper -> `Assoc ["kind", `String "keeper"; "keeper", `String keeper]
-let visibility_of_fields fields =
+let recorded_visibility fields =
   let* () = if List.length (List.filter (fun (key, _) -> String.equal key "visibility") fields) = 1
     then Ok () else Error "missing or duplicate retained read visibility" in
   let* value = match List.assoc_opt "visibility" fields with
@@ -16,6 +16,19 @@ let visibility_of_fields fields =
   | ["kind", `String "operator"] -> Ok Operator_only
   | ["keeper", `String keeper; "kind", `String "keeper"] when String.trim keeper <> "" -> Ok (Keeper_only keeper)
   | _ -> Error "invalid retained read visibility"
+(* The worker can quote any grant in its output. This also applies when a
+   stored binding named a wider audience. Reading the grants themselves would
+   make access to the saved output depend on today's grant grammar. *)
+let narrow_by_records ~binding visibility =
+  let* fields = Lane_addon_json.object_ binding in
+  if List.mem_assoc "records" fields then Ok Operator_only else Ok visibility
+
+let visibility_of_fields fields =
+  let* visibility = recorded_visibility fields in
+  match List.filter_map (function "binding", binding -> Some binding | _ -> None) fields with
+  | [binding] -> narrow_by_records ~binding visibility
+  | [] | _ :: _ :: _ -> Error "missing or duplicate retained binding"
+
 let can_read access = function
   | Shared -> true
   | Operator_only -> (match access with Lane_addon_sources.Operator_configuration -> true
@@ -41,7 +54,10 @@ let judge_keeper_visibility ~caller ~scope ~keeper =
       ~allow_unregistered_for_admin:false
       ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
     |> Result.map_error refused
-let judge_operator_only_visibility ~access ~caller ~scope =
+let holds_operator_authority caller =
+  Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin)
+
+let judge_operator_only_visibility ~access ~caller =
   match caller with
   (* An operator-owned Keeper retains its own Lane identity. Apply the
      Inspect/Slice boundary on replay and to downstream installations
@@ -51,13 +67,14 @@ let judge_operator_only_visibility ~access ~caller ~scope =
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Keeper_access.Unresolved_turn ->
     Error (refused (Keeper_access.refusal_without_judgment ()))
-  | Keeper_access.Caller (_ : Auth_gate.authenticated)
+  (* Managing an operator Keeper does not grant the person's own records
+     or the answers in a Lane. The same check serves the listing and Slice. *)
+  | Keeper_access.Caller authenticated ->
+    if holds_operator_authority authenticated then Ok ()
+    else Error (denied Keeper_access.Denied_access)
   | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-    if not (Keeper_access.operates_in_process ~caller)
-    then Error (refused (Keeper_access.refusal_without_judgment ()))
-    else if Keeper_access.caller_lacks_own_keeper_pat ~caller ~scope
-    then Error (denied Keeper_access.Denied_pat_lacks_own_keeper)
-    else Ok ()
+    if Keeper_access.operates_in_process ~caller then Ok ()
+    else Error (refused (Keeper_access.refusal_without_judgment ()))
 let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access ->
@@ -67,12 +84,12 @@ let require_visibility_for_caller ~access ~keeper_caller ~scope visibility =
   | Runtime_account_access.Multi_account_zone _ ->
     (match visibility with
      | Shared -> Ok ()
-     | Operator_only -> judge_operator_only_visibility ~access ~caller:keeper_caller ~scope
+     | Operator_only -> judge_operator_only_visibility ~access ~caller:keeper_caller
      | Keeper_only keeper -> judge_keeper_visibility ~caller:keeper_caller ~scope ~keeper)
 type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_access.caller }
 let reader_of_request (caller : Auth_gate.authenticated) =
   let access =
-    if Keeper_access.is_admin_session caller then Lane_addon_sources.Operator_configuration
+    if holds_operator_authority caller then Lane_addon_sources.Operator_configuration
     else match caller.role with
       | Masc_domain.Admin | Masc_domain.Worker ->
         Lane_addon_sources.Keeper (Auth_gate.actor_of_principal caller.principal)

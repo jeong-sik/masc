@@ -233,6 +233,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Addon_inspector_reads.impact ~now ~target ~started_at result m
   | Msg.Reply_addon_logs { target; started_at; result } ->
       Addon_inspector_reads.logs ~now ~target ~started_at result m
+  | Msg.Reply_study { generation; result } ->
+      Study_window.receive ~now ~generation result m
   | Msg.Reply_lane_addon_asks result ->
       Update_http_lanes.lane_addon_asks ~now result m
   | Msg.Reply_lane_addon_ask_answer { declaration_id; ask_id; result } ->

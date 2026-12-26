@@ -1,0 +1,227 @@
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { apiGet } from '../../core/transport'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { decodeStudyLanes } from '../../api/addon-asks'
+import { readLaneAddonAsks } from './addon-asks-read'
+import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ShellPart } from '../../shell/shell-part'
+import { isRecord } from '../../lib/type-guards'
+import { configurationOf } from './addon-rack'
+import { StudyTotals } from './study-feedback'
+import { studyJobs } from './study-model-orders'
+import { starterPlan, studyAction, StudyPlanFields, type StudyPlan } from './study-plan'
+import { openFeedback } from './study-session'
+import { readStudyRows, type StudyResults, type StudyTarget } from './study-results'
+import type { LaneAddonInstanceRow } from './types'
+import type { ActionResult } from './addons-tab'
+
+const ModelSetup = createPreloadableLazy(async () => (await import('./study-models')).StudyModels).Component
+
+export type StudyInstallation =
+  | { readonly kind: 'unreadable'; readonly message: string }
+  | { readonly kind: 'study'; readonly target: StudyTarget; readonly results: StudyResults
+      readonly schedule: { readonly zone: string; readonly operatorOnly: boolean } }
+
+export function studyInstallation(
+  instance: LaneAddonInstanceRow, declarationId: string, rows: readonly unknown[],
+): StudyInstallation | null {
+  const study = instance.package?.presentation?.study
+  if (study === undefined || instance.runtime_presence !== 'live' || instance.stopping !== false
+    || configurationOf(instance)?.id !== declarationId) return null
+  try {
+    const address = { ...decodeStudyLanes(study), instance_id: instance.instance_id }
+    const binding = instance.binding
+    if (!isRecord(binding) || typeof binding.timezone !== 'string') throw new Error('학습 시간대를 확인할 수 없습니다.')
+    return {
+      kind: 'study', results: readStudyRows(rows, address),
+      schedule: {
+        zone: binding.timezone,
+        operatorOnly: Object.hasOwn(binding, 'records') || (isRecord(instance.visibility) && instance.visibility.kind === 'operator'),
+      },
+      target: { address, declarationId, title: instance.title, askId: null },
+    }
+  } catch (error) {
+    return { kind: 'unreadable', message: error instanceof Error ? error.message : '학습 기록을 읽지 못했습니다.' }
+  }
+}
+
+interface Request {
+  readonly id: string
+  readonly instance: string
+  readonly incarnation: string
+  readonly action: Record<string, unknown>
+}
+type Answer =
+  | { readonly kind: 'pending' | 'unknown' | 'outcome_unknown' | 'empty' }
+  | { readonly kind: 'started'; readonly session: string }
+  | { readonly kind: 'failed'; readonly detail: string }
+
+/** A confirmed command starts a session. Only an Ask means there is a question. */
+export function readStudyReceipt(raw: unknown, request: Request): Answer {
+  const unknown = { kind: 'unknown' } as const
+  if (!isRecord(raw) || raw.instance_id !== request.instance || raw.incarnation !== request.incarnation ||
+      raw.request_id !== request.id) return unknown
+  const action = raw.action
+  if (!isRecord(action) || Object.keys(action).length !== Object.keys(request.action).length ||
+      !Object.entries(request.action).every(([name, value]) => action[name] === value)) return unknown
+  const result = isRecord(raw.result) ? raw.result : null
+  switch (raw.state) {
+    case 'queued': case 'running': return { kind: 'pending' }
+    case 'outcome_unknown': return { kind: 'outcome_unknown' }
+    case 'failed_before_effect':
+      if (result?.request_id !== undefined && result.request_id !== request.id) return unknown
+      return { kind: 'failed', detail: typeof result?.reason === 'string' ? result.reason
+        : typeof raw.detail === 'string' ? raw.detail : '출제 요청을 시작하지 못했습니다.' }
+    case 'confirmed':
+      if (request.action.mode === 'review' && result?.review === 'empty') return { kind: 'empty' }
+      return typeof result?.session_id === 'string' && result.session_id.trim() !== ''
+        ? { kind: 'started', session: result.session_id } : unknown
+    default: return unknown
+  }
+}
+
+function message(answer: Answer) {
+  switch (answer.kind) {
+    case 'pending': return '출제를 요청했습니다. 질문이 오면 화면 위에 알려 드립니다.'
+    case 'outcome_unknown': return '실행은 끝났지만 결과가 불확실합니다. 이미 도착한 문제와 실행 기록을 확인하세요.'
+    case 'unknown': return '요청 결과를 확인하지 못했습니다. 다시 보내기 전에 실행 기록을 확인하세요.'
+    case 'empty': return '지금 다시 낼 수 있는 문제가 없습니다.'
+    case 'started': return '회차를 열었습니다. 문제가 준비되면 어디서든 풀 수 있습니다.'
+    case 'failed': return answer.detail
+  }
+}
+
+function sessionNote(session: NonNullable<StudyResults['latestSession']>) {
+  switch (session.failure) {
+    case null: return session.title
+    case 'no_material': return '이번에 읽을 새 자료가 없습니다. 처음 읽는 자료라면 기간을 늘려 보세요.'
+    case 'not_allowed': return '기록 권한과 출제 모델 설정을 확인하세요.'
+    default: return `${session.title} · ${session.failure}`
+  }
+}
+
+export function StudyControl({ study, instance, unavailable, send, refresh }: {
+  study: Extract<StudyInstallation, { kind: 'study' }>
+  instance: LaneAddonInstanceRow
+  unavailable: string | null
+  send: (action: Record<string, unknown>) => Promise<ActionResult>
+  refresh: () => void
+}) {
+  const [plan, setPlan] = useState(starterPlan)
+  const [connecting, showConnections] = useState(false)
+  const [sending, setSending] = useState<'read' | 'review' | null>(null)
+  const busy = sending !== null
+  const lock = useRef(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState<{ request: Request; answer: Answer } | null>(null)
+  const [check, setCheck] = useState(0)
+  const [unresolved, setUnresolved] = useState<readonly string[]>([])
+  const { results, target } = study
+  const jobs = studyJobs(target.declarationId, instance.package?.exact_outputs)
+  const read = plan.mode === 'review' ? null : studyAction(plan)
+  const review = studyAction({ ...plan, mode: 'review' })
+  const command = read ?? review
+  const needsRead = attempt?.answer.kind === 'pending' || attempt?.answer.kind === 'unknown'
+  const uncertain = attempt?.answer.kind === 'unknown' || attempt?.answer.kind === 'outcome_unknown'
+  const pending = needsRead || uncertain
+  const request = attempt?.request
+  const reload = useRef(refresh)
+  reload.current = refresh
+  useEffect(() => {
+    if (!request || !needsRead) return
+    const epoch = currentSessionEpoch()
+    const controller = new AbortController()
+    const query = new URLSearchParams({ instance_id: request.instance, request_id: request.id })
+    void apiGet<unknown>(`/api/v1/lane-addons/actions?${query}`, { signal: controller.signal, cache: 'no-store' })
+      .then((result) => {
+        if (!isEpochCurrent(epoch) || controller.signal.aborted) return
+        const answer = result.ok ? readStudyReceipt(result.value, request) : { kind: 'unknown' } as const
+        setAttempt((prev) => prev?.request === request ? { request, answer } : prev)
+      })
+    return () => controller.abort()
+  }, [needsRead, request, check, instance.observation_seq])
+  useEffect(() => {
+    if (attempt?.answer.kind === 'started') {
+      reload.current()
+      void readLaneAddonAsks('manual')
+    }
+  }, [attempt])
+
+  async function compose(kind: 'read' | 'review') {
+    const action = kind === 'review' ? review : read
+    if (!action?.ok || lock.current || unavailable || pending) return
+    const epoch = currentSessionEpoch()
+    lock.current = true
+    setSending(kind)
+    setProblem(null)
+    setAttempt(null)
+    try {
+      const result = await send(action.value)
+      if (!isEpochCurrent(epoch) || result.kind === 'dropped') return
+      if (result.kind === 'refused') { setProblem(result.reason); return }
+      const request = { instance: instance.instance_id, incarnation: instance.incarnation, id: result.requestId, action: action.value }
+      const answer = result.kind === 'accepted' ? readStudyReceipt(result.receipt, request) : { kind: 'unknown' } as const
+      setAttempt({ request, answer })
+    } finally {
+      lock.current = false
+      setSending(null)
+    }
+  }
+
+  const latest = results.latestSession
+  const requested = attempt?.answer.kind === 'started' ? attempt.answer.session : null
+  const disabled = !!unavailable || busy || pending
+  return html`
+    <section className="ap-card study-control" aria-label="World 학습">
+      <div className="study-line">
+        <h2 className="ap-card-title">World 학습</h2>
+        <button type="button" className="btn-ghost" onClick=${() => openFeedback(target)}>학습 기록과 복습</button>
+      </div>
+      ${jobs === null ? html`<p role="alert">이 설치가 요청한 모델 작업을 읽지 못했습니다.</p>`
+        : jobs.length > 0 && html`
+          <div className="study-line">
+            <button type="button" className="btn-ghost" aria-expanded=${connecting}
+              onClick=${() => showConnections(open => !open)}>출제·채점 모델</button>
+            <small>처음에는 모델을 연결해야 문제가 옵니다.</small>
+          </div>
+          ${connecting && html`
+            <${ShellPart} name="출제·채점 모델" onFail=${() => showConnections(false)}>
+              <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
+                <${ModelSetup} jobs=${jobs} />
+              <//>
+            <//>`}
+        `}
+      <${StudyTotals} data=${results} />
+      ${latest && html`<p role="status">${sessionNote(latest)}</p>`}
+      ${unavailable && html`<p role="status">${unavailable}</p>`}
+      <${StudyPlanFields} plan=${plan} disabled=${busy || pending}
+        onChange=${(next: StudyPlan) => { setPlan(next); setProblem(null) }} />
+      ${!command.ok && html`<p role="alert" className="study-error">${command.error}</p>`}
+      <div className="study-line">
+        <button type="button" className=${read ? 'btn-ghost' : 'btn-primary'} disabled=${disabled || !review.ok}
+          onClick=${() => void compose('review')}>${sending === 'review' ? '요청 중…' : '놓친 문제 다시 받기'}</button>
+        ${read && html`<button type="button" className="btn-primary" disabled=${disabled || !read.ok}
+          onClick=${() => void compose('read')}>${sending === 'read' ? '요청 중…' : '지금 출제'}</button>`}
+      </div>
+      ${problem && html`<p role="alert" className="study-error">${problem}</p>`}
+      ${attempt && (!requested || latest?.id !== requested) && html`<div className="study-line" role="status">
+        ${message(attempt.answer)}
+        ${pending && html`
+          <code>${attempt.request.id}</code>
+          ${needsRead && html`<button type="button" className="btn-ghost" onClick=${() => setCheck(n => n + 1)}>요청 확인</button>`}
+          ${uncertain && html`
+            <button type="button" className="btn-ghost" onClick=${() => {
+              setUnresolved((ids) => [...ids, attempt.request.id])
+              setAttempt(null)
+            }}>기록을 확인했어요 · 새 회차 준비</button>
+          `}
+        `}
+      </div>`}
+      ${unresolved.length > 0 && html`<details>
+        <summary>결과가 불확실한 요청 ${unresolved.length}개</summary>
+        <ul>${unresolved.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+      </details>`}
+    </section>
+  `
+}

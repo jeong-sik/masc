@@ -10,6 +10,7 @@ import { ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
+import { checkStudy } from './theme-study.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
@@ -94,7 +95,7 @@ async function checkNarrowBar(page) {
   assert.equal((await inspect(page, true)).selected, 'machine')
 }
 
-async function scenario(origin, mobile) {
+async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
@@ -119,11 +120,19 @@ async function scenario(origin, mobile) {
       await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
-    await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
+    const listening = journey === 'study' ? Promise.all(
+      ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
+        page.waitForResponse(response => new URL(response.url()).pathname === path && response.ok())),
+    ) : null
+    await Promise.all([page.goto(origin + '/dashboard/#' + ROUTE.lanes), listening])
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
     if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
+    if (journey === 'study') {
+      await checkStudy({ page, mobile, choose, capture, notify: fixtures.notify })
+      return
+    }
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
     await trigger.focus()
@@ -217,7 +226,7 @@ async function scenario(origin, mobile) {
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()
-    if (page) await capture(page, size + '-failure')
+    if (page) await capture(page, size + '-' + journey + '-failure')
     throw error
   } finally {
     await context.close()
@@ -234,11 +243,13 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const mobile of [false, true]) {
-    try {
-      await scenario(origin, mobile)
-    } catch (error) {
-      errors.push(error instanceof Error ? error.stack : String(error))
+  for (const journey of ['study', 'gallery']) {
+    for (const mobile of [false, true]) {
+      try {
+        await scenario(origin, mobile, journey)
+      } catch (error) {
+        errors.push(error instanceof Error ? error.stack : String(error))
+      }
     }
   }
   assert.deepEqual(errors, [])

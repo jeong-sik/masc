@@ -120,6 +120,13 @@ JSON Schema subset as Lane actions. It must describe an object, including the
 package's `sources` connections. Both declaration saves and direct attach validate
 the binding before starting a worker. Unsupported schema keywords are errors.
 
+In a binding, a direct string property can also declare
+`"format": "iana-time-zone"`. The host must be able to load that zone from
+its own zone files. For example, `"timezone": {"type": "string", "format":
+"iana-time-zone"}` accepts `Asia/Seoul`. Use `required` to make the property
+mandatory. Formats on nested fields, action arguments and model outputs
+are unsupported.
+
 ```toml
 [interface]
 presentation = '''{
@@ -191,6 +198,53 @@ no observe, detach or action. A number `0` and boolean `false` are real
 readings; missing or incorrectly typed values are explicitly unavailable.
 Integer number readings outside JavaScript’s exact range are also unavailable
 rather than displayed as rounded counts.
+
+### Operator study sessions
+
+A package that implements the [operator quiz](operator-quiz.md) protocol can
+opt in with `presentation.study`. Omit it for ordinary questions. Those still
+appear in the operator's Inbox. The host checks the six distinct, nonblank
+package-local lane names at load time. The package supplies the data and
+actions described below. See the [manifest](../../addons/operator-quiz/lane.toml)
+and a [graded observation](../../test/fixtures/operator_quiz/grading/observation.json).
+
+The installation supplies `binding.timezone` (an IANA time zone) and the
+`lane_act` action `{"kind":"compose","questions":3,"mode":"mixed","initial_window_hours":24}`.
+Use positive integers for the question count and optional first read window.
+The modes are `mixed` (default), `quick` (single choice), `explain` (written)
+and `review` (repeat missed items without a window). A confirmed start returns
+`session_id`. An empty review returns `{"review":"empty"}`. Send only the
+prompts and choices in the operator Ask. Publish answers after submission.
+
+| Study key | Fields read from each row |
+| --- | --- |
+| `questions_lane` | `session_id`, `ask_id`, `question_id`, `verdict`, `grading` and the feedback fields below |
+| `review_lane` | `latest` verdict and the same feedback fields for the last attempt that counted |
+| `sessions_lane` | `session_id`, `opened_at`, `score`, `counts` (including `awaiting_judgment`, `skipped` and `void`), `failure` (null or an object with `kind`) |
+| `measures_lane` | One row with `score`, `participation` and `recovery` |
+| `scorecard_lane` | `days` (null for all time), `anchor_local_date`, `score` and `skipped` |
+| `topics_lane` | `topic`, `open_debt`, `misses` and `attempts` |
+
+Feedback includes `item_id`, `topic`, `question` (prompt and choices with
+`choice_id` and `label`), `response`, `key`, `judgments`, `sources` and an
+optional `explanation`. Responses have kind `chose` with `choice_ids`,
+`wrote` with `text` or `skipped`. Keys have kind `choices` with `choice_ids`
+or `rubric` with `points`. Sources include `source_id`, `kind`, `pin` and
+`quote`. Each judgment has a `request_id` and `rationale`. Use the same
+request ID on the answer and its review. The final verdict can be `correct`,
+`incorrect`, `skipped`, `void` or `awaiting_judgment`. A grading state is
+null, `waiting` with optional delivery details, or `failed` with a failure
+kind. Scores and ratios are `{"n":2,"d":5}` pairs. A zero denominator means
+the ratio is unavailable. Clients read the worker's scores and verdicts.
+
+Resolve a question by `(declaration_id, ask_id)`. Its reader must be able to
+read both the current installation and the original question. Only the operator
+can read questions with no recorded audience, questions of removed installations
+and questions from installations with record grants. Only an operator session
+with `CanAdmin` may submit answers or look up individual receipts. The host sends
+that session `study.instance_id` and the lane names when one live worker serves
+the installation. A client
+must check the current installation before showing that worker's rows.
 Multiline text is escaped as text.
 
 The common package JSON includes both contracts. A display-only package can omit

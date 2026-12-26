@@ -46,6 +46,7 @@ import {
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   isEpochCurrent,
   sessionEpoch,
   type AuthSession,
@@ -116,7 +117,7 @@ import './inbox.css'
 import { ASK_OVER } from './ask-answer'
 import { InboxAsk } from './inbox-ask'
 import { useInboxSelection, useItemFocus } from './inbox-selection'
-import { addonAskKey, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../runtime/addon-asks-read'
+import { addonAskKey, LANE_ADDON_ASKS_KEY, readLaneAddonAsks, watchAddonAsks } from '../runtime/addon-asks-read'
 import type { LaneAddonAsksResponse } from '../runtime/types'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
@@ -663,7 +664,7 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
 const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> = {
   tool_approval: ['tool_approvals'],
   keeper_ask: ['keeper_asks'],
-  addon_ask: ['lane_addon_asks'],
+  addon_ask: [], // watchAddonAsks shares the subscription with the shell and installation.
   channel_gate: ['gate_queue', 'gate_policy'],
   goal_confirmation: ['goals'],
   schedule_failure: ['schedules'],
@@ -741,7 +742,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'tool_approval':
     case 'keeper_ask':
       return entry.item.viewerCanAnswer
-    case 'addon_ask':
+    case 'addon_ask': return canManageWorkspaceContent(session)
     case 'channel_gate':
     case 'goal_confirmation':
     case 'schedule_failure':
@@ -793,6 +794,7 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.ask_id,
         entry.item.context,
         'add-on ask',
+        entry.item.study ? '퀴즈 quiz' : null,
         '질문',
         ...questionTexts(entry.item.questions),
       ], normalizedSearch)
@@ -892,6 +894,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const canDecideAdmin = canAccessAdmin(session)
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
   const availableSources = canReadMember ? allInboxSources : noInboxSources
+  useEffect(() => canReadMember ? watchAddonAsks() : undefined, [canReadMember, epoch])
   const approvalsObs = resourceCache.observeKeepingLastValue<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observeKeepingLastValue<KeeperAskItem[]>(inboxReads.keeper_ask.key).value
   const addonAsksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(inboxReads.addon_ask.key).value
@@ -1643,7 +1646,10 @@ export function InboxTab(props: WorkspaceViewProps) {
           : '처리가 필요한 항목이 없습니다.'}</span></div>`}
         renderItem=${(entry: InboxEntry) => {
           if (entry.kind === 'addon_ask') {
-            return html`<${AddonAskRow} entry=${entry} place=${placeOfAddonAsk(entry.item)} selected=${selectedKey === entry.key} onGo=${props.onNavigate} />`
+            return html`<${AddonAskRow}
+              entry=${entry} place=${placeOfAddonAsk(entry.item)} selected=${selectedKey === entry.key}
+              canAnswer=${current.addon_ask && canDecideInboxEntry(entry, session)} onGo=${props.onNavigate}
+            />`
           }
           const badgeLabel = entry.kind === 'tool_approval'
             ? '도구 승인'
@@ -1752,6 +1758,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'addon_ask' && html`
             <${AddonAskDetail}
               ask=${selectedEntry.item} place=${placeOfAddonAsk(selectedEntry.item)} headingRef=${headingRef} isOver=${isOver}
+              canAnswer=${current.addon_ask && !actionDisabled}
             />
           `}
 

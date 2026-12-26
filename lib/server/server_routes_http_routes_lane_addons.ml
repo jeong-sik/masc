@@ -749,8 +749,8 @@ let read_declaration state _caller request reqd =
     respond_declaration request reqd (Lane_addon_declaration_files.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
 
 let save_declaration state _caller request reqd =
+    let access = source_access () in
     Http.Request.read_body_async reqd (fun body ->
-      let access = source_access () in
         let result = match decode_body body with
           | Error message -> Error {Lane_addon_declaration.code=Invalid_request;message;current=None}
           | Ok args -> Lane_addon_declaration_files.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
@@ -904,10 +904,21 @@ let operator_control state _actor request reqd =
 (* RFC operator-quiz §4.6: an installation's questions, beside the Keeper
    questions in Approvals. Questions and resolutions use the Keeper wire form,
    so one editor answers both. *)
-let decode_asks_query = function
-  | [] | ["include_resolved", "false"] -> Ok false
-  | ["include_resolved", "true"] -> Ok true
-  | _ -> Error "asks accepts include_resolved=true|false once or no parameters"
+type asks_query =
+  | Questions of { include_resolved : bool }
+  | Study of { declaration_id : string; ask_id : string option }
+
+let decode_asks_query fields =
+  let valid id = String.is_valid_utf_8 id && not (String_util.is_blank id) in
+  match fields with
+  | [] | ["include_resolved", "false"] -> Ok (Questions { include_resolved = false })
+  | ["include_resolved", "true"] -> Ok (Questions { include_resolved = true })
+  | ["declaration_id", declaration_id] when valid declaration_id ->
+    Ok (Study { declaration_id; ask_id = None })
+  | ["declaration_id", declaration_id; "ask_id", id]
+  | ["ask_id", id; "declaration_id", declaration_id] when valid declaration_id && valid id ->
+    Ok (Study { declaration_id; ask_id = Some id })
+  | _ -> Error "asks accepts optional include_resolved=true|false, or a non-blank declaration_id with an optional non-blank ask_id"
 
 let asked_for_json : Lane_addon_asks.asked_for option -> Yojson.Safe.t = function
   | None -> `Null
@@ -916,9 +927,12 @@ let asked_for_json : Lane_addon_asks.asked_for option -> Yojson.Safe.t = functio
       ([ "name", `String (Keeper_id.Keeper_name.to_string keeper); "called", `Bool called ]
        @ (if called then [] else [ "detail", `String Lane_addon_asks.not_called ]))
 
-let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask), resolution)) =
+let study_json (instance_id, lanes) =
+  `Assoc (("instance_id", `String instance_id) :: Lane_addon_presentation.study_fields lanes)
+
+let installation_ask_json ?study ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask), resolution)) =
   `Assoc
-    [ "declaration_id", `String declaration_id
+    ([ "declaration_id", `String declaration_id
     ; "title", `String ask.title
     ; "ask_id", `String ask_id
     ; "asked_at", `Float ask.asked_at
@@ -926,14 +940,28 @@ let installation_ask_json ~declaration_id (ask_id, ((ask : Lane_addon_asks.ask),
     ; "keeper", asked_for_json ask.asked_for
     ; "questions", `List (List.map Keeper_ask_operator_projection.ask_question_json ask.questions)
     ; "resolution", Keeper_ask_operator_projection.ask_resolution_json resolution ]
+     @ match study with None -> [] | Some address -> ["study", study_json address])
 
-let asks_payload ~config ~include_resolved =
-  let* questions = Lane_addon_host_cycle.installation_questions ~config in
-  Ok (`Assoc ["asks", `List (List.concat_map (fun (declaration_id, rows) ->
+let asks_payload ~config ~reader ~include_resolved =
+  let* questions = Lane_addon_host_cycle.installation_questions ~config ~reader in
+  Ok (`Assoc ["asks", `List (List.concat_map (fun {Lane_addon_host_cycle.declaration_id; rows; study} ->
     rows
     |> List.filter (fun (_, (_, resolution)) ->
          include_resolved || Keeper_ask_operator_projection.ask_row_is_open resolution)
-    |> List.map (installation_ask_json ~declaration_id)) questions)])
+    |> List.map (installation_ask_json ?study ~declaration_id)) questions)])
+
+let study_payload ~config ~access ~declaration_id ~ask_id =
+  let* status = Lane_addon_host_cycle.installation_study ~config ~access ~declaration_id ~ask_id
+    |> Result.map_error (fun _ -> "the installation question status is unavailable") in
+  let state value = `Assoc ["state", `String value] in
+  let study, resolution = match status with
+    | Lane_addon_host_cycle.Installation study -> study, `Null
+    | Missing_question -> None, `Null
+    | Open_question -> None, state "open"
+    | Withdrawn_question -> None, state "withdrawn"
+    | Answered_question study -> study, state "answered" in
+  Ok (`Assoc ["declaration_id", `String declaration_id; "ask_id", Json_encode.string_opt ask_id;
+              "study", Option.fold ~none:`Null ~some:study_json study; "resolution", resolution])
 
 let handle_asks state request reqd =
   let config = Mcp_server.workspace_config state in
@@ -942,11 +970,20 @@ let handle_asks state request reqd =
   | Ok fields ->
     match decode_asks_query fields with
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
-    | Ok include_resolved ->
-      match asks_payload ~config ~include_resolved with
-      | Ok json -> respond_json_value_with_cors request reqd json
-      | Error detail ->
-        respond_json_value_with_cors ~status:`Internal_server_error request reqd (error_json detail)
+    | Ok query ->
+      let access = source_access () in
+      let reply = function
+        | Ok json -> respond_json_value_with_cors request reqd json
+        | Error detail ->
+          respond_json_value_with_cors ~status:`Internal_server_error request reqd (error_json detail) in
+      match query, access with
+      | Questions { include_resolved }, _ ->
+          let reader = { Lane_addon_visibility.access; keeper_caller = Server_auth_context.keeper_caller () } in
+          reply (asks_payload ~config ~reader ~include_resolved)
+      | Study { declaration_id; ask_id }, Lane_addon_sources.Operator_configuration ->
+          reply (study_payload ~config ~access ~declaration_id ~ask_id)
+      | Study _, (Keeper _ | Unauthenticated) ->
+          respond_json_value_with_cors ~status:`Forbidden request reqd (error_json "operator credential required")
 
 let decode_ask_answer body =
   let* json = decode_body body in

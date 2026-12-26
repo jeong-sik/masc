@@ -110,12 +110,16 @@ let save_declaration form ~file_name ~mode ~expected_source_revision =
           "Save requires a valid 64-hex expected_source_revision (reload \
            declaration)"
   in
+  let* source_text =
+    Study_registration.source_text ~lang:form.m.lang ~fields:form.modal.fields
+      ~read:(Form.text form) (Form.raw_text form "source_text")
+  in
   Form.post form
     (Cmd.Post_lane_addon_declaration_save
        {
          mode;
          file_name;
-         source_text = Form.raw_text form "source_text";
+         source_text;
          expected_source_revision;
        })
 

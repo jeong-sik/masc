@@ -4,8 +4,8 @@ open Result.Syntax
 
 (* Minimal rack-wiring projection of [declaration.binding] for non-operator
    Read_auth callers the listing already admitted. Retains only
-   source/record identifiers and target installation/port links ([sources],
-   optional [records]) and omits unattached binding parameters
+   source identifiers and target installation/port links. Record grants are
+   operator-only. Omit unattached binding parameters
    ([Snapshot_file.path], browser tab/request selectors, record grant scopes,
    and package-specific [binding] keys). Declaration [source_path], [package],
    and live/retained worker records keep their existing read surface. *)
@@ -29,20 +29,9 @@ let declaration_binding_projection binding =
         `Assoc ["source_id", `String id;
           "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Browser_document_kind);
           "installation_id", `String installation_id] in
-  let record_json grant =
-    let kind = match grant with
-      | Lane_addon_records.Board _ -> "board"
-      | Lane_addon_records.Repository _ -> "repository"
-      | Lane_addon_records.Wiki _ -> "wiki"
-      | Lane_addon_records.Github_pulls _ -> "github_pulls" in
-    `Assoc ["source_id", `String (Lane_addon_records.source_id grant); "kind", `String kind] in
-  match Lane_addon_sources.parse binding, Lane_addon_records.grants_of_binding binding with
-  | Ok sources, Ok grants ->
-      let records_field = match grants with
-        | [] -> []
-        | _ :: _ -> ["records", `List (List.map record_json grants)] in
-      `Assoc (("sources", `List (List.map source_json sources)) :: records_field)
-  | Error _, (Ok _ | Error _) | Ok _, Error _ -> `Null
+  match Lane_addon_sources.parse binding with
+  | Ok sources -> `Assoc ["sources", `List (List.map source_json sources)]
+  | Error _ -> `Null
 
 (* [Brief] leaves out what one instance's own read holds: its package and its
    binding. Why a declaration does not run stays in either form. *)

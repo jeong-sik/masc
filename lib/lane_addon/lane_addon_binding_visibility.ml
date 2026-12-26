@@ -43,11 +43,17 @@ let binding_visibility m ~access ?resolve_visibility binding =
               | Some visibility -> Ok visibility
               | None -> Error "upstream installation is unavailable to this caller")
           | _ -> Error "upstream installation identity is ambiguous") in
-  binding_visibility_with ~access ~resolve_visibility ~shared_storage:false binding
+  let* inherited = binding_visibility_with ~access ~resolve_visibility ~shared_storage:false binding in
+  Lane_addon_visibility.narrow_by_records ~binding inherited
 
 let installation_visibility (d:Lane_addon_config.declaration) inherited =
   (* A worker may include what it reads in its observation, state or output.
      Keep the entire installation private even before the first grant. *)
+  let* restricted = Lane_addon_visibility.narrow_by_records ~binding:d.binding inherited in
+  let* inherited = match inherited with
+    | Lane_addon_visibility.Keeper_only _ when restricted = Lane_addon_visibility.Operator_only ->
+        Error "record grants conflict with a Keeper-owned source"
+    | Keeper_only _ | Shared | Operator_only -> Ok restricted in
   let* inherited = match d.package.shared_storage, inherited with
     | false, any -> Ok any
     | true, (Lane_addon_visibility.Shared | Lane_addon_visibility.Operator_only) -> Ok Lane_addon_visibility.Operator_only

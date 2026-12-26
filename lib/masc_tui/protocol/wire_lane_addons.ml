@@ -357,12 +357,20 @@ type lane_addon_ask_keeper = {
   package_only : string option;
 }
 
+type study = {
+  instance_id : string;
+  questions_lane : string;
+  measures_lane : string;
+  review_lane : string;
+}
+
 type lane_addon_ask_row = {
   declaration_id : string;
   title : string;
   ask_id : string;
   asked_at : float;
   context : string option;
+  study : study option;
   asked_for : lane_addon_ask_keeper option;
   questions : Wire_approvals.ask_question list;
   resolution : Wire_approvals.ask_resolution;
@@ -377,12 +385,25 @@ let decode_lane_addon_ask_keeper json =
   in
   Ok { keeper_name; package_only }
 
+let decode_study_address json =
+  let* study = optional_object_field json "study" in
+  match study with
+  | None -> Ok None
+  | Some fields ->
+      let read = required_nonblank_string fields in
+      let* instance_id = read "instance_id" in
+      let* questions_lane = read "questions_lane" in
+      let* measures_lane = read "measures_lane" in
+      let* review_lane = read "review_lane" in
+      Ok (Some { instance_id; questions_lane; measures_lane; review_lane })
+
 let decode_lane_addon_ask_row json =
   let* declaration_id = required_nonblank_string json "declaration_id" in
   let* title = required_string_field json "title" in
   let* ask_id = required_nonblank_string json "ask_id" in
   let* asked_at = required_finite_float json "asked_at" in
   let* context = optional_nonblank_string json "context" in
+  let* study = decode_study_address json in
   let* keeper_json = optional_object_field json "keeper" in
   let* asked_for =
     match keeper_json with
@@ -402,6 +423,7 @@ let decode_lane_addon_ask_row json =
       ask_id;
       asked_at;
       context;
+      study;
       asked_for;
       questions;
       resolution;

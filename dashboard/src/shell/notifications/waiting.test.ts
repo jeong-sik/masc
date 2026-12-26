@@ -17,6 +17,8 @@ import {
 } from '../shell-state'
 import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { inboxItemPath } from '../../routes/paths'
+import { LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../../workspaces/runtime/addon-asks-read'
+import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { makePendingAsk } from '../../test-support/pending-ask'
 import type { ShellNotification } from './model'
@@ -142,6 +144,76 @@ describe('what began to wait for a person', () => {
 
     readAsks(ask('ask-1'), ask('ask-2'))
     expect(links()).toEqual(told)
+  })
+
+  it('opens each installation’s question without copying its prompt and closes only the answered notice', async () => {
+    const notices: WorkerNotice[] = []
+    const worker = stubWorker(notices)
+    grant()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const item = (declaration_id: string) => ({
+      declaration_id, ask_id: 'same', title: 'Course', asked_at: ASKED_AT,
+      context: 'private context', keeper: null,
+      questions: [{ question_id: 'q', header: 'private topic', prompt: 'private source', mode: 'single',
+        free_text: { allowed: true }, choices: [] }],
+    })
+    let asks: ReturnType<typeof item>[] = []
+    vi.stubGlobal('fetch', async () => Response.json({ asks }))
+    const read = async (...owners: string[]) => {
+      asks = owners.map(item)
+      expect((await readLaneAddonAsks('manual')).kind).toBe('value')
+      await settle()
+    }
+    const destination = (id: string) => inboxItemPath('addon_ask', JSON.stringify([id, 'same']))
+    try {
+      await read()
+      await read('one')
+      await read('one', 'two')
+      await read('two', 'one')
+      expect(worker.shown).toHaveLength(2)
+      for (const owner of ['one', 'two']) {
+        const path = destination(owner)
+        expect(worker.shown).toContainEqual({ title: 'Course', options: expect.objectContaining({
+          tag: waitNoticeTag(path), data: { kind: 'wait', source: 'addon_asks', path },
+        }) })
+      }
+      expect(JSON.stringify(worker.shown)).not.toContain('private')
+      await read('two')
+      expect(notices[0]?.close).toHaveBeenCalledOnce()
+      expect(notices[1]?.close).not.toHaveBeenCalled()
+      expect(shellNotifications.value.filter(item => !item.read).map(item => item.href)).toEqual([destination('two')])
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      expect(shellNotifications.value).toEqual([])
+      await read('two', 'shared')
+      expect(notices[1]?.close).toHaveBeenCalledOnce()
+      expect(worker.shown).toHaveLength(2)
+      expect(shellNotifications.value).toEqual([])
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      await read('three')
+      expect(worker.shown).toHaveLength(2)
+      await read('three', 'four')
+      expect(shellNotifications.value.map(item => item.href)).toEqual([destination('four')])
+    } finally {
+      resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
+    }
+  })
+
+  it('does not count a change of permissions or an installation read as a Keeper read', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    readAsks(ask('before'))
+    waiting.reset()
+    authSession.value = makeSignedInSession({ accountId: 'other', role: 'admin' })
+    vi.stubGlobal('fetch', async () => Response.json({ asks: [] }))
+    try {
+      expect((await readLaneAddonAsks('manual')).kind).toBe('value')
+      readAsks(ask('already-here'))
+      expect(shellNotifications.value).toEqual([])
+      readAsks(ask('already-here'), ask('new'))
+      authSession.value = makeSignedInSession({ accountId: 'other', role: 'worker' })
+      expect(ids()).toEqual(['ask:waiting:new'])
+    } finally {
+      resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
+    }
   })
 
   it('keeps what a held call would send out of the notification', () => {

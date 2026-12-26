@@ -407,7 +407,8 @@ let context_primary_action ~now (m : Model.t) =
                           m
                       , [] )
                 else if m.runtime.addon_view <> Installations then (m, [])
-                else if Runtime_addons_store.selected_open_asks m.runtime <> [] then
+                else if Option.is_some (Runtime_addons_store.selected_question_to_answer
+                          ~session:m.auth_session m.runtime) then
                   open_addon_ask_modal ~now m
                 else (
                   match Runtime_addons_store.selected_addon_instance m.runtime with

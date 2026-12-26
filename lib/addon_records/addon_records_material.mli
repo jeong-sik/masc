@@ -5,7 +5,7 @@
 type at =
   | Int of int  (** Unix seconds as an integer; files and wiki pages carry 0 *)
   | Float of float  (** Unix seconds as a float *)
-  | Text of string  (** a GitHub time stamp *)
+  | Text of string  (** A publication, workspace update or GitHub timestamp. *)
   | Absent  (** null: a pending review has no submitted time *)
 
 type t = {

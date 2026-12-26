@@ -967,6 +967,7 @@ let test_wave4_layer4_wire_codecs () =
       (Wire_lane_addons.decode_lane_addon_asks
          (parse_json
             {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
+               "study":{"instance_id":"worker-3","questions_lane":"lesson/round","review_lane":"lesson/recall","measures_lane":"lesson/scores"},
                "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}},
               {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-2","asked_at":1700000002.0,"keeper":{"name":"alpha","called":true},
                "questions":[],"resolution":{"state":"open"}},
@@ -980,6 +981,14 @@ let test_wave4_layer4_wire_codecs () =
          asked.keeper_name, asked.package_only) row.asked_for) asks);
   Alcotest.(check bool) "addon ask resolution state" true
     (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
+  Alcotest.(check (list (option string))) "only the announced study has a worker"
+    [Some "worker-3"; None; None]
+    (List.map (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
+       Option.map (fun (s : Wire_lane_addons.study) -> s.instance_id) row.study) asks);
+  Alcotest.(check bool) "a study without its namespaced lanes cannot be opened"
+    true (Result.is_error (Wire_lane_addons.decode_lane_addon_asks (parse_json
+      {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1",
+         "asked_at":1,"questions":[],"resolution":{"state":"open"},"study":{"instance_id":"worker-3"}}]}|})));
   let answers = parse_json
       {|[{"question_id":"q-1","response":{"kind":"chose","choice_ids":["yes"]}},
           {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},
@@ -1051,6 +1060,81 @@ let test_wave4_layer4_wire_codecs () =
   Alcotest.(check (option string)) "browser op inner error text" (Some "tab closed")
     op_inner_err.error
 
+let test_study_observation () =
+  let open Wire_study in
+  let history = parse_json
+    {|{"asks":[{"declaration_id":"a","title":"Course","ask_id":"new","asked_at":10,
+         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review"},
+         "questions":[],"resolution":{"state":"open"}},
+       {"declaration_id":"a","title":"Course","ask_id":"done","asked_at":1,
+         "study":{"instance_id":"active","questions_lane":"lessons","measures_lane":"score","review_lane":"review"},
+         "questions":[],"resolution":{"state":"answered","answered_at":2,"answered_question_ids":["q"]}}]}|} in
+  let target = match expect_ok "last answered study" (decode Latest history) with
+    | Latest_answer (Some target) -> target
+    | Latest_answer None | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "missing answer"
+  in
+  let observe ?(grading = `Null) ?(written = false) ?(stopping = false)
+      ?(observed_at = `Float 2.25) id kind =
+    let instance = `Assoc ["instance_id", `String id; "configuration", `Assoc ["id", `String "a"];
+                           "runtime_presence", `String "live"; "stopping", `Bool stopping] in
+    let row lane fields =
+      `Assoc ["lane_id", `String (id ^ "/" ^ lane); "observed_at", observed_at; "fields", `Assoc fields]
+    in
+    let fields = Yojson.Safe.Util.to_assoc (parse_json
+      {|{"topic":"cursor","item_id":"i1","question":{"question_id":"q","header":"Records",
+         "prompt":"What advances?","mode":"multi","free_text":{"kind":"choices_only"},
+         "choices":[{"choice_id":"x","label":"session"},
+           {"choice_id":"y","label":"clock"}]},"response":{"kind":"chose","choice_ids":["y"]},
+         "key":{"kind":"choices","choice_ids":["x"]},"explanation":"Only a posed session counts.",
+         "judgments":[{"request_id":"g1","rationale":"Earlier grade."},
+                      {"request_id":"g2","rationale":"This answer used time."}],
+         "sources":[{"source_id":"notes","pin":"demo@2","quote":"A posed session advances."}]}|}) in
+    let fields =
+      if not written then fields else
+        ("question", parse_json {|{"prompt":"Explain.","mode":"single","free_text":{"kind":"allowed"},"choices":[]}|})
+        :: ("response", parse_json {|{"kind":"wrote","text":"A clock."}|})
+        :: ("key", parse_json {|{"kind":"rubric","points":["Mention the session."]}|})
+        :: List.fold_left (fun f key -> List.remove_assoc key f) fields ["question"; "response"; "key"]
+    in
+    let rows = [row "lessons" ["ask_id", `String "earlier"];
+                row "lessons" (["ask_id", `String "done"; "verdict", `String kind; "grading", grading] @ fields);
+                row "review" (("latest", `String kind) :: fields);
+                row "score" ["score", parse_json {|{"n":2,"d":3}|};
+                             "participation", parse_json {|{"n":3,"d":4}|};
+                             "recovery", parse_json {|{"n":0,"d":0}|}]] in
+    decode (Snapshot target) (`Assoc ["instances", `List [instance]; "rows", `List rows])
+  in
+  (match expect_ok "latest installed observation" (observe "active" "incorrect") with
+   | Results { round = [{ response = Some ["clock"]; expected = Choices ["session"];
+                           observed_at = at; judgment_id = Some "g2";
+                           rationale = Some "This answer used time.";
+                           explanation = Some "Only a posed session counts.";
+                           verdict = Incorrect; sources = [{ pin = "demo@2"; _ }]; _ }];
+               review = [{ item_id = "i1"; observed_at = reviewed_at; judgment_id = Some "g2";
+                           rationale = Some "This answer used time.";
+                           explanation = Some "Only a posed session counts."; _ }];
+               measures = Some { score = { n = 2; d = 3 }; recovery = { d = 0; _ }; _ } }
+     when Float.equal at 2.25 && Float.equal reviewed_at 2.25 -> ()
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "the round, score or review came from the wrong record");
+  Alcotest.(check bool) "an unknown attempt time cannot stand in for an earlier answer" true
+    (Result.is_error (observe ~observed_at:`Null "active" "incorrect"));
+  Alcotest.(check bool) "a replacement instance cannot supply this grade" true
+    (Result.is_error (observe "replaced" "incorrect"));
+  Alcotest.(check bool) "a retiring instance cannot supply this grade" true
+    (Result.is_error (observe ~stopping:true "active" "incorrect"));
+  (match expect_ok "written feedback" (observe ~written:true "active" "incorrect") with
+   | Results { round = [{ expected = Rubric ["Mention the session."];
+                          rationale = Some "This answer used time.";
+                          explanation = Some "Only a posed session counts."; _ }];
+               review = [{ expected = Rubric _; explanation = Some _; rationale = Some _; _ }]; _ } -> ()
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "a graded written answer keeps its rubric and explanation");
+  let grading = parse_json {|{"state":"waiting","delivery":{"state":"grants_changed"}}|} in
+  (match expect_ok "grade withheld" (observe ~grading "active" "awaiting_judgment") with
+   | Results {round = [{verdict = Awaiting_judgment; grading_problem = Some Grants_changed; _}]; _} -> ()
+   | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "missing change of source permissions");
+  Alcotest.(check bool) "unknown verdict is not graded" true
+    (Result.is_error (observe "active" "submitted"))
+
 let suites =
   [ ( "operator_waves"
     , [ Alcotest.test_case "Feature Wave 4 Layer 1: Turn Flow, Memory OS snapshot, Checkpoints, Operator Note & AG-UI Retry/Progress" `Quick
@@ -1061,5 +1145,9 @@ let suites =
             test_wave4_layer3_wire_codecs
       ; Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick
             test_wave4_layer4_wire_codecs
+      ; Alcotest.test_case "Study answers and citations belong to the live installation" `Quick
+            test_study_observation
+      ; Alcotest.test_case "Read the published quiz and its review" `Quick
+            Test_wire_study.read_observation
       ] )
   ]

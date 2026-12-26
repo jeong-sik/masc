@@ -146,13 +146,19 @@ let a_reply_over_the_frame_is_replaced_by_an_error state =
   check_string "refusal" "The reply exceeds max_reply_bytes. Check the recorded state before retrying." (text result);
   Alcotest.(check (option bool)) "error" (Some true) result.is_error
 
+(* A frame may hold a request but not the whole projection. Supply the
+   binding through the worker before exercising the listing frame. *)
+let bind worker =
+  let raw = `Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ] in
+  match State.observe worker raw with Ok _ -> worker | Error problem -> Alcotest.fail problem
+
 let too_small_for_any_pending_request state =
   let normal = start state in
   ignore (observe normal);
   ignore (compose normal "saved");
   let pending = one "pending read" (requests normal) in
   let required = Worker.Reply.bytes (Worker.Reply.listing [ pending ]) in
-  let reopened bytes = start ~max_reply_bytes:bytes state in
+  let reopened bytes = bind (start ~max_reply_bytes:bytes state) in
   Alcotest.(check bool) "cannot hide the entire backlog" true
     (Result.is_error (State.host_requests (reopened (required - 1)) (`Assoc [])));
   let listed = requests (reopened required) in
@@ -178,11 +184,11 @@ let reopened_listing_uses_the_actual_id state =
   let now () =
     if !fail_clock then (fail_clock := false; failwith (String.make frame 'x'));
     opened_at in
-  let reopened = State.create ~state (manifest ~max_reply_bytes:frame ()) ~now in
+  let reopened = bind (State.create ~state (manifest ~max_reply_bytes:frame ()) ~now) in
   let too_small = Worker.Reply.listing_bytes pending - 1 in
   Alcotest.(check bool) "a short id cannot revive an inadmissible request" true
     (Result.is_error (State.host_requests ~id:(J.Int 1)
-      (start ~max_reply_bytes:too_small state) (`Assoc [])));
+      (bind (start ~max_reply_bytes:too_small state)) (`Assoc [])));
   let tool name args = `Assoc ["name", `String name; "arguments", `Assoc args] in
   let listing_call = tool "lane_host_requests" [] in
   let observe_call = tool "lane_observe"

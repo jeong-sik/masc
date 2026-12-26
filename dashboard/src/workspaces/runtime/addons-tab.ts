@@ -42,7 +42,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { followReads } from '../../core/observer-notice'
+import { addonAsks, addonAskKey, readLaneAddonAsks, watchAddonAsks } from './addon-asks-read'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
@@ -67,7 +67,9 @@ import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { boardOfAsk, designStudioAt } from '../design-board/design-studio'
 import { AddonAskCard } from './addon-asks'
-import { addonAskKey, answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from './addon-asks-read'
+import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields, type StudyInstall } from './study-install'
+import { StudyControl, studyInstallation } from './study-control'
+import { StudyInvite } from './study-invite'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -129,17 +131,15 @@ import { MachineSpectator, machineStreamSources, type MachineStreamSource } from
 import { PlayInvitesPanel } from './play-invites-panel'
 import { PlayRoomPanel } from './play-room-panel'
 import type {
-  LaneAddonAskRow,
-  LaneAddonAsksResponse,
   LaneAddonInstanceRow,
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
-import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
+import { randomUuid } from '../../lib/uuid'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
 
@@ -206,7 +206,7 @@ function filterRack(rack: Rack, query: string): Rack {
   return { shared, solo, unplaced, refusedFiles, cables }
 }
 
-type ActionResult =
+export type ActionResult =
   | { readonly kind: 'accepted'; readonly requestId: string; readonly receipt: unknown }
   | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'unconfirmed'; readonly requestId: string }
@@ -231,7 +231,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
   const isAdmin = canManageWorkspaceContent(session)
   const canAdminAddons = isAdmin && !rackError
-  const asksObs = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
+  const asksObs = addonAsks.value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
@@ -302,9 +302,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
-  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
-  /** The asks whose answers are on their way, by `addonAskKey`. Their cards may be drawn anew meanwhile. */
-  const [sendingAsks, setSendingAsks] = useState<ReadonlySet<string>>(new Set())
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
@@ -403,8 +400,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setPreviewPending(false)
     attachingRef.current = null
     setAttaching(null)
-    setAskDrafts({})
-    setSendingAsks(new Set())
     setBanner(null)
     if (!canUseAddons) {
       catalogAbortRef.current?.abort()
@@ -444,12 +439,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     const unsubReconnect = subscribeObserverReconnect(recover)
     const unsubResync = subscribeObserverResync(recover)
-    // The server names a change to the questions `installation_asks`; `recover` reads them after a reconnect.
-    const stopFollowing = followReads(['lane_addon_asks'], (_due, cause) => {
-      if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
-      resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
-      void readLaneAddonAsks('sse')
-    })
+    const stopFollowing = watchAddonAsks()
 
     return () => {
       mountedRef.current = false
@@ -483,7 +473,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }, [instances, retainedInstances])
   const configuration = addonsObs.kind === 'value' ? addonsObs.data.configuration ?? null : null
   const payload = addonsObs.kind === 'value' ? addonsObs.data : null
-  const asks = asksObs.kind === 'value' ? asksObs.data.asks : undefined
+  const asks = canUseAddons && asksObs.kind === 'value' && (isAdmin || !asksObs.stale)
+    ? asksObs.data.asks : undefined
   const rack = useMemo(() => payload === null ? null : rackOf({
     ...payload,
     configuration: payload.configuration ?? null,
@@ -769,6 +760,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return null
   })()
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
+  const study = useMemo(() => canAdminAddons && playerTarget && selectedModule?.installationId && selectedInstance
+    ? studyInstallation(selectedInstance, selectedModule.installationId, rows) : null,
+  [canAdminAddons, playerTarget, selectedModule?.installationId, selectedInstance, rows])
   // The engine's answer about each pinned image arrived with the catalog: a
   // package it could not confirm is not an installed package the Admin can
   // attach, so it is listed apart with its reason, read before Attach (#57273).
@@ -958,7 +952,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (!window.confirm(`${inst.title} · 새 작업을 여시겠습니까?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return { kind: 'dropped' }
     }
     const startEpoch = currentSessionEpoch()
-    const requestId = `req-${Date.now()}`
+    const requestId = `req-${randomUuid()}`
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/actions', {
       instance_id: inst.instance_id,
       expected_incarnation: inst.incarnation,
@@ -1000,32 +994,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return result.kind === 'refused' ? result.reason : null
   }
 
-  const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
-    if (!hasAdminAddonAccess() || rackError || !isEpochCurrent(epoch) || !shownAsks.includes(ask)) return
-    const startEpoch = currentSessionEpoch()
-    const key = addonAskKey(ask)
-    setSendingAsks((prev) => new Set(prev).add(key))
-    try {
-      const res = await answerLaneAddonAsk(ask, answers)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (res.ok) {
-        const told = res.value
-        setBanner(told?.delivered === false
-          ? { kind: 'err', text: `응답은 기록했지만 Keeper ${told.keeper} 에게 전하지 못했습니다: ${told.detail}` }
-          : null)
-        pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
-        await loadAddons('manual')
-      } else {
-        setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
-      }
-    } finally {
-      // A session that took over began with no answer on its way: the session effect emptied the set.
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
-        setSendingAsks((prev) => new Set([...prev].filter((sent) => sent !== key)))
-      }
-    }
-  }
-
   // A catalog or preview still on its way must not reopen what was closed.
   const closeCatalog = () => {
     launchContext.current++
@@ -1059,6 +1027,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       : { kind: 'package', packageName: choice.carried }
     const id = suggestedInstallationId(choice?.carried ?? choice?.id ?? '', takenDeclarationIds)
     const choices: DeclarationChoices = {
+      study: newStudyInstall(),
       id, source, packages, runId: group.trim() || null,
       inheritedRunId: selectedModule?.runId || DEFAULT_RUN_ID,
     }
@@ -1105,6 +1074,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setCreateError(null)
   }
 
+  const creatingQuiz = createDraft?.source.kind === 'package' && createDraft.source.packageName === QUIZ_PACKAGE
   const createBlockedReason = (() => {
     if (createDraft === null) return null
     if (createBusy) return '선언을 생성하는 중입니다.'
@@ -1119,6 +1089,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ) {
       return 'Add-on 설명 파일(lane.toml)의 경로를 입력하세요.'
     }
+    if (creatingQuiz && !createDraft.tomlEditedByHand) return installationProblem(createDraft.study)
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
     return null
   })()
@@ -1571,25 +1542,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <//>
     `}
   `
-  const asksPanel = shownAsks.length > 0 && html`
+  const asksPanel = asksObs.kind === 'value' && shownAsks.length > 0 && html`
     <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
       <div className="wka-h">
         <h2>열린 Add-on 질문 (${shownAsks.length})</h2>
       </div>
+      ${!isAdmin && html`
+        <div className="dtable-absent" data-testid="addon-ask-admin-locked" role="status">공유된 질문을 읽을 수 있습니다. 답은 운영자만 보낼 수 있습니다.</div>
+      `}
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
+        if (ask.study) return html`
+          <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
+        `
         return html`
           <${AddonAskCard}
             key=${key}
             ask=${ask}
-            draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
-            isAdmin=${isAdmin}
             canAnswer=${canAdminAddons}
-            sending=${sendingAsks.has(key)}
             ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
-            onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
-              setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
-            onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+            onRecorded=${(notice: string | null) => {
+              if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })
+            }}
           />
         `
       })}
@@ -1791,6 +1765,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </label>
           </div>
           ${draftSource && html`<${RegistrationPreview} epoch=${epoch} source=${draftSource} entry=${draftPackage} preview=${preview} />`}
+          ${creatingQuiz && !createDraft.tomlEditedByHand && html`
+            <${StudyInstallFields} settings=${createDraft.study} disabled=${createBusy}
+              onChange=${(study: StudyInstall) => updateCreateDraft((prev) => ({ ...prev, study }))} />
+          `}
           <details className="la-source">
           <summary>고급 설정 · 자동으로 만든 설정 파일 확인 및 수정</summary>
           <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
@@ -2044,7 +2022,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
-      ${!asksOfAddress && asksPanel}
+      ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
+      ${study?.kind === 'study' && selectedInstance && html`
+        <${StudyControl} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
+          send=${(action: Record<string, unknown>) => sendAction(selectedInstance, action)}
+          refresh=${() => void loadAddons('manual')} />
+        <div className="la-schedule">
+          <${AddonSchedulesCard} key=${`schedules:${epoch}:${study.target.declarationId}`}
+            installationId=${study.target.declarationId} canAdmin=${canAdminAddons}
+            studySchedule=${study.schedule} onChanged=${refreshImpact} />
+        </div>
+      `}
+      ${selectionMatches && asksPanel}
 
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
@@ -2078,7 +2068,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             onInspect=${props.onInspect} onCatalog=${() => void loadCatalog()} />`
         : html`<div role="status">브라우저 탭은 공유 워커에서만 확인할 수 있습니다.</div>`)}
 
-      ${asksObs.kind === 'failed' && html`
+      ${canUseAddons && asksObs.kind === 'failed' && html`
         <div className="ap-error" role="alert">Add-on 질문 조회 실패: ${asksObs.error.message}</div>
       `}
 
@@ -2127,7 +2117,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${!offer && commands}
       ${!settingsFirst && preferences}
-      ${!rackError && selectionMatches && selectedModule?.installationId && html`
+      ${study?.kind !== 'study' && !rackError && selectionMatches && selectedModule?.installationId && html`
         <div className="la-schedule">
           <${AddonSchedulesCard} key=${`schedules:${epoch}:${selectedModule.installationId}`}
             installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />

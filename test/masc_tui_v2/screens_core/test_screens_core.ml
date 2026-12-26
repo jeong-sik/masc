@@ -1085,6 +1085,27 @@ let test_micro_viewport_guard () =
   let grid_tiny, _ = render_full ~model:m ~cols:34 ~rows:10 in
   assert_clean_grid ~label:"too_small_34x10" grid_tiny
 
+let test_pulse_operator_questions () =
+  let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:32 () in
+  let count session lane_addon_asks =
+    Runtime_addons_store.pending_question_count ~session { base.runtime with lane_addon_asks } in
+  let waiting = obs [Test_footer_controls.pending "Chapter"] in
+  let failed = Observed.failed ~at:Clock.Mono.zero ~reason:"forbidden" ~retryable:false in
+  let operator = count Rbac.admin_session in
+  Alcotest.(check (option int)) "one open question" (Some 1)
+    (Option.bind (operator waiting) Observed.to_option);
+  Alcotest.(check (option int)) "a successful empty read" (Some 0)
+    (Option.bind (operator (obs [])) Observed.to_option);
+  (match operator Observed.unreported, operator failed with
+   | Some Observed.Unreported, Some (Observed.Failed _) -> ()
+   | _ -> Alcotest.fail "the operator must be able to distinguish unknown from empty");
+  List.iter (fun session ->
+    List.iter (fun questions ->
+        Alcotest.(check bool) "a member's queue excludes private questions" true
+          (Option.is_none (count session questions)))
+      [Observed.unreported; failed; waiting])
+    [Rbac.worker_session; Rbac.admin_pat]
+
 let test_pulse_populated_and_empty () =
   let viewports = [ (140, 40); (110, 32); (90, 28) ] in
   List.iter
@@ -2692,6 +2713,8 @@ let () =
             `Quick test_layer2_pulse_honesty_degradation_and_waiting_verifications;
           Alcotest.test_case "compact 3-row auto-fold and expand triggers" `Quick
             test_compact_chrome_auto_fold;
+          Alcotest.test_case "quiz notices fit around the active controls" `Quick
+            Test_footer_controls.test_notice_fits;
           Alcotest.test_case "short account overlay draws the selected account" `Quick
             test_short_account_overlay_draws_the_selected_account;
           Alcotest.test_case "the Keeper drawer scrolls to its last row" `Quick
@@ -2707,6 +2730,8 @@ let () =
         ] );
       ( "pulse",
         [
+          Alcotest.test_case "unavailable operator questions do not hold Pulse open"
+            `Quick test_pulse_operator_questions;
           Alcotest.test_case "populated and empty Pulse at 140x40, 110x32, 90x28 KO & EN"
             `Quick test_pulse_populated_and_empty;
           Alcotest.test_case "a list that was not read is not called empty" `Quick

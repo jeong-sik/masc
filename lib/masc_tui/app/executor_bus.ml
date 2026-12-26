@@ -69,6 +69,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
       scoped (Printf.sprintf "#account-read=%d" generation)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
+  | Cmd.Get_study request -> scoped (Printf.sprintf "#study=%d" request.generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
       scoped (Printf.sprintf "#scene=%d" request.generation)
   (* A reopened view of the same machine must not join the old view's read. *)

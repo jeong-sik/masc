@@ -66,7 +66,8 @@ let list_keys (model : Model.t) =
          && Result.is_ok (Runtime_addons_store.catalog_action_preview rt)
       then say lang "[n] 수동 연결 · [e] 등록" "[n] Attach · [e] Register"
       else say lang "[Enter] 미리보기" "[Enter] Preview"
-  | Installations when Runtime_addons_store.selected_open_asks rt <> [] ->
+  | Installations when Option.is_some
+      (Runtime_addons_store.selected_question_to_answer ~session:model.auth_session rt) ->
       say lang "[c] 질문에 답하기" "[c] Answer"
   | Installations ->
       match Runtime_addons_store.selected_addon_instance rt with

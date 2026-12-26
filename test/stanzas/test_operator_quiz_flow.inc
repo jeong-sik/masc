@@ -9,6 +9,7 @@
   test_operator_quiz_flow_reads
   test_operator_quiz_flow_results
   test_operator_quiz_flow_python
+  test_operator_quiz_study
   test_operator_quiz_worker
   test_operator_quiz_worker_writes
   test_operator_quiz_worker_frame)
@@ -17,10 +18,12 @@
   test_operator_quiz_flow_reads
   test_operator_quiz_flow_results
   test_operator_quiz_flow_python
+  test_operator_quiz_study
   test_operator_quiz_worker
   test_operator_quiz_worker_writes
   test_operator_quiz_worker_frame
   operator_quiz_fake_host
+  operator_quiz_review_grants
   operator_quiz_worker_harness)
  (action (run %{test}))
  (libraries

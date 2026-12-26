@@ -265,7 +265,7 @@ type sweep_retry = {
 
 type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) result) list
 
-type manager = { store : Lane_addon_store.t; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
+type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
   action_repairs : ((string * string), Lane_addon_action.receipt) Hashtbl.t;

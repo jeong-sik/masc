@@ -738,6 +738,10 @@ type http_reply =
       started_at : Clock.Mono.t;
       result : (Wire_addon_impact.logs, http_error) result;
     }
+  | Reply_study of {
+      generation : int;
+      result : (Wire_study.reply, http_error) result;
+    }
   | Reply_lane_addon_asks of
       (Wire_lane_addons.lane_addon_ask_row list, http_error) result
   | Reply_lane_addon_ask_answer of {

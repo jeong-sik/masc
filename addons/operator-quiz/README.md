@@ -1,12 +1,18 @@
 # Operator quiz
 
-This package asks the operator multiple-choice and written questions from
-the workspace's own records: Board posts and comments, and files under a
-`repository` grant's paths. A Schedule sends `compose`; the package then asks
-the host for what it needs, one host request at a time (`read_records`,
-`read_file`, `read_result`, `exact_output author`, `ask`), and the question
-appears in Approvals. A chosen answer is graded by its key on arrival; a
-written answer is graded by the `grade` output.
+Choose the sources the operator wants to study. The host can read Board,
+Wiki, published text Artifacts, Task and Goal snapshots, active shared
+World Memory claims with retained change evidence, registered repository
+paths and GitHub pull requests. Only selected grants supply the author and
+grader. The operator sees new questions in the Dashboard and TUI without
+having to visit the installation. The Inbox links to each installation and
+question together. Scores, explanations and review cards come from its rows.
+
+A Schedule calls `compose` with a positive `questions` count. Choose `mixed`,
+`quick` (one choice), `explain` (written) or `review`. An optional positive
+`initial_window_hours` selects a lookback on the first read. Omit it for
+`review`, which reuses eligible misses and skips without asking the author
+or moving record cursors. A written response still needs the grader.
 
 Every fact lives in one strict log in the installation's state folder,
 `operator-quiz/log.jsonl`, with the request bodies and read results it names
@@ -23,6 +29,8 @@ can also show `grading.delivery`.
 - `exceeds_frame` reports `required_bytes` for that one retained request
   with the host's widest integer ID and trailing newline, and the current
   `max_reply_bytes`. A limit at least that large lets the grade be listed.
+- `grants_changed` withholds a request whose original sources can no longer
+  be authorized. Its answers remain available to the operator.
 - `body_unavailable` means the worker could not read the retained body.
 
 The worker measures the saved request, including its original prompt. Reading
@@ -52,8 +60,8 @@ reported as unavailable; original questions, answers and request blobs stay inta
 
 The package reads no other installation's output: `binding.sources` is always
 empty. A record source is read from the cursor a session that asked left on
-it, or, before there is one, from the time the first session opened. The
-cursor goes by `source_id`.
+it, or, before there is one, from the requested starting time. Each
+source resumes within its own grant scope.
 
 The masc server carries this package, and the host runs it as
 `masc-addon-worker operator-quiz --state-dir {state_dir}`. The server places

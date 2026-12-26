@@ -113,14 +113,14 @@ let an_answer_that_leaves_a_question_out_is_not_accepted state =
                          "answered_at", `Float 1.;
                          "answers", `List [ `Assoc [ "question_id", `String "q1";
                                                      "response", `Assoc [ "kind", `String "skipped" ] ] ] ] in
-  ignore (refused_with "partial" (Flow.deliver quiz.flow ~request_id:(ask_id quiz session_id) partial));
+  ignore (refused_with "partial" (deliver_answer quiz session_id partial));
   check_string "still asked" "asked" (state_of quiz session_id)
 
 let a_withdrawn_ask_is_not_a_result_this_package_takes state =
   let quiz = quiz state in
   let session_id = asked quiz [ first_quote ] in
   let withdrawn = `Assoc [ "status", `String "withdrawn"; "reason", `String "x"; "withdrawn_at", `Float 1. ] in
-  ignore (refused_with "withdrawn" (Flow.deliver quiz.flow ~request_id:(ask_id quiz session_id) withdrawn));
+  ignore (refused_with "withdrawn" (deliver_answer quiz session_id withdrawn));
   check_string "still asked" "asked" (state_of quiz session_id)
 
 let a_draft_the_log_cannot_keep_is_dropped_alone state =

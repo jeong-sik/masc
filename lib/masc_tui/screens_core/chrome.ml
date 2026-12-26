@@ -1363,8 +1363,10 @@ let footer_right_status_hint ~(model : Model.t) =
     | Some Nav.Ask_answer -> (
         match model.ask_modal with
         | Some md -> (
-            let live = Ask_modal_draft.ask_live_status model md.ask.ask_id in
+            let live = Ask_modal_draft.ask_live_status model md in
             match live with
+            | Model.Ask_live_closed when Option.is_some md.lane_addon_declaration_id ->
+                Say.resolve lang (Say.make ~ko:"읽기 전용 · Esc 닫기" ~en:"Read-only · Esc close")
             | Model.Ask_live_closed ->
                 Say.resolve lang
                   (Say.make ~ko:"읽기 전용 · C 대화 · Esc 닫기"
@@ -1529,6 +1531,14 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         @ [ mk "Ctrl+Q" "종료" "Quit" Keymap.Quit_app ]
       else
       match model.nav.overlay with
+      | Some Nav.Ask_answer when Study_window.active model ->
+          [
+            mk "Tab" "풀이·복습" "Round/Review" (Keymap.Sub_tab Keymap.Next);
+            mk "←→" "문제" "Cards" (Keymap.Move Keymap.Right);
+            mk "↑↓" "본문" "Read" (Keymap.Move Keymap.Down);
+            mk "r" "갱신" "Reload" Keymap.Refresh;
+            mk "Esc" "닫기" "Close" Keymap.Pop_back_or_close;
+          ]
       | Some (Nav.System_gate Nav.Auth_gate) ->
           if model.account.token_editor.active then
             [
@@ -1688,7 +1698,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Some md ->
                   (not md.submitting)
                   && Ask_modal_draft.equal_ask_live_status
-                       (Ask_modal_draft.ask_live_status model md.ask.ask_id)
+                       (Ask_modal_draft.ask_live_status model md)
                        Model.Ask_live_open
               | None -> false)
           | Some
@@ -1927,34 +1937,24 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                   false))
         candidates
     in
-    let rec draw_keycaps count = function
-      | [] -> ()
-      | _ when count >= max_pairs -> ()
-      | (h : Keymap.footer_hint) :: rest ->
-          let key_w = Grapheme.display_width h.key_display in
-          let pair_w = key_w + 3 + Grapheme.display_width h.label in
-          let need_gap = if count > 0 then pair_gap else 0 in
-          if !x + need_gap + pair_w <= hints_right_limit then begin
-            x := !x + need_gap;
-            Cell_grid.put_ascii ~clip:rect grid ~x:!x ~y:rect.y
-              ~style:keycap_st ' ';
-            let k_adv =
-              Cell_grid.put_text ~clip:rect grid ~x:(!x + 1) ~y:rect.y
-                ~style:keycap_st h.key_display
-            in
-            Cell_grid.put_ascii ~clip:rect grid ~x:(!x + 1 + k_adv) ~y:rect.y
-              ~style:keycap_st ' ';
-            x := !x + k_adv + 3;
-            let l_adv =
-              Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style:lbl_st
-                h.label
-            in
-            x := !x + l_adv;
-            draw_keycaps (count + 1) rest
-          end
-          else draw_keycaps count rest
+    let notice_gap = if compact then 1 else 2 in
+    let controls =
+      Footer_controls.fit ~model ~compact ~width:remaining_w ~notice_gap ~pair_gap ~max_pairs candidates
     in
-    draw_keycaps 0 candidates;
+    Option.iter (fun (tone, text) ->
+      let style = Typography.status ~bg ~bold:true theme tone in
+      let advance = Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style text in
+      x := !x + advance + notice_gap) controls.notice;
+    List.iteri (fun count (hint : Keymap.footer_hint) ->
+      if count > 0 then x := !x + pair_gap;
+      Cell_grid.put_ascii ~clip:rect grid ~x:!x ~y:rect.y ~style:keycap_st ' ';
+      let k_adv =
+        Cell_grid.put_text ~clip:rect grid ~x:(!x + 1) ~y:rect.y ~style:keycap_st hint.key_display
+      in
+      Cell_grid.put_ascii ~clip:rect grid ~x:(!x + 1 + k_adv) ~y:rect.y ~style:keycap_st ' ';
+      x := !x + k_adv + 3;
+      let l_adv = Cell_grid.put_text ~clip:rect grid ~x:!x ~y:rect.y ~style:lbl_st hint.label in
+      x := !x + l_adv) controls.hints;
     if right_hint_w > 0 then begin
       let fitted_hint =
         Grapheme.truncate_to_width ~max_width:right_hint_w right_hint

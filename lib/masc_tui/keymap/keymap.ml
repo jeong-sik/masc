@@ -41,6 +41,8 @@ type action =
   | Open_model_switcher
   | Toggle_tool_details
   | Open_queue_context
+  | Open_addon_question
+  | Open_study_review
   | Toggle_thinking
   | Cycle_origin_mode
   | Composer_kill_word
@@ -277,6 +279,8 @@ let action_tag = function
   | Ask_code_question _ -> 80
   | Ask_code_outline -> 81
   | Block_goal -> 82
+  | Open_addon_question -> 83
+  | Open_study_review -> 84
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -318,6 +322,8 @@ let equal_action a b =
     | Open_model_switcher, Open_model_switcher
     | Toggle_tool_details, Toggle_tool_details
     | Open_queue_context, Open_queue_context
+    | Open_addon_question, Open_addon_question
+    | Open_study_review, Open_study_review
     | Toggle_thinking, Toggle_thinking
     | Cycle_origin_mode, Cycle_origin_mode
     | Composer_kill_word, Composer_kill_word
@@ -395,6 +401,8 @@ let equal_action a b =
       | Open_model_switcher
       | Toggle_tool_details
       | Open_queue_context
+      | Open_addon_question
+      | Open_study_review
       | Toggle_thinking
       | Cycle_origin_mode
       | Composer_kill_word
@@ -577,6 +585,11 @@ let bare_char c = mk_chord (Input.Char (String.make 1 c))
 let ctrl_char c = mk_chord ~ctrl:true (Input.Char (String.make 1 c))
 let alt_char c = mk_chord ~alt:true (Input.Char (String.make 1 c))
 let fn_key n = mk_chord (Input.Function n)
+
+let question_function = 7
+let review_function = 9
+let question_key = Printf.sprintf "F%d" question_function
+let review_key = Printf.sprintf "F%d" review_function
 
 let bind ~scope ~tier ~category ~action ~key_display ~hint_label ~help_desc
     ?slash_twin ?(footer_priority = 0) chord =
@@ -1277,6 +1290,17 @@ let bindings : binding list =
              ~en:"Quit MASC TUI cleanly (press twice to confirm)")
         ~slash_twin:"/quit" ~footer_priority:0 (ctrl_char 'q');
       (* --- Modern Accelerators (CSI u / Alt+ / Function keys) --- *)
+      bind ~scope:Unfocused_nav ~tier:Modern_accel ~category:Cat_overlays
+        ~action:Open_addon_question ~key_display:question_key
+        ~hint_label:(Say.make ~ko:"새 질문" ~en:"Question")
+        ~help_desc:(Say.make ~ko:"Add-on 질문에 답하기" ~en:"Answer a waiting Add-on question")
+        (fn_key question_function);
+      bind ~scope:Unfocused_nav ~tier:Modern_accel ~category:Cat_overlays
+        ~action:Open_study_review ~key_display:review_key
+        ~hint_label:(Say.make ~ko:"오답 복습" ~en:"Study")
+        ~help_desc:(Say.make ~ko:"최근 퀴즈의 점수와 풀이를 보고 오답 복습하기"
+                           ~en:"Study the latest quiz, scores and missed questions")
+        (fn_key review_function);
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
         ~action:Open_account ~key_display:"Alt+A" ~hint_label:say_account
         ~help_desc:
@@ -1832,6 +1856,8 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Open_model_switcher
         | Toggle_tool_details
         | Open_queue_context
+        | Open_addon_question
+        | Open_study_review
         | Toggle_thinking
         | Cycle_origin_mode
         | Composer_kill_word
@@ -1963,6 +1989,8 @@ let palette_commands ~lang =
           | Open_model_switcher
           | Toggle_tool_details
           | Open_queue_context
+          | Open_addon_question
+          | Open_study_review
           | Toggle_thinking
           | Cycle_origin_mode
           | Toggle_expand

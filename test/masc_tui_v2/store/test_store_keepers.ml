@@ -1288,6 +1288,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       ask_id = "ask-addon-1";
       asked_at = 100.0;
       context = Some "Allow host profile";
+      study = None;
       asked_for = None;
       questions =
         [
@@ -1448,6 +1449,85 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     (List.exists (function
        | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
        | _ -> false) (Cmd.flatten stale));
+  let other_ask = { addon_ask with declaration_id = "other"; asked_at = 90. } in
+  let with_inbox instance asks =
+    let runtime = m_addons.runtime
+      |> Runtime_addons_store.apply_lane_addons ~observed_at:t0
+           { addon_snap with instances = [instance] }
+      |> Runtime_addons_store.apply_lane_addon_asks ~observed_at:t0 asks in
+    let runtime =
+      match instance.config_declaration_id with
+      | Some _ -> runtime
+      | None -> { runtime with addon_selected_index = List.length addon_snap.declarations }
+    in
+    { m_addons with runtime }
+  in
+  let both = with_inbox sample_inst [addon_ask; other_ask] in
+  let member = { both with auth_session = Rbac.worker_session } in
+  let stale = { member.runtime with
+    lane_addon_asks = Observed.invalidate member.runtime.lane_addon_asks } in
+  Alcotest.(check bool) "an invalidated audience cannot supply the installation's prompt" true
+    (Runtime_addons_store.selected_open_asks member.runtime <> []
+     && Runtime_addons_store.selected_open_asks stale = []
+     && Option.is_none (Runtime_addons_store.selected_question_to_answer
+                          ~session:Rbac.admin_session stale));
+  let action, effects = Update.step ~now:t0 member (Msg.Key_event (char_key "c")) in
+  Alcotest.(check bool) "reading a shared question leaves the member's installation action available"
+    true (Option.is_none action.ask_modal && effects = []
+          && match action.inline_modal with
+             | Some { kind = Nav.Addon_act_form { instance_id; _ }; _ } ->
+                 String.equal instance_id sample_inst.instance_id
+             | _ -> false);
+  let oldest, _ = Update.step ~now:t0 both (Msg.Key_event (key (Keymap.Input.Function 7))) in
+  let local, _ = Update.step ~now:t0 both (Msg.Key_event (char_key "c")) in
+  Alcotest.(check bool) "F7 takes the oldest question and c takes the selected installation" true
+    (match oldest.ask_modal, local.ask_modal with
+     | Some { lane_addon_declaration_id = Some "other"; _ },
+       Some { lane_addon_declaration_id = Some "decl-browser"; _ } -> true
+     | _ -> false);
+  List.iter (fun (instance, asks) ->
+    let current = with_inbox instance asks in
+    let next, effects = Update.step ~now:t0 current (Msg.Key_event (char_key "c")) in
+    Alcotest.(check bool) "another installation's question cannot replace this instance's action"
+      true (Option.is_none next.ask_modal && effects = []
+            && match next.inline_modal with
+               | Some { kind = Nav.Addon_act_form { instance_id; _ }; _ } ->
+                   String.equal instance_id instance.instance_id
+               | _ -> false))
+    [sample_inst, [other_ask]; { sample_inst with config_declaration_id = None }, [addon_ask]];
+  let disabled =
+    let declarations = List.map
+        (fun (d : Wire_lane_addons.addon_declaration) ->
+          { d with enabled = false; instance_id = None })
+        addon_snap.declarations in
+    Runtime_addons_store.apply_lane_addons ~observed_at:t1
+      { addon_snap with declarations; instances = [] } both.runtime
+  in
+  Alcotest.(check bool) "unanswered questions remain on the disabled installation" true
+    (match Runtime_addons_store.selected_open_asks disabled with
+     | [row] -> String.equal row.declaration_id "decl-browser"
+     | _ -> false);
+  let history = both.runtime
+    |> Runtime_addons_store.set_view History
+    |> Runtime_addons_store.apply_history ~observed_at:t1
+         { addon_snap with instances = [{ sample_inst with runtime_presence = Addon_retained }] }
+  in
+  Alcotest.(check bool) "a retained worker is not an installation inbox" true
+    (match Runtime_addon_rows.selected history with
+     | Some (Record _) -> Runtime_addons_store.selected_open_asks history = []
+     | _ -> false);
+  let m_closed, _ =
+    Update.step ~now:t0 m_ask_sel
+      (Msg.Http_reply
+         { epoch = m_ask_sel.epoch; reply = Msg.Reply_lane_addon_asks (Ok [ other_ask ]) })
+  in
+  let _, stale_cmds =
+    Update.step ~now:t0 m_closed (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "same ask id at another installation cannot be answered from this modal"
+    false (List.exists (function
+      | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
+      | _ -> false) stale_cmds);
   let m_ask_sub, ask_cmds =
     Update.step ~now:t0 m_ask_sel (Msg.Key_event (key Keymap.Input.Enter))
   in

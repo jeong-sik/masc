@@ -376,6 +376,42 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
   })
 
+  const quizPackage = {
+    manifest_path: '/pkg/quiz/lane.toml', id: 'operator-quiz',
+    title: 'Operator quiz', revision: '0.8.0', carried: 'operator-quiz',
+  }
+  it.each([
+    { name: 'music-studio', args: ['--project-root', '/data/music'] },
+    { name: 'trpg-table', args: [] },
+  ])('isolates the Quiz grants from the $name starter settings in both directions', async ({ name, args }) => {
+    const { writes } = serveCatalogPackages({
+      id: name, title: name, revision: '1', carried: name, manifest_path: `/pkg/${name}/lane.toml`,
+      registration: { run_id: name, arguments: args },
+    }, quizPackage)
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    const entry = (await view.findByText(name, { selector: '.la-package strong' })).closest<HTMLElement>('.la-package')!
+    fireEvent.click(within(entry).getByRole('button', { name: '등록 설정' }))
+    const select = (value: string) => fireEvent.change(view.getByLabelText('내장 패키지'), { target: { value } })
+    const draft = () => parseToml((view.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement).value)
+    const starter = draft()
+    expect(starter).toMatchObject({ package: name, run_id: name, binding: { sources: [] } })
+    expect(starter.arguments).toEqual(args.length ? args : undefined)
+    select('operator-quiz')
+    fireEvent.click(view.getByLabelText('Wiki'))
+    const quiz = draft()
+    expect(quiz.package).toBe('operator-quiz')
+    expect(quiz.run_id).not.toBe(name)
+    expect(quiz.arguments).toBeUndefined()
+    expect(quiz.binding).toMatchObject({ records: [{ kind: 'wiki' }] })
+    select(name)
+    expect(view.queryByLabelText('Wiki')).toBeNull()
+    expect(draft()).toEqual(starter)
+    select('operator-quiz')
+    expect(draft()).toEqual(quiz)
+    expect(writes).toEqual([])
+  })
+
   it('refuses malformed catalog suggestions before a registration can run', async () => {
     const { writes } = serveCatalogPackages({
       id: 'music-studio', title: 'Studio', revision: '1', carried: 'music-studio',
@@ -416,6 +452,39 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     await act(async () => finishCatalog())
     const id = await tab.findByLabelText('설치 id') as HTMLInputElement
     expect(id.value).toBe('report-host-2')
+  })
+
+  it('offers records only for the built-in quiz and never gives another package its grants', async () => {
+    serveCatalogPackages(quizPackage, {
+      id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml',
+    })
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = within(container)
+    fireEvent.click(await view.findByTestId('addon-new-declaration-btn'))
+    const packages = await view.findByLabelText('내장 패키지')
+    fireEvent.change(packages, { target: { value: 'operator-quiz' } })
+    const submit = view.getByTestId<HTMLButtonElement>('addon-create-declaration-submit')
+    const file = view.getByTestId<HTMLTextAreaElement>('addon-create-declaration-toml')
+    expect(submit.disabled).toBe(true)
+    fireEvent.click(view.getByLabelText('게시된 공유 Artifact'))
+    fireEvent.click(view.getByLabelText('Wiki'))
+    fireEvent.click(view.getByLabelText('World Memory 공유 항목'))
+    expect(submit.disabled).toBe(false)
+    expect(file.value).toContain('visibilities = ["shared"]')
+    expect(file.value).toContain('kind = "wiki"')
+    expect(file.value).toContain('kind = "world_memory"')
+    expect(file.value).not.toContain('private')
+    const timezone = view.getByLabelText('학습 기록 시간대')
+    fireEvent.input(timezone, { target: { value: ' asia/seoul ' } })
+    expect(submit.disabled).toBe(false)
+    expect(file.value).toContain('timezone = "Asia/Seoul"')
+    fireEvent.input(timezone, { target: { value: '+09:00' } })
+    expect(submit.disabled).toBe(true)
+    fireEvent.input(timezone, { target: { value: 'unknown/place' } })
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(packages, { target: { value: 'candle-appraiser' } })
+    expect(submit.disabled).toBe(false)
+    expect(file.value).not.toContain('binding.records')
   })
 
   it('names the carried package instead of the folder that holds it', async () => {

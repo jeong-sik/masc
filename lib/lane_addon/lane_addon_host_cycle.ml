@@ -208,7 +208,7 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
          | Ok grants ->
              let measure result = String.length (Yojson.Safe.to_string
                (Lane_addon_host_request.result_arguments ~request_id ~result)) in
-             read_answer (Lane_addon_records.read_records ~base_path:m.Lane_addon_instance.base_path ~store:m.Lane_addon_instance.store ~grants
+             read_answer (Lane_addon_records.read_records ~config:m.Lane_addon_instance.workspace ~store:m.Lane_addon_instance.store ~grants
                ~github:!github_reader ~measure
                ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~source_id ~start))
     | Lane_addon_host_request.Ask {request_id; questions; context; keeper} ->
@@ -219,7 +219,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                {Lane_addon_asks.keeper; called = Lane_addon_instance.keeper_called m e
                  ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)}) keeper in
              match Lane_addon_asks.ask ~ask_id:request_id ~declaration_id ~title:e.Lane_addon_instance.package.title ~questions
-                 ?context ?asked_for ~asked_at:(Time_compat.now ()) () with
+                 ?context ?asked_for ~visibility:e.Lane_addon_instance.visibility
+                 ~asked_at:(Time_compat.now ()) () with
              | Error reason -> Ok (not_allowed reason)
              | Ok asked ->
                  let failed detail = Lane_addon_instance.Ask_record_failed {request_id; detail} in
@@ -462,15 +463,85 @@ let answer_installation_question ~config ~declaration_id ~ask_id ~submissions ~r
      | Error _ -> ());
     result)
 
-let installation_questions ~config =
+type study_address = string * Lane_addon_presentation.study
+type question_group = {
+  declaration_id : string;
+  rows : Lane_addon_asks.row list;
+  study : study_address option;
+}
+
+let study_for ~access live declaration_id =
+  let belongs (entry : Lane_addon_instance.entry) =
+    match entry.configuration with
+    | Some owner -> String.equal owner.id declaration_id
+        && Lane_addon_visibility.can_read access entry.visibility
+    | None -> false in
+  match List.filter belongs live with
+  | [] | _ :: _ :: _ -> None
+  | [entry] ->
+    match Lane_addon_instance.readiness entry with
+    | Ready _ -> Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study
+    | Unready _ | Gone -> None
+
+let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
-    Lane_addon_instance.offload (fun () ->
-      let* ids = Lane_addon_asks.declarations m.Lane_addon_instance.store in
-      let rec loop acc = function
-        | [] -> Ok (List.rev acc)
-        | declaration_id :: rest ->
-          let* rows = Lane_addon_asks.rows m.Lane_addon_instance.store ~declaration_id in
-          loop ((declaration_id, rows) :: acc) rest
-      in
-      loop [] ids))
+    let store = m.Lane_addon_instance.store in
+    match reader.access with
+    | Lane_addon_sources.Operator_configuration ->
+        let* groups = Lane_addon_instance.offload (fun () -> Lane_addon_asks.all_rows store) in
+        let live = Lane_addon_instance.entries m in
+        Ok (List.map (fun (declaration_id, rows) ->
+            {declaration_id; rows; study = study_for ~access:reader.access live declaration_id}) groups)
+    | Keeper _ | Unauthenticated ->
+        (* Do not open a log for an installation the reader cannot see.
+           A public replacement may share a log with private questions. *)
+        let visible () =
+          List.fold_left (fun ids (id, visibility) ->
+              if Lane_addon_visibility.reads reader visibility then String_set.add id ids else ids)
+            String_set.empty m.configuration_visibility in
+        let ids = String_set.elements (visible ()) in
+        let* groups = Lane_addon_instance.offload (fun () ->
+            Masc_result_list.map (fun declaration_id ->
+                let* rows = Lane_addon_asks.rows store ~declaration_id
+                  |> Result.map_error (fun _ -> "could not read installation questions") in
+                Ok (declaration_id, rows)) ids) in
+        (* The configuration may have changed during I/O. No study addresses
+           or individual answer receipts leave the operator's session. *)
+        let current = visible () in
+        Ok (List.filter_map (fun (declaration_id, rows) ->
+            if not (String_set.mem declaration_id current) then None
+            else
+              let rows = List.filter (fun (_, ((ask : Lane_addon_asks.ask), _)) ->
+                  Lane_addon_visibility.reads reader ask.visibility) rows in
+              match rows with
+              | [] -> None
+              | _ :: _ -> Some {declaration_id; rows; study = None}) groups))
+
+type study_status =
+  | Installation of study_address option
+  | Missing_question
+  | Open_question
+  | Withdrawn_question
+  | Answered_question of study_address option
+
+let installation_study ~config ~access ~declaration_id ~ask_id =
+  match access with
+  | Lane_addon_sources.Keeper _ | Unauthenticated -> Ok Missing_question
+  | Operator_configuration ->
+    Eio_context.run_on_owner_domain (fun () ->
+      let m = Lane_addon_instance.manager config in
+      (* Read the worker after any log I/O. A replacement may have taken
+         over while the owner domain was free to handle another request. *)
+      let current () = study_for ~access (Lane_addon_instance.entries m) declaration_id in
+      match ask_id with
+      | None -> Ok (Installation (current ()))
+      | Some id ->
+        let* question = Lane_addon_instance.offload (fun () ->
+          let* rows = Lane_addon_asks.rows m.store ~declaration_id in
+          Ok (List.assoc_opt id rows)) in
+        Ok (match question with
+          | None -> Missing_question
+          | Some (_, Keeper_ask.Open) -> Open_question
+          | Some (_, Keeper_ask.Withdrawn_because _) -> Withdrawn_question
+          | Some (_, Keeper_ask.Answered_by _) -> Answered_question (current ())))

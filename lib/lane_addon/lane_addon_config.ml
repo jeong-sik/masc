@@ -319,7 +319,7 @@ let bind_package ~source_path ~source_revision ~id fields
     |> Result.map_error (fun message -> "binding.records: " ^ message) in
   let* () = match package.binding_schema with
     | None -> Ok ()
-    | Some schema -> Lane_addon_action.validate_value ~schema ~name:"lane binding" binding |> Result.map (fun _ -> ()) in
+    | Some schema -> Lane_addon_binding_schema.validate ~schema binding in
   let* () = Browser_ego_installation.validate package.worker_service binding in
   let* webhooks = match List.assoc_opt "webhooks" fields with
     | None -> Ok []

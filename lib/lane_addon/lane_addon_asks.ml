@@ -15,10 +15,12 @@ type ask =
   ; questions : Keeper_ask.question list
   ; context : string option
   ; asked_for : asked_for option
+  ; visibility : Lane_addon_visibility.visibility
   ; asked_at : float
   }
 
-let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at () =
+let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for
+    ?(visibility = Lane_addon_visibility.Operator_only) ~asked_at () =
   let ids = List.map (fun (question : Keeper_ask.question) -> question.question_id) questions in
   if String_util.is_blank ask_id then Error "an installation question requires a non-blank request id"
   else if String_util.is_blank declaration_id then Error "an installation question requires its declaration id"
@@ -26,7 +28,7 @@ let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at 
   else if questions = [] then Error "an installation question requires at least one question"
   else if List.length (List.sort_uniq String.compare ids) <> List.length ids
   then Error "an installation question names a question id twice"
-  else Ok { ask_id; declaration_id; title; questions; context; asked_for; asked_at }
+  else Ok { ask_id; declaration_id; title; questions; context; asked_for; visibility; asked_at }
 
 let questions_of_json = function
   | `List (_ :: _ as values) ->
@@ -77,6 +79,7 @@ let event_to_json : event -> Yojson.Safe.t = function
       ([ "kind", `String "asked"; "ask_id", `String a.ask_id; "declaration_id", `String a.declaration_id
        ; "title", `String a.title; "questions", `List (List.map Keeper_ask.question_to_json a.questions)
        ; "context", (match a.context with None -> `Null | Some context -> `String context)
+       ; "visibility", Lane_addon_visibility.visibility_to_json a.visibility
        ; "asked_at", `Float a.asked_at ]
        @ asked_for)
   | Keeper_ask.Answered { ask_id; answers; responder; answered_at } ->
@@ -112,7 +115,7 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
      | "asked" ->
        let* () =
          exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ]
-           ~optional:[ "keeper" ]
+           ~optional:[ "keeper"; "visibility" ]
        in
        let* ask_id = text "ask_id" fields in
        let* declaration_id = text "declaration_id" fields in
@@ -130,7 +133,12 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
          | Some json -> Result.map Option.some (asked_for_of_json json)
        in
        let* asked_at = number "asked_at" fields in
-       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at () in
+       let* visibility =
+         match field "visibility" fields with
+         | None -> Ok Lane_addon_visibility.Operator_only
+         | Some _ -> Lane_addon_visibility.recorded_visibility fields
+       in
+       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~visibility ~asked_at () in
        Ok (Keeper_ask.Asked a)
      | "answered" ->
        let* () = exact [ "kind"; "ask_id"; "answers"; "responder"; "answered_at" ] in
@@ -187,8 +195,7 @@ let load_path store path =
   | Ok None -> Ok []
   | Ok (Some { content; _ }) -> decode content
 
-let events store ~declaration_id =
-  let* events = load_path store (log_path store ~declaration_id) in
+let checked_rows ~declaration_id events =
   (* A log holds one declaration's questions; another's would be misfiled. *)
   match
     List.find_opt
@@ -198,26 +205,27 @@ let events store ~declaration_id =
       events
   with
   | Some _ -> Error "an installation question log holds another declaration's question"
-  | None -> Ok events
+  | None -> Ok (Keeper_ask.fold_lifecycle ~ask_id:(fun (a : ask) -> a.ask_id) events)
 
 let rows store ~declaration_id =
-  let* events = events store ~declaration_id in
-  Ok (Keeper_ask.fold_lifecycle ~ask_id:(fun (a : ask) -> a.ask_id) events)
+  let* events = load_path store (log_path store ~declaration_id) in
+  checked_rows ~declaration_id events
 
-let declarations store =
+let all_rows store =
   let dir = directory store in
   let* entries =
     try Ok (Array.to_list (Sys.readdir dir)) with
     | Sys_error _ when not (Sys.file_exists dir) -> Ok []
     | Sys_error detail -> Error detail
   in
-  let* ids =
+  let* groups =
     entries
     |> List.filter (fun name -> Filename.check_suffix name ".jsonl")
     |> List.fold_left
          (fun acc name ->
             let* acc = acc in
-            let* events = load_path store (Filename.concat dir name) in
+            let path = Filename.concat dir name in
+            let* events = load_path store path in
             match
               List.find_map
                 (function
@@ -225,11 +233,15 @@ let declarations store =
                   | Keeper_ask.Answered _ | Keeper_ask.Withdrawn _ -> None)
                 events
             with
-            | Some id -> Ok (id :: acc)
+            | Some declaration_id ->
+              if String.equal path (log_path store ~declaration_id) then
+                let* rows = checked_rows ~declaration_id events in
+                Ok ((declaration_id, rows) :: acc)
+              else Error "installation question log is filed under a different declaration id"
             | None -> Ok acc)
          (Ok [])
   in
-  Ok (List.sort_uniq String.compare ids)
+  Ok (List.sort (fun (a, _) (b, _) -> String.compare a b) groups)
 
 let append_durable store ~declaration_id event =
   let path = log_path store ~declaration_id in
@@ -272,7 +284,11 @@ let record store (a : ask) =
      host saw, not a part of the request: a package that lists its request
      again asks the same question. *)
   let classify_existing recorded =
-    if recorded.questions = a.questions && recorded.context = a.context && same_keeper recorded.asked_for a.asked_for
+    (* A replay can deliver a previously recorded answer. Its audience
+       must stay inside the one that first asked the question. *)
+    if Lane_addon_visibility.visibility_covers a.visibility recorded.visibility
+       && recorded.questions = a.questions && recorded.context = a.context
+       && same_keeper recorded.asked_for a.asked_for
     then Already_recorded
     else Id_reused
   in

@@ -1,5 +1,5 @@
 (** Tells the desktop of the server's host what began to wait for its operator:
-    a Keeper's question, a tool call or a Gate request held for approval, a Goal
+    a Keeper's or installation's question, a tool call or a Gate request held for approval, a Goal
     whose completion needs a confirmation.
 
     These are the Inbox lists of the dashboard that a person answers. The
@@ -13,6 +13,12 @@ type item =
       { ask_id : string
       ; keeper_name : string
       ; prompts : string list  (** every question of the ask, in order *)
+      }
+  | Installation_question of
+      { declaration_id : string
+      ; ask_id : string
+      ; title : string
+      ; count : int
       }
   | Held_tool_call of
       { approval_id : string
@@ -37,6 +43,7 @@ type item =
 (** The lists, each read and compared by itself. *)
 type source =
   | Questions
+  | Installation_questions
   | Held_tool_calls
   | Gate_requests
   | Goal_confirmations
@@ -52,7 +59,7 @@ type change =
 val source_of_item : item -> source
 
 val dashboard_source : source -> string
-(** The dashboard's name for the list: [asks], [approvals], [gate] or
+(** The dashboard's name for the list: [asks], [addon_asks], [approvals], [gate] or
     [planning]. *)
 
 (** What a notice of one wait says, wherever it is shown. *)

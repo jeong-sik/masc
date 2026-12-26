@@ -15,6 +15,7 @@ type t = {
   topic : string;
   header : string;
   prompt : string;
+  explanation : string;  (** The teaching note kept with the key, never in the ask. *)
   mode : mode;
   choices : choice list;
   key : string list;
@@ -36,13 +37,12 @@ val check :
   material:Addon_records.Material.t list ->
   known:(string -> Operator_quiz_grading.item option) ->
   (checked, string) result
-(** The checked sources and the item the draft asks again, or why it is
-    dropped, in the 0.6.x Python worker's order: repeated choice ids, a
-    blank text, the shape of its mode, a [reask_of] that names no item in
-    [known], and each source. A source is the record of [material] it
-    names by kind, grant and pin, whose text or title holds the quote as it
-    stands; or, for a question asked again, one of that item's earlier
-    sources with the same kind, grant, pin and quote. *)
+(** Check the choices, text, mode, membership of [reask_of] in [known]
+    and every citation. A draft needs a teaching note and at least one
+    source. A record in [material] must match the kind, grant and pin,
+    and contain the exact quote in its title or text. A repeated question
+    may instead cite one of the item's earlier sources with the same
+    kind, grant, pin and quote. *)
 
 val item_id : session_id:string -> index:int -> string
 (** ["i-"] and the first 16 hex digits of the SHA-256 of

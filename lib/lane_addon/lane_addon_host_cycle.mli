@@ -38,9 +38,33 @@ val answer_installation_question :
     next step and not a part of the record: this function does not do it, and
     a second answer never gets here. *)
 
+type study_address = string * Lane_addon_presentation.study
+type question_group = {
+  declaration_id : string;
+  rows : Lane_addon_asks.row list;
+  study : study_address option;
+}
+(** Only a single live, configured worker can supply a study address. *)
+
 val installation_questions :
-  config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
-(** Every declaration's questions, by declaration id, in the order asked. *)
+  config:Workspace.config -> reader:Lane_addon_visibility.reader -> (question_group list, string) result
+(** The operator can inspect every log and resolve study addresses. Other
+    readers must be able to read both the current declaration and the
+    question's original audience. *)
+
+type study_status =
+  | Installation of study_address option
+  | Missing_question
+  | Open_question
+  | Withdrawn_question
+  | Answered_question of study_address option
+
+val installation_study :
+  config:Workspace.config -> access:Lane_addon_sources.access -> declaration_id:string ->
+  ask_id:string option -> (study_status, string) result
+(** Without a question, consult only the current configured workers.
+    With one, read just that installation's log. Only an answered question
+    can lead to a study address. Non-operators get [Missing_question]. *)
 
 val host_issue_to_json : Lane_addon_instance.host_issue -> Yojson.Safe.t
 (** The [issue] of an instance's [host_requests] in the inspect payload. *)

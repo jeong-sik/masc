@@ -66,12 +66,6 @@ let scorecard_rows sessions zone =
               `Assoc [ "topic", `String topic; "misses", `Int count ]) miss_topics) ] in
       Ok (Row.make Row.Scorecard name title reference fields)) [ Day; Week; Month; All_time ]
 
-(* The response Python's next() finds: the first answer that names the
-   question. [verdicts] found the last, so there is one. *)
-let first_response (answer : Event.Answer_received.t) question_id ~last =
-  Option.value ~default:last (List.find_map (fun (given : Answer.t) ->
-    if String.equal given.question_id question_id then Some given.response else None) answer.answers)
-
 let review_rows sessions (items : Grading.item list) =
   (* A void judgment is not an attempt, so its pose must not be the note's
      question: the note carries the last pose that counted. *)
@@ -90,7 +84,6 @@ let review_rows sessions (items : Grading.item list) =
       let misses = List.filter_map (fun (attempt : Grading.attempt) ->
           if Grading.is_miss attempt.verdict then Some attempt.answered_at else None) item.attempts in
       let last_miss = match misses with first :: rest -> Rows.python_max first rest | [] -> latest.answered_at in
-      let response = first_response answer posed.question_id ~last:response in
       let fields =
         [ "item_id", `String item.item_id; "topic", `String item.topic;
           "latest", `String (Grading.verdict_name latest.verdict);
@@ -98,7 +91,8 @@ let review_rows sessions (items : Grading.item list) =
           "last_miss_at", `Float last_miss; "question", `Assoc posed.question;
           "response", Response.to_json response; "key", Key.to_json posed.key;
           "by", `String (match judgments with _ :: _ -> "judgment" | [] -> "key");
-          "judgments", Rows.judgments_json judgments; "sources", Rows.sources item.sources ] in
+          "judgments", Rows.judgments_json judgments; "sources", Rows.sources item.sources ]
+        @ Event.Posed.explanation_fields posed in
       Some (Row.make ~kind:Row.Event ~evidence:(Row.retained item.sources) Row.Review item.item_id
               ("오답 노트 — " ^ item.topic) answer.answered_at fields)
     | _ :: _, (Some _ | None) | [], (Some _ | None) -> None) items)
@@ -166,7 +160,7 @@ let output_to_json output =
     | None -> [] in
   `Assoc ([ "rows", `List (List.map Row.to_json output.rows); "coverage", `List [] ] @ artifacts)
 
-let observation ?scopes ?grade_delivery ~zone ~now ?export sessions =
+let observation ?scopes ?grant_scopes ?grade_delivery ~zone ~now ?export sessions =
   (* Items and topics come from answered sessions only: a question still
      open must not show its sources, because a citation can give the answer
      away. An item asked again keeps the sources its earlier answers revealed. *)
@@ -178,7 +172,7 @@ let observation ?scopes ?grade_delivery ~zone ~now ?export sessions =
       | Some lookup -> lookup session.session_id in
     Rows.session_row session scope in
   let* session_rows = Masc_result_list.map session_row sessions in
-  let* question_rows = Masc_result_list.map (Rows.question_rows ?grade_delivery) sessions in
+  let* question_rows = Masc_result_list.map (Rows.question_rows ?grant_scopes ?grade_delivery) sessions in
   let topic_rows = Rows.topic_rows items in
   let item_rows = List.map Rows.item_row items in
   let* scorecard = scorecard_rows sessions zone in

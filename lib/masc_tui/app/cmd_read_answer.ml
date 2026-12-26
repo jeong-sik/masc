@@ -449,6 +449,9 @@ let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request)
   | Get_addon_logs target ->
       let result = read (Wire_addon_impact.decode_logs target) in
       reply (Reply_addon_logs { target; started_at = requested_at; result })
+  | Get_study request ->
+      let result = read (Wire_study.decode request.query) in
+      reply (Reply_study { generation = request.generation; result })
   | Get_mcp_clients -> reply (Reply_mcp_clients (read Wire_mcp_clients.decode_mcp_clients))
   | Get_sandboxes ->
       reply (Reply_sandboxes (read (Wire_infra.decode_sandboxes_fleet_read ~observed_at)))

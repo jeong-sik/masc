@@ -8,16 +8,14 @@ open Masc_tui_store
 
 (* The reads the queue's rows are built from, and the reads the one-line strip
    also draws its signals from. *)
-let attention_strip_reads (m : Model.t) =
+let attention_strip_reads ~questions (m : Model.t) =
   let epoch = m.epoch and now = m.freshness.last_mono in
   Attention_reads.worse
     (Work_store.attention_queue_reads ~epoch ~now m.work)
     (Attention_reads.of_sources
-       [
-         Attention_reads.source ~epoch ~now m.work.schedules;
-         Attention_reads.source ~epoch ~now m.runtime.lane_addon_asks;
-         Attention_reads.source ~epoch ~now m.fleet.fleet_reading;
-       ])
+       (Attention_reads.source ~epoch ~now m.work.schedules
+        :: Attention_reads.source ~epoch ~now m.fleet.fleet_reading
+        :: Option.to_list (Option.map (Attention_reads.source ~epoch ~now) questions)))
 
 let attention_panel_height (m : Model.t) ~max_rows =
   let n = Attention.count m.attention in
@@ -33,7 +31,10 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       (* Sleek 1-line strip with Left_rail — honest about failed/degraded/loading/unreported *)
       let bg = Color.of_rgb theme.surface_1 in
       let whisper_st = Typography.whisper ~bg theme in
-      let reads = attention_strip_reads model in
+      let questions =
+        Runtime_addons_store.pending_question_count ~session:model.auth_session model.runtime
+      in
+      let reads = attention_strip_reads ~questions model in
       let now_unix = model.freshness.last_wall_unix in
       let overdue_or_failed_scheds =
         List.fold_left
@@ -62,16 +63,13 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 if wake_failed || overdue then acc + 1 else acc)
           0 (Work_store.schedules_list model.work)
       in
-      let open_addon_asks =
-        match Observed.to_option model.runtime.lane_addon_asks with
-        | None -> 0
-        | Some xs ->
-            List.fold_left
-              (fun acc (a : Wire_lane_addons.lane_addon_ask_row) ->
-                match a.resolution with
-                | Wire_approvals.Ask_open -> acc + 1
-                | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> acc)
-              0 xs
+      let addon_notice =
+        match Option.bind questions Observed.to_option with
+        | None | Some 0 -> None
+        | Some count ->
+            Some (Say.resolve lang
+                    (Say.make ~ko:(Printf.sprintf "Add-on 질문 %d건" count)
+                       ~en:(Printf.sprintf "%d Add-on asks" count)))
       in
       let fleet_action_required =
         match Observed.to_option model.fleet.fleet_reading with
@@ -142,17 +140,11 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               ( Whole | Some_rereading | Some_stale | Some_reread_failed
               | Some_unreported | Some_loading ))
           , None ) ->
-            if open_addon_asks > 0 || overdue_or_failed_scheds > 0 then
+            if Option.is_some addon_notice || overdue_or_failed_scheds > 0 then
               let parts =
                 List.filter_map Fun.id
                   [
-                    (if open_addon_asks > 0 then
-                       Some
-                         (Say.resolve lang
-                            (Say.make
-                               ~ko:(Printf.sprintf "Add-on 질문 %d건" open_addon_asks)
-                               ~en:(Printf.sprintf "%d Add-on asks" open_addon_asks)))
-                     else None);
+                    addon_notice;
                     (if overdue_or_failed_scheds > 0 then
                        Some
                          (Say.resolve lang

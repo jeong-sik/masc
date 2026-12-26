@@ -10,10 +10,18 @@ type reading = {
   lane_id : string; path : string list; label : string;
   unit : string option; format : format;
 }
-type t = { description : string option; readings : reading list; actions : row_action list }
+type study = {
+  questions_lane : string;
+  measures_lane : string;
+  review_lane : string;
+  scorecard_lane : string;
+  topics_lane : string;
+  sessions_lane : string;
+}
+type t = { description : string option; readings : reading list; actions : row_action list; study : study option }
 type row_value = Present of Yojson.Safe.t | Absent | Wrong_shape
 type reading_refusal = Field_absent | Field_wrong_shape | Format_mismatch
-let empty = {description=None; readings=[]; actions=[]}
+let empty = {description=None; readings=[]; actions=[]; study=None}
 open Result.Syntax
 let text = function
   | `String value when String.trim value <> ""
@@ -68,8 +76,29 @@ let row_action value =
   | None -> Ok {lane_id;label;fixed;from_row}
 let has_duplicates compare values =
   List.length values <> List.length (List.sort_uniq compare values)
+let study_fields s =
+  [ "questions_lane", `String s.questions_lane; "measures_lane", `String s.measures_lane
+  ; "review_lane", `String s.review_lane; "scorecard_lane", `String s.scorecard_lane
+  ; "topics_lane", `String s.topics_lane; "sessions_lane", `String s.sessions_lane ]
+
+let parse_study value =
+  let* fields = Json_decode_fields.object_fields ~context:"presentation study"
+    ~required:["questions_lane"; "measures_lane"; "review_lane"; "scorecard_lane"; "topics_lane"; "sessions_lane"] value in
+  let lane name = get fields name text in
+  let* questions_lane = lane "questions_lane" in
+  let* measures_lane = lane "measures_lane" in
+  let* review_lane = lane "review_lane" in
+  let* scorecard_lane = lane "scorecard_lane" in
+  let* topics_lane = lane "topics_lane" in
+  let* sessions_lane = lane "sessions_lane" in
+  if has_duplicates String.compare [questions_lane; measures_lane; review_lane; scorecard_lane; topics_lane; sessions_lane]
+  then Error "presentation study needs a distinct lane for each result"
+  else Ok {questions_lane; measures_lane; review_lane; scorecard_lane; topics_lane; sessions_lane}
+
 let of_json value =
-  let* fields = Json_decode_fields.object_fields ~context:"presentation" ~required:[] ~optional:["description";"readings";"actions"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"presentation" ~required:[] ~optional:["description";"readings";"actions";"study"] value in
+  let* study = match List.assoc_opt "study" fields with
+    | None -> Ok None | Some value -> Result.map Option.some (parse_study value) in
   let* description = optional fields "description" in
   let* readings = match List.assoc_opt "readings" fields with
     | None -> Ok [] | Some value -> array reading value in
@@ -85,7 +114,7 @@ let of_json value =
   then Error "duplicate presentation reading"
   else if has_duplicates compare_label (List.map (fun (a : row_action) -> a.lane_id,a.label) actions)
   then Error "duplicate presentation action label in one lane"
-  else Ok {description;readings;actions}
+  else Ok {description;readings;actions;study}
 let row_action_to_json (a : row_action) =
   `Assoc ["lane_id",`String a.lane_id; "label",`String a.label; "fixed",`Assoc a.fixed;
     "from_row",`Assoc (List.map (fun (name,path) -> name, Json_encode.string_list path) a.from_row)]
@@ -98,6 +127,7 @@ let to_json t =
     `Assoc ["lane_id",`String r.lane_id;"path",Json_encode.string_list r.path;
       "label",`String r.label;"unit",optional r.unit;"format",`String (match r.format with
         Text -> "text" | Number -> "number" | Boolean -> "boolean" | Json -> "json" | Url -> "url")]) t.readings)]
+    @ (match t.study with None -> [] | Some study -> ["study", `Assoc (study_fields study)])
     @ (match t.actions with [] -> [] | actions -> ["actions",`List (List.map row_action_to_json actions)]))
 let resolve path fields =
   let rec step value = function

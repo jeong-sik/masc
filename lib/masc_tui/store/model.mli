@@ -216,6 +216,7 @@ module Ask_draft_map : Map.S with type key = Ask_draft_key.t
 type ask_modal = {
   ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
+  opens_study : bool;
   question_idx : int;
   cursor : int;
   prompt_scroll : int;

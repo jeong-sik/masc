@@ -1828,6 +1828,9 @@ let plan_view ~force ~also (m : Model.t) =
     @ fetches_for_inspector ~force m
     @ fetches_for_overlay ~force m
     @ also
+    |> add_if
+         (Observed.is_stale m.runtime.lane_addon_asks && needs_read ~force m m.runtime.lane_addon_asks)
+         (Cmd.Get_lane_addon_asks { include_resolved = false })
     |> dedup_reqs
   in
   let get_cmds = List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req }) reqs in

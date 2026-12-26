@@ -1,6 +1,9 @@
 (** The worker behind the four tools. The binding comes with each
     observation and is held in
-    memory; a compose before the first observation fails before effect.
+    memory. A compose before the first observation fails before effect.
+    A restarted worker waits for the binding. An existing operator
+    question stays answerable even when a grant changed. Only the same
+    record grants permit sending retained prompts to a model.
     Every fact is in the log under the state directory, so a restarted
     worker on the same state folder carries on where the last one stopped.
 

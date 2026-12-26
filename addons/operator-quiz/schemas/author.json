@@ -22,6 +22,11 @@
             "minLength": 1,
             "description": "The question as the operator reads it. It must not reveal the answer or cite a source."
           },
+          "explanation": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Shown after the answer. Explain why the cited facts support this answer and what it changes for the operator."
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -83,6 +88,10 @@
                     "repo_file",
                     "commit",
                     "wiki_page",
+                    "artifact",
+                    "task",
+                    "goal",
+                    "world_fact",
                     "pr",
                     "pr_comment"
                   ]
@@ -125,6 +134,7 @@
           "topic",
           "header",
           "prompt",
+          "explanation",
           "mode",
           "choices",
           "key",

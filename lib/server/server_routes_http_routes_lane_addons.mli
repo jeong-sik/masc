@@ -17,6 +17,7 @@ val decode_operator_request : string -> (operator_request, unit) result
     checked against what this server writes. *)
 
 val installation_ask_json :
+  ?study:(string * Lane_addon_presentation.study) ->
   declaration_id:string -> string * (Lane_addon_asks.ask * Keeper_ask.resolution) -> Yojson.Safe.t
 
 val decode_ask_answer :
@@ -106,17 +107,21 @@ val live_workspace_precondition :
     case. *)
 
 val asks_payload :
-  config:Workspace.config -> include_resolved:bool -> (Yojson.Safe.t, string) result
-(** [GET /api/v1/lane-addons/asks]: every installation's questions, by
-    declaration id and then in the order asked, with the Keeper question and
-    resolution wire form. Only open questions unless [include_resolved].
+  config:Workspace.config -> reader:Lane_addon_visibility.reader -> include_resolved:bool -> (Yojson.Safe.t, string) result
+(** [GET /api/v1/lane-addons/asks] shows questions within both the current
+    installation's and the original question's audience. They are grouped
+    by declaration id and ordered as asked, with the
+    Keeper question and resolution wire form. Only open questions unless
+    [include_resolved]. Only the operator receives study addresses.
     [keeper] is null, or the Keeper the package asks for: [{"name", "called"}],
     with the [detail] why the answer goes to the package alone when [called] is
     false. *)
 
 val handle_asks : Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-(** The list route after its read gate. It takes [include_resolved] and the
-    {!live_workspace_precondition} pair, and refuses any other parameter. *)
+(** Return the list above. Only operators may supply [declaration_id] with
+    optional [ask_id] for just the study address and resolution state.
+    The scoped response never includes question or answer bodies. Both forms
+    accept the {!live_workspace_precondition} pair. *)
 
 val handle_ask_answer :
   principal:Authz_types.Principal.t -> pat_binding:Authz_types.Pat_binding.t ->

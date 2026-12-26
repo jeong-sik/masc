@@ -371,9 +371,13 @@ let test_part1_ask_modal_and_honest_surfaces () =
     }
     |> Model.rebuild_attention
   in
+  let selected = match m_pick_b.ask_modal with
+    | Some modal -> modal
+    | None -> Alcotest.fail "expected the chosen question"
+  in
   Alcotest.(check bool) "ask_live_status = Ask_live_closed when removed" true
     (Ask_modal_draft.equal_ask_live_status
-       (Ask_modal_draft.ask_live_status m_closed "ask-single-1")
+       (Ask_modal_draft.ask_live_status m_closed selected)
        Model.Ask_live_closed);
   let _, cmds_closed = step m_closed (mk_key ~ctrl:true Keymap.Input.Enter) in
   Alcotest.(check bool) "Closed Ask refuses submission (0 POSTs)" false
@@ -386,7 +390,7 @@ let test_part1_ask_modal_and_honest_surfaces () =
   in
   Alcotest.(check bool) "ask_live_status = Ask_live_in_flight" true
     (Ask_modal_draft.equal_ask_live_status
-       (Ask_modal_draft.ask_live_status m_inflight "ask-single-1")
+       (Ask_modal_draft.ask_live_status m_inflight selected)
        Model.Ask_live_in_flight);
   let _, cmds_inf = step m_inflight (mk_key ~ctrl:true Keymap.Input.Enter) in
   Alcotest.(check bool) "In-flight Ask refuses duplicate submission (0 POSTs)" false

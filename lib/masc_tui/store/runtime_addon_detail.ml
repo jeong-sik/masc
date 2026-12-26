@@ -183,12 +183,23 @@ let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declarat
         line ~width (word lang "선택한 설치를 읽는 중" "Reading this installation")
   in
   let asks = Runtime_addons_store.selected_open_asks m.runtime in
+  let next = Runtime_addons_store.selected_question_to_answer ~session:m.auth_session m.runtime in
+  let question_lines (ask : Wire_lane_addons.lane_addon_ask_row) =
+    let label =
+      match next with
+      | Some row when String.equal row.ask_id ask.ask_id -> "[c] " ^ ask.title
+      | Some _ | None -> word lang "질문" "Question" ^ " · " ^ ask.title
+    in
+    line ~width ~tone:Line_warn label
+    @ (if Rbac.can_admin m.auth_session then [] else
+         List.concat_map (fun (question : Wire_approvals.ask_question) ->
+           line ~width question.prompt) ask.questions)
+  in
   header
     @ (if d.enabled then [] else line ~width ~tone:Line_warn
          (word lang "꺼짐 · 켜면 제공하는 기능입니다" "Disabled · these contributions require activation"))
     @ List.concat_map (line ~width ~tone:Line_error) d.application_messages
-    @ List.concat_map (fun (ask : Wire_lane_addons.lane_addon_ask_row) ->
-         line ~width ~tone:Line_warn ("[c] " ^ ask.title)) asks
+    @ List.concat_map question_lines asks
     @ read
     @ Option.fold ~none:[] ~some:(worker_lines ~width m) instance
     @ line ~width d.source_path

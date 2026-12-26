@@ -363,7 +363,7 @@ let open_addon_attach_modal source (m : Model.t) =
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
 let open_addon_ask_modal ~now (m : Model.t) =
-  let chosen = List.nth_opt (Runtime_addons_store.selected_open_asks m.runtime) 0 in
+  let chosen = Runtime_addons_store.selected_question_to_answer ~session:m.auth_session m.runtime in
   match chosen with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -371,21 +371,7 @@ let open_addon_ask_modal ~now (m : Model.t) =
              ~en:"No open lane-addon asks")
           m
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } } ] )
-  | Some ask_row ->
-      let ask_modal = Ask_modal_draft.ask_modal_for_lane_addon ~lang:m.lang ask_row in
-      let nav =
-        {
-          m.nav with
-          overlay = Some Nav.Ask_answer;
-          return_overlay = None;
-          filter_focused = false;
-          sidebar_focused = false;
-        }
-      in
-      let drafts = Drafts.set_focus false m.drafts in
-      let config = Config_store.cancel_edit_field m.config in
-      ( { m with nav; drafts; config; inline_modal = None; ask_modal = Some ask_modal }
-      , [] )
+  | Some ask_row -> Study_window.show_question ask_row m
 
 let open_harness_overrule_for_selected ~verdict ~now (m : Model.t) =
   Nav_forms.open_harness_overrule_for_context ~verdict ~now m

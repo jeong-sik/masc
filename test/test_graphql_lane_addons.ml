@@ -295,6 +295,31 @@ let test_include_retained_chooses_the_instances () =
   Alcotest.(check (list string))
     "a live read after a whole one stays live" [] (ids "liveAgain")
 
+let test_operator_record_readers () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun _ ->
+  let open Yojson.Safe.Util in
+  let fields = Yojson.Safe.from_string detached_binding |> to_assoc in
+  let grants = `Assoc ["sources", `List []; "records", `List []] in
+  let binding = `Assoc (("binding", grants) :: List.remove_assoc "binding" fields) in
+  let instance_id = binding |> member "instance_id" |> to_string in
+  (match Lane_addon_store.save_binding (Lane_addon_store.of_config config) ~instance_id binding with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let pat_binding = Authz_types.Pat_binding.Pat {
+      Authz_types.Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None } in
+  let client = Masc_test_deps.gate_caller ~role:Masc_domain.Admin ~pat_binding "test-operator" in
+  let ids caller =
+    let json = exec_ok ~config ~caller
+        "{ laneAddons { ... on LaneAddonsSnapshot { instances { instanceId } } } }" in
+    Alcotest.(check int) "list is readable" 0 (List.length (error_list json));
+    json |> member "data" |> member "laneAddons" |> member "instances" |> to_list
+    |> List.map (fun item -> item |> member "instanceId" |> to_string) in
+  Alcotest.(check (list string)) "an operator reads a retained record binding"
+    [instance_id] (ids (Masc_test_deps.operator_caller ()));
+  Alcotest.(check (list string)) "operator Keeper access does not include an operator's answers"
+    [] (ids client)
+
 let test_inspect_unavailable_is_request_scoped () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let module Schema = Gql_field_error.Schema in
@@ -469,8 +494,8 @@ let ask_selection =
       ... on LaneAddonAskWithdrawn { withdrawnAt reason }
     }|}
 
-let read_ask_node ~config id =
-  exec_ok ~config
+let read_ask_node ?caller ~config id =
+  exec_ok ~config ?caller
     ~variables_json:(`Assoc [ ("id", `String id) ])
     (Printf.sprintf
        "query Q($id: ID!) { node(id: $id) { ... on LaneAddonAsk { %s } } }"
@@ -490,7 +515,7 @@ let check_json label expected actual =
     (Yojson.Safe.pretty_to_string actual)
 
 let test_lane_addon_ask_node_is_the_listed_question () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
   let store = Lane_addon_store.of_config config in
   let ok label = function
@@ -537,6 +562,9 @@ let test_lane_addon_ask_node_is_the_listed_question () =
         ok "ask"
           (Lane_addon_asks.ask ~ask_id ~declaration_id ~title:"Demo Addon"
              ~questions:[ question ] ~context:("about " ^ ask_id) ?asked_for
+             ~visibility:(match keeper with
+               | None -> Lane_addon_visibility.Shared
+               | Some _ -> Lane_addon_visibility.Operator_only)
              ~asked_at ())
       in
       match ok "record" (Lane_addon_asks.record store ask) with
@@ -608,10 +636,59 @@ let test_lane_addon_ask_node_is_the_listed_question () =
       Alcotest.(check (list string)) "no error" [] (messages answer);
       check_json "the Node is the listed question" row (node_of answer))
     rows ids;
+  let read_only =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.narrowing = Auth.Narrowed_by {
+        permission_set_id = (match Authz_types.Permission_set_id.of_string "read-only" with
+          | Ok id -> id
+          | Error _ -> Alcotest.fail "invalid permission set id");
+        name = "read only";
+        permissions = Authz_permission_set_event.Permissions.of_list [Masc_domain.CanReadState] } }
+  in
+  let worker = { (Masc_test_deps.operator_caller ()) with Auth_gate.role = Masc_domain.Worker } in
   let id_of ~declaration_id ~ask_id =
     Graphql_node_ref.(
       encode (Lane_addon (Ask { declaration_id; ask_id })))
   in
+  let manifest_path = Filename.concat base_path "lane.toml" in
+  write_file manifest_path host_manifest_toml;
+  let directory = Lane_addon_declaration_files.configuration_directory config in
+  let declare grants =
+    write_file (Filename.concat directory "decl-1.toml")
+      (Printf.sprintf {|id = "decl-1"
+run_id = "events"
+enabled = false
+operator_authority = true
+manifest_path = %S
+[binding]
+sources = []
+%s|} manifest_path grants);
+    ok "reconcile" (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)
+  in
+  let check_visibility expected =
+    List.iter (fun caller ->
+      let response = exec_ok ~config ~caller
+          "{ laneAddonAsks(includeResolved: true) { ... on LaneAddonAsksList { asks { id } } } }" in
+      Alcotest.(check (list string)) "no listing error" [] (messages response);
+      let visible = response |> member "data" |> member "laneAddonAsks" |> member "asks" |> to_list
+        |> List.map (fun row -> member "id" row |> to_string) in
+      Alcotest.(check (list string)) "the current and original reader must agree" expected visible;
+      List.iter2 (fun row id ->
+          let result = read_ask_node ~config ~caller id in
+          Alcotest.(check (list string)) "no lookup error" [] (messages result);
+          check_json "a Node is visible exactly when listed"
+            (if List.mem id expected then row else `Null) (node_of result)) rows ids)
+      [worker; read_only]
+  in
+  check_visibility [];
+  declare "";
+  check_visibility [id_of ~declaration_id:"decl-1" ~ask_id:"shared"];
+  declare {|[[binding.records]]
+source_id = "board"
+kind = "board"
+visibilities = ["public"]
+|};
+  check_visibility [];
   List.iter
     (fun (label, id) ->
       let answer = read_ask_node ~config id in
@@ -926,6 +1003,8 @@ let () =
             test_missing_webhook_scope
         ; Alcotest.test_case "includeRetained chooses the instances" `Quick
             test_include_retained_chooses_the_instances
+        ; Alcotest.test_case "a Keeper management PAT cannot read private records" `Quick
+            test_operator_record_readers
         ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
             test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"

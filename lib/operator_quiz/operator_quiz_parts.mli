@@ -5,6 +5,29 @@
 
 type log_error = Addon_records.Errors.log_error
 
+(** A reading session and a review consume different inputs. Only a reading
+    session can choose a starting window. Only a review pins earlier answers.
+    Its targets are determined once, before the action is acknowledged. *)
+module Study : sig
+  type format = Mixed | Quick | Explain
+  type 'targets mode =
+    | Read of { format : format; initial_window_hours : int option }
+    | Review of 'targets
+
+  type scopes = (string * string) list
+  type target = { ask_id : string; question_id : string }
+  type t = { mode : target list mode; scopes : scopes }
+
+  val formats : format list
+  val mixed : unit mode
+  val name : 'a mode -> string
+  val of_string : string -> unit mode option
+  val requested : t -> unit mode
+  val covers : scopes -> t option -> bool
+  val to_json : t -> Yojson.Safe.t
+  val of_json : grants:Addon_records.Grant.t list -> Yojson.Safe.t -> (t, [> log_error ]) result
+end
+
 (** One answer, in the Keeper ask wire form. *)
 module Response : sig
   type t = Chose of string list | Wrote of string | Skipped

@@ -18,21 +18,9 @@ let format_of_json = function
   | `String "html" -> Ok Html
   | _ -> Error "format must be markdown or html"
 
-let id_prefix = "artifact-"
-let id_hex_digits = 32
-
-let valid_id id =
-  let prefix_length = String.length id_prefix in
-  String.length id = prefix_length + id_hex_digits
-  && String.starts_with ~prefix:id_prefix id
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
-       (String.sub id prefix_length id_hex_digits)
-
-let fresh_id () = Random_id.prefixed ~prefix:id_prefix ~bytes:(id_hex_digits / 2)
-
-let invalid_id_message =
-  Printf.sprintf "invalid artifact id: expected %S followed by %d lowercase hex digits"
-    id_prefix id_hex_digits
+let valid_id = Shared_types.Published_artifact_id.valid
+let fresh_id = Shared_types.Published_artifact_id.fresh
+let invalid_id_message = Shared_types.Published_artifact_id.invalid_message
 
 let extract_media_refs format content =
   match format with

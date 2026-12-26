@@ -14,6 +14,8 @@ let micro_actions =
     Keymap.Open_help;
     Keymap.Open_incidents;
     Keymap.Open_queue_context;
+    Keymap.Open_addon_question;
+    Keymap.Open_study_review;
   ]
 
 let machine_view_actions =

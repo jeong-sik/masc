@@ -806,9 +806,7 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
 
 (* A refusal a branch used to write straight into the slot still replaces the
    value, so the planner stops asking until a notice or r. A notice during
-   the read makes the refusal retryable. Nothing reserves [lane_addon_asks]
-   yet, so the test reserves it by hand: it checks the transition the reply
-   branch uses, ready for stage 2's reservations. *)
+   the read makes the refusal retryable. *)
 let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let held =

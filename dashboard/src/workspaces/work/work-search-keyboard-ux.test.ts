@@ -272,6 +272,7 @@ describe('work search and keyboard UX', () => {
   it('InboxTab: `/` focuses search, filters open queue and 24h Decisions with count, Escape clears then blurs, Home/End move selection', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
       if (isKeeperToolApprovalsRead(url)) {
         return Response.json({
           data: keeperToolApprovalsData([

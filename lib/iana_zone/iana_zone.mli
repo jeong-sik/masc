@@ -1,7 +1,6 @@
 (** An IANA time zone read from the system's TZif files, the files Python's
-    [zoneinfo] reads (RFC 8536). A worker needs only the local day of an
-    instant, so this answers the offset from UTC at an instant and the local
-    day; it keeps no names or daylight flags. Over every zone the system
+    [zoneinfo] reads (RFC 8536). It maps instants to local days and local
+    clock readings back to instants. Over every zone the system
     ships, at 408 instants from 1900 to 2100, both answers equal
     [zoneinfo]'s. Where a footer rule moves a change across a year, the
     answer is POSIX's, which zoneinfo does not always give. *)
@@ -11,6 +10,10 @@ type t
 val search_path : string list
 (** Where a zone file is looked for, in order: the folders Python's
     [zoneinfo] searches by default. *)
+
+val is_region_key : string -> bool
+(** A structurally valid multi-part zone key, excluding the alternate
+    [posix] and leap-second [right] trees. Does not open a file. *)
 
 val load : ?search_path:string list -> string -> (t, string) result
 (** The zone a key such as [Asia/Seoul] names. A key with a character other
@@ -47,3 +50,12 @@ val hourly : t -> minute:int -> (int -> int * int)
     every local hour. A skipped minute has no occurrence. A repeated
     minute has both, including when the offset changes by half an hour.
     Build the lookup once per minute and zone. *)
+
+val first_instant : t -> local:int -> int option
+(** The first UTC instant for [local] whole seconds on the local clock
+    since 1970-01-01, or [None] for a gap. Apply once to the zone to
+    share the offset set across a calendar search. *)
+
+val repeating_from_day : t -> int option
+(** A local day after which only the annual footer rule or a fixed
+    offset applies. [None] means this holds for every day. *)

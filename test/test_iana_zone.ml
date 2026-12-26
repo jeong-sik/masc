@@ -88,6 +88,34 @@ let transitions () =
   let edge = ok (Iana_zone.of_tzif (tzif ~offsets:[ -89999 ] "<-245959>24:59:59")) in
   check_offsets "the largest offset" edge [ 0, -89999 ]
 
+let local_instants () =
+  let check_time label zone local expected =
+    Alcotest.(check (option int)) label expected (Iana_zone.first_instant zone ~local)
+  in
+  (* A narrow intermediate period cannot be found by sampling adjacent days. *)
+  let short = ok (Iana_zone.of_tzif
+    (tzif ~times:[ 0L; 3600L ] ~kinds:[ 1; 2 ] ~offsets:[ 0; 1800; 3600 ] "")) in
+  check_time "initial offset" short (-1) (Some (-1));
+  check_time "start of gap" short 0 None;
+  check_time "first valid second" short 1800 (Some 0);
+  check_time "short-lived offset" short 5399 (Some 3599);
+  check_time "second gap" short 5400 None;
+  let repeated = ok (Iana_zone.of_tzif
+    (tzif ~times:[ 0L; 1800L ] ~kinds:[ 1; 2 ] ~offsets:[ 3600; 1800; 0 ] "")) in
+  check_time "earliest of three" repeated 2400 (Some (-1200));
+  let hourly = Iana_zone.hourly repeated ~minute:40 in
+  Alcotest.(check (pair int int)) "hourly includes the first two readings"
+    (-1200, 600) (hourly (-1200));
+  Alcotest.(check (pair int int)) "hourly also sees the third reading"
+    (600, 2400) (hourly 600);
+  let fractional = ok (Iana_zone.of_tzif (tzif ~offsets:[ 0 ] "<+0545>-5:45")) in
+  check_time "the only matching offset is in the footer" fractional 20700 (Some 0);
+  Alcotest.(check (pair int int)) "a footer-only offset also sets the minute of the hour"
+    (0, 3600) (Iana_zone.hourly fractional ~minute:45 0);
+  let footer = ok (Iana_zone.of_tzif (tzif ~offsets:[ 0 ] "EST5EDT,M3.2.0,M11.1.0")) in
+  check_time "footer spring gap" footer 1710037800 None;
+  check_time "footer first autumn 01:30" footer 1730597400 (Some 1730611800)
+
 (* A zone folder written here: the search moves past a folder without the
    file, and stops at a file it cannot read instead of calling it missing. *)
 let search_path () =
@@ -141,5 +169,6 @@ let () =
     [ "zone", [ Alcotest.test_case "system zones answer as zoneinfo does" `Quick system_zones;
                 Alcotest.test_case "the footer rule takes the latest change" `Quick footer_rule;
                 Alcotest.test_case "transitions and their edges" `Quick transitions;
+                Alcotest.test_case "which instant a local clock means" `Quick local_instants;
                 Alcotest.test_case "bad keys and files are refused" `Quick refusals;
                 Alcotest.test_case "the search path" `Quick search_path ] ]

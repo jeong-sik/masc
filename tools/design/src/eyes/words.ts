@@ -69,6 +69,10 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
   const cell = document.createElement('canvas').getContext('2d')!
 
   // -- How letters are turned and stretched on the way to the screen, by everything around them. --
+  // A matrix reads the words of `transform`, and not those of `rotate` and `scale`, which can name an axis or a third number.
+  const AXES: Record<string, string> = { x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' }
+  const turnedBy = (rotate: string) => { const all = rotate.split(' '), angle = all.pop()!; return rotate === 'none' ? '' : all.length ? `rotate3d(${AXES[all[0]!] ?? all.join(', ')}, ${angle})` : `rotate(${angle})` }
+  const stretchedBy = (scale: string) => { const all = scale.split(' '); return scale === 'none' ? '' : `scale${all.length === 3 ? '3d' : ''}(${all.join(', ')})` }
   type Turn = readonly [number, number, number, number]
   const turns = new Map<Element, Turn>()
   const turnOf = (e: Element | null): Turn => {
@@ -79,7 +83,7 @@ export function readWords({ root, tenth, paint, hex, style, shown, hidden, opaci
       if (inDrawing) is = [inDrawing.a, inDrawing.b, inDrawing.c, inDrawing.d]
       else {
         const { rotate, scale, transform } = style(e), above = turnOf(e.parentElement)
-        const own = new DOMMatrix([rotate === 'none' ? '' : `rotate(${rotate})`, scale === 'none' ? '' : `scale(${scale.replace(' ', ',')})`, transform === 'none' ? '' : transform].join(' ').trim())
+        const own = new DOMMatrix([turnedBy(rotate), stretchedBy(scale), transform === 'none' ? '' : transform].join(' ').trim())
         const [a, b, c, d] = above
         is = [a * own.a + c * own.b, b * own.a + d * own.b, a * own.c + c * own.d, b * own.c + d * own.d]
       }

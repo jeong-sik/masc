@@ -6,104 +6,12 @@
 open Design_studio_worker
 open Design_studio_played
 open Design_studio_called
+module Board = Design_studio_board_shapes
 module Call = Lane_addon_call_context
 
 let check = Alcotest.(check string)
 let texts = Alcotest.(check (list string))
 let is what expected found = Alcotest.(check bool) what expected found
-
-(* dashboard/src/workspaces/design-board/design-answers.ts *)
-module Board = struct
-  open Argument_shape
-
-  let from_one = whole ~least:1 ~most:largest
-  let word words = one_of (List.map (fun word -> word, word) words)
-
-  let or_null shape = checked (function
-      | `Null -> Ok None
-      | value -> Result.map Option.some (read shape "it" value)) anything
-
-  let shot = closed (
-      let+ frame = need "frame" text and+ _ = need "width" from_one and+ _ = need "height" from_one
-      and+ _ = need "picture" Words.sha and+ _ = need "glance" Words.sha in
-      frame)
-
-  let promise = closed (
-      let+ what = need "text" text
-      and+ verdict = need "verdict" (word [ "kept"; "broken"; "not_measured"; "not_comparable" ])
-      and+ say = need "say" any_text in
-      String.concat ", " [ verdict; what; say ])
-
-  type draft = {
-    n : int; state : string; why : string option; frames : string list; faults : int; promises : string list }
-
-  let draft = closed (
-      let+ n = need "n" from_one and+ _ = need "from" (or_null from_one) and+ _ = need "took" (Foundation.by_facet text)
-      and+ _ = need "wears" (or_null text) and+ _ = need "note" any_text and+ _ = need "who" any_text
-      and+ _ = need "at" number and+ state = need "state" (word [ "drawn"; "drawing"; "not_drawn"; "never_drawn" ])
-      and+ why = may "why" text and+ frames = need "shots" (many shot) and+ faults = need "faults" count
-      and+ _ = need "report" (many any_text) and+ promises = need "promises" (many promise) in
-      { n; state; why; frames; faults; promises })
-
-  let answer = closed (
-      let+ said = need "answer" (word [ "this"; "alike"; "none"; "words" ]) and+ draft = may "draft" from_one
-      and+ _ = need "because" (many Foundation.facet) and+ words = need "words" any_text
-      and+ who = need "who" any_text and+ _ = need "at" number in
-      draft, String.concat " " [ who; said; words ])
-
-  let round = closed (that (function
-      | _, order, Some (Some draft, _), _ when not (List.mem draft order) ->
-        Error "the answer names a draft that was not shown"
-      | n, _, Some (_, answer), None -> Ok (Printf.sprintf "%d %s" n answer)
-      | n, _, None, Some why -> Ok (Printf.sprintf "%d withdrawn: %s" n why)
-      | n, _, None, None -> Ok (Printf.sprintf "%d open" n)
-      | _, _, Some _, Some _ -> Error "it was answered and withdrawn")
-      (let+ _ = need "design" text and+ n = need "round" from_one and+ _ = need "ask" text
-       and+ _ = need "question" any_text and+ order = need "order" (many ~least:1 from_one)
-       and+ _ = need "differ" (many Foundation.facet) and+ _ = need "shown" (by_name (many shot))
-       and+ _ = need "who" any_text and+ _ = need "at" number and+ answer = need "answer" (or_null answer)
-       and+ withdrawn = need "withdrawn" (or_null any_text) in
-       n, order, answer, withdrawn))
-
-  let card = closed (
-      let+ design = need "design" text and+ _ = need "brief" any_text and+ _ = need "owner" any_text
-      and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ _ = need "releases" nothing_in_it
-      and+ _ = need "at" number in
-      Printf.sprintf "%s: %d drafts, the last one is %d" design drafts last.n)
-
-  let next = may "next_offset" from_one
-
-  let front = closed (
-      let+ waiting = need "waiting" (many round) and+ cards = need "cards" (by_name card)
-      and+ designs = need "designs" (many card) and+ next = next in
-      waiting, cards, designs, next)
-
-  let pin = closed (
-      let+ id = need "id" from_one and+ draft = need "draft" from_one and+ frame = need "frame" text
-      and+ x = need "x" count and+ y = need "y" count and+ mark = may "mark" any_text and+ on = may "on" any_text
-      and+ say = need "say" any_text and+ _ = need "at" number in
-      let there = String.concat " " (Option.to_list mark @ Option.to_list on) in
-      id, Printf.sprintf "%d at %s (%d, %d) [%s]: %s" draft frame x y there say)
-
-  let readers = need "readers" (many any_text)
-
-  type story = {
-    drafts : draft list; rounds : string list; pins : (int * string) list; let_in : string list; next : int option }
-
-  let story = closed (
-      let+ _ = need "design" text and+ _ = need "brief" any_text and+ _ = need "lang" any_text
-      and+ _ = need "frames" (many text) and+ _ = need "owner" any_text and+ let_in = readers
-      and+ drafts = need "drafts" (many draft) and+ rounds = need "rounds" (many round)
-      and+ pins = need "pins" (many pin) and+ _ = need "releases" nothing_in_it and+ next = next in
-      { drafts; rounds; pins; let_in; next })
-
-  type piece = { media : string; bytes : int; from : int; base64 : string; next : int option }
-
-  let piece = closed (
-      let+ _ = need "sha" Words.sha and+ media = need "type" text and+ bytes = need "bytes" from_one
-      and+ from = need "from" count and+ base64 = need "base64" text and+ next = may "next" from_one in
-      { media; bytes; from; base64; next })
-end
 
 (* -- What the operator calls. -- *)
 
@@ -131,24 +39,36 @@ let left run = List.map snd (story run).pins
 
 (* -- The tests. -- *)
 
+let the_example_fits () =
+  let fits shape kind = match Argument_shape.read shape kind (get kind Board.example) with
+    | Ok _ -> ()
+    | Error why -> Alcotest.fail why in
+  fits Board.front "board"; fits Board.story "design"; fits Board.piece "picture"; fits Board.pin "pin";
+  fits Argument_shape.(closed Board.readers) "reader"
+
 let questions_and_what_became_of_them ~sw folder =
   let run = two_drafts ~sw folder in
   let shows arguments = ignore (does run "design_show" arguments : told) in
-  shows (ask [ 1; 2 ]);
-  let asked = List.hd (ok (Store.read run.kit.store (fun db -> Rounds.newest db ~most:1))) in
-  let answer = { Rounds.said = This 2; because = [ Colour ]; words = "제목은 작게요"; who = None; at = 7. } in
-  ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.);
+  let hears said words =
+    shows (ask [ 1; 2 ]);
+    let asked = List.hd (ok (Store.read run.kit.store (fun db -> Rounds.newest db ~most:1))) in
+    let answer = { Rounds.said; because = [ Colour ]; words; who = None; at = 7. } in
+    ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.) in
+  hears (This 2) "제목은 작게요";
   shows (ask [ 2 ]);
   shows (show [ "withdraw", `Int 2; "because", string "전화로 들었습니다" ]);
+  hears Alike "글자만 달라요"; hears None_of_them "둘 다 어두워요"; hears In_words "간판을 보고 오세요";
   shows (ask [ 1; 2 ]);
   let waiting, cards, designs, next = reads run Board.front "board" [] in
   let card = "slow-bread: 2 drafts, the last one is 2" in
-  texts "one waits for a person" [ "3 open" ] waiting;
+  texts "one waits for a person" [ "6 open" ] waiting;
   texts "with its design" [ card ] (List.map snd cards);
   texts "and all designs are there" [ card ] designs;
   is "on one page" true (next = None);
-  texts "what became of each"
-    [ "3 open"; "2 withdrawn: 전화로 들었습니다"; "1 이름 없는 사람 this 제목은 작게요" ] (story run).rounds
+  texts "what became of each" [
+      "6 open"; "5 이름 없는 사람 words 간판을 보고 오세요"; "4 이름 없는 사람 none 둘 다 어두워요";
+      "3 이름 없는 사람 alike 글자만 달라요"; "2 withdrawn: 전화로 들었습니다";
+      "1 이름 없는 사람 this 제목은 작게요" ] (story run).rounds
 
 let a_draft_and_its_drawing ~sw folder =
   let run = start ~sw folder in
@@ -160,6 +80,8 @@ let a_draft_and_its_drawing ~sw folder =
   check "while it is drawn" "drawing" (newest ()).state;
   let bounds = [
     at_most "sizes <= 4" (4, 1) [ reading (5, 1) "5 sizes at 390" ];
+    at_most "hues <= 3" (3, 1) [ reading (2, 1) "2 hues at 390" ];
+    at_most "area(accent) <= 20%" (20, 100) [];
     at_most "faces <= 2" (2, 1) [ reading (2, 0) "2 of nothing" ];
     at_most ~sort:"house" "nothing is cut" (0, 1) [ reading (1, 1) "h1 is cut at 390" ] ] in
   answers run.played (last run.played).id
@@ -167,8 +89,9 @@ let a_draft_and_its_drawing ~sw folder =
   is "the Keeper hears of it" true (Option.is_some (told ()));
   let drawn = newest () in
   texts "its pictures" [ "390"; "1440" ] drawn.frames;
-  texts "what this design promises"
-    [ "broken, sizes <= 4, 5 sizes at 390"; "not_comparable, faces <= 2, 2 of nothing" ] drawn.promises;
+  texts "what this design promises" [
+      "broken, sizes <= 4, 5 sizes at 390"; "kept, hues <= 3, 2 hues at 390"; "not_measured, area(accent) <= 20%, ";
+      "not_comparable, faces <= 2, 2 of nothing" ] drawn.promises;
   Alcotest.(check int) "and what every design promises" 1 drawn.faults;
   Fs_compat.remove_tree (Filename.concat folder "drawn");
   check "when somebody has removed its pictures" "never_drawn" (newest ()).state;
@@ -273,6 +196,7 @@ let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_board" [
     "the board reads", [
+      Alcotest.test_case "the example" `Quick the_example_fits;
       test "questions and what became of them" questions_and_what_became_of_them;
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;

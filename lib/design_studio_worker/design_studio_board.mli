@@ -1,7 +1,9 @@
 (** What the board of the dashboard shows, in the shapes that it reads
-    ([dashboard/src/workspaces/design-board/design-answers.ts]). It recommends
-    nothing: what was measured belongs to a draft, and to no question. An
-    [Error] is the trouble with the records. *)
+    ([dashboard/src/workspaces/design-board/design-answers.ts]). The tests of
+    both sides read [dashboard/src/api/fixtures/design-studio-answers.json]: a
+    word that is new here has to stand there, too. It recommends nothing: what
+    was measured belongs to a draft, and to no question. An [Error] is the
+    trouble with the records. *)
 
 module Designs = Design_studio_designs
 module Kit = Design_studio_kit

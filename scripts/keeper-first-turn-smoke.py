@@ -11,10 +11,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path, PurePosixPath
+import pty
+import shlex
 import signal
 import socket
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -734,6 +737,67 @@ def prove_remote_workspace(args, fixture, base, output, server, url, credential,
     print(json.dumps(receipt))
 
 
+def casebook_create(binary, env, base, port, keeper, role):
+    directory = base / '.masc' / 'config' / 'keepers'
+    path = directory / (keeper + '.toml')
+    before = tuple(sorted(directory.glob('*.toml')))
+    if path.exists():
+        raise SmokeError('the isolated Keeper already exists before the first request')
+    command_line = [binary, 'keeper-create', '--base-path', str(base),
+                    '--host', '127.0.0.1', '--port', str(port), '--edit']
+    editor = """
+import json
+from pathlib import Path
+import sys
+
+form = Path(sys.argv[2])
+edited = {**json.loads(form.read_text()), **json.loads(sys.argv[1])}
+form.write_text(json.dumps(edited, ensure_ascii=False))
+"""
+    settings = {'network_mode': 'none', 'activation_mode': 'manual', 'skills': {'names': []}}
+
+    def edit(stage, changes, expected_code, expected_role, *, create_only):
+        child = shlex.join([sys.executable, '-c', editor, json.dumps({**settings, **changes})])
+        args = [*command_line, '--create-only'] if create_only else command_line
+        previous = path.read_bytes() if path.exists() else None
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run(args, env={**env, 'EDITOR': child}, stdin=slave,
+                                    text=True, capture_output=True, timeout=90, check=False)
+        finally:
+            os.close(slave)
+            os.close(master)
+        if result.returncode != expected_code:
+            raise SmokeError(f'editor stage {stage} returned {result.returncode}, expected {expected_code}')
+        if expected_role is None:
+            if tuple(sorted(directory.glob('*.toml'))) != before:
+                raise SmokeError(f'editor stage {stage} wrote an unexpected manifest')
+        elif tomllib.loads(path.read_text())['keeper']['instructions'] != expected_role:
+            raise SmokeError(f'editor stage {stage} saved the wrong role')
+        if create_only and previous is not None:
+            if path.read_bytes() != previous:
+                raise SmokeError('create-only changed an existing manifest')
+            print(f'FIRST_CHAT stage={stage} existing_file=byte_identical', flush=True)
+        print(f'FIRST_CHAT entry=editor stage={stage} create_only={create_only} '
+              f'exit={result.returncode} manifest=ok', flush=True)
+        return result.stdout
+
+    initial = 'Review the first draft.\n빠진 근거를 찾아 주세요.'
+    edit('missing_name', {'instructions': initial}, 2, None, create_only=True)
+    edit('conflicting_flag', {'name': keeper, 'instructions': initial, 'create_only': False},
+         2, None, create_only=True)
+    edit('missing_role', {'name': keeper}, 1, None, create_only=True)
+    edit('create', {'name': keeper, 'instructions': initial}, 0, initial, create_only=True)
+    edit('retry', {'name': keeper, 'instructions': role}, 1, initial, create_only=True)
+    edit('keep_role', {'name': keeper}, 0, initial, create_only=False)
+    receipt = edit('replace_role', {'name': keeper, 'instructions': role}, 0, role, create_only=False)
+    edit('retry_original', {'name': keeper, 'instructions': initial}, 1, role, create_only=True)
+    if not (base / '.masc' / 'keepers' / (keeper + '.json')).is_file():
+        raise SmokeError('no Keeper snapshot at the time creation returned')
+    print('FIRST_CHAT entry=editor saved_role=ok initial_snapshot=present', flush=True)
+    return receipt
+
+
 def run(args):
     binary = str(Path(args.binary).resolve(strict=True))
     output = Path(args.output_dir).resolve()
@@ -868,7 +932,10 @@ def run(args):
                     manifest = {'name': keeper, 'sandbox_profile': profile,
                                 'skills': {'names': []}, 'activation_mode': 'manual',
                                 'instructions': 'Execute the isolated first-turn proof and report its actual result.'}
-                    if ssh:
+                    if args.casebook_entry:
+                        manifest['instructions'] += '\nCase ID ' + uuid.uuid4().hex
+                        creation = casebook_create(binary, env, base, port, keeper, manifest['instructions'])
+                    elif ssh:
                         creation = request(up_url, credential,
                             {**manifest, 'remote_endpoint': endpoint_name, 'network_mode': 'inherit'},
                             timeout=args.startup_timeout).decode()
@@ -918,6 +985,11 @@ def run(args):
                         raise SmokeError(fixture.error)
                     if fixture.proof is None or len(fixture.requests) != (3 if fixture.search_requested else 2):
                         raise SmokeError('expected exactly tool-request then actual ToolResult/final response')
+                    if args.casebook_entry:
+                        sent = json.dumps(fixture.requests[0]['messages'], ensure_ascii=False)
+                        if json.dumps(manifest['instructions'], ensure_ascii=False)[1:-1] not in sent:
+                            raise SmokeError('the first model request did not receive the saved role')
+                        print('FIRST_CHAT first_model_input=role_received', flush=True)
                     if args.backend == 'nerdctl_kata':
                         container_id, checkpoint, data = kata_proof(
                             args, fixture, base, output, docker_env, server)
@@ -990,6 +1062,7 @@ def run(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--casebook-entry', choices=('editor',))
     parser.add_argument('--backend', choices=('docker', 'nerdctl_kata', 'remote_ssh'), default='docker')
     parser.add_argument('--guest-shim', help='Static Linux release shim (Kata also needs its .sha256 sidecar)')
     parser.add_argument('--binary', required=True)

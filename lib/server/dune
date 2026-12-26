@@ -58,6 +58,7 @@
   masc.secret_patterns
   masc.keeper_tool_name
   masc.owner_process_identity
+  masc.keeper_process
   masc.mac_login_session
   masc.tcp_keepalive_net
   masc

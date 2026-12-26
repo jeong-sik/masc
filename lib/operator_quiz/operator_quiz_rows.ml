@@ -68,6 +68,7 @@ let session_row (session : Session.t) scope =
 type delivery_issue =
   | Exceeds_frame of { required_bytes : int; max_reply_bytes : int }
   | Body_unavailable
+  | Grants_changed
 
 type grade_delivery = Event.Grade_requested.t -> delivery_issue option
 
@@ -76,6 +77,7 @@ let delivery_json = function
     `Assoc [ "state", `String "exceeds_frame"; "required_bytes", `Int required_bytes;
              "max_reply_bytes", `Int max_reply_bytes ]
   | Body_unavailable -> `Assoc [ "state", `String "body_unavailable" ]
+  | Grants_changed -> `Assoc [ "state", `String "grants_changed" ]
 
 let grading_state ?grade_delivery session question_id =
   let waiting (requested : Event.Grade_requested.t) =
@@ -111,11 +113,15 @@ let header (posed : Event.Posed.t) =
   | Some ((`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other) -> Ok (Json.repr other)
   | None -> Error (`Log_error (Printf.sprintf "question %s of ask %s has no header" posed.question_id posed.ask_id))
 
-let question_rows ?grade_delivery (session : Session.t) =
+let question_rows ?grant_scopes ?grade_delivery (session : Session.t) =
   match session.state with
   | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
   | Session.Answered answer ->
     let* verdicts = verdicts session answer in
+    let permitted = match grant_scopes with
+      | Some active -> Study.covers active session.study
+      | None -> true in
+    let grade_delivery = if permitted then grade_delivery else Some (fun _ -> Some Grants_changed) in
     Masc_result_list.map (fun ((posed : Event.Posed.t), response, verdict) ->
       let judgments = Session.judgments_of session posed.question_id in
       let by = match judgments with
@@ -134,9 +140,9 @@ let question_rows ?grade_delivery (session : Session.t) =
       (* The presentation's dispute row action reads these two values, so a
          row carries them exactly when the flow would take the dispute. *)
       let fields = match Session.dispute_standing session posed.question_id with
-        | Session.Disputable _ ->
+        | Session.Disputable _ when permitted ->
           fields @ [ "dispute", `Assoc [ "ask_id", `String posed.ask_id; "question_id", `String posed.question_id ] ]
-        | Session.Not_answered | Session.Grade_waiting _ -> fields in
+        | Session.Disputable _ | Session.Not_answered | Session.Grade_waiting _ -> fields in
       let title = match verdict with
         | Grading.Correct -> "맞음"
         | Grading.Incorrect -> "틀림"

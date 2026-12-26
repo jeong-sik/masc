@@ -39,13 +39,19 @@ let pending_id = function
   | Open_ask (_, ask_id) -> ask_id
 
 let resolve ?scopes store sessions entry =
-  let session = match entry with
-    | Next_read session | Pending_author (session, _) | Pending_grade (session, _) | Open_ask (session, _) -> session in
-  let* () = match scopes with
-    | Some active when not (Operator_quiz_parts.Study.covers active session.study) ->
+  (* The operator can still answer a question that was already posed.
+     A grade it needs will have to pass its own grant check before leaving
+     the worker. An unbound worker exposes no retained request. *)
+  let* present = match scopes, entry with
+    | Some [], _ -> Error (`Invalid_binding "the worker has not observed the record grants")
+    | Some active, Pending_grade (session, _) ->
+      (* A withheld grade stays pending and the question reports grants_changed. *)
+      Ok (Operator_quiz_parts.Study.covers active session.study)
+    | Some active, (Next_read session | Pending_author (session, _))
+      when not (Operator_quiz_parts.Study.covers active session.study) ->
       Error (`Invalid_binding ("the original record grants are not active for " ^ session.session_id))
-    | Some _ | None -> Ok () in
-  match entry with
+    | Some _, (Next_read _ | Pending_author _ | Open_ask _) | None, _ -> Ok true in
+  if not present then Ok None else match entry with
   | Next_read session ->
     let* next = Store.next_read store session sessions in
     Ok (Option.map (fun request -> Read { session; request }) next)

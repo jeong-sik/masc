@@ -55,6 +55,18 @@ let read_row ~words ~source ~config ~meta =
     else unavailable Keeper_status_bridge.trace_changed_reason, reading
 ;;
 
+let failure_class_of_exn exn =
+  match System_error_class.classify_exn exn with
+  | (System_error_class.Fd_exhaustion
+    | System_error_class.Disk_exhaustion
+    | System_error_class.Permission_denied
+    | System_error_class.Connection_refused
+    | System_error_class.Timeout) as cls ->
+    System_error_class.to_short_tag cls
+  | System_error_class.Other _ ->
+    Printexc.exn_slot_name exn
+;;
+
 let observe_row ~words ~source ~config ~meta =
   try read_row ~words ~source ~config ~meta with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -63,8 +75,11 @@ let observe_row ~words ~source ~config ~meta =
     Log.Dashboard.warn
       "operator snapshot trust compact failed for keeper %s: %s"
       meta.Keeper_meta_contract.name
-      detail;
-    unavailable detail, Keeper_status_bridge.observe_runtime config meta
+      (failure_class_of_exn exn);
+    let visible_detail =
+      if words then detail else "the Keeper's runtime trust could not be read"
+    in
+    unavailable visible_detail, Keeper_status_bridge.observe_runtime config meta
 ;;
 
 let keeper_runtime_trust_observation ~words ~config ~meta =

@@ -2,6 +2,11 @@
     whether the reader of a row may read its Keeper
     ({!Keeper_runtime_trust_snapshot.summary_json}). *)
 
+val failure_class_of_exn : exn -> string
+(** Stable classification of an exception for shared dashboard logs: returns a
+    {!System_error_class.to_short_tag} for classified OS/runtime errors and
+    {!Printexc.exn_slot_name} otherwise, without quoting exception payloads. *)
+
 val keeper_runtime_trust_observation :
   words:bool ->
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->

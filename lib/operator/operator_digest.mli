@@ -54,8 +54,8 @@ val digest_json :
   (Yojson.Safe.t, string) result
 (** What needs an operator's attention now: the workspace health, the
     attention rows and the pending confirmations. [read_errors] names what
-    could not be read, and the log says why; the rows are then the ones that
-    could. Computed on the worker pool.
+    could not be read, and the shared log records the failure classification;
+    the rows are then the ones that could. Computed on the worker pool.
 
     [caller] is who reads it. Every Keeper that needs attention has its row. The
     row of a Keeper that [caller] may not read

@@ -339,7 +339,7 @@ that this workspace is ready to upgrade.
 
 1. Keep the current binary and take a consistent backup of the workspace
    with writers stopped. Keep each Keeper's snapshot, transition journal and
-   reaction ledger together.
+   reaction ledger together with its turn log and Memory files.
 2. Run the existing binary, which still reads the full event. Let the affected
    Keeper process its pending work and project its outstanding transitions
    through the normal runtime. The latest projected transition still keeps its
@@ -347,6 +347,7 @@ that this workspace is ready to upgrade.
    turn complete and project its transition so it takes the latest slot. The
    runtime checkpoints those transitions before retiring their journal. Keep
    unrelated pending events in the queue for normal processing.
+   A turn that consumes a pending event can record it in the turn log.
 3. Stop the writers again and run the **replacement** build's
    `validate-stores --base-path /path/to/workspace` against the same workspace.
    Upgrade only after it passes. If it still refuses a file, keep the old
@@ -354,6 +355,19 @@ that this workspace is ready to upgrade.
    clear the queue, truncate its journal, or accept quarantine to pass the
    check. Those operations can discard unrelated pending work and replay
    evidence.
+
+Check the `keeper turn log` result even when the queue passes. The audit reads
+every complete line in `.masc/keepers/<keeper>/turns.jsonl` and reports the
+Keeper and byte offset of the first refusal. An opening with a `composition`
+stimulus fails this check. If the tail read reaches that opening, the recorder
+leaves the file intact and cannot append the next event. A later closing line
+can bound the tail read, so a successful append alone cannot clear the file
+for deployment.
+
+If the audit refuses the log, keep the workspace on its existing build.
+The turn log is `Preflight_only`. Restart and `--accept-store-quarantine`
+leave it in place. Keep the original bytes and offsets that Memory refers to.
+To start fresh, use a separate base path and retain the original workspace.
 
 ### Keeper reaction ledgers
 

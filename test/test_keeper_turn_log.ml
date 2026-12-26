@@ -326,11 +326,6 @@ let test_rejections () =
     ~path:[ Wire_field "stimuli"; Wire_index 0; Wire_field "kind" ]
     ~reason:(Unknown_token "woke")
     (replace_once ~old:{|"kind":"bootstrap"|} ~by:{|"kind":"woke"|} woken_text);
-  expect_rejected "a removed composition cannot open a turn"
-    ~path:[ Wire_field "stimuli"; Wire_index 0; Wire_field "kind" ]
-    ~reason:(Unknown_token "composition")
-    (replace_once ~old:{|{"kind":"bootstrap"}|}
-       ~by:{|{"kind":"composition","request":"request-2","tool":"compose"}|} woken_text);
   expect_rejected "a stimulus with another kind's fields"
     ~path:[ Wire_field "stimuli"; Wire_index 1 ]
     ~reason:(Field_set_mismatch { missing = []; unexpected = [ "from"; "request" ] })

@@ -420,6 +420,70 @@ let test_restored_prefix =
   finish place current Writer.Completed
 ;;
 
+let test_unreadable_opening =
+  in_workspace
+  @@ fun place ->
+  let module D = Masc.Keeper_durable_store in
+  let module Turns = Masc.Keeper_turn_log_store in
+  let base_path = place.base_path in
+  let place = { place with keepers_dir = Common.keepers_runtime_dir_of_base ~base_path } in
+  let scan =
+    match D.preflight_scan D.Id.Turn_log with
+    | Some scan -> scan
+    | None -> fail "the deployment check did not include the turn log"
+  in
+  let checked () =
+    match D.run scan ~base_path with
+    | Ok report -> report.rows, report.refused
+    | Error detail -> fail detail
+  in
+  let original_id = Log.Log_id.fresh () in
+  must "start the existing log"
+    (Recorder.record ~at:99.0 ~new_log_id:original_id place Writer.Process_start);
+  let first = admitted place 1 in
+  finish place first Writer.Completed;
+  check (pair int int) "the original log passes preflight" (3, 0) (checked ());
+  let started, opened, closed =
+    match log_lines place with
+    | [ (Log.Log_started _ as start); (Log.Opened _ as opening); (Log.Closed _ as ending) ] ->
+      start, opening, ending
+    | _ -> fail "expected one complete turn"
+  in
+  let row line = Yojson.Safe.to_string (Codec.to_json line) ^ "\n" in
+  let fields = Yojson.Safe.Util.to_assoc (Codec.to_json opened) in
+  let stimulus =
+    Yojson.Safe.from_string {|{"kind":"composition","request":"request-2","tool":"compose"}|}
+  in
+  let opening = `Assoc (("stimuli", `List [ stimulus ]) :: List.remove_assoc "stimuli" fields) in
+  let prefix = row started in
+  let unfinished = prefix ^ Yojson.Safe.to_string opening ^ "\n" in
+  let path = log_path place in
+  Fs_compat.save_file path unfinished;
+  check (pair int int) "preflight refuses the opening" (2, 1) (checked ());
+  (match admit place 2 with
+   | Error (Recorder.Tail_unread (Turns.Row_undecodable { offset; reason = Turns.Malformed error })) ->
+     let open Masc.Keeper_memory_os_types in
+     check int "the opening starts here" (String.length prefix) offset;
+     check bool "the stimulus kind is unknown" true
+       (error = { path = [ Wire_field "stimuli"; Wire_index 0; Wire_field "kind" ]
+                ; reason = Unknown_token "composition" })
+   | Error error -> fail (Recorder.not_recorded_to_string error)
+   | Ok _ -> fail "admission skipped an unreadable opening");
+  check string "the failed attempt preserves every byte" unfinished (Fs_compat.load_file path);
+  (* The same turn in a file where the writer had already closed it.
+     The closing line still points to the same byte in the file. *)
+  let complete = unfinished ^ row closed in
+  Fs_compat.save_file path complete;
+  (match admitted place 2 with
+   | Writer.Recorded { log_id = id; opened; _ } ->
+     check bool "continue the same log" true (Log.Log_id.equal original_id id);
+     check int "append after the closing line" (String.length complete) opened
+   | Writer.Not_recorded -> fail "the closing line bounds the tail read");
+  check string "the previous turn is intact" complete
+    (String.sub (Fs_compat.load_file path) 0 (String.length complete));
+  check (pair int int) "preflight still reads the entire file" (4, 1) (checked ())
+;;
+
 let test_what_is_not_written =
   in_workspace
   @@ fun place ->
@@ -465,6 +529,8 @@ let () =
         ; test_case "cut and reuse within the log" `Quick test_restored_prefix
         ; test_case "same offset in another log" `Quick test_reused_offset
         ; test_case "what is not written" `Quick test_what_is_not_written
+        ; test_case "an unreadable opening at the tail or behind a close" `Quick
+            test_unreadable_opening
         ] )
     ]
 ;;

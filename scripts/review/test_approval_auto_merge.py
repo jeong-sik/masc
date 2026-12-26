@@ -70,8 +70,6 @@ class FakeGitHub:
         self.files, self.file_page_size = {}, 100
         self.commit_page_size = 100
         self.mutations = []
-        # task-4046: the freeze skip leaves its reason as a pull request comment.
-        self.comments = []
         self.list_page_size = 100
         self.omit_detail_stack = False
         self.open_rows = None
@@ -187,9 +185,6 @@ class FakeGitHub:
             if kwargs.get('check'):
                 result.check_returncode()
             return result
-        if command[:2] == ['gh', 'api'] and command[2].startswith(PREFIX + '/issues/'):
-            self.comments.append(command)
-            return subprocess.CompletedProcess(command, 0, '{}', '')
         return subprocess.CompletedProcess(command, 0, self.output(command), '')
 
     def check_output(self, command, **kwargs):
@@ -452,7 +447,7 @@ class AutomaticMergeAdmission(unittest.TestCase):
 
     def test_only_the_first_unmerged_layer_from_the_top_is_read_to_find_the_top(self):
         with FakeGitHub(['merged', 'open', 'open']) as github:
-            top = MERGE.top_pull(REPO, 102)
+            top, _ = MERGE.select_top(REPO, 102)
         self.assertEqual(top['number'], 103)
         self.assertNotIn(PREFIX + '/pulls/101', github.counts)
 
@@ -465,7 +460,7 @@ class AutomaticMergeAdmission(unittest.TestCase):
                 if path == PREFIX + '/pulls/102':
                     github.pulls[102].update(state='closed', merged=True)
             github.hook = merge_top
-            top = MERGE.top_pull(REPO, 101)
+            top, _ = MERGE.select_top(REPO, 101)
         self.assertEqual(top['number'], 101)
 
     def test_an_admitted_stack_reads_only_its_top_pull_request(self):
@@ -692,12 +687,13 @@ class SkippedTypeCheck(unittest.TestCase):
                 MERGE.prepare(REPO, 101)
 
 
-def run_worker(number):
+def run_worker(number, *options, receipt=None):
     """One worker run for a pull request, as the workflow starts it."""
     environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                   'DISPATCH_PR': str(number), 'DISPATCH_RECEIPT': '', 'GITHUB_STEP_SUMMARY': ''}
+                   'DISPATCH_PR': str(number), 'DISPATCH_STACK': '', 'GITHUB_STEP_SUMMARY': '',
+                   'DISPATCH_RECEIPT': '' if receipt is None else json.dumps(receipt)}
     output = io.StringIO()
-    with patch.dict(os.environ, environment), patch.object(sys, 'argv', ['auto-merge']), \
+    with patch.dict(os.environ, environment), patch.object(sys, 'argv', ['auto-merge', *options]), \
          redirect_stdout(output), redirect_stderr(io.StringIO()):
         code = MERGE.main()
     return code, output.getvalue()
@@ -2356,8 +2352,7 @@ class QuotaRedispatchOnFailure(unittest.TestCase):
              patch.object(MERGE, 'requested_quota_retry', return_value=quota_retry), \
              patch.dict(os.environ, {'GITHUB_REPOSITORY': REPO,
                                      'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                                     'DISPATCH_PR': '101',
-                                     'MASC_RELEASE_FREEZE': '0'}), \
+                                     'DISPATCH_PR': '101'}), \
              patch.object(MERGE.time, 'time', return_value=1_000_000.0), \
              patch.object(MERGE.time, 'sleep',
                           side_effect=lambda seconds: sleeps.append(seconds)), \
@@ -2399,123 +2394,45 @@ class QuotaRedispatchOnFailure(unittest.TestCase):
         self.assertEqual(commands, [])
 
 
-class ReleaseFreezeGate(unittest.TestCase):
-    """task-4046: the repository variable MASC_RELEASE_FREEZE=1 stops new
-    merge submissions mechanically. A scope whose top pull carries the
-    freeze-exempt label is still admitted; without the label the skip reason
-    is left on the pull request, and no reservation or request happens. A
-    receipt still being followed only observes a request an earlier run
-    already submitted, so it stays above the gate. The arming pass still
-    runs its safety disarm while frozen, and the hold lands only where a
-    submission would have happened: a merged scope's `closed` event keeps
-    its ordinary wake path (#54644 review)."""
-
-    def run_frozen(self, number, value='1', argv=('auto-merge',), receipt=None):
-        environment = {'GITHUB_REPOSITORY': REPO,
-                       'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': str(number),
-                       'DISPATCH_RECEIPT': '' if receipt is None else json.dumps(receipt),
-                       'GITHUB_STEP_SUMMARY': '',
-                       'MASC_RELEASE_FREEZE': value}
-        output = io.StringIO()
-        with patch.dict(os.environ, environment), \
-             patch.object(sys, 'argv', list(argv)), \
-             redirect_stdout(output), redirect_stderr(io.StringIO()):
-            code = MERGE.main()
-        return code, output.getvalue()
-
-    @staticmethod
-    def final_json(output):
-        """The worker can emit several JSON documents; the last one is final."""
-        decoder = json.JSONDecoder()
-        index, last = 0, None
-        while index < len(output):
-            while index < len(output) and output[index] in ' \n\t\r':
-                index += 1
-            if index >= len(output):
-                break
-            last, index = decoder.raw_decode(output, index)
-        return last
-
-    def test_a_frozen_run_makes_no_merge_request_and_leaves_the_reason(self):
+class WorkerDispatch(unittest.TestCase):
+    def test_ready_pr_reserves_once_while_release_is_open(self):
         with FakeGitHub() as github:
-            code, output = self.run_frozen(101)
-            result = self.final_json(output)
-        self.assertEqual((code, result['status']), (0, 'held'))
-        self.assertIn('release freeze', result['reason'])
-        self.assertIn('MASC_RELEASE_FREEZE=1', result['reason'])
-        self.assertIn('freeze-exempt', result['reason'])
-        # No reservation, no queue request: the hold lands where arming
-        # would have happened, so the run writes nothing. The reads are the
-        # arming pass's own plan reads — the safety disarm while frozen
-        # needs them to tell a would-be submission from a scope whose
-        # conditions already fail (#54644 review).
+            release = dict(github.pulls[101], number=102,
+                           head={'ref': 'release/v1.2.3', 'sha': sha(102), 'repo': HOME})
+            github.pulls[102] = release
+            for _ in range(2):
+                code, output = run_worker(101)
+                self.assertEqual(code, 0, output)
+                self.assertIsNotNone(github.pulls[101]['auto_merge'])
+            self.assertIsNone(release['auto_merge'])
+        self.assertEqual(github.mutations, [
+            ['gh', 'pr', 'merge', '101', '--repo', REPO,
+             '--auto', '--squash', '--match-head-commit', sha(101)]])
+        self.assertFalse(any('/actions/variables/' in path for path in github.counts))
+
+    def test_draft_and_release_candidate_remain_manual(self):
+        for change in ('draft', 'release'):
+            with self.subTest(change=change), FakeGitHub() as github, \
+                 patch.object(MERGE, 'submit') as submit:
+                if change == 'draft':
+                    github.pulls[101]['draft'] = True
+                else:
+                    github.pulls[101]['head']['ref'] = 'release/v1.2.3'
+                code, output = run_worker(101)
+                self.assertEqual((code, json.loads(output)['status']), (0, 'held'))
+                self.assertEqual(github.mutations, [])
+                submit.assert_not_called()
+
+    def test_a_dry_run_makes_no_reservation(self):
+        with FakeGitHub() as github:
+            code, output = run_worker(101, '--dry-run')
+        self.assertEqual((code, json.loads(output)['result']['status']), (0, 'eligible_dry_run'))
         self.assertEqual(github.mutations, [])
-        self.assertFalse(any(path.startswith(PREFIX + '/compare/')
-                             for path in github.counts))
-        # The skip reason stays in the run log (this JSON) and on the request.
-        self.assertEqual(len(github.comments), 1)
-        command = github.comments[0]
-        self.assertEqual(command[:3], ['gh', 'api', f'{PREFIX}/issues/101/comments'])
-        self.assertIn('MASC_RELEASE_FREEZE=1', command[-1])
-        self.assertIn('freeze-exempt', command[-1])
 
-    def test_the_exempt_label_on_the_scope_top_admits_the_scope(self):
-        with FakeGitHub() as github:
-            github.pulls[101]['labels'] = [{'name': 'freeze-exempt'}]
-            code, output = self.run_frozen(101)
-            result = self.final_json(output)
-        self.assertEqual((code, result['status']), (0, 'auto_merge_enabled'))
-        self.assertEqual(github.mutations,
-                         [['gh', 'pr', 'merge', '101', '--repo', REPO,
-                           '--auto', '--squash', '--match-head-commit', sha(101)]])
-        self.assertEqual(github.comments, [])
-
-    def test_the_label_is_read_from_the_scope_top_not_the_requested_layer(self):
-        with FakeGitHub(['open', 'open']) as github:
-            github.pulls[102]['labels'] = [{'name': 'freeze-exempt'}]
-            self.assertTrue(MERGE.freeze_exempt_pull(REPO, 101))
-        with FakeGitHub(['open', 'open']) as github:
-            github.pulls[101]['labels'] = [{'name': 'freeze-exempt'}]
-            self.assertFalse(MERGE.freeze_exempt_pull(REPO, 101))
-        with FakeGitHub(['merged', 'merged', 'merged']) as github:
-            # A scope that has already merged holds before a label matters.
-            self.assertFalse(MERGE.freeze_exempt_pull(REPO, 102))
-            member_reads = {path: count for path, count in github.counts.items()
-                            if path.startswith(PREFIX + '/pulls/')}
-            self.assertEqual(member_reads, {PREFIX + '/pulls/102': 1})
-
-    def test_any_other_variable_value_leaves_the_worker_untouched(self):
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': '0'}
-        output, errors = io.StringIO(), io.StringIO()
-        with FakeGitHub() as github, patch.dict(os.environ, environment), \
-             patch.object(sys, 'argv', ['auto-merge']), \
-             redirect_stdout(output), redirect_stderr(errors):
-            code = MERGE.main()
-        self.assertEqual((code, self.final_json(output.getvalue())['status']),
-                         (0, 'auto_merge_enabled'))
-        self.assertEqual(github.comments, [])
-        # '0' is the documented off state: it stays off the stderr path too.
-        self.assertNotIn('release-freeze', errors.getvalue())
-
-    def test_a_dry_run_stays_inspectable_during_the_freeze(self):
-        with FakeGitHub() as github:
-            code, output = self.run_frozen(101, argv=('auto-merge', '--dry-run'))
-            result = self.final_json(output)
-        self.assertEqual((code, result['result']['status']), (0, 'eligible_dry_run'))
-        self.assertEqual(github.mutations, [])
-        self.assertEqual(github.comments, [])
-
-    def test_a_frozen_receipt_still_follows_an_already_submitted_request(self):
+    def test_a_receipt_follows_an_already_submitted_request(self):
         receipt = {'uuid': UUID, 'pr': 102, 'head': sha(102), 'members': [101, 102],
                    'since': 1.0}
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '102', 'DISPATCH_RECEIPT': json.dumps(receipt),
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': '1'}
-        with patch.dict(os.environ, environment), patch.object(sys, 'argv', ['auto-merge']), \
-             patch.object(MERGE, 'auto_merge_default') as arm, \
+        with patch.object(MERGE, 'auto_merge_default') as arm, \
              patch.object(MERGE, 'prepare') as admit, \
              patch.object(MERGE, 'read', return_value={'status': 'enqueued'}) as read, \
              patch.object(MERGE, 'open_pulls', return_value=[]), \
@@ -2526,199 +2443,26 @@ class ReleaseFreezeGate(unittest.TestCase):
              patch.object(MERGE, 'delete_merged_heads', return_value=[]), \
              patch.object(MERGE, 'close_linked_issues', return_value=[]), \
              patch.object(MERGE.subprocess, 'run') as run, \
-             patch.object(MERGE.time, 'sleep') as pause, \
-             redirect_stdout(io.StringIO()) as output:
-            code = MERGE.main()
+             patch.object(MERGE.time, 'sleep') as pause:
+            code, output = run_worker(102, receipt=receipt)
+        run.assert_not_called()
+        pause.assert_not_called()
         arm.assert_not_called()
         admit.assert_not_called()
         read.assert_called_once_with(PREFIX + f'/pulls/102/merge-async/{UUID}')
         self.assertEqual(code, 0)
-        self.assertIn('"status": "merged"', output.getvalue())
+        self.assertEqual(json.loads(output)['result']['status'], 'merged')
 
-    def test_the_variable_read_from_the_repository_freezes_without_env(self):
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': ''}
-        reads, output = [], io.StringIO()
-        with FakeGitHub() as github:
-            def read(path):
-                reads.append(path)
-                if path == PREFIX + '/actions/variables/MASC_RELEASE_FREEZE':
-                    return {'value': '1'}
-                return json.loads(github.output(['gh', 'api', path]))
-            with patch.dict(os.environ, environment), \
-                 patch.object(sys, 'argv', ['auto-merge']), \
-                 patch.object(MERGE, 'read', side_effect=read), \
-                 redirect_stdout(output), redirect_stderr(io.StringIO()):
-                code = MERGE.main()
-        self.assertEqual((code, self.final_json(output.getvalue())['status']), (0, 'held'))
-        # The gate is the first read: no admission read happens before it.
-        self.assertEqual(reads[0], PREFIX + '/actions/variables/MASC_RELEASE_FREEZE')
-        self.assertEqual(len(github.comments), 1)
-
-    def test_a_missing_freeze_variable_is_the_quiet_off_state(self):
-        """task-4046 review: a variable that does not exist is the ordinary
-        off state — no freeze, no stderr line, no comment."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': ''}
-        output, errors = io.StringIO(), io.StringIO()
-        with FakeGitHub() as github:
-            def read(path):
-                if path == PREFIX + '/actions/variables/MASC_RELEASE_FREEZE':
-                    raise MERGE.GET.ApiFailure('variables', 404, {}, 'Not Found')
-                return json.loads(github.output(['gh', 'api', path]))
-            with patch.dict(os.environ, environment), \
-                 patch.object(sys, 'argv', ['auto-merge']), \
-                 patch.object(MERGE, 'read', side_effect=read), \
-                 redirect_stdout(output), redirect_stderr(errors):
-                code = MERGE.main()
-        self.assertEqual((code, self.final_json(output.getvalue())['status']),
-                         (0, 'auto_merge_enabled'))
-        self.assertEqual(github.comments, [])
-        self.assertNotIn('release-freeze', errors.getvalue())
-
-    def test_a_failed_freeze_variable_read_is_loud_and_fails_open(self):
-        """task-4046 review: the fail-open fallback names itself on stderr."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': ''}
-        output, errors = io.StringIO(), io.StringIO()
-        with FakeGitHub() as github:
-            def read(path):
-                if path == PREFIX + '/actions/variables/MASC_RELEASE_FREEZE':
-                    raise MERGE.GET.ApiFailure('variables', 403, {},
-                                               'Resource not accessible by integration')
-                return json.loads(github.output(['gh', 'api', path]))
-            with patch.dict(os.environ, environment), \
-                 patch.object(sys, 'argv', ['auto-merge']), \
-                 patch.object(MERGE, 'read', side_effect=read), \
-                 redirect_stdout(output), redirect_stderr(errors):
-                code = MERGE.main()
-        self.assertEqual((code, self.final_json(output.getvalue())['status']),
-                         (0, 'auto_merge_enabled'))
-        self.assertEqual(github.comments, [])
-        recorded = errors.getvalue()
-        self.assertIn('HTTP 403', recorded)
-        self.assertIn('Resource not accessible by integration', recorded)
-        self.assertIn('treating the release freeze as off', recorded)
-
-    def test_a_frozen_merged_scope_wakes_instead_of_leaving_a_freeze_comment(self):
-        """task-4046 review: the disarm path sits above the gate, so a
-        `closed` event on already-merged work keeps its ordinary wake path —
-        no freeze hold, no freeze comment."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': '1'}
-        output = io.StringIO()
+    def test_closed_event_for_merged_pr_wakes_main_without_a_reservation(self):
         with FakeGitHub(['merged']) as github, \
-             patch.dict(os.environ, environment), \
-             patch.object(sys, 'argv', ['auto-merge']), \
-             patch.object(MERGE, 'wake_main_build', return_value={'dispatched': True}), \
+             patch.object(MERGE, 'wake_main_build', return_value={'dispatched': True}) as wake, \
              patch.object(MERGE, 'delete_merged_heads', return_value=[]), \
-             patch.object(MERGE, 'close_linked_issues', return_value=[]), \
-             redirect_stdout(output), redirect_stderr(io.StringIO()):
-            code = MERGE.main()
-        result = self.final_json(output.getvalue())
+             patch.object(MERGE, 'close_linked_issues', return_value=[]):
+            code, output = run_worker(101)
         self.assertEqual(code, 0)
-        self.assertEqual(result['status'], 'held')
-        self.assertNotIn('release freeze', result['reason'])
-        self.assertIn('is not open and ready', result['reason'])
-        self.assertEqual(result['main_build'], {'dispatched': True})
-        self.assertEqual(github.comments, [])
+        wake.assert_called_once_with(REPO)
+        self.assertEqual(json.loads(output)['main_build'], {'dispatched': True})
         self.assertEqual(github.mutations, [])
-
-    def test_a_frozen_run_reclaims_an_armed_reservation_and_holds(self):
-        """task-4046 review: a reservation an earlier unfrozen run made is
-        taken back during the freeze — left armed it would let GitHub merge
-        on the required checks mid-freeze, and no run would ever reclaim it
-        — and the run still holds."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': '1'}
-        output = io.StringIO()
-        with FakeGitHub() as github:
-            github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
-            with patch.dict(os.environ, environment), \
-                 patch.object(sys, 'argv', ['auto-merge']), \
-                 redirect_stdout(output), redirect_stderr(io.StringIO()):
-                code = MERGE.main()
-        result = self.final_json(output.getvalue())
-        self.assertEqual((code, result['status']), (0, 'held'))
-        self.assertIn('release freeze', result['reason'])
-        self.assertEqual(github.mutations,
-                         [['gh', 'pr', 'merge', '101', '--repo', REPO,
-                           '--disable-auto']])
-        self.assertEqual(len(github.comments), 1)
-
-    def test_a_failed_reclaim_is_loud_and_the_hold_stands(self):
-        """task-4046 review: a reclaim that cannot run is one stderr line,
-        and the freeze hold stands anyway."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': '1'}
-        output, errors = io.StringIO(), io.StringIO()
-        with FakeGitHub() as github:
-            github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
-            upstream = MERGE.subprocess.run  # FakeGitHub's own interception
-            def run(command, **kwargs):
-                if '--disable-auto' in command:
-                    raise MERGE.subprocess.SubprocessError('gh died')
-                return upstream(command, **kwargs)
-            with patch.dict(os.environ, environment), \
-                 patch.object(sys, 'argv', ['auto-merge']), \
-                 patch.object(MERGE.subprocess, 'run', side_effect=run), \
-                 redirect_stdout(output), redirect_stderr(errors):
-                code = MERGE.main()
-        result = self.final_json(output.getvalue())
-        self.assertEqual(result['status'], 'held')
-        self.assertIn('release freeze', result['reason'])
-        self.assertIn('could not reclaim the armed reservation on #101',
-                      errors.getvalue())
-        self.assertIn('gh died', errors.getvalue())
-
-    def test_an_unrecognized_env_value_is_loud_and_off(self):
-        """task-4046 review: an environment value the reader does not know
-        leaves one stderr line instead of failing open silently."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': 'true'}
-        output, errors = io.StringIO(), io.StringIO()
-        with FakeGitHub() as github, patch.dict(os.environ, environment), \
-             patch.object(sys, 'argv', ['auto-merge']), \
-             redirect_stdout(output), redirect_stderr(errors):
-            code = MERGE.main()
-        self.assertEqual((code, self.final_json(output.getvalue())['status']),
-                         (0, 'auto_merge_enabled'))
-        self.assertEqual(github.comments, [])
-        recorded = errors.getvalue()
-        self.assertIn('not 0 or 1', recorded)
-        self.assertIn('true', recorded)
-
-    def test_a_frozen_stack_scope_is_held_after_the_disarm_pass(self):
-        """task-4046 review: native stacks plan no reservation in the arming
-        pass, so their submission is held after `prepare` admitted them and
-        after the members' stale reservations were dropped."""
-        environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
-                       'DISPATCH_PR': '101', 'DISPATCH_RECEIPT': '',
-                       'GITHUB_STEP_SUMMARY': '', 'MASC_RELEASE_FREEZE': '1'}
-        output = io.StringIO()
-        with FakeGitHub() as github, \
-             patch.dict(os.environ, environment), \
-             patch.object(sys, 'argv', ['auto-merge']), \
-             patch.object(MERGE, 'auto_merge_default', return_value=None), \
-             patch.object(MERGE, 'prepare',
-                          return_value=(101, sha(101), [{'number': 101}])), \
-             patch.object(MERGE, 'submit') as submit, \
-             redirect_stdout(output), redirect_stderr(io.StringIO()):
-            code = MERGE.main()
-        submit.assert_not_called()
-        result = self.final_json(output.getvalue())
-        self.assertEqual(result['status'], 'held')
-        self.assertIn('release freeze', result['reason'])
-        self.assertIn('MASC_RELEASE_FREEZE=1', result['reason'])
-        self.assertNotIn('"status": "admitted"', output.getvalue())
-        self.assertEqual(len(github.comments), 1)
 
 
 class ExpectedStackGuard(unittest.TestCase):

@@ -5216,7 +5216,7 @@
 
 (test
  (name test_lane_addon_records)
- (modules test_lane_addon_records)
+ (modules test_lane_addon_records lane_addon_record_fixture lane_addon_record_cursors)
  (libraries masc_test_deps masc.addon_records masc.time_codec goal_measure_fixture masc.goal_measure))
 
 (test

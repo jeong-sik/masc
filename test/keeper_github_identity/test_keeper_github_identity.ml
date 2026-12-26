@@ -597,19 +597,9 @@ let test_tool_projection_uses_safe_existing_identity () =
     | Ok path -> path
   in
   let hosts = Filename.concat host_dir "hosts.yml" in
-  let logged_in_as user token =
-    Printf.sprintf
-      "github.com:\n\
-      \    users:\n\
-      \        %s:\n\
-      \            oauth_token: %s\n\
-      \    git_protocol: https\n\
-      \    user: %s\n\
-      \    oauth_token: %s\n"
-      user token user token
-  in
-  let stored = logged_in_as "stored-user" "stored-token" in
-  write_file hosts stored;
+  write_file
+    hosts
+    "github.com:\n  user: stored-user\n  users:\n    stored-user:\n      oauth_token: stored-token\n";
   Unix.chmod hosts 0o600;
   let container_masc_dir = "/tmp/masc-runtime/.masc" in
   let container_dir = Github.container_config_dir ~container_masc_dir ~keeper_name in
@@ -646,9 +636,11 @@ let test_tool_projection_uses_safe_existing_identity () =
     ("[credential \"https://github.com\"]\n\thelper = \n\thelper = !gh auth git-credential\n"
      ^ "[credential \"https://gist.github.com\"]\n\thelper = \n\thelper = !gh auth git-credential\n")
     (read_file (Filename.concat docker_snapshot "gitconfig"));
-  write_file hosts (logged_in_as "changed-after-dispatch" "changed-token");
+  write_file
+    hosts
+    "github.com:\n  user: changed-after-dispatch\n  users:\n    changed-after-dispatch:\n      oauth_token: changed-token\n";
   Alcotest.(check string) "Docker snapshot is immutable across host login changes"
-    stored
+    "github.com:\n  user: stored-user\n  users:\n    stored-user:\n      oauth_token: stored-token\n"
     (read_file (Filename.concat docker_snapshot "hosts.yml"));
   docker_projection.cleanup ();
   Alcotest.(check bool) "Docker snapshot is cleaned" false
@@ -901,6 +893,14 @@ let test_a_login_edited_by_hand_reads_as_gh_reads_it () =
     ; ( "comments"
       , "# work\ngithub.com: # the public one\n    # someone\n    oauth_token: gho_edited # new\n" )
     ; "quotes", "\"github.com\":\n    user: 'someone'\n    oauth_token: \"gho_edited\"\n"
+    ; ( "listed-under-users-alone"
+      , "github.com:\n\
+        \    user: someone\n\
+        \    users:\n\
+        \        someone-else:\n\
+        \            oauth_token: gho_other\n\
+        \        someone:\n\
+        \            oauth_token: gho_edited\n" )
     ]
 ;;
 

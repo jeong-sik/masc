@@ -400,19 +400,40 @@ let hosts_yml_entry line =
            }))
 ;;
 
-(* The keys of a host stand in the column of its first line. An [oauth_token]
-   further in belongs to one account of its [users]. *)
-let token_in_use = function
+(* The keys of a mapping stand in the column of its first line. A line further
+   in belongs to the key above it. *)
+let own_scalar name = function
   | [] -> None
   | { column = own_column; _ } :: _ as entries ->
     List.find_map
       (fun { column; key; value } ->
          if Int.equal column own_column
-            && String.equal key "oauth_token"
+            && String.equal key name
             && yaml_scalar_has_value value
          then Some (unquoted value)
          else None)
       entries
+;;
+
+let entries_under name = function
+  | [] -> []
+  | { column = own_column; _ } :: _ as entries ->
+    let further_in { column; _ } = column > own_column in
+    (match
+       List.drop_while
+         (fun entry -> further_in entry || not (String.equal entry.key name))
+         entries
+     with
+     | [] -> []
+     | _ :: rest -> List.take_while further_in rest)
+;;
+
+let token_in_use host_entries =
+  match own_scalar "oauth_token" host_entries with
+  | Some _ as token -> token
+  | None ->
+    Option.bind (own_scalar "user" host_entries) (fun user ->
+      entries_under "users" host_entries |> entries_under user |> own_scalar "oauth_token")
 ;;
 
 (* git reads the name back from between quotes, in the gitconfig written from
@@ -439,11 +460,16 @@ let rec logins_of_entries = function
    its git has a credential helper for are all read from this one list.
 
    gh keeps every account a host was given under [users], each with its token,
-   and copies the token of the account in use to the host itself. It sends that
-   copy alone. A login as another account and [gh auth switch] replace the copy
+   names the one in use in [user] and copies its token to the host itself. A
+   login as another account and [gh auth switch] change the name and the copy
    and leave the accounts listed, so a token found under [users] may be one
-   nobody uses any more. A host whose accounts have tokens while it has none
-   itself is not logged in here: gh in a sandbox finds none for it either.
+   nobody uses any more. gh sends the copy. For a host without one, as in a
+   file written by hand, it sends the token listed for the account in [user]
+   (measured with gh 2.106.0). When none is listed there, the host is not
+   logged in here, whatever the other accounts have. gh may still hold a token
+   for that account: in the keyring of this machine, which a sandbox does not
+   see, or as one it renews itself ([refreshable_oauth_token]), which masc does
+   not read.
 
    Read as gh reads it: any indentation, quotes, comments, and a space or a
    carriage return at the end of a line. A line that is no such mapping is an

@@ -27,15 +27,6 @@ open Result.Syntax
 
 (* -- The page itself. -- *)
 
-let script = "application/javascript; charset=utf-8"
-let page_text = "text/html; charset=utf-8"
-
-let names =
-  [ "", "index.html", page_text; "index.html", "index.html", page_text;
-    "dial.css", "dial.css", "text/css; charset=utf-8"; "mark.svg", "mark.svg", "image/svg+xml" ]
-  @ List.map (fun name -> name, name, script)
-      [ "app.js"; "report.js"; "listening.js"; "mixer.js"; "weather.js"; "player.js" ]
-
 (* A browser asks again each time, so nobody keeps the page of an older
    station. *)
 let file (path, name, mime) =
@@ -49,7 +40,7 @@ let file (path, name, mime) =
 let quiet = 15.
 
 let create ~clock ~mono station policy live =
-  let+ files = Masc_result_list.map file names in
+  let+ files = Masc_result_list.map file Radio_web_routes.names in
   { station; policy; live; files; now = (fun () -> Visits.seconds mono);
     hear = (fun listener -> Live.hear clock listener ~quiet); streams = Visits.create (); tokens = Visits.create () }
 

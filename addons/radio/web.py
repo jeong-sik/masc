@@ -53,6 +53,7 @@ from models import (
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, site_digest
 from search import Gaps, TrackSearcher
+from site_routes import STATIC_FILES
 from song_rotation import expand
 from spotify_bridge import SpotifySync
 from store import RadioStore
@@ -73,22 +74,6 @@ MAX_SSE_PER_IP = 8
 SSE_QUEUE_MAX = 32
 SSE_KEEPALIVE_SECONDS = 15.0
 HEARTBEAT_STALE_SECONDS = 15.0
-
-STATIC_FILES = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/dial.css": ("dial.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
-    "/report.js": ("report.js", "application/javascript; charset=utf-8"),
-    "/listening.js": ("listening.js", "application/javascript; charset=utf-8"),
-    "/mixer.js": ("mixer.js", "application/javascript; charset=utf-8"),
-    "/weather.js": ("weather.js", "application/javascript; charset=utf-8"),
-    "/provider_apis.js": ("provider_apis.js", "application/javascript; charset=utf-8"),
-    "/apple_music.js": ("apple_music.js", "application/javascript; charset=utf-8"),
-    "/mini.js": ("mini.js", "application/javascript; charset=utf-8"),
-    "/player.js": ("player.js", "application/javascript; charset=utf-8"),
-    "/mark.svg": ("mark.svg", "image/svg+xml"),
-}
 
 CSP = (
     "default-src 'self'; "

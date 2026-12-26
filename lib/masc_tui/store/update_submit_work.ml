@@ -66,6 +66,12 @@ let default_task_priority = 3
 
 let create_task (form : Form.t) =
   let* priority = Form.priority form "task_priority" in
+  let items key =
+    Form.raw_text form key
+    |> String.split_on_char '\n'
+    |> List.filter_map (fun line ->
+           match String.trim line with "" -> None | item -> Some item)
+  in
   Form.post form
     (Cmd.Post_task_create
        {
@@ -73,6 +79,8 @@ let create_task (form : Form.t) =
          priority = Option.value priority ~default:default_task_priority;
          description = Form.optional_text form "task_description";
          goal_id = Form.optional_text form "task_goal_id";
+         completion_contract = items "task_completion_contract";
+         required_evidence = items "task_required_evidence";
          expected_workspace = Model.expected_workspace_of form.m;
        })
 

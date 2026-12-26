@@ -401,6 +401,8 @@ type post_request =
       priority : int;
       description : string option;
       goal_id : string option;
+      completion_contract : string list;
+      required_evidence : string list;
       expected_workspace : Wire_common.expected_workspace option;
     }
   | Post_task_transition of {
@@ -1306,10 +1308,12 @@ let post_request_body = function
       Wire_personal_memory.retraction_body request
   | Post_github_token { token; hostname; _ } ->
       Wire_keeper_oauth.encode_github_token_body ~token ?hostname ()
-  | Post_task_create { title; priority; description; goal_id; expected_workspace } ->
+  | Post_task_create
+      { title; priority; description; goal_id; completion_contract; required_evidence;
+        expected_workspace } ->
       let arguments =
         Wire_tasks.encode_task_create ~title ~priority ?description ?goal_id
-          ?expected_workspace ()
+          ~completion_contract ~required_evidence ?expected_workspace ()
       in
       Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-task-create")
         ~tool_name:"masc_add_task" ~arguments

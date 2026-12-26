@@ -404,6 +404,81 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   Alcotest.(check int) "Tab keeps Knowledge_memory diff_scroll_offset clamped (0)"
     0 m_km_tab.knowledge.diff_scroll_offset
 
+let check_task_creation ~workspace m_tasks =
+  let edit event m = fst (Update.step ~now:t0 m event) in
+  let paste text = edit (Msg.Paste_text text) in
+  let tab = edit (Msg.Key_event (key Keymap.Input.Tab)) in
+  let backspace = edit (Msg.Key_event (key Keymap.Input.Backspace)) in
+  let submit m =
+    let next, commands = Update.step ~now:t0 m (Msg.Key_event (key Keymap.Input.Enter)) in
+    let posts =
+      Cmd.flatten commands
+      |> List.filter_map (function
+             | Cmd.Http_post { req; _ } -> Some (Cmd.post_request_body req)
+             | _ -> None)
+    in
+    next, posts
+  in
+  let refused m =
+    let next, posts = submit m in
+    match next.inline_modal, posts with
+    | Some { submitting = false; error = Some _; _ }, [] -> next
+    | _ -> Alcotest.fail "Invalid task input must stay editable without a write"
+  in
+  let title = "로그인 확인" in
+  let json =
+    Alcotest.testable (fun fmt value -> Yojson.Safe.pretty_print fmt value) Yojson.Safe.equal
+  in
+  let check_creation ~priority extra m =
+    let open Yojson.Safe.Util in
+    match submit m with
+    | _, [ body ] ->
+        let params = member "params" body in
+        Alcotest.(check string) "Task creation tool" "masc_add_task"
+          (member "name" params |> to_string);
+        let expected =
+          `Assoc
+            ([ "title", `String title; "priority", `Int priority ] @ extra
+             @ [ "expected_workspace", Wire_common.encode_expected_workspace workspace ])
+        in
+        Alcotest.check json "Task creation arguments" expected (member "arguments" params)
+    | _ -> Alcotest.fail "Submitting a task must issue exactly one write"
+  in
+  let opened = edit (Msg.Key_event (char_key "n")) m_tasks in
+  (match opened.nav.overlay with
+  | Some (Nav.Inline_action Nav.Task_create_form) -> ()
+  | _ -> Alcotest.fail "[n] on Work_tasks must open Task_create_form");
+  let titled = opened |> paste "   " |> refused |> paste title in
+  check_creation ~priority:3 [] titled;
+  let criteria =
+    titled |> tab |> backspace |> paste "9" |> refused |> backspace |> paste "1"
+    |> tab |> paste "g-1" |> tab |> paste "로그인 흐름 점검" |> tab
+  in
+  let detailed extra =
+    check_creation ~priority:1
+      ([ "description", `String "로그인 흐름 점검"; "goal_id", `String "g-1" ] @ extra)
+  in
+  detailed [] (criteria |> paste "  \n  " |> tab |> paste "\n ");
+  let conditions =
+    criteria |> paste "  로그인, 로그아웃 성공  "
+    |> edit (Msg.Key_event (key ~shift:true Keymap.Input.Enter))
+    |> paste "  다시 로그인 성공  " |> tab
+  in
+  let evidence m =
+    m |> paste "  성공, 실패 기록"
+    |> edit (Msg.Key_event (char_key ~ctrl:true "j"))
+    |> paste "  화면 캡처 \n  \n  요청 ID  "
+  in
+  let completion =
+    "completion_contract", `List [ `String "로그인, 로그아웃 성공"; `String "다시 로그인 성공" ]
+  in
+  let proof =
+    "required_evidence", `List [ `String "성공, 실패 기록"; `String "화면 캡처"; `String "요청 ID" ]
+  in
+  detailed [ "contract", `Assoc [ completion ] ] conditions;
+  detailed [ "contract", `Assoc [ proof ] ] (evidence (tab criteria));
+  detailed [ "contract", `Assoc [ completion; proof ] ] (evidence conditions)
+
 let test_work_and_board_crud_requests_and_guards () =
   (* 2. MCP 2026-07-28 envelope, goal measure parsing, and strict allowlist encoders *)
   (match Wire_goals.parse_goal_measure_input ~kind:"done_when" ~spec:"All CRUD wired" with
@@ -548,42 +623,7 @@ let test_work_and_board_crud_requests_and_guards () =
   in
   (* 4. Tasks tab: [n] Create Task, [c] Transition, [g] Link Goalless Task *)
   let m_tasks = { m_base with work = Work_store.set_tab Nav.Work_tasks m_base.work } in
-  let m_tc_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "n")) in
-  (match m_tc_open.nav.overlay with
-  | Some (Nav.Inline_action Nav.Task_create_form) -> ()
-  | _ -> Alcotest.fail "[n] on Work_tasks must open Task_create_form");
-  let m_tc_filled =
-    set_fields
-      [
-        ("task_title", "Add task CRUD");
-        ("task_priority", "1");
-        ("task_goal_id", "g-1");
-        ("task_description", "Wire modal to MCP");
-      ]
-      m_tc_open
-  in
-  let _, tc_cmds =
-    Update.step ~now:t0 m_tc_filled (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "Task_create_form emits Post_task_create" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_task_create
-                   {
-                     title = "Add task CRUD";
-                     priority = 1;
-                     goal_id = Some "g-1";
-                     description = Some "Wire modal to MCP";
-                     expected_workspace = Some _;
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten tc_cmds));
+  check_task_creation ~workspace:ws m_tasks;
   (* [c] opens Task_transition_form seeded with 'claim' for Todo; Right cycles to 'start' *)
   let m_tr_open, _ = Update.step ~now:t0 m_tasks (Msg.Key_event (char_key "c")) in
   (match m_tr_open.inline_modal with

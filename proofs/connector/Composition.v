@@ -133,33 +133,34 @@ End StoredMessage.
     head, so [List.find] reads the last change to one key. [valid] is
     the correspondence checked by [Keeper_late_approval.bind_to_journal].
     The host supplies decoded rows with exact key comparisons and
-    [in_window start now] from [Keeper_late_approval.age_at]. First the
+    [in_window duration start now] from [Keeper_late_approval.age_at].
+    The duration comes only from the question stored at timeout. First the
     answer must be in the question's lifetime, then the retry must be in
     the answer's lifetime. A Slack answer has a reviewer. A delivery or
     warning acknowledgement closes an attempt and leaves both keys alone. *)
 Module LateChat.
   Section History.
-    Context {Q K R T : Type}.
+    Context {Q K R T D : Type}.
     Variable same_wait : Q -> Q -> bool.
     Variable same_retry : K -> K -> bool.
-    Variable in_window : T -> T -> bool.
+    Variable in_window : D -> T -> T -> bool.
 
     Inductive row :=
-    | Noted (wait : Q) (key : K) (noted : T)
+    | Noted (wait : Q) (key : K) (noted : T) (duration : D)
     | Answer (wait : Q) (key : K) (reviewer : R) (yes : bool) (answered : T)
     | Consume (key : K)
     | Close.
 
     Definition changes_wait q r :=
       match r with
-      | Noted w _ _ | Answer w _ _ _ _ => same_wait q w
+      | Noted w _ _ _ | Answer w _ _ _ _ => same_wait q w
       | Consume _ | Close => false
       end.
 
     Definition changes_retry k r :=
       match r with
       | Answer _ key _ _ _ | Consume key => same_retry k key
-      | Noted _ _ _ | Close => false
+      | Noted _ _ _ _ | Close => false
       end.
 
     Definition question q older := List.find (changes_wait q) older.
@@ -168,7 +169,7 @@ Module LateChat.
       match rows with
       | [] => True
       | Answer q k _ _ _ :: older =>
-          (exists noted, question q older = Some (Noted q k noted)) /\ valid older
+          (exists noted duration, question q older = Some (Noted q k noted duration)) /\ valid older
       | _ :: older => valid older
       end.
 
@@ -182,8 +183,8 @@ Module LateChat.
             match r with
             | Answer q _ who true answered =>
                 match question q older with
-                | Some (Noted _ _ noted) =>
-                    if in_window noted answered && in_window answered now
+                | Some (Noted _ _ noted duration) =>
+                    if in_window duration noted answered && in_window duration answered now
                     then Some (q, who) else None
                 | _ => None
                 end
@@ -193,11 +194,11 @@ Module LateChat.
       end.
 
     Definition source k now rows q who : Prop :=
-      exists newer older noted answered,
+      exists newer older noted answered duration,
         rows = newer ++ Answer q k who true answered :: older /\
         Forall (fun r => changes_retry k r = false) newer /\
-        question q older = Some (Noted q k noted) /\
-        in_window noted answered = true /\ in_window answered now = true.
+        question q older = Some (Noted q k noted duration) /\
+        in_window duration noted answered = true /\ in_window duration answered now = true.
 
     Hypothesis retry_exact : forall a b, same_retry a b = true <-> a = b.
 
@@ -207,19 +208,19 @@ Module LateChat.
       induction rows as [|r rest IH]; intros Valid Found; [discriminate|].
       cbn [approval] in Found.
       destruct (changes_retry k r) eqn:Changes.
-      - destruct r as [w key stamp|w key person yes answered|key|]; try discriminate Found.
+      - destruct r as [w key stamp span|w key person yes answered|key|]; try discriminate Found.
         destruct yes; [|discriminate Found].
         cbn [changes_retry] in Changes. apply retry_exact in Changes. subst key.
-        cbn [valid] in Valid. destruct Valid as [[noted Asked] _].
+        cbn [valid] in Valid. destruct Valid as [[noted [duration Asked]] _].
         cbv beta iota in Found. rewrite Asked in Found. cbv beta iota in Found.
-        destruct (in_window noted answered && in_window answered now) eqn:Timely;
+        destruct (in_window duration noted answered && in_window duration answered now) eqn:Timely;
           [|discriminate Found].
         injection Found as Wait By. subst w person.
-        exists [], rest, noted, answered. split; [reflexivity|]. split; [constructor|].
+        exists [], rest, noted, answered, duration. split; [reflexivity|]. split; [constructor|].
         split; [exact Asked | exact (proj1 (andb_true_iff _ _) Timely)].
       - assert (Earlier : valid rest) by (destruct r; cbn [valid] in Valid; tauto).
-        destruct (IH Earlier Found) as [newer [older [noted [answered [Rows [Quiet Asked]]]]]].
-        exists (r :: newer), older, noted, answered. split; [rewrite Rows; reflexivity|].
+        destruct (IH Earlier Found) as [newer [older [noted [answered [duration [Rows [Quiet Asked]]]]]]].
+        exists (r :: newer), older, noted, answered, duration. split; [rewrite Rows; reflexivity|].
         split; [constructor; assumption | exact Asked].
     Qed.
 
@@ -234,9 +235,21 @@ Module LateChat.
       - cbn [app approval]. rewrite Unchanged. exact IH.
     Qed.
 
-    Theorem an_untimely_answer_supersedes_earlier_approvals k q who noted answered now older :
-      question q older = Some (Noted q k noted) ->
-      in_window noted answered = false ->
+    Theorem recorded_intervals_exact k q who noted duration answered now older :
+      question q older = Some (Noted q k noted duration) ->
+      (approval k now (Answer q k who true answered :: older) = Some (q, who) <->
+       in_window duration noted answered = true /\ in_window duration answered now = true).
+    Proof.
+      intros Asked. cbn [approval changes_retry].
+      rewrite (proj2 (retry_exact k k) eq_refl), Asked.
+      cbv beta iota. rewrite <- andb_true_iff.
+      destruct (in_window duration noted answered && in_window duration answered now);
+        intuition discriminate.
+    Qed.
+
+    Theorem an_untimely_answer_supersedes_earlier_approvals k q who noted duration answered now older :
+      question q older = Some (Noted q k noted duration) ->
+      in_window duration noted answered = false ->
       approval k now (Answer q k who true answered :: older) = None.
     Proof.
       intros Asked Late. cbn [approval changes_retry].
@@ -354,11 +367,11 @@ Module LiveChat.
         recovered from disk still has to pass both live checks surrounding
         publication. The caller supplies the same retry identity to the
         journal and to the two checks. *)
-    Theorem a_late_approval_still_needs_the_owner {Q K T : Type}
+    Theorem a_late_approval_still_needs_the_owner {Q K T D : Type}
         (same_wait : Q -> Q -> bool) (same_retry : K -> K -> bool)
-        (in_window : T -> T -> bool)
+        (in_window : D -> T -> T -> bool)
         (retry_exact : forall a b, same_retry a b = true <-> a = b)
-        (rows : list (@LateChat.row Q K (W.identity P S) T)) k q now before after :
+        (rows : list (@LateChat.row Q K (W.identity P S) T D)) k q now before after :
       LateChat.valid same_wait rows ->
       LateChat.approval same_wait same_retry in_window k now rows = Some (q, reviewer) ->
       accepts before && accepts after = true ->

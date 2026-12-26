@@ -334,6 +334,12 @@ let test_restored_slack_answers_must_close_their_question () =
   in
   exercise "answer without the timeout" [ answer ];
   exercise "answer before the timeout" [ answer; note ];
+  let invalid_window value =
+    let fields = List.remove_assoc "window_sec" (Yojson.Safe.Util.to_assoc note) in
+    exercise "invalid window cannot authorize a retry"
+      [ `Assoc (("window_sec", value) :: fields); answer ]
+  in
+  List.iter invalid_window [`Float (-1.); `Int 0; `String "1"; `Null];
   let change_time offset =
     let at = Yojson.Safe.Util.to_number (List.assoc "at" fields) in
     let noted = Yojson.Safe.Util.to_assoc note in
@@ -379,7 +385,8 @@ let test_restored_slack_answers_must_close_their_question () =
     check int "the uncertain attempt is still visible" 1 (Late.journal_uncertain again)
   in
   check_interval "answer predating its question" (change_time 1.);
-  check_interval "new answer to an expired question" (change_time (-. Late.ttl_sec -. 1.));
+  check_interval "new answer to an expired question"
+    (change_time (-. Late.configured_window_sec () -. 1.));
   exercise "answer after consumption" ([ note; answer ] @ spent @ [ answer ]);
   exercise "Slack answer without a reviewer" [ note; `Assoc (List.remove_assoc "reviewer" fields) ];
   List.iter (fun (key, value) -> exercise key [ note; replace key value ])
@@ -677,7 +684,7 @@ let test_an_ask_that_timed_out_long_ago_cannot_be_answered () =
         "an ask older than the operator's moment is reaped before it can be \
          answered"
         Late.No_matching_ask
-        (Late.remember_late late ~approval_id ~now:(1000.0 +. Late.ttl_sec +. 1.0)
+        (Late.remember_late late ~approval_id ~now:(1000.0 +. Late.configured_window_sec () +. 1.0)
            ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call-old"
            ~actor:"mode-operator" Registry.Approve ()))
 
@@ -805,13 +812,66 @@ let test_a_remembered_answer_does_not_cross_keepers () =
 
 (* ── staleness ────────────────────────────────────────────────────── *)
 
+let test_deadline_is_captured_at_timeout () =
+  with_journal @@ fun ~clock:_ ~journal:_ ~make:_ ~remove:_ ~base_path ->
+  let tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let tool_call_id = "one-call" and approval_id = "one-question" in
+  let configured = ref 0. in
+  let recover now =
+    let store = Late.create ~read_window_sec:(fun () -> !configured) () in
+    Late.bind_to_journal ~base_path ~now store;
+    check bool "window restored without a journal error" true (Late.journal_error store = None);
+    store
+  in
+  let note store id =
+    Late.note_timed_out store ~base_path ~keeper_name:keeper ~tool_call_id
+      ~approval_id:id ~tool_name ~args ~now:10. ()
+  and deadline store id =
+    Late.pending_deadline store ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id:id
+  and answer store now id =
+    Late.remember_late store ~base_path ~keeper_name:keeper ~tool_call_id
+      ~approval_id:id ~actor:"operator" Registry.Approve ~now ()
+  and take store now =
+    Late.take store ~base_path ~keeper_name:keeper ~tool_name ~args ~now ()
+  in
+  let store = recover 10. in
+  note store "disabled";
+  check remember_outcome "zero disables even an immediate answer" Late.No_matching_ask
+    (answer store 10. "disabled");
+  configured := 0.375;
+  note store approval_id;
+  configured := 60.;
+  let closes_at = 10.375 in
+  check (option (float 0.)) "a live prompt reads the original deadline" (Some closes_at)
+    (deadline store approval_id);
+  check (option (float 0.)) "a different call cannot borrow the deadline" None
+    (Late.pending_deadline store ~base_path ~keeper_name:keeper ~tool_call_id:"other" ~approval_id);
+  check remember_outcome "restart cannot revive a disabled wait" Late.No_matching_ask
+    (answer (recover 10.) 10. "disabled");
+  check remember_outcome "a longer override cannot revive an expired question" Late.No_matching_ask
+    (answer (recover 10.) (Float.succ closes_at) approval_id);
+  configured := 0.;
+  let restarted = recover closes_at in
+  check remember_outcome "the existing question keeps its interval" (Late.Remembered { tool_name })
+    (answer restarted closes_at approval_id);
+  check (option (float 0.)) "answer retires the prompt" None (deadline restarted approval_id);
+  let last_retry = 10.75 in
+  configured := 60.;
+  let too_late = Float.succ last_retry in
+  check bool "a longer override cannot revive a stored answer" true
+    (take (recover too_late) too_late = None);
+  check bool "retry interval uses the duration copied from the question" true
+    (take (recover last_retry) last_retry = Some Registry.Approve);
+  check bool "the retry is still single use" true (take (recover last_retry) last_retry = None)
+;;
+
 let test_each_lifetime_starts_when_its_record_is_made () =
   with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
   let tool_name = "Edit" and args = edit_input "lib/a.ml" in
   let tool_call_id = "call" and approval_id = "question" in
   let noted = 1. in
-  let answered = noted +. Late.ttl_sec in
-  let last_retry = answered +. Late.ttl_sec in
+  let answered = noted +. Late.configured_window_sec () in
+  let last_retry = answered +. Late.configured_window_sec () in
   let store = make () in
   Late.note_timed_out store ~now:noted ~base_path ~keeper_name:keeper
     ~tool_call_id ~approval_id ~tool_name ~args ();
@@ -875,7 +935,7 @@ let test_a_remembered_answer_past_its_moment_is_asked_about_again () =
       (* The answer arrived, but longer ago than one operator moment spans:
          by the time the identical call returns it is a new occurrence, not
          the retry the operator answered. *)
-      remembered_edit_at late (Eio.Time.now clock -. Late.ttl_sec -. 1.0);
+      remembered_edit_at late (Eio.Time.now clock -. Late.configured_window_sec () -. 1.0);
       let retry =
         gate.Gate.tool_approval
           (request ~tool_call_id:"call-2" ~tool_name:"Edit"
@@ -1088,7 +1148,7 @@ let test_later_delivery_preserves_earlier_attempt () =
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
     let store = make () in
     let args = edit_input "lib/a.ml" in
-    let now = Unix.gettimeofday () -. Late.ttl_sec -. 100. in
+    let now = Unix.gettimeofday () -. Late.configured_window_sec () -. 100. in
     let consume call_id =
       let approval_id = Random_id.uuid_v7 () in
       Late.note_timed_out store ~approval_id ~now ~base_path:workspace ~keeper_name:keeper
@@ -1594,6 +1654,8 @@ let () =
             test_each_lifetime_starts_when_its_record_is_made
         ; test_case "a fresh remembered answer applies" `Quick
             test_a_fresh_remembered_answer_applies
+        ; test_case "a change of policy cannot change an issued deadline" `Quick
+            test_deadline_is_captured_at_timeout
         ; test_case "a remembered answer past its moment is asked about again"
             `Quick test_a_remembered_answer_past_its_moment_is_asked_about_again
         ] )

@@ -623,8 +623,14 @@ The tool, scope and input fingerprint must also match. Slack answers
 require a recorded reviewer. A `consume` without a closing row remains
 an uncertain attempt. Acknowledging it only closes its warning.
 
-The question's lifetime starts at timeout. A retry uses a separate interval
-of the same length starting at the answer. Both endpoints count. An older
+The question's lifetime starts at timeout. The server takes
+`approval.late_window_sec` at that instant. Zero disables new late answers.
+A positive, finite duration is recorded in `note_timed_out.window_sec`.
+An omitted duration in v3 uses the shipped setting, independent of local
+overrides. An explicitly invalid duration stops recovery. A retry uses
+the same duration starting at the answer. Both endpoints count. Only
+the journal survives restart. The coordinates needed to accept a Slack
+button click belong to the original process. An older
 server might have recorded a click dated before timeout. If the answer
 falls outside the question's interval, recovery logs
 `discarded answer outside question lifetime`. Open the journal that

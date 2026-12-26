@@ -52,6 +52,10 @@ val approval_wait_sec : float t
 (** Seconds a held tool call waits for an operator; [0.0] waits until someone
     answers. *)
 
+val approval_late_window_sec : float t
+(** Seconds to answer after timeout and, separately, to use that answer.
+    [0.0] disables late answers for newly timed-out waits. *)
+
 val judge_max_concurrent : int t
 (** Automatic approval judgements that run at once for one Keeper. They do not
     block the Keeper. *)

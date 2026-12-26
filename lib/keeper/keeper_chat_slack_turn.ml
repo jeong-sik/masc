@@ -544,7 +544,7 @@ let run ~keeper_name ~mentionable ?(extra_mentionable = fun () -> []) ~events
       ()
   in
   let questions =
-    Questions.create ~keeper_name
+    Questions.create ~keeper_name ?base_path
       (* NDT-OK: durable approval timestamps use wall time. Tests can inject
          both the pacing clock and this one. *)
       ~now:(Option.value now ~default:Unix.gettimeofday)

@@ -21,13 +21,15 @@ val create :
   now:(unit -> float) ->
   waits:(tool_call_id:string -> approval_id:string -> bool) ->
   post:(pending:(unit -> bool) -> poster option) ->
+  ?base_path:string ->
   ?edit:editor ->
   ?context:Keeper_chat_slack_approval.approval_context ->
   unit ->
   t
 (** [waits] reads the live question. [post] gives nothing when no card may be
     posted: the Dashboard or TUI asks instead. With a [context] each card is
-    registered with {!Slack_tool_approval} before it is posted. *)
+    registered with {!Slack_tool_approval} before it is posted. [base_path]
+    identifies the store's exact question when retiring a timed-out card. *)
 
 val waits : t -> tool_call_id:string -> approval_id:string -> bool
 val is_open : t -> string -> bool

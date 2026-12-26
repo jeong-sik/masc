@@ -785,6 +785,11 @@ let all =
       ~consumers:[ "Server_keeper_chat_turn" ]
       ~category:Turn
       "Seconds a held tool call waits for an answer; 0 waits until someone answers"
+  ; file_setting File_setting.approval_late_window_sec (Float Number_unit.Seconds) display_file_float
+      ~range:(float_range ~min:0.0 ())
+      ~consumers:[ "Keeper_late_approval" ]
+      ~category:Turn
+      "Seconds to answer after timeout and again to retry; 0 disables late answers for new timeouts"
   ; file_setting File_setting.judge_max_concurrent (Integer Number_unit.Count) display_int
       ~range:(int_range ~min:1 ~max:16 ())
       ~consumers:[ "Keeper_gate_auto_judge_queue"; "Keeper_gate_auto_judge_worker"; "Keeper_gate_auto_judge_recovery" ]

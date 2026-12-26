@@ -119,6 +119,10 @@ redact_account_names = false
 # Seconds a held tool call waits, from 0 to 3600; 0 waits until someone
 # answers.
 wait_sec = 0.0
+# Seconds available after timeout to answer and again after an answer to
+# retry the same call once. Zero disables late answers for new timeouts.
+# The journal records this duration at timeout.
+late_window_sec = 900.0
 # Judgements that run at once for one Keeper, from 1 to 16.
 judge_max_concurrent = 4
 # The Keeper's newest thinking blocks the judge is given, from 0 to 1000; 0

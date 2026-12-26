@@ -5,9 +5,7 @@ module String_map = Map.Make (String)
    does not hold it (registry.mli: a call whose waiter is gone is not held
    for later) — but the question's description is kept so an answer that
    arrives late can still be attributed to the exact call it was shown
-   for. [expired_noted_at] bounds that courtesy: an ask older than [ttl_sec]
-   is reaped before it can be answered, because an answer that late is not
-   about the moment the operator was shown. *)
+   for. The window captured with the question also bounds the one retry. *)
 
 (* Structured origin scope of a late approval. Carried explicitly on every v3
    journal row and in-memory record so Slack vs non-Slack and outside-text
@@ -63,6 +61,17 @@ let ask_scope_of_binding = function
   | Outside_text_slack_ask _ -> Outside_text_slack
 ;;
 
+type window = { since : float; seconds : float }
+
+let deadline window = window.since +. window.seconds
+let configured_window_sec () = File_setting.(read approval_late_window_sec)
+
+let valid_window window =
+  Float.is_finite window.since
+  && Float.is_finite window.seconds && window.seconds > 0.0
+  && Float.is_finite (deadline window)
+;;
+
 type expired_ask =
   { expired_base_path : string
   ; expired_keeper_name : string
@@ -71,7 +80,7 @@ type expired_ask =
   ; expired_tool_name : string
   ; expired_binding : ask_binding
   ; expired_args_fingerprint : string
-  ; expired_noted_at : float
+  ; question_window : window
   }
 
 (* An answer names one physical question. A retry has a fresh call id,
@@ -115,7 +124,7 @@ type remembered = {
      boundary (task-1662). *)
 ; remembered_decision_actor : string
 ; remembered_reviewer : Outside_text_writer.identity option
-; remembered_answered_at : float
+; retry_window : window
 }
 
 let without_answer identity =
@@ -139,23 +148,19 @@ let record_answer ask ~decision ~actor ~reviewer ~at ~expired ~remembered =
     ; remembered_decision = decision
     ; remembered_decision_actor = actor
     ; remembered_reviewer = reviewer
-    ; remembered_answered_at = at }
+    ; retry_window = { ask.question_window with since = at } }
   in
   pending, entry :: others
 ;;
-
-(* Both the Slack prompt and the journal use this limit after timeout.
-   [approval.wait_sec] controls the original wait, which may be indefinite. *)
-let ttl_sec = 900.0
 
 (* A caller can sample the clock before another caller writes, yet
    acquire the mutex later. Keep a newer entry for its own callers, but never use
    it early. Recovery checks the very same interval at the answer's time. *)
 type age = Before_record | In_window | Expired
 
-let age_at ~now recorded_at =
-  if now < recorded_at then Before_record
-  else if now -. recorded_at <= ttl_sec then In_window
+let age_at ~now window =
+  if not (Float.is_finite now) || now < window.since then Before_record
+  else if valid_window window && now <= deadline window then In_window
   else Expired
 ;;
 
@@ -193,6 +198,7 @@ let journal_op_of_string raw =
 
 type t =
   { mutable expired : expired_ask list
+  ; read_window_sec : unit -> float
   ; mutable remembered : remembered list
   ; mutable uncertain : tracked_uncertain list
   ; mutable journal_error : journal_error option
@@ -201,8 +207,9 @@ type t =
   ; mutex : Stdlib.Mutex.t
   }
 
-let create () =
+let create ?(read_window_sec = configured_window_sec) () =
   { expired = []
+  ; read_window_sec
   ; remembered = []
   ; uncertain = []
   ; journal_error = None
@@ -221,6 +228,16 @@ let with_store t f = Eio_guard.run_in_systhread ~label:"late-approval-store" (fu
    for its own [shared]. *)
 let shared_store = create ()
 let shared () = shared_store
+
+let pending_deadline t ~base_path ~keeper_name ~tool_call_id ~approval_id =
+  with_store t (fun () ->
+    if Option.is_some t.journal_error then None
+    else
+      List.find_opt
+        (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
+        t.expired
+      |> Option.map (fun ask -> deadline ask.question_window))
+;;
 
 (* Keep the private registration off disk and out of operator-facing
    uncertainty records. Scope isolation is enforced structurally via
@@ -266,7 +283,7 @@ type journal_row =
       ; binding : ask_binding
       ; tool_call_id : string
       ; approval_id : string
-      ; at : float
+      ; question_window : window
       }
   | Row_remember_late of
       { line_number : int
@@ -307,7 +324,7 @@ let decode_records records =
           @ (match scope with
              | Plain | Outside_text -> []
              | Slack | Outside_text_slack -> ["slack_owner_fingerprint"])
-        , [] )
+        , ["window_sec"] )
       | Remember_late ->
         let keys = ["tool_call_id";"approval_id";"decision";"actor"] in
         (match scope with
@@ -349,9 +366,20 @@ let decode_records records =
           | Outside_text_slack ->
             Outside_text_slack_ask { owner_fingerprint = string "slack_owner_fingerprint" }
         in
+        (* An omitted v3 duration means the shipped value. A deployment's
+           current override cannot extend a question already on disk. *)
+        let seconds =
+          match List.assoc_opt "window_sec" fields with
+          | None -> Shipped_runtime_toml.float File_setting.approval_late_window_sec.toml_key
+          | Some (`Float value) -> value
+          | Some (`Int value) -> float_of_int value
+          | Some _ -> bad "invalid late approval window"
+        in
+        let question_window = { since = at; seconds } in
+        if not (valid_window question_window) then bad "invalid late approval window";
         Some (Row_note_timed_out
           { identity; binding; tool_call_id = string "tool_call_id"
-          ; approval_id = string "approval_id"; at })
+          ; approval_id = string "approval_id"; question_window })
     | Remember_late ->
         let tool_call_id = string "tool_call_id" in
         let actor = string "actor" in
@@ -396,10 +424,10 @@ let reap_locked t ~now =
   in
   t.expired <-
     List.filter
-      (fun ask -> keep ask.expired_noted_at)
+      (fun ask -> keep ask.question_window)
       t.expired;
   t.remembered <-
-    List.filter (fun entry -> keep entry.remembered_answered_at) t.remembered
+    List.filter (fun entry -> keep entry.retry_window) t.remembered
 
 let bind_to_journal ?now ~base_path t =
   let path = Keeper_gate_path.late_approval_log ~base_path in
@@ -448,7 +476,7 @@ let bind_to_journal ?now ~base_path t =
         let uncertain = ref [] in
         List.iter
           (function
-            | Row_note_timed_out { identity; binding; tool_call_id; approval_id; at } ->
+            | Row_note_timed_out { identity; binding; tool_call_id; approval_id; question_window } ->
                 live_asks :=
                   { expired_base_path = identity.row_base_path
                   ; expired_keeper_name = identity.row_keeper
@@ -457,7 +485,7 @@ let bind_to_journal ?now ~base_path t =
                   ; expired_tool_name = identity.row_tool
                   ; expired_binding = binding
                   ; expired_args_fingerprint = identity.row_fingerprint
-                  ; expired_noted_at = at
+                  ; question_window
                   }
                   :: !live_asks
             | Row_remember_late { line_number; identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
@@ -470,7 +498,7 @@ let bind_to_journal ?now ~base_path t =
                 (match List.find_opt matches !live_asks with
                  | Some ask when same_identity (identity_of_ask ask) identity ->
                    let pending, answers =
-                     match age_at ~now:at ask.expired_noted_at with
+                     match age_at ~now:at ask.question_window with
                      | In_window ->
                          record_answer ask ~decision ~actor ~reviewer ~at
                            ~expired:!live_asks ~remembered:!remembered
@@ -612,9 +640,11 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
       Some (Outside_text_slack_ask { owner_fingerprint = owner_fingerprint owner })
     | (None | Some _), Some _, None | (None | Some _), None, Some _ -> None
   in
+  let question_window = { since = now; seconds = t.read_window_sec () } in
   match binding_opt with
   | None ->
     Log.Keeper.warn ~keeper_name "Skipped a late approval without paired Slack registrations"
+  | Some _ when not (valid_window question_window) -> ()
   | Some binding ->
     let entry =
       { expired_base_path = base_path
@@ -624,7 +654,7 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
       ; expired_tool_name = tool_name
       ; expired_binding = binding
       ; expired_args_fingerprint = fingerprint_of ?scope ~slack_registration args
-      ; expired_noted_at = now
+      ; question_window
       }
     in
     let scope_name = ask_scope_to_string (ask_scope_of_binding binding) in
@@ -647,6 +677,7 @@ let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
             ; ("tool", `String tool_name)
             ; ("scope", `String scope_name)
             ; ("fingerprint", `String entry.expired_args_fingerprint)
+            ; ("window_sec", `Float question_window.seconds)
             ; ("at", `Float now)
             ] @ owner_fields)
         in
@@ -694,7 +725,7 @@ let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofda
   (* Authority reads can yield. Neither the account lookup nor a Slack
      prompt claim belongs inside the journal transaction. *)
   match candidate with
-  | Some ask when age_at ~now ask.expired_noted_at <> In_window -> No_matching_ask
+  | Some ask when age_at ~now ask.question_window <> In_window -> No_matching_ask
   | None -> No_matching_ask
   | Some ask ->
     match check_late_reviewer ask reviewer with
@@ -754,7 +785,7 @@ let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~ba
           List.find_opt (fun entry -> same_identity identity entry.remembered_identity) t.remembered
       with
       | None -> None
-      | Some entry when age_at ~now entry.remembered_answered_at <> In_window -> None
+      | Some entry when age_at ~now entry.retry_window <> In_window -> None
       | Some entry -> (
           let consume_id = Random_id.uuid_v7 () in
           let scope_name = ask_scope_to_string scope_tag in

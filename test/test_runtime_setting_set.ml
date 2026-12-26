@@ -513,6 +513,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "shutdown.force_timeout_sec", "10.1234567"
         ; "turn.checkpoint_save_min_interval_sec", "30.1234567"
         ; "approval.wait_sec", "60.1234567"
+        ; "approval.late_window_sec", "8.24681012"
         ; "workspace_cleanup.interval_sec", "3600.1234567"
         ; "workspace_cleanup.builds_retention_sec", "1800.1234567"
         ; "workspace_cleanup.remote_retention_sec", "2400.1234567"
@@ -636,6 +637,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "checkpoint save interval" 30.1234567
         File_setting.(read checkpoint_save_min_interval_sec);
       exact "approval wait" 60.1234567 File_setting.(read approval_wait_sec);
+      exact "late approval window" 8.24681012 File_setting.(read approval_late_window_sec);
       exact "cleanup interval" 3600.1234567 File_setting.(read cleanup_interval_sec);
       exact "build folder age" 1800.1234567
         File_setting.(read cleanup_builds_retention_sec);

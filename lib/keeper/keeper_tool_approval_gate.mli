@@ -105,7 +105,7 @@ val create :
     consults it before opening a new wait, so a remembered answer still
     publishes the requested/settled pair without registering a live waiter — the stream shows the question was
     raised and settled from the operator's earlier word. The memory is
-    age-bounded ({!Keeper_late_approval.ttl_sec}): an answer too old to still
+    bounded by the window fixed at timeout: an answer too old to still
     be the operator's moment is reaped, and the call is asked about again.
     A remembered decision is consumed before publishing this pair. If
     publication fails, it remains spent: it is never reinserted, registered

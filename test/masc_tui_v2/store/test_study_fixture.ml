@@ -23,12 +23,12 @@ let grade_changed m =
   notice m (Wire_observer.Dataset_changed { dataset = `Lane_addons; keeper = None })
 
 let posted commands =
-  List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands)
+  List.exists (function Cmd.Http_post _ -> true | _ -> false) commands
 
 let study_reads commands =
   List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_study request; _ } -> Some request
-    | _ -> None) (Cmd.flatten commands)
+    | _ -> None) commands
 
 let request commands =
   match study_reads commands with
@@ -77,7 +77,7 @@ let submitted () =
       | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer
            { declaration_id = "learning"; ask_id = "round";
              answers = ["q", Wire_approvals.Ask_chose ["b"]] }; _ } -> true
-      | _ -> false) (Cmd.flatten commands));
+      | _ -> false) commands);
   next
 
 let receipt ?(declaration_id = "learning") ?(ask_id = "round") ?(result = Ok None) model =

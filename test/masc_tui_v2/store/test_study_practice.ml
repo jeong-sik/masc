@@ -14,7 +14,7 @@ let load target review model =
 let press k (m : Model.t) =
   let next, commands = key m k in
   Alcotest.(check bool) "practice is local and leaves the published report intact" true
-    (Cmd.flatten commands = [] && next.runtime.study_session.page = m.runtime.study_session.page);
+    (commands = [] && next.runtime.study_session.page = m.runtime.study_session.page);
   next
 
 let flip = press (Keymap.Input.Char " ")

@@ -38,7 +38,7 @@ let test_compact_answer ~lang title =
   let press key m =
     let next, commands = Update.step ~now:Clock.Mono.zero m
         (Msg.Key_event { key; mods = Keymap.Input.no_mods }) in
-    Alcotest.(check bool) "opening and editing a draft do not send it" true (Cmd.flatten commands = []);
+    Alcotest.(check bool) "opening and editing a draft do not send it" true (commands = []);
     next
   in
   let modal (model : Model.t) =

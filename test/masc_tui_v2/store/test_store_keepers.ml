@@ -1474,7 +1474,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     let current = with_inbox instance asks in
     let next, effects = Update.step ~now:t0 current (Msg.Key_event (char_key "c")) in
     Alcotest.(check bool) "another installation's question cannot replace this instance's action"
-      true (Option.is_none next.ask_modal && Cmd.flatten effects = []
+      true (Option.is_none next.ask_modal && effects = []
             && match next.inline_modal with
                | Some { kind = Nav.Addon_act_form { instance_id; _ }; _ } ->
                    String.equal instance_id instance.instance_id
@@ -1512,7 +1512,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   Alcotest.(check bool) "same ask id at another installation cannot be answered from this modal"
     false (List.exists (function
       | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
-      | _ -> false) (Cmd.flatten stale_cmds));
+      | _ -> false) stale_cmds);
   let m_ask_sub, ask_cmds =
     Update.step ~now:t0 m_ask_sel (Msg.Key_event (key Keymap.Input.Enter))
   in

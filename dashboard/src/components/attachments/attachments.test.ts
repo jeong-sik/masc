@@ -359,16 +359,44 @@ describe('<AttachmentComposer>', () => {
     expect(composerZone.getAttribute('data-drag-over')).toBe('false')
 
     const retryBtn = await view.findByRole('button', { name: 'dropped.pdf 재시도' })
-    expect(onError).toHaveBeenCalled()
+    expect(view.getByRole('alert').textContent).toContain('서버 일시 오류')
+    expect(onError).not.toHaveBeenCalled()
     fireEvent.click(retryBtn)
 
     await waitFor(() => {
       expect(view.getByTestId('ready-count').textContent).toBe('2')
     })
+    expect(view.queryByRole('alert')).toBeNull()
 
     // 3. Remove chip decrements ready count
     fireEvent.click(view.getByRole('button', { name: 'pasted.png 첨부 제거' }))
     expect(view.getByTestId('ready-count').textContent).toBe('1')
+  })
+
+  it('retires just the failure of the file that was retried or removed', async () => {
+    const failed = (message: string) =>
+      err({ kind: 'server' as const, status: 500, code: 'err', message, retryable: true })
+    const upload = vi.fn<typeof uploadAttachment>()
+      .mockResolvedValueOnce(failed('first failure'))
+      .mockResolvedValueOnce(failed('second failure'))
+      .mockResolvedValueOnce(ok(makeAttachmentRef({ filename: 'a.png' })))
+    const rejected = vi.fn()
+    const view = render(html`<${Harness} uploadImpl=${upload} onError=${rejected} />`)
+    const files = ['a.png', 'b.png'].map(name => new File([PNG_BYTES], name, { type: 'image/png' }))
+    fireEvent.change(view.getByTestId('attachment-file-input'), { target: { files } })
+    const retry = await view.findByRole('button', { name: 'a.png 재시도' })
+    await view.findByRole('button', { name: 'b.png 재시도' })
+    expect(view.getByRole('alert').textContent).toContain('first failure')
+    fireEvent.click(retry)
+    await waitFor(() => expect(view.getByTestId('ready-count').textContent).toBe('1'))
+    expect(upload).toHaveBeenCalledTimes(3)
+    expect(upload.mock.calls[2]?.[0]).toBe(files[0])
+    expect(view.getByRole('alert').textContent).not.toContain('first failure')
+    expect(view.getByRole('alert').textContent).toContain('second failure')
+    fireEvent.click(view.getByRole('button', { name: 'b.png 첨부 제거' }))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(view.getByTestId('ready-count').textContent).toBe('1')
+    expect(rejected).not.toHaveBeenCalled()
   })
 
   it('drops a file over the limit, names it, and keeps the others', async () => {

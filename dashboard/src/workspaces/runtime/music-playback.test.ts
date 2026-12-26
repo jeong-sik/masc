@@ -285,18 +285,25 @@ it('repaints the ruler when only a Dashboard picture changes without restarting 
   Object.defineProperty(ruler, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, 800, 30) })
   Object.defineProperty(ruler, 'getContext', { value: () => ({
     fillStyle: '', setTransform() {}, clearRect() {}, fillRect() {},
-    fillText() { labels.push(this.fillStyle) },
+    fillText(this: { fillStyle: string }) { labels.push(this.fillStyle) },
   }) })
   const root = document.documentElement
   const previous = root.dataset.dashboardLook
+  const style = document.createElement('style')
+  style.textContent = `
+    .studio-host { --fg-2: black; }
+    html[data-dashboard-look="ink"] .studio-host { --fg-2: indigo; }
+  `
+  host.classList.add('studio-host')
+  document.head.append(style)
   try {
-    host.style.setProperty('--fg-2', 'indigo')
     root.dataset.dashboardLook = 'ink'
     await vi.waitFor(() => expect(labels.at(-1)).toBe('indigo'))
     // High contrast hides the picture while the saved preset stays the same.
-    host.style.setProperty('--fg-2', 'black')
     delete root.dataset.dashboardLook
     await vi.waitFor(() => expect(labels.at(-1)).toBe('black'))
+    root.dataset.dashboardLook = 'ink'
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('indigo'))
     expect(paper.querySelector('[data-part=staff].is-picked')).toBe(picked)
     expect(field('seek').valueAsNumber).toBe(120)
     expect(field('play').dataset.mode).toBe('playing')
@@ -304,6 +311,7 @@ it('repaints the ruler when only a Dashboard picture changes without restarting 
     expect(field('save').disabled).toBe(true)
     expect(command.mock.calls.some(([request]) => request.op === 'save')).toBe(false)
   } finally {
+    style.remove()
     if (previous === undefined) delete root.dataset.dashboardLook
     else root.dataset.dashboardLook = previous
   }

@@ -5589,7 +5589,6 @@ type ModelOrder {
   steps: [ModelStep!]!
   answersNow: ModelPosition
   resumesAt: Float
-  fusionSeats: [String!]!
   goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
 }
@@ -6184,6 +6183,15 @@ enum PatchbayMemberStatus {
   STOPPED
 }
 
+type PatchbayModelSeat {
+  order: String
+  instructions: String!
+  webTools: Boolean!
+  maxOutputTokens: Int
+  timeoutS: Float
+  minAnswered: Int
+}
+
 type PatchbayModuleAddr {
   kind: PatchbayModuleKind!
   address: String!
@@ -6534,6 +6542,7 @@ type PatchbayUtility {
   kind: PatchbayUtilityKind!
   fusionPreset: String
   fusionMember: String
+  modelSeat: PatchbayModelSeat
   gate: String
   branches: [PatchbaySwitchBranch!]!
   outJacks: [PatchbayOutJack!]!

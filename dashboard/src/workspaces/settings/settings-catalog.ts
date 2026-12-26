@@ -272,6 +272,9 @@ export const EDITED_ON_CONNECTION_CARDS: ReadonlySet<string> = new Set([
   'imessage.self_chat_guid', 'imessage.cursor_path',
 ])
 
+/** Holds one table for each Keeper with the hosts it may reach, which the settings of that Keeper edit. */
+export const KEEPER_HOSTS_TABLE = 'egress.keepers'
+
 /** The page a table goes to when no section names it, by the server's category. */
 export const PAGE_OF_SERVER_CATEGORY: Readonly<Record<string, SettingsPageId>> = {
   runtime_providers: 'connectors',

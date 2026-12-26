@@ -48,6 +48,12 @@ describe('where a setting is listed', () => {
     ])
   })
 
+  it('leaves the hosts of a Keeper to the settings of that Keeper', () => {
+    expect(placed(category('sandbox_infra', [
+      field('egress.keepers.alpha.allow', { kind: 'section', id: 'egress' }), field('egress.keepers."a.b".allow', { kind: 'section', id: 'egress' }),
+    ]))).toEqual([])
+  })
+
   it('puts a table no section names last on the page of its category', () => {
     expect(placed(category('observability_ops', [
       field('new_table.size', { kind: 'section', id: 'new_table' }), field('wire_capture.max_bytes'),

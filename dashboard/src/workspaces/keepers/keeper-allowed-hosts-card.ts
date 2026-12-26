@@ -13,13 +13,14 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { isStringArray } from '../../lib/type-guards'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, saveRuntimeValue, SETTINGS_READS } from '../settings/runtime-settings'
+import { KEEPER_HOSTS_TABLE } from '../settings/settings-catalog'
 
 const BARE_TOML_KEY = /^[A-Za-z0-9_-]+$/
 const HOSTS_KEY = 'allow'
 
 /** The Keeper's table, as the server spells its name. */
-export function allowedHostsTable(keeper: string): string {
-  return `egress.keepers.${BARE_TOML_KEY.test(keeper) ? keeper : JSON.stringify(keeper)}`
+function allowedHostsTable(keeper: string): string {
+  return `${KEEPER_HOSTS_TABLE}.${BARE_TOML_KEY.test(keeper) ? keeper : JSON.stringify(keeper)}`
 }
 
 function hostsIn(file: ConfigSchemaData, table: string): readonly string[] {

@@ -214,11 +214,11 @@ let cause_text = function
   | Ssh.Cut_off -> "cut off"
 
 let unready_text = function
-  | Process_eio.Ready_line_late -> "late"
-  | Process_eio.Other_first_line line -> "first line " ^ line
-  | Process_eio.Ended_before_ready None -> "ended"
-  | Process_eio.Ended_before_ready (Some status) -> status_text status
-  | Process_eio.Failed_before_ready detail -> "failed: " ^ detail
+  | Ssh.Ready_line_late -> "late"
+  | Ssh.Other_first_line line -> "first line " ^ line
+  | Ssh.Ended_before_ready None -> "ended"
+  | Ssh.Ended_before_ready (Some status) -> status_text status
+  | Ssh.Failed_before_ready detail -> "failed: " ^ detail
 
 let connection_text = function
   | None -> ""
@@ -657,6 +657,13 @@ let test_out_of_time () =
     (Eio.Promise.await command.outcome);
   expect_place_free server command
 
+(* What the machine takes to start a command is not that command's time. *)
+let test_slow_start () =
+  with_machine @@ fun machine ->
+  with_server machine @@ fun server ->
+  check string "it has all of its time" "exit 0: ran\n"
+    (send server (request machine "echo ran") ~command:(ready_after 4. machine) ~timeout_sec:3.)
+
 let test_listener_hangs () =
   with_machine ~sshd_options:one_at_a_time @@ fun machine ->
   with_server machine @@ fun server ->
@@ -967,6 +974,7 @@ let () =
               (test_cancelled "while :; do echo 0123456789abcdef0123456789abcdef; done")
           ; case "is not sent before its ready line" test_cancelled_before_ready
           ; case "has run out of time" test_out_of_time
+          ; case "had a slow start" test_slow_start
           ; case "has a listener that never returns" test_listener_hangs
           ; case "had no ready line in its caller's time" test_ready_line_late
           ; case "began with another line" test_other_first_line

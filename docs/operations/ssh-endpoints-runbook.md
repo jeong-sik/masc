@@ -62,24 +62,34 @@ Use absolute paths for `remote_root` and `allowed_paths`. Avoid empty
 components, `.` and `..` because the server compares the two paths before
 contacting the endpoint. Only `remote_root` can end in slashes.
 
-Each shim/probe command authenticates a new SSH connection using the dedicated
-identity and pinned hosts file. MASC disables connection sharing, ambient agent
-authentication, default identity selection and system known-hosts fallback.
-Replacing a key or pin is therefore enforced on the next
-connection, even while readiness observations are cached. Observation timestamps
-describe prior probes and dispatches; they are not a new authentication check.
-`max_concurrent_sessions` bounds active requests for the endpoint across
-Keepers. Independent authentication adds a connection handshake per command;
-there is no workspace-relative Unix control socket or idle SSH master.
+The server logs in to an endpoint once, and the requests of every Keeper on it
+use that connection
+(`docs/rfc/RFC-an-ssh-connection-is-opened-once-and-used-again.md`). The first
+request opens it with the dedicated identity and pinned hosts file. MASC
+disables ambient agent authentication, default identity selection and system
+known-hosts fallback. The connection takes new requests for 30 minutes. The
+request after that logs in again, and those still running finish on the old
+connection. When a connection breaks, the requests running on it fail together,
+and the next request logs in again. A language server and the reading of a media
+file have a connection of their own.
 
-The server's requests to an endpoint are about to share one connection
-(`docs/rfc/RFC-an-ssh-connection-is-opened-once-and-used-again.md`). sshd then
-has to take two SSH sessions more than `max_concurrent_sessions` at once on
-that connection: one for the readiness probe and the connection's own.
-`MaxSessions` in its `sshd_config` sets the limit, and sshd's default of 10 fits
-the default of 8. Bootstrap probes that capacity and warns if it falls short
-or cannot be measured. Provisioning continues with the current independent
-connections. On an endpoint that is already registered, look yourself:
+Before each request the server reads the identity and the pinned hosts file.
+If either has changed, the request logs in again, so replacing a key or pin is
+enforced on the next request, even while readiness observations are cached. If
+either cannot be read, nothing is sent. What changes on the endpoint applies at
+the next login, up to 30 minutes later: a key removed from `authorized_keys`, a
+group added to the account, a new `sshd_config`.
+[Stop an endpoint at once](#stop-an-endpoint-at-once) says how not to wait.
+Observation timestamps describe prior probes and dispatches; they are not a new
+authentication check.
+
+`max_concurrent_sessions` bounds active requests for the endpoint across
+Keepers. sshd has to take two SSH sessions more than that at once on one
+connection: one for the readiness probe and the connection's own. `MaxSessions`
+in its `sshd_config` sets the limit, and sshd's default of 10 fits the default
+of 8. With a lower limit, requests fail with `the request was not sent` while
+the endpoint is busy. Bootstrap opens that many and stops when the endpoint
+refuses one. On an endpoint that is already registered, look yourself:
 
 ```sh
 sudo sshd -T | grep -i maxsessions
@@ -170,8 +180,8 @@ The bootstrap then:
    host that will not be provisioned needs it removed there;
 4. uploads and installs the shim and `/etc/masc-exec-shim.conf`;
 5. records the remote shim probe under `/usr/local/share/masc/`;
-6. probes whether one connection takes `max_concurrent_sessions` + 2 SSH
-   sessions and warns if capacity falls short or cannot be measured;
+6. checks that one connection takes `max_concurrent_sessions` + 2 SSH sessions
+   at once, and stops there when it takes fewer;
 7. prepares `remote_root/<keeper>` for every `--keeper` and
    `--github-token-file` name; when a token is supplied, creates `.config/gh`
    there and sends the token only on SSH stdin;
@@ -437,6 +447,8 @@ under `[sandbox]` in runtime.toml.
   so an endpoint that is back is used at once. While it is down, each call
   waits for the connection again: for the connect timeout when nothing
   answers, and longer when the endpoint takes the connection and then stalls.
+  When the endpoint falls silent while its connection is open, the calls made
+  then wait until the server gives that connection up, up to 45 seconds.
 
 A failed `Execute` says which of the last two it was in `preflight`: `refused`
 or `unanswered`. `unanswered` is also what a refused login and a host key
@@ -450,8 +462,8 @@ This server's other accounts on that host are then refused too.
 `PerSourcePenaltyExemptList` in that host's `sshd_config` can exempt this
 server's address.
 
-A cold workspace check uses up to six SSH connections. Admission checks the
-login live after workspace readiness passes.
+A cold workspace check runs up to six commands on the endpoint's connection.
+Admission checks the login live after workspace readiness passes.
 
 The Dashboard's Keeper sandbox settings select from the current runtime
 endpoint registry and display the server's last shim/dispatch observations.
@@ -557,6 +569,26 @@ and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
   under that endpoint's `allowed_paths` asks the Gate. The approval names the
   endpoint, and the approved write runs on that endpoint.
 
+### Stop an endpoint at once
+
+Removing the public key from the endpoint's `authorized_keys` refuses every new
+login, and an open connection takes requests for up to 30 minutes more. To stop
+them now:
+
+1. Move the endpoint's `identity_file` away on the server's machine. The next
+   request reads it, finds nothing and is not sent. A request already running
+   goes on.
+2. To end those too, end the `sshd` process of that login on the endpoint. From
+   OpenSSH 9.8 on it is named `sshd-session`.
+
+   ```sh
+   ps -eo pid,user,args | grep '[s]shd'
+   sudo kill <pid of the line that ends in user@notty>
+   ```
+
+A deleted Keeper whose endpoint goes with it needs neither: its connections end
+with the key.
+
 ### When a keeper is deleted
 
 Deleting a Keeper removes its runtime assignment and egress override from
@@ -604,7 +636,8 @@ both of these hold:
 
 Each file that is removed or kept leaves its own log line, with
 `endpoint=<name>` and `removed <path>` or `kept <path>: ...`. A file that
-was already gone leaves none.
+was already gone leaves none. Once the private key is gone, the server ends the
+connections it opened, with any command still running on them.
 
 The files are removed before the entry. If one cannot be removed, the entry
 stays declared and the Keeper's deletion still completes. The entry's line
@@ -721,7 +754,7 @@ sentence saying so is not.
 | `remote_ssh_endpoint_missing` | The keeper has no endpoint name. | Set `remote_endpoint` in the same keeper update. |
 | `remote_ssh_endpoint_unknown` | The name is absent from the endpoint registry. | Declare the exact table or correct the keeper name. |
 | `remote_ssh_host_key_confirmation_mismatch` | Retyped fingerprint differs from the scan. | Stop and re-verify out of band; do not write the key. |
-| `remote_ssh_endpoint_unreachable` | The shim's `--probe` did not succeed. In a failed `Execute`, `preflight` says how. `unanswered`: `ssh` itself failed (exit 255: the connection, the host key or the login), it could not be started, or the time ran out. `refused`: the endpoint ran the probe and it failed; exit 127 means no shim on the remote PATH. | `unanswered`: check host/port, sshd, key authorization, host key, and connect timeout. `refused`: verify the installed binary and remote PATH, or reinstall the shim. |
+| `remote_ssh_endpoint_unreachable` | The shim's `--probe` did not succeed. In a failed `Execute`, `preflight` says how. `unanswered`: `ssh` itself failed (exit 255: the connection, the host key or the login), it could not be started, the time ran out, or the key or the pinned hosts file could not be read. `refused`: the endpoint ran the probe and it failed; exit 127 means no shim on the remote PATH. | `unanswered`: check host/port, sshd, key authorization, host key, connect timeout, and the two files. `refused`: verify the installed binary and remote PATH, or reinstall the shim. |
 | `remote_ssh_probe_invalid` | `--probe` did not return the typed probe JSON. | Verify the installed binary and remote PATH; reinstall the shim. |
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
 | `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running, as long as the shim offers `effect_box`. | Reinstall the shim from this server's release with the same bootstrap command. |
@@ -741,7 +774,7 @@ sentence saying so is not.
 | `remote_ssh_redirect_unavailable` | Execute requested a remote file redirect not represented by typed remote file operations. | Use stdout/stderr or a supported remote read/write workflow; track masc#31442. |
 | `remote_ssh_local_timeout` | The host-side wall clock expired after the request was sent, so the command may have run. It starts when the endpoint is ready and covers the run and the drain. | Check network/host load; compare with remote timeout evidence. |
 | `remote_ssh_remote_timeout` | The shim's payload timer expired. | Reduce the operation or deliberately increase its typed timeout. |
-| `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. A detail that starts with `the request was not sent` means the endpoint never said it was ready, and the command did not run. | `the request was not sent`: check host/port, sshd, key authorization, network, and that the account's shell startup files print nothing. Anything else: inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
+| `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. A detail that starts with `the request was not sent` means there was no connection or the endpoint never said it was ready, and the command did not run. `the connection ended` means the endpoint's connection broke while the command ran, so it may have run. | `the request was not sent`: check host/port, sshd, key authorization, network, and that the account's shell startup files print nothing. When it comes only while the endpoint is busy, check `MaxSessions`. `the connection ended`: every request on that endpoint ended with it; the server log says why. Anything else: inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
 | `remote_ssh_version_error` | A request or result frame has an unsupported protocol version. | Align MASC and shim revisions. |
 | `remote_ssh_shim_config_error` | `/etc/masc-exec-shim.conf` is missing, invalid, owned by neither root nor the shim's account, or may be written by its group or every user; or the `env_file=` it names is not a regular file, cannot be read, has a malformed line, or fails the same owner and mode rule. | A detail that names the env file's path (`cannot read env_file <path>`, `env_file <path> is not a regular file`, `env_file <path> line N: ...`, `env_file <path> is owned by uid N`, `env_file <path> is writable by ...`): fix that file. The bootstrap keeps `env_file=` when it is rerun. `config file <path> is owned by uid N` or `config file <path> is writable by ...`: make the config root-owned `0644` with `sudo chown root:root` and `sudo chmod 0644`; rerunning bootstrap resets the mode but keeps the owner of an existing file. Any other detail is about the config file, including `env_file must not be empty` and `env_file must be an absolute path` (the `env_file=` line itself is wrong): fix the line in `/etc/masc-exec-shim.conf`. Rerunning the bootstrap does not repair a config it cannot read: it parses the existing one with the shim's rules and stops on the error. Or the config breaks an Effect box rule and the detail says which: `remote_root must not be, contain or lie inside a system read root` and `read_roots must not name, contain or lie inside remote_root` (the same for `write_roots`): move `remote_root` or the entries; the bootstrap stops on the same config, so repair the file first. Or `read_roots and write_roots must not lie inside the shared tmp directory`, `read_roots must not lie inside a write_roots entry`, `path entry N lies under a write_roots entry`, `path entry N is not under a system read root or a read_roots entry`, `env_file must not lie inside the shared tmp directory` or `... a write_roots entry`. Add `read_roots=` for the directory `path=` names outside the system roots, and move what Keepers must not share out of `/tmp` and `write_roots`. |
 | `remote_ssh_shim_error` | The shim failed before producing a payload result. | Inspect the named shim detail and remote system state. |
@@ -855,6 +888,13 @@ An answered probe is evidence that its pinned transport and shim answered at
 that time; a failed probe does not distinguish a powered-off machine from a
 network, authentication, or protocol failure. The report does not initiate a
 probe. Preflight and normal dispatch acquire observations when they need them.
+
+The server log has a line each time an endpoint's connection opens
+(`ssh connection opened endpoint=<name>`), does not open
+(`ssh connection did not open endpoint=<name>: ...`) and ends
+(`ssh connection ended endpoint=<name> open_sec=... commands=...: ...`). The
+last one says how long the connection was open, how many commands were running
+on it and why it ended.
 
 A newer Linux shim can report its kernel boot UUID. The report compares it to
 the last comparable value for the same endpoint declaration during this MASC

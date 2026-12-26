@@ -15,9 +15,8 @@ type limits =
   ; answers_within_sec : float
   }
 
-let limits ~opens_within_sec =
-  { opens_within_sec; serves_for_sec = 1800.; answers_within_sec = 60. }
-;;
+let answers_within_sec = 60.
+let limits ~opens_within_sec = { opens_within_sec; serves_for_sec = 1800.; answers_within_sec }
 
 type cause =
   | Host_failure of string
@@ -67,6 +66,7 @@ let ended_to_string { cause; said } =
 type opened =
   { socket : string
   ; since : Monotonic_deadline.stopwatch
+  ; answer : Exec_ssh_protocol.probe
   }
 
 type connection =
@@ -250,7 +250,7 @@ let settle t connection cause ~said =
   let ended = { cause; said } in
   let change =
     match Eio.Promise.peek connection.opening with
-    | Some (Ok { since; socket = _ }) ->
+    | Some (Ok { since; socket = _; answer = _ }) ->
       Ended
         { ended
         ; open_sec = Monotonic_deadline.elapsed_seconds since
@@ -277,7 +277,7 @@ let serve t connection ~socket ~answer =
      | Ok probe ->
        t.plan <- Plan.opened t.plan connection;
        Eio.Promise.resolve_ok connection.set_opening
-         { socket; since = Monotonic_deadline.start () };
+         { socket; since = Monotonic_deadline.start (); answer = probe };
        logged "the report of an opened connection" (fun () -> t.on_change (Opened probe));
        Eio.Time.sleep t.clock t.limits.serves_for_sec;
        adopt t (Plan.release t.plan connection Plan.Served_long_enough);
@@ -338,7 +338,10 @@ type lease =
   { owner : t
   ; held : connection option ref
   ; socket : string
+  ; first_answer : Exec_ssh_protocol.probe option
   }
+
+let first_answer lease = lease.first_answer
 
 type no_lease =
   | Files_unreadable of string
@@ -372,15 +375,15 @@ let borrow ~sw t =
     held := Some connection;
     Result.map_error (fun ended -> No_connection ended) (Eio.Promise.await connection.opening)
   in
-  let rec follow (after, use) =
+  let rec follow ~waited (after, use) =
     adopt t after;
     match use with
     | Plan.Cut_off ->
       held := None;
       Error (No_connection { cause = Cut_off; said = "" })
     | Plan.Use connection ->
-      let* { socket; since = _ } = await_opened connection in
-      Ok { owner = t; held; socket }
+      let* { socket; answer; since = _ } = await_opened connection in
+      Ok { owner = t; held; socket; first_answer = (if waited then Some answer else None) }
     | Plan.Start connection ->
       held := Some connection;
       start t connection;
@@ -390,18 +393,24 @@ let borrow ~sw t =
     let* (_ : opened) = await_opened connection in
     let* files = read_files t in
     match Plan.want_after_opening t.plan connection files ~fresh with
-    | Some next -> follow next
+    | Some next -> follow ~waited:true next
     | None -> Error (No_connection (Eio.Promise.await connection.over))
   in
   let* files = read_files t in
-  follow (Plan.want t.plan files ~fresh)
+  follow ~waited:false (Plan.want t.plan files ~fresh)
 ;;
 
 (* ── One command ───────────────────────────────────────────────────────── *)
 
+type unready =
+  | Ready_line_late
+  | Other_first_line of string
+  | Ended_before_ready of Unix.process_status option
+  | Failed_before_ready of string
+
 type outcome =
   | Not_ready of
-      { cause : Process_eio.unready
+      { cause : unready
       ; stderr : string
       ; connection : ended option
       }
@@ -440,14 +449,14 @@ let failed_in_ssh = function
 ;;
 
 let refused = function
-  | Not_ready { cause = Process_eio.Ended_before_ready (Some status); connection; stderr = _ } ->
+  | Not_ready { cause = Ended_before_ready (Some status); connection; stderr = _ } ->
     failed_in_ssh status && Option.is_none connection
   | Not_ready
       { cause =
-          ( Process_eio.Ended_before_ready None
-          | Process_eio.Ready_line_late
-          | Process_eio.Other_first_line _
-          | Process_eio.Failed_before_ready _ )
+          ( Ended_before_ready None
+          | Ready_line_late
+          | Other_first_line _
+          | Failed_before_ready _ )
       ; connection = _
       ; stderr = _
       }
@@ -481,7 +490,7 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
   let lost reason =
     if !written
     then fun ~stdout ~stderr -> Broken { reason; stdout; stderr }
-    else not_sent (Process_eio.Failed_before_ready reason)
+    else not_sent (Failed_before_ready reason)
   in
   let answered, set_answered = Eio.Promise.create () in
   let closing, set_closing = Eio.Promise.create () in
@@ -533,7 +542,7 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
     (match first with
      | Some Eio_process_capture.Expected_line -> exchange ~input ~output
      | Some (Eio_process_capture.Other_line line) ->
-       tell (Step (Over (not_sent (Process_eio.Other_first_line line))))
+       tell (Step (Over (not_sent (Other_first_line line))))
      | Some Eio_process_capture.No_line | None -> ());
     (* The input closes when this returns, and that is what tells the shim to
        stop its command. *)
@@ -559,7 +568,7 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
       adopt t (Plan.release t.plan connection Plan.Silent);
       if !written
       then lost "the output ended and the ssh of the command did not"
-      else not_sent Process_eio.Ready_line_late
+      else not_sent Ready_line_late
     | Some (first, status) ->
       let connection_over =
         if failed_in_ssh status then connection_end t connection else None
@@ -569,11 +578,11 @@ let converse t ~connection ~socket ~phase ~command ~ready_line ~request ~gone ~t
          fun ~stdout ~stderr ->
            Exited { status; stdout; stderr; connection = connection_over }
        | Some (Eio_process_capture.Other_line line) ->
-         not_sent (Process_eio.Other_first_line line)
+         not_sent (Other_first_line line)
        | Some Eio_process_capture.No_line | None ->
          if failed_in_ssh status && Option.is_none connection_over
          then adopt t (Plan.release t.plan connection Plan.Session_refused);
-         not_sent ?connection:connection_over (Process_eio.Ended_before_ready (Some status)))
+         not_sent ?connection:connection_over (Ended_before_ready (Some status)))
   with
   | exn -> lost (Printexc.to_string exn)
 ;;
@@ -585,7 +594,7 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
   let ended () = logged "the report of an ended command" on_ended in
   let not_started reason =
     ended ();
-    Not_ready { cause = Process_eio.Failed_before_ready reason; stderr = ""; connection = None }
+    Not_ready { cause = Failed_before_ready reason; stderr = ""; connection = None }
   in
   match Eio.Switch.get_error t.sw, !(lease.held) with
   | Some _, (None | Some _) -> not_started "the server is stopping"
@@ -648,7 +657,7 @@ let run lease ~command ~ready_line ~ready_within_sec ~timeout_sec ~request ~on_r
       (fun () ->
         follow ~within_sec:ready_within_sec ~late:(fun () ->
           Not_ready
-            { cause = Process_eio.Ready_line_late
+            { cause = Ready_line_late
             ; stderr = Exec_buffer.render stderr
             ; connection = None
             }))

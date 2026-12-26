@@ -1261,7 +1261,7 @@
   masc.skill_config masc.skill_reference masc.skill_snapshot masc.config
   ;; The fake ssh shim renders its result trailer with the same function
   ;; the real shim uses, so the wire version cannot be typed in by hand.
- exec_ssh_protocol
+ exec_ssh_protocol ssh_stand_in
  test_operator_control_support
  ;; test_keeper_wake_turn_context builds a Keeper_continuation_channel for Ask.ask;
  ;; it lives in the runtime library, not the wrapped masc namespace. It also uses
@@ -4390,18 +4390,18 @@
 (test
  (name test_keeper_sandbox_ssh)
  (modules test_keeper_sandbox_ssh)
- (libraries masc_test_deps exec_ssh_protocol))
+ (libraries masc_test_deps ssh_stand_in exec_ssh_protocol))
 
 (test
  (name test_keeper_sandbox_remote)
  (modules test_keeper_sandbox_remote)
- (libraries masc_test_deps exec_ssh_protocol eio_main masc.build_version))
+ (libraries masc_test_deps ssh_stand_in exec_ssh_protocol eio_main masc.build_version))
 
 (library
  (name check_box_fixture)
  (wrapped false)
  (modules check_box_fixture)
- (libraries masc_test_deps exec_ssh_protocol eio_main))
+ (libraries masc_test_deps ssh_stand_in exec_ssh_protocol eio_main))
 
 (test
  (name test_keeper_check_box_run)
@@ -4469,12 +4469,12 @@
 (test
  (name test_keeper_execute_shim_evidence)
  (modules test_keeper_execute_shim_evidence)
- (libraries masc_test_deps exec_ssh_protocol eio_main))
+ (libraries masc_test_deps ssh_stand_in exec_ssh_protocol eio_main))
 
 (test
  (name test_keeper_github_login_lane)
  (modules test_keeper_github_login_lane)
- (libraries masc_test_deps exec_ssh_protocol eio_main))
+ (libraries masc_test_deps ssh_stand_in exec_ssh_protocol eio_main))
 
 (test
  (name test_keeper_github_endpoint_mcp)
@@ -4484,7 +4484,7 @@
 (test
  (name test_keeper_tool_filesystem_remote_write)
  (modules test_keeper_tool_filesystem_remote_write)
- (libraries astring masc_test_deps tool_cable_fixture exec_ssh_protocol eio_main))
+ (libraries astring masc_test_deps ssh_stand_in tool_cable_fixture exec_ssh_protocol eio_main))
 
 (test
  (name test_keeper_remote_path)
@@ -4499,12 +4499,12 @@
 (test
  (name test_keeper_ssh_preflight)
  (modules test_keeper_ssh_preflight)
- (libraries masc_test_deps exec_ssh_protocol masc.build_version))
+ (libraries masc_test_deps ssh_stand_in exec_ssh_protocol masc.build_version))
 
 (test
  (name test_keeper_ssh_integration)
  (modules test_keeper_ssh_integration)
- (libraries masc_test_deps))
+ (libraries masc_test_deps ssh_stand_in))
 
 (test
  (name test_keeper_sandbox_remote_checkouts)

@@ -137,17 +137,17 @@ let with_fake_docker ?(guest = false) script f =
   with_env "MASC_TEST_FAKE_DOCKER_PATH" docker_path @@ fun () ->
   with_env "PATH" path f
 
-let with_fake_ssh script f =
+(* [shim] is the script of the endpoint's shim, and [on_dial] is shell text
+   every ssh runs first. *)
+let with_fake_ssh ?on_dial shim f =
   let dir = temp_dir () in
-  let ssh_path = Filename.concat dir "ssh" in
-  write_file ssh_path script;
-  Unix.chmod ssh_path 0o755;
-  Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some ssh_path);
+  Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override
+    (Some (Ssh_stand_in.install ?on_dial ~dir ~shim ()));
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None;
       cleanup_dir dir)
-    f
+    (fun () -> Eio.Switch.run (fun sw -> Ssh_stand_in.as_server ~sw f))
 
 let fake_docker_log_path () =
   Filename.concat
@@ -491,12 +491,8 @@ let fake_shim_probe =
 (* The shell line by which a fake shim answers its probe. No command is sent to
    a shim that did not. *)
 let answer_probe =
-  Printf.sprintf "case \"$*\" in *--probe*) printf '%%s' %s; exit 0 ;; esac\n"
+  Printf.sprintf "case \"$*\" in *--probe*) printf '%%s\\n' %s; exit 0 ;; esac\n"
     (Filename.quote fake_shim_probe)
-
-(* Over ssh the machine's shell says it is ready before the shim reads. A
-   guest's exec starts the shim itself, and nothing says so. *)
-let say_ready = "case \"$*\" in *'echo ready && exec '*) echo ready ;; esac\n"
 
 let fake_shim_trailer =
   Exec_ssh_protocol.render_trailer
@@ -512,15 +508,15 @@ let fake_ssh_success_script =
   Printf.sprintf
     {|#!/bin/sh
 case "$*" in
-  *--probe*) printf '%%s' '%s'; exit 0 ;;
+  *--probe*) printf '%%s\n' '%s'; exit 0 ;;
 esac
 if [ "${1:-}" = list ]; then printf '[]\n'; exit 0; fi
-%scat >/dev/null 2>/dev/null &
+cat >/dev/null 2>/dev/null &
 printf 'remote-file-content'
 printf '%%s' '%s' >&2
 exit 0
 |}
-    fake_shim_probe say_ready fake_shim_trailer
+    fake_shim_probe fake_shim_trailer
 
 (* Publish the identity against an empty inventory first; afterwards inspect
    reports the exact guest and full facts while exec retains the shim fixture. *)
@@ -788,13 +784,13 @@ let fake_ssh_read_status_script code =
   Printf.sprintf
     {|#!/bin/sh
 case "$*" in
-  *--probe*) printf '%%s' '%s'; exit 0 ;;
+  *--probe*) printf '%%s\n' '%s'; exit 0 ;;
 esac
-%scat >/dev/null 2>/dev/null &
+cat >/dev/null 2>/dev/null &
 printf '%%s' '%s' >&2
 exit 0
 |}
-    fake_shim_probe say_ready
+    fake_shim_probe
     (Exec_ssh_protocol.render_trailer
        { v = Exec_ssh_protocol.newest
        ; exit = Some code
@@ -842,6 +838,7 @@ remote_endpoint = "fixture"
          ; private_home = false
          ; allowed_paths = []
          });
+  Ssh_stand_in.save_registered_keys ~base_path:base;
   let missing_host_path =
     Filename.concat
       (Keeper_sandbox.host_root_abs_of_meta ~config meta)
@@ -867,13 +864,13 @@ remote_endpoint = "fixture"
     let trailer = Exec_ssh_protocol.render_trailer
         { v = Exec_ssh_protocol.newest; exit = Some 0; signal = None
         ; timed_out = false; shim_error = None; observed_syscalls = [] } in
-    (* The fake ssh answers every request with the same file. A request
-       reaches ssh on stdin as a frame whose arguments are base64. The script
+    (* The fake shim answers every request with the same file. A request
+       reaches it on stdin as a frame whose arguments are base64. The script
        reads that frame, decodes the command and writes which read the reader
        asked for, one line per call. A test can then count the reads of one
        file. *)
     let reads_log = Filename.concat base "ssh-reads.log" in
-    let script = "#!/bin/sh\n" ^ answer_probe ^ say_ready ^ "len=$(dd bs=1 count=8 2>/dev/null | od -An -tu1 | awk 'NR==1 {print $5*16777216 + $6*65536 + $7*256 + $8; exit}')\nframe=$(dd bs=1 count=$len 2>/dev/null)\ncommand=$(printf '%s' \"$frame\" | sed -E 's/^.*\"argv\":\\[\"[^\"]*\",\"[^\"]*\",\"([^\"]*)\".*$/\\1/' | base64 -d 2>/dev/null)\ncase \"$command\" in *'exec cat'*) echo whole;; *'head -c'*) echo prefix;; *) echo \"other:$(printf '%s' \"$command\" | head -c 80)\";; esac >> "
+    let script = "#!/bin/sh\n" ^ answer_probe ^ "len=$(dd bs=1 count=8 2>/dev/null | od -An -tu1 | awk 'NR==1 {print $5*16777216 + $6*65536 + $7*256 + $8; exit}')\nframe=$(dd bs=1 count=$len 2>/dev/null)\ncommand=$(printf '%s' \"$frame\" | sed -E 's/^.*\"argv\":\\[\"[^\"]*\",\"[^\"]*\",\"([^\"]*)\".*$/\\1/' | base64 -d 2>/dev/null)\ncase \"$command\" in *'exec cat'*) echo whole;; *'head -c'*) echo prefix;; *) echo \"other:$(printf '%s' \"$command\" | head -c 80)\";; esac >> "
         ^ Filename.quote reads_log ^ "\ncat >/dev/null 2>/dev/null &\ncat "
         ^ Filename.quote endpoint_file ^ "\nprintf '%s' "
         ^ Filename.quote trailer ^ " >&2\nexit 0\n" in
@@ -1406,6 +1403,7 @@ remote_endpoint = "fixture"
          ; private_home = false
          ; allowed_paths
          });
+  Ssh_stand_in.save_registered_keys ~base_path:base;
   base, config, meta
 
 let remote_reader_with_allowed_paths ~allowed_paths =
@@ -1421,8 +1419,8 @@ let fake_ssh_recording_script ~frame_path =
   let quoted suffix = Filename.quote (frame_path ^ suffix) in
   Printf.sprintf
     {|#!/bin/sh
-%scase "$*" in
-  *--probe*) printf '%%s' '%s'; exit 0 ;;
+case "$*" in
+  *--probe*) printf '%%s\n' '%s'; exit 0 ;;
   *)
     dd bs=1 count=8 of=%s 2>/dev/null
     len=0
@@ -1436,7 +1434,7 @@ printf 'remote-file-content'
 printf '%%s' '%s' >&2
 exit 0
 |}
-    say_ready fake_shim_probe
+    fake_shim_probe
     (quoted ".len") (quoted ".len") (quoted ".body") (quoted ".len") (quoted ".body")
     (Filename.quote frame_path)
     (Exec_ssh_protocol.render_trailer
@@ -1611,7 +1609,7 @@ let test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal () =
     Printf.sprintf
       {|#!/bin/sh
 case "$*" in
-  *--probe*) printf '%%s' '%s'; exit 0 ;;
+  *--probe*) printf '%%s\n' '%s'; exit 0 ;;
   *) cat >/dev/null 2>/dev/null & printf 'original-preflight-failure\n' >&2; exit 1 ;;
 esac
 |}
@@ -1722,19 +1720,23 @@ let named_endpoint_reader ?(far_settings = "allowed_paths = [\"/opt/far-data\"]\
        ; table ~extra:"private_home = true\n" ~name:"solo" ~host:"solo.invalid"
            ~remote_root:"/srv/masc/playground" ()
        ]);
+  Ssh_stand_in.save_registered_keys ~base_path:base;
   base, config, meta
 
-(* The wrapper keeps every ssh argv, then hands the call to [shim].
-   [take_argv] returns what was kept since it was last asked: an empty string
-   means no ssh process started. *)
-let with_logged_ssh ~base ~shim f =
+(* Every ssh argv is kept, and [take_argv] returns what was kept since it was
+   last asked: an empty string means no ssh process started. Every ssh then
+   runs [ssh-dial], and the endpoint runs [fake-shim] for each command, so a
+   test changes either by writing another text over it. *)
+let with_logged_ssh ~base ?(dial = "") ~shim f =
   let ssh_log = Filename.concat base "ssh-argv.log" in
+  let dial_path = Filename.concat base "ssh-dial" in
   let shim_path = Filename.concat base "fake-shim" in
+  write_file dial_path dial;
   write_file shim_path shim;
   Unix.chmod shim_path 0o755;
-  let wrapper =
-    Printf.sprintf "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %s\nexec %s \"$@\"\n"
-      (Filename.quote ssh_log) (Filename.quote shim_path)
+  let on_dial =
+    Printf.sprintf "printf '%%s\\n' \"$*\" >> %s\n. %s"
+      (Filename.quote ssh_log) (Filename.quote dial_path)
   in
   let take_argv () =
     if Sys.file_exists ssh_log
@@ -1744,10 +1746,11 @@ let with_logged_ssh ~base ~shim f =
       argv)
     else ""
   in
-  with_fake_ssh wrapper (fun () -> f ~take_argv)
+  with_fake_ssh ~on_dial (Printf.sprintf "#!/bin/sh\nexec %s \"$@\"\n" (Filename.quote shim_path))
+    (fun () -> f ~take_argv)
 
-(* An endpoint no connection opens to: [ssh] ends with its own exit. *)
-let fake_ssh_down_script = "#!/bin/sh\nexit 255\n"
+(* No connection opens: [ssh] ends with its own exit. *)
+let dial_nobody_answers = "exit 255\n"
 
 (* The files of one submission are read one after another. A check without an
    answer is not kept for the next call, so each file would wait for the
@@ -1756,7 +1759,8 @@ let test_evidence_asks_a_down_endpoint_once () =
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
   let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_logged_ssh ~base ~shim:fake_ssh_down_script @@ fun ~take_argv ->
+  with_logged_ssh ~base ~dial:dial_nobody_answers ~shim:fake_ssh_success_script
+  @@ fun ~take_argv ->
   let module Store = Workspace_verification_store in
   let submission_asks () =
     match Masc.Keeper_tool_task_runtime.evidence_artifact_reader ~config ~meta () with
@@ -1782,7 +1786,8 @@ let test_a_file_is_not_placed_over_a_lane_that_just_failed () =
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
   let base, config, meta = named_endpoint_reader () in
   Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
-  with_logged_ssh ~base ~shim:fake_ssh_down_script @@ fun ~take_argv ->
+  with_logged_ssh ~base ~dial:dial_nobody_answers ~shim:fake_ssh_success_script
+  @@ fun ~take_argv ->
   let file_path =
     Filename.concat (Keeper_sandbox.host_root_abs_of_meta ~config meta) "notes.txt"
   in
@@ -1806,13 +1811,13 @@ let test_a_file_is_not_placed_over_a_lane_that_just_failed () =
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "read from an endpoint that is down");
   Alcotest.(check bool) "the lane that just failed is not asked" false (placing_asks ());
-  write_file (Filename.concat base "fake-shim") fake_ssh_success_script;
+  write_file (Filename.concat base "ssh-dial") "";
   (match read () with
    | Ok _ -> ()
    | Error error -> Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string error));
   Alcotest.(check bool) "the lane that delivered is" true (placing_asks ());
-  write_file (Filename.concat base "fake-shim")
-    ("#!/bin/sh\ncase \"$*\" in *far.invalid*) exit 255 ;; esac\n" ^ fake_ssh_success_script);
+  write_file (Filename.concat base "ssh-dial")
+    ("case \"$*\" in *far.invalid*) " ^ dial_nobody_answers ^ ";; esac\n");
   (match
      (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
         ~fits_ceiling:(fun _ -> true) ~turn_sandbox_factory:None ~config ~meta
@@ -1924,8 +1929,8 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
   Alcotest.(check bool) "the result of a call that names nothing has no endpoint field" true
     (result_endpoint unnamed = `Null);
   (* #56962: a Read the endpoint answered with a failure names that endpoint
-     too. The wrapper runs [fake-shim] on every call, so swapping its script
-     makes the endpoint answer each read with the given exit. *)
+     too. The endpoint runs [fake-shim] on every call, so swapping its script
+     makes it answer each read with the given exit. *)
   let shim_path = Filename.concat base "fake-shim" in
   let with_read_exit code f =
     write_file shim_path (fake_ssh_read_status_script code);
@@ -2056,7 +2061,7 @@ let test_a_named_endpoint_that_fails_its_preflight_is_unavailable () =
     Printf.sprintf
       {|#!/bin/sh
 case "$*" in
-  *--probe*) printf '%%s' '%s'; exit 0 ;;
+  *--probe*) printf '%%s\n' '%s'; exit 0 ;;
   *) cat >/dev/null 2>/dev/null & printf 'named-preflight-failure\n' >&2; exit 1 ;;
 esac
 |}
@@ -2320,9 +2325,9 @@ let fake_ssh_scripted_script ~frame_path ~steps =
   Printf.sprintf
     {|#!/bin/sh
 case "$*" in
-  *--probe*) printf '%%s' '%s'; exit 0 ;;
+  *--probe*) printf '%%s\n' '%s'; exit 0 ;;
 esac
-%sbase=%s
+base=%s
 count=$(cat "$base.count" 2>/dev/null || echo 0)
 echo $((count + 1)) > "$base.count"
 dd bs=1 count=8 of="$base.$count.len" 2>/dev/null
@@ -2337,7 +2342,7 @@ case "$count" in
 esac
 exit 0
 |}
-    fake_shim_probe say_ready
+    fake_shim_probe
     (Filename.quote frame_path)
     (String.concat "\n" (List.mapi arm steps))
 
@@ -2514,8 +2519,8 @@ let test_raw_prefix_keeps_remote_bytes_that_spell_the_workspace_root () =
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let bytes = "\137PNG /srv/masc/playground/remote-reader\n" in
   let script =
-    Printf.sprintf "#!/bin/sh\n%s%scat >/dev/null 2>/dev/null &\nprintf '%%b' %s\nprintf '%%s' %s >&2\nexit 0\n"
-      answer_probe say_ready
+    Printf.sprintf "#!/bin/sh\n%scat >/dev/null 2>/dev/null &\nprintf '%%b' %s\nprintf '%%s' %s >&2\nexit 0\n"
+      answer_probe
       (Filename.quote "\\0211PNG /srv/masc/playground/remote-reader\\n")
       (Filename.quote
          (Exec_ssh_protocol.render_trailer

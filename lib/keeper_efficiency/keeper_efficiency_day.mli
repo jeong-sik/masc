@@ -1,0 +1,72 @@
+(** What the rows of one UTC day add up to, per Keeper.
+
+    The rows come from the cost ledger ([.masc/costs/]) and the Keeper
+    tool-call ledger ([.masc/tool_calls/]). [Keeper_efficiency] says which
+    rows count for what.
+
+    A value never changes: adding a row returns a new one. A read that fails
+    half-way through a file therefore leaves the count it started from as it
+    was. *)
+
+type keeper_totals = {
+  keeper : string;
+  turns : int;
+  input_tokens : int;
+  output_tokens : int;
+  cache_read_tokens : int option;
+  cache_creation_tokens : int option;
+  cache_paired_read_tokens : int;
+  cache_paired_input_tokens : int;
+  cache_hit_pct : float option;
+  cost_usd : float;
+  cost_complete : bool;
+  calls : int;
+  failed : int;
+  deferred : int;
+  tool_ms : float;
+}
+
+type gateway_row = {
+  keeper : string;
+  billing_source : string option;
+  requests : int;
+  requests_with_allowance : int;
+  allowance_usd : float;
+}
+
+type t
+
+val empty : t
+
+val add_cost_row : t -> Yojson.Safe.t -> t
+(** A row the cost ledger's own decoder refuses adds nothing. *)
+
+val add_tool_row : t -> Yojson.Safe.t -> t
+(** Only a row whose [record_kind] is [tool_call] and that names its Keeper
+    adds something. *)
+
+val keepers : t -> keeper_totals list
+(** One entry per Keeper, sorted by name. *)
+
+val gateway : t -> gateway_row list
+(** One entry per Keeper and billing label, sorted. *)
+
+(** {1 Sums}
+
+    A sum that does not fit stops at the largest value. *)
+
+val total : keeper_totals list -> keeper_totals
+(** The sum of all, whatever Keeper each names. *)
+
+val sum_keepers : keeper_totals list -> keeper_totals list
+(** One entry per Keeper, sorted by name. *)
+
+val sum_gateway : gateway_row list -> gateway_row list
+(** One entry per Keeper and billing label, sorted. The amounts of an entry
+    are added in list order. *)
+
+(** {1 Stored form} *)
+
+val to_fields : t -> (string * Yojson.Safe.t) list
+val of_json : Yojson.Safe.t -> (t, string) result
+(** Reads an object that holds the fields {!to_fields} wrote, among others. *)

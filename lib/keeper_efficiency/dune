@@ -4,7 +4,11 @@
  (name keeper_efficiency)
  (public_name masc.keeper_efficiency)
  (wrapped false)
- (modules keeper_efficiency)
+ (modules
+  keeper_efficiency
+  keeper_efficiency_day
+  keeper_efficiency_ledgers)
+ (private_modules keeper_efficiency_ledgers)
  (preprocess
   (pps ppx_enumerate))
  (libraries
@@ -16,4 +20,6 @@
   masc_types
   unix
   yojson
-  masc.json_encode))
+  masc.json_encode
+  masc.json_field
+  masc.result_list))

@@ -6,12 +6,12 @@
       - token/cost sums add only Resolved_delta / Resolved_attempt_delta rows
       - raw observations count a turn but never add spend
       - tool rows: record_kind = tool_call only, typed disposition classes
-      - the per-day boundary cache is exact: appended rows appear on the
-        next call, a rewritten (shrunk) day file is recomputed from zero,
-        and a corrupt cache rebuilds
-      - the record_kind strings stay pinned to Keeper_tool_call_log's own
-        classifier, since this module decodes that ledger without
-        depending on the [masc] library *)
+      - appended rows appear on the next call, and a day whose file got
+        shorter or is gone counts from zero
+      - a row is counted once: not again when its file is renamed, and not
+        again by the process that goes on from a saved month
+      - the counted record_kind is Keeper_tool_call_log's own, since this
+        library decodes that ledger without depending on [masc] *)
 
 open Alcotest
 
@@ -204,8 +204,8 @@ let month_tests =
           let second = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           check int "second turns" 2 ((keeper_row second "polisher" |> Option.get).KE.turns);
           check int "second calls" 2 ((keeper_row second "polisher" |> Option.get).KE.calls);
-          (* Rewrite: the day file shrinks below the cached boundary, so the
-             day is recomputed from zero instead of double-counting. *)
+          (* Rewrite: the day file is shorter than what was counted, so the
+             day counts from zero instead of twice. *)
           Fs_compat.save_file
             (today_day_file (Filename.concat root "costs"))
             (Yojson.Safe.to_string
@@ -221,182 +221,12 @@ let month_tests =
             ((keeper_row third "polisher" |> Option.get).KE.turns);
           check int "after rewrite calls" 1
             ((keeper_row third "polisher" |> Option.get).KE.calls);
-          (* Removal: deleting the day file invalidates the cached day
-             boundary and recomputes the day from the remaining files. *)
+          (* Removal: the day counts from the files that are left. *)
           Sys.remove (today_day_file (Filename.concat root "costs"));
           Sys.remove (today_day_file (Filename.concat root "tool_calls"));
           let fourth = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           check int "after removal days_covered" 0 fourth.KE.days_covered;
           check int "after removal keepers" 0 (List.length fourth.KE.keepers)) )
-  ; ( "unchanged observations keep the projection file; new rows publish"
-    , `Quick
-    , fun () ->
-      with_masc_root (fun root ->
-          let month = today_month () in
-          let read () = KE.read_month ~masc_root:root ~month |> Result.get_ok in
-          let empty = read () in
-          check int "initial empty projection" 0 empty.KE.days_covered;
-          let path = KE.cache_path ~masc_root:root ~month |> Result.get_ok in
-          (* Hold the old inode open so replacement cannot reuse its number. *)
-          let channel = open_in_bin path in
-          Fun.protect ~finally:(fun () -> close_in channel) (fun () ->
-              let original = Unix.fstat (Unix.descr_of_in_channel channel) in
-              let unchanged = read () in
-              check int "unchanged empty totals" 0 unchanged.KE.days_covered;
-              let after_read = Unix.stat path in
-              check bool "unchanged cache is not replaced" true
-                (original.st_dev = after_read.st_dev && original.st_ino = after_read.st_ino);
-              Dated_jsonl.append (tool_store root) (tool_row ~keeper:"polisher" ());
-              let updated = read () in
-              check int "new call appears" 1 ((keeper_row updated "polisher" |> Option.get).KE.calls);
-              let after_append = Unix.stat path in
-              check bool "new boundary publishes cache" true
-                (original.st_dev <> after_append.st_dev || original.st_ino <> after_append.st_ino));
-          let channel = open_in_bin path in
-          Fun.protect ~finally:(fun () -> close_in channel) (fun () ->
-              let original = Unix.fstat (Unix.descr_of_in_channel channel) in
-              let unchanged = read () in
-              check int "call is not counted again" 1 ((keeper_row unchanged "polisher" |> Option.get).KE.calls);
-              let after_read = Unix.stat path in
-              check bool "populated cache is not replaced" true
-                (original.st_dev = after_read.st_dev && original.st_ino = after_read.st_ino))) )
-  ; ( "a corrupt cache rebuilds from the ledgers"
-    , `Quick
-    , fun () ->
-      with_masc_root (fun root ->
-          let costs = costs_store root in
-          Dated_jsonl.append costs
-            (CL.to_json (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:5
-                           ~output_tokens:6 ~cost_usd:0.25 Resolved));
-          let tools = tool_store root in
-          Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:10.0 ());
-          let (_ : KE.month_view) = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
-          let cache = KE.cache_path ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
-          Fs_compat.save_file cache "{ not json";
-          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
-          let row = keeper_row view "polisher" |> Option.get in
-          check int "rebuilt turns" 1 row.KE.turns;
-          check int "rebuilt input_tokens" 5 row.KE.input_tokens;
-          check int "rebuilt calls" 1 row.KE.calls;
-          (* A structurally partial cache (valid turn_ids and today's day, but
-             corrupted or missing cursor lists for a ledger whose totals are
-             present) must rebuild from zero rather than folding from offset 0
-             on top of the cached keeper totals. *)
-          let day_num = (Unix.gmtime (Unix.time ())).Unix.tm_mday in
-          let tool_path = today_day_file (Filename.concat root "tool_calls") in
-          let tool_size = (Unix.stat tool_path).Unix.st_size in
-          let broken_cursors =
-            Printf.sprintf
-              {|{"schema":"masc.keeper-efficiency-cache/v3","month":%S,"days":[{"day":%d,"section":{"day":%d,"costs_cursors":"corrupt","tool_cursors":[{"path":%S,"boundary":%d}],"turn_ids":[{"agent":"polisher","turn":1}],"keepers":[{"keeper":"polisher","turns":1,"input_tokens":5,"output_tokens":6,"cost_usd":0.25,"calls":1,"failed":0,"deferred":0,"tool_ms":10.0}]}}]}|}
-              (today_month ()) day_num day_num tool_path tool_size
-          in
-          Fs_compat.save_file cache broken_cursors;
-          let view_after_corrupt =
-            KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let row_after_corrupt = keeper_row view_after_corrupt "polisher" |> Option.get in
-          check int "corrupt cursor does not double-count input_tokens" 5
-            row_after_corrupt.KE.input_tokens;
-          (* Missing only one ledger's cursor list while retaining both ledgers'
-             totals must also be rejected and rebuilt instead of replaying the
-             cursorless ledger on top of cached totals. *)
-          let missing_cost_cursor_only =
-            Printf.sprintf
-              {|{"schema":"masc.keeper-efficiency-cache/v3","month":%S,"days":[{"day":%d,"section":{"day":%d,"costs_cursors":[],"tool_cursors":[{"path":%S,"boundary":%d}],"turn_ids":[{"agent":"polisher","turn":1}],"keepers":[{"keeper":"polisher","turns":1,"input_tokens":5,"output_tokens":6,"cost_usd":0.25,"calls":1,"failed":0,"deferred":0,"tool_ms":10.0}]}}]}|}
-              (today_month ()) day_num day_num tool_path tool_size
-          in
-          Fs_compat.save_file cache missing_cost_cursor_only;
-          let view_after_missing_one =
-            KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let row_after_missing_one =
-            keeper_row view_after_missing_one "polisher" |> Option.get
-          in
-          check int "empty cost cursor with cost state does not double-count" 5
-            row_after_missing_one.KE.input_tokens;
-          check int "tool calls stay single-counted" 1
-            row_after_missing_one.KE.calls;
-          (* A section with positive cost cursors and keepers[].turns = 1 whose
-             turn_ids were corrupted to [] must also be rejected and rebuilt so
-             a subsequent attempt for turn 1 does not double-count turns. *)
-          let cost_path = today_day_file (Filename.concat root "costs") in
-          let cost_size = (Unix.stat cost_path).Unix.st_size in
-          let empty_turn_ids_with_turn =
-            Printf.sprintf
-              {|{"schema":"masc.keeper-efficiency-cache/v3","month":%S,"days":[{"day":%d,"section":{"day":%d,"costs_cursors":[{"path":%S,"boundary":%d}],"tool_cursors":[{"path":%S,"boundary":%d}],"turn_ids":[],"keepers":[{"keeper":"polisher","turns":1,"input_tokens":5,"output_tokens":6,"cost_usd":0.25,"calls":1,"failed":0,"deferred":0,"tool_ms":10.0}]}}]}|}
-              (today_month ()) day_num day_num cost_path cost_size tool_path tool_size
-          in
-          Fs_compat.save_file cache empty_turn_ids_with_turn;
-          Dated_jsonl.append costs
-            (CL.to_json (cost_row ~agent:"polisher" ~turn:1
-                           ~input_tokens:3 ~output_tokens:4 ~cost_usd:0.15 Resolved_attempt));
-          let view_after_turn_id_mismatch =
-            KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let row_after_turn_id_mismatch =
-            keeper_row view_after_turn_id_mismatch "polisher" |> Option.get
-          in
-          check int "rebuilt turn_ids deduplicates same turn across attempts" 1
-            row_after_turn_id_mismatch.KE.turns;
-          check int "both attempts' input_tokens summed" 8
-            row_after_turn_id_mismatch.KE.input_tokens;
-          (* Duplicate cursor paths ([boundary=0; boundary=size]) must be rejected
-             so fold_day_store does not use the first (0) boundary and replay
-             already-counted rows on top of cached totals. *)
-          let cost_size_now = (Unix.stat cost_path).Unix.st_size in
-          let dup_tool_cursors =
-            Printf.sprintf
-              {|{"schema":"masc.keeper-efficiency-cache/v3","month":%S,"days":[{"day":%d,"section":{"day":%d,"costs_cursors":[{"path":%S,"boundary":%d}],"tool_cursors":[{"path":%S,"boundary":0},{"path":%S,"boundary":%d}],"turn_ids":[{"agent":"polisher","turn":1}],"keepers":[{"keeper":"polisher","turns":1,"input_tokens":8,"output_tokens":10,"cost_usd":0.40,"calls":1,"failed":0,"deferred":0,"tool_ms":10.0}]}}]}|}
-              (today_month ()) day_num day_num cost_path cost_size_now
-              tool_path tool_path tool_size
-          in
-          Fs_compat.save_file cache dup_tool_cursors;
-          let view_after_dup =
-            KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let row_after_dup = keeper_row view_after_dup "polisher" |> Option.get in
-          check int "duplicate tool cursor paths do not double-count calls" 1
-            row_after_dup.KE.calls;
-          (* A multi-file day (DD.001.jsonl + DD.jsonl) whose cached totals
-             already include both files (calls=2) but whose cache lost one cursor
-             must rebuild the day rather than replaying the untracked file into
-             calls=3. *)
-          let rotated_tool_path =
-            Filename.concat (Filename.dirname tool_path)
-              (Printf.sprintf "%02d.001.jsonl" day_num)
-          in
-          Fs_compat.save_file rotated_tool_path
-            (Yojson.Safe.to_string (tool_row ~keeper:"polisher" ~duration_ms:10.0 ()) ^ "\n");
-          let rotated_size = (Unix.stat rotated_tool_path).Unix.st_size in
-          let missing_second_tool_cursor =
-            Printf.sprintf
-              {|{"schema":"masc.keeper-efficiency-cache/v3","month":%S,"days":[{"day":%d,"section":{"day":%d,"costs_cursors":[{"path":%S,"boundary":%d}],"tool_cursors":[{"path":%S,"boundary":%d}],"turn_ids":[{"agent":"polisher","turn":1}],"keepers":[{"keeper":"polisher","turns":1,"input_tokens":8,"output_tokens":10,"cost_usd":0.40,"calls":2,"failed":0,"deferred":0,"tool_ms":20.0}]}}]}|}
-              (today_month ()) day_num day_num cost_path cost_size_now
-              rotated_tool_path rotated_size
-          in
-          Fs_compat.save_file cache missing_second_tool_cursor;
-          let view_after_multi_file =
-            KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let row_after_multi_file =
-            keeper_row view_after_multi_file "polisher" |> Option.get
-          in
-          check int "multi-file missing cursor rebuilds to 2 calls instead of 3" 2
-            row_after_multi_file.KE.calls;
-          (* A dangling symlink replacing a day file must return Error and
-             preserve the cached file rather than folding 0 bytes and discarding
-             cached totals. *)
-          let saved_cache_before_symlink = Fs_compat.load_file cache in
-          Sys.remove rotated_tool_path;
-          Unix.symlink (Filename.concat root "missing-target.jsonl") rotated_tool_path;
-          Fun.protect
-            ~finally:(fun () -> try Unix.unlink rotated_tool_path with _ -> ())
-            (fun () ->
-               check bool "dangling day-file symlink returns Error" true
-                 (Result.is_error
-                    (KE.read_month ~masc_root:root ~month:(today_month ())));
-               check string "cache preserved across symlink error"
-                 saved_cache_before_symlink (Fs_compat.load_file cache))) )
   ; ( "a negative or overflowing tool duration stays a finite, non-negative total"
     , `Quick
     , fun () ->
@@ -433,27 +263,23 @@ let month_tests =
           check int "empty view keepers" 0 (List.length view.KE.keepers);
           check int "empty view days" 0 view.KE.days_covered;
           check int "empty fleet turns" 0 view.KE.fleet.KE.turns_total) )
-  ; ( "record_kind strings stay pinned to the ledger's own classifier"
+  ; ( "the counted record_kind is the ledger's own tool call"
     , `Quick
     , fun () ->
-      let classified s expected =
-        match (Masc.Keeper_tool_call_log.record_kind_of_string s, expected) with
-        | Some Masc.Keeper_tool_call_log.Tool_call, "tool_call" -> true
-        | Some Masc.Keeper_tool_call_log.Composition_run, "composition_run" -> true
-        | Some Masc.Keeper_tool_call_log.Lifecycle_event, "lifecycle_event" -> true
-        | _ -> false
-      in
-      check bool "tool_call" true (classified "tool_call" "tool_call");
-      check bool "composition_run" true (classified "composition_run" "composition_run");
-      check bool "lifecycle_event" true (classified "lifecycle_event" "lifecycle_event") )
+      check bool "tool_call" true
+        (match Masc.Keeper_tool_call_log.record_kind_of_string "tool_call" with
+         | Some Masc.Keeper_tool_call_log.Tool_call -> true
+         | Some
+             ( Masc.Keeper_tool_call_log.Composition_run
+             | Masc.Keeper_tool_call_log.Lifecycle_event )
+         | None -> false) )
   ]
 
 (* The server runs [read_month] as a job of an executor-pool worker, where
    several jobs are fibers of one domain. A read from a fiber suspends while
-   it holds the lock -- its cache write runs as a system-thread job -- so the
-   next read on that domain starts while the first still holds it (#52360).
-   The test installs an Eio filesystem as the server does, which adds a
-   suspension at each day file. *)
+   it holds its turn -- with the Eio filesystem the server installs, a file is
+   read by a system-thread job -- so the next read on that domain starts while
+   the first still holds it (#52360). *)
 let overlap_tests =
   [ ( "reads that overlap on one domain all answer"
     , `Quick
@@ -508,6 +334,93 @@ let os_mutex_tests =
               | exception
                   Os_mutex.Held_across_suspension { body_raised = Some (exn, _); _ } ->
                 Alcotest.failf "the read raised %s" (Printexc.to_string exn))) )
+  ]
+
+(* Overwrites the head of a counted file in place. Its length stays, but a
+   read that counts its rows again no longer finds them. *)
+let blot_out path =
+  let fd = Unix.openfile path [ Unix.O_WRONLY ] 0 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close fd)
+    (fun () ->
+       let length = Int.min 1024 (Unix.fstat fd).Unix.st_size in
+       check int "blotted out" length
+         (Unix.write_substring fd (String.make length '\n') 0 length))
+;;
+
+let calls_of root ~keeper =
+  match KE.read_month ~masc_root:root ~month:(today_month ()) with
+  | Error detail -> Alcotest.failf "read failed: %s" detail
+  | Ok view ->
+    (match keeper_row view keeper with
+     | Some row -> row.KE.calls
+     | None -> 0)
+;;
+
+let counted_once_tests =
+  let tool_file root = today_day_file (Filename.concat root "tool_calls") in
+  let saved_file root =
+    Filename.concat root (Printf.sprintf "%s/%s.json" KE.cache_dirname (today_month ()))
+  in
+  (* One row that alone is more than a restart may read again. *)
+  let long_row () =
+    match tool_row () with
+    | `Assoc fields ->
+      `Assoc (("result", `String (String.make (17 * 1024 * 1024) 'x')) :: fields)
+  in
+  [ ( "a full day file that is renamed is not counted again"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          Dated_jsonl.append (tool_store root) (tool_row ());
+          check int "before" 1 (calls_of root ~keeper:"polisher");
+          let current = tool_file root in
+          blot_out current;
+          Unix.rename current (Filename.remove_extension current ^ ".001.jsonl");
+          Dated_jsonl.append (tool_store root) (tool_row ());
+          check int "the renamed file's row and the new one" 2
+            (calls_of root ~keeper:"polisher")) )
+  ; ( "the next process goes on from the saved month"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun parent ->
+          let root = Filename.concat parent "first" in
+          Unix.mkdir root 0o755;
+          Dated_jsonl.append (tool_store root) (tool_row ());
+          check int "a short read" 1 (calls_of root ~keeper:"polisher");
+          check bool "is not worth a save" false (Sys.file_exists (saved_file root));
+          Dated_jsonl.append (tool_store root) (long_row ());
+          check int "a long one" 2 (calls_of root ~keeper:"polisher");
+          check bool "is saved" true (Sys.file_exists (saved_file root));
+          blot_out (tool_file root);
+          (* Months are remembered by path, so under another name the same
+             files are what a new process finds. *)
+          let restarted = Filename.concat parent "restarted" in
+          Unix.rename root restarted;
+          Dated_jsonl.append (tool_store restarted) (tool_row ());
+          check int "the saved rows and the new one" 3
+            (calls_of restarted ~keeper:"polisher")) )
+  ; ( "a saved month that does not decode is counted from the ledgers"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          Dated_jsonl.append (tool_store root) (tool_row ());
+          Unix.mkdir (Filename.dirname (saved_file root)) 0o755;
+          Fs_compat.save_file (saved_file root) "{ not json";
+          check int "calls" 1 (calls_of root ~keeper:"polisher")) )
+  ; ( "a file that cannot be read fails the read and loses no count"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          Dated_jsonl.append (tool_store root) (tool_row ());
+          check int "before" 1 (calls_of root ~keeper:"polisher");
+          let current = tool_file root in
+          let dangling = Filename.remove_extension current ^ ".001.jsonl" in
+          Unix.symlink (Filename.concat root "missing.jsonl") dangling;
+          check bool "a dangling link in the day's place is an error" true
+            (Result.is_error (KE.read_month ~masc_root:root ~month:(today_month ())));
+          Unix.unlink dangling;
+          check int "after" 1 (calls_of root ~keeper:"polisher")) )
   ]
 
 let cache_and_window_tests =
@@ -603,7 +516,6 @@ let cache_and_window_tests =
           in
           let view1 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check_view "fresh" view1;
-          (* Second read exercises v3 boundary cache round-trip *)
           let view2 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
           check_view "cached" view2) )
   ; ( "resolved Usage_missing makes keeper and fleet cost incomplete"
@@ -654,32 +566,6 @@ let cache_and_window_tests =
           (KE.window_kind_of_view
              { past_view with month = KE.month_of_unix_time nov_2026_unix }
            = KE.Month_mtd) )
-  ; ( "in-memory month cache hits warm reads and invalidates on append or cache edit"
-    , `Quick
-    , fun () ->
-        with_masc_root (fun root ->
-          let costs = costs_store root in
-          let month = today_month () in
-          Dated_jsonl.append costs
-            (CL.to_json
-               (cost_row ~agent:"warm-keeper" ~turn:1 ~input_tokens:100
-                  ~output_tokens:25 ~cost_usd:0.05 Resolved));
-          let view1 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
-          let view2 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
-          check bool "unchanged month reuses cached keepers" true
-            (view1.KE.keepers == view2.KE.keepers);
-          Dated_jsonl.append costs
-            (CL.to_json
-               (cost_row ~agent:"warm-keeper" ~turn:2 ~input_tokens:200
-                  ~output_tokens:50 ~cost_usd:0.10 Resolved));
-          let view3 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
-          check int "appended turn is reflected immediately" 2 view3.KE.fleet.KE.turns_total;
-          let cache_file =
-            Filename.concat root (Filename.concat "keeper-efficiency" (month ^ ".json"))
-          in
-          Out_channel.with_open_bin cache_file (fun oc -> output_string oc "{corrupt");
-          let view4 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
-          check int "corrupted cache file triggers rebuild" 2 view4.KE.fleet.KE.turns_total) )
   ]
 
 (* A per-request row of a gateway that reports its own spend. *)
@@ -813,63 +699,6 @@ let gateway_spend_tests =
           append_gateway_row costs ~agent:"keeper-a" ~turn:2 ~billing_source:"go-plus"
             ~allowance_usd:0.25 Raw_per_request;
           check int "after an append" 2 (requests ())) )
-  ; ( "a cache that repeats a Keeper and label is recomputed from the ledger"
-    , `Quick
-    , fun () ->
-      with_masc_root (fun root ->
-          let costs = costs_store root in
-          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
-            ~allowance_usd:0.25 Raw_per_request;
-          let requests () =
-            let window =
-              KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1
-              |> Result.get_ok
-            in
-            match gateway_row window ~keeper:"keeper-a" ~billing_source:(Some "go-plus") with
-            | Some row -> row.KE.Gateway_spend.requests
-            | None -> 0
-          in
-          check int "ledger read" 1 (requests ());
-          (* Write the day's gateway row twice into the cache file. A section
-             that names one (Keeper, label) twice cannot be trusted, so the
-             day is rebuilt from the ledger instead of read as two rows. *)
-          let cache_file =
-            KE.cache_path ~masc_root:root ~month:(today_month ()) |> Result.get_ok
-          in
-          let doubled =
-            match Yojson.Safe.from_file cache_file with
-            | `Assoc fields ->
-              let day_entry = function
-                | `Assoc entry ->
-                  let section = function
-                    | `Assoc section_fields ->
-                      `Assoc
-                        (List.map
-                           (fun (key, value) ->
-                              match key, value with
-                              | "gateway", `List rows -> key, `List (rows @ rows)
-                              | _ -> key, value)
-                           section_fields)
-                    | other -> other
-                  in
-                  `Assoc
-                    (List.map
-                       (fun (key, value) ->
-                          if String.equal key "section" then key, section value else key, value)
-                       entry)
-                | other -> other
-              in
-              `Assoc
-                (List.map
-                   (fun (key, value) ->
-                      match key, value with
-                      | "days", `List days -> key, `List (List.map day_entry days)
-                      | _ -> key, value)
-                   fields)
-            | other -> other
-          in
-          Yojson.Safe.to_file cache_file doubled;
-          check int "a repeated row does not double the count" 1 (requests ())) )
   ; ( "a window needs at least one day and a real time"
     , `Quick
     , fun () ->
@@ -893,6 +722,7 @@ let gateway_spend_tests =
 let () =
   run "Keeper_efficiency"
     [ ("month", month_tests)
+    ; ("counted_once", counted_once_tests)
     ; ("cache_and_window", cache_and_window_tests)
     ; ("overlap", overlap_tests)
     ; ("os_mutex", os_mutex_tests)

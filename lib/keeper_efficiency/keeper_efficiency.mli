@@ -25,21 +25,12 @@
     - [calls]/[failed]/[deferred]/[tool_ms]: [record_kind = tool_call] rows,
       by their typed disposition when one is recorded.
 
-    Per-day results and per-file read boundaries are cached under
-    [<masc_root>/keeper-efficiency/YYYY-MM.json] following the RFC-0162
-    boundary-cache shape: a closed day file is never re-read and the growing
-    current-day file only reads bytes appended since the last call. Each call
-    also reads the projection cache and checks the retained day files. When
-    their boundaries are unchanged, the cache file stays in place without
-    serializing or writing the same projection again. The cache is a
-    rebuildable projection of the ledgers: a corrupt, missing or
-    schema-mismatched cache is recomputed from the files, and a day file
-    that shrank below its cached boundary (rewrite) is re-read from zero for
-    that day alone.
+    [Keeper_efficiency_ledgers] keeps what it has counted, so a read takes
+    only the rows added since the one before it.
 
     @since 0.67.0 — task-2944 *)
 
-type keeper_month = {
+type keeper_month = Keeper_efficiency_day.keeper_totals = {
   keeper : string;
   turns : int;
   input_tokens : int;
@@ -99,24 +90,21 @@ val window_kind_of_view : month_view -> window_kind
 (** Whether the view spans the in-progress month or a completed one, judged
     at the view's own [generated_at]. *)
 
-val valid_month : string -> bool
-(** Whether a string has the ["YYYY-MM"] calendar month shape ([01..12]). *)
-
 val month_of_unix_time : float -> string
 (** The UTC calendar month of a Unix time, as ["YYYY-MM"].
     [Query.keeperEfficiency] answers this month of the server's clock. *)
 
 val read_month : masc_root:string -> month:string -> (month_view, string) result
-(** Aggregate the requested month, reusing and updating the boundary cache.
-    An invalid month string is an [Error]. A missing ledger is an empty
-    month, not an error: the view then carries zero totals.
+(** Add up the requested month (["YYYY-MM"]); any other string is an [Error].
+    A missing ledger is an empty month, not an error: the view then carries
+    zero totals.
 
     Calls take turns. A call from an Eio fiber waits for its turn as a fiber,
     so the other fibers of its domain keep running; a call from outside Eio
     blocks its thread. *)
 
 module Gateway_spend : sig
-  type row =
+  type row = Keeper_efficiency_day.gateway_row =
     { keeper : string
     ; billing_source : string option
       (** The gateway's own label, as the ledger row wrote it. [None] when a
@@ -145,14 +133,9 @@ val read_gateway_spend_window :
     UTC calendar days that end with the day [now] falls in. [days] below 1 or
     a non-finite [now] is an [Error]. A missing ledger is an empty window.
 
-    It reads the months the window touches through the same per-day boundary
-    cache as {!read_month}, so a closed day is not read again. The caller
+    It reads the months the window touches as {!read_month} does. The caller
     chooses [days]; nothing here fixes a window length or bounds it, so a
     caller that takes [days] from outside bounds it first. *)
 
-val cache_path : masc_root:string -> month:string -> (string, string) result
-(** Where the month's boundary cache lives. Exposed for tooling that wants
-    to inspect or precompute it; [read_month] needs no help from it. *)
-
 val cache_dirname : string
-(** The cache directory below [<base>/.masc]. *)
+(** The directory below [<base>/.masc] that holds the counted months. *)

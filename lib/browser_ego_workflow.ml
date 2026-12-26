@@ -394,6 +394,7 @@ type native_error = Evaluation_timed_out of evaluation_timeout
 module Release = Browser_ego_release
 module Raw = Browser_ego_raw_type
 module Window = Browser_ego_native_window
+module W = Browser_lane.Native_workflow
 type page_identity = { space_id : int; label : string; target_id : string;
   opened_by : Browser_surface.ego_page_origin }
 type transition = { index : int; source : page_identity; popup : page_identity; selected : bool }
@@ -405,6 +406,7 @@ type outcome =
       native_error : native_error option; pages : pages option;
       refused_before_press : Release.resolution option }
 open Result.Syntax
+let require holds refusal = if holds then Ok () else Error refusal
 let get key fields = Option.to_result ~none:("workflow receipt lacks " ^ key) (List.assoc_opt key fields)
 let text key fields = let* value=get key fields in match value with `String text -> Ok text
   | _ -> Error ("workflow receipt has invalid " ^ key)
@@ -495,8 +497,7 @@ let saved_fetch_receipt filename value =
     | None|Some _ -> Error "invalid saved fetch download ID" in
   let* name=text "suggestedFilename" fields in let* source=text "source" fields in
   if name=filename && source="fetch" then Ok () else Error "saved fetch provenance does not match its request"
-let observation_receipt (step:Browser_lane.Native_workflow.step) value =
-  let module W = Browser_lane.Native_workflow in
+let observation_receipt (step:W.step) value =
   let* ()=match W.fetch_save_name step with None -> Ok () | Some filename -> saved_fetch_receipt filename value in
   let valid=match step.action with
     | W.Url|Title|Snapshot -> (match value with `String _ -> true | _ -> false)
@@ -521,16 +522,23 @@ let page_identity_of_json value =
   match page.label with
   | Some label -> Ok {space_id;label;target_id=page.target_id;opened_by=page.opened_by}
   | None -> Error "workflow Page must remain managed"
-let popup_step (step:Browser_lane.Native_workflow.step) = match step.action with
-  | Click_and_wait_for_popup _ -> true
+(* The steps whose receipt or failure is read in a way of its own. *)
+type role = Popup_trigger | Raw_typing | Selector_press | Download_cancel | Other
+let role (step:W.step) = match step.action with
+  | Click_and_wait_for_popup _ -> Popup_trigger
+  | Keyboard_type _ -> Raw_typing
+  | Press _ -> Selector_press
+  | Cancel_download _ -> Download_cancel
   | Click _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
-  | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
+  | Fill _|Focus _|Reload|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
   | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-  | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> false
-let popup_at (request:Browser_lane.Native_workflow.t) index =
+  | Evaluate _|Wait_for_function _|Fetch _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> Other
+let popup_step step = role step = Popup_trigger
+let raw_step step = role step = Raw_typing
+let popup_at (request:W.t) index =
   match List.nth_opt request.steps index with Some step -> popup_step step | None -> false
 (* The steps that call the SDK's page.click, page.dblclick or page.dragAndDrop. *)
-let refusable_gesture (step:Browser_lane.Native_workflow.step) = match step.action with
+let refusable_gesture (step:W.step) = match step.action with
   | Click _ | Click_and_wait_for_popup _ -> Some Release.Click
   | Double_click _ -> Some Release.Double_click
   | Drag_and_drop _ -> Some Release.Drag_and_drop
@@ -538,19 +546,13 @@ let refusable_gesture (step:Browser_lane.Native_workflow.step) = match step.acti
   | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
   | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
   | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> None
-let raw_step (step:Browser_lane.Native_workflow.step) = match step.action with
-  | Keyboard_type _ -> true
-  | Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
-  | Fill _|Press _|Focus _|Reload|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
-  | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-  | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> false
 let window_page (identity:page_identity) =
   {Window.space_id=identity.space_id;native={Browser_surface.label=Some identity.label;
     target_id=identity.target_id;opened_by=identity.opened_by}}
 let page_at (pages:pages) index =
   List.fold_left (fun current (transition:transition) ->
     if transition.selected && transition.index<index then transition.popup else current) pages.source pages.transitions
-let pages_of_json (request:Browser_lane.Native_workflow.t) ~windows ~count fields =
+let pages_of_json (request:W.t) ~windows ~count fields =
   match List.assoc_opt "pages" fields with
   | None -> Ok None
   | Some value ->
@@ -583,7 +585,7 @@ let pages_of_json (request:Browser_lane.Native_workflow.t) ~windows ~count field
         index>=count || not (popup_step step) || List.exists (fun transition -> transition.index=index && transition.selected) transitions)
       then Ok () else Error "completed popup step has no canonical Page transition" in
     Ok (Some {source;current;transitions})
-let pending_action (request:Browser_lane.Native_workflow.t) ~count fields =
+let pending_action (request:W.t) ~count fields =
   match List.assoc_opt "pendingAction" fields with
   | None -> Ok None
   | Some value ->
@@ -595,195 +597,451 @@ let pending_action (request:Browser_lane.Native_workflow.t) ~count fields =
     else Error "pending popup trigger does not match the request"
 let receipts_do_not_show reason =
   "workflow reports a released input that its receipts do not show: " ^ Release.describe reason
-let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
-  let* fields=Json_decode_fields.object_fields ~context:"workflow receipt"
-    ~required:["completed";"effectStarted";"completedEffect";"inputReleased";"failure"]
-    ~optional:["urlBefore";"url";"title";"snapshot";"truncated";"chars";"pages";"pendingAction"] receipt in
-  let* started=bool "effectStarted" fields in let* completed_effect=bool "completedEffect" fields in
-  let* input_released=bool "inputReleased" fields in
-  let* ()=if input_released || (started && List.exists (fun (step : Browser_lane.Native_workflow.step) ->
-      Browser_lane.Native_workflow.holds_input step.action) request.steps) then Ok ()
-    else Error "workflow claims a held input without an input-holding effect" in
-  let* raw=get "completed" fields in
-  let* completed=match raw with `List values -> Ok values | _ -> Error "workflow completed is not an array" in
-  let* pages=pages_of_json request ~windows ~count:(List.length completed) fields in
-  let* ()=if not started || not (List.exists (fun step -> popup_step step || raw_step step) request.steps)
-      || Option.is_some pages then Ok () else Error "started workflow omitted its source Page identity" in
-  let decode_window index capture =
-    match windows,pages with
-    | Some context,Some pages -> Raw.decode context ~index ~current:(window_page (page_at pages index)) capture
-    | None,_|_,None -> Error "native typing has no Host-owned Page and pending context" in
-  let methods=List.map (fun (step : Browser_lane.Native_workflow.step) ->
-    Browser_lane.Native_workflow.method_name step.action) request.steps in
-  let method_at index = Option.to_result ~none:"workflow step index is outside the request" (List.nth_opt methods index) in
-  let holds_at index = match List.nth_opt request.steps index with
-    | Some step -> Browser_lane.Native_workflow.holds_input step.action | None -> false in
-  (* [answers]: the SDK's answer for each input-holding step that returned, newest first. *)
-  let rec progress index has_effect answers projected cleanup_pending steps = function
-    | [] -> Ok (index,has_effect,List.rev answers,List.rev projected,cleanup_pending,steps)
-    | value::rest ->
-      let* ()=if cleanup_pending then Error "workflow continued after unconfirmed native cleanup" else Ok () in
-      let* row=Json_decode_fields.object_fields ~context:"workflow step receipt" ~required:["index";"method";"receipt"]
-        ~optional:["nativeInputWindow"] value in
-      let* observed=integer "index" row in let* method_=text "method" row in let* receipt=get "receipt" row in
-      let* expected=method_at index in
-      if observed<>index || method_<>expected then Error "workflow completed steps do not match the request"
-      else match steps with
-        | [] -> Error "workflow completed more steps than requested"
-        | (step : Browser_lane.Native_workflow.step)::steps ->
-          let* ()=observation_receipt step receipt in
-          let* answer,public_receipt,native_completion,cleanup_pending=if raw_step step then
-              let* ()=if receipt=`Null then Ok () else Error "raw typing cannot claim a native action receipt" in
-              let* capture=get "nativeInputWindow" row in
-              let* native=decode_window index capture in
-              (match native with
-               | Raw.Completed {expected;completion;cleanup} ->
-                 let* answer=Release.answer_of_window ~expected completion in
-                 Ok (Some answer,`Null,Some (Window.public_summary completion),cleanup<>Raw.Returned)
-               | Raw.Not_entered _|Raw.Entered_unconfirmed _ -> Error "completed raw typing has no verified native tail")
-            else
-              let* ()=if List.mem_assoc "nativeInputWindow" row then Error "non-raw step claimed a native typing window" else Ok () in
-              Ok ((if Browser_lane.Native_workflow.holds_input step.action
-                then Some (Release.answer_of_json receipt) else None),receipt,None,false) in
-          let answers=match answer with Some answer -> (index,answer)::answers | None -> answers in
-          let projected=`Assoc (["index",`Int index;"method",`String method_;"receipt",public_receipt]
-            @ Option.to_list (Option.map (fun value -> "nativeCompletion",value) native_completion))::projected in
-          progress (index+1) (has_effect || Browser_lane.Native_workflow.is_effect step.action)
-            answers projected cleanup_pending steps rest in
-  let* count,has_effect,answers,public_completed,cleanup_pending,remaining=progress 0 false [] [] false request.steps completed in
-  let* pending=pending_action request ~count fields in
-  let* ()=if completed_effect=(has_effect || Option.is_some pending) && (not completed_effect || started) then Ok ()
-    else Error "workflow effect flags do not match completed steps" in
-  let* failure=get "failure" fields in
-  let public_receipt failure = `Assoc (List.map (fun (key,value) -> match key with
-    | "completed" -> key,`List public_completed | "failure" -> key,failure | _ -> key,value) fields) in
+
+(* ------------------------------------------------------------------ *)
+(* The steps that the script completed *)
+
+(* Each row is the next step of the request. *)
+type progress =
+  { count : int
+  ; remaining : W.step list
+  ; has_effect : bool
+  ; answers : (int * Release.answer) list
+      (* the SDK's answer for each input-holding step that returned *)
+  ; rows : Yojson.Safe.t list  (* to publish: no private capture is in them *)
+  ; cleanup_pending : bool
+      (* the last step typed, and its native observation may still be there *)
+  }
+
+(* Raw typing returns nothing. What it did is read from its native window. *)
+let typing_row ~window index row receipt =
+  let* () = require (receipt = `Null) "raw typing cannot claim a native action receipt" in
+  let* capture = get "nativeInputWindow" row in
+  let* outcome = window index capture in
+  match outcome with
+  | Raw.Completed { expected; completion; cleanup } ->
+    let+ answer = Release.answer_of_window ~expected completion in
+    ( Some answer
+    , [ "nativeCompletion", Window.public_summary completion ]
+    , cleanup <> Raw.Returned )
+  | Raw.Not_entered _ | Raw.Entered_unconfirmed _ ->
+    Error "completed raw typing has no verified native tail"
+;;
+
+let receipt_row (step : W.step) row receipt =
+  let+ () =
+    require
+      (not (List.mem_assoc "nativeInputWindow" row))
+      "non-raw step claimed a native typing window"
+  in
+  let answer =
+    if W.holds_input step.action then Some (Release.answer_of_json receipt) else None
+  in
+  answer, [], false
+;;
+
+let next_step ~window progress value =
+  let index = progress.count in
+  let* () =
+    require
+      (not progress.cleanup_pending)
+      "workflow continued after unconfirmed native cleanup"
+  in
+  let* row =
+    Json_decode_fields.object_fields
+      ~context:"workflow step receipt"
+      ~required:[ "index"; "method"; "receipt" ]
+      ~optional:[ "nativeInputWindow" ]
+      value
+  in
+  let* observed = integer "index" row in
+  let* method_ = text "method" row in
+  let* receipt = get "receipt" row in
+  match progress.remaining with
+  | [] -> Error "workflow completed more steps than requested"
+  | step :: remaining ->
+    let* () =
+      require
+        (observed = index && String.equal method_ (W.method_name step.action))
+        "workflow completed steps do not match the request"
+    in
+    let* () = observation_receipt step receipt in
+    let+ answer, completion, cleanup_pending =
+      if raw_step step
+      then typing_row ~window index row receipt
+      else receipt_row step row receipt
+    in
+    { count = index + 1
+    ; remaining
+    ; has_effect = progress.has_effect || W.is_effect step.action
+    ; answers =
+        (match answer with
+         | Some answer -> (index, answer) :: progress.answers
+         | None -> progress.answers)
+    ; rows =
+        `Assoc
+          ([ "index", `Int index; "method", `String method_; "receipt", receipt ]
+           @ completion)
+        :: progress.rows
+    ; cleanup_pending
+    }
+;;
+
+let completed_steps ~window (request : W.t) values =
+  let start =
+    { count = 0
+    ; remaining = request.steps
+    ; has_effect = false
+    ; answers = []
+    ; rows = []
+    ; cleanup_pending = false
+    }
+  in
+  let+ newest_first =
+    List.fold_left
+      (fun progress value -> Result.bind progress (fun progress -> next_step ~window progress value))
+      (Ok start)
+      values
+  in
+  { newest_first with
+    answers = List.rev newest_first.answers
+  ; rows = List.rev newest_first.rows
+  }
+;;
+
+(* ------------------------------------------------------------------ *)
+(* What the script says of the whole run *)
+
+type report =
+  { fields : (string * Yojson.Safe.t) list
+  ; started : bool
+  ; completed_effect : bool
+  ; input_released : bool
+  ; pages : pages option
+  ; progress : progress
+  ; pending : (int * Release.answer) option
+      (* a popup trigger that returned, whose popup is not selected *)
+  }
+
+let published report failure =
+  `Assoc
+    (List.map
+       (fun (key, value) ->
+          ( key
+          , match key with
+            | "completed" -> `List report.progress.rows
+            | "failure" -> failure
+            | _ -> value ))
+       report.fields)
+;;
+
+let finished (request : W.t) report =
+  let { fields; progress; input_released; pages; _ } = report in
+  let* () =
+    require
+      (progress.remaining = []
+       && report.pending = None
+       && report.started = progress.has_effect
+       && input_released
+       && not progress.cleanup_pending)
+      "workflow success omitted requested steps, cleanup or input release"
+  in
+  let* input =
+    match Release.heard ~says_released:input_released progress.answers None with
+    | Release.Agreed (Settled settled) -> Ok settled
+    | Agreed (Unconfirmed reason) | Contradicted reason ->
+      Error (receipts_do_not_show reason)
+  in
+  let* url_before = text "urlBefore" fields in
+  let* () =
+    require
+      (String.equal url_before request.expected_url)
+      "workflow starting URL does not match request"
+  in
+  let* _ = text "url" fields in
+  let* _ = text "title" fields in
+  let* _ = text "snapshot" fields in
+  let* truncated = bool "truncated" fields in
+  let* chars = integer "chars" fields in
+  let+ () =
+    require (truncated = (chars > request.max_chars)) "workflow snapshot cut flags disagree"
+  in
+  Completed { reply = published report `Null; input; pages }
+;;
+
+(* ------------------------------------------------------------------ *)
+(* A run that stopped *)
+
+(* A raw typing that failed: whether the step was entered, and why its end is
+   not known. *)
+let typing_failure ~window { progress; pending; _ } ~index ~method_ failed =
+  match method_, List.assoc_opt "nativeInputWindow" failed with
+  | "nativeTyping", Some capture when index = progress.count && pending = None ->
+    (match progress.remaining with
+     | step :: _ when raw_step step ->
+       let* outcome = window index capture in
+       (match outcome with
+        | Raw.Completed _ -> Error "failed native typing already has a verified completion"
+        | Raw.Not_entered reason -> Ok (Some (false, reason))
+        | Raw.Entered_unconfirmed reason -> Ok (Some (true, reason)))
+     | [] | _ :: _ -> Error "native typing failure does not match its requested step")
+  | "nativeTyping", (Some _ | None) ->
+    Error "native typing failure has no private native capture"
+  | _, Some _ -> Error "non-raw failure claimed a native typing window"
+  | _, None -> Ok None
+;;
+
+let failure_diagnostic ~method_ failed =
+  let claims key = List.mem_assoc key failed in
+  let* () =
+    match method_ with
+    | "nativeTyping" | "nativeCleanup" ->
+      require
+        (not (claims "dialog" || claims "eventError"))
+        "native typing claimed unrelated SDK diagnostics"
+    | _ -> Ok ()
+  in
+  let* () =
+    require
+      (String.equal method_ "popupWait" || not (claims "eventError"))
+      "popup event diagnostics do not match the failed operation"
+  in
+  match native_error failed with
+  | Ok observed -> Ok observed
+  (* A malformed diagnostic from the separately failed nonholding cleanup
+     cannot erase an already authenticated raw tail or become public JSON. *)
+  | Error _ when String.equal method_ "nativeCleanup" -> Ok None
+  | Error detail -> Error detail
+;;
+
+(* What the place where a run stopped says: whether an effect had begun by
+   then, and, when the failed step holds input, what the SDK gave for it in
+   place of a clean answer. The place is one of the script's own, or the method
+   of the step that it was running. *)
+let stopped_at (request : W.t) { progress; pending; _ } ~index ~method_ ~typing failed =
+  let { count; remaining; has_effect; cleanup_pending; _ } = progress in
+  let asked = List.nth_opt request.steps index in
+  let at_next = index = count in
+  let before wanted =
+    at_next
+    &&
+    match asked with
+    | Some step -> role step = wanted
+    | None -> false
+  in
+  let when_ holds stopped =
+    let+ () = require holds "workflow failure does not match its progress" in
+    stopped
+  in
+  let no_step_entered = has_effect, None in
+  match method_ with
+  | "nativeTyping" ->
+    (match typing with
+     | Some (true, reason) ->
+       let why = Release.Native_window_unconfirmed (Raw.failure_reason reason) in
+       Ok (true, Some (index, Release.of_unreleased why))
+     | Some (false, _) -> Ok (true, None)
+     | None -> Error "native typing failure has no typed outcome")
+  | "nativeCleanup" -> when_ (at_next && count > 0 && cleanup_pending) no_step_entered
+  | "initialUrl" | "pageIdentity" -> when_ (at_next && count = 0 && pending = None) no_step_entered
+  | "popupPreflight" -> when_ (before Popup_trigger && pending = None) no_step_entered
+  | "popupWait" | "popupIdentity" ->
+    when_ (before Popup_trigger && Option.is_some pending) (true, None)
+  | "downloadPreflight" -> when_ (before Download_cancel) no_step_entered
+  | "inputPreflight" -> when_ (before Selector_press) no_step_entered
+  | "observation" -> when_ (at_next && count > 0) no_step_entered
+  | "snapshot" when at_next && remaining = [] -> Ok no_step_entered
+  | _ ->
+    (match asked with
+     | Some step when String.equal method_ (W.method_name step.action) ->
+       let holds = W.holds_input step.action in
+       if at_next
+       then (
+         (* A thrown click, double click or drag is a refusal before its press only when
+            the SDK error's declared name and kind say so; anything else gave no answer. *)
+         let thrown = Option.value (List.assoc_opt "thrown" failed) ~default:`Null in
+         let answer = Release.answer_of_error (refusable_gesture step) thrown in
+         Ok
+           ( has_effect || W.is_effect step.action
+           , if holds && pending = None then Some (index, answer) else None ))
+       else
+         (* A step that returned, and left a dialog open. *)
+         when_
+           (index + 1 = count && List.mem_assoc "dialog" failed)
+           ( has_effect
+           , if holds
+             then Some (index, Release.of_unreleased Release.Receipt_with_dialog)
+             else None )
+     | Some _ | None -> Error "workflow failed method does not match its step")
+;;
+
+(* The failure as a caller may read it. The raw SDK error is only for the judge,
+   and a run that typed gives no words of its own: they could hold the text. *)
+let public_failure ~windowed ~typing ~native_error ~refused ~index ~method_ ~message failed =
+  let message =
+    match typing with
+    | Some _ -> "native typing completion is unconfirmed; never replay this step"
+    | None when windowed ->
+      "native workflow stopped; inspect progress before continuing; never replay uncertain input"
+    | None -> message
+  in
+  let kept =
+    List.filter
+      (fun (key, _) ->
+         match key with
+         | "message" | "thrown" -> false
+         | "nativeError" -> Option.is_some native_error
+         | _ -> true)
+      failed
+  in
+  let shown =
+    match typing with
+    | Some (_, reason) ->
+      [ "index", `Int index
+      ; "method", `String method_
+      ; "nativeInput", Raw.public_failure reason
+      ]
+      @ List.filter (fun (key, _) -> String.equal key "nativeError") kept
+    | None ->
+      kept
+      @ Option.fold refused ~none:[] ~some:(fun resolution ->
+        [ ( "refusedBeforePress"
+          , `Assoc [ "kind", `String (Release.resolution_to_wire resolution) ] )
+        ])
+  in
+  `Assoc (("message", `String message) :: shown), message
+;;
+
+let stopped ~windowed ~window (request : W.t) report failure =
+  let { started; completed_effect; input_released; pages; progress; pending; _ } = report in
+  let { count; answers; cleanup_pending; _ } = progress in
+  let* failed =
+    Json_decode_fields.object_fields
+      ~context:"workflow failure"
+      ~required:[ "index"; "method"; "message" ]
+      ~optional:[ "dialog"; "nativeError"; "eventError"; "nativeInputWindow"; "thrown" ]
+      failure
+  in
+  let* index = integer "index" failed in
+  let* method_ = text "method" failed in
+  let* message = text "message" failed in
+  let* () =
+    require
+      (cleanup_pending = String.equal method_ "nativeCleanup")
+      "workflow native cleanup failure disagrees with progress"
+  in
+  let every_popup_came_before =
+    match pages with
+    | None -> true
+    | Some pages ->
+      List.for_all (fun (transition : transition) -> transition.index < count) pages.transitions
+  in
+  let* () =
+    require
+      ((not cleanup_pending) || (pending = None && every_popup_came_before))
+      "workflow progressed after unconfirmed native cleanup"
+  in
+  let* typing = typing_failure ~window report ~index ~method_ failed in
+  let* native_error = failure_diagnostic ~method_ failed in
+  let* expected_started, entered = stopped_at request report ~index ~method_ ~typing failed in
+  let* () =
+    require (started = expected_started) "workflow failed-step effect flag disagrees"
+  in
+  (* The failed step is one more answer for the same rule as the completed ones. *)
+  let+ input =
+    match
+      Release.heard
+        ~says_released:input_released
+        (answers @ Option.to_list pending)
+        entered
+    with
+    | Release.Agreed judged -> Ok judged
+    | Contradicted reason -> Error (receipts_do_not_show reason)
+  in
+  let refused_before_press =
+    match entered with
+    | Some (_, Release.Refused_before_press resolution) -> Some resolution
+    | Some
+        ( _
+        , ( Release.Receipt_without_dialog
+          | Release.Native_window_tail _
+          | Release.Unreleased _ ) )
+    | None -> None
+  in
+  let shown, message =
+    public_failure
+      ~windowed
+      ~typing
+      ~native_error
+      ~refused:refused_before_press
+      ~index
+      ~method_
+      ~message
+      failed
+  in
+  Stopped
+    { receipt = published report shown
+    ; message
+    ; effect_started = started
+    ; completed_effect
+    ; input
+    ; native_error
+    ; pages
+    ; refused_before_press
+    }
+;;
+
+let decode ~windows (request : W.t) receipt =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"workflow receipt"
+      ~required:[ "completed"; "effectStarted"; "completedEffect"; "inputReleased"; "failure" ]
+      ~optional:
+        [ "urlBefore"; "url"; "title"; "snapshot"; "truncated"; "chars"; "pages"; "pendingAction" ]
+      receipt
+  in
+  let asks_for step_is = List.exists step_is request.steps in
+  let* started = bool "effectStarted" fields in
+  let* completed_effect = bool "completedEffect" fields in
+  let* input_released = bool "inputReleased" fields in
+  let* () =
+    require
+      (input_released
+       || (started && asks_for (fun (step : W.step) -> W.holds_input step.action)))
+      "workflow claims a held input without an input-holding effect"
+  in
+  let* raw = get "completed" fields in
+  let* completed =
+    match raw with
+    | `List values -> Ok values
+    | _ -> Error "workflow completed is not an array"
+  in
+  let* pages = pages_of_json request ~windows ~count:(List.length completed) fields in
+  let* () =
+    require
+      ((not started) || Option.is_some pages || not (asks_for popup_step || asks_for raw_step))
+      "started workflow omitted its source Page identity"
+  in
+  let window index capture =
+    match windows, pages with
+    | Some context, Some pages ->
+      Raw.decode context ~index ~current:(window_page (page_at pages index)) capture
+    | None, _ | _, None -> Error "native typing has no Host-owned Page and pending context"
+  in
+  let* progress = completed_steps ~window request completed in
+  let* pending = pending_action request ~count:progress.count fields in
+  let* () =
+    require
+      (completed_effect = (progress.has_effect || Option.is_some pending)
+       && ((not completed_effect) || started))
+      "workflow effect flags do not match completed steps"
+  in
+  let report =
+    { fields; started; completed_effect; input_released; pages; progress; pending }
+  in
+  let* failure = get "failure" fields in
   match failure with
-  | `Null ->
-    let* ()=if remaining=[] && pending=None && started=has_effect && input_released && not cleanup_pending
-      then Ok () else Error "workflow success omitted requested steps, cleanup or input release" in
-    let* input=match Release.heard ~says_released:input_released answers None with
-      | Release.Agreed (Settled settled) -> Ok settled
-      | Agreed (Unconfirmed reason) | Contradicted reason -> Error (receipts_do_not_show reason) in
-    let* url_before=text "urlBefore" fields in
-    let* ()=if url_before=request.expected_url then Ok () else Error "workflow starting URL does not match request" in
-    let* _=text "url" fields in let* _=text "title" fields in let* _=text "snapshot" fields in
-    let* truncated=bool "truncated" fields in let* chars=integer "chars" fields in
-    let* ()=if truncated=(chars>request.max_chars) then Ok () else Error "workflow snapshot cut flags disagree" in
-    Ok (Completed {reply=public_receipt `Null; input;pages})
-  | `Assoc _ ->
-    let* failed=Json_decode_fields.object_fields ~context:"workflow failure" ~required:["index";"method";"message"]
-      ~optional:["dialog";"nativeError";"eventError";"nativeInputWindow";"thrown"] failure in
-    let* index=integer "index" failed in let* method_=text "method" failed in let* message=text "message" failed in
-    let* ()=if cleanup_pending=(method_="nativeCleanup") then Ok () else Error "workflow native cleanup failure disagrees with progress" in
-    let* ()=if not cleanup_pending || (pending=None &&
-        (match pages with None -> true | Some pages ->
-          List.for_all (fun (transition:transition) -> transition.index<count) pages.transitions))
-      then Ok () else Error "workflow progressed after unconfirmed native cleanup" in
-    let* native_failure=match method_,List.assoc_opt "nativeInputWindow" failed with
-      | "nativeTyping",Some capture when index=count && pending=None ->
-        (match remaining with
-         | step::_ when raw_step step ->
-           let* outcome=decode_window index capture in
-           (match outcome with
-            | Raw.Completed _ -> Error "failed native typing already has a verified completion"
-            | Raw.Not_entered reason -> Ok (Some (false,reason))
-            | Raw.Entered_unconfirmed reason -> Ok (Some (true,reason)))
-         | []|_::_ -> Error "native typing failure does not match its requested step")
-      | "nativeTyping",_ -> Error "native typing failure has no private native capture"
-      | _,Some _ -> Error "non-raw failure claimed a native typing window"
-      | _,None -> Ok None in
-    let* ()=if Option.is_some native_failure && List.exists (fun key -> List.mem_assoc key failed)
-        ["dialog";"eventError"] then Error "native typing failure claimed unrelated SDK diagnostics" else Ok () in
-    let* ()=if method_="nativeCleanup" && List.exists (fun key -> List.mem_assoc key failed)
-        ["dialog";"eventError"] then Error "native cleanup claimed unrelated observations" else Ok () in
-    let* ()=if not (List.mem_assoc "eventError" failed) || method_="popupWait" then Ok ()
-      else Error "popup event diagnostics do not match the failed operation" in
-    let* native_error=match native_error failed with
-      | Ok observed -> Ok observed
-      | Error _ when method_="nativeCleanup" && cleanup_pending -> Ok None
-      | Error detail -> Error detail in
-    (* A malformed diagnostic from the separately failed nonholding cleanup
-       cannot erase an already authenticated raw tail or become public JSON. *)
-    let public_failed=if Option.is_none native_error then List.remove_assoc "nativeError" failed else failed in
-    (* [thrown] is the script's raw SDK error name and kind: only the judge below reads it. *)
-    let public_failed=List.remove_assoc "thrown" public_failed in
-    (* [entered]: when the failed step holds input, what the SDK did not give for it: no answer, or a dialog. *)
-    let* expected_started,entered=match method_ with
-      | "nativeTyping" ->
-        (match native_failure with
-         | Some (entered,reason) -> Ok (true,
-             if entered then Some (index,Release.of_unreleased
-               (Release.Native_window_unconfirmed (Raw.failure_reason reason))) else None)
-         | None -> Error "native typing failure has no typed outcome")
-      | "nativeCleanup" when index=count && count>0 && cleanup_pending -> Ok (has_effect,None)
-      | ("initialUrl"|"pageIdentity") when index=0 && count=0 && pending=None -> Ok (false,None)
-      | "popupPreflight" when index=count && pending=None && popup_at request index -> Ok (has_effect,None)
-      | ("popupWait"|"popupIdentity") when index=count && Option.is_some pending && popup_at request index -> Ok (true,None)
-      | "downloadPreflight" when index=count ->
-        (match remaining with
-         | [] -> Error "workflow download preflight is outside the request"
-         | step :: _ ->
-           match step.action with
-           | Browser_lane.Native_workflow.Cancel_download _ -> Ok (has_effect,None)
-           | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _
-           | Mouse_move _ | Mouse_wheel _ | Fill _ | Press _ | Focus _ | Reload
-           | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
-           | Select_option _ | Goto _ | Wait_for_url _ | Wait_for_selector _
-           | Wait_for_load_state _ | Evaluate _ | Wait_for_function _ | Fetch _
-           | Url | Title | Info | Snapshot | Events | Wait_for_timeout _ ->
-             Error "workflow download preflight does not match a pending cancellation")
-      | "inputPreflight" when index=count ->
-        (match remaining with
-         | [] -> Error "workflow input preflight is outside the request"
-         | step :: _ ->
-           match step.action with
-           | Browser_lane.Native_workflow.Press _ -> Ok (has_effect,None)
-           | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _
-           | Mouse_move _ | Mouse_wheel _ | Fill _ | Focus _ | Reload
-           | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
-           | Select_option _ | Goto _ | Wait_for_url _ | Wait_for_selector _
-           | Wait_for_load_state _ | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _
-           | Url | Title | Info | Snapshot | Events | Wait_for_timeout _ ->
-             Error "workflow input preflight does not match a pending press")
-      | "observation" when index=count && count>0 -> Ok (has_effect,None)
-      | "snapshot" when index=count && remaining=[] -> Ok (has_effect,None)
-      | _ ->
-        let* expected=method_at index in
-        if expected<>method_ then Error "workflow failed method does not match its step"
-        else if index=count then
-          (match remaining with
-           | step::_ ->
-             (* A thrown click, double click or drag is a refusal before its press only when
-                the SDK error's declared name and kind say so; anything else gave no answer. *)
-             let answer=Release.answer_of_error (refusable_gesture step)
-                 (Option.value (List.assoc_opt "thrown" failed) ~default:`Null) in
-             Ok (has_effect || Browser_lane.Native_workflow.is_effect step.action,
-               if Browser_lane.Native_workflow.holds_input step.action && pending=None then Some (index,answer) else None)
-           | [] -> Error "workflow failed step is outside request")
-        else if index+1=count && List.mem_assoc "dialog" failed then
-          Ok (has_effect,if holds_at index then Some (index,Release.of_unreleased Release.Receipt_with_dialog) else None)
-        else Error "workflow failure index does not match progress" in
-    let* ()=if started=expected_started then Ok () else Error "workflow failed-step effect flag disagrees" in
-    (* The failed step is one more answer for the same rule as the completed ones. *)
-    let* input=match Release.heard ~says_released:input_released (answers @ Option.to_list pending) entered with
-      | Release.Agreed judged -> Ok judged
-      | Contradicted reason -> Error (receipts_do_not_show reason) in
-    let refused_before_press=match entered with
-      | Some (_,Release.Refused_before_press resolution) -> Some resolution
-      | Some (_,(Release.Receipt_without_dialog | Release.Native_window_tail _ | Release.Unreleased _)) | None -> None in
-    let public_failed=public_failed @ (match refused_before_press with
-      | Some resolution -> ["refusedBeforePress",`Assoc ["kind",`String (Release.resolution_to_wire resolution)]]
-      | None -> []) in
-    let public_failure,message=match native_failure with
-      | Some (_,reason) ->
-        let message="native typing completion is unconfirmed; never replay this step" in
-        `Assoc (["index",`Int index;"method",`String method_;"message",`String message;
-          "nativeInput",Raw.public_failure reason] @ Option.to_list
-            (Option.map (fun value -> "nativeError",value) (List.assoc_opt "nativeError" public_failed))),message
-      | None when Option.is_some windows ->
-        let message="native workflow stopped; inspect progress before continuing; never replay uncertain input" in
-        `Assoc (("message",`String message)::List.remove_assoc "message" public_failed),message
-      | None -> `Assoc public_failed,message in
-    Ok (Stopped {receipt=public_receipt public_failure;message;effect_started=started;completed_effect;input;native_error;pages;
-      refused_before_press})
+  | `Null -> finished request report
+  | `Assoc _ -> stopped ~windowed:(Option.is_some windows) ~window request report failure
   | _ -> Error "workflow failure must be null or an object"
+;;

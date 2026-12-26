@@ -5139,6 +5139,49 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   Alcotest.(check int) "events.json clamps ?limit=1000000000 to 500" 500
     (List.length events_json)
 
+let check_private_index_batch ~base_path ~personal ~admin ~existing =
+  let module Store = Masc.World_memory_store in
+  let module View = Masc.World_memory_view in
+  let view keeper =
+    match View.read ~base_path ~reads_keeper:(String.equal keeper) |> Result.get_ok with
+    | View.Available shown -> shown
+    | View.Missing -> Alcotest.fail "missing World Memory after an index write"
+  in
+  let visible_log () =
+    match (view "fleet").log with
+    | View.Log_unavailable err -> Alcotest.fail (Store.error_to_string err)
+    | View.Log_available log -> log.last_committed_seq, log.committed_changes_count
+  in
+  let log_page () =
+    let response = admin "log" in
+    let open Yojson.Safe.Util in
+    response |> member "result" |> member "contents" |> index 0
+    |> member "text" |> to_string |> Yojson.Safe.from_string
+  in
+  let original_log = visible_log () and original_page = log_page () in
+  let original_count = (view personal).index_count in
+  let reconcile now inputs expected_counts owner_count =
+    let upserted, pruned, _, _ =
+      Store.sync_index_batch ~base_path ~now ~actor:"curator" ~unread:[existing] inputs
+      |> Result.get_ok
+    in
+    Alcotest.(check (pair int int)) "index rows written and pruned"
+      expected_counts (upserted, pruned);
+    Alcotest.(check int) "the owner sees the changed index" owner_count
+      (view personal).index_count;
+    Alcotest.(check (pair int int)) "the fleet reader keeps its cursor and change count"
+      original_log (visible_log ());
+    Alcotest.(check bool) "the Admin's MCP change page stays the same"
+      true (Yojson.Safe.equal original_page (log_page ()))
+  in
+  let entry : Store.index_sync_input =
+    { entry_id = "resource:personal-notes"; kind = Masc.World_memory_types.Mcp_resource
+    ; title = "Personal notes"; uri = "masc://keepers/" ^ personal ^ "/notes"
+    ; summary = "Notes"; facets = []; sha256 = None }
+  in
+  reconcile 12.6 [entry] (1, 0) (original_count + 1);
+  reconcile 12.7 [] (0, 1) original_count
+
 (* What shared memory holds, some Keeper remembers. A Member is told what her
    own Keeper does and an Admin session what the Operator Keepers do. A person's
    Keeper is not the Admin's to read until its owner shares it. *)
@@ -5230,7 +5273,7 @@ let test_world_memory_is_cut_for_its_reader () =
   (* The spelling of the scope does not make the note a shared one. *)
   let note = "Salt the north stairs before six." in
   let (_ : string) = remember ~scope:("Keeper:" ^ personal) (by personal) note in
-  let (_ : WM_types.index_entry) =
+  let personal_entry : WM_types.index_entry =
     WM_store.upsert_index_entry ~base_path ~now:12.5 ~actor:"curator"
       ~entry_id:"resource:personal-memory" ~kind:WM_types.Mcp_resource
       ~title:"Personal Keeper Memory" ~uri:("masc://keepers/" ^ personal ^ "/memory")
@@ -5241,6 +5284,7 @@ let test_world_memory_is_cut_for_its_reader () =
   Alcotest.(check (list (pair string string)))
     "admin claims/digest/index/log are unchanged after unshared personal add"
     admin_before (snapshot_admin ());
+  check_private_index_batch ~base_path ~personal ~admin ~existing:personal_entry.entry_id;
   let temp_hidden_id = remember (by personal) "Temporary personal note to retract." in
   let (_ : WM_types.world_fact) =
     WM_store.transition_fact_lifecycle ~base_path ~now:12.8 ~actor:"curator"

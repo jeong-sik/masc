@@ -120,11 +120,15 @@ val read_index_snapshot
   -> base_path:string
   -> (string option, store_error) result
 
+(** An index change names a readable entry. Whole-index reconciliation
+    summaries stay in the store and out of readers' change logs. *)
+val index_change_readable : reads_entry_id:(string -> bool) -> string -> bool
+
 (** The first [limit] changes after [since_seq] that this reader gets, oldest
     first, and the newest sequence among all retained changes visible to this
     reader ([0] when none). A change of a fact, and an edge between two, is
     left out unless [reads_fact] accepts every non-private fact it is about;
-    store-wide digest commits are omitted and single-entry index upserts follow
+    store-wide digests and index batches are omitted. Single-entry upserts follow
     {!World_memory_types.index_entry_readable} for this reader. *)
 val read_change_log
   :  reads_keeper:(string -> bool)

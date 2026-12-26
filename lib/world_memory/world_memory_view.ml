@@ -52,8 +52,8 @@ let log_of_events ~reads_fact ~readable_entry_ids snapshot events =
     | Missing_change_evidence
     | Shared_digest -> false
     | Shared_index ->
-      String.equal event.target_id "world_index_batch"
-      || Hashtbl.mem readable_entry_ids event.target_id
+      World_memory_store.index_change_readable
+        ~reads_entry_id:(Hashtbl.mem readable_entry_ids) event.target_id
     | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _ -> true
   in
   let visible = List.filter visible_event events in

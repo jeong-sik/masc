@@ -1503,6 +1503,14 @@ let read_changes_on_db db ~page ~limit =
   Ok (events, last_seq)
 ;;
 
+let index_batch_target = "world_index_batch"
+
+(* A reconciliation row counts the whole index. It has no per-entry evidence
+   from which to derive a reader's changes, even when some entries are public. *)
+let index_change_readable ~reads_entry_id target_id =
+  not (String.equal target_id index_batch_target) && reads_entry_id target_id
+;;
+
 (* A change quotes the facts it is about: a fact's text, or the reason of an
    edge between two. Store-wide digest commits are omitted so mutations to
    unreadable facts never advance a reader's change log or leak unfiltered
@@ -1533,8 +1541,7 @@ let change_readable ~reads_keeper ~reads_fact ~(facts : world_fact list) ~(edges
     match event.kind, event.evidence with
     | Digest_committed, (Some (_ : change_evidence) | None) -> false
     | Index_upserted, (Some (_ : change_evidence) | None) ->
-      String.equal event.target_id "world_index_batch"
-      || Hashtbl.mem readable_entry_ids event.target_id
+      index_change_readable ~reads_entry_id:(Hashtbl.mem readable_entry_ids) event.target_id
     | (Fact_upserted | Fact_lifecycle_changed), (Some (_ : change_evidence) | None) ->
       readable event.target_id
     | Edge_added, Some (Edge_written { from_fact_id; to_fact_id; from_scope = _; to_scope = _ }) ->
@@ -2652,7 +2659,7 @@ let sync_index_batch ~base_path ~now ~actor ~unread (inputs : index_sync_input l
         if !upserted > 0 || !pruned > 0
         then
           let* seq = ensure_seq () in
-          log_change_in_tx db ~seq ~kind:Index_upserted ~target_id:"world_index_batch"
+          log_change_in_tx db ~seq ~kind:Index_upserted ~target_id:index_batch_target
             ~summary:
               (Printf.sprintf "index batch reconciled: upserted=%d pruned=%d total=%d"
                  !upserted !pruned (List.length inputs))

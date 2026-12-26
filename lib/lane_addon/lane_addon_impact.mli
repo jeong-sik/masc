@@ -4,6 +4,10 @@
 val preview : Lane_addon_types.package -> Yojson.Safe.t
 (** A package on its own has no installation address or saved connections. *)
 
+val unresolved : Lane_addon_config.declaration -> Yojson.Safe.t
+(** Only the package metadata already visible in the operator's inventory.
+    An unresolved input cannot establish who may see the wiring. *)
+
 val installation :
   declaration:Lane_addon_config.declaration ->
   peers:Lane_addon_config.declaration list ->

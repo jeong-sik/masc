@@ -203,6 +203,13 @@ let pages (package : Package.package) = function
       in
       List.filter_map page package.presentation.readings
 
+let identity (d : Installation.declaration) =
+  ["installation_id", `String d.id; "source_revision", `String d.source_revision;
+   "desired_revision", `String d.revision]
+
+let unresolved (d : Installation.declaration) =
+  json ~identity:(identity d) ~complete:false (package_items d.package)
+
 let installation ~(declaration : Installation.declaration) ~peers ~observation
     ~(patchbay : Patchbay_addon_impact.t) ~subscriptions ~schedules ~operator ~complete =
   let d = declaration in
@@ -219,11 +226,7 @@ let installation ~(declaration : Installation.declaration) ~peers ~observation
   in
   let menu = item Screen d.package.title
       ~detail:("#/lanes/addons/" ^ Uri.pct_encode d.id) in
-  let identity =
-    ["installation_id", `String d.id; "source_revision", `String d.source_revision;
-     "desired_revision", `String d.revision]
-  in
-  json ~identity ~complete:(complete && inputs_read && peers_read && patchbay.complete)
+  json ~identity:(identity d) ~complete:(complete && inputs_read && peers_read && patchbay.complete)
     ([menu] @ pages d.package observation @ inputs @ package_items d.package
      @ List.concat_map (webhook ~operator ~installation_id:d.id) d.webhooks
      @ ports patchbay.inputs patchbay.outputs

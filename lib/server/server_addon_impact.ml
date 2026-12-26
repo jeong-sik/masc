@@ -5,18 +5,24 @@ type error = Invalid_query | Unavailable | Unreadable
 
 (* Visibility propagates through the inputs of a declaration. A label in
    the rack does not give the caller access to a Keeper's private wiring. *)
-let authorized ~access ~caller (snapshot : Config.snapshot) =
-  let check (decl : Config.declaration) =
+let authorized ~access ~caller ~installation_id (snapshot : Config.snapshot) =
+  let check (peers, unresolved, complete) (decl : Config.declaration) =
     match Lane_addon_binding_visibility.declaration_desired_visibility
             snapshot.declarations [] decl with
-    | Error _ -> None
+    | Error _ ->
+        let unresolved =
+          if String.equal installation_id decl.id then Some decl else unresolved in
+        peers, unresolved, false
     | Ok visibility ->
         if Lane_addon_visibility.can_read access visibility
            && Result.is_ok (Lane_addon_visibility.require_visibility_for_caller
                ~access ~keeper_caller:caller ~scope:Keeper_access_scope.Private_read visibility)
-        then Some decl else None
+        then decl :: peers, unresolved, complete
+        else peers, unresolved, false
   in
-  List.filter_map check snapshot.declarations
+  let peers, unresolved, complete =
+    List.fold_left check ([], None, true) snapshot.declarations in
+  List.rev peers, unresolved, complete
 
 (* Check only matching rows with the schedule reader. Its authorization
    consults the current installation owner on the Eio domain. *)
@@ -43,12 +49,15 @@ let subscriptions ~config ~(context : Server_auth_context.caller_context)
   match Lane_addon_subscription.configured ~config with
   | Error _ -> [], false
   | Ok rows ->
-      let visible (s : Lane_addon_subscription.subscription) =
-        String.equal s.installation_id d.id && String.equal s.run_id d.run_id
-        && Server_auth_context.can_read_keeper_private ~state:context.state
-             context.caller ~keeper:s.keeper_name
+      let collect (s : Lane_addon_subscription.subscription) (visible, complete) =
+        if not (String.equal s.installation_id d.id && String.equal s.run_id d.run_id)
+        then visible, complete
+        else if Server_auth_context.can_read_keeper_private ~state:context.state
+            context.caller ~keeper:s.keeper_name
+        then s :: visible, complete
+        else visible, false
       in
-      List.filter visible rows, true
+      List.fold_right collect rows ([], true)
 
 (* A page is a worker observation. A previous incarnation, a worker still
    running the old settings or a failed read cannot supply today's URL. *)
@@ -88,20 +97,20 @@ let read ~(config : Workspace.config) ~(context : Server_auth_context.caller_con
       ~config_root:(Patchbay_patch_store.config_root_of config))
   in
   if not snapshot.complete then Error Unreadable else
-  let peers = authorized ~access ~caller snapshot in
-  let* declaration = match List.filter (fun (d : Config.declaration) ->
-       String.equal d.id installation_id) peers with
-    | [d] -> Ok d
-    | [] | _ :: _ :: _ -> Error Unavailable
-  in
-  let patchbay = Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    Patchbay_addon_impact.read ~config ~access ~declaration)
-  in
-  let subscriptions, subscriptions_read = subscriptions ~config ~context declaration in
-  let schedules, schedules_read =
-    if operator then schedules ~config ~caller ~installation_id else [], false
-  in
-  let complete = snapshot.issues = [] && subscriptions_read && schedules_read in
-  let observation = observation ~config ~access ~caller declaration in
-  Ok (Lane_addon_impact.installation ~declaration ~peers ~patchbay ~observation
-        ~subscriptions ~schedules ~operator ~complete)
+  let peers, unresolved, peers_read = authorized ~access ~caller ~installation_id snapshot in
+  match List.filter (fun (d : Config.declaration) -> String.equal d.id installation_id) peers,
+        unresolved with
+  | [], Some d when operator -> Ok (Lane_addon_impact.unresolved d)
+  | [], (None | Some _) | [_], Some _ | _ :: _ :: _, _ -> Error Unavailable
+  | [declaration], None ->
+      let patchbay = Systhread_host.run ~label:__FUNCTION__ (fun () ->
+        Patchbay_addon_impact.read ~config ~access ~declaration)
+      in
+      let subscriptions, subscriptions_read = subscriptions ~config ~context declaration in
+      let schedules, schedules_read =
+        if operator then schedules ~config ~caller ~installation_id else [], false
+      in
+      let complete = snapshot.issues = [] && peers_read && subscriptions_read && schedules_read in
+      let observation = observation ~config ~access ~caller declaration in
+      Ok (Lane_addon_impact.installation ~declaration ~peers ~patchbay ~observation
+            ~subscriptions ~schedules ~operator ~complete)

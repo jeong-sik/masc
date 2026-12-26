@@ -818,6 +818,8 @@ sources=[]
     |> Yojson.Safe.Util.member "impact" in
   check (list string) "a package has no installation-specific endpoint" [] (names "endpoint" preview);
   let installed = response (read (inspect "first")) in
+  let complete json = Yojson.Safe.Util.(member "complete" json |> to_bool) in
+  check bool "the operator can inspect this intact installation" true (complete installed);
   let inbound = Masc.Lane_webhook_config.endpoint_path ~installation_id:"first" ~binding_id:"intake" in
   check (list string) "only this installation's inbound path" ["POST " ^ inbound] (names "endpoint" installed);
   check (list string) "no destination path or query" ["https://receiver.example:8443"] (names "external" installed);
@@ -826,6 +828,40 @@ sources=[]
   check (list string) "shared ports do not grant webhook addresses" []
     (names "endpoint" shared @ names "external" shared);
   check bool "the public output name remains readable" true (List.mem "arrived" (names "output" shared));
+  let subscriptions = Filename.concat config_root "lane-subscriptions.toml" in
+  write_file subscriptions {|[[subscriptions]]
+keeper_name="private-reader"
+run_id="demo"
+installation_id="first"
+output_id="arrived"
+|};
+  let limited = response (read (inspect "first")) in
+  check bool "a subscription the caller cannot read makes the list incomplete" false (complete limited);
+  check (list string) "the unreadable owner stays private" [] (names "consumer" limited);
+  check bool "the subscription belongs to the other installation" true
+    (complete (response (read (inspect "second"))));
+  Sys.remove subscriptions;
+  let consumer = install_package ~base_path "reader" "Two inputs" in
+  write_file (Filename.concat directory "reader.toml") (Printf.sprintf {|id="reader"
+run_id="demo"
+manifest_path=%S
+enabled=false
+[binding]
+sources=[
+  {source_id="data",kind="lane_output",selection="latest_completed",installation_id="first",output_id="arrived"},
+  {source_id="other",kind="lane_output",selection="latest_completed",installation_id="absent",output_id="missing"}
+]
+|} consumer);
+  let partial = response (read (inspect "first")) in
+  check bool "a consumer missing a second input makes the list incomplete" false (complete partial);
+  check (list string) "the unresolved consumer's name is withheld" [] (names "consumer" partial);
+  let unresolved = response (read (inspect "reader")) in
+  check bool "an operator can identify the unresolved declaration" false (complete unresolved);
+  check string "the requested installation owns this partial response" "reader"
+    Yojson.Safe.Util.(member "installation_id" unresolved |> to_string);
+  check (list string) "an unresolved declaration does not expose its inputs" [] (names "input" unresolved);
+  check int "ordinary callers cannot inspect the unresolved declaration" 404
+    (get_h2 ~clock ~handler ~token:worker (inspect "reader")).status;
   Sys.remove first;
   check int "removal withdraws the address" 404 (read (inspect "first")).status;
   let other = response (read (inspect "second")) in

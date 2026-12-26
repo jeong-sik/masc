@@ -211,6 +211,12 @@ val caller_of_person : string -> caller
       and valid {!Authz_types.Engine_name.t}; {!Unresolved_turn} otherwise. *)
 val caller_of_keeper_turn : string -> caller
 
+(** [reads_in_turn_of turn_keeper keeper] is whether a running turn of
+    [turn_keeper] may read [keeper]: {!check_in_process} with [Private_read] for
+    the caller {!caller_of_keeper_turn} resolves. What a turn is told of the
+    memory that Keepers share asks it for each Keeper a fact came from. *)
+val reads_in_turn_of : string -> string -> bool
+
 (** Why an operator's editor does not open a Keeper's definition. *)
 type definition_refusal =
   | Persons_keeper  (** Only the owner sets the definition of a Person Keeper. *)

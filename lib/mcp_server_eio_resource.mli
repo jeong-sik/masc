@@ -52,8 +52,7 @@ val world_memory_index_uri : string
 val world_memory_log_uri : string
 (** Canonical URI for {!World_memory_log} ([masc://world-memory/log]).
     Supports optional [?since_seq=<int>&limit=<int>] cursor pagination
-    (default limit 100, capped at 500). The changes of a page the caller does
-    not read are left out and counted in [withheld_change_count]. *)
+    (default limit 100, capped at 500). A page holds changes the caller reads. *)
 
 val register_session_resource_notifier : (uri:string -> unit) -> unit
 (** Install the legacy session-scoped [notifications/resources/updated]
@@ -79,12 +78,16 @@ val handle_read_resource_eio :
 (** [handle_read_resource_eio ~sender state id params] handles a
     [resources/read] JSON-RPC call for [sender], the caller the door admitted.
 
-    - Keeper memory, and in World Memory the private facts of a Keeper, the
-      source ids of its proposals and the changes of its private facts, are
-      shown to a caller who may do [Private_read] to that Keeper
-      ({!Keeper_access.check_in_process}). An administrator does not read
+    - Keeper memory is shown to a caller who may do [Private_read] to that
+      Keeper ({!Keeper_access.check_in_process}). An administrator does not read
       another person's Keeper here either. The posts a Keeper memory quotes are
       filtered as that Keeper reads them.
+    - World Memory holds what many Keepers remember. A fact, a claim, an edge or
+      a change that came from a Keeper [sender] may not read is left out before
+      it is counted, and its id answers like an id nobody has.
+      The World digest and {!World_memory_index} reflect the entries this
+      reader can see. When the claims come from the Curator ledger,
+      [ledger_sha256] identifies the reader's part and [briefing] is pending.
     - {!World_memory_log} also needs an administrator's session.
     - {!Attachment} answers as the HTTP route: a signed-in member reads a
       durable one, and an ephemeral one that they or a Keeper of

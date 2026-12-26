@@ -55,8 +55,8 @@ let contradicts (e : World_memory_types.world_edge) =
   | Supersedes | Refines -> false
 ;;
 
-let fold_shared_conflicts snapshot ~init ~f =
-  let facts = shared_facts snapshot in
+let fold_shared_conflicts ~reads_fact snapshot ~init ~f =
+  let facts = List.filter reads_fact (shared_facts snapshot) in
   (* A turn only needs a count, while the index needs both IDs. Neither
      needs a fact index until the first contradiction. *)
   let fact_tbl = lazy (index_facts facts) in
@@ -69,22 +69,52 @@ let fold_shared_conflicts snapshot ~init ~f =
   facts, conflicts
 ;;
 
-let shared_facts_and_conflict_count snapshot =
-  fold_shared_conflicts snapshot ~init:0 ~f:(fun count _ -> count + 1)
+let shared_facts_and_conflict_count ~reads_fact snapshot =
+  fold_shared_conflicts ~reads_fact snapshot ~init:0 ~f:(fun count _ -> count + 1)
 ;;
 
-let shared_facts_and_conflict_endpoints snapshot =
+let shared_facts_and_conflict_endpoints ~reads_fact snapshot =
   let facts, reversed =
-    fold_shared_conflicts snapshot ~init:[]
+    fold_shared_conflicts ~reads_fact snapshot ~init:[]
       ~f:(fun pairs (edge : World_memory_types.world_edge) ->
         (edge.from_fact_id, edge.to_fact_id) :: pairs)
   in
   facts, List.rev reversed
 ;;
 
-let of_snapshot (snapshot : World_memory_store.consistent_snapshot) last_committed_seq =
-  let facts = shared_facts snapshot in
+let index_entry_readable_for_facts ~reads_keeper ~facts =
+  let fact_tbl = lazy (index_facts facts) in
+  let readable_fact_id id = Hashtbl.mem (Lazy.force fact_tbl) id in
+  World_memory_types.index_entry_readable ~reads_keeper ~readable_fact_id
+;;
+
+let readable_index_entries ~reads_keeper ~facts (snapshot : World_memory_store.consistent_snapshot) =
+  let reads_entry = index_entry_readable_for_facts ~reads_keeper ~facts in
+  List.filter reads_entry snapshot.entries
+;;
+
+(* The newest change that this reader gets, [0] when there is none. A change of
+   a record that it may not read leaves the answer where it was. *)
+let last_seq_for_reader ~reads_keeper ~reads_fact snapshot events =
+  let change_of = World_memory_store.change_for_reader ~reads_keeper ~reads_fact snapshot in
+  List.fold_left
+    (fun last (event : World_memory_types.change_event) ->
+       match change_of event with
+       | World_memory_store.Private_change | Missing_change_evidence -> last
+       | Claim_added _ | Claim_updated _ | Claim_retracted _
+       | Shared_edge _ | Shared_index | Shared_digest -> max last event.seq)
+    0 events
+;;
+
+let of_snapshot ~reads_keeper (snapshot : World_memory_store.consistent_snapshot) change_log =
+  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
+  let facts = List.filter reads_fact (shared_facts snapshot) in
   let fact_tbl = index_facts facts in
+  let reads_entry =
+    World_memory_types.index_entry_readable
+      ~reads_keeper
+      ~readable_fact_id:(Hashtbl.mem fact_tbl)
+  in
   let edges = List.filter (shared_edge fact_tbl) snapshot.edges in
   let conflicts =
     List.filter_map
@@ -105,15 +135,21 @@ let of_snapshot (snapshot : World_memory_store.consistent_snapshot) last_committ
   { facts
   ; edges
   ; conflicts
-  ; digest = snapshot.digest
-  ; index_count = List.length snapshot.entries
-  ; last_committed_seq
+  ; digest = World_memory_store.digest_for_reader ~reads_entry ~reads_fact snapshot
+  ; index_count = List.length (List.filter reads_entry snapshot.entries)
+  ; last_committed_seq =
+      Result.map
+        (fun (events, (_head : int)) ->
+           last_seq_for_reader ~reads_keeper ~reads_fact snapshot events)
+        change_log
   }
 ;;
 
-let read_available = World_memory_store.snapshot_reader ~project:of_snapshot
+let read_whole = World_memory_store.history_reader ()
 
-let read ~base_path =
-  read_available ~base_path
-  |> Result.map (function None -> Missing | Some view -> Available view)
+let read ~reads_keeper ~base_path =
+  read_whole ~base_path
+  |> Result.map (function
+    | None -> Missing
+    | Some (snapshot, change_log) -> Available (of_snapshot ~reads_keeper snapshot change_log))
 ;;

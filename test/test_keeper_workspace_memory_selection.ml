@@ -394,7 +394,7 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
     ignore (upsert ~scope:"keeper:allowed" ~keeper_id:"allowed" "Private rule");
     ignore (upsert ~scope:"workspace" ~keeper_id:"excluded" "Excluded source rule");
     let collect ~evaluate =
-      Host.For_testing.collect_from_store ~base_path ~is_excluded:(String.equal "excluded") ~evaluate ~purpose
+      Host.For_testing.collect_from_store ~reads_keeper:(Fun.const true) ~base_path ~is_excluded:(String.equal "excluded") ~evaluate ~purpose
     in
     let checked_evaluate ~state ~questions =
       let open Yojson.Safe.Util in
@@ -425,7 +425,7 @@ let test_host_binds_mvcc_candidates_details_and_publication () =
          (result |> member "source_policy_withheld_count" |> to_int));
     Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
     let prepare () =
-      match Host.For_testing.prepare_from_store ~base_path
+      match Host.For_testing.prepare_from_store ~reads_keeper:(Fun.const true) ~base_path
         ~is_excluded:(String.equal "excluded") ~evaluate:checked_evaluate ~purpose
         ~validate:(fun _ -> Ok ()) ~retain:(fun ~reason:_ ~payload:_ -> Ok ()) with
       | Ok prepared -> prepared

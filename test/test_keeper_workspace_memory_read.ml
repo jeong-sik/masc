@@ -130,10 +130,10 @@ let test_retired_peers () =
   check bool "the remaining endpoint still opens" true Json.(current |> member "found" |> to_bool);
   check pairs "active detail omits connections to both retired peers" []
     (items "edges" current |> List.map endpoints);
-  (match Store.read_fact_with_edges ~base_path ~fact_id:middle () |> world with
+  (match Store.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id:middle () |> world with
    | Some (_, []) -> ()
    | Some (_, _ :: _) | None -> fail "an unscoped active read disagrees about retired peers");
-  match Store.read_fact_with_edges ~base_path ~fact_id:middle ~include_inactive:true () |> world with
+  match Store.read_fact_with_edges ~reads_fact:(Fun.const true) ~base_path ~fact_id:middle ~include_inactive:true () |> world with
   | Some (_, edges) -> check int "historical reads retain all four edges" 4 (List.length edges)
   | None -> fail "historical read lost the fact"
 ;;

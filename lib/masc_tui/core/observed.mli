@@ -155,6 +155,9 @@ val is_value : 'a t -> bool
 val is_stale : 'a t -> bool
 val is_failed : 'a t -> bool
 
+val read_failure : 'a t -> failure option
+(** The last read can have failed even when the slot still holds an older value. *)
+
 val noticed : 'a t -> bool
 (** Whether a notice invalidated the read that is out for this slot, so the
     answer that settles it is already behind a newer question. [settle] reads

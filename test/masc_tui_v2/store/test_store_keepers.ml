@@ -933,6 +933,15 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
   in
   let loaded = reply ~now:t1 first_failure (Ok ledger) in
   let after_failure = reply ~now:t2 loaded unavailable in
+  let failed_read (m : Model.t) = Observed.read_failure m.work.candle_ledger in
+  Alcotest.(check bool) "both first and later 404s report a failed ledger read" true
+    (List.for_all
+       (fun m -> match failed_read m with
+        | Some { retryable = false; _ } -> true
+        | Some _ | None -> false)
+       [ first_failure; after_failure ]);
+  Alcotest.(check bool) "a successful read clears the failure" true
+    (Option.is_none (failed_read loaded));
   Alcotest.(check bool) "a 404 keeps the original ledger, marked stale" true
     (match after_failure.work.candle_ledger with
      | Observed.Value

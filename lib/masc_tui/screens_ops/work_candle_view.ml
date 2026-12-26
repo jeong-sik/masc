@@ -225,20 +225,24 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
                ~max_w:col_r.w ~style:sub_style sub)
       end
     in
+    let read_failure = Observed.read_failure model.work.candle_ledger in
     let diag_hero, diag_st, diag_sub =
       let nothing_read said =
         (Glyph.to_utf8 Glyph.Missing_absent, Typography.whisper ~bg theme, said)
       in
-      match model.work.candle_ledger with
-      | Observed.Failed _ ->
-          nothing_read
-            (Ops_common.say model ~ko:"Candle 원장을 읽지 못함"
-               ~en:"Candle ledger could not be read")
-      | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
+      match read_failure, ledger_opt with
+      | Some _, previous ->
+          ( Ops_common.say model ~ko:"조회 실패" ~en:"Read failed"
+          , Typography.status ~bg ~bold:true theme Theme.Status_attention
+          , (match previous with
+             | None -> Ops_common.say model ~ko:"Candle 원장을 읽지 못함"
+                         ~en:"Candle ledger could not be read"
+             | Some _ -> Ops_common.say model ~ko:"마지막으로 읽은 원장" ~en:"Last known ledger") )
+      | None, None ->
           nothing_read
             (Ops_common.say model ~ko:"Candle 원장을 아직 읽지 않음"
                ~en:"Candle ledger not read yet")
-      | Observed.Value _ when unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 ->
+      | None, Some _ when unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 ->
         ( Printf.sprintf "%s %s"
             (Glyph.to_utf8 Glyph.Warning_triangle)
             (Ops_common.say model
@@ -248,7 +252,7 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Ops_common.say model
             ~ko:(Printf.sprintf "미귀속 %d · 미연결 작업 %d건" unattrib_n unlinked_n)
             ~en:(Printf.sprintf "%d unattrib · %d unlinked tasks" unattrib_n unlinked_n) )
-      | Observed.Value _ ->
+      | None, Some _ ->
         ( Glyph.to_utf8 Glyph.Live_healthy ^ " "
           ^ Ops_common.say model ~ko:"정상 귀속" ~en:"Attributed OK"
         , Typography.status ~bg ~bold:true theme Theme.Status_ok
@@ -256,7 +260,11 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
             ~ko:"초상화 장신구 전용 (도구·모델 불가)"
             ~en:"portrait accessories only (no tools/models)" )
     in
-    let items =
+    let health =
+      ( Ops_common.say model ~ko:"진단" ~en:"Health"
+      , diag_hero, diag_st, diag_sub, Typography.whisper ~bg theme )
+    in
+    let amounts =
       [
         ( Ops_common.say model ~ko:"유통량" ~en:"Circulating"
         , Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ circ_str
@@ -277,13 +285,10 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Printf.sprintf "%s: %s"
             (Ops_common.say model ~ko:"정책" ~en:"Policy") policy_s
         , Typography.whisper ~bg theme );
-        ( Ops_common.say model ~ko:"진단" ~en:"Health"
-        , diag_hero
-        , diag_st
-        , diag_sub
-        , Typography.whisper ~bg theme );
       ]
     in
+    (* A narrow card fits only the first one or two columns. *)
+    let items = if Option.is_some read_failure then health :: amounts else amounts @ [ health ] in
     List.iteri
       (fun idx (col_r : Rect.t) ->
         if idx > 0 && col_r.x >= 2 then

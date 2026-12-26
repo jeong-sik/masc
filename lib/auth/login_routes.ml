@@ -726,27 +726,33 @@ let with_trusted_state t continue =
   | Ok trusted -> continue (trusted :> Authz_zone.snapshot).Authz_zone.state
 ;;
 
-let with_verified_key ~base_path candidate continue =
-  match Authz_local_operator.verify_key ~base_path candidate with
-  | Error Authz_local_operator.Key_absent -> json_refused Not_found local_login_disabled
-  | Error (Authz_local_operator.Key_unreadable detail) ->
+let key_refused = function
+  | Authz_local_operator.Key_absent -> json_refused Not_found local_login_disabled
+  | Authz_local_operator.Key_unreadable detail ->
     Log.Auth.warn "local-login: local operator key unreadable: %s" detail;
     json_refused Unavailable "local operator key cannot be read"
-  | Error Authz_local_operator.Key_mismatch -> json_refused Unauthorized "invalid local operator key"
+  | Authz_local_operator.Key_mismatch -> json_refused Unauthorized "invalid local operator key"
+;;
+
+let with_verified_key ~base_path candidate continue =
+  match Authz_local_operator.verify_key ~base_path candidate with
+  | Error error -> key_refused error
   | Ok () -> continue ()
 ;;
 
-let with_local_key ~base_path continue =
-  if Authz_local_operator.has_key ~base_path
-  then continue ()
-  else json_refused Not_found local_login_disabled
+let with_stored_key ~base_path continue =
+  match Authz_local_operator.read_key ~base_path with
+  | Error error -> key_refused error
+  | Ok key -> continue key
 ;;
 
-let with_redeemed_link t ~links code continue =
-  match Local_login_link.redeem links ~now_ms:(ms_of (t.now ())) code with
+let with_redeemed_link t ~links ~key code continue =
+  match Local_login_link.redeem links ~now_ms:(ms_of (t.now ())) ~key code with
   | Local_login_link.Redeemed -> continue ()
   | Local_login_link.Expired ->
     json_refused Unauthorized "the sign-in link expired; run masc dashboard again"
+  | Local_login_link.Key_replaced ->
+    json_refused Unauthorized "the local key was replaced after this link was made; run masc dashboard again"
   | Local_login_link.Unknown ->
     json_refused Unauthorized "the sign-in link is unknown or was used already; run masc dashboard again"
 ;;
@@ -804,8 +810,8 @@ let local_login t ~links ~base_path ~is_loopback_peer ~origin ~content_type ~ses
           with_verified_key ~base_path candidate (fun () ->
             issue_local_session t ~state ~session_cookie ~admit:(fun issue -> issue ()))
         | Link code ->
-          with_local_key ~base_path (fun () ->
-            issue_local_session t ~state ~session_cookie ~admit:(with_redeemed_link t ~links code))))
+          with_stored_key ~base_path (fun key ->
+            issue_local_session t ~state ~session_cookie ~admit:(with_redeemed_link t ~links ~key code))))
 ;;
 
 let local_login_link t ~links ~base_path ~is_loopback_peer ~origin ~content_type ~body =
@@ -819,7 +825,9 @@ let local_login_link t ~links ~base_path ~is_loopback_peer ~origin ~content_type
           | None -> json_refused Forbidden not_an_active_local_operator
           | Some (_ : Authz_types.User_id.t) ->
             let code = t.draw () in
-            let expires_at_ms = Local_login_link.issue links ~now_ms:(ms_of (t.now ())) code in
+            let expires_at_ms =
+              Local_login_link.issue links ~now_ms:(ms_of (t.now ())) ~key:candidate code
+            in
             json Ok_200 [ "code", `String code; "expires_at_ms", `Int expires_at_ms ])))
 ;;
 

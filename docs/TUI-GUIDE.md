@@ -1098,8 +1098,9 @@ Press `s` to start a local server (or run `masc start --base-path <dir> --port
 
 **`Auth_gate` appears.** The server refused every credential the TUI found.
 Press `t` to paste a PAT, or `f` to go back to the files and `MASC_TOKEN`. When
-`.masc/auth/local-operator.key` is gone, run `masc login --base-path <dir>` to
-see why, then press `r` to retry.
+`.masc/auth/local-operator.key` is gone, run `masc auth rotate-local-key
+--base-path <dir> --port <port>` while the server runs. It writes a new one.
+Then press `r` to retry.
 
 **`Workspace_mismatch` halts streams.** The server listening on `--port`
 belongs to a different workspace instance than the one established at boot.

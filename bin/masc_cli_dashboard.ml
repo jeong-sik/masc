@@ -3,8 +3,8 @@
 let link_failure ~base_path = function
   | 404 ->
     Printf.sprintf
-      "the server has no local operator sign-in: %s is missing. The first start of a workspace \
-       writes it once; without it, sign in with an invitation."
+      "the server has no local operator sign-in: %s is missing. masc auth rotate-local-key writes \
+       a new one."
       (Authz_local_operator.key_path ~base_path)
   | 401 ->
     Printf.sprintf
@@ -32,9 +32,12 @@ let request_link ~clock ~origin ~base_path ~page =
   let* key =
     Authz_local_operator.read_key ~base_path
     |> Result.map_error (fun error ->
-      Printf.sprintf
-        "cannot read the local operator key: %s"
-        (Authz_local_operator.verify_error_to_string error))
+      let reason = Authz_local_operator.verify_error_to_string error in
+      match error with
+      | Authz_local_operator.Key_absent ->
+        reason ^ ". masc auth rotate-local-key writes a new one."
+      | Authz_local_operator.Key_unreadable (_ : string) | Authz_local_operator.Key_mismatch ->
+        "cannot read the local operator key: " ^ reason)
   in
   let* response =
     Masc_http_client.post_response_sync

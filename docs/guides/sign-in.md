@@ -136,11 +136,28 @@ belongs in Git or in a message.
 
 | File | What it is |
 |---|---|
-| `local-operator.key` | The secret that signs the local operator in. The first start of the workspace writes it once. |
+| `local-operator.key` | The secret that signs the local operator in. The first start of the workspace writes it, and `masc auth rotate-local-key` replaces it. |
 | `local-operator.session` | The local operator's current session. The TUI and the CLI send it. |
 | `local-operator.pat` | The last PAT that `masc mcp-config` issued. |
 | `local-operator-link.html` | The page that `masc dashboard` opened last. Its link is dead once used or two minutes old. |
 | `credential-use.json` | When each session and token last worked, and the name the program gave itself. It holds no secret and lets nobody in. |
+
+## When a key, a session or a token leaks
+
+`local-operator.key` signs an Admin in, only from this computer, and never
+expires. A session works from anywhere for up to seven days. With the server
+running:
+
+```bash
+masc auth rotate-local-key    # a new key; every other sign-in of the local operator ends
+masc auth pat list            # the tokens stay: programs hold them
+masc auth pat revoke PAT_ID   # end each one you do not know
+```
+
+Then look at what was done since the leak: Account, Access Changes in the
+dashboard. An Admin can invite people and make tokens, and those stay until you
+end them. For another person, an Admin ends every sign-in and token at once
+under Account, Members.
 
 ## When the accounts keep the server from starting
 
@@ -173,7 +190,7 @@ take the same `--base-path`, and need the server stopped.
 | `401` `multi-account mode reads no credential from a query string` on `/mcp` | The address contains a token (`?token=`) | Send the PAT in the `Authorization` header. |
 | `401` for `?token=` or `403` for a PAT on `/api/v1/auth/events` | Observer events require a session cookie | Sign in to the dashboard on the same origin and let the browser send the session cookie. |
 | The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, the workspace has no `local-operator.key`, or the local operator is disabled or not an Admin | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
-| `masc dashboard`: `no local operator key is installed`, or `the server has no local operator sign-in` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
+| `masc dashboard`: `no local operator key is installed`, or `the server has no local operator sign-in` | The key file is gone | `masc auth rotate-local-key`, with the server running, writes a new one. If the server then refuses the local operator, sign in with an invitation from another Admin. |
 | The server stops as it starts, and names `masc auth status` | The two files of the accounts do not agree | See [When the accounts keep the server from starting](#when-the-accounts-keep-the-server-from-starting). |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | The local operator is disabled or lost its Admin role | Another Admin enables it or grants Admin again under Account, Members. |
 | `masc dashboard` ends with `Nothing was sent.` | The kernel names no server of this workspace on that port | Start the server, or pass the `--base-path` and `--port` it runs with. |

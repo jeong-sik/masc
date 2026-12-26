@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""`masc login`, `masc mcp-config` and `masc auth pat`, run as a person runs
-them: the real executable, a scratch workspace and a scratch HOME.
+"""`masc login`, `masc mcp-config`, `masc auth pat` and `masc auth
+rotate-local-key`, run as a person runs them: the real executable, a scratch
+workspace and a scratch HOME.
 
 While a server holds the workspace these commands ask it. A helper holds the
 lease and announces a port, so the kernel names it as that server, and a
@@ -25,6 +26,7 @@ ANNOUNCER = Path(sys.argv.pop(1)).resolve()
 
 WHOAMI = "/api/v1/auth/whoami"
 LOCAL_LOGIN = "/api/v1/auth/local-login"
+END_OTHERS = "/api/v1/auth/sessions/end-others"
 PATS = "/api/v1/auth/pats"
 
 KEY = "f" * 64
@@ -53,11 +55,12 @@ def pat(pat_id, name, status="open", last_used_at_ms=None, client=None, expires_
 class Server:
     """Answers one operator as the auth routes do, and keeps what it was sent."""
 
-    def __init__(self, pat_file):
+    def __init__(self, key_file, pat_file):
         # The session it accepts. A trade of the key makes FRESH the one.
         self.session = STORED
         # The status of whoami when the server says nothing about the session.
         self.whoami = None
+        self.end_others_status = 200
         self.pats, self.list_status, self.delete_status = [], 200, 204
         self.sent, self.issued = [], []
         # Each PAT it was told to end, and the PAT that was saved by then.
@@ -106,9 +109,12 @@ class Server:
             def do_POST(self):
                 server.sent.append(("POST", self.path))
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                if self.path == LOCAL_LOGIN and body == {"key": KEY}:
+                # The route reads the key file at each sign-in.
+                if self.path == LOCAL_LOGIN and body == {"key": key_file.read_text().strip()}:
                     server.session = FRESH
                     self.answer(200, {}, cookie=FRESH)
+                elif self.path == END_OTHERS and self.may_change():
+                    self.answer(server.end_others_status, {"ended": 2})
                 elif self.path == PATS and self.may_change():
                     server.issued.append(body)
                     # The list holds it from now on, and one that another
@@ -167,14 +173,17 @@ class Commands(unittest.TestCase):
         return self.masc("mcp-config", "--client", "env", "--host", "127.0.0.1", *flags,
                          port=port, status=status)
 
-    def server(self):
-        """A server that runs the workspace and accepts the session stored there."""
+    def store_the_sign_in(self):
         # The commands read no key or session from a directory others can write.
         self.key.parent.mkdir(mode=0o700, parents=True)
         for path, text in ((self.key, KEY), (self.session, STORED)):
             path.write_text(text + "\n")
             path.chmod(0o600)
-        server = Server(self.pat)
+
+    def server(self):
+        """A server that runs the workspace and accepts the session stored there."""
+        self.store_the_sign_in()
+        server = Server(self.key, self.pat)
         self.addCleanup(server.close)
         holder = subprocess.Popen(
             [str(ANNOUNCER), "--base-path", str(self.base), "--port", str(server.port),
@@ -212,13 +221,43 @@ class Commands(unittest.TestCase):
         self.assertEqual(server.sign_ins(), 1)
         self.assertEqual(self.stored(), FRESH)
 
-    def test_login_without_a_key_names_the_dashboard(self):
+    def test_login_without_a_key_names_the_ways_in(self):
         server = self.server()
         server.session = "another"
         self.key.unlink()
         refused = self.masc("login", port=server.port, status=1)
         self.assertEqual(server.sign_ins(), 0)
         self.assertIn(f"http://127.0.0.1:{server.port}/", refused.stderr)
+        self.assertIn("rotate-local-key", refused.stderr)
+
+    def test_a_new_key_ends_the_sign_ins_of_the_old_one(self):
+        server = self.server()
+        self.masc("auth", "rotate-local-key", port=server.port)
+        self.assertRegex(self.key.read_text().strip(), r"\A[0-9a-f]{64}\Z")
+        self.assertNotEqual(self.key.read_text().strip(), KEY)
+        self.assertEqual(self.key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.stored(), FRESH)
+        # The new session asks for it, so it is the one that stays.
+        self.assertEqual([sent for sent in server.sent if sent[0] == "POST"],
+                         [("POST", LOCAL_LOGIN), ("POST", END_OTHERS)])
+
+    def test_a_key_whose_file_is_gone_is_written_again(self):
+        server = self.server()
+        server.session = "another"
+        self.key.unlink()
+        self.masc("auth", "rotate-local-key", port=server.port)
+        self.assertEqual(self.stored(), FRESH)
+
+    def test_a_new_key_that_left_sign_ins_open_fails(self):
+        server = self.server()
+        server.end_others_status = 503
+        self.masc("auth", "rotate-local-key", port=server.port, status=1)
+        self.assertNotEqual(self.key.read_text().strip(), KEY)
+
+    def test_a_key_stays_when_no_server_can_end_its_sign_ins(self):
+        self.store_the_sign_in()
+        self.masc("auth", "rotate-local-key", status=1)
+        self.assertEqual(self.key.read_text().strip(), KEY)
 
     def test_a_pat_has_a_name_and_an_end(self):
         server = self.server()

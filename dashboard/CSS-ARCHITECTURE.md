@@ -35,10 +35,32 @@ The picture presets use the same light or dark base. The root also carries
 `data-dashboard-look` while artwork can be shown. High contrast and forced
 colors remove that attribute without changing the stored choice. Each
 `styles/looks/<id>/theme.css` gives existing design tokens new values.
-Its private gradients, shadows and heading typeface are used by the common
-surface rules. Keep the two SVGs free of status and text. They decorate
-the page without loading a Lanes renderer. The Lanes view is a separate
-preference, `lanesLook`.
+Keep the illustrations free of status and text. Dashboard themes and the
+Lanes scene picker have independent catalogues and preferences. They share
+font assets under `src/assets/fonts/`.
+
+## Styling a plug-in
+
+Theme sheets supply design tokens and style the shell and shared controls.
+Keep feature selectors, route names and plug-in imports out of them. A new
+view can use `.ap-card`, `.ap-card-title` and `.btn-primary` directly. A custom
+element can use the same inherited variables inside its shadow root.
+
+```css
+:host {
+  color: var(--fg-1);
+  background-color: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
+}
+h2 { font-family: var(--look-heading, inherit); }
+```
+
+For a full header background, use `var(--look-banner, var(--bg-2))` when
+the centre is clear or `var(--look-watermark, var(--bg-1))` behind text.
+Keep the fallbacks for colour-only themes and high contrast. A separate
+iframe document owns its styles. A plug-in can mount after a theme change
+and unmount without registering a theme or changing user preferences.
 
 ## Browser check
 

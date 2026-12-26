@@ -8,7 +8,7 @@ export type ColorTheme = typeof COLOR_THEMES[number]
 export type PictureTheme = typeof PICTURE_THEMES[number]
 export type ThemePreset = typeof THEME_PRESETS[number]
 
-/** Shared by Lanes and the shell. No scene code or artwork is loaded to read a name. */
+/** The dashboard can list themes without loading artwork or any workspace. */
 export const THEMES = {
   system: { name: { ko: '시스템 설정대로', en: 'System' }, scheme: 'system', keywords: ['auto', 'os', '자동'] },
   dark: { name: { ko: '어둡게', en: 'Dark' }, scheme: 'dark', keywords: ['slate', '다크', '기본', 'default'] },

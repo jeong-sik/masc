@@ -445,7 +445,7 @@ let test_dashboard_window_during_rotation ~again () =
     end else
       Alcotest.(check int) "all files contribute once" 3 (total result))
 
-let test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault () =
+let test_dashboard_aggregate_follows_writes_and_faults () =
   with_tmp_log (fun () ->
     let store = log_store () in
     let log_ok () =
@@ -468,10 +468,8 @@ let test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault (
     let w2 = summary_ok win in
     Alcotest.(check int) "window warm total" 2 w1.Dashboard_http_tool_quality.Summary.total;
     Alcotest.(check int) "window warm hit total" 2 w2.Dashboard_http_tool_quality.Summary.total;
-    let r1 = summary_ok rec_n in
-    let r2 = summary_ok rec_n in
-    Alcotest.(check int) "recent warm total" 2 r1.Dashboard_http_tool_quality.Summary.total;
-    Alcotest.(check int) "recent warm hit total" 2 r2.Dashboard_http_tool_quality.Summary.total;
+    Alcotest.(check int) "recent total" 2
+      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total;
     log_ok ();
     Alcotest.(check int) "window sees log_call immediately" 3
       (summary_ok win).Dashboard_http_tool_quality.Summary.total;
@@ -498,14 +496,7 @@ let test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault (
         | Ok _ -> Alcotest.fail "unreadable month dir must not return cached window summary");
     Alcotest.(check int) "window recovers after restore" 3
       (summary_ok win).Dashboard_http_tool_quality.Summary.total;
-    (* Warm recent_summary_cache on the settled store, then tamper with a
-       continuity file in-place: recent_n must fail closed instead of serving
-       the cached summary. *)
-    Unix.sleepf 0.08;
-    Alcotest.(check int) "recent settled warm" 3
-      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total;
-    Alcotest.(check int) "recent settled hit" 3
-      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total;
+    (* A continuity file changed in place fails the recent read. *)
     let continuity_dir = Filename.concat (Dated_jsonl.base_dir store) ".continuity" in
     let continuity_file =
       match
@@ -524,7 +515,7 @@ let test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault (
       (fun () ->
         match Dashboard_http_tool_quality.aggregate_summary rec_n with
         | Error (Keeper_tool_call_log.Index_unavailable _) -> ()
-        | Ok _ -> Alcotest.fail "tampered continuity record must not return cached recent_n summary");
+        | Ok _ -> Alcotest.fail "a corrupt continuity record must not answer a recent summary");
     Alcotest.(check int) "recent recovers after continuity restore" 3
       (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total)
 ;;
@@ -557,7 +548,7 @@ let suites =
             (test_dashboard_window_during_rotation ~again:false)
       ; eio_test "discard a tool quality window that rotates again on retry"
             (test_dashboard_window_during_rotation ~again:true)
-      ; eio_test "tool quality aggregate caches settled reads and invalidates on write/fault"
-            test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault
+      ; eio_test "tool quality aggregate follows writes and faults"
+            test_dashboard_aggregate_follows_writes_and_faults
       ] )
   ]

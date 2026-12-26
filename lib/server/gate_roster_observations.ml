@@ -11,25 +11,10 @@ let candle_decay candle =
     `Null
 ;;
 
-(* The addresses that are not in memory are read together, in one job off the
-   event loop. *)
 let board_addresses config names =
-  let cached, unread =
-    List.partition_map
-      (fun name ->
-         match Keeper_board_address.read_cached_opt config name with
-         | Some address -> Either.Left (name, address)
-         | None -> Either.Right name)
-      names
-  in
-  let read =
-    match unread with
-    | [] -> []
-    | _ :: _ ->
-      Eio_guard.run_in_systhread ~label:"gate-roster-board-addresses" (fun () ->
-        List.map (fun name -> name, Keeper_board_address.read config name) unread)
-  in
-  String_map.of_list (cached @ read)
+  names
+  |> List.map (fun name -> name, Keeper_board_address.read config name)
+  |> String_map.of_list
 ;;
 
 let keeper_name row = Json_util.assoc_string_opt "name" row

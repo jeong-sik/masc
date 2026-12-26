@@ -573,7 +573,30 @@ let verified_dashboard_fields dashboard =
 ;;
 
 (** Source identity and asset availability remain separate in health. *)
-let surface_status_json_for_selection
+type surface_files =
+  { surface_assets_root : string option
+  ; surface_dashboard_root : string option
+  ; surface_stamp : string option
+  }
+
+let surface_files = function
+  | Installed_dashboard.Bound binding ->
+    let root = Installed_dashboard.assets_root binding in
+    { surface_assets_root = Some root
+    ; surface_dashboard_root = Some (Filename.concat root "dashboard")
+    ; surface_stamp = Installed_dashboard.asset_path binding ".build-stamp"
+    }
+  | Installed_dashboard.Unavailable _ ->
+    { surface_assets_root = None; surface_dashboard_root = None; surface_stamp = None }
+  | Installed_dashboard.Not_installed ->
+    { surface_assets_root = assets_root ()
+    ; surface_dashboard_root = dashboard_asset_root ()
+    ; surface_stamp = build_stamp_path ()
+    }
+;;
+
+(* The status, and the health section that carries it. *)
+let surface_status_for_selection
       ?binary_source
       installed =
   let binary_source =
@@ -647,16 +670,10 @@ let surface_status_json_for_selection
        | Error e -> "unavailable", Repair_exact_artifacts_and_restart Exact_read_failed,
            Installed_dashboard.evidence (Installed_dashboard.Unavailable e))
   in
-  let surface_assets_root, surface_dashboard_root, surface_stamp_path =
-    match installed with
-    | Installed_dashboard.Bound binding ->
-      let root = Installed_dashboard.assets_root binding in
-      Some root, Some (Filename.concat root "dashboard"),
-      Installed_dashboard.asset_path binding ".build-stamp"
-    | Installed_dashboard.Unavailable _ -> None, None, None
-    | Installed_dashboard.Not_installed ->
-      assets_root (), dashboard_asset_root (), build_stamp_path ()
+  let { surface_assets_root; surface_dashboard_root; surface_stamp } =
+    surface_files installed
   in
+  status,
   `Assoc
     ([ ("schema", `String "masc.dashboard_surface.v1")
      ; ("installed_release", installed_evidence)
@@ -687,7 +704,7 @@ let surface_status_json_for_selection
               (fun (dashboard : Executable_provenance.dashboard) ->
                 dashboard.snapshot.path)
               manifest_identity) )
-     ; ("build_stamp_path", Json_encode.string_opt surface_stamp_path)
+     ; ("build_stamp_path", Json_encode.string_opt surface_stamp)
      ; ( "index_sha256"
        , Json_encode.string_opt
            (match loaded_index with
@@ -698,8 +715,32 @@ let surface_status_json_for_selection
      @ [ ("recovery", surface_recovery_json recovery) ]
      @ freshness_fields)
 
+let kept_surface : (string list, Yojson.Safe.t) File_version_cache.Strict.Paths.t =
+  File_version_cache.Strict.Paths.create ~max_entries:4 ()
+
+(* Every health probe asks, and an answer hashes the index. Only an [ok] is
+   kept: any other status may come from a read that failed once. *)
 let surface_status_json () =
-  surface_status_json_for_selection (installed_selection ())
+  let installed = installed_selection () in
+  let files = surface_files installed in
+  let identity =
+    match installed with
+    | Installed_dashboard.Bound binding -> Installed_dashboard.identity_paths binding
+    | Installed_dashboard.Not_installed | Installed_dashboard.Unavailable _ -> []
+  in
+  let index =
+    Option.map (fun root -> Filename.concat root "index.html") files.surface_dashboard_root
+  in
+  let paths = List.filter_map Fun.id [ index; files.surface_stamp ] @ identity in
+  match
+    File_version_cache.Strict.Paths.load kept_surface paths
+      ~paths:(fun () -> Some paths)
+      ~decode:(fun () ->
+        match surface_status_for_selection installed with
+        | "ok", json -> Ok json
+        | _, json -> Error json)
+  with
+  | Ok json | Error json -> json
 
 let public_asset_component component =
   let folded = Buffer.create (String.length component) in
@@ -735,7 +776,7 @@ module For_testing = struct
       | Some None -> None
       | Some (Some raw) -> Source_identity.of_string raw
     in
-    surface_status_json_for_selection ~binary_source installed
+    snd (surface_status_for_selection ~binary_source installed)
   let select_installed_authority = select_installed_authority
   let surface_recovery = surface_recovery
   let surface_recovery_json = surface_recovery_json

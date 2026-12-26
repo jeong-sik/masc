@@ -629,6 +629,68 @@ let test_strict_missing_path_takes_no_room () =
   check int "the file was read once" 2 !runs
 ;;
 
+(* One value made from every name in a directory and the text of two files, of
+   which one may be missing. *)
+let test_strict_paths () =
+  let module Paths = File_version_cache.Strict.Paths in
+  let root = Filename.temp_dir "strict-paths" "" in
+  let first = Filename.concat root "first" in
+  let later = Filename.concat root "later" in
+  let cache = Paths.create () in
+  let reads = ref 0 in
+  let text path = if Sys.file_exists path then read path else "none" in
+  let answer label ~reads:expected_reads expected =
+    let value =
+      Paths.load cache "key"
+        ~paths:(fun () -> Some [ root; first; later ])
+        ~decode:(fun () ->
+          incr reads;
+          let names = List.sort String.compare (Array.to_list (Sys.readdir root)) in
+          Ok (String.concat " " (names @ [ text first; text later ])))
+    in
+    check (result string unit) label (Ok expected) value;
+    check int (label ^ ": reads") expected_reads !reads
+  in
+  write first "one";
+  answer "a file written just now is read" ~reads:1 "first one none";
+  answer "and read again" ~reads:2 "first one none";
+  let_files_settle ();
+  answer "a settled one is read" ~reads:3 "first one none";
+  answer "and then kept" ~reads:3 "first one none";
+  write first "two";
+  let_files_settle ();
+  answer "a file of the same size is read again" ~reads:4 "first two none";
+  answer "and kept again" ~reads:4 "first two none";
+  write later "new";
+  let_files_settle ();
+  answer "a file that was missing" ~reads:5 "first later two new";
+  Sys.remove later;
+  Unix.symlink first later;
+  let_files_settle ();
+  answer "through a link" ~reads:6 "first later two two";
+  answer "through a link again" ~reads:7 "first later two two"
+;;
+
+let test_strict_paths_keep_no_error () =
+  let module Paths = File_version_cache.Strict.Paths in
+  with_file
+  @@ fun path ->
+  write path "one";
+  let_files_settle ();
+  let cache = Paths.create () in
+  let load ~paths decoded =
+    Paths.load cache "key" ~paths:(fun () -> paths) ~decode:(fun () -> decoded)
+  in
+  let value = result string string in
+  check value "an error" (Error "failed") (load ~paths:(Some [ path ]) (Error "failed"));
+  check value "is not kept" (Ok "read") (load ~paths:None (Ok "read"));
+  check value "nor is a value whose paths are not known" (Ok "kept")
+    (load ~paths:(Some [ path ]) (Ok "kept"));
+  check value "a value is" (Ok "kept") (load ~paths:(Some [ path ]) (Ok "not read"));
+  Paths.forget cache "key";
+  check value "until it is forgotten" (Ok "again") (load ~paths:(Some [ path ]) (Ok "again"))
+;;
+
 let test_strict_stamp_remember_and_bound () =
   with_file
   @@ fun p1 ->
@@ -713,6 +775,10 @@ let () =
             test_strict_lstat_force_and_hit_callback
         ; test_case "unchanged file cached and chmod 000 invalidates" `Quick
             test_strict_unchanged_and_chmod_invalidates
+        ; test_case "a value from several paths follows each of them" `Quick
+            test_strict_paths
+        ; test_case "a value from several paths is kept only when it was read" `Quick
+            test_strict_paths_keep_no_error
         ; test_case "a missing path takes no room" `Quick
             test_strict_missing_path_takes_no_room
         ; test_case "lstat rejects symlinks while stat tracks target" `Quick

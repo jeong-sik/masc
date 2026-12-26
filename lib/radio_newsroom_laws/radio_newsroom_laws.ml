@@ -138,6 +138,21 @@ let for_editor theirs readable taken m =
        else for_another m
   else Over
 
+type assignment =
+| Elsewhere
+| Closed_channel
+| Microphone of bool * bool * bool * bool * bool
+| News_desk of bool * bool * bool * matter
+
+(** val standing_of : assignment -> standing **)
+
+let standing_of = function
+| Elsewhere -> Goes
+| Closed_channel -> Over
+| Microphone (readable, enabled, undecided, anybody, theirs) ->
+  for_presenter readable enabled undecided anybody theirs
+| News_desk (theirs, readable, taken, m) -> for_editor theirs readable taken m
+
 type 'job lookup = { lk_job : 'job; lk_until : int; lk_over : bool }
 
 type 'job look =

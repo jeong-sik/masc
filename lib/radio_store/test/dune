@@ -15,7 +15,7 @@
   radio_desk_requests radio_bulletin_requests radio_theme_requests
   radio_search_requests radio_presenter_requests
   radio_rota_requests radio_newsroom_requests)
- (libraries digestif eio eio_main otoml uri yojson masc.addon_database masc.addon_records masc.fs_compat
+ (libraries digestif eio eio.mock eio_main otoml uri yojson masc.addon_database masc.addon_records masc.fs_compat
   sqlite3 masc.http_client masc.iana_zone masc.lane_action_laws masc.otoml_strings masc.radio_briefs_laws
   masc.radio_bulletins masc.radio_calls masc.radio_calls_laws masc.radio_catalog_laws masc.radio_news_laws
   masc.radio_newsroom masc.radio_outside masc.radio_panel_laws masc.radio_recording masc.radio_reports

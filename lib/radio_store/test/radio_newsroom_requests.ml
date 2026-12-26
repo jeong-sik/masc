@@ -86,7 +86,8 @@ let look db ~settings desk around answers later =
   let checked (channel : Config.channel) =
     channel.id, Option.fold (Desk.checked desk channel.id) ~none:`Null ~some:check in
   `Assoc
-    [ "asked", texts (List.sort String.compare !asked); "pause", `Float (Desk.pause desk);
+    [ "config_error", `Bool (Option.is_some (Desk.settings_error desk));
+      "asked", texts (List.sort String.compare !asked); "pause", `Float (Desk.pause desk);
       "woken", `Bool around.woken; "withdrawn", texts (List.rev around.withdrawn);
       "checks", `Assoc (List.map checked around.station.channels) ]
 
@@ -114,11 +115,8 @@ let story = function
       source = Some { credit; url; published_at; verified_at = None }; others = []; replaces; replaced_by = None }
   | _ -> Error "not a story"
 
-(* Whoever has something to do does it before the next step. *)
-let settle () = for _ = 1 to 5 do Eio.Fiber.yield () done
-
 let pages steps =
-  Eio_main.run (fun _ ->
+  Eio_mock.Backend.run_full (fun env ->
     Eio.Switch.run (fun sw ->
       let there = ref [] in
       let fetch publisher ~address ~headline:_ =
@@ -150,7 +148,8 @@ let pages steps =
         | _ -> Error "not a step" in
       let step asked =
         let+ said = step asked in
-        settle ();
+        (* The mock clock only advances when no runnable fiber remains. *)
+        Eio.Time.sleep env#clock 1.;
         `List [ said; texts (List.sort String.compare (List.map (fun reading -> reading.address) !there)) ] in
       Result.map (fun said -> `List said) (Masc_result_list.map step steps)))
 

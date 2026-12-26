@@ -50,6 +50,14 @@ val for_another : matter -> standing
 
 val for_editor : bool -> bool -> bool -> matter -> standing
 
+type assignment =
+| Elsewhere
+| Closed_channel
+| Microphone of bool * bool * bool * bool * bool
+| News_desk of bool * bool * bool * matter
+
+val standing_of : assignment -> standing
+
 type 'job lookup = { lk_job : 'job; lk_until : int; lk_over : bool }
 
 type 'job look =

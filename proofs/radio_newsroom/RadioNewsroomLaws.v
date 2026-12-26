@@ -227,6 +227,29 @@ Definition for_editor (theirs readable taken : bool) (m : matter) : standing :=
        else for_another m
   else Over.
 
+(** The same signal kind carries several desks' letters. Only the news
+    desk's own letters have a channel and delivery decision here. *)
+Inductive assignment :=
+| Elsewhere
+| Closed_channel
+| Microphone (readable enabled undecided anybody theirs : bool)
+| News_desk (theirs readable taken : bool) (m : matter).
+
+Definition standing_of (a : assignment) : standing :=
+  match a with
+  | Elsewhere => Goes
+  | Closed_channel => Over
+  | Microphone readable enabled undecided anybody theirs =>
+      for_presenter readable enabled undecided anybody theirs
+  | News_desk theirs readable taken m => for_editor theirs readable taken m
+  end.
+
+Theorem another_desk_keeps_its_letters : standing_of Elsewhere = Goes.
+Proof. reflexivity. Qed.
+
+Theorem no_editorial_alert_for_a_closed_channel : standing_of Closed_channel = Over.
+Proof. reflexivity. Qed.
+
 Theorem an_alert_goes_to_whoever_presents :
   forall readable enabled undecided anybody theirs,
   for_presenter readable enabled undecided anybody theirs = Goes ->

@@ -31,6 +31,10 @@ val look :
     when it is time. They are asked at once after a change of the feeds, of the
     programme, of who presents and of the news editor. *)
 
+val settings_error : t -> string option
+(** The last rejected feed configuration, until one is accepted. A rejection
+    suspends intake and preserves leads. A valid empty selection withdraws them. *)
+
 val pause : t -> float
 (** Seconds until the next {!look}. *)
 

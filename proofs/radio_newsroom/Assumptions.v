@@ -6,6 +6,8 @@ Print Assumptions no_round_is_missed.
 Print Assumptions nobody_is_called_for_nothing.
 Print Assumptions a_new_editor_gets_everything_that_waits.
 Print Assumptions the_same_editor_gets_only_what_is_new.
+Print Assumptions another_desk_keeps_its_letters.
+Print Assumptions no_editorial_alert_for_a_closed_channel.
 Print Assumptions an_alert_goes_to_whoever_presents.
 Print Assumptions open_news_is_not_dropped.
 Print Assumptions what_an_editor_hears_still_holds.

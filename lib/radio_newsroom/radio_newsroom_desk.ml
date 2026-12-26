@@ -1,3 +1,4 @@
+module Alert = Radio_newsroom_alert
 module Articles = Radio_reports.Articles
 module Config = Radio_station.Config
 module Database = Radio_store.Database
@@ -41,7 +42,7 @@ type situation = {
   presenters : (string * string option * int option) list;
 }
 
-type settings = Unread | Refused | Read
+type settings = Unread | Refused of string | Read
 
 type t = {
   station : station;
@@ -63,6 +64,7 @@ let create station ~settings =
     pause = shortest_pause }
 
 let pause t = t.pause
+let settings_error t = match t.settings with Refused why -> Some why | Unread | Read -> None
 let checked t channel = List.assoc_opt channel t.checks
 
 (* -- Which feeds the channels take. -- *)
@@ -82,9 +84,9 @@ let follow t taken =
 let sync t =
   match Settings.feeds t.file with
   | Error why ->
-    if t.settings <> Refused then t.station.warn ("no publisher is asked: " ^ why);
-    t.settings <- Refused;
-    Ok []
+    if settings_error t <> Some why then t.station.warn ("no publisher is asked: " ^ why);
+    t.settings <- Refused why;
+    Ok None
   | Ok chosen ->
     let of_channel (channel : Config.channel) =
       if channel.air.ch_enabled then Option.map (fun feeds -> channel.id, feeds) (List.assoc_opt channel.id chosen)
@@ -93,7 +95,7 @@ let sync t =
     let taken = List.map (fun (channel, feeds) -> channel, List.map (fun (feed : Feeds.t) -> feed.id) feeds) feeds in
     let+ () = if t.takes = Some taken then Ok () else follow t taken in
     t.settings <- Read;
-    feeds
+    Some feeds
 
 (* -- Who is told. -- *)
 
@@ -116,11 +118,6 @@ let desk_of channel = "news_desk:" ^ channel
 
 let texts values = `List (List.map (fun value -> `String value) values)
 let tools = "tools", texts [ "radio_status"; "radio_newsroom" ]
-let from_the_wire = "wire"
-let editorial = "editorial"
-let review = "news_review"
-let unavailable = "news_unavailable"
-
 (* News is not urgent enough for a return line. *)
 let returns (_ : string) = None
 
@@ -129,12 +126,12 @@ let tell_presenter t db (now : Presenters.t) presenter ~edition items ~at =
   let channel = now.channel.id in
   Signals.post db ~binding Radio_signals_laws.Newsroom_brief
     [ "channel", `String channel; "host", `String presenter; "slot_start", `Int now.on_air.starts;
-      "slot_end", `Int now.on_air.ends; "source", `String from_the_wire; "items", texts items; tools ]
-    ~key:(String.concat ":" [ from_the_wire; channel; edition ]) ~returns ~at ()
+      "slot_end", `Int now.on_air.ends; "source", `String Alert.wire; "items", texts items; tools ]
+    ~key:(String.concat ":" [ Alert.wire; channel; edition ]) ~returns ~at ()
 
 let tell_editor t db channel (editor, binding) reason ~edition items ?coalesce ~at () =
   Signals.post db ~binding Radio_signals_laws.Newsroom_brief
-    [ "source", `String editorial; "channel", `String channel; "recipient", `String editor;
+    [ "source", `String Alert.editorial; "channel", `String channel; "recipient", `String editor;
       "reason", `String reason; "edition", `String edition; "items", items; tools ]
     ~key:(String.concat ":" [ reason; channel; edition ]) ?coalesce ~again:true ~returns ~at ()
 
@@ -149,11 +146,11 @@ let call t db config (now : Presenters.t) presenter desk ~at (call : string Laws
   | Review items, Some desk ->
     let items = texts (List.sort String.compare items) in
     let* edition = Signal.digest [ items ] in
-    Result.map Option.some (tell_editor t db channel desk review ~edition items ~at ())
+    Result.map Option.some (tell_editor t db channel desk Alert.review ~edition items ~at ())
   | Silent, Some desk ->
     let* edition = today config ~at in
     Result.map Option.some
-      (tell_editor t db channel desk unavailable ~edition `Null ~coalesce:(unavailable ^ ":" ^ channel) ~at ())
+      (tell_editor t db channel desk Alert.unavailable ~edition `Null ~coalesce:(Alert.unavailable ^ ":" ^ channel) ~at ())
 
 (* Whether the editor is new here, or nobody was here last time. *)
 let comes_to_the_desk db channel desk =
@@ -217,7 +214,7 @@ let situation t (config : Config.t) ~at =
   let* mode = Mode.read t.station.records in
   let taken = match t.settings, t.takes with
     | Read, Some taken -> taken
-    | Read, None | (Unread | Refused), _ -> [] in
+    | Read, None | (Unread | Refused _), _ -> [] in
   let presenter (channel : Config.channel) =
     let+ now = Presenters.now t.station.records config channel ~at in
     channel.id, now.presenter, (if channel.air.ch_shows = [] then None else Some now.on_air.starts) in
@@ -236,7 +233,7 @@ let ask t ~fetch taken =
     (* Meanwhile the operator may have chosen other feeds. The next look asks for those. *)
     let* still_taken = sync t in
     let* on_air = Mode.on_air t.station.records in
-    if still_taken <> taken || not on_air then Ok ()
+    if still_taken <> Some taken || not on_air then Ok ()
     else
       let config = t.station.config () and at = t.station.now () in
       Masc_result_list.iter
@@ -258,45 +255,39 @@ let look t ~fetch =
     t.pause <-
       Instant.instant
         (Laws.rest (Instant.parts shortest_pause) (Instant.parts longest_pause) (Instant.parts t.due) now);
-    if asks then ask t ~fetch taken else Ok () in
+    match asks, taken with
+    | true, Some selection -> ask t ~fetch selection
+    | false, _ | true, None -> Ok () in
   if Result.is_error looked then t.pause <- longest_pause;
   looked
 
 (* -- An alert whose turn has come. -- *)
 
-let items (alert : Signal.kept) =
-  match List.assoc_opt "items" alert.payload with
-  | Some (`List items) -> List.filter_map (function `String id -> Some id | _ -> None) items
-  | Some _ | None -> []
-
-let says_whole (alert : Signal.kept) name value = List.assoc_opt name alert.payload = Some (`Int value)
-
-let text_of (alert : Signal.kept) = Signal.text_in alert.payload
-
-let still_open db (channel : Config.channel) alert ~at =
+let still_open db (channel : Config.channel) items ~at =
   let+ undecided = undecided (Database.reading db) channel.id ~at in
-  List.exists (fun id -> List.mem id undecided) (items alert)
+  List.exists (fun id -> List.mem id undecided) items
 
-(* Next to the answer comes what is done when somebody else is to hear of it. *)
-let for_presenter t db config channel (alert : Signal.kept) ~at =
+let no_replacement () = Ok []
+
+let for_presenter t db config channel (alert : Signal.kept) (letter : Alert.microphone) ~at =
   let readable = t.settings = Read in
   match channel with
-  | None -> Ok (Laws.for_presenter readable false false false false, fun () -> Ok [])
+  | None -> Ok (Laws.Microphone (readable, false, false, false, false), no_replacement)
   | Some (channel : Config.channel) ->
-    let* undecided = still_open db channel alert ~at in
+    let* undecided = still_open db channel letter.items ~at in
     let* now = Presenters.now (Database.reading db) config channel ~at in
     (match now.presenter with
-     | None -> Ok (Laws.for_presenter readable true undecided false false, fun () -> Ok [])
+     | None -> Ok (Laws.Microphone (readable, true, undecided, false, false), no_replacement)
      | Some presenter ->
        let+ mic = mic t presenter in
        let theirs =
-         text_of alert "host" = Some presenter && String.equal mic alert.binding
+         String.equal letter.host presenter && String.equal mic alert.binding
          && (channel.air.ch_shows = []
-             || (says_whole alert "slot_start" now.on_air.starts && says_whole alert "slot_end" now.on_air.ends)) in
-       Laws.for_presenter readable true undecided true theirs,
+             || (letter.starts = now.on_air.starts && letter.ends = now.on_air.ends)) in
+       Laws.Microphone (readable, true, undecided, true, theirs),
        fun () ->
          Result.map (fun posted -> [ posted ])
-           (tell_presenter t db now presenter ~edition:alert.id (items alert) ~at))
+           (tell_presenter t db now presenter ~edition:alert.id letter.items ~at))
 
 (* When nobody is said to be at the desk, whoever comes next gets all that waits. *)
 let leave_the_desk db channel (alert : Signal.kept) () =
@@ -304,38 +295,35 @@ let leave_the_desk db channel (alert : Signal.kept) () =
   if there = Some alert.binding then Result.map (fun () -> []) (Database.set_meta db (desk_of channel) "")
   else Ok []
 
-let for_editor t db config channel (alert : Signal.kept) ~reason ~at =
+let for_editor t db config channel (alert : Signal.kept) recipient notice ~at =
   match channel with
-  | None -> Ok (Laws.Over, fun () -> Ok [])
+  | None -> Ok (Laws.Closed_channel, no_replacement)
   | Some (channel : Config.channel) ->
     let* desk = desk t config in
     let theirs = match desk with
-      | Some (editor, own) -> text_of alert "recipient" = Some editor && String.equal own alert.binding
+      | Some (editor, own) -> String.equal recipient editor && String.equal own alert.binding
       | None -> false in
-    let+ matter =
-      if String.equal reason review then
-        let+ undecided = still_open db channel alert ~at in
+    let+ matter = match notice with
+      | Alert.Review items ->
+        let+ undecided = still_open db channel items ~at in
         Laws.News undecided
-      else
+      | Alert.Silence edition ->
         let+ today = today config ~at in
         Laws.Silence
-          (text_of alert "edition" = Some today, Option.map (fun check -> check.silent <> []) (checked t channel.id)) in
-    let taken = List.mem_assoc channel.id (Option.value t.takes ~default:[]) in
-    Laws.for_editor theirs (t.settings = Read && t.station.current ()) taken matter,
+          (String.equal edition today, Option.map (fun check -> check.silent <> []) (checked t channel.id)) in
+    let taken = Option.fold ~none:false ~some:(List.mem_assoc channel.id) t.takes in
+    Laws.News_desk (theirs, t.settings = Read && t.station.current (), taken, matter),
     leave_the_desk db channel.id alert
 
-let judge t db (alert : Signal.kept) ~at =
+let assignment t db alert ~at =
+  let* letter = Alert.read alert in
   let config = t.station.config () in
-  let is_it id (channel : Config.channel) = channel.air.ch_enabled && String.equal channel.id id in
-  let channel = Option.bind (text_of alert "channel") (fun id -> List.find_opt (is_it id) config.channels) in
-  if alert.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief then Ok (Laws.Goes, fun () -> Ok [])
-  else
-    match text_of alert "source", text_of alert "reason" with
-    | Some source, _ when String.equal source from_the_wire -> for_presenter t db config channel alert ~at
-    | Some source, Some reason
-      when String.equal source editorial && (String.equal reason review || String.equal reason unavailable) ->
-      for_editor t db config channel alert ~reason ~at
-    | _, _ -> Ok (Laws.Goes, fun () -> Ok [])
+  let channel id =
+    List.find_opt (fun (ch : Config.channel) -> ch.air.ch_enabled && String.equal ch.id id) config.channels in
+  match letter with
+  | Other -> Ok (Laws.Elsewhere, no_replacement)
+  | To_presenter (id, mic) -> for_presenter t db config (channel id) alert mic ~at
+  | To_editor (id, recipient, notice) -> for_editor t db config (channel id) alert recipient notice ~at
 
 let may_go t (seen : Signal.kept) ~at =
   let* goes, posted =
@@ -343,9 +331,9 @@ let may_go t (seen : Signal.kept) ~at =
       let* known = Signal.find (Database.reading db) seen.id in
       match known with
       | Some alert when Radio_signals_laws.waits alert.signal ->
-        let* standing, instead = judge t db alert ~at in
+        let* facts, instead = assignment t db alert ~at in
         let stop () = Signals.failed db alert.id (Signals.Refused Signal.superseded) ~at in
-        (match standing with
+        (match Laws.standing_of facts with
          | Laws.Goes -> Ok (true, [])
          | Waits -> Result.map (fun () -> false, []) (Signals.put_off db alert.id ~until:(at +. longest_pause))
          | Over -> Result.map (fun () -> false, []) (stop ())

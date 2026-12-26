@@ -114,10 +114,10 @@ let draw_catalog ~(model : Model.t) ~cache ~rect ~(theme : Theme.t) ~bp grid =
     match rt.addon_package_catalog with
     | Observed.Value _ when entries <> [] ->
         let row = function
-          | Wire_lane_addon_packages.Catalog_package { manifest_path; id; title; revision; description; ui_category } ->
+          | Wire_lane_addon_packages.Catalog_package { manifest_path; carried; id; title; revision; description; ui_category } ->
               let desc = match description with None -> title | Some text -> title ^ " · " ^ text in
               { Table.id = manifest_path;
-                cells = [ "kind", Table.text_cell "PKG";
+                cells = [ "kind", Table.text_cell (if Option.is_some carried then say lang "내장" "Built-in" else say lang "파일" "File");
                           "cat", Table.text_cell (Option.value ~default:"—" ui_category);
                           "name", Table.text_cell (id ^ " @ " ^ revision);
                           "desc", Table.text_cell (H.sanitize_single_line desc) ] }

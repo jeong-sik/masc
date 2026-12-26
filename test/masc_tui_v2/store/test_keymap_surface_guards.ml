@@ -868,11 +868,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       revision = "1.0.0";
       title = "Browser";
       ui_category = Some "browser";
-      execution_kind = "host_process";
-      image_name = None;
-      image_state = None;
-      exported_tools = [];
-      contributions = [];
+      execution = Host_process;
+      execution_revision = String.make 64 'a';
       command = [];
       directory = None;
     }
@@ -956,6 +953,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                    Wire_lane_addon_packages.Catalog_package
                      {
                        manifest_path = "addons/browser/lane.toml";
+                       carried = None;
                        id = "browser";
                        title = "Browser";
                        revision = "1.0.0";

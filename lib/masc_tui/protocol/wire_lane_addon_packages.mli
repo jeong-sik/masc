@@ -9,6 +9,7 @@ type addon_catalog_entry =
   | Catalog_issue of { path : string; message : string }
   | Catalog_package of {
       manifest_path : string;
+      carried : string option;
       id : string;
       title : string;
       revision : string;
@@ -21,6 +22,8 @@ type addon_package_catalog = {
   entries : addon_catalog_entry list;
 }
 
+type execution = Host_process | Container of { image : string; state : string }
+
 type addon_package_preview = {
   impact : Wire_addon_impact.t;
   manifest_path : string;
@@ -28,11 +31,8 @@ type addon_package_preview = {
   revision : string;
   title : string;
   ui_category : string option;
-  execution_kind : string;
-  image_name : string option;
-  image_state : string option;
-  exported_tools : string list;
-  contributions : string list;
+  execution : execution;
+  execution_revision : string;
   command : string list;
   directory : string option;
 }

@@ -148,7 +148,10 @@ let preview_lines ~width ~lang (p : Wire_lane_addon_packages.addon_package_previ
   @ impact_lines ~width ~lang p.impact
   @ line ~width ~tone:Line_accent (word lang "실행 정보" "Runtime")
   @ line ~width p.manifest_path
-  @ line ~width (String.concat " · " (p.execution_kind :: Option.to_list p.image_name @ Option.to_list p.image_state))
+  @ (match p.execution with
+     | Host_process -> line ~width ~tone:Line_warn
+         (word lang "서버를 시작한 사람의 권한으로 실행" "Runs as the server operator")
+     | Container { image; state } -> line ~width (image ^ " · " ^ state))
   @ List.concat_map (line ~width ~tone:Line_plain) (Option.to_list p.directory)
   @ (if p.command = [] then [] else line ~width (String.concat " " p.command))
 

@@ -14,3 +14,8 @@ Print Assumptions a_closed_story_stays_closed.
 Print Assumptions a_dispute_ends_with_every_feed.
 Print Assumptions a_former_headline_does_not_return.
 Print Assumptions a_new_edition_gets_no_more_time.
+
+Print Assumptions the_station_reads_only_its_own_approved_sentence.
+Print Assumptions a_presenters_script_keeps_the_story.
+Print Assumptions the_voice_and_time_must_both_agree.
+Print Assumptions only_a_missing_recording_needs_a_voice.

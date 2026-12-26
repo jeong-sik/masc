@@ -813,3 +813,54 @@ Proof.
     apply Nat.leb_gt in El. lia.
   - subst c. rewrite E in Hb. discriminate Hb.
 Qed.
+
+(** ---- Reading a sentence of the station's own ---- *)
+
+(** The caller looks at [seen] first. A publisher's lead always belongs to
+    a presenter, even after approval. So does any story that a script keeps.
+    The headline and body are deliberately not inputs to this function. *)
+Definition station_words (st : story) (staff held : bool)
+    (words : option string) : option string :=
+  match st_kind st, st_state st, st_own st with
+  | Bulletin, Approved, None => if staff && negb held then words else None
+  | _, _, _ => None
+  end.
+
+Theorem the_station_reads_only_its_own_approved_sentence :
+  forall st staff held words sentence,
+    station_words st staff held words = Some sentence ->
+    st_kind st = Bulletin /\ st_state st = Approved /\ st_own st = None /\
+    staff = true /\ held = false /\ words = Some sentence.
+Proof.
+  intros [k s at' own others] staff held words sentence.
+  destruct k, s, own; cbn; try discriminate.
+  destruct staff, held; cbn; try discriminate. intros H. repeat split; exact H.
+Qed.
+
+Theorem a_presenters_script_keeps_the_story :
+  forall st staff words, station_words st staff true words = None.
+Proof.
+  intros [k s at' own others] staff words.
+  destruct k, s, own; cbn; try reflexivity. destruct staff; reflexivity.
+Qed.
+
+(** A recording is current only for the very same sentence, language,
+    voice and file. A recording which is merely too long must not be
+    commissioned again. A missing or superseded one may be replaced. *)
+Inductive reading := Read_now | Record_again | Leave_out.
+
+Definition reading_for (ready fits may_record : bool) : reading :=
+  if ready then if fits then Read_now else Leave_out
+  else if may_record then Record_again else Leave_out.
+
+Theorem the_voice_and_time_must_both_agree :
+  forall current fits may_record,
+    reading_for current fits may_record = Read_now <->
+    current = true /\ fits = true.
+Proof. destruct current, fits, may_record; cbn; intuition discriminate. Qed.
+
+Theorem only_a_missing_recording_needs_a_voice :
+  forall current fits may_record,
+    reading_for current fits may_record = Record_again <->
+    current = false /\ may_record = true.
+Proof. destruct current, fits, may_record; cbn; intuition discriminate. Qed.

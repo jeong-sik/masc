@@ -16,4 +16,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_news_laws.ml"
   moves airs stops seen retires follows gives_up offered one_each recommended
-  judges edition joins.
+  judges edition joins station_words reading_for.

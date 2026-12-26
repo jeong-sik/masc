@@ -156,11 +156,7 @@ let test_settled_evidence_roundtrip () =
 let test_all_degrade_reasons_roundtrip () =
   with_temp_masc_dir (fun masc_dir ->
     let reasons =
-      [ ( "gate-disabled"
-        , ES.Gate_denied Fusion_types.Disabled )
-      ; ( "gate-preset"
-        , ES.Gate_denied (Fusion_types.Preset_unknown "missing-preset") )
-      ; ( "quorum-none"
+      [ ( "quorum-none"
         , ES.Panel_quorum_skipped (Fusion_types.No_panel_answers { total = 3 })
         )
       ; ( "quorum-shortfall"

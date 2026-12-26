@@ -396,17 +396,6 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-(** {1 게이트 결정} *)
-
-(** 게이트가 심의를 거부하는 사유 — 닫힌 합. 발동 통제가 명시적·테스트 가능. *)
-type deny_reason =
-  | Disabled  (** [fusion].enabled = false *)
-  | Preset_unknown of string  (** preset 이름이 config에 없음 (fail-fast) *)
-[@@deriving yojson, show, eq]
-
-(** 안정적 짧은 라벨 (로깅·메트릭용). *)
-val deny_reason_label : deny_reason -> string
-
 (** 앞 심판의 종합을 meta 심판 프롬프트에 실을 lossless 텍스트로 렌더한다.
     [judge_synthesis]의 7필드 + 닫힌 합 [decision]을 모두 보존한다(resolved_answer 한 줄로
     collapse하지 않음 — CLAUDE.md 워크어라운드 #2 회피). 빈 리스트는 "(none)". 순수. *)

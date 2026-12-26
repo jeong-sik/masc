@@ -81,7 +81,6 @@ let fusion_delivery_target_of_yojson json =
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
 type degrade_reason =
-  | Gate_denied of Fusion_types.deny_reason
   | Panel_quorum_skipped of Fusion_types.skip_reason
   | Judge_failed_terminal of Fusion_types.judge_failure
   | Invalid_seat_graph of string
@@ -93,7 +92,6 @@ type degrade_reason =
   | Interrupted_unknown_outcome
 
 let validate_degrade_reason = function
-  | Gate_denied _
   | Panel_quorum_skipped _
   | Judge_failed_terminal _
   | Interrupted_unknown_outcome -> Ok ()
@@ -104,7 +102,6 @@ let validate_degrade_reason = function
     String_util.require_non_blank ~field:"degrade_reason.detail" detail
 
 let degrade_reason_to_string = function
-  | Gate_denied r -> "gate_denied:" ^ Fusion_types.deny_reason_label r
   | Panel_quorum_skipped r ->
     "panel_quorum_skipped:" ^ Fusion_types.show_skip_reason r
   | Judge_failed_terminal r ->
@@ -115,11 +112,6 @@ let degrade_reason_to_string = function
   | Interrupted_unknown_outcome -> "interrupted_unknown_outcome"
 
 let degrade_reason_to_yojson = function
-  | Gate_denied r ->
-    `Assoc
-      [ ("kind", `String "gate_denied")
-      ; ("reason", Fusion_types.deny_reason_to_yojson r)
-      ]
   | Panel_quorum_skipped r ->
     `Assoc
       [ ("kind", `String "panel_quorum_skipped")
@@ -146,17 +138,6 @@ let degrade_reason_of_yojson json =
   let* fields = Fields.members ~context json in
   let* kind = Fields.string ~context fields "kind" in
   match kind with
-  | "gate_denied" ->
-    let* () =
-      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
-    in
-    let* raw = Fields.member ~context fields "reason" in
-    let* r =
-      Result.map_error
-        (Printf.sprintf "%s.reason: %s" context)
-        (Fusion_types.deny_reason_of_yojson raw)
-    in
-    Ok (Gate_denied r)
   | "panel_quorum_skipped" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
@@ -405,8 +386,6 @@ type public_value =
   | Public_count of int
 
 let delivery_reason_fields = function
-  | Gate_denied why ->
-      "gate_denied", ["cause", Public_text (Fusion_types.deny_reason_label why)]
   | Panel_quorum_skipped (No_panel_answers {total}) ->
       "panel_quorum_skipped", ["cause", Public_text "no_panel_answers"; "total", Public_count total]
   | Panel_quorum_skipped (Quorum_shortfall {answered; required}) ->
